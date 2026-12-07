@@ -734,7 +734,7 @@ describe("Codex and Antigravity: a sign-in the server keeps (the mock plays the 
   it("both are on the list, switched off until the owner switches them on", async () => {
     renderApp("/plugins", polvera);
     const off = await screen.findByRole("region", { name: /Switched off/ });
-    for (const name of ["Codex", "Antigravity", "Cursor"]) {
+    for (const name of ["Codex", "Antigravity", "Cursor", "pi"]) {
       const row = within(off).getByRole("link", { name: new RegExp(name) });
       expect(row).toHaveTextContent("Off");
       expect(row.querySelector(".polvo-nav-row__icon svg")).not.toBeNull();
@@ -834,10 +834,138 @@ describe("Codex and Antigravity: a sign-in the server keeps (the mock plays the 
   });
 });
 
+describe("crabagent", () => {
+  it("is on the list, switched off, and its page says a key is always pay per use", async () => {
+    renderApp("/plugins", polvera);
+    const off = await screen.findByRole("region", { name: /Switched off/ });
+    expect(within(off).getByRole("link", { name: /crabagent/ })).toHaveTextContent("Off");
+
+    mountApp("/plugins/crabagent");
+    await screen.findByRole("heading", { level: 1, name: /crabagent/ });
+    expect(screen.getByText(/An API key is always pay per use/)).toBeInTheDocument();
+    expect(screen.getByText(/The cost is exact only with Anthropic/)).toBeInTheDocument();
+    expect(screen.getByText(/always billed per use by that provider/)).toBeInTheDocument();
+  });
+
+  it("is not ready until a Sandcrab backend is chosen, as the real plugin says", async () => {
+    const { server } = renderApp("/plugins", polvera);
+    const health = async () => {
+      const res = await server.fetch("/api/plugins/crabagent", {
+        headers: { "x-space-id": SPACE.polvera },
+      });
+      return (
+        (await res.json()) as {
+          status: {
+            health: {
+              status: string;
+              message: string;
+              fix?: string;
+              checks: { id: string; state: string }[];
+            };
+          };
+        }
+      ).status.health;
+    };
+    const patch = (body: unknown) =>
+      server.fetch("/api/plugins/crabagent", {
+        method: "PATCH",
+        headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const before = await health();
+    expect(before.status).toBe("unavailable");
+    expect(before.message).toMatch(/no Sandcrab backend/);
+    await patch({ config: { backend: "libkrun" } });
+    // A backend alone is not enough: the real probe refuses without the provider's key.
+    const noKey = await health();
+    expect(noKey.status).toBe("unavailable");
+    expect(noKey.message).toMatch(/no API key/);
+    expect(noKey.fix).toMatch(/Paste the key of the chosen provider/);
+    expect(noKey.checks.find((c) => c.id === "signed-in")?.state).toBe("problem");
+    await patch({ secrets: { apiKey: "sk-or-v1-test" } });
+    const after = await health();
+    expect(after.status).toBe("ok");
+    expect(after.message).toMatch(/signed in/);
+    expect(after.message).toMatch(/libkrun backend/);
+    expect(after.checks.find((c) => c.id === "signed-in")?.state).toBe("ok");
+  });
+});
+
+describe("pi: an API key of the provider you choose, no sign-in (the mock plays the workspace container)", () => {
+  it("is off by default, with its provider, key, approvals and CLI path, and no Log in button", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/pi", polvera);
+    await screen.findByRole("heading", { level: 1, name: "pi" });
+    expect((await plugins(server, SPACE.polvera)).find((p) => p.id === "pi")!.state.enabled).toBe(false);
+    expect(screen.queryByRole("button", { name: /Log in with your/ })).toBeNull();
+    const provider = await screen.findByRole("combobox", { name: "Model provider" });
+    expect(provider).toHaveTextContent("Anthropic");
+    await user.click(provider);
+    const choices = within(await screen.findByRole("listbox")).getAllByRole("option");
+    expect(choices.map((o) => o.textContent)).toEqual(["Anthropic", "OpenAI", "OpenRouter"]);
+    await user.keyboard("{Escape}");
+    expect(screen.getByLabelText(/^API key/, { selector: "input" })).toHaveAttribute("type", "password");
+    await openAdvanced(user);
+    expect(await screen.findByRole("combobox", { name: "Approvals" })).toHaveTextContent("Ask me");
+    expect(screen.getByLabelText(/^pi CLI/, { selector: "input" })).toBeInTheDocument();
+    expect(screen.getByText(/Path to pi's/)).toBeInTheDocument();
+  });
+
+  it("asks for the chosen provider's key, then says it is ready once one is saved", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins/pi", polvera);
+    expect(
+      await screen.findByText("Paste your Anthropic API key on the pi plugin page."),
+    ).toBeInTheDocument();
+    await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
+    await user.click(await screen.findByRole("option", { name: "OpenRouter" }));
+    await user.type(screen.getByLabelText(/^API key/, { selector: "input" }), "sk-or-mock");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(
+      await screen.findByText("pi 1.8.0 is ready with your OpenRouter key."),
+    ).toBeInTheDocument();
+    const row = (await plugins(server, SPACE.polvera)).find((p) => p.id === "pi")!;
+    expect(row.state.secretsSet).toEqual(["apiKey"]);
+  });
+
+  it("installs the pinned pi coding agent from npm, like the other harness CLIs", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch("/api/plugins/pi/demo", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario: "not_installed" }),
+    });
+    mountApp("/plugins/pi");
+    expect(
+      await screen.findByText(/pi coding agent is not installed on this server\. polvo installs version 1\.8\.0/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Install pi coding agent" }));
+    expect(
+      await screen.findByText("pi coding agent 1.8.0 is installed on this server.", {}, { timeout: 6000 }),
+    ).toBeInTheDocument();
+  }, 15_000);
+
+  it("agents may pick it once it is on, and it may work without asking with no sign-in warning", async () => {
+    const server = startMockServer();
+    const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
+    await server.fetch("/api/plugins/pi", { method: "PATCH", headers, body: JSON.stringify({ enabled: true }) });
+    const res = await server.fetch("/api/agent-editor/options", { headers });
+    const { programs } = (await res.json()) as {
+      programs: { id: string; enabled: boolean; models: { id: string }[]; autonomy: boolean; autonomyWarning: string | null }[];
+    };
+    const pi = programs.find((p) => p.id === "pi")!;
+    expect(pi).toMatchObject({ enabled: true, autonomy: true, autonomyWarning: null });
+    expect(pi.models.map((m) => m.id)).toContain("claude-sonnet-5-5");
+  });
+});
+
 describe("approvals and transport", () => {
   it.each([
     ["codex", "Codex"],
     ["antigravity", "Antigravity"],
+    ["pi", "pi"],
     ["claude", "Claude Code"],
   ])("%s: Ask me by default with no warning; Approve automatically warns at once, before saving", async (id, name) => {
     const user = userEvent.setup();

@@ -32,7 +32,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, voice calls, known limits |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Testing an install in VMs](testing-installs.md) | Throwaway QEMU VMs for live tests of the server install: the lab script, the test matrix, what to check, a public HTTPS test, the gotchas |
-| [Releasing](releasing.md) | Publishing a version: the version bump, the tag, the approvals, the draft release, upgrade notes, the live test, and the rules (tags never move, a partial publish uses the version up) |
+| [Releasing](releasing.md) | Publishing a version: the version bump, the tag, the one approval, the release, upgrade notes, the live test, and the rules (tags never move, a partial publish uses the version up) |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
 
 ## Project
@@ -40,6 +40,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Licensing](licensing.md) | The AGPL in plain words, third-party licences, fonts and icons |
+| [Terms of Use](legal/terms.md) | The Terms of Use for polvo.work and its waitlist (draft, under legal review) |
 | [Contributor licence agreement](../CLA.md) | What you grant the project when you contribute (draft) |
 | [Security policy](../SECURITY.md) | How to report a vulnerability, and what counts |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
@@ -72,8 +73,10 @@ The detail of each part lives next to its code.
 | The base for ACP harnesses | [packages/acp](../packages/acp/README.md) |
 | Claude Code harness | [packages/plugins/claude](../packages/plugins/claude/README.md) |
 | Codex harness | [packages/plugins/codex](../packages/plugins/codex/README.md) |
+| crabagent harness | [packages/plugins/crabagent](../packages/plugins/crabagent/README.md) |
 | Antigravity harness | [packages/plugins/antigravity](../packages/plugins/antigravity/README.md) |
 | Cursor harness | [packages/plugins/cursor](../packages/plugins/cursor/README.md) |
+| pi harness | [packages/plugins/pi](../packages/plugins/pi/README.md) |
 | Slack | [packages/plugins/slack](../packages/plugins/slack/README.md) |
 | Research | [packages/plugins/research](../packages/plugins/research/README.md) |
 | GitHub | [packages/plugins/github](../packages/plugins/github/README.md) |

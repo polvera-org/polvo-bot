@@ -20,6 +20,16 @@ import {
 } from "./memory-history.js";
 import { createMemoryFiles } from "./memory-files.js";
 import {
+  copyMemory,
+  memoryTree,
+  replaceMemory,
+  restoreMemory,
+  type CopyMemoryInput,
+  type MemoryTreeInput,
+  type ReplaceMemoryInput,
+  type RestoreMemoryInput,
+} from "./memory-merge.js";
+import {
   MEMORY_INDEX_FILE,
   readMemoryIndex,
   SHARED_DIR,
@@ -261,6 +271,18 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
 
     /** One agent's memory folder: files, sizes, times; read-only and bounded (memory-history.ts). */
     listMemory: (o: ListMemoryInput) => listMemory(history, o),
+
+    /** An agent folder's tree at the last commit, after its uncommitted files are committed (memory-merge.ts). */
+    memoryTree: (o: MemoryTreeInput) => memoryTree(history, o),
+
+    /** Copies an agent's folder's regular files into another folder, for a draft (memory-merge.ts). */
+    copyMemory: (o: CopyMemoryInput) => copyMemory(history, o),
+
+    /** Makes an agent's folder hold exactly a draft's regular files, as one commit (memory-merge.ts). */
+    replaceMemory: (o: ReplaceMemoryInput) => replaceMemory(history, o),
+
+    /** Puts an agent's folder back as it was at a commit, as a new commit (memory-merge.ts). */
+    restoreMemory: (o: RestoreMemoryInput) => restoreMemory(history, o),
 
     /**
      * The head of `MEMORY.md` (or another index file) in an agent's memory folder, read as the run

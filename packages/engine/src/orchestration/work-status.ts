@@ -44,7 +44,7 @@ export const workStatusInput = z
       .max(100)
       .default(6)
       .describe(
-        "No new work while this many things wait on the owner (review items, approvals, open pull requests of children). Default 6.",
+        "No new work while this many things wait on the owner (review items, approvals, pull request proposals, open pull requests agents opened). Default 6.",
       ),
     fromHour: z
       .number()

@@ -1,6 +1,6 @@
 ---
 key: core/live-qa
-version: 1
+version: 2
 name: Test it live
 summary: Runs the real thing, a page, an endpoint or a command, and reports what it actually does.
 pitch: Reading code is not proof. Starts the change for real, tries the normal path and the awkward ones, and hands back steps anyone can repeat.
@@ -40,6 +40,10 @@ agent-browser close
 ```
 
 `agent-browser skills get core` prints its full guide for the installed version. Look at every screen in light and dark, at phone and desktop width.
+
+- **Check that dark mode really switched.** Many apps keep the theme the person picked in local storage or a `data-theme` attribute, and that beats `set media dark`. Switch the app's own setting too and reload, then look at the screenshot: if the background did not change, the page is still light.
+- **Read every screenshot you take** before you report on it, and name in the report the pages, widths and themes you looked at.
+- **Always finish with `agent-browser close`.** The browser keeps running in the background, holding memory, until it is closed.
 
 **If `agent-browser` is not installed:** do not install it without asking. Say so first in your report, then check what you can without a browser: fetch the page and check its status and HTML, call the endpoints it uses, run its tests. List "how it looks and behaves in a browser" under "Not checked", and say that installing `agent-browser` on this computer would close the gap. Never describe a page as checked in a browser when it was not.
 

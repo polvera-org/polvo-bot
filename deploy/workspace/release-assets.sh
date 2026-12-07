@@ -2,7 +2,7 @@
 # release-assets.sh: the files a release attaches for install.sh's `--source release`, built from
 # this clone (README.md in this folder, "Releases"). .github/workflows/image.yml runs it once the
 # images are published, then signs the result (a GitHub artifact attestation) and attaches it to a
-# draft release; the stub tests (scripts/workspace-install.test.mjs) run it too.
+# release; the stub tests (scripts/workspace-install.test.mjs) run it too.
 #
 #   deploy/workspace/release-assets.sh <version> <sha256:digest> <sha256:sandbox digest> <out dir>
 #

@@ -53,6 +53,7 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   POLVO_CLAUDE_BIN: "plain",
   POLVO_CODEX_BIN: "plain",
   POLVO_COMPUTER: "plain",
+  POLVO_CRABAGENT_BIN: "plain",
   POLVO_CURSOR_BIN: "plain",
   POLVO_DATA_DIR: "plain",
   // A Postgres URL with its password, like DATABASE_URL: masked whole, not only by urlParts.
@@ -80,6 +81,7 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   POLVO_PAGES_PORT: "plain",
   POLVO_PAGES_URL: "plain",
   POLVO_PERMISSION_TOOL: "plain",
+  POLVO_PI_BIN: "plain",
   POLVO_PLUGIN_STRICT: "plain",
   POLVO_PORT: "plain",
   POLVO_PUBLIC_URL: "plain",

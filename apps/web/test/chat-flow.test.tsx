@@ -158,6 +158,7 @@ describe("a thread on the mock", () => {
     const u = user();
     const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
     await box();
+    expect(within(main()).getByText("Do we need a glossary page?")).toBeInTheDocument();
     await u.click(await bar().findByRole("button", { name: "Chat options" }, { timeout: 5000 }));
     await u.click(await screen.findByRole("menuitem", { name: "Delete chat…" }));
     const dialog = await screen.findByRole("dialog");
@@ -170,10 +171,16 @@ describe("a thread on the mock", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(zine));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // The main chat's own menu: the screen has moved over once its composer names the agent.
-    await waitFor(async () =>
-      expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor"),
+    // The main chat's own menu. The router moves before the screen does, and the deleted chat is
+    // Zine Editor's too (same composer), so wait for the main chat's own messages: on a busy
+    // machine a click any sooner opens the menu of the screen that is about to go.
+    await within(main()).findAllByText(
+      "What did we decide about footnotes?",
+      {},
+      { timeout: 5000 },
     );
+    expect(within(main()).queryByText("Do we need a glossary page?")).toBeNull();
+    expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor");
     await u.click(await bar().findByRole("button", { name: "Chat options" }, { timeout: 5000 }));
     await screen.findByRole("menuitem", { name: "New chat" }, { timeout: 5000 });
     expect(screen.queryByRole("menuitem", { name: "Delete chat…" })).toBeNull();

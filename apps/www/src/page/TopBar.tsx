@@ -4,7 +4,7 @@ import { CONTROLS, NAV_LINKS } from "../content";
 import { Icon } from "../lib/icons";
 import type { PageTheme } from "../lib/theme";
 
-import { OpenApp } from "./parts";
+import { JoinWaitlist } from "./parts";
 import { ThemeToggle } from "./ThemeToggle";
 
 export function TopBar({
@@ -40,7 +40,7 @@ export function TopBar({
         />
         <ThemeToggle theme={theme} onChange={onTheme} />
         <span className="top__open">
-          <OpenApp size="sm" />
+          <JoinWaitlist section="top" size="sm" />
         </span>
       </div>
     </header>

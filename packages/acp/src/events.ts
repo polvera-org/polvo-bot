@@ -362,6 +362,10 @@ function usageEvents({ update, profile, req }: MapInput): HarnessEvent[] {
     const size = count(update.size);
     out.push({ kind: "context", usedTokens: used, limitTokens: size ? size : null });
   }
+  if (profile.capabilities.compaction === "self") {
+    const compacted = profile.compaction?.(update) ?? null;
+    if (compacted) out.unshift({ kind: "compacted", ...compacted });
+  }
   const usd = profile.cost?.(update, req) ?? null;
   if (usd !== null && Number.isFinite(usd))
     out.push({ kind: "cost", microusd: Math.max(0, Math.round(usd * 1e6)), mode: "total", estimated: false });

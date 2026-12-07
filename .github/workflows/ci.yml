@@ -523,7 +523,8 @@ jobs:
 
   # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
   # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
-  # other than a lockfile change alone.
+  # other than a lockfile change alone, and only on the way to main (pull requests into main,
+  # pushes to main, manual runs; ci-scope.mjs macosAllowed). Pull requests into dev skip it.
   scripts-macos:
     name: scripts (macos-15)
     needs: scope

@@ -51,12 +51,17 @@ its own Linux user inside Polvo's container, behind a network filter of its own.
 not offered on arm64 because Sandcrab's release and the sandbox image are built for x86_64 only.
 [security.md](security.md#the-modes) explains what each mode protects.
 
-**Memory.** Each sandbox takes 2 GB of memory, outside Polvo's own limit. On a server with less
+**Memory.** Each sandbox takes 2 GB of memory by default, outside Polvo's own limit. On a server with less
 than about 4 GB the sandbox is off by default, and you can still say yes. The exact line is
 3.5 GiB of memory as the kernel reports it: a server sold as 4 GB reports a little less than 4
 (the kernel keeps its share), so it is above the line and gets the sandbox by default. With the
 sandbox, the installer sets how many agent runs may run at once (1 to 4) so that Polvo's own
-limit plus 2 GB a run fits in the memory: for example 1 run on a 4 or 8 GB server, 4 on 16 GB.
+limit plus 2 GB a run fits in the memory, at most 2: for example 1 run on a 4 or 8 GB server, 2
+on 16 GB. To give each sandbox more, set `POLVO_SANDBOX_MEMORY_MB` (for example `4096`) in the
+install folder's `.env` and run `sudo polvo sandbox repin` (or give it to the first install:
+`POLVO_SANDBOX_MEMORY_MB=4096` in the installer's environment): the template takes the value, and it
+is kept across `polvo upgrade`. A `POLVO_MAX_RUNS` you set yourself in `polvo.env` is never
+changed.
 
 ## Install
 
@@ -517,7 +522,7 @@ its wall check fails on `users` the stack is stopped, so no agent runs without c
 (exit 5).
 
 **How many agent runs at once** (`POLVO_MAX_RUNS` in `polvo.env`) follows the isolation: `on`
-lowers it so that 2 GB a sandbox fits beside Polvo's own limit (1 run on an 8 GB server), and `off`
+lowers it so that `POLVO_SANDBOX_MEMORY_MB` (2 GB by default) a sandbox fits beside Polvo's own limit (1 run on an 8 GB server), and `off`
 or a fallback to `users` raises it again (4 runs there), by the installer's own formula. It changes
 only the value the installer or `polvo` wrote, which `.env` records in `POLVO_MAX_RUNS_AUTO`; a
 value you set by hand in `polvo.env` stays as it is. When `on` keeps one above what the formula
@@ -531,6 +536,29 @@ install made as a normal user keeps its data in Docker volumes and cannot turn i
 
 More on Sandcrab itself: [deploy/sandcrab](../deploy/sandcrab/README.md) and
 [security.md](security.md#sandcrab-sandboxes-one-per-harness-run).
+
+## Agent harnesses
+
+A harness is the coding agent an agent runs on. Claude Code is the one switched on from the
+start; the others are off until you switch them on under **Plugins**. The agent CLIs you install
+from a harness's page go into `/opt/polvo-harness`.
+
+### crabagent
+
+crabagent is Sandcrab's own coding agent. It is off until you switch it on, and a server install
+cannot run it yet:
+
+- There is no install recipe. The binary must be inside Polvo's container, named by
+  `POLVO_CRABAGENT_BIN` in `polvo.env` or by the plugin's **crabagent binary** setting.
+- crabagent makes a sandbox of its own for each conversation, with the backend chosen in its
+  settings (no default: no run starts until one is chosen). `libkrun` needs `/dev/kvm` and
+  `docker` needs the Docker socket inside Polvo's container, and the install's compose files give
+  it neither.
+- Its key is the **API key** of the **Model provider** chosen in its settings (OpenRouter by
+  default), billed per use: runs count against your budgets like any other API key.
+
+What it needs on the computer, every setting and what was checked against the real binary:
+[packages/plugins/crabagent](../packages/plugins/crabagent/README.md).
 
 ## Upgrade and roll back
 

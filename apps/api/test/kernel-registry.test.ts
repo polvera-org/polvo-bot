@@ -31,17 +31,17 @@ describe("plugin registry (H-06)", () => {
 
   it("no route names a first-party plugin id to branch on", () => {
     const offenders = sources(path.join(SRC, "modules"))
-      .filter((f) => /===?\s*["'](slack|claude|cursor|codex|antigravity|research)["']/.test(readFileSync(f, "utf8")))
+      .filter((f) => /===?\s*["'](slack|claude|cursor|codex|antigravity|crabagent|pi|research)["']/.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(SRC, f));
     expect(offenders).toEqual([]);
   });
 
-  it("ships four harness plugins; Codex and Antigravity are off until switched on", () => {
+  it("ships six harness plugins; Codex, Antigravity, crabagent and pi are off until switched on", () => {
     const harnesses = firstPartyPlugins().filter((p) => p.manifest.provides.includes("harness"));
-    expect(harnesses.map((p) => p.manifest.id)).toEqual(["claude", "cursor", "codex", "antigravity"]);
+    expect(harnesses.map((p) => p.manifest.id)).toEqual(["claude", "cursor", "codex", "antigravity", "crabagent", "pi"]);
     expect(harnesses.filter((p) => p.manifest.defaultEnabled).map((p) => p.manifest.id)).toEqual(["claude"]);
     // Approvals ask unless the owner says otherwise; Claude Code stays on its CLI transport.
-    for (const id of ["claude", "codex", "antigravity"]) {
+    for (const id of ["claude", "codex", "antigravity", "crabagent", "pi"]) {
       const fields = harnesses.find((p) => p.manifest.id === id)!.manifest.settings?.fields ?? [];
       expect(fields.find((f) => f.key === "approvals")).toMatchObject({ kind: "select", default: "ask" });
     }
@@ -57,6 +57,7 @@ describe("plugin registry (H-06)", () => {
       ["cursor", "cursor"],
       ["codex", "codex"],
       ["antigravity", "antigravity"],
+      ["pi", "pi"],
     ]);
     const plugins = new Set(firstPartyPlugins().map((p) => p.manifest.id));
     for (const r of recipes) expect(plugins.has(r.plugin ?? r.id)).toBe(true);
@@ -70,6 +71,13 @@ describe("plugin registry (H-06)", () => {
     expect(cli.versionMatches("2.1.322 (Claude Code)\n")).toBe(false);
     expect(recipes.filter((r) => r.bin === "claude").map((r) => r.id)).toEqual(["claude"]);
     expect(harnessBinVar(cli.id)).toBe("POLVO_CLAUDE_BIN");
+  });
+
+  it("pi: the pinned npm package, its entry named by POLVO_PI_BIN; no sign-in (API keys only)", () => {
+    const pi = harnessRecipes().find((r) => r.id === "pi")!;
+    expect(pi).toMatchObject({ name: "pi coding agent", version: "1.8.0" });
+    expect(harnessBinVar(pi.id)).toBe("POLVO_PI_BIN");
+    expect(harnessLoginRecipes({ node: "/usr/bin/node" }).map((l) => l.recipe.id)).not.toContain("pi");
   });
 
   it("sign-ins: Claude Code's token goes to its secret field; Codex and Antigravity keep a login file", () => {

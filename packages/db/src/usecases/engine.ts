@@ -53,9 +53,10 @@ import type { ChildState, SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
-import { num, stamp } from "../repos/rows.js";
+import { num } from "../repos/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
 import { sql } from "../sql.js";
+import { countAwaitingOwner } from "./awaiting-owner.js";
 
 // ── Credentials ────────────────────────────────────────────────────────────
 
@@ -366,9 +367,11 @@ export interface WorkCounts {
   /** Children created at or after `since`, closed ones included. */
   childrenStartedToday: number;
   /**
-   * Open review items, approvals still pending and not past their time, and children with a pull
-   * request open and no open review item: an open `pr_open` child, or a child whose own chat has
-   * a pull request GitHub reports open (`session_work`, a computer run's `gh pr create`).
+   * Open review items, approvals still pending and not past their time, pull request proposals
+   * waiting on an approval, and open pull requests the space's agents opened (a `pr_open` child, a
+   * chat's `session_work`, a published proposal, the GitHub plugin's tracked pull requests by its
+   * own account from a branch Polvo named, in a repository it still polls), drafts left out. Each
+   * thing once, a proposal's approval card with its proposal (`countAwaitingOwner`).
    */
   awaitingOwner: number;
 }
@@ -402,27 +405,14 @@ export function readWorkCounts(
         coalesce(sum(CASE WHEN c.created_at >= ${ts.enc(o.since, db.kind)}
           THEN 1 ELSE 0 END), 0) AS started
       FROM children c LEFT JOIN threads t ON t.id = c.child_thread_id`);
-    // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper).
-    const at = stamp(db.kind);
-    const waiting = await db.one<{ review: unknown; approvals: unknown; prs: unknown }>(sql`
-      SELECT
-        (SELECT count(*) FROM review_items WHERE state = 'open') AS review,
-        (SELECT count(*) FROM approvals WHERE status = 'pending' AND expires_at > ${at}) AS approvals,
-        (SELECT count(*) FROM children c
-          WHERE NOT EXISTS (
-              SELECT 1 FROM review_items r WHERE r.child_id = c.id AND r.state = 'open')
-            AND ((c.state = 'pr_open' AND c.closed_at IS NULL)
-              OR EXISTS (
-                SELECT 1 FROM sessions s JOIN session_work w ON w.session_id = s.id
-                WHERE s.thread_id = c.child_thread_id AND w.pr_state = 'open'))) AS prs`);
+    const awaitingOwner = await countAwaitingOwner(db);
     return {
       runsActive: num(runs?.active ?? 0),
       runsQueued: num(runs?.queued ?? 0),
       childrenWorking: num(kids?.working ?? 0),
       childrenStuck: num(kids?.stuck ?? 0),
       childrenStartedToday: num(kids?.started ?? 0),
-      awaitingOwner:
-        num(waiting?.review ?? 0) + num(waiting?.approvals ?? 0) + num(waiting?.prs ?? 0),
+      awaitingOwner,
     };
   });
 }

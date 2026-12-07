@@ -10,6 +10,7 @@ import {
   githubConnectionSchema,
   githubDismissResult,
   githubEscalateNodeConfig,
+  GITHUB_FINDING_CATEGORIES,
   githubFindingsSchema,
   githubFixBranch,
   githubFixCheckoutBranch,
@@ -432,6 +433,21 @@ describe("github findings", () => {
     expect(v2({ ...question, extra: 1 })).toBe(false);
     expect(v2({ ...major, decision: null })).toBe(false);
     expect(v2({ ...minor, severity: "major" })).toBe(false);
+  });
+
+  // #258: who is allowed to do something is a category of its own. Additive: stored rows still parse.
+  it("takes category permissions in both versions, and every older category still parses", () => {
+    expect(GITHUB_FINDING_CATEGORIES).toContain("permissions");
+    const permissions = { ...v1, category: "permissions" };
+    expect(githubFindingsSchema.safeParse({ version: 1, summary: "s", findings: [permissions] }).success).toBe(true);
+    expect(githubFindingsSchema.safeParse({ version: 2, summary: "s", findings: [{ ...question, category: "permissions" }] }).success).toBe(
+      true,
+    );
+    // The categories stored before #258, written out so a removal or a rename fails here.
+    for (const category of ["style", "lint", "typo", "bug", "design", "security", "behaviour", "tests", "other"]) {
+      expect(githubFindingsSchema.safeParse({ version: 1, summary: "s", findings: [{ ...v1, category }] }).success).toBe(true);
+      expect(githubFindingsSchema.safeParse({ version: 2, summary: "s", findings: [{ ...question, category }] }).success).toBe(true);
+    }
   });
 });
 

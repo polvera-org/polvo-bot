@@ -43,12 +43,13 @@ import {
   type GithubRunReason,
 } from "@polvo/shared";
 
-import { isGithubError, type GhComment, type GhPull } from "./api.js";
-import { isFork, isInsider, PLUGIN_ID, shortError } from "./common.js";
+import { isGithubError, type GhPull } from "./api.js";
+import { isFork, PLUGIN_ID, shortError } from "./common.js";
+import { contextOf, discussionOf } from "./context.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
-import { countFindings, droppedText, findingKeys, heldBackText, parseFindings, scopeReReview } from "./findings.js";
-import { buildReview, buildReviewsUsed, diffIndex, POLVO_MARKER_RE, REVIEWS_MARKER_RE } from "./markdown.js";
+import { countFindings, droppedText, findingKeys, heldBackText, heldPermissionsText, parseFindings, scopeReReview } from "./findings.js";
+import { buildReview, buildReviewsUsed, diffIndex, REVIEWS_MARKER_RE } from "./markdown.js";
 import { LEDGER_LINES, reviewPrompt, type LedgerLine, type OpenLine } from "./prompt.js";
 import { askQuestions } from "./questions.js";
 import { sayReady } from "./ready.js";
@@ -407,9 +408,13 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     return fail("checkout_failed", `The repository could not be prepared: ${shortError(err)}`);
   }
   const bot = await botIdOrNull(s);
-  const comments = await withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(
-    unreadableAs(s, { source: "comments", repo: req.repo, pr: req.prNumber, sha: row.headSha }, []),
-  );
+  const [comments, context] = await Promise.all([
+    withApi(s, (api) => api.comments(req.repo, req.prNumber)).catch(
+      unreadableAs(s, { source: "comments", repo: req.repo, pr: req.prNumber, sha: row.headSha }, []),
+    ),
+    // The base's AGENTS.md and the linked issues (#259): the base is the PR's own, not the default.
+    contextOf(s, { repo: req.repo, baseRef: pull.base.ref, body: pull.body ?? "", bot, listed: req.answerers }),
+  ]);
   const rubric = req.rubric ?? "standard";
   const history = rubric === "autonomous" ? await historyOf(s, row) : null;
   const prompt = reviewPrompt({
@@ -427,6 +432,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     body: pull.body ?? "",
     author: pull.user?.login ?? "",
     comments: discussionOf(comments, { bot, author: pull.user ?? null, listed: req.answerers }),
+    context,
   });
   try {
     const started = await services.get(Runs).start(s.space, {
@@ -448,31 +454,6 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
     if (code === "unavailable" || code === "harness_unavailable") return fail("harness_error", shortError(err));
     return fail("checkout_failed", shortError(err));
   }
-}
-
-/**
- * The PR's comments the reviewer reads. polvo's own (the bot's id AND a marker, R-05) are never fed
- * back. Of the rest, only the words of the PR's author, of the token's own account (polvo's
- * unmarked comments, or an owner token's), of the accounts in "Who may answer" (`listed`, by id),
- * and of people inside the repository (`isInsider`): on a public repository anyone can comment,
- * and an outsider's comment must not steer a finding a fix then acts on. GitHub gives
- * `author_association` as the token sees it, so a member whose organisation membership is private
- * reads as CONTRIBUTOR; the list is how their words still reach the reviewer. A marker posted by
- * anyone else is discussion like any other, under the same rule.
- */
-export function discussionOf(
-  comments: GhComment[],
-  o: { bot: number | null; author: { login: string; id?: number | undefined } | null; listed?: GithubAnswerer[] | undefined },
-): { author: string; body: string }[] {
-  const byAuthor = (k: GhComment) =>
-    o.author !== null && k.user !== null && (o.author.id !== undefined ? k.user.id === o.author.id : k.user.login === o.author.login);
-  const byBot = (k: GhComment) => o.bot !== null && k.user?.id === o.bot;
-  const listed = new Set((o.listed ?? []).map((a) => a.id));
-  const byListed = (k: GhComment) => k.user !== null && listed.has(k.user.id);
-  return comments
-    .filter((k) => !(byBot(k) && POLVO_MARKER_RE.test(k.body ?? "")))
-    .filter((k) => byBot(k) || byAuthor(k) || byListed(k) || isInsider(k.author_association))
-    .map((k) => ({ author: k.user?.login ?? "", body: k.body ?? "" }));
 }
 
 /**
@@ -574,6 +555,11 @@ export async function finishReview(
   if (!parsed.ok) return done({ state: "failed", reason: "invalid_output", message: parsed.error });
   for (const d of parsed.dropped)
     s.ctx.log.warn({ ledgerId: row.id, path: d.path, issue: d.issue }, "github: dropped a malformed finding");
+  // Who is allowed to do something is the owner's call (#258): the parser held each such finding as a question.
+  for (const h of parsed.held) {
+    const f = parsed.findings.findings[h.index]!;
+    s.ctx.log.warn({ ledgerId: row.id, path: f.path, title: f.title, was: h.severity }, "github: sent a permission finding to the owner");
+  }
   // A re-review is scoped (design §2.5): a new finding that maps to no earlier one is posted only
   // when it blocks the merge. The prompt asks for that; this holds it whatever the reviewer wrote.
   const history = rubric === "autonomous" ? await historyOf(s, row) : null;
@@ -583,7 +569,24 @@ export async function finishReview(
   const counts = countFindings(scoped.findings);
   const kept = { findings: scoped.findings, minor: counts.minor, needsHuman: counts.needsHuman };
   if (await pauseOf(s, row.fullName)) return done({ ...kept, state: "skipped", reason: "paused", message: "Paused before the review was posted." });
-  return post(c, row, { ...kept, major: counts.major, dropped: parsed.dropped.length, heldBack: scoped.heldBack.length, rubric, done });
+  return post(c, row, {
+    ...kept,
+    major: counts.major,
+    dropped: parsed.dropped.length,
+    heldBack: scoped.heldBack.length,
+    held: parsed.held.length,
+    rubric,
+    done,
+  });
+}
+
+/** What the host did to the reviewer's findings, for the ledger message: dropped, held back, sent to the owner. */
+function notesOf(o: { dropped: number; heldBack?: number; held?: number }): string[] {
+  const notes: string[] = [];
+  if (o.dropped) notes.push(droppedText(o.dropped));
+  if (o.heldBack) notes.push(heldBackText(o.heldBack));
+  if (o.held) notes.push(heldPermissionsText(o.held));
+  return notes;
 }
 
 function requestOf(row: GhRun): ReviewRequest {
@@ -616,6 +619,8 @@ async function post(
     dropped: number;
     /** New non-blocking findings a re-review held back (`scopeReReview`); named in the ledger message. */
     heldBack?: number;
+    /** `permissions` findings the host sent to the owner (`holdPermissions`); named in the ledger message. */
+    held?: number;
     rubric: GithubReviewRubric;
     done: (patch: Parameters<typeof updateGhRun>[2]) => Promise<ReviewStep>;
   },
@@ -645,7 +650,7 @@ async function post(
       ...kept,
       state: escalated ? "escalated" : "posted",
       reason: escalated ? "needs_human" : null,
-      message: [message, o.dropped ? droppedText(o.dropped) : "", o.heldBack ? heldBackText(o.heldBack) : ""].filter(Boolean).join(" "),
+      message: [message, ...notesOf(o)].join(" "),
       reviewUrl: posted.html_url,
     });
     // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).

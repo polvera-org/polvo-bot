@@ -8,6 +8,11 @@
 // propose is told about pull requests is the proposals extension's guide (`proposals/tools.ts`).
 // A computer run (agent's computer design 7.1) gets one line about pull requests instead: it
 // pushes and opens them itself.
+//
+// An open child's runs get `childGuide` instead: how its own work leaves its copy, decided per run.
+import type { ChildKind } from "@polvo/db";
+
+import { CHILD_PUSHES, childNoPush } from "./prompts.js";
 
 const GUIDE = `## Leading children
 
@@ -62,4 +67,17 @@ const COMPUTER_PULL_REQUESTS =
 /** The lead's guide. `computer`: the lead is a computer run (design 7.1). */
 export function leadGuide(o: { computer?: boolean } = {}): string {
   return GUIDE.replace("{{PULL_REQUESTS}}", o.computer ? COMPUTER_PULL_REQUESTS : PULL_REQUESTS);
+}
+
+/**
+ * What an open child's run is told about sending its work out (#308). Each of the child's runs
+ * decides its own computer (`runs/request.ts`: its agent's work-without-asking, the egress proxy, a
+ * restart), so this follows the run, not its lead's run at spawn: on a computer run (design 7.1,
+ * no proposal tools) an independent child pushes and opens its pull request; on any other run, and
+ * for a stacked child always, it does not push. A scratch child has no repository: null.
+ */
+export function childGuide(o: { kind: ChildKind; computer?: boolean }): string | null {
+  if (o.kind === "scratch") return null;
+  const line = o.kind === "independent" && o.computer ? CHILD_PUSHES : childNoPush("your lead");
+  return `## Sending your work out\n\n${line}`;
 }

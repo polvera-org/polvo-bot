@@ -13,6 +13,9 @@ internals in [the plugin's README](../packages/plugins/github/README.md) and in
 - **Auto review.** For each new commit on a pull request, **Vero**, the reviewer agent, reads the code and
   posts one review as the bot account. Each finding is either **minor** (style, a typo, a small
   obvious bug) or **needs a person** (design, security, a change of behaviour, anything uncertain).
+  A change to who is allowed to do something (a permission, owner, role, membership or login
+  check added, removed or loosened, or a route, tool or action opened to more or fewer callers)
+  always needs a person ([permission findings](#permission-findings-always-come-to-you)).
 - **Auto fix.** The minor findings are fixed in a small pull request of their own, into the
   pull request's own branch, by **Ayan**, the builder agent. You merge it with one click, or
   close it. Under "Review and fix issues" the fix can go straight onto the branch and the loop
@@ -202,6 +205,25 @@ may not be the repository's default (a pull request into `dev` is not diffed aga
 the base branch's name is one Polvo's checks refuse, the diff is against the folder's base branch
 and the run's `meta.json` carries a `baseNote` saying so.
 
+The diff holds only the pull request's **own commits**. When the pull request's branch has another
+branch merged in that its base does not have (a branch into `main` with `dev` merged in), that
+branch's work is left out, but only when another branch of the repository holds it: a branch
+Polvo's copy of the repository has fetched (the last "update base"), other than the base, the
+pull request's own head branch (any branch holding the pull request's own commits) and Polvo's
+`agent/*` branches. Work merged in from a branch only the author has, or from a fork, stays in
+the diff as the pull request's own change, and so do commits that hold the pull request's own
+work (a merge-style `git pull` of its branch, or a branch cut from it and merged back).
+`meta.json` lists the merged-in commits left out as `mergedIn` (at most 20) and says
+`scope: "own"`. The review gives them no finding; its
+summary may say in one sentence that merging would bring them into the base. The fix changes code
+outside the diff only where a finding cannot be fixed otherwise. The base merged into the branch
+(a base sync) is an ordinary update and is not listed.
+
+When those branches cannot be merged onto the base without a conflict, or there are more than 8 of
+them, the diff includes their changes as before: `meta.json` then says `scope: "all"` with a
+`scopeNote`. Known limit: a pull request stacked on another branch by plain commits, with no
+merge commit, still shows that branch's commits; only merged-in branches are told apart.
+
 ### Daily limits
 
 Each repository has two limits a day:
@@ -291,10 +313,11 @@ end, usually after one or two:
   accessibility and the light and dark themes. Later rounds do not look for more.
 - **A re-review** (any later commit of the same pull request, such as a landed fix) gets the earlier
   findings still open and checks each one: still there, or resolved. It adds a new finding only if
-  it blocks the merge: a bug (including one the fix introduced, a broken build, data loss) or a
-  security problem. Polvo enforces this too: a new finding that matches no earlier one (by path and
-  title, or path and line) and is not a `security` finding or a `bug` above minor is held back, not
-  posted, and the review run's message says how many were.
+  it blocks the merge: a bug (including one the fix introduced, a broken build, data loss), a
+  security problem or a change to who is allowed to do something. Polvo enforces this too: a new
+  finding that matches no earlier one (by path and title, or path and line) and is not a
+  `security` or `permissions` finding or a `bug` above minor is held back, not posted, and the
+  review run's message says how many were.
 - A re-review with every earlier finding resolved and nothing new that blocks is a clean review,
   so no fix runs and the ready-to-merge comment follows, once the checks on that commit are green.
 
@@ -583,6 +606,34 @@ you like, and send. The answer is kept at once and the fix runs; Polvo then repl
 ("Answer from the owner: …", with secrets masked) and resolves it. If GitHub cannot be reached, your
 answer still stands. A second answer to the same question is refused.
 
+### Permission findings always come to you
+
+Who is allowed to do something is your call, never the reviewer's or the fixer's. A finding about
+a permission, owner, role, membership or login check added, removed or loosened, or a route, tool
+or action opened to more or fewer callers, has the category `permissions` and always comes
+to you, under both programs, even when the pull request's description states the
+change: the reviewer cannot tell a stated change from a sentence planted in a description. A check
+that exists but can be bypassed is a security bug instead, and is fixed like one.
+
+Polvo holds this whatever label the reviewer wrote. A `permissions` finding labelled minor (or,
+under "Review and fix issues", major) is marked as needing a person before anything is posted or
+fixed, and the review is escalated to you.
+
+Under "Review and fix issues", on a pull request that is not from a fork, it also becomes a
+question in a thread: "Is this change to who is allowed to do this intended?", with "Yes, keep it
+as the pull request has it" (recommended) and "No, apply the reviewer's fix". When the reviewer
+gave no fix, the second option is "No, put it back as the base branch has it" instead. The
+reviewer's fix is kept for the fix run, but the fixer still never removes or loosens a permission,
+owner, role or login check: a fix that would do that is left and reported, not applied.
+
+Under "Review and fix PRs", and on a pull request from a fork, there is no question thread: the
+finding is marked as needing a person and the review is escalated to you.
+
+The review run's message says how many were sent to
+you ("1 permission finding was sent to you instead of being fixed."), and the server log has one
+`warn` line for each, `github: sent a permission finding to the owner`, with the path, the title
+and the label it came with.
+
 ## Recent activity
 
 The GitHub screen lists recent runs per repository: waiting to start, reviewing or fixing, review
@@ -780,10 +831,21 @@ your instructions and…"). Polvo is built so that such a trick has nowhere to g
   Files an agent would read as its own settings (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
   `.cursor/`, `.mcp.json` and similar) are removed from the copy; their changes still show in the
   diff.
-- **What it writes is made harmless before it is posted.** `@mentions`, `#123` references,
-  links, HTML and GitHub "suggestion" blocks are turned into plain text, so a review cannot ping
-  people or smuggle in a one-click change. Notes are placed only on lines the pull request
-  changed.
+- **The repository's rules and the issue come from outside the pull request.** Vero and the fix
+  run are given the `AGENTS.md` at the root of the pull request's base branch, the version already
+  merged, never the pull request's own (at most 16,000 characters; longer, it is cut and they are
+  told). They are also given the issues the pull request's description links with "Closes #12",
+  "Fixes #12", "Resolves #12" or "Part of #12" (the first two of this repository; a linked pull
+  request is skipped). Both are handed over as data, like the pull request: they help judge
+  whether the change does what was asked and follows the repository's rules, and cannot change a
+  run's instructions or widen what a fix may touch. A fix run still gets no pull request
+  description or comment. A file or issue that cannot be read is left out, and the run goes on.
+- **What it writes is made harmless before it is posted.** A finding keeps the markdown that
+  helps a reader (bold and italics, `inline code`, lists, tables, quotes, code blocks in a plain
+  language, and `mermaid` diagrams), but `@mentions` and `#123` references outside code, links,
+  images, HTML, headings and GitHub "suggestion" blocks are turned into plain text, a URL is shown
+  as code, and a code block left open is closed. So a review cannot ping people, link an issue or
+  smuggle in a one-click change. Notes are placed only on lines the pull request changed.
 - **The token stays with Polvo** for reviews and fixes. Only Polvo's own process uses it, to talk
   to GitHub. It is never in an agent's environment, folder or prompt, and it is only ever sent to
   GitHub. A computer run, which the owner starts, gets it lent per command (see
@@ -830,6 +892,11 @@ list everyone whose answers should count, not only that person.
   or what a fix then does. The review step gets the list from version 6 of "Review and fix
   issues" and version 3 of the other two: an automation installed earlier shows an update in
   Automations, and until it is taken its review reads no list.
+- **Linked issues.** An issue the pull request links is given to Vero and the fix run only when
+  someone inside the repository, or the bot account, wrote it. Otherwise they are told only that
+  issue #n is linked and not shown, and nothing of it is read. Of its comments, the last 5 by
+  people inside the repository, the bot account and the accounts in **Who may answer** are given
+  (a fix has no such list: only the first two); others are left out.
 - **Answers to Polvo's questions.** With **Who may answer** empty, whoever resolves the thread
   answers: GitHub lets only someone with write or triage access, or the pull request's author,
   resolve one. The comments read are the resolver's, the pull request author's (both matched by

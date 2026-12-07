@@ -409,16 +409,17 @@ Zero blocks, more than one block, or invalid JSON all mean `failed/invalid_outpu
 
 The body ends with `<!-- polvo:review run=<id> -->`.
 
-**Escaping.** One host function, `toGithubMarkdown(text)`, is used for every agent-sourced string. It runs after `Redact.redact`:
+**Sanitizing.** Every agent-sourced string runs through `Redact.redact` first, then through one of the host's sanitizers in `markdown.ts`. Control and bidi characters are stripped and line endings normalised in all of them.
 
-1. Strip control characters except `\n`, and normalise line endings.
-2. Backslash-escape the markdown metacharacters `` \ ` * _ { } [ ] ( ) # + - . ! | < > ~ ``. That also makes any HTML inert.
-3. Defuse references:
-   - `@` → `@​`, so `@user` and `@org/team` never notify;
-   - `#123` and `GH-123` get the same zero-width break after `#`;
-   - bare URLs become inline code, so there's no autolink.
-4. Never emit a ` ```suggestion ` block.
-5. All structure comes from the host, after escaping: headings, lists, markers, labels.
+- **Agent markdown: an allowlist.** `agentMarkdown(text)` is used for a finding's `body`, `fix` and `decision` and the review's `summary`; `agentInline(text)` for one line of it (a title, a question, an option, a cell of the host's tables). It keeps what helps a reader: bold and italics, inline code, lists, tables, block quotes, and fenced code in a plain language (`mermaid` too). It makes inert everything that acts on GitHub:
+  1. `@user`, `@org/team`, `#123`, `owner/repo#123` and `GH-123` outside code get a zero-width break, so they never notify or link. Code spans are matched as GitHub does, a run with no partner is escaped, and touching backtick runs are kept apart, so text cannot slip out of code.
+  2. Links, images and autolinks: a bare URL becomes inline code, `[` and `]` are escaped. A `|` ends a URL, and a `|` inside code is escaped, so a table cell cannot split a code span.
+  3. HTML: `<` is escaped. `<!--` gets a zero-width break everywhere, in code and in a finding's path too, so no text carries a hidden `<!-- polvo:… -->` marker.
+  4. A ` ```suggestion ` fence, or any info string that is not a plain name, becomes `text`; a fence after a quote or list marker is escaped.
+  5. A heading becomes bold text and a setext underline plain text, so nothing outranks the host's headings; a fence left open is closed, so it cannot swallow what the host writes after it.
+- **Plain text: escape everything.** `toGithubMarkdown(text)` (and `inlineText`) is for text that is never markdown: the owner's in-app answers and host messages. It backslash-escapes the markdown metacharacters `` \ ` * _ { } [ ] ( ) # + - . ! | < > ~ ``, which also makes any HTML inert, defuses references the same way, and makes bare URLs inline code.
+
+The frame comes from the host: headings, the meta rows, separators, the host's tables, `<details>` and the markers.
 
 ---
 
