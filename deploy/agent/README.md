@@ -8,6 +8,11 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 | `bin/gh` | The `gh` shim, first on PATH. Asks the credential broker for a token, runs the real gh with it. |
 | `libexec/gh` | The real gh, pinned by version and sha256 in `deploy/workspace/Dockerfile`. |
 | `libexec/git-credential-polvo` | git's credential helper. Asks the broker on `get`; `store` and `erase` do nothing. |
+| `bin/agent-browser` | From #303, not baked into the image yet: until then use `install-browser.sh`. The `agent-browser` shim. Sets the engine, a short `0700` socket dir per uid and run slot (`/tmp/ab-<uid>-<slot>`), no version check and `--disable-dev-shm-usage` (a value you set wins), then runs the real CLI. |
+| `libexec/agent-browser` | From #303, not baked into the image yet: until then use `install-browser.sh`. The real `agent-browser` CLI, pinned in `browser.pin`. |
+| `libexec/chrome-headless-shell/` | From #303, not baked into the image yet: until then use `install-browser.sh`. Chrome for Testing's `chrome-headless-shell`, the browser engine, pinned in `browser.pin`. |
+| `browser.pin` | Versions and sha256s of `agent-browser`, `chrome-headless-shell` and `micromamba`, for amd64 and arm64. In the repository only. |
+| `install-browser.sh` | In the repository only. Without root: installs `agent-browser` and its engine for one user (`~/.local/share/polvo-browser`, command in `~/.local/bin`), with libraries and fonts from conda-forge only when the box lacks them. Does nothing when its own install of the pin, or the `agent-browser` on PATH, already works. |
 | `hooks/pre-push` | Refuses a push to a protected branch: the default branch, the folder's base branch, `main`, `master`, `dev`, `develop`, `development` and any listed in `POLVO_PROTECTED_BRANCHES` (spaces, commas or newlines; it adds, never removes); deleting or rewriting a branch not under `polvo/` or `agent/`; changes to `.github/workflows/`; tags. |
 
 ## The rules
