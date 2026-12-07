@@ -2,6 +2,95 @@
 
 ## Unreleased
 
+### Server install
+
+- **The memory of each Sandcrab sandbox is a setting.** `POLVO_SANDBOX_MEMORY_MB` in the install
+  folder's `.env` (default 2048) is written into the installed `polvo` template by
+  `polvo sandbox on`, `polvo sandbox repin` and `polvo upgrade`, so an upgrade keeps it; the
+  template's `version` is raised once when the value changes, never on a rerun. The installer's
+  low-memory line and the run limit use the same value.
+- **At most 2 agent runs at once under the sandbox.** The installer and polvo size `POLVO_MAX_RUNS`
+  as the server's memory less Polvo's own limit, divided by the sandbox memory, from 1 to 2 (was
+  up to 4). `polvo upgrade` and `polvo sandbox repin` size again a run limit polvo set; one set by
+  hand in `polvo.env` is kept.
+
+### Agents
+
+- crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- crabagent's billing help now says what is true: an API key is always pay per use, so
+  Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
+  OpenRouter, OpenAI and the others).
+- **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
+  `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
+  on disk), so agents need no download to open a page in a browser. The screenshot step agents
+  use to check their own web work comes in a later change.
+- `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
+  (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
+  and stops the server and the browser when done.
+
+### Review loop
+
+- **Review and fix comments are easier to read.** Each finding is its own block: a heading with
+  its severity, a line with its category and `file:line`, the explanation, then the suggested fix,
+  with a rule between findings and the counts under the summary. Reviewers now write markdown for
+  a reader who is not always an engineer: the impact first, code and paths in `backticks`,
+  snippets in code blocks, and a `mermaid` diagram where a flow is easier seen than read. A fix
+  comment opens with what was added where, then a table of the findings it fixed, their detail
+  folded away when there are several. What could ping someone, link an issue, carry HTML or a
+  "suggestion" block is still turned into plain text.
+- **Reviews and fixes read only the pull request's own change.** When a pull request's branch has
+  another branch merged in that its base does not have (a branch into `main` with `dev` merged
+  in), that branch's work is no longer in the diff the reviewer and the fixer read, so it gets no
+  finding and the fixer leaves it alone. Only work another branch of the repository holds is left
+  out: work merged in from a branch only the author has (or a fork's), and a merge-style
+  `git pull` of the pull request's own branch, stay in the diff. The review summary may mention
+  that merging would bring it into the base. If those branches conflict with the base, or there
+  are more than 8, the diff includes them as before and says so.
+- **A change to who is allowed to do something always comes to you.** A review finding about a
+  permission, owner, role, membership or login check, or a route or action opened to more or fewer
+  callers, is now its own category and always a question for you, whatever label the reviewer
+  gave it: it is never fixed on its own. The review's message says how many were sent to you.
+- **The reviewer and the fixer know what a pull request is for.** Both are now given the
+  repository's `AGENTS.md` as its base branch has it (never the pull request's own version) and
+  the issues the description links with "Closes #n", "Fixes #n", "Resolves #n" or "Part of #n",
+  as data. An issue written by someone outside the repository is not shown, and only comments by
+  people inside the repository (and those listed in Who may answer) are given.
+
+### Work loop
+
+- **The awaiting-owner cap counts every pull request an agent opened.** `work_status` now counts
+  pull request proposals waiting on your approval, and every open pull request the space's agents
+  opened (with `gh pr create` too, after the child is closed or the review loop pushed a fix to
+  it) until it is merged or closed, each once. Drafts are left out, and so are your own pull
+  requests when the GitHub plugin uses your token, and those of a repository it no longer polls.
+
+### Agents
+
+- **An independent child on its own computer is told to push and open its pull request.** Its
+  task used to end with "do not push and do not open a pull request", which contradicted its lead's
+  brief. Now each of the child's runs is told what fits that run: on a computer run, push your own
+  branch, open the pull request into the base branch once your checks pass, never merge; on any
+  other run (its agent's "Work without asking" off, no egress proxy, after a restart) the old line,
+  as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
+  Stacked children keep the old line on every run.
+
+## 0.3.0 (2026-12-06)
+
+Any agent can be the main agent, each chat picks its model, folders and target branches under the
+composer, "/" offers the agent's skills, routine steps can post in a chat you pick, and the review
+loop can be limited to labelled pull requests and refuses fixes that remove tests or permission
+checks.
+
+Upgrading from 0.2.2: `sudo polvo upgrade` finds this release by itself. From the Market, update
+the three ready-made GitHub automations (to versions 4, 4 and 7), the Run the work loop skill (to
+version 9), the ready-made routines you added (Work loop, Morning brief, Morning summary, Plan my
+day, Weekly memory tidy) and the bundled agents; copies you don't update keep working as they are.
+There is one new optional setting, **Only pull requests labelled** under a repository's Advanced
+on the GitHub screen (empty reviews every pull request, as before), and one new optional
+environment variable, `POLVO_PROTECTED_BRANCHES`, which adds branches the push guard refuses. The
+first poll after the upgrade reads each repository's
+open pull requests in full, once.
+
 ### Routines
 
 - **An agent step can post in a chat you pick, not only the main chat.** "Where the conversation
@@ -70,6 +159,25 @@
   to the chat and does not recite them unasked. A call placed outside a chat is unchanged. This
   text goes to OpenRouter with each turn of the call, after redaction.
 
+### Chat
+
+- **Each chat picks its model, folders and target branches under the composer.** The strip under
+  the composer shows the chat's model, its folders (`polvo-bot +2`), how many are behind and the
+  uncommitted changes. Clicking it opens a panel (a sheet on a phone) to pick the program and
+  model, across harnesses or Auto, and up to 1 + 4 folders, each with the branch its `agent/`
+  branch is cut from, syncs from, counts behind against and opens pull requests into; a branch the
+  folder doesn't have is refused. A pick stays with the chat and goes with the next message.
+  Changing the program, the model or the folder the chat starts in asks first, then continues the
+  same chat from the old agent's hand-over note, and a divider says so. "Thinks with" and "Works
+  in" leave the ⋯ menu. A chat with no pick works as before.
+- **The helpers strip shows only open helpers, with their faces.** Closed helpers no longer count
+  or list above the composer, and the strip hides when none is open. Each count shows its agents'
+  faces (up to 3, then "+N"; on a phone, faces and numbers only).
+- **"/" in the composer offers the agent's skills.** After the built-in commands, the list shows
+  the chat agent's skills, each with its name and description; typing narrows it (`/rev` picks
+  `/review`), and a typed skill is marked as a command. On Claude Code, a message that starts with
+  one of the run's skills loads that skill.
+
 ### Agents
 
 - **Any agent can be the main agent.** In an agent's editor, under Advanced, the main agent is
@@ -83,6 +191,11 @@
   made by hand. Routines already added keep the agent they were added with. An agent with direct
   chat off is never the main agent: turning it off on the main agent hands the role to the oldest
   agent that can lead and that you chat with.
+- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
+  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
+  turn costs fewer tokens. Update the agents from the Market to get the new versions.
+- **The main agent's guide to leading children is about a third shorter, with the same rules.**
+  Lines the tools already say are gone; it applies with no update.
 
 ### Work loop
 
@@ -90,14 +203,6 @@
   `Specs per day: <n>` line, 0 to 6, beside `Builds per round`; with no line it stays 3. Specs
   still count toward the routine's daily child limit. The note's template and the first-goals
   chat now write both lines. "Run the work loop" is now version 9: update it from the Market.
-
-### Agents
-
-- **The bundled agents' instructions are about a fifth shorter, with the same rules.** Each
-  agent keeps its voice, hard rules and hand-offs, and leaves procedure to its skills, so every
-  turn costs fewer tokens. Update the agents from the Market to get the new versions.
-- **The main agent's guide to leading children is about a third shorter, with the same rules.**
-  Lines the tools already say are gone; it applies with no update.
 
 ### Fixes
 

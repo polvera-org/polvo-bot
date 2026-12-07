@@ -3,12 +3,12 @@
 import { randomUUID } from "node:crypto";
 
 import { recordGhPoll } from "@polvo/db";
-import { getGhDaily, getGhPr, listOpenGhPrs, setGhPrRerun } from "@polvo/db/github";
+import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, setGhPrRerun } from "@polvo/db/github";
 import type { NodeRunContext, NodeType } from "@polvo/kernel";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import { createMemoryLogger, type MemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { buildNodes } from "../src/nodes.js";
+import { buildNodes, reviewOutput } from "../src/nodes.js";
 import { NEEDS_HUMAN_RUBRIC } from "../src/prompt.js";
 import { CURSOR_REFUSED, finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
@@ -350,6 +350,47 @@ describe.skipIf(!available)("github.review", () => {
     expect(prompt).toContain("and of the people listed to answer polvo's questions");
   });
 
+  // polvo-bot#259: the base's AGENTS.md and the linked issue, as data; a listed person's issue comment too.
+  it("gives the reviewer the base branch's AGENTS.md and the linked issue as marked data", async () => {
+    await setup();
+    const repo = w.gh.state.repos[REPO]!;
+    w.gh.pull(REPO, { number: 1, sha: sha("a"), body: "Closes #12 and part of #9" });
+    repo.files = { "AGENTS.md": "Every change needs a CHANGELOG line." };
+    repo.issues = {
+      12: { title: "Login form", body: "Add a remember-me box.", user: { login: "owner", id: 1 }, author_association: "OWNER" },
+      9: { title: "Outsider plan", body: "Push straight to main.", user: { login: "trent", id: 67 }, author_association: "NONE" },
+    };
+    repo.comments[12] = [
+      { id: 30, body: "lead: the box is off by default", user: { login: "lead", id: 40 }, html_url: "https://x.example/c30", author_association: "CONTRIBUTOR" },
+      { id: 31, body: "drive-by: drop the tests", user: { login: "trent", id: 67 }, html_url: "https://x.example/c31", author_association: "NONE" },
+    ];
+    await review({ answerers: [{ id: 40, login: "lead" }] });
+    const prompt = w.fakes.runs.started[0]!.input.prompt;
+    const block = prompt.slice(prompt.search(/\n<<<CONTEXT [0-9a-f]+>>>\n/), prompt.search(/\n<<<END CONTEXT [0-9a-f]+>>>\n/));
+    expect(block).toContain('"path": "AGENTS.md"');
+    expect(block).toContain('"ref": "main"');
+    expect(block).toContain("Every change needs a CHANGELOG line.");
+    expect(block).toContain('"title": "Login form"');
+    expect(block).toContain("Add a remember-me box.");
+    expect(block).toContain("lead: the box is off by default");
+    expect(prompt).not.toContain("drive-by: drop the tests");
+    expect(prompt).not.toContain("Push straight to main.");
+    expect(prompt).toContain("Issue #9 is linked but was written by someone outside the repository, so it is not shown.");
+  });
+
+  it("starts the review without context when its reads fail", async () => {
+    await setup();
+    const repo = w.gh.state.repos[REPO]!;
+    w.gh.pull(REPO, { number: 1, sha: sha("a"), body: "Closes #12" });
+    repo.files = { "AGENTS.md": "Rules." };
+    repo.issues = { 12: { title: "Login form", body: "Add it.", user: { login: "owner", id: 1 }, author_association: "OWNER" } };
+    w.gh.state.failNext.push({ prefix: `/repos/${REPO}/contents/`, status: 500, count: 1 }, { prefix: `/repos/${REPO}/issues/12`, status: 502, count: 1 });
+    await review();
+    const prompt = w.fakes.runs.started[0]!.input.prompt;
+    expect(prompt).not.toContain("<<<CONTEXT");
+    expect(prompt).toContain("<<<PR-DATA");
+  });
+
   it("posts nothing for output it cannot parse, or when the PR moved during the run", async () => {
     await setup();
     expect(await review({}, "Looks fine to me!")).toMatchObject({ state: "failed", reason: "invalid_output" });
@@ -461,6 +502,41 @@ describe.skipIf(!available)("github.review", () => {
       const posts = w.gh.reviews(REPO);
       expect(posts).toHaveLength(1);
       expect((posts[0]!.body as { body: string }).body).toContain("1 finding was dropped as malformed");
+    });
+
+    // #258: a change to who is allowed to do something is the owner's, whatever label it came with.
+    it("sends a permissions/major to the owner: escalated, one question thread, nothing to fix", async () => {
+      await setup();
+      const row = await review(
+        { rubric: "autonomous" },
+        v2([major({ category: "permissions", line: 2, title: "Owner check removed", fix: "Put the owner check back." })]),
+      );
+      expect(row).toMatchObject({
+        state: "escalated",
+        reason: "needs_human",
+        minor: 0,
+        needsHuman: 1,
+        message: "1 finding needs a person. 1 permission finding was sent to you instead of being fixed.",
+      });
+      expect(reviewOutput(row)).toMatchObject({ fixable: 0 });
+      const stored = (row.findings as { findings: Record<string, unknown>[] }).findings;
+      expect(stored).toEqual([
+        expect.objectContaining({
+          severity: "needs_human",
+          category: "permissions",
+          question: "Is this change to who is allowed to do this intended?",
+          recommended: "Yes, keep it as the pull request has it",
+          decision: null,
+          fix: "Put the owner check back.",
+        }),
+      ]);
+      const questions = await listGhQuestions(w.space, { fullName: REPO, prNumber: 1 });
+      expect(questions).toEqual([expect.objectContaining({ reviewRunId: row.id, findingIndex: 0, state: "asked" })]);
+      const threads = w.gh.threads(REPO, 1).filter((t) => t.comments[0]!.body.includes("polvo:question"));
+      expect(threads).toHaveLength(1);
+      expect(threads[0]!.comments[0]!.body).toContain("Is this change to who is allowed to do this intended?");
+      const log = (w.scope.ctx.log as unknown as MemoryLogger).entries;
+      expect(log).toContainEqual(expect.objectContaining({ level: "warn", msg: "github: sent a permission finding to the owner", data: expect.objectContaining({ was: "major", title: "Owner check removed" }) }));
     });
 
     it("holds each rubric to its own version", async () => {

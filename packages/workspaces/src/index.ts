@@ -108,6 +108,8 @@ export type {
 export {
   MEMORY_DIFF_MAX_FILES,
   MEMORY_LIST_MAX_FILES,
+  MEMORY_MERGE_MAX_BYTES,
+  MEMORY_MERGE_MAX_FILES,
   MEMORY_UNDO_MAX_FILES,
 } from "./memory-history.js";
 export type {
@@ -119,6 +121,15 @@ export type {
   UndoMemoryInput,
   UndoMemoryResult,
 } from "./memory-history.js";
+export type {
+  CopyMemoryInput,
+  CopyMemoryResult,
+  MemoryTree,
+  MemoryTreeInput,
+  MemoryWriteResult,
+  ReplaceMemoryInput,
+  RestoreMemoryInput,
+} from "./memory-merge.js";
 
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";

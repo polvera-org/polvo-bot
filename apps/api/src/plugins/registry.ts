@@ -31,6 +31,7 @@ import {
   setupTokenCommand,
 } from "@polvo/plugin-claude";
 import { CODEX_PIN, codexLoginRecipe, codexPlugin } from "@polvo/plugin-codex";
+import { crabagentPlugin } from "@polvo/plugin-crabagent";
 import {
   CURSOR_CLI_PIN,
   createCursorHarness,
@@ -102,8 +103,10 @@ export interface FirstPartyOverrides {
 /** The plugins this host ships, in load order. `bundles` is the core catalog (the market). */
 export function firstPartyPlugins(o: FirstPartyOverrides = {}): Plugin[] {
   return [
-    // Codex and Antigravity are off until the owner switches them on (`defaultEnabled: false`).
-    ...(o.harnesses ?? [claudePlugin, cursorPlugin, codexPlugin, antigravityPlugin]),
+    // Codex, Antigravity and crabagent are off until the owner switches them on
+    // (`defaultEnabled: false`). crabagent has no install recipe and no sign-in: its binary is
+    // named by POLVO_CRABAGENT_BIN or its own setting, its key is a secret field.
+    ...(o.harnesses ?? [claudePlugin, cursorPlugin, codexPlugin, antigravityPlugin, crabagentPlugin]),
     o.slack ?? slackPlugin,
     o.research ?? createResearchPlugin(),
     // GitHub reads POLVO_GITHUB_API_BASE / _GIT_BASE from the host env at load (tests: the fake).

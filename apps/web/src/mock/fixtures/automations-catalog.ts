@@ -2380,7 +2380,7 @@ export const fullEditorCatalog: EditorCatalog = {
           awaitingOwnerCap: {
             default: 6,
             description:
-              "No new work while this many things wait on the owner (review items, approvals, open pull requests of children). Default 6.",
+              "No new work while this many things wait on the owner (review items, approvals, pull request proposals, open pull requests agents opened). Default 6.",
             type: "integer",
             minimum: 0,
             maximum: 100,

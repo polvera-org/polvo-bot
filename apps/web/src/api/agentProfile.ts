@@ -1,4 +1,4 @@
-import type { AgentPauseInput, AgentProfileDto, AgentStatusDto } from "@polvo/shared";
+import type { AgentPauseInput, AgentProfileDto, AgentSkillDto, AgentStatusDto } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
 import { ApiError, request } from "./client";
@@ -6,12 +6,16 @@ import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type AgentProfileData = AgentProfileDto;
 export type AgentStatus = AgentStatusDto;
+export type AgentSkill = AgentSkillDto;
 
 const path = (id: string) => `/agents/${encodeURIComponent(id)}`;
 
 export const getAgentProfile = (id: string) => request<AgentProfileData>(`${path(id)}/profile`);
 export const listAgentStatus = async () =>
   (await request<{ items: AgentStatus[] }>("/agent-status")).items;
+/** The agent's skills, name and description, as "/" in the composer offers them. */
+export const listAgentSkills = async (id: string) =>
+  (await request<{ items: AgentSkill[] }>(`${path(id)}/skills`)).items;
 export const setAgentPaused = (id: string, body: AgentPauseInput) =>
   request<AgentStatus>(`${path(id)}/pause`, { method: "POST", body });
 
@@ -31,6 +35,9 @@ export function isPausedRefusal(err: unknown): boolean {
 
 export const useAgentProfile = (id: string) =>
   useSpaceQuery(["agent-profile", id], () => getAgentProfile(id), id !== "");
+/** Under "agent-profile": an edit of the agent (its skills) refreshes it. */
+export const useAgentSkills = (id: string) =>
+  useSpaceQuery(["agent-profile", id, "skills"], () => listAgentSkills(id), id !== "");
 export const useAgentStatus = () => useSpaceQuery(["agent-profile", "status"], listAgentStatus);
 
 /** Pause or resume. Refreshes the profile and the list. */

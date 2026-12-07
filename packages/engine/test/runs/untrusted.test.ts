@@ -119,6 +119,9 @@ describe.skipIf(!reachable)("untrusted runs", () => {
     expect(req.instructions).not.toContain("private note");
     expect(req.instructions).toMatch(/nobody has vetted/);
     expect(req.instructions).toMatch(/CLAUDE\.md/);
+    // polvo-bot#257: the diff is the change's own commits; other branches merged in are listed.
+    expect(req.instructions).toContain("The diff holds only the change's own commits");
+    expect(req.instructions).toContain("meta.json lists those commits as mergedIn");
     expect(seen).toEqual({ claude: false, dotClaude: false, diff: true, shared: false });
     expect(existsSync(req.workdir)).toBe(false);
     const session = await getSession(t.space, started.sessionId);

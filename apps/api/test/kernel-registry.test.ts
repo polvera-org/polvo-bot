@@ -31,17 +31,17 @@ describe("plugin registry (H-06)", () => {
 
   it("no route names a first-party plugin id to branch on", () => {
     const offenders = sources(path.join(SRC, "modules"))
-      .filter((f) => /===?\s*["'](slack|claude|cursor|codex|antigravity|research)["']/.test(readFileSync(f, "utf8")))
+      .filter((f) => /===?\s*["'](slack|claude|cursor|codex|antigravity|crabagent|research)["']/.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(SRC, f));
     expect(offenders).toEqual([]);
   });
 
-  it("ships four harness plugins; Codex and Antigravity are off until switched on", () => {
+  it("ships five harness plugins; Codex, Antigravity and crabagent are off until switched on", () => {
     const harnesses = firstPartyPlugins().filter((p) => p.manifest.provides.includes("harness"));
-    expect(harnesses.map((p) => p.manifest.id)).toEqual(["claude", "cursor", "codex", "antigravity"]);
+    expect(harnesses.map((p) => p.manifest.id)).toEqual(["claude", "cursor", "codex", "antigravity", "crabagent"]);
     expect(harnesses.filter((p) => p.manifest.defaultEnabled).map((p) => p.manifest.id)).toEqual(["claude"]);
     // Approvals ask unless the owner says otherwise; Claude Code stays on its CLI transport.
-    for (const id of ["claude", "codex", "antigravity"]) {
+    for (const id of ["claude", "codex", "antigravity", "crabagent"]) {
       const fields = harnesses.find((p) => p.manifest.id === id)!.manifest.settings?.fields ?? [];
       expect(fields.find((f) => f.key === "approvals")).toMatchObject({ kind: "select", default: "ask" });
     }

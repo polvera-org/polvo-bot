@@ -1,6 +1,6 @@
 // The fake GitHub's git helpers: git with no user or system config, and a commit of given files.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** git with no user or system config, as a fixed author. Throws on failure. */
@@ -22,10 +22,14 @@ export function runGit(cwd: string, ...args: string[]): string {
   return r.stdout.trim();
 }
 
-/** Writes the files in a work tree and commits them; answers the new sha. */
-export function commitFiles(work: string, files: Record<string, string>, message: string): string {
+/** Writes the files in a work tree (a null one is deleted) and commits them; answers the new sha. */
+export function commitFiles(work: string, files: Record<string, string | null>, message: string): string {
   for (const [rel, body] of Object.entries(files)) {
     const file = join(work, rel);
+    if (body === null) {
+      rmSync(file, { force: true });
+      continue;
+    }
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, body);
   }

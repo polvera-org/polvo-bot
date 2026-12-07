@@ -70,8 +70,14 @@ The agent's computer has its own folder, `/opt/polvo/agent`, root-owned, read an
 every run user: the GitHub CLI pinned by version and sha256 per architecture (`GH_VERSION`,
 `GH_SHA256_AMD64`, `GH_SHA256_ARM64` in the Dockerfile) at `libexec/gh`, and from
 [`../agent/`](../agent/README.md) the `gh` shim (`bin/gh`), git's credential helper
-(`libexec/git-credential-polvo`), the `pre-push` hook (`hooks/`) and the rules (`README.md`). The
-shim and the hook are guidance, not a security control.
+(`libexec/git-credential-polvo`), the `pre-push` hook (`hooks/`) and the rules (`README.md`); and
+the browser agents take screenshots with: `agent-browser` (`libexec/agent-browser`, its shim
+`bin/agent-browser`, linked from `/usr/local/bin` for runs without `/opt/polvo/agent/bin` on PATH)
+and Chrome for Testing's `chrome-headless-shell` (`libexec/chrome-headless-shell/`), both pinned by
+version and sha256 per architecture in [`../agent/browser.pin`](../agent/browser.pin). Their shared
+libraries and fonts are Debian packages of the `base` stage, and the build fails when `ldd` finds a
+library missing, when there is no font, or when `agent-browser` cannot screenshot a page as a pool
+user. The shim and the hook are guidance, not a security control.
 
 Node is 26 (`node:26-bookworm-slim`), which has no corepack. pnpm is installed at build time with
 `npm install -g`, at the version `package.json`'s `packageManager` pins (read from the file, so a
@@ -91,7 +97,7 @@ needs a line there.
 pushes `ghcr.io/polvera-org/polvo:<version>`, one manifest for both, with provenance and SBOM
 attestations. It runs on a tag `v<version>` (or by hand, given the version), never on pull
 requests. `<version>` must equal the version the API reports (`API_VERSION` in
-`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.2.2 today); the root
+`apps/api/src/compose.ts`, what `/health` and `/api/about` return; 0.3.0 today); the root
 `package.json` says 0.0.0 and is not used. A release therefore needs: `API_VERSION` raised, and
 `DEFAULT_VERSION` in `install.sh` with it (a test holds them equal), that commit tagged
 `v<version>`, and the tag pushed. A version already published is refused, so a tag
@@ -122,12 +128,19 @@ sandboxed path is refused on arm64 for now.
 
 A run by hand must run on the tag itself ("Use workflow from: `v<version>`"); a run from a branch
 is refused, and so is a version for which either image is already tagged. Every job that pushes
-or writes (`build` and `template`, which push untagged digests, `publish` and `release`) runs in
-the GitHub environment `release`, so nothing reaches the registry before its rules pass; the
+or writes runs in a GitHub environment, so nothing reaches the registry before its rules pass; the
 workflow's own tag check is not a gate, since a tag runs its own commit's copy of the workflow.
-The environment's protection is set in the repository's settings, not by the workflow: required
-reviewers on the environment, deployments only from tags `v*`, and a tag ruleset that lets only
-maintainers create, move or delete `v*` tags. All three are in place.
+`build` and `template` (which push untagged digests) and `release` run in `release-push`
+(deployments only from tags `v*`, no reviewers); `publish` runs in `release` (tags `v*` and
+required reviewers), so a run waits for one approval, after every build and test and before any
+version tag. The environments' protection is set in the repository's settings, not by the
+workflow, alongside a tag ruleset that lets only maintainers create, move or delete `v*` tags.
+Both environments must exist with their `v*` rule before a tag is pushed: GitHub creates an
+environment a job names on first use, with no rules, and then anyone who can push a tag can push
+digests and publish a release. `release` (with its reviewers and `v*` rule) and the tag ruleset
+are in place; `release-push` is new with the single-approval flow and is not yet confirmed to
+exist, so create it before the next tag. This flow (one approval, the release published
+directly) has not run on a tag yet.
 
 Whether the packages (`polvo`, `polvo-isolation`) are public is the owner's decision (design D1),
 set in each package's settings on GitHub, not by the workflow. Both are public, so an install
@@ -157,9 +170,9 @@ image's digest from `publish` and the template's from `template`:
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
-signature bundle `SHA256SUMS.sigstore.json` to a **draft** release `v<version>`. The owner reads
-it and publishes it; nothing can be fetched from a draft. A version with a pre-release part
-(`0.2.0-rc.1`) is drafted as a pre-release, which GitHub's `latest` (the install command's, and
+signature bundle `SHA256SUMS.sigstore.json` to a release `v<version>`, published directly (the
+owner's approval at `publish` is the last manual step). A version with a pre-release part
+(`0.2.0-rc.1`) is published as a pre-release, which GitHub's `latest` (the install command's, and
 `polvo upgrade`'s with no version) never serves. The release notes carry both images'
 digests and the commands below. Artifact attestations on a private repository need GitHub
 Enterprise Cloud; on a public one they are free.
@@ -862,6 +875,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_NET_GATEWAY` | `172.30.44.1` | Its gateway: every request through a published port comes from it. |
 | `POLVO_TRUSTED_PROXY` | `POLVO_NET_GATEWAY` | The API's trusted proxies. The API refuses loopback in the container, `192.168.65.1` and anything wider than /24. |
 | `POLVO_MEMORY` | `6g` | The container's memory cap (`/tmp`, 2 GB of tmpfs, counts against it). |
+| `POLVO_SANDBOX_MEMORY_MB` | `2048` | Memory of each sandbox under `sandcrab` isolation, in MB (512 or more). `polvo sandbox on`, `polvo sandbox repin` and `polvo upgrade` write it into the installed template (its `version` is raised once, when the value changes) and size a run limit polvo set with it; a `POLVO_MAX_RUNS` set by hand is kept. |
 | `POLVO_CPUS` | `0` (no cap) | A CPU cap, like `2`. |
 | `POLVO_CONFIG_DIR` | `.` | Folder of `polvo.env`, `postgres.env` and `test-postgres.env`. |
 | `POLVO_DATA_VOLUME` | `polvo_data` | Volume mounted at `/var/lib/polvo`. Not used with `compose.sandcrab.yaml`. |
@@ -1094,7 +1108,7 @@ installing it (the questions, the proxy or Tailscale, the claim, the sandbox, tr
   `install.sh` has the release's pins (a clone's has none). The default is yes, or no under
   3.5 GiB of memory (a server sold as 4 GB reports about 3.8 GiB, so it gets yes). Chosen, it is
   turned on after the wall check with `polvo sandbox on --yes`, and `POLVO_MAX_RUNS` is sized so
-  `POLVO_MEMORY` plus 2 GB a run fits in memory (1 to 4); `.env` records the value written as
+  `POLVO_MEMORY` plus `POLVO_SANDBOX_MEMORY_MB` (2 GB by default) a run fits in memory (1 to 2); `.env` records the value written as
   `POLVO_MAX_RUNS_AUTO`, so `polvo sandbox on|off` may size it again (never a value set by hand;
   `on` warns in one line when the value it keeps is above the formula's).
   When it fails and polvo falls back (`polvo sandbox on` exit 10 or 11), polvo runs on `users`; the

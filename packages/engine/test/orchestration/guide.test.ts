@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { Sessions } from "@polvo/kernel";
 
-import { createBudgetService, createDelegation, leadGuide } from "../../src/index.js";
+import { childGuide, createBudgetService, createDelegation, leadGuide } from "../../src/index.js";
 import { handOff } from "../delegation/support.js";
 import { owner } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -116,6 +116,51 @@ describe("leadGuide", () => {
   });
 });
 
+// An open child's runs (#308): the line follows the child's own run, decided per run.
+describe("childGuide", () => {
+  const PUSHES = "push your own branch with an explicit refspec";
+  const NO_PUSH = "Do not push and do not open a pull request: your lead merges your work";
+
+  it("an independent child on a computer run pushes its branch and opens its pull request", () => {
+    const g = childGuide({ kind: "independent", computer: true })!;
+    expect(g).toContain(PUSHES);
+    expect(g).toContain("never the base branch or a tag");
+    expect(g).toContain(
+      "once your checks pass open its pull request into the base branch with gh pr create",
+    );
+    expect(g).toContain("Never merge");
+    expect(g).not.toMatch(/do not push|do not open a pull request|ready for one/i);
+  });
+
+  it("an independent child on any other run does not push: its lead proposes the pull request", () => {
+    for (const g of [
+      childGuide({ kind: "independent", computer: false })!,
+      childGuide({ kind: "independent" })!,
+    ]) {
+      expect(g).toContain(NO_PUSH);
+      expect(g).toContain("proposes it as a pull request the owner approves");
+      expect(g).not.toContain("gh pr create");
+    }
+  });
+
+  it("a stacked child never pushes, on any run", () => {
+    for (const computer of [false, true]) {
+      const g = childGuide({ kind: "stacked", computer })!;
+      expect(g).toContain(NO_PUSH);
+      expect(g).not.toContain("gh pr create");
+    }
+  });
+
+  it("a scratch child gets none: it has no repository", () => {
+    expect(childGuide({ kind: "scratch", computer: true })).toBeNull();
+    expect(childGuide({ kind: "scratch" })).toBeNull();
+  });
+
+  it("is not the lead's guide", () => {
+    expect(childGuide({ kind: "independent", computer: true })).not.toContain("## Leading children");
+  });
+});
+
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
@@ -171,6 +216,30 @@ describe.skipIf(!reachable)("who gets the guide", () => {
     expect(child.lastRunId).toBeTruthy();
     expect(instructionsOf(sent.runId)).toContain("## Leading children");
     expect(instructionsOf(child.lastRunId!)).not.toContain("## Leading children");
+    // It gets the child's guide instead (#308): a stacked child does not push.
+    expect(
+      instructionsOf(child.lastRunId!).endsWith(`\n\n${childGuide({ kind: "stacked" })}`),
+    ).toBe(true);
+  });
+
+  it("an independent child's standard run gets the child guide for its own run: no push", async () => {
+    const lead = await t.lead();
+    const kid = await t.member("Kid");
+    await t.line(lead, kid);
+    t.script(lead, [
+      spawnStep({ agent: kid.name, task: "on its own", title: "indie", base: "branch" }),
+      ...reply(),
+    ]);
+    t.script(kid, reply("done"));
+    const sent = await t.ask(lead);
+    await t.done(sent.runId);
+    await t.settle();
+    const child = await t.childOf(sent.threadId, "indie");
+    expect(child.kind).toBe("independent");
+    expect(child.lastRunId).toBeTruthy();
+    const text = instructionsOf(child.lastRunId!);
+    expect(text.endsWith(`\n\n${childGuide({ kind: "independent", computer: false })}`)).toBe(true);
+    expect(text).not.toContain("gh pr create");
   });
 
   it("a lead that is delegated to, as a helper, does not", async () => {

@@ -27,22 +27,29 @@ export const useSkills = () => useSpaceQuery(["skills"], listSkills);
 export const useSkill = (id: string) =>
   useSpaceQuery(["skills", id], () => getSkill(id), id !== "");
 
+/**
+ * After a skill changes: the skills list, and every agent's skills (`useAgentSkills`, under
+ * "agent-profile"), so the composer offers and marks the names the next run will have.
+ */
+const skillsAndAgents = (invalidate: ReturnType<typeof useInvalidateSpace>) =>
+  Promise.all([invalidate("skills"), invalidate("agent-profile")]).then(() => undefined);
+
 export function useCreateSkill() {
   const invalidate = useInvalidateSpace();
-  return useMutation({ mutationFn: createSkill, onSuccess: () => invalidate("skills") });
+  return useMutation({ mutationFn: createSkill, onSuccess: () => skillsAndAgents(invalidate) });
 }
 
 export function useUpdateSkill() {
   const invalidate = useInvalidateSpace();
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: SkillPatch }) => updateSkill(id, patch),
-    onSuccess: () => invalidate("skills"),
+    onSuccess: () => skillsAndAgents(invalidate),
   });
 }
 
 export function useDeleteSkill() {
   const invalidate = useInvalidateSpace();
-  return useMutation({ mutationFn: deleteSkill, onSuccess: () => invalidate("skills") });
+  return useMutation({ mutationFn: deleteSkill, onSuccess: () => skillsAndAgents(invalidate) });
 }
 
 /** "Help me write it". Answers 503 `not_configured` when no key is set. */
