@@ -532,6 +532,29 @@ install made as a normal user keeps its data in Docker volumes and cannot turn i
 More on Sandcrab itself: [deploy/sandcrab](../deploy/sandcrab/README.md) and
 [security.md](security.md#sandcrab-sandboxes-one-per-harness-run).
 
+## Agent harnesses
+
+A harness is the coding agent an agent runs on. Claude Code is the one switched on from the
+start; the others are off until you switch them on under **Plugins**. The agent CLIs you install
+from a harness's page go into `/opt/polvo-harness`.
+
+### crabagent
+
+crabagent is Sandcrab's own coding agent. It is off until you switch it on, and a server install
+cannot run it yet:
+
+- There is no install recipe. The binary must be inside Polvo's container, named by
+  `POLVO_CRABAGENT_BIN` in `polvo.env` or by the plugin's **crabagent binary** setting.
+- crabagent makes a sandbox of its own for each conversation, with the backend chosen in its
+  settings (no default: no run starts until one is chosen). `libkrun` needs `/dev/kvm` and
+  `docker` needs the Docker socket inside Polvo's container, and the install's compose files give
+  it neither.
+- Its key is the **API key** of the **Model provider** chosen in its settings (OpenRouter by
+  default), billed per use: runs count against your budgets like any other API key.
+
+What it needs on the computer, every setting and what was checked against the real binary:
+[packages/plugins/crabagent](../packages/plugins/crabagent/README.md).
+
 ## Upgrade and roll back
 
 ```sh

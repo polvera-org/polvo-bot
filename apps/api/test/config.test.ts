@@ -316,6 +316,7 @@ const ROWS: Row[] = [
   { name: "POLVO_CLAUDE_ACP_BIN", pick: (c) => c.harness.bins["claude-acp"] ?? null, valid: ["/opt/acp/index.js", "/opt/acp/index.js"], empty: value(null) },
   { name: "POLVO_CODEX_BIN", pick: (c) => c.harness.bins.codex ?? null, valid: ["/opt/codex", "/opt/codex"], empty: value(null) },
   { name: "POLVO_ANTIGRAVITY_BIN", pick: (c) => c.harness.bins.antigravity ?? null, valid: ["/opt/agy", "/opt/agy"], empty: value(null) },
+  { name: "POLVO_CRABAGENT_BIN", pick: (c) => c.harness.bins.crabagent ?? null, valid: ["/opt/crabagent", "/opt/crabagent"], empty: value(null) },
   {
     name: "POLVO_BUILD_PATH",
     pick: (c) => c.harness.buildPath,

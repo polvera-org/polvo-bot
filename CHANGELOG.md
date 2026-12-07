@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Agents
+
+- crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+
 ### Review loop
 
 - **Reviews and fixes read only the pull request's own change.** When a pull request's branch has

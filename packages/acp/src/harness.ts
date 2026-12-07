@@ -83,7 +83,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
           return refused(`${profile.id}: could not prepare the run (${errorMessage(err)})`);
         }
         const driver = createAcpDriver({ req: prepared.req, profile, options: o, mode });
-        return launchAcp({ req: r, prepared: prepared.prepared, name: profile.id, driver, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}) });
+        return launchAcp({ req: r, prepared: prepared.prepared, name: profile.id, driver, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(profile.placement ? { placement: profile.placement } : {}) });
       });
     } catch (err) {
       return failedHandle(`${profile.id}: could not read the sign-in (${errorMessage(err)})`);

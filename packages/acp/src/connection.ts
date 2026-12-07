@@ -13,7 +13,7 @@ import type { HarnessTransport } from "@polvo/kernel/harness";
 /** The answer to one request, as a value: a JSON-RPC error, a timeout, or a peer that went away. */
 export type RpcResult<T> =
   | { ok: true; value: T }
-  | { ok: false; kind: "error"; code: number; message: string }
+  | { ok: false; kind: "error"; code: number; message: string; data?: unknown }
   | { ok: false; kind: "timeout" | "closed"; code: null; message: string };
 
 export interface AcpConnection {
@@ -114,7 +114,7 @@ export function openConnection(
       (err: unknown): RpcResult<T> => {
         if (conn.signal.aborted || !(err instanceof RequestError))
           return { ok: false, kind: "closed", code: null, message: "the agent went away" };
-        return { ok: false, kind: "error", code: err.code, message: err.message };
+        return { ok: false, kind: "error", code: err.code, message: err.message, ...(err.data !== undefined ? { data: err.data } : {}) };
       },
     );
     try {

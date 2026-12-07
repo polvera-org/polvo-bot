@@ -114,7 +114,7 @@ async function play(steps) {
       process.exit(step.exit);
     } else if (step.error) return { error: step.error };
     else if (step.stop) {
-      return { stopReason: step.stop, ...(step.usage ? { usage: step.usage } : {}) };
+      return { stopReason: step.stop, ...(step.usage ? { usage: step.usage } : {}), ...(step.meta ? { _meta: step.meta } : {}) };
     }
   }
   return null;

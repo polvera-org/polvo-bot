@@ -87,7 +87,7 @@ export function promptText(
 }
 
 /** The default reading of a JSON-RPC error, after the profile's own. */
-export function classify(profile: AcpProfile, err: { code: number; message: string }): AcpFailure | null {
+export function classify(profile: AcpProfile, err: { code: number; message: string; data?: unknown }): AcpFailure | null {
   const own = profile.classifyError?.(err);
   if (own) return own;
   if (err.code === AUTH_REQUIRED || /auth(entication|orization)? required/i.test(err.message))
@@ -197,7 +197,7 @@ function sessionParams(ctx: Ctx): Record<string, unknown> {
   const meta = profile.sessionMeta({ req, mode, options });
   // The skills folder `local.ts` wrote: the agent reads `.agents/skills` in each extra folder.
   const skills = acpSkillsRoot(req, profile);
-  const extra = [...(req.extraDirs ?? []), ...(skills ? [skills] : [])];
+  const extra = [...new Set([...(req.extraDirs ?? []), ...(skills ? [skills] : []), ...(profile.sessionDirs?.(req) ?? [])])];
   return {
     cwd: req.workdir,
     ...(extra.length ? { additionalDirectories: extra } : {}),
@@ -359,7 +359,8 @@ async function prompt(ctx: Ctx): Promise<void> {
   const { text, deniedLast } = ctx.state;
   // An agent ends the turn itself after a refusal (Codex: `cancelled`): the session goes on.
   const ok = stopReason === "end_turn" || stopReason === "cancelled";
-  const reply = text || (deniedLast ? `Stopped: ${deniedLast}` : "");
+  const why = ok ? null : (ctx.profile.stopMessage?.(r.value) ?? null);
+  const reply = why ?? (text || (deniedLast ? `Stopped: ${deniedLast}` : ""));
   finish(ctx, { kind: "result", ok, text: reply, stopReason });
 }
 
