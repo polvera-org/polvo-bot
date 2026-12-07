@@ -15,7 +15,7 @@ They do **not** cover the polvo software you download and run yourself. See sect
 
 ## 2. The open-source software has its own license
 
-polvo is open-source software, released under the GNU Affero General Public License, version 3 (AGPL-3.0). If you download, run, change, or share the code, the license governs that, not these terms. You can read it in the LICENSE file of the source repository, https://github.com/polvera-org/polvo-bot.
+polvo is open-source software, released under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). If you download, run, change, or share the code, the license governs that, not these terms. You can read it in the LICENSE file of the source repository, https://github.com/polvera-org/polvo-bot.
 
 Nothing here takes away a right the license gives you, or adds a condition the license doesn't have.
 
@@ -52,7 +52,9 @@ Please don't:
 
 ## 8. Names and content
 
-"polvo", "Polvera", the logo, and the characters (Polvo, Ori, Mila, Pixel, Pena, Iza) are ours. The source code's license (section 2) governs the code. The AGPL doesn't grant use of our names or logo to brand your own product. The website's text and artwork are not licensed for reuse unless a file says otherwise.
+The names "polvo" and "Polvera", the names of polvo's agents, and the logo are our marks. The AGPL doesn't grant use of them to brand your own product (AGPL section 7(e) lets us decline trademark rights).
+
+The website's source, including its text, and the character drawings (made by code in the repository) are under the AGPL like the rest of the repository (section 2). Third-party parts, such as fonts and icons, keep their own licences, listed in the repository's licensing notes.
 
 ## 9. No warranties
 
