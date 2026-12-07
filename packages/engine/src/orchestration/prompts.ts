@@ -2,25 +2,38 @@
 // the message that wakes a lead with its children's news (design 11.5).
 import { randomBytes } from "node:crypto";
 
-import type { ChildState } from "@polvo/db";
+import type { ChildKind, ChildState } from "@polvo/db";
 
+/**
+ * The task a child gets. Its last line says how the child's work leaves its copy (#308): a stacked
+ * child is merged by its lead; an independent child goes out as a pull request, which the lead
+ * proposes, or, on a computer run (design 7.1, no proposal tools), the child pushes and opens.
+ */
 export function taskMessage(p: {
   leadAgent: string;
   leadChat: string;
   branch: string | null;
-  /** A child with no folder: it works in a scratch folder, and its report is the result. */
-  scratch?: boolean;
+  /**
+   * Scratch: no folder; it works in a scratch folder, and its report is the result. Left out: a
+   * stacked child.
+   */
+  kind?: ChildKind;
+  /** The lead's run is a computer run, so the child's is too (its grants are inherited). */
+  computer?: boolean;
   task: string;
   context?: string;
 }): string {
-  const where = p.scratch
+  const scratch = p.kind === "scratch";
+  const where = scratch
     ? "You have no repository: this folder is your own scratch space, and nothing in it is merged."
     : p.branch
       ? `This folder is your own copy, on the branch ${p.branch}. Nobody else edits it.`
       : "This folder is your own copy. Nobody else edits it.";
-  const end = p.scratch
+  const end = scratch
     ? `When you are done, end with your full answer: your report is the result ${p.leadAgent} gets, so put everything it needs in it, and say what you are unsure of.`
-    : `When you are done, end with a short report: what you changed, how you checked it, and what is left. Do not push and do not open a pull request: ${p.leadAgent} merges your work, or proposes it as a pull request the owner approves. If you are asked for a pull request, say in your report that the work is ready for one.`;
+    : p.kind === "independent" && p.computer
+      ? "When you are done, push your own branch with an explicit refspec (never the base branch or a tag), and once your checks pass open its pull request into the base branch with gh pr create. Never merge: the owner does. Then end with a short report: what you changed, how you checked it, the pull request, and what is left."
+      : `When you are done, end with a short report: what you changed, how you checked it, and what is left. Do not push and do not open a pull request: ${p.leadAgent} merges your work, or proposes it as a pull request the owner approves. If you are asked for a pull request, say in your report that the work is ready for one.`;
   const context = p.context?.trim();
   return [
     `You are working for ${p.leadAgent}, who leads the chat "${p.leadChat}". ${where}`,

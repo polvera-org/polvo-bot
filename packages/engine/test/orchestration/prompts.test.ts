@@ -3,7 +3,12 @@
 // host's own report messages start by themselves after a restart.
 import { describe, expect, it } from "vitest";
 
-import { fenceText, reportMessage, reportNonce } from "../../src/orchestration/prompts.js";
+import {
+  fenceText,
+  reportMessage,
+  reportNonce,
+  taskMessage,
+} from "../../src/orchestration/prompts.js";
 import { isReportMessage } from "../../src/orchestration/reports.js";
 
 const entry = (report: string, more: Partial<{ title: string; agentName: string }> = {}) => ({
@@ -16,6 +21,50 @@ const entry = (report: string, more: Partial<{ title: string; agentName: string 
 
 /** How often `needle` occurs in `hay`. */
 const count = (hay: string, needle: string) => hay.split(needle).length - 1;
+
+const task = (more: Partial<Parameters<typeof taskMessage>[0]> = {}) =>
+  taskMessage({ leadAgent: "Ori", leadChat: "Ori", branch: "agent/x", task: "Fix it.", ...more });
+
+const NO_PUSH = "Do not push and do not open a pull request: Ori merges your work";
+
+// The closing line says how the child's work leaves its copy (#308): a stacked child is merged
+// by its lead; an independent child goes out as a pull request, which a computer run opens itself.
+describe("taskMessage closing line", () => {
+  it("a stacked child: no push, no pull request, its lead merges", () => {
+    for (const computer of [false, true]) {
+      const text = task({ kind: "stacked", computer });
+      expect(text).toContain(NO_PUSH);
+      expect(text).not.toContain("gh pr create");
+    }
+  });
+
+  it("an independent child on a run with proposal tools: no push, its lead proposes the pull request", () => {
+    const text = task({ kind: "independent", computer: false });
+    expect(text).toContain(NO_PUSH);
+    expect(text).toContain("proposes it as a pull request the owner approves");
+  });
+
+  it("an independent child on a computer run pushes its branch and opens its pull request", () => {
+    const text = task({ kind: "independent", computer: true });
+    expect(text).not.toMatch(/do not push|do not open a pull request|ready for one/i);
+    expect(text).toContain("push your own branch with an explicit refspec");
+    expect(text).toContain("never the base branch or a tag");
+    expect(text).toContain("open its pull request into the base branch with gh pr create");
+    expect(text).toContain("once your checks pass");
+    expect(text).toContain("Never merge");
+    expect(text).toContain("end with a short report");
+  });
+
+  it("left out, the kind and the run are today's: no push", () => {
+    expect(task()).toContain(NO_PUSH);
+  });
+
+  it("a scratch child ends with its answer, on any run", () => {
+    const text = task({ kind: "scratch", branch: null, computer: true });
+    expect(text).toContain("end with your full answer");
+    expect(text).not.toMatch(/push|pull request/i);
+  });
+});
 
 describe("reportMessage", () => {
   it("wraps each report in a block tagged with the delivery's nonce, and says it is data", () => {

@@ -128,6 +128,8 @@ describe.skipIf(!reachable)("spawn", () => {
     expect(task.prompt).toContain(`on the branch ${childSession!.branch}`);
     expect(task.prompt).toContain("Read the notes\nand more");
     expect(task.prompt).toContain("see notes.txt");
+    // Its lead merges it (#308): it does not push.
+    expect(task.prompt).toContain("Do not push and do not open a pull request");
     const started = ofType(await t.events(sent.runId), "child.started");
     expect(started).toEqual([
       expect.objectContaining({ childId: child.id, kind: "stacked", title: "Read the notes" }),
@@ -144,6 +146,7 @@ describe.skipIf(!reachable)("spawn", () => {
       spawnStep({ agent: kid.name, task: "fresh start", base: "branch" }),
       ...reply(),
     ]);
+    t.script(kid, reply("Started fresh."));
     const sent = await t.ask(lead);
     await t.done(sent.runId);
     const child = await t.childOf(sent.threadId, "fresh start");
@@ -156,6 +159,12 @@ describe.skipIf(!reachable)("spawn", () => {
     const rt = await t.engine.internals.spaces.resolve(t.space);
     const leadRef = checkoutRefOf(t.engine.internals.spaces, rt, leadSession!)!;
     expect(await t.engine.internals.deps.workspaces.isClean(leadRef)).toBe(false);
+    // Not a computer run: its pull request goes through the lead's proposal, so it does not push
+    // (#308; the computer run's line is pinned in prompts.test.ts).
+    const firstRun = (await listSessionRuns(t.space, childSession!.id))[0]!;
+    const task = t.fake.runs.find((r) => r.runId === firstRun.id)!;
+    expect(task.prompt).toContain("Do not push and do not open a pull request");
+    expect(task.prompt).not.toContain("gh pr create");
     await t.settle();
   });
 
