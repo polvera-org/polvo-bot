@@ -3222,6 +3222,11 @@ test("S5: under 4 GB of memory the sandbox defaults to no, with one sentence; it
   // A server sold as 4 GB reports a little less, and still defaults to yes.
   r = srv(serverWorld({ memKb: 3_900_000 }), ["--dry-run", ...pa]);
   assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
+  // A 4 GB sandbox raises the line by 2 GB: 5 GiB is under it, and the sentence says 4 GB.
+  r = srv(serverWorld({ memKb: 5 * GiB }), ["--dry-run", ...pa], { extraEnv: { POLVO_SANDBOX_MEMORY_MB: "4096" } });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /This server has 5 GB of memory and each sandbox takes 4 GB outside Polvo's own limit, so the sandbox is off by default here\./);
+  assert.match(r.out, /^ {2}Isolation {3}users /m);
   // --sandbox no on a supported host: users, not asked.
   r = srv(serverWorld(), ["--dry-run", ...pa, "--sandbox", "no"], { tty: "\n\n\n" });
   assert.match(r.out, /^ {2}Isolation {3}users /m);

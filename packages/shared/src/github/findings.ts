@@ -45,9 +45,12 @@ export const githubFindingV1Schema = z.strictObject({
   line: z.number().int().positive().nullable(),
   /** One line. */
   title: z.string().min(1).max(120),
-  /** Plain text; markdown is escaped before posting. */
+  /** Markdown; sanitized by the host's allowlist (`agentMarkdown`) before posting. */
   body: z.string().min(1).max(2000),
-  /** For `minor`: what to change, in words. Code goes in the fix run, never in a suggestion block. */
+  /**
+   * For `minor`: what to change, in words. Markdown, sanitized like `body` before posting. Code goes
+   * in the fix run, never in a suggestion block.
+   */
   fix: z.string().max(1000).nullable(),
 });
 export type GithubFindingV1 = z.infer<typeof githubFindingV1Schema>;
@@ -86,7 +89,7 @@ export type GithubFindingV2 = z.infer<typeof githubFindingV2Schema>;
 
 export type GithubFinding = GithubFindingV1 | GithubFindingV2;
 
-/** A short overall verdict, plain text. */
+/** A short overall verdict, markdown; sanitized by the host's allowlist (`agentMarkdown`) before posting. */
 const findingsSummary = z.string().max(1500);
 
 export const githubFindingsV1Schema = z.strictObject({

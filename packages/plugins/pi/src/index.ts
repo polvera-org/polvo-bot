@@ -1,6 +1,48 @@
-// @polvo/plugin-pi: the pi coding agent harness plugin (#264). This package holds its foundations:
-// the npm pin, providers and models, sign-in helpers, the isolated per-run files and the RPC
-// stream mapper. The harness, the gate extension and the plugin manifest build on them (#299).
+// @polvo/plugin-pi: the pi coding agent harness plugin (#264): `pi --mode rpc` driven as one child
+// per run, polvo's tools through pi's MCP client, and polvo's gate extension answering pi's own
+// tool calls through `RunPermissions`.
+export {
+  piPlugin,
+  createPiPlugin,
+  hostSettings,
+  piBins,
+  providerOf,
+  PI_API_KEY_SLOT,
+  PI_FACTS,
+  PI_PLUGIN_ID,
+  PI_PROVIDER_KEY,
+} from "./plugin.js";
+export {
+  createPiHarness,
+  piRefusal,
+  PI_CAPABILITIES,
+  PI_TOOL_CALL_HOLD_MS,
+  type PiHarnessOptions,
+} from "./harness.js";
+export {
+  GATE_ALLOWED_TOOLS_ENV,
+  GATE_CWD_ENV,
+  GATE_FILE,
+  GATE_TITLE,
+  gateExtensionSource,
+  type GateCall,
+} from "./gate-extension.js";
+export {
+  decidePiPermission,
+  parseGateCall,
+  piPermissionRequest,
+  type PiDecision,
+  type PiPermissionInput,
+} from "./permissions.js";
+export {
+  createPiDriver,
+  promptImages,
+  PI_IMAGE_MAX_BYTES,
+  STATS_TIMEOUT_MS,
+  type PiDriver,
+  type PiDriverOptions,
+  type PiImage,
+} from "./rpc.js";
 export { PiError, type PiErrorCode } from "./errors.js";
 export { PI_NODE_MIN, PI_PIN, PI_RECIPE_ID } from "./pin.js";
 export {

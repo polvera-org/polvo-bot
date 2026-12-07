@@ -29,27 +29,43 @@ export interface PrText {
 const LIMITS = { title: 300, ref: 255, body: 8000, comment: 2000, comments: 15 };
 
 export const FINDINGS_FORMAT = `\`\`\`polvo-findings
-{ "version": 1, "summary": "<one short paragraph, plain text>", "findings": [
+{ "version": 1, "summary": "<one short paragraph, markdown>", "findings": [
   { "severity": "minor" | "needs_human",
     "category": "style" | "lint" | "typo" | "bug" | "design" | "security" | "permissions" | "behaviour" | "tests" | "other",
     "path": "src/a.ts" | null, "line": 12 | null,
-    "title": "<one line, at most 120 characters>", "body": "<plain text, at most 2000>",
-    "fix": "<for minor: what to change, in words, at most 1000>" | null } ] }
+    "title": "<one line, at most 120 characters>", "body": "<markdown, at most 2000>",
+    "fix": "<for minor: what to change, markdown, at most 1000>" | null } ] }
 \`\`\``;
 
 /** Findings version 2, for the autonomous rubric: `major`, and a question's or a decision's fields. */
 export const FINDINGS_FORMAT_V2 = `\`\`\`polvo-findings
-{ "version": 2, "summary": "<one short paragraph, plain text>", "findings": [
+{ "version": 2, "summary": "<one short paragraph, markdown>", "findings": [
   { "severity": "minor" | "major" | "needs_human",
     "category": "style" | "lint" | "typo" | "bug" | "design" | "security" | "permissions" | "behaviour" | "tests" | "other",
     "path": "src/a.ts" | null, "line": 12 | null,
-    "title": "<one line, at most 120 characters>", "body": "<plain text, at most 2000>",
-    "fix": "<for minor and major: what to change, in words, at most 1000>" | null,
+    "title": "<one line, at most 120 characters>", "body": "<markdown, at most 2000>",
+    "fix": "<for minor and major: what to change, markdown, at most 1000>" | null,
     "decision": "<major: Chose X over Y because Z, at most 500>" | null,
     "question": "<needs_human: one sentence ending in a question mark>" | null,
     "options": ["<needs_human: 2 to 4 options, each at most 200>"] | null,
     "recommended": "<needs_human: exactly one of the options>" | null } ] }
 \`\`\``;
+
+/**
+ * How a finding reads on GitHub (contract §5): the reader is visual and tech-savvy, not always an
+ * engineer. The host renders the markdown through an allowlist (`agentMarkdown`), so what it does
+ * not keep is said here as "not used".
+ */
+export const WRITING_RULES = [
+  "Write each finding for a visual, tech-savvy reader who is not always an engineer:",
+  "- Open the body with one plain sentence on the impact: what goes wrong, for whom, when. Then the detail.",
+  "- Use markdown: short paragraphs, bullet lists, **bold** for the key point. No headings: the title is the heading.",
+  "- Put code, file paths, identifiers, commands and values in `backticks`. A snippet over one line goes in a fenced block with its language (```ts).",
+  "- Where an order of events, a flow or a race is easier seen than read, add a small ```mermaid diagram (a sequenceDiagram or a flowchart, a few nodes).",
+  "- The summary and the fix follow the same rules: the summary says in a sentence or two what the change risks; the fix says what to change, with a snippet when it helps.",
+  "- Never use links, images, HTML, @mentions, issue references (#12) or ```suggestion blocks: they are turned into plain text. Write a URL as `code`.",
+  "- In the JSON block below, a newline inside a string is written `\\n`.",
+];
 
 /**
  * The autonomous rubric's needs-human criteria (design §2.5), word for word. The tests assert the
@@ -419,7 +435,8 @@ export function reviewPrompt(
     "Report only real problems in the change: no praise, no restating the diff. You never approve, request changes, merge, push or post: polvo posts your findings.",
     "This review states its own labels and output format below: use them instead of blocking, should fix and nice to have, and give no verdict line.",
     ...(autonomous ? autonomousLabels(pr.ledger ?? [], nonce, pr.reReview ?? false, pr.open ?? []) : STANDARD_LABELS),
-    "Point at the head version's line numbers. Write plain text: no markdown, no code fences, no @mentions, no links you were not given.",
+    "Point at the head version's line numbers.",
+    ...WRITING_RULES,
     "",
     "End your final message with exactly one block in this format and nothing after it:",
     autonomous ? FINDINGS_FORMAT_V2 : FINDINGS_FORMAT,

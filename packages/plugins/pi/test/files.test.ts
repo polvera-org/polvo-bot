@@ -19,6 +19,7 @@ import type { Logger, RunAs, RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { PiError } from "../src/errors.js";
+import { gateExtensionSource } from "../src/gate-extension.js";
 import {
   conversationIdOf,
   mcpJsonFor,
@@ -134,26 +135,36 @@ describe("writePiRunFiles: the run's own folders", () => {
     expect(f.home).toBe(join(r.runDir, "pi-user"));
     expect(f.agentDir).toBe(join(r.runDir, "pi-agent"));
     for (const d of [f.home, f.agentDir]) {
-      expect({ d, mode: mode(d) }).toEqual({ d, mode: 0o2770 });
+      expect({ d, mode: mode(d) & 0o2777 }).toEqual({ d, mode: 0o2770 });
       expect({ d, owner: chowns.get(d) }).toEqual({ d, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
     }
     expect(readdirSync(f.home)).toEqual([]);
   });
 
-  it("the extension folder: the host's, the run's group reading only", async () => {
+  it("the agent dir is sticky: the run user cannot remove or replace the host's files in it", async () => {
+    const f = await write(req());
+    expect(mode(f.agentDir)).toBe(0o3770);
+  });
+
+  it("the extension folder: the host's, the run's group reading only, with the gate in it", async () => {
     const r = req();
     const f = await write(r);
     expect(f.extDir).toBe(join(r.runDir, "pi-ext"));
     expect(mode(f.extDir)).toBe(0o2750);
     expect(chowns.get(f.extDir)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    expect(f.gateFile).toBe(join(f.extDir, "gate.mjs"));
+    expect(readdirSync(f.extDir)).toEqual(["gate.mjs"]);
+    expect(readFileSync(f.gateFile, "utf8")).toBe(gateExtensionSource());
+    expect(mode(f.gateFile)).toBe(0o640);
+    expect(chowns.get(f.gateFile)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
   });
 
-  it("models.json: the run user's alone, pointing at the proxy, the token left in the env", async () => {
+  it("models.json: the host's, the run's group reading (#313), pointing at the proxy, no token", async () => {
     const r = req({ modelProxy: PROXY });
     const f = await write(r);
     expect(f.modelsFile).toBe(join(r.runDir, "pi-agent", "models.json"));
-    expect(mode(f.modelsFile!)).toBe(0o600);
-    expect(chowns.get(f.modelsFile!)).toEqual(RUN_AS);
+    expect(mode(f.modelsFile!)).toBe(0o640);
+    expect(chowns.get(f.modelsFile!)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
     const text = readFileSync(f.modelsFile!, "utf8");
     expect(JSON.parse(text)).toEqual({
       providers: { anthropic: { baseUrl: PROXY.url, apiKey: "$POLVO_MODEL_PROXY_TOKEN" } },
@@ -264,6 +275,26 @@ describe("writePiRunFiles: sessions", () => {
     writeFileSync(join(f.sessionsDir, "s.jsonl"), "{}\n");
     await f.cleanup();
     expect(readFileSync(join(f.sessionsDir, "s.jsonl"), "utf8")).toBe("{}\n");
+  });
+
+  it("a fork gets its own sessions folder in the run's, removed with it", async () => {
+    const r = req({ conversationId: "earlier.jsonl", fork: true });
+    const f = await write(r);
+    expect(f.forkSessionsDir).toBe(join(r.runDir, "pi-sessions"));
+    expect(f.sessionsDir).toBe(join(resolve(r.stateDir!), "pi", "sessions"));
+    expect(mode(f.forkSessionsDir!)).toBe(0o2770);
+    expect(chowns.get(f.forkSessionsDir!)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    writeFileSync(join(f.forkSessionsDir!, "copy.jsonl"), "{}\n");
+    await f.cleanup();
+    expect(existsSync(f.forkSessionsDir!)).toBe(false);
+    expect(existsSync(f.sessionsDir)).toBe(true);
+  });
+
+  it("no fork, or no state folder: no fork folder", async () => {
+    expect((await write(req({ conversationId: "earlier.jsonl" }))).forkSessionsDir).toBeNull();
+    expect((await write(req({ fork: true }))).forkSessionsDir).toBeNull();
+    const none = await write(req({ conversationId: "earlier.jsonl", fork: true }, { state: false }));
+    expect(none.forkSessionsDir).toBeNull();
   });
 
   it("without a state folder: the run's own, removed with it", async () => {
@@ -474,7 +505,8 @@ describe("cleanup", () => {
     writeFileSync(join(first.extDir, "gate.mjs"), "old");
     const again = await write(r);
     expect(readdirSync(again.home)).toEqual([]);
-    expect(readdirSync(again.extDir)).toEqual([]);
+    expect(readdirSync(again.extDir)).toEqual(["gate.mjs"]);
+    expect(readFileSync(again.gateFile, "utf8")).toBe(gateExtensionSource());
   });
 
   it("what the run user made in its folders is emptied as that user first, then by the host, then the folder goes", async () => {
@@ -525,9 +557,11 @@ describe("cleanup", () => {
   });
 
   it("a cleanup that cannot remove a folder resolves, logs it and still removes the others", async () => {
-    // No instructions: the agent dir holds no file, so only HOME is left to the inert find.
+    // No instructions: the agent dir holds no file; without its gate the extension folder holds
+    // none either, so only HOME is left to the inert find.
     const r = req({ instructions: "" });
     const f = await write(r);
+    rmSync(f.gateFile);
     mkdirSync(join(f.home, ".npm"));
     findInert = true;
     await expect(f.cleanup()).resolves.toBeUndefined();
@@ -547,9 +581,10 @@ describe("cleanup", () => {
     const err = await refusal(write(r));
     expect(err.code).toBe("refused_run");
     expect(err.message).toContain("is not a folder");
-    // mcp.json kept the agent dir from going; logged, not thrown.
+    // mcp.json kept the agent dir from going, gate.mjs the extension folder; logged, not thrown.
     expect(warns.map((w) => (w.obj as { path?: string }).path)).toEqual([
       join(r.runDir, "pi-agent"),
+      join(r.runDir, "pi-ext"),
     ]);
   });
 

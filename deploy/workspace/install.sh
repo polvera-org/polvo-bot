@@ -1718,6 +1718,8 @@ write_settings() {
   kv_set "$env" POLVO_NET_SUBNET "$SUBNET"
   kv_set "$env" POLVO_NET_GATEWAY "$gw"
   [ -n "$(kv_get "$env" POLVO_MEMORY)" ] || kv_set "$env" POLVO_MEMORY "$POLVO_MEMORY"
+  # Given in the environment: kept in .env, where polvo reads it for the template.
+  [ -z "${POLVO_SANDBOX_MEMORY_MB:-}" ] || kv_set "$env" POLVO_SANDBOX_MEMORY_MB "$(sandbox_memory_mb)"
   [ -n "$(kv_get "$env" POLVO_DATA_VOLUME)" ] || kv_set "$env" POLVO_DATA_VOLUME "${PROJECT}_data"
   [ -n "$(kv_get "$env" POLVO_HARNESS_VOLUME)" ] || kv_set "$env" POLVO_HARNESS_VOLUME "${PROJECT}_harness"
   # The image of test-db (and of the live database on Postgres).
@@ -2299,13 +2301,21 @@ sandbox_support() {
     *) SB_REASON="polvo sandbox check failed (exit $rc: ${out:-no output})" ;;
   esac
 }
-# Each sandbox takes 2 GB outside Polvo's own memory limit. A server sold as 4 GB reports about
-# 3.8 GiB (the kernel keeps its share), so "under 4 GB" is under 3.5 GiB here.
+# Each sandbox takes POLVO_SANDBOX_MEMORY_MB (.env, default 2048) outside Polvo's own memory limit.
+# A server sold as 4 GB reports about 3.8 GiB (the kernel keeps its share), so with 2 GB sandboxes
+# "under 4 GB" is under 3.5 GiB here; a larger sandbox raises the line by as much.
 LOW_MEMORY_KB=3670016
+# sandbox_memory_mb: POLVO_SANDBOX_MEMORY_MB from the environment (a first install) or an install's
+# .env, else (or when it is not a whole number from 512) 2048, the template's.
+sandbox_memory_mb() {
+  local mb=${POLVO_SANDBOX_MEMORY_MB:-}
+  [ -n "$mb" ] || mb=$(kv_get "$DIR/.env" POLVO_SANDBOX_MEMORY_MB)
+  if [[ $mb =~ ^[1-9][0-9]*$ ]] && [ "$mb" -ge 512 ]; then printf '%s' "$mb"; else printf 2048; fi
+}
 SANDBOX=0
 SANDBOX_EXPLICIT=0
 wizard_sandbox() {
-  local def=1 low="" gb
+  local def=1 low="" gb sbmb
   CUR_STEP=sandbox
   # No sandbox wanted: nothing to check.
   if [ "$SANDBOX_ARG" = no ]; then
@@ -2321,10 +2331,11 @@ wizard_sandbox() {
     step sandbox ok "$SB_REASON$SB_TAIL"
     return 0
   fi
-  if [ "$HOST_MEM_KB" -gt 0 ] && [ "$HOST_MEM_KB" -lt "$LOW_MEMORY_KB" ]; then
+  sbmb=$(sandbox_memory_mb)
+  if [ "$HOST_MEM_KB" -gt 0 ] && [ "$HOST_MEM_KB" -lt $((LOW_MEMORY_KB + (sbmb - 2048) * 1024)) ]; then
     def=0
     gb=$(((HOST_MEM_KB + 524288) / 1048576))
-    low="This server has $gb GB of memory and each sandbox takes 2 GB outside Polvo's own limit, so the sandbox is off by default here."
+    low="This server has $gb GB of memory and each sandbox takes $(((sbmb + 512) / 1024)) GB outside Polvo's own limit, so the sandbox is off by default here."
   fi
   case $SANDBOX_ARG in
     yes)
@@ -2393,16 +2404,18 @@ server_resources() {
     fi
   done
 }
-# In sandbox mode the runs' sandboxes sit outside polvo's limit: POLVO_MEMORY plus 2 GB a run must
-# fit in the server's memory, from 1 to 4 runs.
+# In sandbox mode the runs' sandboxes sit outside polvo's limit: POLVO_MEMORY plus
+# POLVO_SANDBOX_MEMORY_MB (.env, default 2048) a run must fit in the server's memory, from 1 to 2
+# runs. polvo's sb_size_runs is the same formula.
 size_sandbox_runs() {
-  local gib mem
+  local gib mem sbmb
   [ "$HOST_MEM_KB" -gt 0 ] || return 0
   gib=$((HOST_MEM_KB / 1048576))
   mem=${POLVO_MEMORY%g}
-  MAX_RUNS=$(((gib - mem) / 2))
+  sbmb=$(sandbox_memory_mb)
+  MAX_RUNS=$(((gib - mem) * 1024 / sbmb))
   [ "$MAX_RUNS" -ge 1 ] || MAX_RUNS=1
-  [ "$MAX_RUNS" -le 4 ] || MAX_RUNS=4
+  [ "$MAX_RUNS" -le 2 ] || MAX_RUNS=2
 }
 # reachable <host>: any https answer counts (a 404 too); only no answer at all fails.
 reachable() { curl -sS -o /dev/null -I --max-time 15 --proto '=https' "https://$1/" >/dev/null 2>&1; }

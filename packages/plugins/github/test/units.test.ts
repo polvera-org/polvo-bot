@@ -407,7 +407,7 @@ describe("buildReview", () => {
 
   it("version 1 keeps its counts line; version 2 counts, lists and decides major findings, in the diff or not", () => {
     const v1 = buildReview({ findings: { version: 1, summary: "s", findings: [finding()] }, diff, ledgerId: ID, redact: (s) => s });
-    expect(v1.body).toContain("\nMinor: 1 · Needs a person: 0\n");
+    expect(v1.body).toContain("\n**1 finding** · 🟡 Minor: 1 · 🔴 Needs a person: 0\n");
     expect(v1.body).not.toContain("Major");
 
     const major = (o: Partial<GithubFindingV1> & { decision: string }) => ({ ...finding(o), severity: "major" as const, category: "bug" as const, question: null, options: null, recommended: null, decision: o.decision });
@@ -426,19 +426,19 @@ describe("buildReview", () => {
       ledgerId: ID,
       redact: (s) => s.replace("SECRET", "[redacted]"),
     });
-    expect(built.body).toContain("\nMajor: 3 · Minor: 1 · Needs a person: 0\n");
+    expect(built.body).toContain("\n**4 findings** · 🟠 Major: 3 · 🟡 Minor: 1 · 🔴 Needs a person: 0\n");
     // Off-diff majors are in the body, under their own heading, before the minor ones, with their decision.
     const body = built.body;
     expect(body.indexOf("**Major**")).toBeGreaterThan(0);
     expect(body.indexOf("**Major**")).toBeLessThan(body.indexOf("**Minor**"));
     expect(body).toContain("Off the diff");
     expect(body).toContain("Whole PR");
-    expect(body).toContain(`Decision: Chose a guard over a rewrite because @${ZWSP}dev said so`);
-    expect(body).toContain("Decision: Chose tests over docs");
+    expect(body).toContain(`**Decision**\n\nChose a guard over a rewrite because @${ZWSP}dev said so`);
+    expect(body).toContain("**Decision**\n\nChose tests over docs");
     // The in-diff one is inline, with its decision.
     expect(built.comments).toHaveLength(1);
-    expect(built.comments[0]!.body).toMatch(/^\*\*Major · bug:\*\* On the diff/);
-    expect(built.comments[0]!.body).toContain("Decision: Chose X over Y because Z");
+    expect(built.comments[0]!.body).toMatch(/^#### 🟠 On the diff\n\n\*\*Major\*\* · bug\n/);
+    expect(built.comments[0]!.body).toContain("**Decision**\n\nChose X over Y because Z");
     expect(body).not.toContain("On the diff");
   });
 
