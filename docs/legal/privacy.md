@@ -27,7 +27,7 @@ Each time you open a page here (the landing, the waitlist, or these policies), t
 - campaign tags in the link, if any (`utm_source`, `utm_medium`, `utm_campaign`),
 - which button on the landing brought you, if one did.
 
-From your browser's request we note only the type of device: phone, tablet or desktop. Nothing identifies you: we store no IP address, no cookies, no IDs and no user agent, only daily totals.
+From your browser's request we note only the type of device: phone, tablet or desktop. Nothing identifies you: the page-view count stores no IP address, no cookies, no IDs and no user agent, only daily totals.
 
 The site's fonts are served by our own site, not by a font service. The only thing a page stores is your theme choice, kept in your own browser's local storage so the page remembers it. It never leaves your device.
 
@@ -77,7 +77,7 @@ For the waitlist and the newsletter we rely on your consent, which you give when
 
 Your waitlist entry is stored in a database on a server we run ourselves, rented from a hosting provider who stores it for us and has no other use for it. We do not send it to analytics, advertising or data-broker services. Because we are in Brazil and the server may be elsewhere, your data may be processed outside your country.
 
-To stop abuse, our server briefly uses your IP address to limit repeated sign-up attempts. This is held in memory only, for about a minute, and is not saved with your entry. Our server keeps no access logs of your visits.
+To stop abuse, our server briefly uses your IP address to limit repeated requests, such as sign-up attempts and page-view counts. It is held in memory only, usually for a few minutes and never more than a day, and is not saved with your entry or anywhere else. Our server keeps no access logs of your visits.
 
 ## Calls
 
