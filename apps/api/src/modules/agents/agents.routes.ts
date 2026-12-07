@@ -19,6 +19,7 @@ import { z } from "zod";
 
 import type { FastifyRequest } from "fastify";
 
+import { retireAgent } from "../../agent-merge/retire.js";
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { loadAgentDto } from "../../dto/load.js";
@@ -259,18 +260,15 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
   });
 
   app.delete("/api/agents/:id", { schema: { params: idParam } }, async (req, reply) => {
-    await inAgentsTx(spaceOf(req), async (tx) => {
+    const space = spaceOf(req);
+    await inAgentsTx(space, async (tx) => {
       const g = await tx.getAgentWithGrants(req.params.id);
       if (!g || g.agent.deletedAt) throw notFound("That agent");
       if ((await tx.countActiveRuns(g.agent.id)) > 0)
         throw conflict(`${g.agent.name} is working right now. Stop its run first, then delete it.`, { reason: "busy" });
-      const gone = await tx.deleteAgent(g.agent.id);
-      if (!gone) throw notFound("That agent");
-      // Archived with it, every chat: they stay readable and take no new messages.
-      await tx.archiveAgentThreads(gone.id);
+      // Its chats archived with it; `agent.deleted` once this commits.
+      if (!(await retireAgent(tx, deps, space, g.agent.id))) throw notFound("That agent");
     });
-    // After the row: a plugin that keeps something per agent (the Voice calls plugin) drops it.
-    deps.kernel.events.emit("agent.deleted", { spaceId: spaceOf(req).id, agentId: req.params.id });
     return reply.code(204).send();
   });
 

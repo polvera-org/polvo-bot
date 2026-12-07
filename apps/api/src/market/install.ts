@@ -5,6 +5,7 @@ import type { Agent, AgentOps, Skill } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { checkDelegationLine } from "@polvo/shared";
 
+import { retireAgent } from "../agent-merge/retire.js";
 import { conflict, notFound } from "../http/errors.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, freeAgentName, liveEdges, skillNameOf } from "./hashes.js";
@@ -103,18 +104,11 @@ export async function removeRecord(c: MarketCtx, space: SpaceRef, kind: "agent" 
     await c.deps.automations.remove(space, id, by);
     return;
   }
-  const deleted = await inAgentsTx(space, async (tx) => {
-    if (kind === "skill") {
-      await tx.deleteSkill(id);
-      return false;
-    }
-    const gone = await tx.deleteAgent(id);
-    // Archived with it, every chat: they stay readable (and take no new messages).
-    await tx.archiveAgentThreads(id);
-    return gone !== null;
+  await inAgentsTx(space, async (tx) => {
+    if (kind === "skill") await tx.deleteSkill(id);
+    // Its chats archived with it; `agent.deleted` once this commits.
+    else await retireAgent(tx, c.deps, space, id);
   });
-  // After the row: a plugin that keeps something per agent (the Voice calls plugin) drops it.
-  if (deleted) c.deps.kernel.events.emit("agent.deleted", { spaceId: space.id, agentId: id });
 }
 
 /**
