@@ -853,20 +853,41 @@ describe("crabagent", () => {
       const res = await server.fetch("/api/plugins/crabagent", {
         headers: { "x-space-id": SPACE.polvera },
       });
-      return ((await res.json()) as { status: { health: { status: string; message: string } } })
-        .status.health;
+      return (
+        (await res.json()) as {
+          status: {
+            health: {
+              status: string;
+              message: string;
+              fix?: string;
+              checks: { id: string; state: string }[];
+            };
+          };
+        }
+      ).status.health;
     };
+    const patch = (body: unknown) =>
+      server.fetch("/api/plugins/crabagent", {
+        method: "PATCH",
+        headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
     const before = await health();
     expect(before.status).toBe("unavailable");
     expect(before.message).toMatch(/no Sandcrab backend/);
-    await server.fetch("/api/plugins/crabagent", {
-      method: "PATCH",
-      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
-      body: JSON.stringify({ config: { backend: "libkrun" } }),
-    });
+    await patch({ config: { backend: "libkrun" } });
+    // A backend alone is not enough: the real probe refuses without the provider's key.
+    const noKey = await health();
+    expect(noKey.status).toBe("unavailable");
+    expect(noKey.message).toMatch(/no API key/);
+    expect(noKey.fix).toMatch(/Paste the key of the chosen provider/);
+    expect(noKey.checks.find((c) => c.id === "signed-in")?.state).toBe("problem");
+    await patch({ secrets: { apiKey: "sk-or-v1-test" } });
     const after = await health();
     expect(after.status).toBe("ok");
+    expect(after.message).toMatch(/signed in/);
     expect(after.message).toMatch(/libkrun backend/);
+    expect(after.checks.find((c) => c.id === "signed-in")?.state).toBe("ok");
   });
 });
 

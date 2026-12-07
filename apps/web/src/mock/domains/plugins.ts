@@ -375,9 +375,16 @@ function programHealth(
   };
 }
 
-/** As the real plugin's health: no backend, no run, and polvo never picks one. The checks are
- * the API's own two for a harness (plugins.routes.ts `checksOf`). */
-function crabagentHealth(cfg: Record<string, unknown>): Omit<PluginHealth, "checkedAt"> {
+const CRABAGENT_MOCK_VERSION = "0.4.2";
+
+/** As the real plugin's health: no backend, no run, and polvo never picks one. With a backend,
+ * its probe: no API key, no sign-in (`NOT_SIGNED_IN`); with one, "<version>, signed in." Either
+ * way the backend's note follows. The message and fix are split as the API's `splitFix` does,
+ * and the checks are the API's own two for a harness (plugins.routes.ts `checksOf`). */
+function crabagentHealth(
+  cfg: Record<string, unknown>,
+  rt: PluginRuntimeRow,
+): Omit<PluginHealth, "checkedAt"> {
   if (cfg.backend !== "docker" && cfg.backend !== "libkrun")
     return {
       status: "unavailable",
@@ -388,16 +395,29 @@ function crabagentHealth(cfg: Record<string, unknown>): Omit<PluginHealth, "chec
         check("signed-in", "Signed in", "problem"),
       ],
     };
+  const note =
+    cfg.backend === "docker"
+      ? "Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns."
+      : "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon.";
+  const installed = check(
+    "installed",
+    "Installed on this machine",
+    "ok",
+    `Version ${CRABAGENT_MOCK_VERSION}`,
+  );
+  if (!rt.secretsSet.includes("apiKey"))
+    return {
+      status: "unavailable",
+      message: "crabagent has no API key.",
+      fix: `Paste the key of the chosen provider on the crabagent plugin page. ${note}`,
+      detail: { version: CRABAGENT_MOCK_VERSION },
+      checks: [installed, check("signed-in", "Signed in", "problem")],
+    };
   return {
     status: "ok",
-    message:
-      cfg.backend === "docker"
-        ? "crabagent answers. Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns."
-        : "crabagent answers. libkrun backend: each sandbox is a microVM of the run user's own, with no daemon.",
-    checks: [
-      check("installed", "Installed on this machine", "ok"),
-      check("signed-in", "Signed in", "ok"),
-    ],
+    message: `crabagent ${CRABAGENT_MOCK_VERSION}, signed in. ${note}`,
+    detail: { version: CRABAGENT_MOCK_VERSION },
+    checks: [installed, check("signed-in", "Signed in", "ok")],
   };
 }
 
@@ -517,7 +537,7 @@ function healthOf(
       return { status: "degraded", message: c.message, fix: c.fix, checks: [token] };
     return { status: "ok", message: c.message, checks: [token] };
   }
-  if (m.id === "crabagent") return crabagentHealth(cfg);
+  if (m.id === "crabagent") return crabagentHealth(cfg, rt);
   if (m.id === "elevenlabs") {
     const key = rt.secretsSet.includes("apiKey");
     if (!key)
