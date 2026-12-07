@@ -7,11 +7,14 @@
 // settings and MCP servers that start programs.
 //
 // Modes, with the host owning every folder and the run's group (`runAs.gid`) on it:
-//   pi-user, pi-agent, pi/sessions  2770  the run user writes in them
-//   pi-ext, pi/                     2750  the run user reads only (gate.mjs, written by the harness)
+//   pi-user, pi/sessions            2770  the run user writes in them
+//   pi-agent                        3770  the same, sticky: pi writes its own files there, but the
+//                                         run user cannot remove or replace the host's
+//   pi-ext, pi/                     2750  the run user reads only
 //   pi/skills/                      2710  passed through, never listed; `<hash>` 2750, files 0640
-//   models.json, mcp.json           0600  the run user's alone (the MCP token)
-//   system.md                       0640  the host's, the run's group reading
+//   mcp.json                        0600  the run user's alone (the MCP token)
+//   models.json, system.md, gate.mjs 0640 the host's, the run's group reading: the run cannot point
+//                                         its model traffic elsewhere or change its own gate
 import { chmod, chown, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -28,6 +31,7 @@ import { errorMessage, isCodedError } from "@polvo/base";
 import type { Logger, RunRequest } from "@polvo/kernel";
 
 import { PiError } from "./errors.js";
+import { GATE_FILE, gateExtensionSource } from "./gate-extension.js";
 import { PI_MODELS, modelsJsonFor } from "./models.js";
 import { PI_RECIPE_ID } from "./pin.js";
 import type { PiProviderId } from "./providers.js";
@@ -44,6 +48,7 @@ const RUN_SKILLS_DIR = "pi-skills";
 const RUN_SESSIONS_DIR = "pi-sessions";
 
 const SHARED_MODE = 0o2770;
+const AGENT_DIR_MODE = 0o3770;
 const READ_DIR_MODE = 0o2750;
 const SKILLS_PARENT_MODE = 0o2710;
 const PRIVATE_FILE = 0o600;
@@ -54,8 +59,10 @@ export interface PiRunFiles {
   home: string;
   /** `--agent-dir`. */
   agentDir: string;
-  /** The host's extension folder (`-e <extDir>/gate.mjs`). */
+  /** The host's extension folder. */
   extDir: string;
+  /** polvo's gate extension (`-e <gateFile>`), the host's. */
+  gateFile: string;
   /** `--session-dir`; kept by `cleanup` when in the state folder. */
   sessionsDir: string;
   modelsFile: string | null;
@@ -234,13 +241,14 @@ async function writeAgentFiles(
   provider: PiProviderId | null,
 ): Promise<void> {
   if (req.modelProxy && provider) {
+    // No secret in it (the token is `$POLVO_MODEL_PROXY_TOKEN`), so the host's (#313).
     files.modelsFile = join(files.agentDir, "models.json");
     await writeOwned(
       files.modelsFile,
       modelsJsonFor(provider, req.modelProxy.url, PI_MODELS[provider]),
       req,
-      PRIVATE_FILE,
-      "run",
+      READ_FILE,
+      "host",
     );
   }
   if (req.mcp) {
@@ -276,6 +284,7 @@ export async function writePiRunFiles(
     home: join(req.runDir, HOME_DIR),
     agentDir: join(req.runDir, AGENT_DIR),
     extDir: join(req.runDir, EXT_DIR),
+    gateFile: join(req.runDir, EXT_DIR, GATE_FILE),
     sessionsDir: state ? join(state, "sessions") : join(req.runDir, RUN_SESSIONS_DIR),
     modelsFile: null,
     mcpFile: null,
@@ -313,8 +322,9 @@ export async function writePiRunFiles(
   }
   try {
     await makeDir(files.home, req, SHARED_MODE);
-    await makeDir(files.agentDir, req, SHARED_MODE);
+    await makeDir(files.agentDir, req, AGENT_DIR_MODE);
     await makeDir(files.extDir, req, READ_DIR_MODE);
+    await writeOwned(files.gateFile, gateExtensionSource(), req, READ_FILE, "host");
     await writeAgentFiles(files, req, o.provider ?? null);
     if (state) await keptDir(state, req, READ_DIR_MODE, false);
     await keptDir(files.sessionsDir, req, SHARED_MODE, true);
