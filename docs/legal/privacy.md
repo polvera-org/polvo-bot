@@ -10,16 +10,26 @@ The [Terms of Use](https://polvo.work/terms) cover everything else about using t
 
 ## The short version
 
-- The landing page collects nothing and sends nothing.
+- Each page view sends one anonymous count: the page, your timezone, the linking site's domain, campaign tags and your device type. Nothing identifies you, and we keep only daily totals.
 - The waitlist keeps your email, the answers you choose to give, and a few notes about how you got there.
 - We use your email for the waitlist and your invite. The newsletter only if you ask for it.
 - No third-party analytics, no ad trackers, no cookies, no selling or renting your data.
 - We keep a waitlist entry for up to 24 months.
 - You can see, fix or delete what we hold. Write to hello@polvo.work.
 
-## The landing page
+## Visiting this site
 
-Reading the landing page sends nothing to us. Its fonts are served by our own site, not by a font service. The only thing it stores is your theme choice, kept in your own browser's local storage so the page remembers it. It never leaves your device.
+Each time you open a page here (the landing, the waitlist, or these policies), the page sends us one anonymous count. It holds:
+
+- the page you opened,
+- your timezone, which we use to estimate your country,
+- the site that linked you here, by its domain only (`news.ycombinator.com`, never the full address),
+- campaign tags in the link, if any (`utm_source`, `utm_medium`, `utm_campaign`),
+- which button on the landing brought you, if one did.
+
+From your browser's request we note only the type of device: phone, tablet or desktop. Nothing identifies you: we store no IP address, no cookies, no IDs and no user agent, only daily totals.
+
+The site's fonts are served by our own site, not by a font service. The only thing a page stores is your theme choice, kept in your own browser's local storage so the page remembers it. It never leaves your device.
 
 ## The waitlist
 
@@ -56,6 +66,7 @@ The waitlist has several short steps. Your answers are saved as you go, so if yo
 - **Email:** to tell you about your waitlist spot and send your invite. If you tick the newsletter box, also to send you the occasional newsletter.
 - **Answers:** to decide who to invite first and to understand what people need from Polvo.
 - **GitHub handle or site:** to prepare for a call you said yes to. If you agree to a call, we may contact you by email to arrange it.
+- **Page-view counts:** to see how many people visit, roughly from where, and which links and campaigns bring them.
 - **How you got here and your browser type:** to learn which places and links bring people to Polvo, and to spot automated sign-ups.
 
 We rely on your consent, which you give when you submit the form and tick the boxes (LGPD art. 7, I; GDPR art. 6(1)(a)). You can withdraw it at any time.
