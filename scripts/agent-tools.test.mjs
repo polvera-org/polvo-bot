@@ -510,6 +510,8 @@ function assertDefaults(r, engine) {
   assert.equal(st.uid, process.getuid());
   assert.equal(s.nocheck, "1");
   assert.match(s.abargs, /(^|[\s,])--disable-dev-shm-usage($|[\s,])/);
+  // deploy/workspace/seccomp.json refuses clone(CLONE_NEWPID), which Chromium's own sandbox needs.
+  assert.match(s.abargs, /(^|[\s,])--no-sandbox($|[\s,])/);
   assert.equal(s.argv, "open https://example.com");
   return s;
 }

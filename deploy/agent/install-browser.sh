@@ -324,7 +324,7 @@ default_sock=/tmp/ab-$(id -u)-${POLVO_RUN_SLOT:-0}
 export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-$PREFIX/chrome-headless-shell/chrome-headless-shell}"
 export AGENT_BROWSER_SOCKET_DIR="${AGENT_BROWSER_SOCKET_DIR:-$default_sock}"
 export AGENT_BROWSER_NO_VERSION_CHECK="${AGENT_BROWSER_NO_VERSION_CHECK:-1}"
-export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS---disable-dev-shm-usage}"
+export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS---disable-dev-shm-usage,--no-sandbox}"
 
 [[ -x $REAL ]] || refuse "agent-browser is missing ($REAL). $INSTALL"
 [[ -x $AGENT_BROWSER_EXECUTABLE_PATH ]] ||
