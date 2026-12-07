@@ -202,6 +202,25 @@ may not be the repository's default (a pull request into `dev` is not diffed aga
 the base branch's name is one Polvo's checks refuse, the diff is against the folder's base branch
 and the run's `meta.json` carries a `baseNote` saying so.
 
+The diff holds only the pull request's **own commits**. When the pull request's branch has another
+branch merged in that its base does not have (a branch into `main` with `dev` merged in), that
+branch's work is left out, but only when another branch of the repository holds it: a branch
+Polvo's copy of the repository has fetched (the last "update base"), other than the base, the
+pull request's own head branch (any branch holding the pull request's own commits) and Polvo's
+`agent/*` branches. Work merged in from a branch only the author has, or from a fork, stays in
+the diff as the pull request's own change, and so do commits that hold the pull request's own
+work (a merge-style `git pull` of its branch, or a branch cut from it and merged back).
+`meta.json` lists the merged-in commits left out as `mergedIn` (at most 20) and says
+`scope: "own"`. The review gives them no finding; its
+summary may say in one sentence that merging would bring them into the base. The fix changes code
+outside the diff only where a finding cannot be fixed otherwise. The base merged into the branch
+(a base sync) is an ordinary update and is not listed.
+
+When those branches cannot be merged onto the base without a conflict, or there are more than 8 of
+them, the diff includes their changes as before: `meta.json` then says `scope: "all"` with a
+`scopeNote`. Known limit: a pull request stacked on another branch by plain commits, with no
+merge commit, still shows that branch's commits; only merged-in branches are told apart.
+
 ### Daily limits
 
 Each repository has two limits a day:
