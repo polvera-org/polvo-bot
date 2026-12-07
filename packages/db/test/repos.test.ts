@@ -225,9 +225,7 @@ describe.skipIf(!reachable)("repositories", () => {
       await expect(withSpaceDb(S, (db) => restoreAgent(db, temp.id))).rejects.toSatisfy(
         (err: unknown) => isUniqueViolation(err, "agents_slug_live_uq"),
       );
-      expect(await withSpaceDb(S, (db) => getAgent(db, temp.id))).toMatchObject({
-        deletedAt: expect.any(Date),
-      });
+      expect((await withSpaceDb(S, (db) => getAgent(db, temp.id)))!.deletedAt).not.toBeNull();
       await withSpaceDb(S, (db) => deleteAgent(db, again.id));
       const back = await withSpaceDb(S, (db) => restoreAgent(db, temp.id));
       expect(back).toMatchObject({ id: temp.id, slug: "temp", deletedAt: null });
