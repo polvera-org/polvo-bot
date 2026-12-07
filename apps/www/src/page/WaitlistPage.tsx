@@ -13,7 +13,7 @@ import { captureHidden } from "../waitlist/capture";
 import type { SaveStep } from "../waitlist/client";
 import { Wizard } from "../waitlist/Wizard";
 
-import { LinkButton } from "./parts";
+import { LegalLinks, LinkButton } from "./parts";
 import { ThemeToggle } from "./ThemeToggle";
 
 const SCOPE = "polvo-a";
@@ -96,9 +96,7 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
                 {FOOTER.line} <span className="mono">{DOMAIN}</span>
               </p>
               <p>{WAITLIST.privacy}</p>
-              <p>
-                <a href="/terms">{WAITLIST.terms}</a> · <a href="/privacy">{WAITLIST.privacyLink}</a>
-              </p>
+              <LegalLinks />
             </div>
           </footer>
         </div>

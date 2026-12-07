@@ -1,11 +1,12 @@
 /*
  * The parts the page's own sections share: a link that looks like a button, the way into the
- * app, content that eases in, a line Polvo says, and a section's heading.
+ * app, content that eases in, a line Polvo says, a section's heading, and the links to the legal
+ * pages.
  */
 import { PolvoCharacter, type PolvoExpression } from "@polvo/ui";
 import { Fragment, type ReactNode } from "react";
 
-import { APP_URL, JOIN, OPEN_APP } from "../content";
+import { APP_URL, JOIN, LEGAL, OPEN_APP } from "../content";
 import { useSeen } from "../lib/hooks";
 import { waitlistHref } from "../waitlist/capture";
 
@@ -125,5 +126,19 @@ export function Head({
         </p>
       ))}
     </header>
+  );
+}
+
+/** The Terms and the Privacy Policy, linked by path: every footer carries them. */
+export function LegalLinks() {
+  return (
+    <nav className="foot__legal" aria-label={LEGAL.links}>
+      {Object.entries(LEGAL.pages).map(([href, label], i) => (
+        <Fragment key={href}>
+          {i > 0 ? " · " : null}
+          <a href={href}>{label}</a>
+        </Fragment>
+      ))}
+    </nav>
   );
 }

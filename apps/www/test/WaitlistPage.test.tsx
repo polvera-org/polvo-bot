@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { WAITLIST } from "../src/content";
+import { LEGAL, WAITLIST } from "../src/content";
 import { WaitlistPage } from "../src/page/WaitlistPage";
 import { FormsError, type SaveStep, type StepPayload } from "../src/waitlist/client";
 import { FORM } from "../src/waitlist/form";
@@ -63,8 +63,12 @@ describe("waitlist page", () => {
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
     expect(screen.queryByRole("button", { name: WAITLIST.back })).toBeNull();
     expect(screen.queryByRole("button", { name: WAITLIST.skip })).toBeNull();
-    expect(screen.getByRole("link", { name: WAITLIST.terms })).toHaveAttribute("href", "/terms");
-    expect(screen.getByRole("link", { name: WAITLIST.privacyLink })).toHaveAttribute(
+    const legal = screen.getByRole("navigation", { name: LEGAL.links });
+    expect(within(legal).getByRole("link", { name: LEGAL.pages["/terms"] })).toHaveAttribute(
+      "href",
+      "/terms",
+    );
+    expect(within(legal).getByRole("link", { name: LEGAL.pages["/privacy"] })).toHaveAttribute(
       "href",
       "/privacy",
     );

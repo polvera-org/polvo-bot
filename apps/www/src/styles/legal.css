@@ -1,0 +1,81 @@
+/* The legal pages (page/LegalPage.tsx): a document from docs/legal, set by the kit's Markdown.
+   The kit sizes Markdown for a chat; here it is a page to read, so the type is the landing's. */
+
+/* ------------------------------------------------------------------ */
+/* The document                                                        */
+/* ------------------------------------------------------------------ */
+.legal {
+  padding-block: clamp(28px, 5vw, 64px) clamp(48px, 8vw, 96px);
+}
+/* a measure that reads, at the landing's body size */
+.legal__doc {
+  max-width: 68ch;
+  gap: var(--polvo-space-4);
+  font-size: clamp(16px, 1.3vw, 17px);
+  line-height: 1.6;
+}
+.legal__doc h1 {
+  font-size: clamp(32px, 5vw, 52px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-weight: 800;
+}
+/* "Last updated", right under the title */
+.legal__doc h1 + p {
+  font-family: var(--polvo-font-mono);
+  font-size: 13px;
+  color: var(--polvo-text-subtle);
+}
+.legal__doc h2 {
+  margin-top: var(--polvo-space-5);
+  font-size: clamp(21px, 2.4vw, 26px);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  font-weight: 800;
+}
+.legal__doc h3 {
+  margin-top: var(--polvo-space-2);
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+/* the page resets lists to bare stacks (base.css); a document keeps its bullets */
+.legal__doc :is(ul, ol) {
+  padding-left: var(--polvo-space-5);
+  list-style: disc;
+}
+.legal__doc ol {
+  list-style: decimal;
+}
+.legal__doc strong {
+  font-weight: 700;
+}
+/* the page's plain links take the text colour (base.css); in running text a link has to show */
+.legal__doc a:where(:not(.polvo-button)) {
+  color: var(--polvo-sky-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.legal__doc a:where(:not(.polvo-button)):hover {
+  text-decoration-thickness: 2px;
+}
+.legal__doc code {
+  font-family: var(--polvo-font-mono);
+  font-size: 0.9em;
+}
+
+/* ------------------------------------------------------------------ */
+/* Top bar and footer                                                  */
+/* ------------------------------------------------------------------ */
+/* the toggle arrives after hydration: hold its place so the bar does not move */
+.legal__tools {
+  min-height: var(--polvo-control-h-sm);
+  margin-left: auto;
+}
+.foot__legal a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.foot__legal a:hover {
+  color: var(--polvo-text);
+}

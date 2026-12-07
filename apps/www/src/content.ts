@@ -1173,6 +1173,17 @@ export const CONTROLS = {
 } as const;
 
 /* ------------------------------------------------------------------ */
+/* The legal pages (/terms, /privacy): their text is docs/legal/*.md    */
+/* ------------------------------------------------------------------ */
+
+export const LEGAL = {
+  /** Link words for each legal page, by path. */
+  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
+  home: "polvo. Back to the home page.",
+  links: "Terms and privacy",
+} as const;
+
+/* ------------------------------------------------------------------ */
 /* The waitlist (/waitlist): a short fold and the form, nothing else    */
 /* ------------------------------------------------------------------ */
 
@@ -1206,13 +1217,11 @@ export const WAITLIST = {
   refused: "We could not save this. Try again later.",
   expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
   /** Link words for the pages a question points at, by path. */
-  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
+  pages: LEGAL.pages,
   doneSays: "You're on the list.",
   doneHeading: "Thanks. We'll write when your spot opens.",
   doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
   home: "Back to the home page",
-  terms: "Terms of Use",
-  privacyLink: "Privacy Policy",
   /** Names everything capture.ts sends without asking, as well as the answers. */
   privacy:
     "What you type here goes to the polvo forms server, and only there. With it go a few things the page notes without asking: the page that sent you here, any campaign tags in the link, which button brought you, and your browser's language.",
