@@ -17,11 +17,12 @@ const read = (path: string) => readFileSync(here(path), "utf8");
 const inputs = config.build!.rollupOptions!.input as Record<string, string>;
 const doc = (name: LegalPageName) => read(`../../../docs/legal/${name}.md`);
 
-function legalPlugin(): Plugin {
-  const plugin = config.plugins!.flat().find((p) => p && (p as Plugin).name === "polvo-www:legal");
-  if (!plugin) throw new Error("vite.config.ts has no polvo-www:legal plugin");
+function pluginNamed(name: string): Plugin {
+  const plugin = config.plugins!.flat().find((p) => p && (p as Plugin).name === name);
+  if (!plugin) throw new Error(`vite.config.ts has no ${name} plugin`);
   return plugin as Plugin;
 }
+const legalPlugin = () => pluginNamed("polvo-www:legal");
 
 /** Runs the plugin the way `vite build` does: resolved config, buildStart, each page, closeBundle. */
 async function buildPages(names: readonly LegalPageName[]): Promise<Record<string, string>> {
@@ -78,6 +79,18 @@ describe("legal pages in the build", () => {
     await expect(
       hook.handler.call({} as never, "<div id=\"root\"></div>", { filename: inputs.terms!, path: "/terms.html" }),
     ).rejects.toThrow(/terms\.html/);
+  });
+
+  it("leaves the Markdown's heavy on-demand modules out of the build, and nothing else", () => {
+    const lean = pluginNamed("polvo-www:lean");
+    const resolve = (id: string) => (lean.resolveId as (id: string) => string | null)(id);
+    const stub = resolve("mermaid");
+    expect(stub).toBeTruthy();
+    for (const id of ["katex", "katex/dist/katex.min.css", "remark-math", "rehype-katex", "rehype-highlight", "remark-emoji", "leaflet", "leaflet/dist/leaflet.css"]) {
+      expect(resolve(id), id).toBe(stub);
+    }
+    for (const id of ["react-markdown", "remark-gfm", "react", "mermaid-lite", "./katex"]) expect(resolve(id), id).toBeNull();
+    expect(String((lean.load as (id: string) => string | null)(stub!))).toMatch(/throw/);
   });
 
   it("sends every link to /terms or /privacy to a built page", () => {
