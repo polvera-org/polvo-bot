@@ -30,6 +30,10 @@ export const MEMORY_DIFF_MAX_FILES = 200;
 export const MEMORY_UNDO_MAX_FILES = 500;
 /** Files of an agent's folder listed; the rest are counted in the totals. */
 export const MEMORY_LIST_MAX_FILES = 2000;
+/** Files one copy or replace of an agent's folder may write (memory-merge.ts); past it, refused. */
+export const MEMORY_MERGE_MAX_FILES = 2000;
+/** Bytes one copy or replace of an agent's folder may write (memory-merge.ts); past it, refused. */
+export const MEMORY_MERGE_MAX_BYTES = 50 * 1024 * 1024;
 /** Entries the listing visits at most (files and folders); past it the totals are partial. */
 const LIST_MAX_ENTRIES = 20_000;
 /** What the listing's `find` may print. */
@@ -133,14 +137,14 @@ function checkInput(o: MemoryChangesInput): void {
 }
 
 /** git in the memory repository, as the host. */
-function gitIn(h: HistoryDeps, gitDir: string) {
+export function gitIn(h: HistoryDeps, gitDir: string) {
   return (args: string[], c: Omit<GitCall, "gitDir"> = {}) =>
     h.core.hostGit(gitDir, args, { ...LONG, ...c });
 }
-type G = ReturnType<typeof gitIn>;
+export type G = ReturnType<typeof gitIn>;
 
 /** `sha` as a commit of the repository, or a `notfound`. */
-async function mustCommit(git: G, sha: string): Promise<string> {
+export async function mustCommit(git: G, sha: string): Promise<string> {
   const r = await git(["rev-parse", "--verify", "-q", `${sha}^{commit}`], { ok: [0, 1, 128] });
   if (r.code !== 0) throw new WorkspaceError("notfound", "that memory commit does not exist");
   return r.stdout.trim();
@@ -327,7 +331,7 @@ export async function undoMemory(h: HistoryDeps, o: UndoMemoryInput): Promise<Un
  * Refuses a path whose folder, resolved, is not inside the agent's folder: a folder swapped for a
  * link would make the writes land elsewhere. The nearest folder that exists is resolved.
  */
-async function parentInside(agentDir: string, rel: string, abs: string): Promise<void> {
+export async function parentInside(agentDir: string, rel: string, abs: string): Promise<void> {
   for (let at = path.dirname(abs); ; at = path.dirname(at)) {
     let real: string;
     try {
