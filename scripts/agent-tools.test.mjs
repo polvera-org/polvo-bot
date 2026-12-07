@@ -494,8 +494,13 @@ const browserEnv = (extra = {}) => ({
   ...extra,
 });
 
-/** What the shim and the installer's wrapper both promise when the caller set nothing. */
-function assertDefaults(r, engine) {
+/**
+ * What the shim and the installer's wrapper both promise when the caller set nothing. Only the
+ * shim adds --no-sandbox: deploy/workspace/seccomp.json refuses clone(CLONE_NEWPID), which
+ * Chromium's own sandbox needs. The wrapper runs on hosts without that profile, where the sandbox
+ * works, and inside a container agent-browser adds --no-sandbox by itself.
+ */
+function assertDefaults(r, engine, { noSandbox }) {
   assert.equal(r.code, 0, r.stderr);
   const s = seen(r.stdout);
   const sock = `/tmp/ab-${uid}-${SLOT}`;
@@ -510,15 +515,15 @@ function assertDefaults(r, engine) {
   assert.equal(st.uid, process.getuid());
   assert.equal(s.nocheck, "1");
   assert.match(s.abargs, /(^|[\s,])--disable-dev-shm-usage($|[\s,])/);
-  // deploy/workspace/seccomp.json refuses clone(CLONE_NEWPID), which Chromium's own sandbox needs.
-  assert.match(s.abargs, /(^|[\s,])--no-sandbox($|[\s,])/);
+  if (noSandbox) assert.match(s.abargs, /(^|[\s,])--no-sandbox($|[\s,])/);
+  else assert.doesNotMatch(s.abargs, /--no-sandbox/);
   assert.equal(s.argv, "open https://example.com");
   return s;
 }
 
 test("agent-browser shim: sets the engine, a short private socket dir, no version check, no /dev/shm", async () => {
   const r = await run(BROWSER, ["open", "https://example.com"], { env: browserEnv() });
-  assertDefaults(r, ENGINE);
+  assertDefaults(r, ENGINE, { noSandbox: true });
   const s = seen(r.stdout);
   assert.equal(s.ld, "<unset>");
   assert.equal(s.fc, "<unset>");
@@ -886,7 +891,7 @@ test(
     assert.ok(existsSync(path.join(b.prefix, "chrome-headless-shell/icudtl.dat")));
     assert.equal(statSync(b.wrapper).mode & 0o777, 0o755);
     const w = await run(b.wrapper, ["open", "https://example.com"], { env: b.env });
-    const s = assertDefaults(w, engine);
+    const s = assertDefaults(w, engine, { noSandbox: false });
     assert.equal(s.ld, "<unset>");
     assert.equal(s.fc, "<unset>");
 
@@ -940,7 +945,7 @@ test(
       const w = await run(b.wrapper, ["open", "https://example.com"], {
         env: { ...b.env, LD_LIBRARY_PATH: "/caller/lib" },
       });
-      const s = assertDefaults(w, engine);
+      const s = assertDefaults(w, engine, { noSandbox: false });
       assert.equal(s.ld, `${sysroot}/lib:/caller/lib`);
       assert.equal(s.fc, `${sysroot}/etc/fonts/fonts.conf`);
       const bare = await run(b.wrapper, ["open", "https://example.com"], { env: b.env });
@@ -1038,7 +1043,7 @@ test(
       assert.ok(existsSync(marker), what);
       assert.ok(!existsSync(`${sysroot}.old`), what);
       const w = await run(b.wrapper, ["open", "https://example.com"], { env: b.env });
-      const s = assertDefaults(w, engine);
+      const s = assertDefaults(w, engine, { noSandbox: false });
       assert.equal(s.ld, `${sysroot}/lib`, what);
     };
     // A newer engine needs one more library: the sysroot is rebuilt, and micromamba fails.

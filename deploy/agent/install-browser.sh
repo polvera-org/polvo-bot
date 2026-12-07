@@ -305,8 +305,10 @@ q_prefix=$(printf '%q' "$prefix")
 cat >"$tmp/wrapper" <<EOF
 #!/bin/bash
 # agent-browser for this user, written by polvo's deploy/agent/install-browser.sh. The defaults of
-# /opt/polvo/agent/bin/agent-browser (a value the caller set wins), and the libraries and fonts of
-# the install's sysroot when it has one, for this command only.
+# /opt/polvo/agent/bin/agent-browser (a value the caller set wins) except --no-sandbox, and the
+# libraries and fonts of the install's sysroot when it has one, for this command only. No
+# --no-sandbox: this host is not under the workspace's seccomp profile, so Chromium's own sandbox
+# can start; inside a container agent-browser adds --no-sandbox by itself.
 set -uo pipefail
 
 PREFIX=$q_prefix
@@ -324,7 +326,7 @@ default_sock=/tmp/ab-$(id -u)-${POLVO_RUN_SLOT:-0}
 export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-$PREFIX/chrome-headless-shell/chrome-headless-shell}"
 export AGENT_BROWSER_SOCKET_DIR="${AGENT_BROWSER_SOCKET_DIR:-$default_sock}"
 export AGENT_BROWSER_NO_VERSION_CHECK="${AGENT_BROWSER_NO_VERSION_CHECK:-1}"
-export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS---disable-dev-shm-usage,--no-sandbox}"
+export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS---disable-dev-shm-usage}"
 
 [[ -x $REAL ]] || refuse "agent-browser is missing ($REAL). $INSTALL"
 [[ -x $AGENT_BROWSER_EXECUTABLE_PATH ]] ||
