@@ -39,6 +39,17 @@
   as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
   Stacked children keep the old line on every run.
 
+### Server install
+
+- **Each sandbox now gets 4 GB of memory** (it had 2 GB, where checks were slow and timed out).
+  The installer and `polvo sandbox on` size the runs at once at 4 GB a sandbox beside Polvo's own
+  limit, so a sandbox install allows about half as many as before (2 on a 16 GB server, where it
+  was 4). The installer now turns the sandbox off by default under 7.5 GiB of memory (a server
+  sold as 8 GB is above the line; one sold as 4 GB is now below it), and you can still say yes.
+  An existing install keeps its run count after `polvo upgrade`; `polvo sandbox off` then
+  `polvo sandbox on` sizes it again when the installer or `polvo` set it (never a value set by
+  hand).
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the

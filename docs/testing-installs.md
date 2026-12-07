@@ -15,7 +15,7 @@ QEMU's user-mode network needs no bridge or firewall change on the host.
 - Linux on x86_64 with KVM (`/dev/kvm`, and your user in the `kvm` group). Ubuntu or Debian: the
   script reads the arm64 firmware from `/usr/share/AAVMF`.
 - A checkout of this repository: the commands below run `deploy/vm-lab/vm` from its root.
-- Enough room for the VMs: about 4 GB of memory and 30 GB of disk for each x86_64 VM that runs the
+- Enough room for the VMs: about 8 GB of memory and 30 GB of disk for each x86_64 VM that runs the
   sandbox, and about 1.9 GB for the three images. The script holds all running VMs to a budget
   ([settings](#settings)), so a shared host (a check host, say) keeps room for its other work.
 - `curl`, `ssh` and OpenBSD netcat (`nc -U`, for a clean shutdown), which Ubuntu ships, and the
@@ -56,7 +56,7 @@ On a shared host where something else uses ports from 2220 up, move the base, fo
 ```sh
 deploy/vm-lab/vm images                                  # all three: noble/amd64, jammy/amd64, noble/arm64
 deploy/vm-lab/vm images noble/amd64                      # or only the ones named, as <release>/<arch>
-deploy/vm-lab/vm create t-noble noble amd64 4096 2 30    # name, release, arch, memory MB, vCPUs, disk GB
+deploy/vm-lab/vm create t-noble noble amd64 8192 2 30    # name, release, arch, memory MB, vCPUs, disk GB
 deploy/vm-lab/vm start t-noble                           # waits for SSH
 deploy/vm-lab/vm ssh t-noble                             # as ubuntu, passwordless sudo
 deploy/vm-lab/vm reset t-noble                           # a fresh overlay: a clean server again
@@ -87,8 +87,8 @@ is tested every time.
 
 | VM | Image | Memory | What it covers |
 | --- | --- | --- | --- |
-| x86_64, sandbox | Ubuntu 24.04 amd64, KVM | 4 GB | The default server install with the Sandcrab sandbox. `-cpu host` passes nested KVM through, so `/dev/kvm` exists in the guest |
-| x86_64, no sandbox | Ubuntu 22.04 amd64, KVM | 2 GB | `users` isolation: glibc 2.35 is below the sandbox's 2.39, and below 3.5 GiB the sandbox is off by default anyway |
+| x86_64, sandbox | Ubuntu 24.04 amd64, KVM | 8 GB | The default server install with the Sandcrab sandbox (under 7.5 GiB it is off by default). `-cpu host` passes nested KVM through, so `/dev/kvm` exists in the guest |
+| x86_64, no sandbox | Ubuntu 22.04 amd64, KVM | 2 GB | `users` isolation: glibc 2.35 is below the sandbox's 2.39, and below 7.5 GiB the sandbox is off by default anyway |
 | arm64 | Ubuntu 24.04 arm64, emulated | 4 GB (a suggestion) | The arm64 image, and the sentence that the sandbox is not offered on arm64. Slow: see below |
 | public HTTPS | Ubuntu 24.04 amd64, ports 80 and 443 forwarded | 4 GB, 2 vCPUs | The reverse proxy recipe with real certificates: [A public HTTPS test](#a-public-https-test) |
 

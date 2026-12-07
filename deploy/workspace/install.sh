@@ -2299,9 +2299,10 @@ sandbox_support() {
     *) SB_REASON="polvo sandbox check failed (exit $rc: ${out:-no output})" ;;
   esac
 }
-# Each sandbox takes 4 GB outside Polvo's own memory limit. A server sold as 4 GB reports about
-# 3.8 GiB (the kernel keeps its share), so "under 4 GB" is under 3.5 GiB here.
-LOW_MEMORY_KB=3670016
+# Each sandbox takes 4 GB outside Polvo's own memory limit, so one run beside Polvo needs about
+# 8 GB. A server sold as 8 GB reports about 7.7 GiB (the kernel keeps its share), so "under 8 GB"
+# is under 7.5 GiB here.
+LOW_MEMORY_KB=7864320
 SANDBOX=0
 SANDBOX_EXPLICIT=0
 wizard_sandbox() {

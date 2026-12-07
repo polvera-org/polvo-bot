@@ -52,11 +52,11 @@ not offered on arm64 because Sandcrab's release and the sandbox image are built 
 [security.md](security.md#the-modes) explains what each mode protects.
 
 **Memory.** Each sandbox takes 4 GB of memory, outside Polvo's own limit. On a server with less
-than about 4 GB the sandbox is off by default, and you can still say yes. The exact line is
-3.5 GiB of memory as the kernel reports it: a server sold as 4 GB reports a little less than 4
+than about 8 GB the sandbox is off by default, and you can still say yes. The exact line is
+7.5 GiB of memory as the kernel reports it: a server sold as 8 GB reports a little less than 8
 (the kernel keeps its share), so it is above the line and gets the sandbox by default. With the
 sandbox, the installer sets how many agent runs may run at once (1 to 4) so that Polvo's own
-limit plus 4 GB a run fits in the memory: for example 1 run on a 4 or 8 GB server, 2 on 16 GB,
+limit plus 4 GB a run fits in the memory: for example 1 run on an 8 GB server, 2 on 16 GB,
 4 on 24 GB.
 
 ## Install

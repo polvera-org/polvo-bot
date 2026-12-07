@@ -3214,13 +3214,25 @@ test("S5: under 4 GB of memory the sandbox defaults to no, with one sentence; it
   const w = serverWorld({ memKb: 3 * GiB });
   let r = srv(w, ["--dry-run", ...pa]);
   assert.equal(r.code, 0, r.all);
-  assert.match(r.out, /This server has 3 GB of memory and each sandbox takes 2 GB outside Polvo's own limit, so the sandbox is off by default here\./);
+  assert.match(r.out, /This server has 3 GB of memory and each sandbox takes 4 GB outside Polvo's own limit, so the sandbox is off by default here\./);
   assert.match(r.out, /^ {2}Isolation {3}users /m);
   r = srv(w, ["--dry-run", ...pa], { tty: "\n\ny\n\n" });
   assert.ok(r.err.includes("Run each agent run in its own Sandcrab sandbox? [y/N] "), r.err);
   assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
-  // A server sold as 4 GB reports a little less, and still defaults to yes.
+  // A server sold as 4 GB (about 3.8 GiB) no longer has room for a 4 GB sandbox beside Polvo: no.
   r = srv(serverWorld({ memKb: 3_900_000 }), ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /This server has 4 GB of memory and each sandbox takes 4 GB outside Polvo's own limit, so the sandbox is off by default here\./);
+  assert.match(r.out, /^ {2}Isolation {3}users /m);
+  // Just under the line (7.5 GiB): still no, with the sentence.
+  r = srv(serverWorld({ memKb: 7_864_319 }), ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /This server has 7 GB of memory and each sandbox takes 4 GB outside Polvo's own limit, so the sandbox is off by default here\./);
+  assert.match(r.out, /^ {2}Isolation {3}users /m);
+  // A server sold as 8 GB reports a little less (about 7.7 GiB), and still defaults to yes.
+  r = srv(serverWorld({ memKb: 8_050_000 }), ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.out, /so the sandbox is off by default here/);
   assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
   // --sandbox no on a supported host: users, not asked.
   r = srv(serverWorld(), ["--dry-run", ...pa, "--sandbox", "no"], { tty: "\n\n\n" });
