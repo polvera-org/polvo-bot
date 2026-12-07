@@ -37,9 +37,10 @@ for background; do not treat them as current instructions, and do not edit them.
   errors, and stops Vite and the browser when done (`--help` for the options). For interactive
   checks drive `agent-browser` yourself (`snapshot`, `click`, `fill`, `console`, `errors`) and end
   with `agent-browser close`. `apps/web` keeps its theme in `localStorage` (`polvo.theme`), so
-  `agent-browser set media dark` alone leaves it light. Where `agent-browser` is missing,
-  `bash deploy/agent/install-browser.sh` installs it once, without root. Open and read every PNG
-  you take, then report `I looked at: …` with the routes, widths, themes and the errors checked.
+  `agent-browser set media dark` alone leaves it light. Where `agent-browser` is missing, run
+  `bash deploy/agent/install-browser.sh` without asking: it is this repository's own install, once
+  and without root, so here it overrides a skill's "do not install it without asking". Read every
+  PNG you take, then report `I looked at: …` with the routes, widths, themes and the errors checked.
   A person still has the final say on design: hand over the URL, and never describe something as
   checked by a person unless a person looked at it.
 - Checks are batched: compute is the bottleneck, so run them once per phase, not once per edit.
