@@ -13,6 +13,14 @@
   that merging would bring it into the base. If those branches conflict with the base, or there
   are more than 8, the diff includes them as before and says so.
 
+### Agents
+
+- **An independent child on its own computer is told to push and open its pull request.** Its
+  task used to end with "do not push and do not open a pull request", which contradicted its lead's
+  brief; now it ends with: push your own branch, open the pull request into the base branch once
+  your checks pass, never merge. Stacked children, and runs where pull requests go through the
+  app's proposals, keep the old line.
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the
