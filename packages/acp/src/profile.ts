@@ -246,6 +246,12 @@ export interface AcpProfile {
    * refused before the spawn, never retried.
    */
   computer?: { hostBins: string[] };
+  /**
+   * A run this agent must not take, for a reason of its own, said to the owner: checked before
+   * the sign-in is lent and anything spawned, on start, resume and prepare, never retried. Never
+   * asked for the health check, which is not a run. Absent: the base's own refusals only.
+   */
+  runRefusal?(req: RunRequest): string | null;
   auth: AcpAuthProfile;
   /** Model proxy env for a run with `req.modelProxy`. Absent: this agent has no proxy route. */
   proxyEnv?(proxy: { url: string; token: string }): Record<string, string>;

@@ -104,9 +104,9 @@ own (`req.env`); the base refuses a run with a secret on argv.
 | Variable | Value |
 | --- | --- |
 | `CRABAGENT_PROVIDER` | the provider |
-| `CRABAGENT_BASE_URL` | the base URL, when set and the provider is not `anthropic` |
+| `CRABAGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
 | `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
-| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set) |
+| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
 | `SANDCRAB_BACKEND` | the backend |
 | `SANDCRAB_HOME`, `SANDCRAB_CRABD` | from the settings, when set |
 | `CRABAGENT_SESSIONS_DIR` | `<stateDir>/crabagent/sessions`, kept so a later run can resume; without a state folder, `<runDir>/crabagent/sessions`. polvo makes the folder above it (its own, writable by the run's group) and crabagent makes `sessions` itself: it exits with code 1 at start when that folder belongs to another user than the one it runs as, which a folder polvo made would under a run user |
@@ -199,20 +199,50 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
 ## The key
 
-| Provider | Where the key is |
-| --- | --- |
-| `anthropic` | host-side. The profile has `proxyEnv` and `upstreamAuth`: the run gets the model proxy's URL as `ANTHROPIC_BASE_URL` and the per-run token as `ANTHROPIC_API_KEY`, and the proxy adds `x-api-key` for `POST /v1/messages` |
-| any other | in the process's environment, under the provider's variable. The process is the run user's, so code that runs as that user outside the sandbox could read it; crabagent runs none. Never in the sandbox |
+Every provider with a fixed address goes through the engine's model proxy (S-01), as Claude and
+pi do: the run gets the proxy's URL and a per-run token in the key's place, and the proxy adds the
+key host-side. The upstreams and routes are pi's (`@polvo/plugin-pi`, `providers.ts`), one route
+each, the one crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts`):
 
-The model proxy routes Anthropic's `/v1/messages` only. A proxy route for the OpenAI-compatible
-providers would need: an upstream with `Authorization: Bearer <key>` and the route
-`POST /v1/chat/completions` under the provider's base path (`/api/v1` for OpenRouter,
-`/inference/openai/v1` for OpenCode), streaming (SSE) passed through, and the run's token accepted as a
-bearer; the profile would then point `CRABAGENT_BASE_URL` at the proxy and put the token in the
-provider's variable.
+| Provider | The run's base URL | Route | Forwarded to, with |
+| --- | --- | --- | --- |
+| `anthropic` | `ANTHROPIC_BASE_URL` = the proxy | `POST /v1/messages` | `https://api.anthropic.com`, `x-api-key` |
+| `openrouter` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://openrouter.ai/api`, `Authorization: Bearer` |
+| `opencode` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/openai`, `Authorization: Bearer` |
+| `openai` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/responses` | `https://api.openai.com`, `Authorization: Bearer` |
 
-Without a proxy route a run's "Work without asking" follows the rule for Codex
-(`ownLoginAutonomy`); with `anthropic` it follows Claude's (the model proxy).
+The proxy cannot carry `openai-compatible` (the address is the owner's own; the proxy forwards to
+fixed upstreams only), nor a preset given another base URL than crabagent's default. Those runs
+carry the key in the process's environment under the provider's variable, never in the sandbox;
+their "Work without asking" follows the rule for Codex (`ownLoginAutonomy`). A routed provider's
+follows Claude's (the model proxy). A routed run on an engine whose proxy is off or down falls
+back to the key in the environment, as Claude and pi do.
+
+### Where the tools run in crabagent's own process
+
+The owner's condition for `crabagent acp --host-sandbox` (#291): crabagent never holds a real
+provider key there. Its tools run in its own process, so a command running as the same user could
+read the key from `/proc/<pid>/environ`. With any backend that is not crabagent's own sandbox
+(`isOwnSandbox`: `docker` and `libkrun` are), a run is refused before the key is lent and anything
+starts (`runRefusal`, the ACP base's hook; the health check is not a run, and opens no session
+that runs a tool):
+
+- an unroutable provider (`openai-compatible`, or a preset on another base URL):
+  `UNROUTABLE_PROVIDER`, which names the providers to choose;
+- a routed provider on a run without the proxy's grant: `NO_MODEL_PROXY`, never the key as a
+  fallback. The profile cannot tell why there is no grant (no key saved, the proxy off or down, a
+  failed grant), so the sentence names both fixes: the API key on the plugin page, and the proxy.
+
+The host-sandbox backend itself is #295's; the rule is in place for it (`crabagentKeyRefusal`).
+
+### The boundary
+
+crabagent's isolation is polvo's once it runs with `--host-sandbox`: its tools are no more
+contained than the agent's own process. That is strongest under `POLVO_ISOLATION=sandcrab` (the
+process and its tools inside the run's Sandcrab sandbox, its network only the loopback forwards to
+polvo's proxies) and, under `POLVO_ISOLATION=users`, the same as every other agent CLI's (the
+space's run user, file permissions, the run firewall, the egress and model proxies). With the
+`docker` or `libkrun` backend the tools run in crabagent's own sandbox instead (above).
 
 ## Egress
 
@@ -242,8 +272,10 @@ for them yet.
 `pnpm --filter @polvo/plugin-crabagent test`: the harness conformance suite for the default
 provider and for Anthropic, the plugin conformance suite, the launch's exact argv and environment,
 the refusals, the session's folders and allowed roots, hardening, permissions, how a turn ends
-(limits, a full context, model failures by class), compaction, cost, the model-proxy route, and
-that a launcher bound for harness runs never sees the process.
+(limits, a full context, model failures by class), compaction, cost, the model-proxy route of
+each routed provider (the key absent from argv, the environment and every run file), the refusals
+where the tools would share the process with a key, and that a launcher bound for harness runs
+never sees the process.
 
 `apps/api/test/live/crabagent-mcp.test.ts` (the engine's real tool proxy, with the engine's test
 kit; in the API's tests, the only package that may list a plugin) and `test/live/real.test.ts` are skipped unless `CRABAGENT_LIVE_BIN`, `CRABAGENT_LIVE_BASE_URL` and
@@ -340,8 +372,12 @@ description 582 bytes (4 KiB); names up to 16 characters (128); descriptions and
   folders, against the real agent: the live runs had a scratch folder and the memory folders.
 - The egress proxy (`HTTPS_PROXY`) on crabagent's model traffic: the live runs went straight to a
   loopback endpoint.
-- The providers `openrouter`, `openai`, `anthropic` and `opencode`, and the model proxy route for
-  Anthropic, against the real agent. The OpenRouter ids (`openai/gpt-5.4-nano`,
+- The providers `openrouter`, `openai`, `anthropic` and `opencode` against their real services,
+  and the Anthropic proxy route against the real agent. The other three routes were checked with
+  the real agent (`crabagent 0.2.0`, `acp --host-sandbox`) and the engine's real model proxy
+  against a loopback fake upstream (2026-12-07): the fake got `POST /api/v1/chat/completions`,
+  `/v1/responses` and `/inference/openai/v1/chat/completions` with the key as the bearer, and the
+  process's `/proc/<pid>/environ`, stderr and session files held the run's token only. The OpenRouter ids (`openai/gpt-5.4-nano`,
   `anthropic/claude-haiku-5.5`) were checked live by crabagent's gateway probe, not through this
   plugin; `gpt-5.4-mini` for OpenAI is an example, not checked; `opencode` is built from docs only.
 - The cost figures (`cost` is not read for the provider that was run).

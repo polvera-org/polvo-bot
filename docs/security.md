@@ -168,7 +168,11 @@ change it; `packages/engine/src/egress/model-proxy.ts`). For each run:
    `POST /v1/messages/count_tokens`, drops the client's credential headers, adds the real ones
    (`x-api-key` for an API key; `authorization: Bearer` plus the OAuth beta header for a setup
    token), streams the answer, caps request bodies at 32 MiB, and logs no body or header value.
-4. The grant is revoked when the run's network closes.
+4. The proxy forwards only to an `https` upstream whose name resolves to public addresses only
+   (the egress proxy's rule: no private, loopback, link-local, CGNAT or unique-local address),
+   and connects to the address it checked. Anything else is a 502 and a warning in the log, so a
+   grant can never send the credential to a private network or over plain http.
+5. The grant is revoked when the run's network closes.
 
 With the proxy in use and the run's network off, the model hosts leave the run's egress policy,
 so a key the agent brought itself has no route out. In the workspace container the nftables rules

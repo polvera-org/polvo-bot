@@ -103,6 +103,16 @@ describe("the manifest", () => {
     expect(backend).not.toHaveProperty("default");
   });
 
+  it("says where the key is: the model proxy for the presets, the process only off it", () => {
+    const { manifest } = crabagentPlugin;
+    const help = (key: string) => manifest.settings!.fields.find((f) => f.key === key)!.help!;
+    expect(manifest.description).not.toMatch(/run user and holds the model key/);
+    expect(manifest.description).toMatch(/holds the model key only for an OpenAI-compatible server or a provider on a base URL of its own/);
+    expect(manifest.description).toMatch(/per-run token from polvo's model proxy/);
+    expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy/);
+    expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
+  });
+
   it("says a key is always pay per use, and the cost is exact only for Anthropic", () => {
     const help = (key: string) => crabagentPlugin.manifest.settings!.fields.find((f) => f.key === key)?.help ?? "";
     expect(help("billing")).toMatch(/An API key is always pay per use/);
@@ -138,6 +148,7 @@ describe("the registered harness", () => {
   it("follows the provider: its model hosts, its models, and work without asking only off the model proxy", async () => {
     const open = await hosted({ provider: "openai-compatible", baseUrl: "https://llm.example/v1", models: "local-a" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     const anthropic = await hosted({ provider: "anthropic" });
+    const openrouter = await hosted({ provider: "openrouter" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     try {
       const a = open.registry.harness(CRABAGENT_PLUGIN_ID)!;
       expect(a.modelHosts).toEqual(["llm.example"]);
@@ -147,7 +158,13 @@ describe("the registered harness", () => {
       expect(b.modelHosts).toEqual(["api.anthropic.com"]);
       expect(b).not.toHaveProperty("ownLoginAutonomy");
       expect(b.capabilities.cost).toBe("exact");
+      // A routed preset: the engine grants the proxy, so its "Work without asking" is Claude's rule.
+      const c = openrouter.registry.harness(CRABAGENT_PLUGIN_ID)!;
+      expect(c).not.toHaveProperty("ownLoginAutonomy");
+      expect(await c.withUpstreamAuth!((u) => u.baseUrl)).toBe("https://openrouter.ai/api");
+      expect("withUpstreamAuth" in a).toBe(false);
     } finally {
+      await openrouter.dispose();
       await open.dispose();
       await anthropic.dispose();
     }

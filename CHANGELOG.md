@@ -32,6 +32,11 @@
 - The bundled "Test it live" skill now has agents check that dark mode really switched (an app's
   stored theme beats `set media dark`), read every screenshot before reporting on it, and close the
   browser when done.
+- **crabagent's OpenRouter, OpenAI and OpenCode keys stay on the server.** Like Anthropic, they
+  now go through polvo's model proxy: crabagent gets a token for one run, never the key. An
+  OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and
+  is refused where crabagent's tools run in its own process. The model proxy now forwards only
+  over https to public addresses.
 
 ### Review loop
 

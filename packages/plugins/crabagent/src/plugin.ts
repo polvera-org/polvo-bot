@@ -41,6 +41,7 @@ import {
   CRABAGENT_SETTLE_MS,
   NO_BACKEND,
   crabagentProfile,
+  crabagentRouteOf,
   hostOf,
   type CrabagentBackend,
   type CrabagentProfileOptions,
@@ -226,8 +227,8 @@ export function createCrabagentPlugin(): Plugin {
       auth: authLender(ctx),
       approvals: approvalsFromSettings(ctx.config),
       // Without a model-proxy route the run carries its key (as Codex): the agent's "Work
-      // without asking" switch is the one consent. Anthropic goes through the model proxy.
-      ...(options.provider === "anthropic" ? {} : { ownLoginAutonomy: true }),
+      // without asking" switch is the one consent. A routed provider goes through the proxy.
+      ...(crabagentRouteOf(options) ? {} : { ownLoginAutonomy: true }),
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
@@ -254,7 +255,7 @@ export function createCrabagentPlugin(): Plugin {
       },
       summary: "Runs agents on crabagent, Sandcrab's own coding agent, with its tools in a Sandcrab sandbox.",
       description:
-        "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. crabagent's own process runs on this computer as the space's run user and holds the model key; every file and command tool runs in a Sandcrab sandbox it creates for the conversation, with the agent's folders mounted and nothing else. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
+        "Agents chat, read files, and change files or run commands through the `crabagent` binary on this machine. crabagent's own process runs on this computer as the space's run user. It holds the model key only for an OpenAI-compatible server or a provider on a base URL of its own; otherwise it gets a per-run token from polvo's model proxy in place of the key. Every file and command tool runs in a Sandcrab sandbox it creates for the conversation, with the agent's folders mounted and nothing else. Every change, command and tool of yours is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use.",
       provides: ["harness", "ui"],
       // Off until the owner switches it on: not checked against the real binary yet (README).
       defaultEnabled: false,
@@ -264,7 +265,7 @@ export function createCrabagentPlugin(): Plugin {
             key: "provider",
             kind: "select",
             label: "Model provider",
-            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. Anthropic goes through polvo's model proxy, so its key never reaches the agent's process.",
+            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
             options: [
               { value: "openrouter", label: "OpenRouter" },
               { value: "openai", label: "OpenAI" },
@@ -291,7 +292,7 @@ export function createCrabagentPlugin(): Plugin {
             key: "baseUrl",
             kind: "text",
             label: "Base URL",
-            help: "Required for OpenAI-compatible, ending in the version segment (`.../v1`). For OpenRouter (or the OpenCode preset): another address of the same service. Not used for Anthropic.",
+            help: "Required for OpenAI-compatible, ending in the version segment (`.../v1`). For OpenRouter (or the OpenCode preset): another address of the same service. Another address for a preset takes it off polvo's model proxy, and the key then sits in crabagent's process. Not used for Anthropic.",
           },
           {
             key: "backend",

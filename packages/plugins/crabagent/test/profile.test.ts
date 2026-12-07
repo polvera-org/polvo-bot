@@ -1,17 +1,18 @@
 // The crabagent profile against the scripted agent: the exact command line and environment, no
 // secret on argv, the refusals before a spawn (no backend, no model, no base URL, a computer run),
 // the session's folders with the read-only ones named, hardening to `ask`, the model set verbatim,
-// permissions, cost, the model-proxy route for Anthropic, and the launch on the host.
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+// permissions, cost, the model-proxy route of every provider with a fixed address, what is refused
+// when the key would sit beside the tools, and the launch on the host.
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { AcpProfile } from "@polvo/acp";
-import { asComputerRun, fakeAcpRecord, fakeAcpRequest, FAKE_ACP_TURNS } from "@polvo/acp/testing";
+import { asComputerRun, fakeAcpRecord, fakeAcpRequest, fakeAcpScript, FAKE_ACP_TURNS } from "@polvo/acp/testing";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
-import { bindLauncher, bindRunLauncher } from "@polvo/kernel/harness";
+import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
 import {
@@ -25,7 +26,13 @@ import {
   NO_BACKEND,
   NO_BASE_URL,
   NO_MODEL,
+  NO_MODEL_PROXY,
+  UNROUTABLE_PROVIDER,
+  CRABAGENT_UPSTREAMS,
   capabilitiesOf,
+  crabagentKeyRefusal,
+  crabagentRouteOf,
+  isOwnSandbox,
   crabagentAllowedRoots,
   crabagentAppTool,
   crabagentClassifyError,
@@ -462,33 +469,180 @@ describe("cost", () => {
   });
 });
 
+/** Every file under `dir`, recursively. */
+const filesUnder = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    return e.isDirectory() ? filesUnder(p) : e.isFile() ? [p] : [];
+  });
+
+/** The path crabagent's client adds to its base URL, per provider (`crates/sandcrab-agent/src/llm/`). */
+const CLIENT_PATH: Record<RoutedProvider, string> = {
+  anthropic: "/v1/messages",
+  openrouter: "/chat/completions",
+  opencode: "/chat/completions",
+  openai: "/responses",
+};
+type RoutedProvider = "anthropic" | "openrouter" | "opencode" | "openai";
+const ROUTED: RoutedProvider[] = ["openrouter", "openai", "opencode", "anthropic"];
+const PROXY = { url: "http://127.0.0.1:4423", token: `polvo-run-${"p".repeat(64)}` };
+
 describe("the model proxy", () => {
-  it("Anthropic: the run gets the proxy's URL and token, never the key", async () => {
-    const profile = profileOf({ provider: "anthropic" });
-    const proxyToken = "p".repeat(48);
-    const req = request({ profile, request: { model: "claude-haiku-5-5", modelProxy: { url: "http://127.0.0.1:4423", token: proxyToken } } });
+  it.each(ROUTED)("%s: the run gets the proxy's URL and token, never the key (argv, env, run files)", async (provider) => {
+    const profile = profileOf({ provider });
+    const req = request({ profile, request: { model: "some-model", modelProxy: PROXY } });
     const { events } = await run(req, { profile });
     expect(last(events)).toMatchObject({ kind: "result", ok: true });
     const { env, argv } = launched(req);
-    expect(env).toMatchObject({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4423", ANTHROPIC_API_KEY: proxyToken, NO_PROXY: "127.0.0.1,localhost" });
-    expect(env.CRABAGENT_BASE_URL).toBeUndefined();
+    const keyVar = CRABAGENT_KEY_ENV[provider];
+    expect(env[keyVar]).toBe(PROXY.token);
+    expect(env).toMatchObject({ NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" });
+    if (provider === "anthropic") {
+      expect(env.ANTHROPIC_BASE_URL).toBe(PROXY.url);
+      expect(env.CRABAGENT_BASE_URL).toBeUndefined();
+    } else {
+      expect(env.CRABAGENT_BASE_URL).toBe(`${PROXY.url}/v1`);
+      expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+    }
+    // The key is nowhere the process or the run can read it.
+    expect(argv.join(" ")).not.toContain(API_KEY);
+    expect(argv.join(" ")).not.toContain(PROXY.token);
     expect(JSON.stringify(env)).not.toContain(API_KEY);
-    expect(argv.join(" ")).not.toContain(proxyToken);
+    const files = filesUnder(dirname(req.runDir));
+    // The fake's record (its argv and env) is among them, and the token in it shows they were read.
+    expect(files).toContain(req.env.FAKE_ACP_RECORD);
+    expect(files.some((f) => readFileSync(f, "utf8").includes(PROXY.token))).toBe(true);
+    expect(files.filter((f) => readFileSync(f, "utf8").includes(API_KEY))).toEqual([]);
   });
 
-  it("Anthropic: the key is lent to the proxy for /v1/messages only", () => {
-    expect(crabagentUpstreamAuth({ kind: "secret", value: API_KEY })).toEqual({
-      baseUrl: "https://api.anthropic.com",
-      headers: { "x-api-key": API_KEY },
-      routes: ["POST /v1/messages"],
+  it.each(ROUTED)("%s: crabagent's request lands on the proxy's one route, forwarded to the provider", (provider) => {
+    const up = crabagentUpstreamAuth({ provider, baseUrl: null }, { kind: "secret", value: API_KEY })!;
+    const env = profileOf({ provider }).proxyEnv!(PROXY);
+    const base = provider === "anthropic" ? env.ANTHROPIC_BASE_URL! : env.CRABAGENT_BASE_URL!;
+    // What crabagent posts to, as the proxy sees it: the route, and the URL the proxy forwards to.
+    const path = new URL(`${base}${CLIENT_PATH[provider]}`).pathname;
+    expect(up.routes).toEqual([`POST ${path}`]);
+    expect(`${up.baseUrl}${path}`).toBe(`${CRABAGENT_UPSTREAMS[provider]!.defaultBaseUrl}${CLIENT_PATH[provider]}`);
+  });
+
+  it("lends the key to the proxy in the provider's own header, with the same routes as pi's providers", () => {
+    const key = { kind: "secret", value: API_KEY } as const;
+    const of = (provider: RoutedProvider) => crabagentUpstreamAuth({ provider, baseUrl: null }, key);
+    expect(of("anthropic")).toEqual({ baseUrl: "https://api.anthropic.com", headers: { "x-api-key": API_KEY }, routes: ["POST /v1/messages"] });
+    expect(of("openrouter")).toEqual({ baseUrl: "https://openrouter.ai/api", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
+    expect(of("openai")).toEqual({ baseUrl: "https://api.openai.com", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/responses"] });
+    expect(of("opencode")).toEqual({ baseUrl: "https://opencode.ai/inference/openai", headers: { authorization: `Bearer ${API_KEY}` }, routes: ["POST /v1/chat/completions"] });
+    expect(crabagentUpstreamAuth({ provider: "openrouter", baseUrl: null }, { kind: "none" })).toBeNull();
+    expect(crabagentUpstreamAuth({ provider: "openrouter", baseUrl: null }, { kind: "secret", value: "" })).toBeNull();
+  });
+
+  it("the harness lends the stored key to the engine's grant, never to the run", async () => {
+    const h = harness({ profile: profileOf({ provider: "openrouter" }) });
+    expect(await h.withUpstreamAuth!((u) => u)).toEqual({
+      baseUrl: "https://openrouter.ai/api",
+      headers: { authorization: `Bearer ${API_KEY}` },
+      routes: ["POST /v1/chat/completions"],
     });
-    expect(crabagentUpstreamAuth({ kind: "none" })).toBeNull();
-    expect("withUpstreamAuth" in harness({ profile: profileOf({ provider: "anthropic" }) })).toBe(true);
   });
 
-  it("any other provider has no proxy route: the key is in the process's environment", () => {
-    expect("withUpstreamAuth" in harness()).toBe(false);
-    expect("proxyEnv" in PROFILE).toBe(false);
+  it("a preset given its own default base URL is still routed; any other base URL is not", () => {
+    expect(crabagentRouteOf({ provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1/" })).toBe(CRABAGENT_UPSTREAMS.openrouter);
+    expect(crabagentRouteOf({ provider: "openrouter", baseUrl: "https://gateway.example/openrouter/v1" })).toBeNull();
+    expect(crabagentRouteOf({ provider: "opencode", baseUrl: "https://opencode.ai/inference/go/openai/v1" })).toBeNull();
+    expect(crabagentRouteOf({ provider: "openai-compatible", baseUrl: "https://llm.example/v1" })).toBeNull();
+    expect(crabagentRouteOf({ provider: "anthropic", baseUrl: null })).toBe(CRABAGENT_UPSTREAMS.anthropic);
+  });
+
+  it("a proxied preset with its own default base URL gets the proxy's, not that one", async () => {
+    const profile = profileOf({ provider: "openai", baseUrl: "https://api.openai.com/v1" });
+    const req = request({ profile, request: { model: "gpt-5.4-mini", modelProxy: PROXY } });
+    await run(req, { profile });
+    expect(launched(req).env.CRABAGENT_BASE_URL).toBe(`${PROXY.url}/v1`);
+  });
+
+  it("an unroutable provider has no proxy route: no grant, and its key in the process's environment", async () => {
+    for (const o of [
+      { provider: "openai-compatible", baseUrl: "https://llm.example/v1" },
+      { provider: "openrouter", baseUrl: "https://gateway.example/openrouter/v1" },
+    ] as const) {
+      const profile = profileOf(o);
+      expect("proxyEnv" in profile).toBe(false);
+      expect("upstreamAuth" in profile).toBe(false);
+      expect("withUpstreamAuth" in harness({ profile })).toBe(false);
+      const req = request({ profile, request: { model: "m" } });
+      await run(req, { profile });
+      expect(launched(req).env.CRABAGENT_BASE_URL).toBe(o.baseUrl);
+      expect(launched(req).env[CRABAGENT_KEY_ENV[o.provider]]).toBe(API_KEY);
+    }
+  });
+});
+
+describe("the key under polvo's isolation (crabagent's tools in its own process)", () => {
+  const routed = { provider: "openrouter", baseUrl: null } as const;
+  const open = { provider: "openai-compatible", baseUrl: "https://llm.example/v1" } as const;
+
+  it("crabagent's own sandbox (docker, libkrun) runs the tools apart from the key: nothing is refused", () => {
+    expect(isOwnSandbox("docker")).toBe(true);
+    expect(isOwnSandbox("libkrun")).toBe(true);
+    expect(isOwnSandbox(null)).toBe(false);
+    for (const o of [routed, open]) for (const proxied of [true, false]) expect(crabagentKeyRefusal(o, { ownSandbox: true, proxied })).toBeNull();
+  });
+
+  it("an unroutable provider is refused: its key would sit in the process the tools run in", () => {
+    for (const proxied of [true, false]) {
+      expect(crabagentKeyRefusal(open, { ownSandbox: false, proxied })).toBe(UNROUTABLE_PROVIDER);
+      expect(crabagentKeyRefusal({ provider: "opencode", baseUrl: "https://opencode.ai/inference/go/openai/v1" }, { ownSandbox: false, proxied })).toBe(UNROUTABLE_PROVIDER);
+    }
+  });
+
+  it("a routable provider runs only through the proxy, never on the key when the proxy is down", () => {
+    for (const provider of ROUTED) {
+      expect(crabagentKeyRefusal({ provider, baseUrl: null }, { ownSandbox: false, proxied: true })).toBeNull();
+      expect(crabagentKeyRefusal({ provider, baseUrl: null }, { ownSandbox: false, proxied: false })).toBe(NO_MODEL_PROXY);
+    }
+  });
+
+  it("a run meets the rule before anything starts, for any backend that is not crabagent's own sandbox", async () => {
+    // The host-sandbox backend (#295) is not one of the settings yet: stand one in.
+    const hostSandbox = { backend: "polvo" as unknown as CrabagentProfileOptions["backend"] };
+    const refused = async (over: Partial<CrabagentProfileOptions>, message: string, modelProxy: RunRequest["modelProxy"]) => {
+      const profile = profileOf({ ...hostSandbox, ...over });
+      const req = request({ profile, request: { model: "m", modelProxy } });
+      const { events } = await run(req, { profile });
+      expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+      expect((last(events) as { message: string }).message).toContain(message);
+      expect(started(req)).toBe(false);
+    };
+    await refused(open, UNROUTABLE_PROVIDER, PROXY);
+    await refused(routed, NO_MODEL_PROXY, undefined);
+    const profile = profileOf({ ...hostSandbox, ...routed });
+    const req = request({ profile, request: { modelProxy: PROXY } });
+    const { events } = await run(req, { profile });
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(JSON.stringify(launched(req))).not.toContain(API_KEY);
+  });
+
+  it("the health check is not a run: it is not refused, and it runs no tool", async () => {
+    const profile = profileOf({ backend: "polvo" as unknown as CrabagentProfileOptions["backend"], ...routed });
+    const home = temp();
+    const script = join(home, "script.json");
+    writeFileSync(script, JSON.stringify(fakeAcpScript(profile, [])));
+    const health = await harness({ profile }).probe({ env: { ...buildHarnessEnv({ home }), FAKE_ACP_SCRIPT: script } });
+    expect(health.status).toBe("ok");
+  });
+
+  it("without a backend the launch still says to choose one", () => {
+    const profile = profileOf({ backend: null, ...open });
+    expect(profile.runRefusal!(request({ profile }))).toBeNull();
+  });
+
+  it("the sentences say what to do", () => {
+    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode or Anthropic/);
+    expect(NO_MODEL_PROXY).toMatch(/model proxy/);
+    // No token reaches the profile both when no key is saved and when the proxy is down: name both.
+    expect(NO_MODEL_PROXY).toMatch(/no API key is saved on the crabagent plugin page/);
+    expect(NO_MODEL_PROXY).toMatch(/the proxy is off or down/);
+    expect(NO_MODEL_PROXY).not.toMatch(/proxy is not running/);
   });
 });
 

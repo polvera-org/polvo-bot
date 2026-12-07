@@ -6,9 +6,9 @@
 // Each session gets a Sandcrab sandbox the agent creates itself, with the session's folders mounted
 // at their own paths, and every file and command tool runs there. So:
 // - `placement: "host"`: the process starts on the host as the space's run user even when harness
-//   runs are sandboxed (`POLVO_ISOLATION=sandcrab`); it isolates its own tools. The model key and
-//   polvo's MCP token stay in that process: crabagent passes a sandbox only what `--env` names,
-//   and this profile never passes `--env`.
+//   runs are sandboxed (`POLVO_ISOLATION=sandcrab`); it isolates its own tools. polvo's MCP token,
+//   and the model key of a provider the model proxy cannot carry, stay in that process: crabagent
+//   passes a sandbox only what `--env` names, and this profile never passes `--env`.
 // - `sessionDirs`: the memory folders and the git mirrors are session folders too, or the links in
 //   the checkout (`.polvo/memory/...`) and `git` would point at paths the sandbox does not have.
 //   The mirrors are read-only (`_meta.sandcrab.readOnlyDirectories`).
@@ -17,8 +17,9 @@
 //
 // Everything reaches the agent through the environment (no `.env` file is read in ACP mode, no
 // secret on argv):
-//   CRABAGENT_PROVIDER, CRABAGENT_BASE_URL, CRABAGENT_MODEL     the model provider
-//   <the provider's key variable>                               the key (or the model proxy's token)
+//   CRABAGENT_PROVIDER, CRABAGENT_BASE_URL, CRABAGENT_MODEL     the model provider (the base URL
+//                                                               is the model proxy's when routed)
+//   <the provider's key variable>                               the model proxy's token, else the key
 //   SANDCRAB_BACKEND                                            docker | libkrun, never a default
 //   SANDCRAB_HOME, SANDCRAB_CRABD                               optional, from the plugin settings
 // and one path on argv, `--templates-dir <dir>`, when the setting names one.
@@ -68,8 +69,104 @@ export const CRABAGENT_PROVIDER_HOSTS: Record<CrabagentProvider, string[]> = {
 };
 
 export const ANTHROPIC_API_BASE = "https://api.anthropic.com";
-/** The one route crabagent's Anthropic client calls. */
-export const CRABAGENT_PROXY_ROUTES = ["POST /v1/messages"];
+
+/**
+ * How the engine's model proxy reaches a provider with a fixed address, so the run holds a per-run
+ * token and the key stays host-side. The upstreams and routes are the ones pi's providers use
+ * (`@polvo/plugin-pi`, `providers.ts`). What crabagent sends (`crates/sandcrab-agent/src/llm/`):
+ *   anthropic   <ANTHROPIC_BASE_URL>/v1/messages      x-api-key: <token>
+ *   openrouter  <CRABAGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ *   opencode    <CRABAGENT_BASE_URL>/chat/completions authorization: Bearer <token>
+ *   openai      <CRABAGENT_BASE_URL>/responses        authorization: Bearer <token>
+ * The run's base URL is the proxy's plus `proxyPath`, so the path lands on the one route.
+ */
+export interface CrabagentUpstream {
+  /** crabagent's own default base URL for the provider (`llm/provider.rs`). */
+  defaultBaseUrl: string;
+  /** What the proxy forwards to. */
+  baseUrl: string;
+  /** The proxy's allowlist: the one call crabagent's client makes, nothing else. */
+  routes: readonly string[];
+  /** Added to the proxy's URL in the run's base URL. */
+  proxyPath: "" | "/v1";
+  /** The header the proxy adds for the key. */
+  headers: (secret: string) => Record<string, string>;
+}
+
+const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
+
+/** No `openai-compatible`: its address is the owner's own, and the proxy forwards to fixed upstreams only. */
+export const CRABAGENT_UPSTREAMS: Readonly<Partial<Record<CrabagentProvider, CrabagentUpstream>>> = {
+  anthropic: {
+    defaultBaseUrl: ANTHROPIC_API_BASE,
+    baseUrl: ANTHROPIC_API_BASE,
+    routes: ["POST /v1/messages"],
+    proxyPath: "",
+    headers: (secret) => ({ "x-api-key": secret }),
+  },
+  openrouter: {
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    baseUrl: "https://openrouter.ai/api",
+    routes: ["POST /v1/chat/completions"],
+    proxyPath: "/v1",
+    headers: bearer,
+  },
+  opencode: {
+    defaultBaseUrl: "https://opencode.ai/inference/openai/v1",
+    baseUrl: "https://opencode.ai/inference/openai",
+    routes: ["POST /v1/chat/completions"],
+    proxyPath: "/v1",
+    headers: bearer,
+  },
+  openai: {
+    defaultBaseUrl: "https://api.openai.com/v1",
+    baseUrl: "https://api.openai.com",
+    routes: ["POST /v1/responses"],
+    proxyPath: "/v1",
+    headers: bearer,
+  },
+};
+
+const sameUrl = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
+/**
+ * The proxy route of a run's provider, or null when the proxy cannot carry it: `openai-compatible`,
+ * and a preset given another base URL than crabagent's default (an address the proxy does not know).
+ */
+export function crabagentRouteOf(o: Pick<CrabagentProfileOptions, "provider" | "baseUrl">): CrabagentUpstream | null {
+  const up = CRABAGENT_UPSTREAMS[o.provider];
+  if (!up) return null;
+  return !o.baseUrl || sameUrl(o.baseUrl, up.defaultBaseUrl) ? up : null;
+}
+
+/** Whether crabagent's tools run in a Sandcrab sandbox crabagent makes, apart from its process. */
+export const isOwnSandbox = (backend: CrabagentBackend | null): boolean => backend === "docker" || backend === "libkrun";
+
+export const UNROUTABLE_PROVIDER =
+  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.";
+/**
+ * A routed run the engine gave no proxy token. The profile sees only `req.modelProxy`, not why it
+ * is missing: no API key saved (the upstream auth gave none), the proxy off or down, or a failed
+ * grant. So the sentence names both fixes.
+ */
+export const NO_MODEL_PROXY =
+  "The run could not go through polvo's model proxy: no API key is saved on the crabagent plugin page, or the proxy is off or down. crabagent's tools run in its own process here, so it may not hold the provider key itself. The run was not started.";
+
+/**
+ * The owner's rule for crabagent (#291): where its tools run in its own process (polvo's isolation,
+ * `crabagent acp --host-sandbox`), a command running as the same user could read the process's
+ * environment, so the process never holds a real key. Only a provider the proxy routes, on a run
+ * the engine granted the proxy, starts there. In crabagent's own sandbox (docker, libkrun) no tool
+ * runs beside the key, and an unroutable provider keeps it in the process's environment.
+ */
+export function crabagentKeyRefusal(
+  o: Pick<CrabagentProfileOptions, "provider" | "baseUrl">,
+  run: { ownSandbox: boolean; proxied: boolean },
+): string | null {
+  if (run.ownSandbox) return null;
+  if (!crabagentRouteOf(o)) return UNROUTABLE_PROVIDER;
+  return run.proxied ? null : NO_MODEL_PROXY;
+}
 
 /**
  * How long crabagent waits for an answer to a permission request before it counts as refused. An
@@ -328,14 +425,27 @@ export function crabagentCost(update: Record<string, unknown>): number | null {
 /** Loopback (the model proxy, polvo's MCP server) never goes through the egress proxy. */
 const NO_PROXY = "127.0.0.1,localhost";
 
-/** A run through the model proxy: its URL and the per-run token in the key's place, never the key. */
-export function crabagentProxyEnv(proxy: { url: string; token: string }): Record<string, string> {
-  return { ANTHROPIC_BASE_URL: proxy.url, ANTHROPIC_API_KEY: proxy.token, NO_PROXY, no_proxy: NO_PROXY };
+/**
+ * A run through the model proxy: its URL and the per-run token in the key's place, never the key.
+ * Anthropic's base URL is `ANTHROPIC_BASE_URL` (crabagent's own reading for that provider); the
+ * others' is `CRABAGENT_BASE_URL`. Null: the provider has no route.
+ */
+export function crabagentProxyEnv(
+  o: Pick<CrabagentProfileOptions, "provider" | "baseUrl">,
+  proxy: { url: string; token: string },
+): Record<string, string> | null {
+  const up = crabagentRouteOf(o);
+  if (!up) return null;
+  const url = `${proxy.url.replace(/\/+$/, "")}${up.proxyPath}`;
+  const baseVar = o.provider === "anthropic" ? "ANTHROPIC_BASE_URL" : "CRABAGENT_BASE_URL";
+  return { [baseVar]: url, [CRABAGENT_KEY_ENV[o.provider]]: proxy.token, NO_PROXY, no_proxy: NO_PROXY };
 }
 
-export function crabagentUpstreamAuth(auth: AcpAuth): UpstreamAuth | null {
-  if (auth.kind !== "secret" || !auth.value) return null;
-  return { baseUrl: ANTHROPIC_API_BASE, headers: { "x-api-key": auth.value }, routes: [...CRABAGENT_PROXY_ROUTES] };
+/** S-01: what the model proxy adds host-side for the key: the provider's upstream, header and route. */
+export function crabagentUpstreamAuth(o: Pick<CrabagentProfileOptions, "provider" | "baseUrl">, auth: AcpAuth): UpstreamAuth | null {
+  const up = crabagentRouteOf(o);
+  if (!up || auth.kind !== "secret" || !auth.value) return null;
+  return { baseUrl: up.baseUrl, headers: up.headers(auth.value), routes: [...up.routes] };
 }
 
 function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
@@ -344,6 +454,8 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   // never chooses a backend for the owner.
   if (!o.backend) throw new AcpError("refused_run", NO_BACKEND);
   if (o.provider === "openai-compatible" && !o.baseUrl) throw new AcpError("refused_run", NO_BASE_URL);
+  // With a route, the base URL is crabagent's default (or the proxy's, from `proxyEnv`).
+  const route = crabagentRouteOf(o);
   const model = req.model ?? o.models[0]?.id ?? null;
   // Anthropic has crabagent's own default; every other provider needs a model.
   if (!model && o.provider !== "anthropic") throw new AcpError("refused_run", NO_MODEL);
@@ -359,8 +471,8 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
     ],
     env: {
       CRABAGENT_PROVIDER: o.provider,
-      // Never for Anthropic: it would win over the model proxy's `ANTHROPIC_BASE_URL`.
-      ...(o.baseUrl && o.provider !== "anthropic" ? { CRABAGENT_BASE_URL: o.baseUrl } : {}),
+      // Only without a route, so never for Anthropic: it would win over the proxy's base URL.
+      ...(o.baseUrl && !route ? { CRABAGENT_BASE_URL: o.baseUrl } : {}),
       ...(model ? { CRABAGENT_MODEL: model } : {}),
       SANDCRAB_BACKEND: o.backend,
       ...(o.sandcrabHome ? { SANDCRAB_HOME: o.sandcrabHome } : {}),
@@ -377,6 +489,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
 
 export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
   const anthropic = o.provider === "anthropic";
+  const routed = crabagentRouteOf(o) !== null;
   return {
     id: CRABAGENT_HARNESS_ID,
     name: "crabagent",
@@ -389,6 +502,10 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     // On the host, as the run user: its tools run in the sandbox it makes (top of this file).
     placement: "host",
     sessionDirs: crabagentSessionDirs,
+    // The key rule (`crabagentKeyRefusal`), for runs only: the health check opens no session that
+    // runs a tool. Without a backend the launch says to choose one.
+    runRefusal: (req) =>
+      o.backend ? crabagentKeyRefusal(o, { ownSandbox: isOwnSandbox(o.backend), proxied: req.modelProxy != null }) : null,
     // No `computer`: a computer run is refused. Its tools would run in crabagent's sandbox, not
     // in the agent's computer.
     modes: { ...CRABAGENT_MODES },
@@ -421,8 +538,14 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
       metered: (a) => a.kind === "secret",
       notSignedIn: NOT_SIGNED_IN,
     },
-    // The model proxy routes Anthropic's `/v1/messages` only: with that provider the key stays
-    // host-side. Any other provider carries its key in the process's env (README, "The key").
-    ...(anthropic ? { proxyEnv: crabagentProxyEnv, upstreamAuth: crabagentUpstreamAuth } : {}),
+    // Every provider with a fixed address goes through the model proxy: the key stays host-side.
+    // `openai-compatible` and a preset on another base URL carry the key in the process's
+    // environment, and only in crabagent's own sandbox (README, "The key").
+    ...(routed
+      ? {
+          proxyEnv: (proxy: { url: string; token: string }) => crabagentProxyEnv(o, proxy) ?? {},
+          upstreamAuth: (auth: AcpAuth) => crabagentUpstreamAuth(o, auth),
+        }
+      : {}),
   };
 }
