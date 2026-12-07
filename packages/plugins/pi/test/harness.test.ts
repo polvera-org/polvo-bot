@@ -1,0 +1,591 @@
+// The pi harness on the scripted fake CLI: the command line and env each kind of run gets, the
+// runs it refuses, resume and fork, the gate end to end, cancel, and the probe. No network.
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import { buildHarnessEnv } from "@polvo/kernel/harness";
+import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
+
+import { fixedAuth } from "../src/auth.js";
+import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV } from "../src/gate-extension.js";
+import { PI_CAPABILITIES, PI_TOOL_CALL_HOLD_MS } from "../src/harness.js";
+import {
+  API_KEY,
+  FAKE_PI,
+  MCP,
+  PROXY,
+  commandsOf,
+  fakeRecord,
+  fakeRequest,
+  harness,
+  permissions,
+  seedSession,
+  type FakeScenario,
+} from "./support.js";
+
+const made: RunRequest[] = [];
+const temps: string[] = [];
+afterAll(() => {
+  made.forEach(removeRunDirs);
+  temps.forEach((t) => rmSync(t, { recursive: true, force: true }));
+});
+
+const req = (
+  scenario: FakeScenario,
+  over: Partial<RunRequest> = {},
+  env: Record<string, string> = {},
+) => fakeRequest(scenario, { made, over, env });
+const kinds = (events: HarnessEvent[]) => events.map((e) => e.kind);
+
+/** The flags after `node <pi>`. */
+async function argsOf(r: RunRequest, h = harness()) {
+  const prepared = await h.prepare(r);
+  await prepared.cleanup();
+  expect(prepared.argv.slice(0, 2)).toEqual([process.execPath, FAKE_PI]);
+  return { args: prepared.argv.slice(2), env: prepared.env };
+}
+
+const valueOf = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+describe("pi harness: capabilities", () => {
+  it("as the spec freezes them", () => {
+    expect(PI_CAPABILITIES).toEqual({
+      resume: true,
+      tools: true,
+      cost: "none",
+      usage: true,
+      textDeltas: true,
+      images: true,
+      hardBudget: false,
+      toolCallHoldMs: 45_000,
+      contextUsage: true,
+      compaction: "self",
+      permissionPrompt: false,
+      hostPrompts: true,
+      untrusted: false,
+      extraDirs: true,
+      fork: true,
+      autonomy: true,
+    });
+    expect(PI_TOOL_CALL_HOLD_MS).toBe(45_000);
+    const h = harness({ approvals: "auto" });
+    expect(h).toMatchObject({
+      id: "pi",
+      contractVersion: 2,
+      billing: { mode: "metered" },
+      approvals: "auto",
+    });
+    expect(h.modelHosts).toEqual(["api.anthropic.com", "api.openai.com", "openrouter.ai"]);
+    expect(harness({ approvals: undefined }).approvals).toBe("ask");
+  });
+
+  it("lists the provider's models", async () => {
+    expect((await harness({ provider: "openai" }).models()).map((m) => m.id)).toContain(
+      "gpt-6.2-sol",
+    );
+  });
+});
+
+describe("pi harness: the command line", () => {
+  it("an edit run with polvo's tools through the proxy", async () => {
+    const r = req("reply", {
+      mcp: MCP,
+      modelProxy: PROXY,
+      instructions: "Be brief.",
+      model: "claude-opus-5-5",
+    });
+    const { args } = await argsOf(r);
+    const run = r.runDir;
+    expect(args).toEqual([
+      "--mode",
+      "rpc",
+      "--agent-dir",
+      join(run, "pi-agent"),
+      "--offline",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-approve",
+      "-e",
+      "builtin:mcp",
+      "-e",
+      join(run, "pi-ext", "gate.mjs"),
+      "--session-dir",
+      join(r.stateDir!, "pi", "sessions"),
+      "--append-system-prompt",
+      join(run, "pi-agent", "system.md"),
+      "--model",
+      "anthropic/claude-opus-5-5",
+      "--tools",
+      "read,bash,edit,write,grep,find,ls,mcp__polvo__*",
+    ]);
+  });
+
+  it("a read run gets pi's read tools only", async () => {
+    const { args } = await argsOf(req("reply", { permission: "read", mcp: MCP }));
+    expect(valueOf(args, "--tools")).toBe("read,grep,find,ls,mcp__polvo__*");
+  });
+
+  it("without polvo's tools, no MCP and no mcp__ pattern", async () => {
+    const { args } = await argsOf(req("reply"));
+    expect(args).not.toContain("builtin:mcp");
+    expect(valueOf(args, "--tools")).toBe("read,bash,edit,write,grep,find,ls");
+  });
+
+  it("a summary run: no tools at all, no context files, no MCP, even with a grant", async () => {
+    const { args } = await argsOf(
+      req("reply", { purpose: "summary", mcp: MCP, permission: "read" }),
+    );
+    expect(args).toContain("--no-tools");
+    expect(args).not.toContain("--tools");
+    expect(args).toContain("--no-context-files");
+    expect(args).not.toContain("builtin:mcp");
+  });
+
+  it("a trusted standard run keeps the checkout's AGENTS.md", async () => {
+    expect((await argsOf(req("reply"))).args).not.toContain("--no-context-files");
+  });
+
+  it("the default model of the provider when the run names none", async () => {
+    expect(valueOf((await argsOf(req("reply"))).args, "--model")).toBe(
+      "anthropic/claude-sonnet-5-5",
+    );
+    expect(
+      valueOf((await argsOf(req("reply"), harness({ provider: "openai" }))).args, "--model"),
+    ).toBe("openai/gpt-6.2-sol");
+  });
+
+  it("the agent's skills: one --skill folder", async () => {
+    const r = req("reply", {
+      skills: [{ name: "Review", description: "Review a diff.", body: "# R" }],
+    });
+    const { args } = await argsOf(r);
+    expect(valueOf(args, "--skill")).toMatch(new RegExp(`^${join(r.stateDir!, "pi", "skills")}/`));
+  });
+
+  it("no state folder: pi keeps no session", async () => {
+    const { args } = await argsOf(req("reply", { stateDir: undefined }));
+    expect(args).toContain("--no-session");
+    expect(args).not.toContain("--session-dir");
+  });
+
+  it("no provider: refused", async () => {
+    await expect(harness({ provider: null }).prepare(req("reply"))).rejects.toMatchObject({
+      code: "provider",
+    });
+  });
+});
+
+describe("pi harness: the env", () => {
+  it("HOME in the run folder, offline, the proxy token, the grant and the cwd for the gate", async () => {
+    const r = req("reply", { mcp: MCP, modelProxy: PROXY });
+    const { env } = await argsOf(r);
+    expect(env).toMatchObject({
+      HOME: join(r.runDir, "pi-user"),
+      PI_OFFLINE: "1",
+      PI_SKIP_VERSION_CHECK: "1",
+      POLVO_MODEL_PROXY_TOKEN: PROXY.token,
+      [GATE_ALLOWED_TOOLS_ENV]: "wait",
+      [GATE_CWD_ENV]: r.workdir,
+    });
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    for (const [k, v] of Object.entries(r.env)) if (k !== "HOME") expect(env[k]).toBe(v);
+  });
+
+  it("loopback stays off the egress proxy; the engine's own NO_PROXY is kept as it is", async () => {
+    const r = req("reply");
+    delete r.env.NO_PROXY;
+    expect((await argsOf(r)).env.NO_PROXY).toBe("127.0.0.1,localhost");
+    const kept = req("reply", {}, { NO_PROXY: "127.0.0.1,::1" });
+    expect((await argsOf(kept)).env.NO_PROXY).toBe("127.0.0.1,::1");
+  });
+
+  it("no proxy: the stored key in the provider's variable, never on the command line", async () => {
+    const r = req("reply");
+    const { args, env } = await argsOf(r);
+    expect(env.ANTHROPIC_API_KEY).toBe(API_KEY);
+    expect(args.join(" ")).not.toContain(API_KEY);
+  });
+
+  it("no proxy and no key: neither", async () => {
+    const { env } = await argsOf(req("reply"), harness({ auth: fixedAuth({ kind: "none" }) }));
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(env).not.toHaveProperty("POLVO_MODEL_PROXY_TOKEN");
+  });
+});
+
+describe("pi harness: runs it refuses up front", () => {
+  it.each([
+    ["untrusted", { profile: "untrusted" as const }],
+    ["a computer run", { computer: { box: true, credential: false }, autonomy: true }],
+    ["an unknown permission", { permission: "admin" as unknown as "edit" }],
+  ])("%s: a fatal error that is not retried, and no process", async (_l, over) => {
+    const r = req("reply", over);
+    const { events } = await collectRun(await harness().start(r));
+    expect(events).toEqual([
+      { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
+    ]);
+    expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
+    await expect(harness().prepare(r)).rejects.toMatchObject({ code: "refused_run" });
+  });
+});
+
+describe("pi harness: a run", () => {
+  it("replies, with the conversation id first and the context before the result", async () => {
+    const r = req("reply", { mcp: MCP, modelProxy: PROXY });
+    const { events } = await collectRun(await harness().start(r));
+    expect(kinds(events)).toEqual([
+      "conversation",
+      "turn",
+      "text",
+      "text",
+      "usage",
+      "context",
+      "result",
+    ]);
+    const conv = events[0] as { id: string };
+    expect(existsSync(join(r.stateDir!, "pi", "sessions", conv.id))).toBe(true);
+    expect(events.at(-2)).toEqual({ kind: "context", usedTokens: 4321, limitTokens: 200000 });
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true, text: "Hello from pi." });
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it("the gate pins the system prompt's cwd to the run's folder", async () => {
+    const r = req("reply");
+    await collectRun(await harness().start(r));
+    expect(fakeRecord(r).find((x) => "cwdInPrompt" in x)).toEqual({ cwdInPrompt: r.workdir });
+  });
+
+  it("the prompt carries the run's context first, and image attachments as images", async () => {
+    const r = req("reply", {
+      context: "It is Monday.",
+      attachments: [{ path: "shot.png", mime: "image/png" }],
+    });
+    writeFileSync(join(r.workdir, "shot.png"), Buffer.from([1, 2, 3]));
+    await collectRun(await harness().start(r));
+    const prompt = commandsOf(r).find((c) => c.type === "prompt")!;
+    const message = prompt.message as string;
+    expect(message.indexOf("It is Monday.")).toBeLessThan(message.indexOf("Say hello."));
+    expect(message).toContain("shot.png");
+    expect(prompt.images).toEqual([
+      { type: "image", data: Buffer.from([1, 2, 3]).toString("base64"), mimeType: "image/png" },
+    ]);
+  });
+
+  it("a failed reply is a failed result", async () => {
+    const { events } = await collectRun(await harness().start(req("error")));
+    expect(events.at(-1)).toMatchObject({
+      kind: "result",
+      ok: false,
+      stopReason: "error",
+      text: "the model refused",
+    });
+  });
+
+  it("after a compaction: compacted reported, no context event, still a result", async () => {
+    const { events } = await collectRun(await harness().start(req("compacted")));
+    expect(kinds(events)).toContain("compacted");
+    expect(kinds(events)).not.toContain("context");
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+  });
+
+  it("a refused prompt (no key) is a fatal error with pi's reason", async () => {
+    const { events } = await collectRun(await harness().start(req("refuse_prompt")));
+    expect(events.at(-1)).toMatchObject({
+      kind: "error",
+      fatal: true,
+      message: expect.stringContaining("No API key found") as unknown,
+    });
+  });
+
+  it("polvo's tools failing to load stops the run, not retried", async () => {
+    const { events } = await collectRun(await harness().start(req("mcp_error", { mcp: MCP })));
+    expect(events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false });
+    expect(kinds(events)).not.toContain("result");
+  });
+
+  it("another dialog is cancelled and the run goes on", async () => {
+    const r = req("dialog");
+    const { events } = await collectRun(await harness().start(r));
+    expect(fakeRecord(r).find((x) => "dialog" in x)).toMatchObject({ dialog: { cancelled: true } });
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+  });
+});
+
+describe("pi harness: the gate, end to end", () => {
+  const toolRun = (tool: string, input: unknown, over: Partial<RunRequest> = {}) =>
+    req("tool", over, { FAKE_PI_TOOL: tool, FAKE_PI_TOOL_INPUT: JSON.stringify(input) });
+  const gateOf = (r: RunRequest) => fakeRecord(r).find((x) => "gate" in x)?.gate;
+
+  it("ask: the owner's yes lets the command run", async () => {
+    const p = permissions(true);
+    const r = toolRun("bash", { command: "npm test" });
+    const { events } = await collectRun(await harness({ permissions: p }).start(r));
+    expect(gateOf(r)).toBe("allowed");
+    expect(p.asked.map((a) => a.title)).toEqual(["bash npm test"]);
+    expect(events.filter((e) => e.kind === "tool" && e.phase === "end")).toMatchObject([
+      { ok: true, origin: "harness" },
+    ]);
+  });
+
+  it("ask: the owner's no blocks it", async () => {
+    const p = permissions(false);
+    const r = toolRun("bash", { command: "rm -rf build" });
+    const { events } = await collectRun(await harness({ permissions: p }).start(r));
+    expect(gateOf(r)).toBe("blocked");
+    expect(events.filter((e) => e.kind === "tool" && e.phase === "end")).toMatchObject([
+      { ok: false },
+    ]);
+    expect(events.at(-1)).toMatchObject({ kind: "result" });
+  });
+
+  it("auto (the engine's autonomy): allowed without asking, and noted on the run", async () => {
+    const p = permissions(false);
+    const r = toolRun("bash", { command: "npm test" }, { autonomy: true });
+    await collectRun(await harness({ permissions: p, approvals: "auto" }).start(r));
+    expect(gateOf(r)).toBe("allowed");
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog.map((a) => a.toolName)).toEqual(["bash"]);
+  });
+
+  it("a read run: a command is refused without asking", async () => {
+    const p = permissions(true);
+    const r = toolRun("bash", { command: "touch x" }, { permission: "read" });
+    await collectRun(await harness({ permissions: p }).start(r));
+    expect(gateOf(r)).toBe("blocked");
+    expect(p.asked).toEqual([]);
+  });
+
+  it("a control file is refused without asking", async () => {
+    const p = permissions(true);
+    const r = toolRun("write", { path: ".pi/settings.json", content: "{}" });
+    await collectRun(await harness({ permissions: p }).start(r));
+    expect(gateOf(r)).toBe("blocked");
+    expect(p.asked).toEqual([]);
+  });
+
+  it("a write in the agent's memory is allowed without asking", async () => {
+    const p = permissions(false);
+    const memory = mkdtempSync(join(tmpdir(), "polvo-pi-memory-"));
+    temps.push(memory);
+    const r = toolRun(
+      "write",
+      { path: join(memory, "MEMORY.md"), content: "x" },
+      { memoryDir: memory },
+    );
+    await collectRun(await harness({ permissions: p }).start(r));
+    expect(gateOf(r)).toBe("allowed");
+    expect(p.asked).toEqual([]);
+  });
+
+  it("no RunPermissions service: refused", async () => {
+    const r = toolRun("bash", { command: "ls" });
+    await collectRun(await harness({ permissions: null }).start(r));
+    expect(gateOf(r)).toBe("blocked");
+  });
+
+  it("polvo's granted tool passes the gate without the host; another is blocked", async () => {
+    const granted = toolRun("mcp__polvo__wait", {}, { mcp: MCP });
+    const p = permissions(true);
+    const { events } = await collectRun(await harness({ permissions: p }).start(granted));
+    expect(gateOf(granted)).toBe("allowed");
+    expect(events.find((e) => e.kind === "tool")).toMatchObject({ origin: "app", stepKind: "app" });
+    const permission = toolRun("mcp__polvo__permission", {}, { mcp: MCP });
+    await collectRun(await harness({ permissions: p }).start(permission));
+    expect(gateOf(permission)).toBe("blocked");
+    expect(p.asked).toEqual([]);
+  });
+});
+
+describe("pi harness: resume and fork", () => {
+  it("resume opens the session by its path and reports the same id", async () => {
+    const r = req("reply", { conversationId: "earlier.jsonl" });
+    const file = seedSession(r);
+    const { events } = await collectRun(await harness().resume(r));
+    expect(valueOf(fakeRecord(r)[0]!.argv as string[], "--session")).toBe(file);
+    expect(events[0]).toEqual({ kind: "conversation", id: "earlier.jsonl" });
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+  });
+
+  it("fork copies the session, reports no id, and the copy goes with the run", async () => {
+    const r = req("reply", { conversationId: "earlier.jsonl", fork: true });
+    const file = seedSession(r);
+    const { events } = await collectRun(await harness().resume(r));
+    const args = fakeRecord(r)[0]!.argv as string[];
+    expect(valueOf(args, "--fork")).toBe(file);
+    expect(args).not.toContain("--session");
+    expect(kinds(events)).not.toContain("conversation");
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    expect(readdirSync(join(r.stateDir!, "pi", "sessions"))).toEqual(["earlier.jsonl"]);
+  });
+
+  it("a fork writes its copy in the run's own sessions folder, never the kept one", async () => {
+    const r = req("reply", { conversationId: "earlier.jsonl", fork: true });
+    seedSession(r);
+    const { args } = await argsOf(r);
+    expect(valueOf(args, "--session-dir")).toBe(join(r.runDir, "pi-sessions"));
+    expect(existsSync(join(r.runDir, "pi-sessions"))).toBe(false);
+  });
+
+  it("a fork whose get_state never answers leaves no copy behind", async () => {
+    const r = req("no_state", { conversationId: "earlier.jsonl", fork: true });
+    seedSession(r);
+    const { events } = await collectRun(await harness({ setupTimeoutMs: 300 }).resume(r));
+    expect(events.find((e) => e.kind === "error")).toMatchObject({
+      fatal: true,
+      message: expect.stringMatching(/did not answer get_state/) as unknown,
+    });
+    expect(kinds(events)).not.toContain("result");
+    // Started as a fork, the fake wrote its copy at start, before going silent.
+    expect(fakeRecord(r)[0]!.argv).toContain("--fork");
+    expect(readdirSync(join(r.stateDir!, "pi", "sessions"))).toEqual(["earlier.jsonl"]);
+    expect(readdirSync(r.runDir)).toEqual([]);
+  });
+
+  it.each([
+    ["a session that is gone", "missing.jsonl", {}],
+    ["a path out of the folder", "../../etc.jsonl", {}],
+    ["no state folder", "earlier.jsonl", { stateDir: undefined }],
+  ])("%s: a fatal error that is not retried, and no process", async (_l, id, over) => {
+    const r = req("reply", { conversationId: id, ...over });
+    const { events } = await collectRun(await harness().resume(r));
+    expect(events).toEqual([
+      { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
+    ]);
+    expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
+  });
+
+  it("start with a conversation id, or resume without one, is an error event", async () => {
+    const { events } = await collectRun(await harness().resume(req("reply")));
+    expect(events).toMatchObject([{ kind: "error", fatal: true }]);
+  });
+});
+
+describe("pi harness: cancel", () => {
+  it("clear_queue then abort reach pi, and no result is reported", async () => {
+    const r = req("hang");
+    const handle = await harness().start(r);
+    const seen: HarnessEvent[] = [];
+    let first = () => {};
+    const got = new Promise<void>((res) => (first = res));
+    const reading = (async () => {
+      for await (const e of handle.events) {
+        seen.push(e);
+        if (e.kind === "turn") first();
+      }
+    })();
+    await got;
+    await handle.cancel(500);
+    await reading;
+    const types = commandsOf(r).map((c) => c.type);
+    expect(types.slice(-2)).toEqual(["clear_queue", "abort"]);
+    expect(kinds(seen)).not.toContain("result");
+  });
+});
+
+describe("pi harness: probe", () => {
+  const env = () => {
+    const home = mkdtempSync(join(tmpdir(), "polvo-pi-probe-"));
+    temps.push(home);
+    return buildHarnessEnv({ home });
+  };
+
+  it("ok with the pinned CLI, a recent Node and a key pi accepts", async () => {
+    const health = await harness().probe({ env: env() });
+    expect(health).toMatchObject({ status: "ok", version: "1.8.0" });
+    expect(health.message).toMatch(/Anthropic/);
+  });
+
+  it("the key reaches the check in its variable, never on the command line", async () => {
+    const recordDir = mkdtempSync(join(tmpdir(), "polvo-pi-probe-record-"));
+    temps.push(recordDir);
+    const record = join(recordDir, "r.jsonl");
+    await harness().probe({ env: { ...env(), FAKE_PI_RECORD: record } });
+    const lines = readFileSync(record, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const check = lines.find((l) => (l.argv as string[]).includes("check"))!;
+    expect((check.argv as string[]).join(" ")).not.toContain(API_KEY);
+    expect((check.argv as string[]).slice(0, 4)).toEqual([
+      "auth",
+      "check",
+      "--provider",
+      "anthropic",
+    ]);
+    expect(check.argv).toContain("--agent-dir");
+    expect((check.env as Record<string, string>).ANTHROPIC_API_KEY).toBe(API_KEY);
+    expect((check.env as Record<string, string>).PI_OFFLINE).toBe("1");
+    for (const bad of ["--credentials", "print-api-key", "print-bearer-token"])
+      expect(check.argv).not.toContain(bad);
+  });
+
+  it("no key: unavailable, saying what to do", async () => {
+    const health = await harness({ auth: fixedAuth({ kind: "none" }) }).probe({ env: env() });
+    expect(health.status).toBe("unavailable");
+    expect(health.message).toMatch(/API key/);
+  });
+
+  it("no provider: unavailable", async () => {
+    expect((await harness({ provider: null }).probe({ env: env() })).status).toBe("unavailable");
+  });
+
+  it("a missing CLI: unavailable", async () => {
+    const health = await harness().probe({ binary: "/nonexistent/pi/cli.js", env: env() });
+    expect(health).toMatchObject({ status: "unavailable" });
+    expect(health.message).toMatch(/install/i);
+  });
+
+  it("a Node older than pi's minimum: unavailable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-pi-old-node-"));
+    temps.push(dir);
+    const node = join(dir, "node");
+    writeFileSync(node, "#!/bin/sh\necho v20.11.0\n");
+    chmodSync(node, 0o755);
+    const health = await harness({ node }).probe({ env: env() });
+    expect(health.status).toBe("unavailable");
+    expect(health.message).toMatch(/22\.19\.0/);
+  });
+
+  it("a key pi does not take: unavailable", async () => {
+    const health = await harness({
+      provider: "openrouter",
+      auth: fixedAuth({ kind: "key", provider: "openrouter", value: "" }),
+    }).probe({ env: env() });
+    expect(health.status).toBe("unavailable");
+  });
+});
+
+describe("pi harness: withUpstreamAuth", () => {
+  it("lends the provider's upstream for the stored key", async () => {
+    const got = await harness().withUpstreamAuth!((u) => ({
+      base: u.baseUrl,
+      routes: u.routes,
+      hasKey: u.headers["x-api-key"] === API_KEY,
+    }));
+    expect(got).toEqual({
+      base: "https://api.anthropic.com",
+      routes: ["POST /v1/messages", "POST /v1/messages/count_tokens"],
+      hasKey: true,
+    });
+  });
+
+  it("null without a key or a provider", async () => {
+    expect(
+      await harness({ auth: fixedAuth({ kind: "none" }) }).withUpstreamAuth!(() => 1),
+    ).toBeNull();
+    expect(await harness({ provider: null }).withUpstreamAuth!(() => 1)).toBeNull();
+  });
+});
