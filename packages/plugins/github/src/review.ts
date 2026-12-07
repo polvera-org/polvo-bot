@@ -599,6 +599,15 @@ export async function finishReview(
   });
 }
 
+/** What the host did to the reviewer's findings, for the ledger message: dropped, held back, sent to the owner. */
+function notesOf(o: { dropped: number; heldBack?: number; held?: number }): string[] {
+  const notes: string[] = [];
+  if (o.dropped) notes.push(droppedText(o.dropped));
+  if (o.heldBack) notes.push(heldBackText(o.heldBack));
+  if (o.held) notes.push(heldPermissionsText(o.held));
+  return notes;
+}
+
 function requestOf(row: GhRun): ReviewRequest {
   return {
     repo: row.fullName,
@@ -660,9 +669,7 @@ async function post(
       ...kept,
       state: escalated ? "escalated" : "posted",
       reason: escalated ? "needs_human" : null,
-      message: [message, o.dropped ? droppedText(o.dropped) : "", o.heldBack ? heldBackText(o.heldBack) : "", o.held ? heldPermissionsText(o.held) : ""]
-        .filter(Boolean)
-        .join(" "),
+      message: [message, ...notesOf(o)].join(" "),
       reviewUrl: posted.html_url,
     });
     // "Review and fix issues" with nothing left on this head: the one ready comment (design §2.6).
