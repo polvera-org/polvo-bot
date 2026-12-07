@@ -1,20 +1,18 @@
 // The legal pages (/terms, /privacy): docs/legal rendered on the server into the built page, then
 // hydrated in the browser without a mismatch, whichever theme the visitor saved.
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import { act, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CONTROLS, LEGAL } from "../src/content";
+import { LEGAL_DOCS } from "../src/legal/docs";
 import { LEGAL_PAGES, legalPageOf, type LegalPageName } from "../src/legal/pages";
 import { LegalPage } from "../src/page/LegalPage";
 import { renderLegalPage } from "../src/prerender";
 
-const doc = (name: LegalPageName) =>
-  readFileSync(fileURLToPath(new URL(`../../../docs/legal/${name}.md`, import.meta.url)), "utf8");
+/* docs/legal/<name>.md as the page imports it (legal-build.test.ts reads the files themselves) */
+const doc = (name: LegalPageName) => LEGAL_DOCS[name];
 /** The document's own title: its first line, "# Terms of Use". */
 const title = (name: LegalPageName) => doc(name).split("\n")[0]!.replace(/^# /, "");
 
@@ -86,11 +84,11 @@ describe("legal pages", () => {
 
   it.each(["light", "dark"] as const)(
     "hydrates the server render with no mismatch when the saved theme is %s",
-    async (theme) => {
+    (theme) => {
       if (theme === "dark") window.localStorage.setItem("polvo-www-theme", "dark");
       const root = mount("terms");
       const errors = vi.fn();
-      await act(async () => {
+      act(() => {
         hydrated = hydrateRoot(
           root,
           <StrictMode>

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { HtmlTagDescriptor, IndexHtmlTransformHook, Plugin, ResolvedConfig } from "vite";
+import type { HtmlTagDescriptor, IndexHtmlTransformHook, Plugin } from "vite";
 import { describe, expect, it } from "vitest";
 
 import config from "../vite.config";
@@ -26,17 +26,18 @@ function legalPlugin(): Plugin {
 /** Runs the plugin the way `vite build` does: resolved config, buildStart, each page, closeBundle. */
 async function buildPages(names: readonly LegalPageName[]): Promise<Record<string, string>> {
   const plugin = legalPlugin();
-  const call = (hook: unknown, ...args: unknown[]) =>
-    (typeof hook === "function" ? hook : (hook as { handler: (...a: unknown[]) => unknown }).handler).apply({}, args);
+  type Hook = (...args: unknown[]) => unknown;
+  const call = (hook: unknown, ...args: unknown[]): unknown =>
+    (typeof hook === "function" ? (hook as Hook) : (hook as { handler: Hook }).handler).apply({}, args);
   const resolved = { command: "build", root: here(".."), resolve: { alias: config.resolve?.alias ?? [] } };
-  await call(plugin.configResolved, resolved as unknown as ResolvedConfig);
+  await call(plugin.configResolved, resolved);
   await call(plugin.buildStart, {});
   const out: Record<string, string> = {};
   try {
     for (const name of names) {
       const html = read(`../${name}.html`);
       const ctx = { filename: inputs[name], path: `/${name}.html` };
-      const result = (await call(plugin.transformIndexHtml as IndexHtmlTransformHook, html, ctx)) as
+      const result = (await call(plugin.transformIndexHtml, html, ctx)) as
         | string
         | { html: string; tags: HtmlTagDescriptor[] };
       out[name] = typeof result === "string" ? result : result.html;
@@ -94,7 +95,7 @@ describe("legal pages in the build", () => {
       "../../../docs/legal/privacy.md",
     ];
     for (const source of sources) {
-      for (const m of read(source).matchAll(/(?:https:\/\/polvo\.work|["(])(\/(?:terms|privacy)[^"')\s]*)/g)) {
+      for (const m of read(source).matchAll(/(?:https:\/\/polvo\.work|["(])(\/(?:terms|privacy)(?:\.html)?\/?)(?![\w-])/g)) {
         hrefs.add(m[1]!);
       }
     }
