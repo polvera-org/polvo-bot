@@ -174,6 +174,19 @@ describe.skipIf(!reachable)("engine.memory for an agent merge", () => {
         code: "not_found",
       },
     );
+    // A draft folder that is not there is the draft's, not the agent's folder that is missing.
+    const noDraft = draftDir(path.join("out", "memory"));
+    await expect(t.engine.memory.replaceFrom(t.space, ada.id, noDraft, "m")).rejects.toMatchObject({
+      code: "not_found",
+      message: "That draft memory folder does not exist.",
+    });
+    const withIndex = draftDir(path.join("out", "memory"));
+    mkdirSync(withIndex, { recursive: true });
+    writeFileSync(path.join(withIndex, "MEMORY.md"), "# M\n");
+    await expect(t.engine.memory.replaceFrom(t.space, fresh.id, withIndex, "m")).rejects.toMatchObject({
+      code: "not_found",
+      message: "That agent has no memory folder.",
+    });
   });
 
   it("draftFiles: the draft's folder as the one root `merged`, redacted as `files` is", async () => {

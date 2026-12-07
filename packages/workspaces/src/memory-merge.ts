@@ -368,15 +368,15 @@ async function makeFolder(
   );
   const want = new Map(wanted.map((e) => [e.rel, e]));
   const kindOf = (e: Entry) => (e.mode === "120000" ? "l" : "f");
-  const under = (rel: string) => wanted.some((e) => e.rel.startsWith(`${rel}/`));
   const disk = await scan(h.core, folder, o.runAs);
   const onDisk = new Map(disk.map((s) => [s.rel, s]));
-  // What goes: anything not wanted as it is; a folder only where a file must be, or a dot-folder
-  // the walk did not enter and nothing wanted is under.
+  // What goes: anything not wanted as it is; a folder only where a file must be, or a dot-folder,
+  // which the walk never enters: what is in it was not seen, so it goes whole, and what is wanted
+  // under it is written again (it has no entry in `onDisk`).
   const gone = disk
     .filter((s) => {
       const w = want.get(s.rel);
-      if (s.type === "d") return Boolean(w) || (isDotPath(s.rel) && !under(s.rel));
+      if (s.type === "d") return Boolean(w) || isDotPath(s.rel);
       return !w || kindOf(w) !== s.type;
     })
     .map((s) => s.rel);
@@ -473,8 +473,10 @@ export async function copyMemory(h: HistoryDeps, o: CopyMemoryInput): Promise<Co
     withinLimits(takenOf(core, seen));
     const gitDir = await h.hostGitDir(real);
     const git = gitIn(h, gitDir);
+    // No tip: a file the snapshot skips (another owner's, past the size cap) is dropped, never
+    // taken at its committed version, so it is left out of the copy and counted.
     const staged = await snapshotTree(h, gitDir, real, {
-      tip: await headOf(git),
+      tip: null,
       runAs: o.runAs,
       include: [literal(o.dir)],
     });

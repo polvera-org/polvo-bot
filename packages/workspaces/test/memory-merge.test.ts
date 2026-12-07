@@ -254,6 +254,52 @@ describe("memory operations of an agent merge", () => {
     expect(() => sh(root, "rev-parse", "--verify", "-q", "HEAD:cyd")).toThrow();
   });
 
+  test("restoreMemory puts a dot-folder back exactly: a file added in it since goes", async () => {
+    const eve = (await f.ws.ensureMemory({ root, agentSlug: "eve", gid: null })).dir;
+    put(eve, {
+      "MEMORY.md": "# Eve\n",
+      ".notes/a.md": "a\n",
+      "sub/.deep/c.md": "c\n",
+    });
+    const snapshot = await f.ws.memoryTree({ root, dir: "eve" });
+    expect(sh(root, "ls-tree", "-r", "--name-only", "HEAD", "--", "eve")).toContain(
+      "eve/.notes/a.md",
+    );
+    put(eve, {
+      ".notes/a.md": "a edited\n",
+      ".notes/b.md": "b, added since\n",
+      "sub/.deep/d.md": "d, added since\n",
+    });
+    await commit("eve later");
+    const r = await f.ws.restoreMemory({
+      root,
+      dir: "eve",
+      commit: snapshot.commit!,
+      runAs: null,
+    });
+    expect(r.sha).toBe(head());
+    expect(contents(eve)).toEqual({
+      "MEMORY.md": "# Eve\n",
+      ".notes/a.md": "a\n",
+      "sub/.deep/c.md": "c\n",
+    });
+    expect(sh(root, "rev-parse", "HEAD:eve")).toBe(snapshot.tree);
+    expect([...r.files].sort()).toEqual([".notes/a.md", ".notes/b.md", "sub/.deep/d.md"]);
+
+    const again = await f.ws.restoreMemory({
+      root,
+      dir: "eve",
+      commit: snapshot.commit!,
+      runAs: null,
+    });
+    expect(again).toMatchObject({ sha: null, files: [] });
+    expect(contents(eve)).toEqual({
+      "MEMORY.md": "# Eve\n",
+      ".notes/a.md": "a\n",
+      "sub/.deep/c.md": "c\n",
+    });
+  });
+
   describe("refusals write nothing", () => {
     /** Ada's folder, the repository's head and every draft folder, to compare after a refusal. */
     const state = () => ({ ada: contents(ada), head: head(), scratch: contents(scratch) });
@@ -267,6 +313,25 @@ describe("memory operations of an agent merge", () => {
         code: "refused",
       });
       expect(state()).toEqual(was);
+    });
+
+    test("a draft folder that is not there, named as the draft's (the engine tells it from the agent's)", async () => {
+      const from = path.join(scratch, `c${++n}`, ".polvo", "merge", "out", "memory");
+      const was = state();
+      await expect(
+        f.ws.replaceMemory({ root, dir: "ada", from, runAs: null, message: "m" }),
+      ).rejects.toMatchObject({
+        code: "notfound",
+        message: "draft memory folder does not exist",
+      });
+      const withIndex = draft({ "MEMORY.md": "# M\n" });
+      await expect(
+        f.ws.replaceMemory({ root, dir: "nobody", from: withIndex, runAs: null, message: "m" }),
+      ).rejects.toMatchObject({
+        code: "notfound",
+        message: "agent memory folder does not exist",
+      });
+      expect({ ...state(), scratch: undefined }).toEqual({ ...was, scratch: undefined });
     });
 
     test("a root outside the data folder", async () => {
@@ -449,6 +514,15 @@ describe("memory operations of an agent merge, as the run user", () => {
       expect(wrote(copied, "/usr/bin/find -P")).toBe(true);
       expect(wrote(copied, "/usr/bin/tee")).toBe(true);
       expect(statSync(path.join(to, "old.md")).uid).toBe(runAs.uid);
+
+      // A run user who owns none of the files: each is another owner's, committed already. The
+      // host must not read it for that user, so none is copied, at its committed version or any.
+      expect(sh(root, "ls-tree", "-r", "--name-only", "HEAD", "--", "ada")).toContain("ada/old.md");
+      const stranger = { uid: runAs.uid + 1, gid: runAs.gid };
+      const away = path.join(f.data, "scratch", "c3", ".polvo", "merge", "from", "memory");
+      const foreign = await f.ws.copyMemory({ root, dir: "ada", to: away, runAs: stranger });
+      expect(foreign).toEqual({ files: [], skipped: 2 });
+      expect(contents(away)).toEqual({});
     },
   );
 });

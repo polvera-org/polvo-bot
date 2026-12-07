@@ -342,12 +342,23 @@ export function createRunMemory(d: {
     return { root: spaces.paths(rt).memoryRoot, dir: agent.slug, runAs: rt.runAs };
   }
 
-  /** A missing folder or commit is a 404; anything else as the session actions map it. */
-  const mergeError = (err: unknown, what: string): unknown =>
-    isWorkspaceError(err, "notfound")
-      ? new EngineError("not_found", what, undefined, { cause: err })
-      : asEngineError(err, redactor);
+  /**
+   * A missing folder or commit is a 404; anything else as the session actions map it. `draft`: the
+   * workspaces' name of the draft's folder the call takes (`realDir`'s "<name> does not exist" or
+   * "<name> is not a directory"), answered with `draftWhat` when that folder is the missing one.
+   */
+  const mergeError = (
+    err: unknown,
+    what: string,
+    draft?: { name: string; what: string },
+  ): unknown => {
+    if (!isWorkspaceError(err, "notfound")) return asEngineError(err, redactor);
+    const isDraft = draft !== undefined && err.message.startsWith(`${draft.name} `);
+    return new EngineError("not_found", isDraft ? draft.what : what, undefined, { cause: err });
+  };
   const NO_FOLDER = "That agent has no memory folder.";
+  const NO_DRAFT = { name: "draft memory folder", what: "That draft memory folder does not exist." };
+  const NO_TARGET = { name: "copy target", what: "The folder to copy the memory into does not exist." };
 
   return {
     files,
@@ -367,7 +378,7 @@ export function createRunMemory(d: {
       try {
         return await workspaces.copyMemory({ root, dir, to, runAs });
       } catch (err) {
-        throw mergeError(err, NO_FOLDER);
+        throw mergeError(err, NO_FOLDER, NO_TARGET);
       }
     },
 
@@ -376,7 +387,7 @@ export function createRunMemory(d: {
       try {
         return await workspaces.replaceMemory({ root, dir, from, runAs, message });
       } catch (err) {
-        throw mergeError(err, NO_FOLDER);
+        throw mergeError(err, NO_FOLDER, NO_DRAFT);
       }
     },
 
