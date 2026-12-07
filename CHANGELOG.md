@@ -5,6 +5,9 @@
 ### Agents
 
 - crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- crabagent's billing help now says what is true: an API key is always pay per use, so
+  Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
+  OpenRouter, OpenAI and the others).
 
 ### Review loop
 
