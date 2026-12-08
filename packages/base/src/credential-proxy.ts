@@ -88,7 +88,7 @@ export const CREDENTIAL_PROXY_SPECS: Readonly<
   }),
   openai: spec({
     label: "OpenAI",
-    hosts: ["api.openai.com", "*.openai.com"],
+    hosts: ["api.openai.com"],
     upstreamPrefix: "",
     authHeader: "bearer",
     baseUrlVars: ["OPENAI_BASE_URL", "OPENAI_API_BASE"],

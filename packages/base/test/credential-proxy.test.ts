@@ -78,9 +78,9 @@ describe("matchCredentialProxyProvider", () => {
       matchCredentialProxyProvider(key(["eu.openrouter.ai", "*.openrouter.ai", "OPENROUTER.ai"])),
     ).toBe("openrouter");
     expect(matchCredentialProxyProvider(key(["api.openai.com"]))).toBe("openai");
-    expect(
-      matchCredentialProxyProvider(key(["api.openai.com", "*.openai.com"], { type: "bearer" })),
-    ).toBe("openai");
+    expect(matchCredentialProxyProvider(key(["API.openai.com"], { type: "bearer" }))).toBe(
+      "openai",
+    );
     expect(matchCredentialProxyProvider(key(["api.openai.com"], { type: "token" }))).toBe("openai");
   });
 
@@ -104,6 +104,17 @@ describe("matchCredentialProxyProvider", () => {
     expect(matchCredentialProxyProvider(key(["openrouter.ai.evil.example"]))).toBeNull();
     expect(matchCredentialProxyProvider(key(["evilopenrouter.ai"]))).toBeNull();
     expect(matchCredentialProxyProvider(key(["openai.com"]))).toBeNull();
+    // OpenAI's API host only: its dashboard, chat and sign-in hosts are not the API.
+    expect(CREDENTIAL_PROXY_SPECS.openai.hosts).toEqual(["api.openai.com"]);
+    for (const hosts of [
+      ["platform.openai.com"],
+      ["chat.openai.com"],
+      ["auth.openai.com"],
+      ["*.openai.com"],
+      ["api.openai.com", "*.openai.com"],
+      ["platform.openai.com", "api.openai.com"],
+    ])
+      expect(matchCredentialProxyProvider(key(hosts)), hosts.join()).toBeNull();
     expect(matchCredentialProxyProvider(key(["openrouter.ai", "api.openai.com"]))).toBeNull();
     expect(matchCredentialProxyProvider(key(["openrouter.ai", "example.com"]))).toBeNull();
     expect(matchCredentialProxyProvider(key(["openrouter.ai", "*.example.com"]))).toBeNull();
