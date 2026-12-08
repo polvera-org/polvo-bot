@@ -51,6 +51,12 @@ export interface PiProvider {
   envKey: string;
   /** The headers the proxy adds for `secret`. */
   headers(secret: string): Record<string, string>;
+  /**
+   * The headers that carry `secret` (the provider's key, or the model proxy's run token, which the
+   * proxy takes as either) on pi's own requests: polvo's gate sets them over models.json's
+   * placeholder key (#367).
+   */
+  keyHeaders(secret: string): Record<string, string>;
 }
 
 const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
@@ -66,6 +72,7 @@ export const PI_PROVIDERS: Readonly<Record<PiProviderId, PiProvider>> = {
     declareModels: false,
     envKey: "ANTHROPIC_API_KEY",
     headers: (secret) => ({ "x-api-key": secret }),
+    keyHeaders: (secret) => ({ "x-api-key": secret }),
   },
   openai: {
     id: "openai",
@@ -77,6 +84,7 @@ export const PI_PROVIDERS: Readonly<Record<PiProviderId, PiProvider>> = {
     declareModels: false,
     envKey: "OPENAI_API_KEY",
     headers: bearer,
+    keyHeaders: bearer,
   },
   openrouter: {
     id: "openrouter",
@@ -89,6 +97,9 @@ export const PI_PROVIDERS: Readonly<Record<PiProviderId, PiProvider>> = {
     compat: { thinkingFormat: "openrouter" },
     envKey: "OPENROUTER_API_KEY",
     headers: bearer,
+    // Both: a run without the proxy keeps pi's catalog, whose OpenRouter Claude models are on
+    // `anthropic-messages`, sending the key as x-api-key (checked); the others send a bearer.
+    keyHeaders: (secret) => ({ ...bearer(secret), "x-api-key": secret }),
   },
 };
 
@@ -99,8 +110,23 @@ export const PI_MODEL_HOSTS: readonly string[] = [
   "openrouter.ai",
 ];
 
-/** The variable models.json reads the proxy's per-run token from (`apiKey: "$POLVO_MODEL_PROXY_TOKEN"`). */
+/**
+ * The variable that carried the proxy's per-run token in pi's env before #367. Nothing sets it
+ * now; the gate still drops it from pi's env, with the providers' key variables.
+ */
 export const PI_PROXY_TOKEN_ENV = "POLVO_MODEL_PROXY_TOKEN";
+
+/**
+ * The key models.json gives pi: not a secret. pi 1.8.0 sends nothing without a non-empty key
+ * ("No API key found", checked), and polvo's gate replaces it with the run's credential on every
+ * request (`keyHeaders`). A request without the gate goes out with this and is refused.
+ */
+export const PI_KEY_PLACEHOLDER = "polvo-gate-sets-the-key";
+
+/** What the gate sets on pi's requests, written to the run's key file (`{ headers }`). */
+export function keyHeadersOf(provider: PiProviderId, secret: string): Record<string, string> {
+  return PI_PROVIDERS[provider].keyHeaders(secret);
+}
 
 export function isPiProvider(id: string): id is PiProviderId {
   return (PI_PROVIDER_IDS as readonly string[]).includes(id);
@@ -116,7 +142,7 @@ export function upstreamAuthOf(provider: PiProviderId, secret: string): Upstream
   return { baseUrl: p.baseUrl, headers: p.headers(secret), routes: [...p.routes] };
 }
 
-/** The child env for a run that talks to the provider directly (no proxy): its key variable only. */
+/** The key in its variable: only for `pi auth check` in the health check, which runs no command. */
 export function directEnvOf(provider: PiProviderId, secret: string): Record<string, string> {
   return { [PI_PROVIDERS[provider].envKey]: secret };
 }

@@ -18,7 +18,12 @@ import { buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createMemoryLogger, removeRunDirs } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
-import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV } from "../src/gate-extension.js";
+import {
+  GATE_ALLOWED_TOOLS_ENV,
+  GATE_CWD_ENV,
+  GATE_DROPPED_ENV,
+  GATE_KEY_FILE_ENV,
+} from "../src/gate-extension.js";
 import { PI_CAPABILITIES, PI_TOOL_CALL_HOLD_MS } from "../src/harness.js";
 import {
   API_KEY,
@@ -51,6 +56,15 @@ const req = (
 ) => fakeRequest(scenario, { made, over, env });
 const kinds = (events: HarnessEvent[]) => events.map((e) => e.kind);
 
+interface Loaded {
+  commandEnv: Record<string, string>;
+  requestHeaders: Record<string, string>;
+  keyFileLeft: boolean | null;
+}
+/** What the fake pi saw once the gate was loaded: its commands' env and a request's headers. */
+const loadedOf = (r: RunRequest): Loaded =>
+  (fakeRecord(r).find((x) => "loaded" in x) as { loaded: Loaded }).loaded;
+
 /** The flags after `node <pi>`. */
 async function argsOf(r: RunRequest, h = harness()) {
   const prepared = await h.prepare(r);
@@ -60,6 +74,17 @@ async function argsOf(r: RunRequest, h = harness()) {
 }
 
 const valueOf = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+/** A refusal before anything starts: one fatal error, never retried, no process. */
+async function refusedBeforeSpawn(r: RunRequest, h: ReturnType<typeof harness>, code: string) {
+  const { events } = await collectRun(await h.start(r));
+  expect(events).toEqual([
+    { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
+  ]);
+  expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
+  await expect(h.prepare(r)).rejects.toMatchObject({ code });
+  expect(readdirSync(r.runDir)).toEqual([]);
+}
 
 describe("pi harness: capabilities", () => {
   it("as the spec freezes them", () => {
@@ -192,18 +217,19 @@ describe("pi harness: the command line", () => {
 });
 
 describe("pi harness: the env", () => {
-  it("HOME in the run folder, offline, the proxy token, the grant and the cwd for the gate", async () => {
+  it("HOME in the run folder, offline, the key file, the grant and the cwd for the gate; no credential (#367)", async () => {
     const r = req("reply", { mcp: MCP, modelProxy: PROXY });
     const { env } = await argsOf(r);
     expect(env).toMatchObject({
       HOME: join(r.runDir, "pi-user"),
       PI_OFFLINE: "1",
       PI_SKIP_VERSION_CHECK: "1",
-      POLVO_MODEL_PROXY_TOKEN: PROXY.token,
+      [GATE_KEY_FILE_ENV]: join(r.runDir, "pi-key", "key.json"),
       [GATE_ALLOWED_TOOLS_ENV]: "wait",
       [GATE_CWD_ENV]: r.workdir,
     });
-    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    for (const k of GATE_DROPPED_ENV) expect(env).not.toHaveProperty(k);
+    expect(Object.values(env).join("\n")).not.toContain(PROXY.token);
     for (const [k, v] of Object.entries(r.env)) if (k !== "HOME") expect(env[k]).toBe(v);
   });
 
@@ -215,17 +241,74 @@ describe("pi harness: the env", () => {
     expect((await argsOf(kept)).env.NO_PROXY).toBe("127.0.0.1,::1");
   });
 
-  it("no proxy: the stored key in the provider's variable, never on the command line", async () => {
+  it("no proxy: the stored key goes to the key file, never to pi's env or command line", async () => {
     const r = req("reply");
     const { args, env } = await argsOf(r);
-    expect(env.ANTHROPIC_API_KEY).toBe(API_KEY);
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(env[GATE_KEY_FILE_ENV]).toBe(join(r.runDir, "pi-key", "key.json"));
+    expect(Object.values(env).join("\n")).not.toContain(API_KEY);
     expect(args.join(" ")).not.toContain(API_KEY);
   });
 
-  it("no proxy and no key: neither", async () => {
+  it("no proxy and no key: no key file, no credential", async () => {
     const { env } = await argsOf(req("reply"), harness({ auth: fixedAuth({ kind: "none" }) }));
-    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
-    expect(env).not.toHaveProperty("POLVO_MODEL_PROXY_TOKEN");
+    expect(env).not.toHaveProperty(GATE_KEY_FILE_ENV);
+    for (const k of GATE_DROPPED_ENV) expect(env).not.toHaveProperty(k);
+  });
+
+  it("a credential variable in the engine's env is passed on (a computer run's env is the engine's), and the gate drops it", async () => {
+    const r = req("reply", { modelProxy: PROXY }, { OPENAI_API_KEY: "sk-engine" });
+    expect((await argsOf(r)).env.OPENAI_API_KEY).toBe("sk-engine");
+    await collectRun(await harness().start(r));
+    expect(loadedOf(r).commandEnv).not.toHaveProperty("OPENAI_API_KEY");
+  });
+
+  it.each([
+    ["the proxy's token", { modelProxy: PROXY }, PROXY.token],
+    ["the lent key, no proxy", {}, API_KEY],
+    ["polvo's tools token", { mcp: MCP, modelProxy: PROXY }, MCP.token],
+  ])(
+    "%s in the run's env refuses the run before pi starts (#367)",
+    async (_l, over: Partial<RunRequest>, secret) => {
+      const r = req("reply", over, { LEAK: `x${secret}x` });
+      await expect(harness().prepare(r)).rejects.toMatchObject({
+        code: "refused_run",
+        message: expect.stringContaining("environment") as unknown,
+      });
+      await refusedBeforeSpawn(r, harness(), "refused_run");
+    },
+  );
+});
+
+describe("pi harness: the model credential reaches pi's requests, never its commands (#367)", () => {
+  it.each([
+    ["the proxy's token", true, { "x-api-key": PROXY.token }],
+    ["the stored key, no proxy", false, { "x-api-key": API_KEY }],
+  ])(
+    "%s: on the request, not in the commands' env; the key file gone once the gate loaded",
+    async (_l, proxied, headers) => {
+      const r = req("reply", proxied ? { modelProxy: PROXY } : {});
+      const { events } = await collectRun(await harness().start(r));
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      const [first] = fakeRecord(r) as [{ env: Record<string, string> }];
+      const secret = proxied ? PROXY.token : API_KEY;
+      // pi's own env (what /proc/<pid>/environ shows its commands) never held it.
+      expect(Object.values(first.env).join("\n")).not.toContain(secret);
+      const loaded = loadedOf(r);
+      expect(loaded.requestHeaders).toEqual(headers);
+      expect(Object.values(loaded.commandEnv).join("\n")).not.toContain(secret);
+      expect(loaded.commandEnv).not.toHaveProperty(GATE_KEY_FILE_ENV);
+      expect(loaded.keyFileLeft).toBe(false);
+    },
+  );
+
+  it("openai through the proxy: a bearer", async () => {
+    const r = req("reply", { modelProxy: PROXY });
+    await collectRun(await harness({ provider: "openai" }).start(r));
+    expect(loadedOf(r).requestHeaders).toEqual({
+      "x-api-key": "polvo-gate-sets-the-key",
+      authorization: `Bearer ${PROXY.token}`,
+    });
   });
 });
 
@@ -265,16 +348,6 @@ describe("pi harness: a computer run", () => {
       env: { FAKE_PI_TOOL: "bash", FAKE_PI_TOOL_INPUT: JSON.stringify({ command: "git push" }) },
     });
   const gateOf = (r: RunRequest) => fakeRecord(r).find((x) => "gate" in x)?.gate;
-  /** A refusal before anything starts: one fatal error, never retried, no process. */
-  async function refusedBeforeSpawn(r: RunRequest, h: ReturnType<typeof harness>, code: string) {
-    const { events } = await collectRun(await h.start(r));
-    expect(events).toEqual([
-      { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
-    ]);
-    expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
-    await expect(h.prepare(r)).rejects.toMatchObject({ code });
-    expect(readdirSync(r.runDir)).toEqual([]);
-  }
 
   it("launches with the engine's env unchanged: HOME, the agent's shims first, git, proxy, broker", async () => {
     const log = createMemoryLogger();
@@ -287,7 +360,9 @@ describe("pi harness: a computer run", () => {
     expect(first.env.PATH!.split(":")[0]).toBe("/opt/polvo/agent/bin");
     expect(first.env.POLVO_BROKER_TOKEN_FILE).toBe(join(r.runDir, "broker-token"));
     expect(first.env.HTTPS_PROXY).toBe("http://run-token@127.0.0.1:3128");
-    expect(first.env.POLVO_MODEL_PROXY_TOKEN).toBe(PROXY.token);
+    // The proxy's token only on the model's requests, through the gate (#367).
+    expect(Object.values(first.env).join("\n")).not.toContain(PROXY.token);
+    expect(loadedOf(r).requestHeaders).toEqual({ "x-api-key": PROXY.token });
     expect(log.entries.find((e) => e.msg === "harness run start")?.data).toEqual({
       runId: r.runId,
       harness: "pi",
@@ -342,7 +417,8 @@ describe("pi harness: a computer run", () => {
     expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
     const [first] = fakeRecord(r) as [{ env: Record<string, string> }];
     expect(Object.values(first.env)).not.toContain(API_KEY);
-    expect(first.env.POLVO_MODEL_PROXY_TOKEN).toBe(PROXY.token);
+    expect(Object.values(first.env)).not.toContain(PROXY.token);
+    expect(loadedOf(r).requestHeaders).toEqual({ "x-api-key": PROXY.token });
   });
 
   it("a standard run without the proxy still starts, with the lent key", async () => {
@@ -351,7 +427,8 @@ describe("pi harness: a computer run", () => {
     const { events } = await collectRun(await h.start(r));
     expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
     const [first] = fakeRecord(r) as [{ env: Record<string, string> }];
-    expect(Object.values(first.env)).toContain(API_KEY);
+    expect(Object.values(first.env)).not.toContain(API_KEY);
+    expect(loadedOf(r).requestHeaders).toEqual({ "x-api-key": API_KEY });
   });
 
   it("refuses pi's entry outside the harness root, or climbing out of it with `..`", async () => {

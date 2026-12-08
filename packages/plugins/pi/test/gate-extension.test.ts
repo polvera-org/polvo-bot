@@ -1,6 +1,6 @@
 // The gate extension as pi loads it: its source written to a file, imported, and handed a stand-in
 // for pi's extension API (`pi.on`, `ctx.ui.confirm`) shaped like 1.8.0's.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   GATE_ALLOWED_TOOLS_ENV,
   GATE_CWD_ENV,
+  GATE_KEY_FILE_ENV,
   GATE_TITLE,
   gateExtensionSource,
 } from "../src/gate-extension.js";
@@ -19,6 +20,8 @@ const dir = mkdtempSync(join(tmpdir(), "polvo-pi-gate-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let n = 0;
+/** pi's process env just after the last `loadGate`'s gate was loaded (before the test's restore). */
+let envAfterLoad: Record<string, string | undefined> = {};
 /** Loads a fresh copy of the gate with `env` as pi's process env, and returns its handlers. */
 async function loadGate(env: Record<string, string | undefined>): Promise<Map<string, Handler>> {
   const file = join(dir, `gate-${++n}.mjs`);
@@ -34,6 +37,7 @@ async function loadGate(env: Record<string, string | undefined>): Promise<Map<st
     };
     const handlers = new Map<string, Handler>();
     mod.default({ on: (ev, h) => handlers.set(ev, h) });
+    envAfterLoad = { ...process.env };
     return handlers;
   } finally {
     for (const k of Object.keys(env)) {
@@ -180,5 +184,103 @@ describe("gate extension: the cwd in pi's system prompt", () => {
   it("an event without systemPromptOptions does not throw", async () => {
     const h = await loadGate({ [GATE_CWD_ENV]: "/work/session" });
     expect(() => h.get("before_agent_start")!({}, {})).not.toThrow();
+  });
+});
+
+describe("gate extension: the run's model credential (#367)", () => {
+  const CREDENTIALS = [
+    "POLVO_MODEL_PROXY_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+  ];
+  /** A key file as the host writes it. */
+  function keyFile(content: string): string {
+    const file = join(dir, `key-${++n}.json`);
+    writeFileSync(file, content);
+    return file;
+  }
+  const headersEvent = (headers: Record<string, string>) => ({
+    type: "before_provider_headers",
+    headers,
+  });
+
+  it("reads the key file once, removes it, and puts its headers on every model request", async () => {
+    const file = keyFile(JSON.stringify({ headers: { "x-api-key": "sk-run" } }));
+    const h = await loadGate({ [GATE_KEY_FILE_ENV]: file });
+    expect(existsSync(file)).toBe(false);
+    expect(envAfterLoad[GATE_KEY_FILE_ENV]).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      // pi's request headers carry the placeholder key under another case; the gate's replace it.
+      const event = headersEvent({ "X-Api-Key": "polvo-gate-sets-the-key", "x-other": "kept" });
+      await h.get("before_provider_headers")!(event, {});
+      expect(event.headers).toEqual({ "x-api-key": "sk-run", "x-other": "kept" });
+    }
+  });
+
+  it("several headers (a bearer and a key) replace every case of their names", async () => {
+    const file = keyFile(
+      JSON.stringify({ headers: { authorization: "Bearer tok", "x-api-key": "tok" } }),
+    );
+    const h = await loadGate({ [GATE_KEY_FILE_ENV]: file });
+    const event = headersEvent({ Authorization: "Bearer polvo-gate-sets-the-key" });
+    await h.get("before_provider_headers")!(event, {});
+    expect(event.headers).toEqual({ authorization: "Bearer tok", "x-api-key": "tok" });
+  });
+
+  it("drops every model credential variable from pi's env, so its commands never get one", async () => {
+    const file = keyFile(JSON.stringify({ headers: { "x-api-key": "k" } }));
+    const env = Object.fromEntries(CREDENTIALS.map((k) => [k, `secret-${k}`]));
+    await loadGate({ ...env, [GATE_KEY_FILE_ENV]: file, KEEP_ME: "yes" });
+    for (const k of CREDENTIALS) expect(envAfterLoad[k], k).toBeUndefined();
+    expect(envAfterLoad.KEEP_ME).toBe("yes");
+  });
+
+  it("drops them too when there is no key file", async () => {
+    await loadGate({ ANTHROPIC_API_KEY: "a", [GATE_KEY_FILE_ENV]: undefined });
+    expect(envAfterLoad.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it.each([
+    ["no key file named", undefined],
+    ["a missing file", join(tmpdir(), "polvo-pi-gate-missing", "key.json")],
+    ["not JSON", "not json"],
+    ["no headers object", JSON.stringify({ headers: "x" })],
+    ["a header that is not text", JSON.stringify({ headers: { "x-api-key": 1 } })],
+    ["no header at all", JSON.stringify({ headers: {} })],
+  ])("fails closed with %s: the request goes out as pi built it", async (label, content) => {
+    const file = content === undefined || label === "a missing file" ? content : keyFile(content);
+    const h = await loadGate({ [GATE_KEY_FILE_ENV]: file });
+    const event = headersEvent({ "x-api-key": "polvo-gate-sets-the-key" });
+    await h.get("before_provider_headers")?.(event, {});
+    expect(event.headers).toEqual({ "x-api-key": "polvo-gate-sets-the-key" });
+    if (file && label !== "a missing file") expect(existsSync(file)).toBe(false);
+  });
+
+  it("fails closed when the key file cannot be removed (the run could read it later)", async () => {
+    // A good file in a folder nobody may write in: it reads, but stays.
+    const sub = mkdtempSync(join(dir, "key-dir-"));
+    const file = join(sub, "key.json");
+    writeFileSync(file, JSON.stringify({ headers: { "x-api-key": "sk-run" } }));
+    chmodSync(sub, 0o555);
+    try {
+      const h = await loadGate({ [GATE_KEY_FILE_ENV]: file });
+      expect(existsSync(file)).toBe(true);
+      const event = headersEvent({ "x-api-key": "polvo-gate-sets-the-key" });
+      await h.get("before_provider_headers")?.(event, {});
+      expect(event.headers).toEqual({ "x-api-key": "polvo-gate-sets-the-key" });
+    } finally {
+      chmodSync(sub, 0o755);
+    }
+  });
+
+  it("an event without headers does not throw", async () => {
+    const file = keyFile(JSON.stringify({ headers: { "x-api-key": "k" } }));
+    const h = await loadGate({ [GATE_KEY_FILE_ENV]: file });
+    expect(() => h.get("before_provider_headers")!({}, {})).not.toThrow();
+  });
+
+  it("the gate still has no import of its own", () => {
+    expect(gateExtensionSource()).not.toMatch(/^\s*import\b|\bimport\s*\(|\brequire\s*\(/m);
   });
 });
