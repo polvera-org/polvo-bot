@@ -404,7 +404,7 @@ and tags (as read on 2026-12-08):
 - **`main` changes only by pull request** (no approval required).
 - **`main` and the integration branch cannot be deleted or force-pushed.**
 - **`v*` tags** cannot be created, moved or deleted except by the maintainers.
-- Organisation admins and the maintainers' roles can bypass every rule.
+- Organisation admins, the maintainers' roles and some named accounts can bypass every rule.
 
 Until the version-branch migration (docs/plans/prerelease-channel.design.md, section 8.6) the
 integration branch in these rulesets is `dev`; after it, `v*.*.*`. Polvo's own PR review sits

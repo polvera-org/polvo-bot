@@ -547,12 +547,11 @@ then: cut v<next> from main, make it the default, delete branch vX.Y.Z (and its 
 - `on.push.branches`: `[main, 'v[0-9]+.[0-9]+.[0-9]+']`.
 - The `scope` and `ci ok` `if:` conditions: replace `github.base_ref == 'dev'` with
   `startsWith(github.base_ref, 'v')`. Expressions have no regex; `ci-scope.mjs` re-checks the
-  exact pattern and skips anything that is not a version branch. Replace `github.head_ref != 'dev'`
-  with `!(github.base_ref == 'main' && github.head_ref == github.event.repository.default_branch &&
-  github.event.pull_request.head.repo.full_name == github.repository)`: the release PR into main
-  runs no scope of its own, because its head already carries the version branch's push run,
-  exactly as the old dev → main PR did. Only that exact head is skipped (tightened in review,
-  Ori's decision): a head that merely starts with `v` (`v1.2.3-evil`, `voice-fix`), a fork's
+  exact pattern and skips anything that is not a version branch. Drop `github.head_ref != 'dev'`:
+  `scope` runs on every non-draft PR into main, and `ci-scope.mjs` alone decides that the release
+  PR gets mode "skip" (its head already carries the version branch's push run, exactly as the old
+  dev → main PR did). The `if:` cannot hold that rule because expressions compare without case.
+  Only that exact head is skipped (tightened in review, Ori's decision): a head that merely starts with `v` (`v1.2.3-evil`, `voice-fix`), a fork's
   branch of the same name, or another version branch (a patch branch `v0.5.1` while the default
   is `v0.6.0`) into main is checked, so "ci ok" never passes with nothing run.
 - `ci-scope.mjs` holds the same rule (**new** `isReleasePr`, used by `prChecked`), from the scope
