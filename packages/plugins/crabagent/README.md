@@ -375,8 +375,14 @@ crabagent answers `session/prompt` with `usage.inputTokens` (the uncached prompt
 its input all three (`crabagentUsage`): every token the model read. The engine's estimate prices
 those stored tokens: crabagent's model lists carry no price, so it uses the engine's deliberately
 high fallback (`FALLBACK_PRICE`, $15 in and $75 out per million tokens), and it errs high, more so
-where the provider charges cache reads less. The figures come at the end of the turn; until then the engine guesses
-from the context's growth, and the first figure from crabagent replaces that guess.
+where the provider charges cache reads less. That total comes at the end of the turn. While the
+run works, each `usage_update` (one per model answer) adds that request's `used` as a `usage`
+delta (`crabagentRequestUsage`): the provider's count of the request and its answer, all of it
+counted as read, since the update does not split the answer out; a compaction's update adds
+nothing. The first one replaces the engine's guess from the context's growth, which read the whole
+context again on every tool call: crabagent runs an answer's calls in parallel, so a research run
+was charged several reads per request, and reached its budget on that (#402). The answer's total
+then replaces the deltas, or stays below them.
 
 ### Checked against OpenRouter
 

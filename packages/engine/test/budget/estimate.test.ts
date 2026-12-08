@@ -374,3 +374,82 @@ describe("refusal text", () => {
     expect(formatMicrousd(0)).toBe("$0.00");
   });
 });
+
+// #402: a crabagent research run on a provider that gives no cost (any but Anthropic on v0.4.0,
+// any but Anthropic and OpenRouter since), with a model polvo has no price for, so the fallback.
+// crabagent sends one `usage_update` per model answer (a `context` event), then runs the answer's
+// tool calls in parallel; ACP has no model-turn event, so each call is a `turn`.
+describe("a run that calls tools in parallel (#402)", () => {
+  const CAP = 20_000_000; // $20
+  const REQUESTS = 13; // the last one answers in text
+  const PARALLEL = 3;
+  const usedAt = (i: number) => 20_000 + 5_000 * i; // the context grows with each answer's results
+
+  function research(perRequestUsage: boolean): HarnessEvent[] {
+    const out: HarnessEvent[] = [];
+    let turn = 0;
+    for (let i = 0; i < REQUESTS; i++) {
+      out.push({ kind: "context", usedTokens: usedAt(i), limitTokens: 128_000 });
+      if (perRequestUsage)
+        out.push({ kind: "usage", inputTokens: usedAt(i), outputTokens: 0, mode: "delta" });
+      if (i === REQUESTS - 1) {
+        out.push({ kind: "text", messageId: "m-last", text: "Nothing to write.", delta: true });
+        break;
+      }
+      for (let k = 0; k < PARALLEL; k++) {
+        const callId = `c${i}-${k}`;
+        out.push({ kind: "turn", n: ++turn });
+        out.push({
+          kind: "tool",
+          callId,
+          name: "search_web",
+          phase: "start",
+          origin: "app",
+          summary: "search",
+        });
+        out.push({
+          kind: "tool",
+          callId,
+          name: "search_web",
+          phase: "end",
+          origin: "app",
+          summary: "search",
+          ok: true,
+        });
+      }
+    }
+    return out;
+  }
+
+  function play(events: HarnessEvent[]) {
+    const e = createCostEstimator({ models: [], model: "kimi-k3" });
+    e.seed("p".repeat(40_000));
+    const capped: number[] = [];
+    const m = createRunMeter({ capMicrousd: CAP, onCap: (s) => capped.push(s.spentMicrousd) });
+    for (const ev of events) {
+      e.observe(ev);
+      const snap = e.snapshot();
+      m.setOwn(snap.costMicrousd, snap.estimated, snap.tier);
+    }
+    return { snap: e.snapshot(), spent: m.state().spentMicrousd, capped: capped.length > 0 };
+  }
+
+  let read = 0;
+  for (let i = 0; i < REQUESTS; i++) read += usedAt(i);
+
+  it("before: the engine's guess read the whole context once per tool call, and the cap stopped it", () => {
+    const { snap, spent, capped } = play(research(false));
+    expect(snap.tier).toBe("engine");
+    // Every request but the text one charged PARALLEL reads of its context.
+    expect(snap.inputTokens).toBeGreaterThanOrEqual(PARALLEL * (read - usedAt(REQUESTS - 1)));
+    expect(spent).toBeGreaterThan(CAP);
+    expect(capped).toBe(true);
+  });
+
+  it("after: each request is read once, from crabagent's own count, as it happens", () => {
+    const { snap, spent, capped } = play(research(true));
+    expect(snap).toMatchObject({ tier: "tokens", inputTokens: read });
+    expect(spent).toBe(tokensCost(read, 0, FALLBACK_PRICE));
+    expect(capped).toBe(false);
+  });
+});
