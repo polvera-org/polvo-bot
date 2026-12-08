@@ -278,7 +278,7 @@ describe("shell: the chat list", () => {
     await waitFor(() => expect(screen.queryByTestId("needs-you")).toBeNull());
   });
 
-  it("opens a thread and keeps its row lit, also on the agent's profile", async () => {
+  it("opens a thread and keeps its row lit; the agent's profile lights Agents in Settings' sidebar", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/", polvera);
     const row = await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
