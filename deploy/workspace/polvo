@@ -1920,8 +1920,8 @@ UPD_TAKE=$UPD_DIR/.requests
 UPD_UNITS="polvo-update.path polvo-update.service"
 UPD_UNIT_DIR=$HOST_ROOT/etc/systemd/system
 UPD_REFUSED="The update request was refused: it is not one this server accepts. Nothing was changed."
-UPD_RESET="systemctl reset-failed polvo-update.path && systemctl start polvo-update.path"
-UPD_REFUSED_LINK="The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: sudo $UPD_RESET"
+UPD_RESET="sudo systemctl reset-failed polvo-update.path && sudo systemctl start polvo-update.path"
+UPD_REFUSED_LINK="The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: $UPD_RESET"
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 uid_of() { ls -nd -- "$1" 2>/dev/null | awk 'NR == 1 { print $3 }'; }

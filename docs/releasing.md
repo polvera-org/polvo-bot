@@ -23,7 +23,8 @@ Tagging and publishing are the maintainers' to do.
 - **A version branch changes only by pull request with `ci ok`.** Its ruleset requires a pull
   request and the `ci ok` check, only maintainers (admins, maintainers, the owner) can create a
   `v*.*.*` branch, and no bot bypasses it. Every push to it builds a pre-release that a server
-  installs as root, so what lands there is held to what lands in a release.
+  installs as root, so nothing lands there without passing the checks. Unlike a release, it needs no
+  reviewer's approval: only install a pre-release you are willing to test.
 - **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
   image is already tagged, and the tag ruleset refuses moving or deleting a `v*` tag.
 - **A version with a pre-release part** (`0.2.0-rc.1`) is published as a pre-release.
