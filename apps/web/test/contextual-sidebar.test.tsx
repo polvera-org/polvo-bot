@@ -404,6 +404,25 @@ describe("contextual sidebar: dragging stays cheap and leaves nothing behind", (
     expect(dragging).toEqual([true, false]);
   });
 
+  it("a handle that goes away mid-drag keeps the width it was dragged to", () => {
+    const kept: number[] = [];
+    const width: SidebarWidth = {
+      picked: null,
+      shown: 320,
+      max: SIDEBAR_MAX,
+      set: (w) => void kept.push(w),
+      reset: () => undefined,
+    };
+    const { unmount } = render(
+      <SidebarHandle width={width} onDragging={() => undefined} onPreview={() => undefined} />,
+    );
+    const h = screen.getByRole("separator", { name: "Resize the sidebar" });
+    fireEvent.pointerDown(h, { clientX: 320, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(h, { clientX: 430, pointerId: 1 });
+    unmount();
+    expect(kept).toEqual([430]);
+  });
+
   it("a handle that goes away when no drag is on says nothing", () => {
     const dragging: boolean[] = [];
     const width: SidebarWidth = {

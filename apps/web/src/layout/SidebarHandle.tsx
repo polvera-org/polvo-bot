@@ -12,7 +12,7 @@ import { clampWidth, SIDEBAR_MIN, widthAfterKey, type SidebarWidth } from "./sid
  * shows it through `onPreview` (which sets the frame's CSS variable) and the handle updates its
  * own `aria-valuenow`. The end of the drag (release, cancel, or the pointer lost) hands that last
  * width to `width.set`, which shows and keeps it. A drag the handle never finishes (it went away)
- * still tells the frame it is over.
+ * still tells the frame it is over, and keeps the width it moved to.
  */
 export function SidebarHandle({
   width,
@@ -28,16 +28,22 @@ export function SidebarHandle({
   // While a drag is on: where the sidebar starts on screen (the pointer's x minus it is the
   // width), and the width it is at. Null when no drag is on.
   const drag = useRef<{ left: number; width: number; moved: boolean } | null>(null);
-  // The unmount cleanup must reach the latest callback, not the first render's.
+  // The unmount cleanup must reach the latest callbacks, not the first render's.
   const dragging = useRef(onDragging);
+  const keep = useRef(width.set);
   useEffect(() => {
     dragging.current = onDragging;
-  }, [onDragging]);
+    keep.current = width.set;
+  }, [onDragging, width.set]);
   useEffect(
     () => () => {
-      if (drag.current === null) return;
+      const done = drag.current;
+      if (done === null) return;
       drag.current = null;
       dragging.current(false);
+      // Keep where it was dragged to, as a release would: the frame already shows that width, and
+      // React must hold it too or the frame and the handle disagree once the handle is back.
+      if (done.moved) keep.current(done.width);
     },
     [],
   );
