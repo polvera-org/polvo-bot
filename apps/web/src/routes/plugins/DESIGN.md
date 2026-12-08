@@ -57,10 +57,12 @@ marketplace, with a line saying that plugins give abilities and ready-made agent
 ## Settings form (generic renderer)
 
 `SchemaForm` + `formState.ts` draw text, secret, choice (fixed list, or agents/workspaces from the space), toggle and
-number. Required unless marked "optional". Help line under each field says where to find the value. Fields marked
-`advanced` sit under one "Advanced · N changed" disclosure (the count is of fields with a default that differ from it,
-never secrets; each such field carries a "Changed" badge), which opens (and stays open) the first time a problem is
-inside it. Each program plugin (Claude Code, Cursor, Codex, Antigravity) tucks its program's path there, and some
+number. Required unless marked "optional". Help line under each field says where to find the value. A web address in
+help or status text shows as a short link (host and first path segment, full address on hover) that opens in a new tab;
+any other long word wraps, so server text never widens the page. Fields marked `advanced` sit under one "Advanced · N
+changed" disclosure (the count is of fields with a default that differ from it, never secrets; each such field carries a
+"Changed" badge), which opens (and stays open) the first time a problem is inside it. Each program plugin (Claude Code,
+Cursor, Codex, Antigravity) tucks its program's path there, and some
 more of what an engineer sets; the install and sign-in steps (`components/programs/HarnessInstall`, `HarnessSignIn`) are shared
 with Settings › AI connection and setup's Connect step.
 Secrets: a saved one says "Saved" on the page (a check, the words, no box) with Replace, never the value; an unsaved one is a masked paste box; a required
