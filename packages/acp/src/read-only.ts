@@ -143,7 +143,9 @@ const HEREDOC_OPEN = /"\$\(cat[ \t]+<<[ \t]*'([A-Za-z_][A-Za-z0-9_]*)'[ \t]*\n/y
  * line, then `)"` (Claude Code's form for a commit message or a pull request's body, #387): its
  * body and where it ends. The delimiter is quoted, so the shell expands nothing in the body, and
  * the body ends at the first line that is the delimiter alone, as the shell reads it; anything
- * between that line and `)"` would run, so nothing may be. Null for any other shape.
+ * between that line and `)"` would run, so nothing may be. A body line that starts with the
+ * delimiter but is not it alone (`EOF)`) can also end the substitution in bash, so it is not read.
+ * Null for any other shape.
  */
 function quotedHeredoc(line: string, start: number): { body: string; end: number } | null {
   HEREDOC_OPEN.lastIndex = start;
@@ -154,11 +156,14 @@ function quotedHeredoc(line: string, start: number): { body: string; end: number
   for (let at = from; ; ) {
     const newline = line.indexOf("\n", at);
     if (newline < 0) return null;
-    if (line.slice(at, newline) === delimiter) {
+    const text = line.slice(at, newline);
+    if (text === delimiter) {
       if (!line.startsWith(')"', newline + 1)) return null;
       const body = at === from ? "" : line.slice(from, at - 1);
       return body.includes("\0") ? null : { body, end: newline + 3 };
     }
+    // Bash also ends the substitution at a line like `EOF)`, so what follows would run (#430).
+    if (text.startsWith(delimiter)) return null;
     at = newline + 1;
   }
 }

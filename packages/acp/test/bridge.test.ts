@@ -711,6 +711,7 @@ describe("control file names in a command's text arguments", () => {
     // A heredoc anywhere but a text option's value is not read as text.
     ["a heredoc given to an unknown gh subcommand", bash(`gh w -b "$(cat <<'EOF'\n${CL}/settings.json\nEOF\n)"`)],
     ["commands after a heredoc's delimiter", bash(`git commit -m "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`)],
+    ["commands after a body line that ends the substitution", bash(`gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"\nrm -rf ${CL}\nEOF\n)"`)],
     ["a commit cluster whose letter takes a value", bash(`git commit -um ${CL}/settings.json`)],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });

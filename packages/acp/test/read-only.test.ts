@@ -264,6 +264,9 @@ describe("wordsOutsideText", () => {
     `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`,
     `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF \n)"`,
     `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"`,
+    // Bash ends the substitution at `EOF)`, so the next line runs as a command.
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"\nrm -rf ${CL}\nEOF\n)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOFX\nEOF\n)"`,
     `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF\n)"y`,
     `gh pr comment 1 --body x"$(cat <<'EOF'\nx\nEOF\n)"`,
     `gh pr comment 1 --body "$(cat <<'EOF'\nx\n)"`,
