@@ -96,7 +96,7 @@ const PRESET_SEED: Readonly<Record<PolvoPresetId, string>> = {
  */
 export function agentAvatarSeed(seed: string, look?: PolvoPresetId | Partial<PolvoSpec>): string {
   if (typeof look === "string" && Object.prototype.hasOwnProperty.call(PRESET_SEED, look))
-    return PRESET_SEED[look as PolvoPresetId];
+    return PRESET_SEED[look] ?? seed;
   return seed;
 }
 

@@ -196,8 +196,8 @@ describe("PolvoIcon and PolvoWordmark", () => {
     const polvo = silhouetteSpecForSeed("polvo");
     expect(polvo).toMatchObject({ shape: "octopus", color: "lagoon" });
     expect(part(icon, "shape")).toHaveAttribute("d", silhouetteOutline("octopus", polvo.wobble));
-    expect(part(icon, "shape")!.getAttribute("style")).toContain("var(--polvo-char-sil-lagoon)");
-    expect(part(icon, "eye0")!.getAttribute("style")).toContain("var(--polvo-char-ink)");
+    expect(part(icon, "shape").getAttribute("style")).toContain("var(--polvo-char-sil-lagoon)");
+    expect(part(icon, "eye0").getAttribute("style")).toContain("var(--polvo-char-ink)");
     expect(part(icon, "mouth")).toHaveAttribute("d", "");
   });
 
