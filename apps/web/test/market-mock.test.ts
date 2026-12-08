@@ -39,7 +39,8 @@ interface Entry {
   edited: boolean;
   updateAvailable: boolean;
   version: string;
-  adds: { entryId: string; name: string; inSpace: boolean }[];
+  avatarSeed: string | null;
+  adds: { entryId: string; name: string; inSpace: boolean; avatarSeed: string | null }[];
   addsText: string;
   needs: { pluginId: string; enabled: boolean; bringsIt: boolean }[];
   whatChanged: string | null;
@@ -228,7 +229,7 @@ describe("market mock: adding, undoing, removing", () => {
   it("draws an agent as the space's copy once added: the bundled seed first, then the owner's", async () => {
     const s = server();
     const seeds = async () => {
-      const e = (await find(s, "core/juno")) as Entry & { avatarSeed: string | null };
+      const e = await find(s, "core/juno");
       const detail = (
         await call<{ avatarSeed: string | null }>(s, "GET", `/market/${enc("core/juno")}`)
       ).body;
@@ -250,13 +251,7 @@ describe("market mock: adding, undoing, removing", () => {
   it("names the lead a routine adds with the face it will have", async () => {
     const s = server();
     const listed = (
-      await call<{ items: (Entry & { adds: { entryId: string; avatarSeed: string | null }[] })[] }>(
-        s,
-        "GET",
-        "/market",
-        undefined,
-        SPACE.mavu,
-      )
+      await call<{ items: Entry[] }>(s, "GET", "/market", undefined, SPACE.mavu)
     ).body.items.find((e) => e.id === "core/morning-summary")!;
     expect(listed.adds.find((a) => a.entryId === "core/lead")?.avatarSeed).toBe("otto-lead");
   });
