@@ -391,7 +391,7 @@ the script as `POLVO_ISOLATION_SUBNET`.
 ## CI on GitHub
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck
-and test on Blacksmith's `blacksmith-4vcpu-ubuntu-2404` runner, with the database suites on Postgres 17 with pgvector and again on
+and test on GitHub's `ubuntu-24.04` runner, with the database suites on Postgres 17 with pgvector and again on
 SQLite. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
@@ -425,10 +425,11 @@ SQLite. The full guide is
   files (`.github/`, `deploy/`, `scripts/`, `package.json`, `turbo.json`, vitest and eslint
   configs, lockfile, test support files) in the job summary with a warning. It never fails the
   run. Read those files before merging.
-- **Time and cost** (measured 2026-11-12 on the old GitHub-hosted `ubuntu-24.04` 2 vCPU runner,
-  not yet re-measured on Blacksmith): first run, cold cache, about 15 minutes; warm push to `dev`
-  (the integration branch then), 8 minutes (lint 2.5, tests 3.7). The 2,000 free minutes a month were GitHub's budget for its
-  hosted runners; Blacksmith runners are billed by Blacksmith.
+- **Time and cost** (measured 2026-11-12 on GitHub-hosted `ubuntu-24.04`, 2 vCPU at the time):
+  first run, cold cache, about 15 minutes; warm push to `dev` (the integration branch then),
+  8 minutes (lint 2.5, tests 3.7). The Linux jobs are free on a public repository. Only
+  `scripts (macos-15)` runs on `blacksmith-6vcpu-macos-15` and is billed by Blacksmith, which is
+  why `macosAllowed` in `scripts/ci-scope.mjs` holds it to the way to `main`.
 - **Rulesets:** `ci ok` is required on `main` and the integration branch, `main` changes only by
   pull request, neither branch can be deleted or force-pushed, and `v*` tags are locked
   ([CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration) has the details). Polvo's PR
