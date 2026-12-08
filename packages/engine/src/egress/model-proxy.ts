@@ -17,7 +17,12 @@ import type { AddressInfo, LookupFunction } from "node:net";
 
 import type { Logger, UpstreamAuth } from "@polvo/kernel";
 
-import type { Resolver } from "./proxy.js";
+import {
+  createCredentialGrants,
+  type CredentialProxyGrant,
+  type IssuedCredentialGrant,
+} from "./credential-grants.js";
+import type { EgressDecision, Resolver } from "./proxy.js";
 import {
   CLIENT_AUTH,
   HOP,
@@ -29,6 +34,15 @@ import {
 } from "./upstream.js";
 
 export { pinnedLookup, type PinnedAddress } from "./upstream.js";
+export {
+  CREDENTIAL_UPSTREAM_TIMEOUT_MS,
+  parseCredentialTarget,
+  type CredentialProxyAuth,
+  type CredentialProxyGrant,
+  type CredentialProxyUsage,
+  type CredentialTarget,
+  type IssuedCredentialGrant,
+} from "./credential-grants.js";
 
 export const DEFAULT_MODEL_PROXY_PORT = 4423;
 export const MODEL_PROXY_MAX_BODY = 32 * 1024 * 1024;
@@ -41,7 +55,14 @@ export interface ModelProxy {
   /** A new per-run token for `auth`. Revoke it when the run's network closes. */
   grant(auth: UpstreamAuth, label?: string): string;
   revoke(token: string): void;
-  /** Live grants, for tests and diagnostics. */
+  /**
+   * A saved key a run may use under `/cred/<id>/` (#392) without holding it. Needs the proxy
+   * listening (the base URL names its port). Revoke it when the run ends.
+   */
+  grantCredential(grant: CredentialProxyGrant): IssuedCredentialGrant;
+  /** Ends a credential grant and the requests it has in flight, both sides. */
+  revokeCredential(id: string): void;
+  /** Live root grants, for tests and diagnostics. */
   size(): number;
 }
 
@@ -56,6 +77,15 @@ export interface ModelProxyOptions {
   addressAllowed?: (ip: string) => boolean;
   /** Tests only: forward to plain-http and private upstreams (a loopback fake). Never in the engine. */
   insecureUpstreams?: boolean;
+  /**
+   * Tests only, with `insecureUpstreams`: credential requests go to this base (a loopback fake)
+   * instead of `https://<host>`; the `host` header still names the provider host.
+   */
+  credentialUpstreamUrl?: string;
+  /** Credential requests: DNS, connect and answer headers within this. Default 30 s. */
+  upstreamTimeoutMs?: number;
+  /** One decision per credential request, allowed or refused. Never receives a token. */
+  onEgressDecision?: (d: EgressDecision) => void;
 }
 
 interface Grant {
@@ -71,6 +101,17 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
   const grants = new Map<string, Grant>();
   let server: Server | null = null;
   let bound = "";
+  if (o.credentialUpstreamUrl && !o.insecureUpstreams)
+    throw new Error("model proxy: credentialUpstreamUrl is for tests with insecureUpstreams only");
+  const credentials = createCredentialGrants({
+    log: o.log,
+    maxBody,
+    upstreamCheck: upstreamAddress,
+    proxyUrl: () => bound,
+    ...(o.upstreamTimeoutMs !== undefined ? { timeoutMs: o.upstreamTimeoutMs } : {}),
+    ...(o.credentialUpstreamUrl ? { upstreamUrl: o.credentialUpstreamUrl } : {}),
+    ...(o.onEgressDecision ? { onDecision: o.onEgressDecision } : {}),
+  });
 
   function find(token: string | null): Grant | null {
     if (!token) return null;
@@ -81,6 +122,9 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
+    // `/cred/...` is a credential grant's alone, and so is any absolute-form target (refused there):
+    // neither ever reaches a root grant.
+    if (/^\/cred(?:[/?]|$)|^https?:\/\//i.test(req.url ?? "")) return credentials.handle(req, res);
     // A refused request's body is read and dropped, so the client sees the answer, not a reset.
     const refuse = (status: number, type: string, message: string) => {
       req.resume();
@@ -184,6 +228,7 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
       const s = server;
       server = null;
       grants.clear();
+      credentials.clear();
       if (!s) return;
       s.closeAllConnections?.();
       await new Promise<void>((r) => s.close(() => r()));
@@ -196,6 +241,8 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
     revoke(token) {
       grants.delete(token);
     },
+    grantCredential: (g) => credentials.grant(g),
+    revokeCredential: (id) => credentials.revoke(id),
     size: () => grants.size,
   };
 }
