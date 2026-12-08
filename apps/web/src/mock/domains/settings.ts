@@ -381,7 +381,13 @@ export const routes = [
   route("PATCH", "/credentials/:id", (ctx) => {
     const cred = getInSpace<CredentialRow>(ctx, T.credentials, ctx.params.id ?? "", "Credential");
     const { secret: _secret, ...v } = parse(credentialUpdateInput, ctx.body);
-    proxyRefusal({ ...cred, allowedHosts: v.allowedHosts ?? cred.allowedHosts }, v.proxy);
+    // As the API: domains and settings are checked together, so moving a key onto a provider's
+    // domains checks the routes it already lists.
+    if (v.allowedHosts !== undefined || v.proxy !== undefined)
+      proxyRefusal(
+        { ...cred, allowedHosts: v.allowedHosts ?? cred.allowedHosts },
+        v.proxy !== undefined ? v.proxy : cred.proxy,
+      );
     return strip(
       ctx.db.table<CredentialRow>(T.credentials).update(cred.id, { ...v, updatedAt: ctx.now() }) ??
         cred,

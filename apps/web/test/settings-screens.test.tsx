@@ -923,6 +923,11 @@ describe("keys & logins: domains and limits (#393)", () => {
     expect(onPlugin.status).toBe(400);
     expect(JSON.stringify(await onPlugin.json())).toContain("A plugin's key is used by its plugin only");
     expect((await patch(ids.OpenAI!, { proxy: { allowedRoutes: ["GET /v1/models/*"] } })).status).toBe(200);
+    // Domains and settings are checked together: moving a key onto a provider's domains checks
+    // the routes it already lists.
+    const registry = ids["Package registry"]!;
+    expect((await patch(registry, { proxy: { allowedRoutes: ["GET /v1/keys"] } })).status).toBe(200);
+    expect((await patch(registry, { allowedHosts: ["openrouter.ai"] })).status).toBe(400);
   });
 
   it("removing an inference key that agents hold says their runs lose the provider", async () => {
