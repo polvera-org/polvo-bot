@@ -82,10 +82,20 @@ describe("createCostEstimator: three tiers", () => {
     expect(e.snapshot()).toEqual({
       costMicrousd: 500_000 + 100_000,
       estimated: true,
-      tier: "tokens",
+      tier: "requests",
       turns: 0,
       inputTokens: 500_000,
       outputTokens: 20_000,
+    });
+    // The harness's total replaces the deltas, and ranks above them.
+    e.observe({ kind: "usage", inputTokens: 400_000, outputTokens: 10_000, mode: "total" });
+    expect(e.snapshot()).toEqual({
+      costMicrousd: 400_000 + 50_000,
+      estimated: true,
+      tier: "tokens",
+      turns: 0,
+      inputTokens: 400_000,
+      outputTokens: 10_000,
     });
   });
 
@@ -258,7 +268,9 @@ describe("caps and the run meter", () => {
     const m = createRunMeter({ capMicrousd: 10_000_000 });
     m.setOwn(900_000, true, "engine"); // context growth at the fallback price
     expect(m.setOwn(800_000, true, "engine").ownMicrousd).toBe(900_000); // a guess never goes down
-    expect(m.setOwn(40_000, true, "tokens").ownMicrousd).toBe(40_000); // the harness's tokens
+    expect(m.setOwn(60_000, true, "requests").ownMicrousd).toBe(60_000); // per-request tokens
+    expect(m.setOwn(50_000, true, "requests").ownMicrousd).toBe(60_000);
+    expect(m.setOwn(40_000, true, "tokens").ownMicrousd).toBe(40_000); // the harness's total
     expect(m.setOwn(30_000, true, "tokens").ownMicrousd).toBe(40_000);
     expect(m.setOwn(35_000, false, "reported").ownMicrousd).toBe(35_000); // what it was billed
     expect(m.setOwn(30_000, true, "engine").ownMicrousd).toBe(35_000); // a lower guess never lowers it
@@ -448,8 +460,42 @@ describe("a run that calls tools in parallel (#402)", () => {
 
   it("after: each request is read once, from crabagent's own count, as it happens", () => {
     const { snap, spent, capped } = play(research(true));
-    expect(snap).toMatchObject({ tier: "tokens", inputTokens: read });
+    expect(snap).toMatchObject({ tier: "requests", inputTokens: read });
     expect(spent).toBe(tokensCost(read, 0, FALLBACK_PRICE));
     expect(capped).toBe(false);
+  });
+
+  it("a final total lower than the deltas replaces them, so the stored cost is that of the stored tokens", () => {
+    const total = { inputTokens: Math.floor(read / 2), outputTokens: 2_033 };
+    const events = research(true);
+    events.push({ kind: "usage", ...total, mode: "total" });
+    const { snap, spent, capped } = play(events);
+    expect(tokensCost(total.inputTokens, total.outputTokens, FALLBACK_PRICE)).toBeLessThan(
+      tokensCost(read, 0, FALLBACK_PRICE),
+    );
+    expect(snap).toMatchObject({ tier: "tokens", ...total });
+    expect(spent).toBe(tokensCost(total.inputTokens, total.outputTokens, FALLBACK_PRICE));
+    expect(snap.costMicrousd).toBe(spent);
+    expect(capped).toBe(false);
+  });
+
+  it("a cap reached on the deltas stays reached when a lower total comes in", () => {
+    const capAt = tokensCost(read, 0, FALLBACK_PRICE); // the deltas reach it exactly
+    const e = createCostEstimator({ models: [], model: "kimi-k3" });
+    const capped: number[] = [];
+    const m = createRunMeter({ capMicrousd: capAt, onCap: (s) => capped.push(s.spentMicrousd) });
+    const total = { inputTokens: Math.floor(read / 2), outputTokens: 0 };
+    const events = research(true);
+    events.push({ kind: "usage", ...total, mode: "total" });
+    for (const ev of events) {
+      e.observe(ev);
+      const snap = e.snapshot();
+      m.setOwn(snap.costMicrousd, snap.estimated, snap.tier);
+    }
+    expect(m.state()).toMatchObject({
+      capped: true,
+      ownMicrousd: tokensCost(total.inputTokens, 0, FALLBACK_PRICE),
+    });
+    expect(capped).toEqual([capAt]);
   });
 });

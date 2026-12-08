@@ -382,7 +382,7 @@ counted as read, since the update does not split the answer out; a compaction's 
 nothing. The first one replaces the engine's guess from the context's growth, which read the whole
 context again on every tool call: crabagent runs an answer's calls in parallel, so a research run
 was charged several reads per request, and reached its budget on that (#402). The answer's total
-then replaces the deltas, or stays below them.
+then replaces the deltas, lower or not, and the run's cost is that of the total's tokens.
 
 ### Checked against OpenRouter
 
