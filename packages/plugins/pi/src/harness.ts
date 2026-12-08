@@ -49,14 +49,14 @@ import {
 } from "./auth.js";
 import { PiError } from "./errors.js";
 import { PI_HARNESS_ID, resolveSessionPath, writePiRunFiles, type PiRunFiles } from "./files.js";
-import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV } from "./gate-extension.js";
+import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV, GATE_KEY_FILE_ENV } from "./gate-extension.js";
 import { PI_DEFAULT_MODELS, PI_MODELS, piModelRef } from "./models.js";
 import { PI_NODE_MIN, PI_PIN } from "./pin.js";
 import {
   PI_MODEL_HOSTS,
   PI_PROVIDERS,
-  PI_PROXY_TOKEN_ENV,
   directEnvOf,
+  keyHeadersOf,
   type PiProviderId,
 } from "./providers.js";
 import { createPiDriver, promptImages, type PiDriverOptions } from "./rpc.js";
@@ -251,19 +251,8 @@ function piArgs({ req, files, provider: p, session, from, mcpOn }: ArgsInput): s
  * key), the gate's grant and cwd, and the run's own HOME, except for a computer run, which keeps
  * the computer's (`files.home` null).
  */
-function piEnv(i: {
-  req: RunRequest;
-  files: PiRunFiles;
-  provider: PiProviderId;
-  auth: PiAuth;
-  mcpOn: boolean;
-}): Record<string, string> {
-  const { req, files, auth, mcpOn } = i;
-  const credential = req.modelProxy
-    ? { [PI_PROXY_TOKEN_ENV]: req.modelProxy.token }
-    : auth.kind === "key" && auth.value
-      ? directEnvOf(i.provider, auth.value)
-      : {};
+function piEnv(i: { req: RunRequest; files: PiRunFiles; mcpOn: boolean }): Record<string, string> {
+  const { req, files, mcpOn } = i;
   return {
     ...req.env,
     // A computer run keeps the computer's HOME (`files.home` null).
@@ -276,8 +265,22 @@ function piEnv(i: {
       ? req.mcp!.tools.filter((t) => t !== "permission").join(",")
       : "",
     [GATE_CWD_ENV]: req.workdir,
-    ...credential,
+    // The model credential never: the gate takes it from the key file (#367).
+    ...(files.keyFile ? { [GATE_KEY_FILE_ENV]: files.keyFile } : {}),
   };
+}
+
+/**
+ * The run's model credential as the gate sets it on pi's requests: the proxy's per-run token, else
+ * the lent key; null without either.
+ */
+function keyOf(
+  req: RunRequest,
+  provider: PiProviderId,
+  auth: PiAuth,
+): Record<string, string> | null {
+  if (req.modelProxy) return keyHeadersOf(provider, req.modelProxy.token);
+  return auth.kind === "key" && auth.value ? keyHeadersOf(provider, auth.value) : null;
 }
 
 /** The session file a resume opens, or a refusal. */
@@ -389,6 +392,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       throw new PiError("provider", "The pi plugin has no model provider. Choose one on its page.");
     const files = await writePiRunFiles(req, {
       provider,
+      key: keyOf(req, provider, auth),
       ...(o.log ? { log: o.log } : {}),
       ...(o.ops ? { ops: o.ops } : {}),
     });
@@ -398,7 +402,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       const from = await sessionFrom(req, files);
       const session: Session = !req.stateDir ? "none" : from && req.fork ? "fork" : "report";
       const argv = [o.node, o.bin, ...piArgs({ req, files, provider, session, from, mcpOn })];
-      const env = piEnv({ req, files, provider, auth, mcpOn });
+      const env = piEnv({ req, files, mcpOn });
       const secrets = [
         req.mcp?.token,
         req.modelProxy?.token,
@@ -409,6 +413,13 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
         throw new PiError(
           "refused_run",
           "A secret would have reached pi's command line, so the run was not started.",
+        );
+      // pi's env is what its commands get (and can read from /proc all run long): no secret there.
+      const values = Object.values(env).join("\u0000");
+      if (secrets.some((s) => s && values.includes(s)))
+        throw new PiError(
+          "refused_run",
+          "A secret would have reached pi's environment, so the run was not started.",
         );
       if (acpComputerRun(req)) checkPiComputerLaunch(o, req, argv, env);
       return { prepared: { argv, env, cleanup: () => files.cleanup() }, files, session, mcpOn };

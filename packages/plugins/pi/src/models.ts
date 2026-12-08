@@ -7,7 +7,7 @@
 import type { HarnessModel } from "@polvo/kernel";
 
 import { PiError } from "./errors.js";
-import { PI_PROVIDERS, PI_PROXY_TOKEN_ENV, type PiProviderId } from "./providers.js";
+import { PI_KEY_PLACEHOLDER, PI_PROVIDERS, type PiProviderId } from "./providers.js";
 
 const PRICED_AT = "2026-12-07";
 const usd = (input: number, output: number): NonNullable<HarnessModel["price"]> => ({
@@ -138,10 +138,9 @@ function proxyBase(proxyUrl: string): string {
 
 /**
  * pi's `<agent-dir>/models.json` for a run whose model traffic goes through the proxy. It changes
- * pi's built-in provider of the same id: its `baseUrl` becomes the proxy, and its key is the
- * proxy's per-run token, read from the child env when pi sends a request (`$POLVO_MODEL_PROXY_TOKEN`),
- * so the file never holds it. pi 1.8.0 needs that key set and non-empty: unset or empty, it stops
- * with "No API key found" before sending anything (checked). For OpenRouter every model is declared
+ * pi's built-in provider of the same id: its `baseUrl` becomes the proxy, and its key is a
+ * placeholder (`PI_KEY_PLACEHOLDER`), never the proxy's per-run token: polvo's gate sets the token's
+ * headers on each request (#367), so neither the file nor pi's env holds it. For OpenRouter every model is declared
  * on Chat Completions (`declareModels`), with the provider's `compat` (OpenRouter's thinking format,
  * which pi otherwise detects from the host name the proxy hides).
  */
@@ -153,7 +152,7 @@ export function modelsJsonFor(
   const p = PI_PROVIDERS[provider];
   const entry: Record<string, unknown> = {
     baseUrl: `${proxyBase(proxyUrl)}${p.proxyPath}`,
-    apiKey: `$${PI_PROXY_TOKEN_ENV}`,
+    apiKey: PI_KEY_PLACEHOLDER,
   };
   if (p.compat) entry.compat = { ...p.compat };
   if (p.declareModels)
@@ -166,4 +165,12 @@ export function modelsJsonFor(
       ...(m.contextWindowTokens ? { contextWindow: m.contextWindowTokens } : {}),
     }));
   return JSON.stringify({ providers: { [provider]: entry } });
+}
+
+/**
+ * pi's models.json for a run that talks to the provider itself (no proxy): pi's built-in provider
+ * with the placeholder key, so the key never sits in pi's env; the gate sets it on each request.
+ */
+export function directModelsJsonFor(provider: PiProviderId): string {
+  return JSON.stringify({ providers: { [provider]: { apiKey: PI_KEY_PLACEHOLDER } } });
 }

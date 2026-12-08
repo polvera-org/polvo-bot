@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { PI_DEFAULT_MODELS, PI_MODELS, modelsJsonFor, piModelRef } from "../src/models.js";
+import {
+  PI_DEFAULT_MODELS,
+  PI_MODELS,
+  directModelsJsonFor,
+  modelsJsonFor,
+  piModelRef,
+} from "../src/models.js";
 import {
   PI_API_PATHS,
+  PI_KEY_PLACEHOLDER,
   PI_MODEL_HOSTS,
   PI_PROVIDER_IDS,
   PI_PROVIDERS,
-  PI_PROXY_TOKEN_ENV,
   directEnvOf,
   isPiProvider,
+  keyHeadersOf,
   upstreamAuthOf,
   type PiProviderId,
 } from "../src/providers.js";
@@ -19,7 +26,7 @@ interface ModelsJson {
   providers: Record<
     string,
     {
-      baseUrl: string;
+      baseUrl?: string;
       apiKey: string;
       compat?: Record<string, unknown>;
       models?: {
@@ -129,20 +136,40 @@ describe("PI_MODELS", () => {
   });
 });
 
+describe("directModelsJsonFor and keyHeadersOf (#367)", () => {
+  it("a run without the proxy: pi's built-in provider with the placeholder key, nothing else", () => {
+    for (const id of PI_PROVIDER_IDS)
+      expect(parse(directModelsJsonFor(id))).toEqual({
+        providers: { [id]: { apiKey: PI_KEY_PLACEHOLDER } },
+      });
+  });
+
+  it("the headers the gate sets: what the proxy reads, and what each provider takes", () => {
+    expect(keyHeadersOf("anthropic", "s")).toEqual({ "x-api-key": "s" });
+    expect(keyHeadersOf("openai", "s")).toEqual({ authorization: "Bearer s" });
+    expect(keyHeadersOf("openrouter", "s")).toEqual({
+      authorization: "Bearer s",
+      "x-api-key": "s",
+    });
+  });
+});
+
 describe("modelsJsonFor", () => {
-  it("points the built-in provider at the proxy, with the token read from the env at request time", () => {
+  it("points the built-in provider at the proxy, with the placeholder key: the gate sets the token (#367)", () => {
     const json = parse(modelsJsonFor("anthropic", PROXY, PI_MODELS.anthropic));
     expect(Object.keys(json.providers)).toEqual(["anthropic"]);
-    // pi 1.8.0 adds /v1/messages itself; the token goes as x-api-key (checked on a loopback fake).
-    expect(json.providers.anthropic).toEqual({ baseUrl: PROXY, apiKey: `$${PI_PROXY_TOKEN_ENV}` });
-    expect(PI_PROXY_TOKEN_ENV).toBe("POLVO_MODEL_PROXY_TOKEN");
+    // pi 1.8.0 adds /v1/messages itself (checked on a loopback fake).
+    expect(json.providers.anthropic).toEqual({ baseUrl: PROXY, apiKey: PI_KEY_PLACEHOLDER });
+    expect(PI_KEY_PLACEHOLDER).toBe("polvo-gate-sets-the-key");
+    // A literal: pi reads `$X` as a variable and a leading `!` as a command.
+    expect(PI_KEY_PLACEHOLDER).toMatch(/^[a-z-]+$/);
   });
 
   it("openai: the proxy's /v1, pi's own catalog entries kept", () => {
     const json = parse(modelsJsonFor("openai", PROXY, PI_MODELS.openai));
     expect(json.providers.openai).toEqual({
       baseUrl: `${PROXY}/v1`,
-      apiKey: "$POLVO_MODEL_PROXY_TOKEN",
+      apiKey: PI_KEY_PLACEHOLDER,
     });
   });
 
@@ -150,7 +177,7 @@ describe("modelsJsonFor", () => {
     const json = parse(modelsJsonFor("openrouter", `${PROXY}/`, PI_MODELS.openrouter));
     const p = json.providers.openrouter!;
     expect(p.baseUrl).toBe(`${PROXY}/v1`);
-    expect(p.apiKey).toBe("$POLVO_MODEL_PROXY_TOKEN");
+    expect(p.apiKey).toBe(PI_KEY_PLACEHOLDER);
     expect(p.compat).toEqual({ thinkingFormat: "openrouter" });
     expect(p.models?.map((m) => m.id)).toEqual(PI_MODELS.openrouter.map((m) => m.id));
     for (const m of p.models ?? []) {
