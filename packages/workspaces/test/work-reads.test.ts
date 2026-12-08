@@ -47,4 +47,38 @@ describe("work watcher reads", () => {
     expect(await f.ws.inHistory({ mirrorPath: m, sha: two.sha!, tip: one.sha! })).toBe(false);
     expect(await f.ws.inHistory({ mirrorPath: m, sha: "e".repeat(40), tip: two.sha! })).toBe(false);
   });
+
+  test("commits ahead leave out what the base has: a stale upstream on a branch equal to the base counts none (#222)", async () => {
+    // An earlier pull request's head, squash-merged into the base since: the base never had it.
+    const c = await newCheckout(f);
+    writeFileSync(path.join(c.checkoutPath, "old.md"), "old\n");
+    const stale = await f.ws.commit(c, { message: "docs: old", author: OWNER });
+    for (const n of [1, 2, 3]) {
+      writeFileSync(path.join(f.owner, `BASE${n}.md`), `${n}\n`);
+      sh(f.owner, "add", "-A");
+      sh(f.owner, "commit", "-q", "-m", `base ${n}`);
+    }
+    await f.ws.updateBase({ mirrorPath: c.mirrorPath });
+    const m = c.mirrorPath;
+    const base = sh(m, "rev-parse", "main");
+
+    // The chat's branch is the base now; the checkout still tracks the old head.
+    const level = { mirrorPath: m, tip: base, remoteSha: stale.sha!, baseSha: c.baseSha };
+    expect(await f.ws.aheadOf({ ...level, baseBranch: "main" })).toBe(0);
+    // A base the mirror does not know adds nothing, and a bad name is never handed to git.
+    expect(await f.ws.aheadOf({ ...level, baseBranch: "gone" })).toBe(3);
+    expect(await f.ws.aheadOf({ ...level, baseBranch: "--all" })).toBe(3);
+    // The base the checkout was last synced to counts as the base too.
+    expect(await f.ws.aheadOf({ ...level, baseSha: base })).toBe(0);
+
+    // A real commit on top of the base still counts, against a stale upstream or none.
+    const fresh = await newCheckout(f);
+    expect(fresh.baseSha).toBe(base);
+    writeFileSync(path.join(fresh.checkoutPath, "new.md"), "new\n");
+    const mine = await f.ws.commit(fresh, { message: "docs: new", author: OWNER });
+    const real = { mirrorPath: m, tip: mine.sha!, baseSha: fresh.baseSha, baseBranch: "main" };
+    expect(await f.ws.aheadOf({ ...real, remoteSha: stale.sha! })).toBe(1);
+    expect(await f.ws.aheadOf({ ...real, remoteSha: fresh.baseSha })).toBe(1);
+    expect(await f.ws.aheadOf({ ...real, remoteSha: mine.sha! })).toBe(0);
+  });
 });
