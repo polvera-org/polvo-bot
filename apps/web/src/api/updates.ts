@@ -1,0 +1,73 @@
+import type {
+  PrereleaseListDto,
+  UpdateInfoDto,
+  UpdateRequestInput,
+  UpdateStartResult,
+  UpdateStatusDto,
+} from "@polvo/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+
+import { request } from "./client";
+
+/* ---- updates: this install's version, what is out, and updating from the app (install owner only) ---- */
+
+export type UpdateInfo = UpdateInfoDto;
+export type UpdateJob = UpdateStatusDto;
+export type PrereleaseList = PrereleaseListDto;
+
+/** While an update runs, the page asks this often (design 7.4). */
+export const UPDATE_POLL_MS = 3_000;
+
+const INFO_KEY = ["update-info"] as const;
+const PRERELEASES_KEY = ["update-prereleases"] as const;
+
+const refreshQuery = (refresh: boolean) => (refresh ? { refresh: "1" } : undefined);
+
+export const getUpdateInfo = (o: { refresh?: boolean } = {}) =>
+  request<UpdateInfo>("/instance/update", { space: false, query: refreshQuery(o.refresh === true) });
+export const getPrereleases = (o: { refresh?: boolean } = {}) =>
+  request<PrereleaseList>("/instance/update/prereleases", { space: false, query: refreshQuery(o.refresh === true) });
+export const startUpdate = (body: UpdateRequestInput) =>
+  request<UpdateStartResult>("/instance/update", { method: "POST", space: false, body });
+
+/**
+ * What runs and what is out. `poll`: ask every few seconds (an update is under way); a failed ask
+ * is not retried then, so "Polvo is restarting" shows at once while the server is replaced.
+ */
+export const useUpdateInfo = (o: { poll: boolean }) =>
+  useQuery({
+    queryKey: INFO_KEY,
+    queryFn: () => getUpdateInfo(),
+    staleTime: 30_000,
+    ...(o.poll ? { retry: false } : {}),
+    refetchInterval: o.poll ? UPDATE_POLL_MS : false,
+  });
+
+/** The version branches' builds; only asked once the owner shows pre-releases. */
+export const usePrereleases = (enabled: boolean) =>
+  useQuery({ queryKey: PRERELEASES_KEY, queryFn: () => getPrereleases(), enabled, staleTime: 60_000 });
+
+/** "Check again": both looks, past the server's cache (which allows it once a minute). */
+export function useCheckUpdatesAgain(): () => Promise<void> {
+  const qc = useQueryClient();
+  return useCallback(async () => {
+    const info = getUpdateInfo({ refresh: true }).then((d) => qc.setQueryData(INFO_KEY, d));
+    const pre = qc.getQueryState(PRERELEASES_KEY)
+      ? getPrereleases({ refresh: true }).then((d) => qc.setQueryData(PRERELEASES_KEY, d))
+      : Promise.resolve();
+    await Promise.all([info, pre]);
+  }, [qc]);
+}
+
+/** Ask the server's helper to update; the job comes back running, and the page polls from there. */
+export function useStartUpdate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: startUpdate,
+    onSuccess: ({ job }) => {
+      qc.setQueryData<UpdateInfo>(INFO_KEY, (old) => (old ? { ...old, job } : old));
+      void qc.invalidateQueries({ queryKey: INFO_KEY });
+    },
+  });
+}

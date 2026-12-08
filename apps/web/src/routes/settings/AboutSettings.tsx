@@ -3,6 +3,7 @@ import { Banner, Button, ConfirmDialog, Icon, NavRow, RowGroup, useToast } from 
 import { useState } from "react";
 
 import { canResetDemoData, useAbout, useResetDemoData, type About } from "../../api";
+import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { hardReload, RUNNING_BUILD, shortBuild } from "../../lib/update";
 import "./settings.css";
@@ -35,7 +36,7 @@ export function AboutSettings() {
     <PageScaffold title="About" back="/settings">
       <RowGroup title="Where polvo runs">
         <NavRow label="Runs on" value={about.data?.host ?? "…"} />
-        <NavRow label="Version" value={about.data?.version ?? "…"} />
+        <LinkRow to="/settings/updates" label="Version" value={about.data?.version ?? "…"} />
         {about.isError ? null : about.data?.isolation === "none" && !about.data.demo ? (
           // The unsafe option (apps/api config.ts, POLVO_UNSAFE_NO_ISOLATION): in flame, not as a lede.
           <div className="set-pad">

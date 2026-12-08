@@ -1,0 +1,417 @@
+import { prereleaseOf, type UpdateRequestInput, type UpdateStep } from "@polvo/shared";
+import {
+  Banner,
+  Button,
+  Checkbox,
+  CodeBlock,
+  ConfirmDialog,
+  NavRow,
+  RowGroup,
+  Select,
+  SkeletonList,
+  StatusPill,
+  useToast,
+} from "@polvo/ui";
+import { useEffect, useRef, useState } from "react";
+
+import {
+  errorMessage,
+  useCheckUpdatesAgain,
+  usePrereleases,
+  useStartUpdate,
+  useUpdateInfo,
+  type PrereleaseList,
+  type UpdateInfo,
+  type UpdateJob,
+} from "../../api";
+import { PageScaffold } from "../../components/PageScaffold";
+import { ago } from "../../lib/dates";
+import { hardReload, shortBuild } from "../../lib/update";
+import "./settings.css";
+
+/** The warning over the pre-releases, word for word (design 7.2). */
+export const PRERELEASE_WARNING =
+  "Pre-releases contain in-flight features that are guaranteed to introduce more bugs to your experience. Stick to the official releases if you want the most stable version of Polvo.";
+
+const SERVER_ONLY = "Updating from the app needs a server install. Run this on the server.";
+
+/** `0.5.0-pre.1287.g3f2a9c1b7d04` → `0.5.0-pre.1287`; any other version as it is. */
+export function shortVersion(version: string): string {
+  const pre = prereleaseOf(version);
+  return pre ? version.slice(0, version.lastIndexOf(".g")) : version;
+}
+
+/** The version as the page shows it: a pre-release with its short commit. */
+export function versionLine(running: UpdateInfo["running"]): string {
+  return running.build ? `${shortVersion(running.version)} (${shortBuild(running.build)})` : running.version;
+}
+
+export const channelWords = (running: UpdateInfo["running"]): string =>
+  running.channel === "prerelease" && running.branch ? `Pre-release of ${running.branch}` : "Official releases";
+
+/** Each step of `polvo upgrade`, in plain words. */
+export const STEP_WORDS: Record<UpdateStep, string> = {
+  resolve: "Getting ready",
+  backup: "Taking a backup",
+  fetch: "Downloading",
+  pull: "Downloading",
+  start: "Starting",
+  verify: "Checking the walls",
+  rollback: "Going back",
+  done: "Finishing",
+};
+
+/** The command that does the same on the server (an install without the app's helper). */
+export const cliFor = (req: UpdateRequestInput | null): string =>
+  req?.kind === "prerelease" ? `sudo polvo upgrade --branch ${req.branch} --sha ${req.sha}` : "sudo polvo upgrade";
+
+function ServerCommand({ command }: { command: string }) {
+  return (
+    <div className="set-pad">
+      <p className="set-lede">{SERVER_ONLY}</p>
+      <CodeBlock label="On the server" size="command" copyText={command}>
+        {command}
+      </CodeBlock>
+    </div>
+  );
+}
+
+function JobLog({ log }: { log: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (log.length === 0) return null;
+  return (
+    <>
+      <div className="set-actions">
+        <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? "Hide the log" : "Show the log"}
+        </Button>
+      </div>
+      {open ? (
+        <CodeBlock label="Log" size="output" startAtEnd>
+          {log.join("\n")}
+        </CodeBlock>
+      ) : null}
+    </>
+  );
+}
+
+/** The update in flight or last done, as design 7.4 shows it. Nothing for an old success. */
+export function JobState({ job, running, restarting }: { job: UpdateJob | null; running: string; restarting: boolean }) {
+  if (restarting)
+    return (
+      <div className="set-pad">
+        <StatusPill tone="working">Polvo is restarting…</StatusPill>
+      </div>
+    );
+  if (!job) return null;
+  const to = job.to ? shortVersion(job.to) : "the new version";
+  switch (job.state) {
+    case "running":
+      return (
+        <div className="set-pad">
+          <StatusPill tone="working">Updating: {STEP_WORDS[job.step]}</StatusPill>
+          {job.message ? <p className="set-lede">{job.message}</p> : null}
+        </div>
+      );
+    case "succeeded":
+      if (job.to !== running) return null;
+      return (
+        <div className="set-pad">
+          <p className="set-lede">
+            Updated to {to}.{job.backup ? ` The backup from before is ${job.backup}.` : ""}
+          </p>
+          {job.verified === false ? (
+            <Banner tone="warning">
+              The build&apos;s signature was not checked on the server (install the GitHub CLI 2.49 or newer).
+            </Banner>
+          ) : null}
+        </div>
+      );
+    case "failed":
+      return (
+        <div className="set-pad">
+          <Banner tone="danger" title={`The update did not start. Still on ${shortVersion(job.from)}.`}>
+            {job.message}
+          </Banner>
+          <JobLog log={job.log} />
+        </div>
+      );
+    case "rolled_back":
+      return (
+        <div className="set-pad">
+          <Banner tone="danger" title={`${to} failed its checks, so Polvo went back to ${shortVersion(job.from)}.`}>
+            Database changes it made stay
+            {job.backup ? `; the backup from before is ${job.backup}.` : "."}
+            {job.message ? ` ${job.message}` : ""}
+          </Banner>
+          <JobLog log={job.log} />
+        </div>
+      );
+    case "refused":
+      return (
+        <div className="set-pad">
+          <Banner tone="info">{job.message ?? "The server refused that update."}</Banner>
+        </div>
+      );
+  }
+}
+
+/** Settings › Updates › Advanced, once "Show pre-releases" is ticked. */
+function Prereleases({
+  info,
+  list,
+  loading,
+  failed,
+  busy,
+  onPick,
+}: {
+  info: UpdateInfo;
+  list: PrereleaseList | undefined;
+  loading: boolean;
+  failed: boolean;
+  busy: boolean;
+  onPick: (req: Extract<UpdateRequestInput, { kind: "prerelease" }>, version: string) => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  if (loading) return <SkeletonList label="Looking for pre-releases" rows={2} />;
+  if (failed || !list || !list.reachable) return <NavRow label="Cannot reach GitHub right now" />;
+  if (list.branches.length === 0) return <NavRow label="No pre-release builds right now" />;
+  const names = list.branches.map((b) => b.branch);
+  const branch =
+    (picked && names.includes(picked) ? picked : null) ??
+    (info.running.branch && names.includes(info.running.branch) ? info.running.branch : names[0]!);
+  const newest = list.branches.find((b) => b.branch === branch)!.builds[0];
+  const req = newest ? { kind: "prerelease" as const, branch, sha: newest.sha } : null;
+  return (
+    <>
+      <div className="set-pad">
+        <Select
+          label="Version branch"
+          value={branch}
+          options={names.map((n) => ({ value: n, label: n }))}
+          onChange={setPicked}
+        />
+      </div>
+      {newest ? (
+        <>
+          <NavRow label="Newest build" value={shortVersion(newest.version)} />
+          <NavRow
+            label="Commit"
+            value={
+              <a href={newest.commitUrl} target="_blank" rel="noreferrer">
+                {shortBuild(newest.sha)}
+              </a>
+            }
+          />
+          <NavRow label="Built" value={ago(Date.parse(newest.builtAt))} />
+          {info.helper === "absent" ? (
+            <ServerCommand command={cliFor(req)} />
+          ) : (
+            <div className="set-pad">
+              {!newest.newer && newest.version !== info.running.version ? (
+                <p className="set-lede">This build is older than the version this install runs. Polvo only moves forward.</p>
+              ) : null}
+              {newest.version === info.running.version ? <p className="set-lede">This install runs this build.</p> : null}
+              <div className="set-actions">
+                <Button variant="danger" disabled={!newest.newer || busy} onClick={() => req && onPick(req, newest.version)}>
+                  Update to this build
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+type Confirming =
+  | { kind: "release"; req: UpdateRequestInput; version: string }
+  | { kind: "prerelease"; req: Extract<UpdateRequestInput, { kind: "prerelease" }>; version: string };
+
+/**
+ * Route `/settings/updates` (design docs/plans/prerelease-channel.design.md, section 7): this
+ * install's version, the newest official release, and under Advanced the pre-release builds of a
+ * version branch, for testing. The install owner updates from here when the server has the
+ * `polvo-update` helper; otherwise the page gives the command to run on the server.
+ */
+export function UpdatesSettings() {
+  const [watching, setWatching] = useState(false);
+  const info = useUpdateInfo({ poll: watching });
+  const data = info.data;
+  const running = data?.job?.state === "running";
+  const [show, setShow] = useState<boolean | null>(null);
+  const showPre = show ?? data?.running.channel === "prerelease";
+  const pre = usePrereleases(showPre && data !== undefined);
+  const start = useStartUpdate();
+  const checkAgain = useCheckUpdatesAgain();
+  const [checking, setChecking] = useState(false);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
+  const { toast } = useToast();
+
+  // Poll while an update runs, and keep polling through the restart that ends it.
+  useEffect(() => {
+    if (running) setWatching(true);
+    else if (data && !info.isError) setWatching(false);
+  }, [running, data, info.isError]);
+
+  // The version this page was loaded on: another one means the server was replaced by an update,
+  // so the page loads the new app (lib/update.ts).
+  const firstVersion = useRef<string | null>(null);
+  useEffect(() => {
+    if (!data) return;
+    firstVersion.current ??= data.running.version;
+    if (data.running.version !== firstVersion.current) void hardReload();
+  }, [data]);
+
+  const restarting = watching && info.isError;
+  const busy = running || restarting || start.isPending;
+
+  const confirm = () => {
+    if (!confirming) return;
+    start.mutate(confirming.req, {
+      onSuccess: () => {
+        setConfirming(null);
+        setWatching(true);
+      },
+      onError: (err) => {
+        setConfirming(null);
+        toast({ title: errorMessage(err, "Couldn't start the update. Try again."), variant: "danger" });
+      },
+    });
+  };
+
+  if (!data) {
+    return (
+      <PageScaffold title="Updates" back="/settings">
+        {info.isError ? (
+          <div className="set-pad">
+            <Banner tone="danger" title="Couldn't check for updates.">
+              {errorMessage(info.error, "Try again in a minute.")}
+            </Banner>
+          </div>
+        ) : (
+          <SkeletonList label="Checking for updates" rows={4} />
+        )}
+      </PageScaffold>
+    );
+  }
+
+  const release = data.release;
+  const newest = release?.newest ?? null;
+
+  return (
+    <PageScaffold title="Updates" back="/settings">
+      <RowGroup
+        title="This install"
+        aside={
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={checking}
+            onClick={() => {
+              setChecking(true);
+              checkAgain()
+                .catch((err: unknown) => toast({ title: errorMessage(err, "Couldn't check again. Try again."), variant: "danger" }))
+                .finally(() => setChecking(false));
+            }}
+          >
+            Check again
+          </Button>
+        }
+      >
+        <NavRow label="Version" value={versionLine(data.running)} />
+        <NavRow label="Channel" value={channelWords(data.running)} />
+        <JobState job={data.job} running={data.running.version} restarting={restarting} />
+      </RowGroup>
+
+      <RowGroup title="Official releases">
+        {!release ? (
+          <NavRow label="Cannot reach GitHub right now" />
+        ) : !newest ? (
+          <NavRow label="No official release yet" />
+        ) : release.newer ? (
+          <>
+            <NavRow label="Newest release" value={newest.version} />
+            {data.helper === "absent" ? (
+              <ServerCommand command={cliFor({ kind: "release", version: newest.version })} />
+            ) : (
+              <div className="set-pad">
+                <div className="set-actions">
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      setConfirming({ kind: "release", req: { kind: "release", version: newest.version }, version: newest.version })
+                    }
+                  >
+                    Update to {newest.version}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : data.running.channel === "prerelease" ? (
+          <NavRow
+            label="Newest release"
+            value={newest.version}
+            description={`This install runs a pre-release. The official releases catch up with it at ${data.running.branch?.slice(1) ?? "its version"}.`}
+          />
+        ) : (
+          <NavRow label="You have the newest release" value={newest.version} />
+        )}
+      </RowGroup>
+
+      <RowGroup title="Advanced">
+        <div className="set-pad">
+          <Checkbox label="Show pre-releases" checked={showPre} onChange={(e) => setShow(e.currentTarget.checked)} />
+        </div>
+        {showPre ? (
+          <>
+            <div className="set-pad">
+              <Banner tone="danger" title="Pre-releases are for testing">
+                {PRERELEASE_WARNING}
+              </Banner>
+            </div>
+            <Prereleases
+              info={data}
+              list={pre.data}
+              loading={pre.isPending}
+              failed={pre.isError}
+              busy={busy}
+              onPick={(req, version) => setConfirming({ kind: "prerelease", req, version })}
+            />
+          </>
+        ) : null}
+      </RowGroup>
+
+      <ConfirmDialog
+        open={confirming?.kind === "release"}
+        onClose={() => setConfirming(null)}
+        title={`Update Polvo to ${confirming?.version ?? ""}?`}
+        description={
+          confirming
+            ? `Polvo takes a backup, installs ${confirming.version} and restarts. It goes back to ${shortVersion(data.running.version)} by itself if the new version fails its checks. The update changes the database, and that cannot be undone: going back later means restoring the backup, and losing what changed since.`
+            : ""
+        }
+        confirmLabel="Update"
+        tone="primary"
+        loading={start.isPending}
+        onConfirm={confirm}
+      />
+      <ConfirmDialog
+        open={confirming?.kind === "prerelease"}
+        onClose={() => setConfirming(null)}
+        title="Install a pre-release?"
+        description={
+          confirming?.kind === "prerelease"
+            ? `This installs ${shortVersion(confirming.version)} (commit ${shortBuild(confirming.req.sha)}) from ${confirming.req.branch}. Polvo takes a backup first and goes back by itself if the build fails its checks. Database changes cannot be undone: to return to an official release before ${confirming.req.branch.slice(1)} ships, you restore that backup on the server (sudo polvo restore --force <file>) and lose what changed since.`
+            : ""
+        }
+        confirmLabel="Install pre-release"
+        tone="danger"
+        loading={start.isPending}
+        onConfirm={confirm}
+      />
+    </PageScaffold>
+  );
+}
