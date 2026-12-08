@@ -114,6 +114,12 @@ export interface SourceFacts {
 const edited = (row: { sourceHash: string | null; contentHash: string | null }): boolean =>
   row.sourceHash !== null && row.contentHash !== null && row.sourceHash !== row.contentHash;
 
+/**
+ * The seed an agent is drawn from, as every DTO sends it: its own, else (none, or blank) its slug.
+ * One rule for chat, calls, the profile and the market, so one agent is one face (#329).
+ */
+export const agentSeedOf = (a: Pick<Agent, "avatarSeed" | "slug">): string => a.avatarSeed?.trim() || a.slug;
+
 export function agentDto(
   a: Agent,
   grants: { skillIds: string[]; credentialIds: string[]; traits?: string[]; extraWorkspaceIds?: string[] },
@@ -138,7 +144,7 @@ export function agentDto(
     allowedTools: a.allowedTools,
     skills: grants.skillIds,
     // The seed every view draws it from: one saved before seeds defaulted to the slug has none.
-    avatarSeed: a.avatarSeed ?? a.slug,
+    avatarSeed: agentSeedOf(a),
     directChat: a.directChat,
     // Stored as the style block in the instructions (shared `agentStyle.ts`), read back from it.
     traits: grants.traits ?? traitsInInstructions(a.instructions),

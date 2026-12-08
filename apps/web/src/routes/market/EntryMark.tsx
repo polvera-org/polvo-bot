@@ -5,6 +5,7 @@ import { ScrollIcon } from "@phosphor-icons/react/dist/csr/Scroll";
 import { AgentAvatar, Icon, type IconGlyph } from "@polvo/ui";
 
 import type { MarketEntry, MarketKind } from "../../api";
+import { agentSeed } from "../../lib/agents";
 
 /**
  * What starts a routine, as an icon: a clock, a hand, or a bolt for anything else. Not told
@@ -31,14 +32,20 @@ export function KindMark({
 }: {
   kind: MarketKind;
   name: string;
-  /** The agent's saved look. Without it the name draws one. */
+  /** The seed the API resolved for the agent (`avatarSeed`). Without it the name draws one. */
   seed?: string | null;
   /** How a routine starts: see `triggerGlyph`. */
   trigger?: string | null;
   size?: "sm" | "md";
 }) {
   if (kind === "agent") {
-    return <AgentAvatar className="mk-mark" seed={seed ?? name} size={AGENT_PX[size]} />;
+    return (
+      <AgentAvatar
+        className="mk-mark"
+        seed={agentSeed({ avatarSeed: seed ?? null, name })}
+        size={AGENT_PX[size]}
+      />
+    );
   }
   return (
     <span className={`mk-mark mk-mark--${size}`} aria-hidden>
