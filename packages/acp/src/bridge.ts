@@ -15,7 +15,7 @@ import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
-import { readOnlyCommand } from "./read-only.js";
+import { readOnlyArgv, readOnlyCommand } from "./read-only.js";
 
 /** Kinds that change something: a read run refuses them. */
 const CHANGING_KINDS = new Set(["edit", "delete", "move", "execute"]);
@@ -169,29 +169,33 @@ const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
  * A command call that only reads (#365), whose command then may name a control file: the values
  * of its command fields as the agent sent them (a string, an argv's words and their joined form,
  * which the profile's `describe` may show), and whether its title quotes the command. Every
- * command field of its raw input (`COMMAND_KEY`) must read only (`readOnlyCommand`); an argv is
- * read as its script when it runs one through a shell, else as its words joined. Null when it is
- * not such a call, or has no command field (a title alone is never taken for one).
+ * command field of its raw input (`COMMAND_KEY`) must read only: a string or a shell's script as a
+ * line (`readOnlyCommand`), any other argv by its words as the program receives them
+ * (`readOnlyArgv`), never joined and parsed again. Null when it is not such a call, or has no
+ * command field (a title alone is never taken for one).
  */
 function readOnlyCall(view: ToolCallView): { commands: Set<string>; title: boolean } | null {
   if (view.kind !== "execute") return null;
   const fields = Object.entries(view.rawInput ?? {}).filter(([k]) => COMMAND_KEY.test(k));
   if (fields.length === 0) return null;
   const commands = new Set<string>();
-  const lines: string[] = [];
+  // What the title may quote for each field: the string, a shell's script, or the words joined.
+  const shown: string[] = [];
   for (const [, v] of fields) {
     if (typeof v === "string") {
-      lines.push(v);
+      if (!readOnlyCommand(v)) return null;
+      shown.push(v);
       commands.add(v);
     } else if (Array.isArray(v) && v.length > 0 && v.every((x): x is string => typeof x === "string")) {
       const viaShell = v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!);
-      lines.push(viaShell ? v[2]! : v.join(" "));
+      const ok = viaShell ? readOnlyCommand(v[2]!) : readOnlyArgv(v);
+      if (!ok) return null;
+      shown.push(viaShell ? v[2]! : v.join(" "));
       for (const x of v) commands.add(x);
       commands.add(v.join(" "));
     } else return null;
   }
-  if (!lines.every(readOnlyCommand)) return null;
-  return { commands, title: lines.some((l) => view.title.includes(l)) };
+  return { commands, title: shown.some((l) => view.title.includes(l)) };
 }
 
 /** Kinds that change a file: their control-file check reads paths, not a title (#365). */

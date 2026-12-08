@@ -555,6 +555,8 @@ describe("control file names in a read-only command or a change's text", () => {
     ["a read-only command in a control folder", run({ command: "grep -rn x .", cwd: `/w/${CT}` })],
     ["a read-only command with a control file in another field", run({ command: "grep -rn x .", env: { F: `${CT}/x` } })],
     ["a read-only command whose argv word is also its control cwd", run({ command: ["cat", `/w/${CT}`], cwd: `/w/${CT}` })],
+    ["a direct argv whose quote words would hide find deleting", run({ command: ["find", CT, "'", "-delete", "-o", "-name", "'"] })],
+    ["a direct argv of rg running a program", run({ command: ["rg", `--hostname-bin=${CT}/x`, "--hyperlink-format=default", "x", "."] })],
     ["a nested command field that writes", run({ command: "ls", options: { command: `rm -rf ${CT}` } })],
     ["a read-only command given only as the title", { toolCallId: "r2", kind: "execute", title: `grep -rn ${CT} .` }],
   ])("%s is refused without asking", async (_name, toolCall) => {

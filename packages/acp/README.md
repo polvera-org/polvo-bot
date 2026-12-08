@@ -119,7 +119,8 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    (#365): an `execute` call whose every command field (`command`, `CommandLine`, a string or an
    argv) only reads (`readOnlyCommand`: `grep`, `egrep`, `fgrep`, `rg`, `ls`, `cat`, `find`,
    `head`, `tail`, `wc`, joined by `|`, `&&`, `||`, `;`, with no expansion, glob, write
-   redirection, `find -exec`/`-delete`/`-fprint*` or `rg --pre`) may name one in those fields and
+   redirection, `find -exec`/`-delete`/`-fprint*`, `rg --pre` or `rg --hostname-bin`; an argv
+   not run through a shell is judged by its own words, `readOnlyArgv`) may name one in those fields and
    in a title that quotes the command; and a file change (`edit`, `delete`, `move`) that names a
    path elsewhere is not judged by its title, since its paths decide;
 5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or

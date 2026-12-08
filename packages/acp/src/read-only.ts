@@ -11,16 +11,22 @@
 
 /**
  * Commands that only read, by bare name (a path such as `./grep` may be anything). Their options
- * that run or write: `find`'s actions (`FIND_ACTIONS`) and ripgrep's preprocessor (`--pre`).
+ * that run or write: `find`'s actions (`FIND_ACTIONS`) and ripgrep's options that run a program
+ * (`RG_RUNS`).
  */
 const READERS = new Set(["grep", "egrep", "fgrep", "rg", "ls", "cat", "find", "head", "tail", "wc"]);
 /** `find` actions that run a program, delete or write a file. */
 const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+/** ripgrep options that run a program, by prefix: its preprocessor and its hostname program. */
+const RG_RUNS = ["--pre", "--hostname-bin"];
 
 type Token = { op: string } | { word: string };
 
-/** A `$` that starts an expansion: a name, `{`, `(`, a digit, a special parameter, `'` or `"`. */
-const EXPANDS = /[A-Za-z_{(0-9@*#?$!'"-]/;
+/**
+ * A `$` that starts an expansion: a name, `{`, `(`, `[` (bash's old arithmetic), a digit, a special
+ * parameter, `'` or `"`.
+ */
+const EXPANDS = /[A-Za-z_{([0-9@*#?$!'"-]/;
 /** Characters that end an unquoted word. */
 const BREAKS = new Set([" ", "\t", "\n", "|", "&", ";", "<", ">", "(", ")"]);
 /** Unquoted, the shell replaces these with file names (a glob) or several words (a brace). */
@@ -158,8 +164,19 @@ function reads(words: string[]): boolean {
   const [name, ...args] = words;
   if (!name || !READERS.has(name)) return false;
   if (name === "find") return !args.some((a) => FIND_ACTIONS.has(a));
-  if (name === "rg") return !args.some((a) => a.startsWith("--pre"));
+  if (name === "rg") return !args.some((a) => RG_RUNS.some((o) => a.startsWith(o)));
   return true;
+}
+
+/**
+ * True when `argv`, run directly with no shell, only reads: a listed reader by its bare name with
+ * none of its options that run or write. Each word is what the program receives, so nothing is
+ * split, unquoted or expanded; never join an argv and read it as a line (quotes in a word would
+ * hide a word such as `-delete` from that reading). False for an empty argv or a word with a NUL.
+ */
+export function readOnlyArgv(argv: string[]): boolean {
+  if (argv.some((w) => w.includes("\0"))) return false;
+  return reads(argv);
 }
 
 /**

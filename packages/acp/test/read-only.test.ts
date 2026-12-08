@@ -2,7 +2,7 @@
 // the way a POSIX shell would split it, and false for anything it cannot place.
 import { describe, expect, it } from "vitest";
 
-import { readOnlyCommand } from "../src/read-only.js";
+import { readOnlyArgv, readOnlyCommand } from "../src/read-only.js";
 
 // Control file names built from parts, so this file's own text names none.
 const AG = `.${"agents"}`;
@@ -70,6 +70,10 @@ describe("readOnlyCommand", () => {
     `rg --pre sh x .`,
     `rg --pre=./x.sh x .`,
     `rg --pre-glob '*' --pre sh x .`,
+    // ripgrep runs its hostname program for hyperlinks.
+    `rg --hostname-bin=sh x .`,
+    `rg --hostname-bin sh x .`,
+    `rg --hostname-bin=${AG}/x --hyperlink-format=default x .`,
     // What the shell expands or runs besides the words given.
     `grep $(rm -rf ${AG}) a`,
     "grep `rm -rf x` a",
@@ -80,6 +84,9 @@ describe("readOnlyCommand", () => {
     `grep \${X} a`,
     `grep $'\\x41' a`,
     `grep $"x" a`,
+    `grep $[1+2] a`,
+    `grep "$[1+2]" a`,
+    `grep "$[a[\\$(touch x)]]" f`,
     `find . $ACTION`,
     `grep x <(rm a)`,
     `grep x >(tee a)`,
@@ -123,5 +130,34 @@ describe("readOnlyCommand", () => {
     expect(readOnlyCommand(`grep -rn '> ${AG}/x; rm *' .`)).toBe(true);
     expect(readOnlyCommand(`grep -rn "a | b && c ; (d)" .`)).toBe(true);
     expect(readOnlyCommand(`grep -rn \\> .`)).toBe(true);
+  });
+});
+
+// `readOnlyArgv`: an argv run with no shell, judged by its words as the program receives them.
+describe("readOnlyArgv", () => {
+  it.each([
+    [["cat", `${AG}/config.toml`]],
+    [["grep", "-rn", "$(rm x) | tee a", "."]],
+    [["find", AG, "-name", "*.md"]],
+    [["rg", "-n", "--hidden", AG, "."]],
+    [["ls", "-la", `${AG}/*`]],
+  ])("reads only: %j", (argv) => {
+    expect(readOnlyArgv(argv)).toBe(true);
+  });
+
+  it.each([
+    // Quote characters are plain words here: `-delete` is still its own word.
+    [["find", AG, "'", "-delete", "-o", "-name", "'"]],
+    [["find", ".", "-exec", "rm", "{}", ";"]],
+    [["rg", "--pre", "sh", "x", "."]],
+    [["rg", "--hostname-bin=sh", "x", "."]],
+    [["rg", "--hostname-bin", "sh", "x", "."]],
+    [["rm", "-rf", AG]],
+    [["./cat", "a"]],
+    [["sh", "-c", "cat a"]],
+    [["cat", "a\0"]],
+    [[]],
+  ])("does not: %j", (argv) => {
+    expect(readOnlyArgv(argv)).toBe(false);
   });
 });
