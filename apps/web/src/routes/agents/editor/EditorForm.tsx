@@ -440,6 +440,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           onChange={patch}
           nameRef={nameRef}
           jobRef={jobRef}
+          {...(agent ? { slug: agent.slug } : {})}
         />
 
         <TraitsSection traits={form.traits} onChange={setTraits} />

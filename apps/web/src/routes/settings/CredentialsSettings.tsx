@@ -39,6 +39,7 @@ import {
 import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { agentSeed } from "../../lib/agents";
 import "./settings.css";
 
 /** The one key an owner is likely to want first. */
@@ -373,7 +374,7 @@ function AgentChecks({
           checked={chosen.has(a.id)}
           label={
             <span className="set-row__label">
-              <AgentAvatar seed={a.avatarSeed ?? a.name} size="xs" /> {a.name}
+              <AgentAvatar seed={agentSeed(a)} size="xs" /> {a.name}
             </span>
           }
           onChange={(e) => {

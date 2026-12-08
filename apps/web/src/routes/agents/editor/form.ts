@@ -1,4 +1,9 @@
-import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
+import {
+  normalizeAvatarSeed,
+  randomAvatarSeed,
+  type AgentCreateInput,
+  type AgentPatch,
+} from "@polvo/shared";
 
 import type { Agent } from "../../../api";
 import { monthlyOf, weeklyOf } from "../../settings/shared";
@@ -9,7 +14,10 @@ import { TRAITS, traitById, traitLines } from "./traits";
 export interface EditorForm {
   name: string;
   job: string;
-  /** Null = the look follows the name while the owner types. Set once they shuffle or pick. */
+  /**
+   * The avatar seed as typed: the one source of the agent's look on every screen. A new agent
+   * starts on a random one; renaming never changes it. Null only in drafts from older builds.
+   */
   seed: string | null;
   traits: string[];
   instructions: string;
@@ -43,7 +51,7 @@ export const DEFAULT_TOOLS = ["read_file", "search"];
 export const blankForm = (): EditorForm => ({
   name: "",
   job: "",
-  seed: null,
+  seed: randomAvatarSeed(),
   traits: [],
   instructions: "",
   skills: [],
@@ -85,9 +93,9 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   voiceId: a.voiceId ?? "",
 });
 
-/** The seed the avatar is drawn from, and the one saved. */
+/** The seed the avatar is drawn from, and the one saved (normalised by the API). */
 export const seedOf = (f: Pick<EditorForm, "seed" | "name">): string =>
-  f.seed ?? (f.name.trim() || "new-agent");
+  f.seed?.trim() || f.name.trim() || "new-agent";
 
 const sameList = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
@@ -96,7 +104,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
   return (
     a.name.trim() === b.name.trim() &&
     a.job.trim() === b.job.trim() &&
-    seedOf(a) === seedOf(b) &&
+    normalizeAvatarSeed(seedOf(a)) === normalizeAvatarSeed(seedOf(b)) &&
     sameList(a.traits, b.traits) &&
     a.instructions === b.instructions &&
     sameList(a.skills, b.skills) &&
@@ -153,6 +161,7 @@ export interface FormErrors {
   perRunLimit?: string;
   monthlyLimit?: string;
   instructions?: string;
+  seed?: string;
 }
 
 /**
@@ -172,6 +181,8 @@ export function validate(f: EditorForm, takenNames: string[], savedName?: string
   const job = f.job.trim();
   if (!job) e.job = "Say in one sentence what it is for. polvo starts its instructions from this.";
   else if (job.length > 200) e.job = "Shorten it to one sentence (200 letters at most).";
+  if (f.seed?.trim() && !normalizeAvatarSeed(f.seed))
+    e.seed = "Use at least one letter or digit, or leave it empty to go back to the name.";
   if (parseUsd(f.perRunLimit) === undefined)
     e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
   if (parseUsd(f.monthlyLimit) === undefined)
@@ -197,7 +208,7 @@ function fields(f: EditorForm) {
     ],
     allowedTools: f.tools,
     skills: f.skills,
-    avatarSeed: seedOf(f),
+    avatarSeed: normalizeAvatarSeed(seedOf(f)) || seedOf(f),
     directChat: f.directChat,
     canLead: f.canLead,
     autonomy: f.autonomy,
@@ -291,7 +302,7 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   };
   add("name", "Name", base.name.trim(), f.name.trim());
   add("job", "What it is for", base.job.trim(), f.job.trim());
-  if (seedOf(base) !== seedOf(f))
+  if (normalizeAvatarSeed(seedOf(base)) !== normalizeAvatarSeed(seedOf(f)))
     out.push({ key: "look", label: "Look", before: "Old look", after: "New look" });
   add(
     "traits",

@@ -4,8 +4,8 @@
 // the agent's voice), the hang-up (the button, closing the tab) and each way a call stops. The call
 // going on away from its screen is `call-anywhere.test.tsx`. No network, no microphone.
 import {
-  polvoSpecForSeed,
   registerStyle,
+  silhouetteSpecForSeed,
   type CharacterHandle,
   type CharacterState,
   type CharacterStyle,
@@ -1255,7 +1255,7 @@ describe("the rules underneath", () => {
     expect(disposed).toBe(1);
   });
 
-  it("the character of an agent saved with the removed dither style is the octopus, from its seed", async () => {
+  it("the character of an agent saved with a legacy style (dither, polvo) is its seed's silhouette", async () => {
     const agent: CallAgent = {
       id: AGENT.cobuShop,
       name: "Shop Assistant",
@@ -1266,9 +1266,27 @@ describe("the rules underneath", () => {
     const { unmount } = render(<CallCharacter agent={agent} state="idle" level={() => 0} />);
     const box = screen.getByTestId("call-character");
     await waitFor(() => expect(box.querySelector("svg")).not.toBeNull());
-    const head = box.querySelector<SVGElement>('[data-part="head"]');
-    expect(head?.style.fill).toBe(`var(--polvo-char-${polvoSpecForSeed("shop").color})`);
+    const shape = box.querySelector<SVGElement>('[data-part="shape"]');
+    expect(shape?.style.fill).toBe(`var(--polvo-char-sil-${silhouetteSpecForSeed("shop").color})`);
     unmount();
+    const octo = render(
+      <CallCharacter
+        agent={{
+          ...agent,
+          characterStyle: "polvo",
+          characterLook: { style: "polvo", version: 1, data: { color: "sky" } },
+        }}
+        state="idle"
+        level={() => 0}
+      />,
+    );
+    await waitFor(() =>
+      expect(octo.container.querySelector("svg")).toHaveAttribute(
+        "data-shape",
+        silhouetteSpecForSeed("shop").shape,
+      ),
+    );
+    octo.unmount();
   });
 
   it("the character redraws when the layout changes its size (ResizeObserver)", async () => {

@@ -83,20 +83,62 @@ describe("agent editor: new agent", () => {
     expect(await screen.findByText("Read files")).toBeInTheDocument();
   });
 
-  it("the shuffle and the looks change the saved look", async () => {
+  it("a look from the strip or Randomize changes the drawn look", async () => {
     const user = userEvent.setup();
     renderApp("/agents/new", polvera);
     await screen.findByRole("textbox", { name: "Name" });
     const looks = screen.getByRole("group", { name: "Pick a look" });
     const chosen = () => within(looks).getAllByRole("button", { pressed: true });
     expect(chosen()).toHaveLength(1);
-    const second = within(looks).getByRole("button", { name: /^Look 2/ });
-    await user.click(second);
-    // "Chosen" is said once, by aria-pressed; the name says what the look is.
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    // A new agent starts on a random seed, so naming it never changes its look.
+    const first = (seedField as HTMLInputElement).value;
+    expect(first).toMatch(/^[a-z0-9]{8}$/);
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Night Owl");
+    expect(seedField).toHaveValue(first);
+
+    await user.click(within(looks).getByRole("button", { name: /^Look 2/ }));
     expect(within(looks).getByRole("button", { name: /^Look 2: / })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    expect(seedField).not.toHaveValue(first);
+
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    const rolled = (seedField as HTMLInputElement).value;
+    expect(rolled).toMatch(/^[a-z0-9]{8}$/);
+    expect(screen.getByTestId("agent-character")).toHaveAttribute("data-seed", rolled);
+  });
+
+  it("a typed seed draws its character live; Reset goes back to the name", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Night Owl", "Watches the logs");
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    await user.clear(seedField);
+    await user.type(seedField, "Polvo");
+    // normalised, so "Polvo" is the lagoon octopus, Polvo itself
+    expect(screen.getByTestId("agent-character")).toHaveAttribute("data-seed", "polvo");
+    expect(screen.getByRole("img", { name: "Night Owl: Polvo's own" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reset to name" }));
+    expect(seedField).toHaveValue("night-owl");
+    expect(screen.getByRole("button", { name: "Reset to name" })).toBeDisabled();
+
+    await user.clear(seedField);
+    await user.type(seedField, "!!!");
+    await user.click(screen.getByRole("button", { name: "Create Night Owl" }));
+    expect(await screen.findByText(/Use at least one letter or digit/)).toBeInTheDocument();
+
+    await user.clear(seedField);
+    await user.type(seedField, "Moon Moth");
+    await user.click(screen.getByRole("button", { name: "Create Night Owl" }));
+    await screen.findByRole("button", { name: "Say hello" }, { timeout: 3000 });
+    const res = await server.fetch("/api/agents", { headers: { "x-space-id": SPACE.polvera } });
+    const made = (
+      (await res.json()) as { items: { name: string; avatarSeed: string | null }[] }
+    ).items.find((a) => a.name === "Night Owl");
+    expect(made?.avatarSeed).toBe("moon-moth");
   });
 
   it("traits write a line into the instructions and take it out again", async () => {
@@ -267,6 +309,33 @@ describe("agent editor: drafts and leaving", () => {
 });
 
 describe("agent editor: editing", () => {
+  it("renaming keeps the look; a new seed is saved and listed as a change", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    const before = (seedField as HTMLInputElement).value;
+    expect(before).toBeTruthy();
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Zine Maker");
+    expect(seedField).toHaveValue(before);
+
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    const after = (seedField as HTMLInputElement).value;
+    expect(after).not.toBe(before);
+    await user.click(await screen.findByRole("button", { name: /2 changes/ }));
+    const sheet = await screen.findByRole("dialog", { name: "What you changed" });
+    expect(within(sheet).getByText("Look")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    const res = await server.fetch(`/api/agents/${AGENT.polZine}`, {
+      headers: { "x-space-id": SPACE.polvera },
+    });
+    expect(await res.json()).toMatchObject({ name: "Zine Maker", avatarSeed: after });
+  });
+
   it("opens on the instructions, shows what changed, saves", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
