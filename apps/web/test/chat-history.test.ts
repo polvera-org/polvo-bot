@@ -103,6 +103,22 @@ describe("thread history: pages into one scroll", () => {
     expect(mergeOlder(cleared, page(range(0, 20), null)).items).toEqual([]);
   });
 
+  it("after a /clear, pages read since stay while clearedAt stays; the next /clear drops them (#157)", () => {
+    // The API keeps clearedAt at the clear's time through later messages and runs.
+    const once = at(5);
+    let h = mergeTail(null, page(range(60, 100), "c60", once));
+    h = mergeOlder(h, page(range(20, 60), "c20", once));
+    h = mergeTail(h, page(range(61, 101), "c61", once));
+    expect(idsOf(h)).toEqual(range(20, 101).map((i) => i.id));
+    expect(h.prevCursor).toBe("c20");
+    h = mergeOlder(h, page(range(10, 20), null, once));
+    expect(idsOf(h)).toEqual(range(10, 101).map((i) => i.id));
+
+    const twice = mergeTail(h, page(range(200, 210), null, at(50)));
+    expect(idsOf(twice)).toEqual(range(200, 210).map((i) => i.id));
+    expect(twice.clearedAt).toBe(at(50));
+  });
+
   it("keeps a finished run's events as they were, so its turn is not replayed again", () => {
     const run = { id: "r1", status: "succeeded" } as RunDto;
     const events = [{ runId: "r1", seq: 1, at: at(1), type: "run.status", status: "succeeded" }] as RunEvent[];
