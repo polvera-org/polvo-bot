@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -2419,6 +2420,37 @@ test("#342: a default backup leaves out what a restore refuses (a fifo, a link i
   for (const f of USER_DATA_FILES.filter((f) => !f.startsWith("policy/")))
     assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} not restored`);
   assert.equal(readlinkSync(path.join(vol, `memory/${LIVE}/ori/alias.md`)), "notes.md");
+});
+
+test("#342: a left-out name is printed on one line without control bytes; a file that cannot be read makes the backup say it is incomplete", async (t) => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  plant(w, USER_DATA_FILES);
+  // An agent's fifo whose name would move the cursor, set the title and forge a line.
+  const evil = "bad\u001b[2K\u001b]0;pwned\u0007\npolvo-backup: backup ok";
+  assert.equal(spawnSync("mkfifo", [path.join(vol, `memory/${LIVE}/ori`, evil)]).status, 0);
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  const lines = r.all.split("\n");
+  const named = lines.filter((l) => l.includes("WARN: left out"));
+  assert.equal(named.length, 1, r.all);
+  assert.equal(named[0], `polvo-backup: WARN: left out ./memory/${LIVE}/ori/bad[2K]0;pwned?polvo-backup: backup ok`);
+  assert.doesNotMatch(r.all, /[\u0000-\u0008\u000b-\u001f\u007f]/);
+  assert.ok(!lines.some((l) => l.trim() === "polvo-backup: backup ok"), "a line was forged");
+  assert.match(r.all, /^polvo-backup: backup ok: /m);
+  // A file tar cannot open (a run user's, unreadable here): the backup still ends with 0, so an
+  // upgrade goes on, but says it is incomplete and names the file. Root reads it anyway.
+  if (process.getuid?.() === 0) return t.skip("root reads a mode 000 file");
+  const locked = path.join(vol, `memory/${LIVE}/ori/locked.md`);
+  writeFileSync(locked, "x");
+  chmodSync(locked, 0o000);
+  r = polvo(w, ["backup", path.join(w.base, "b.tar")]);
+  chmodSync(locked, 0o600);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, new RegExp(`^polvo-backup: WARN: could not read: .*memory/${LIVE}/ori/locked\\.md: (Warning: )?Cannot open`, "m"));
+  assert.match(r.all, /^polvo-backup: WARN: backup INCOMPLETE: /m);
+  assert.doesNotMatch(r.all, /^polvo-backup: backup ok/m);
 });
 
 test("#342: a full backup restores the whole volume as before, and its safety backup is full too", async () => {

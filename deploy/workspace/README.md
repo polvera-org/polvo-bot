@@ -1479,7 +1479,11 @@ caches that made a backup of the whole volume take many minutes and gigabytes:
 What an agent can leave in those folders that a restore would refuse is left out of the backup
 and named in a warning (`left out <path>`): a fifo, a socket, a device, a link that is one of the
 folders above itself (`scratch` pointing elsewhere), or a link in the attachments. Hard links are
-stored as the files they are.
+stored as the files they are. The names in those warnings are an agent's, so each is printed on
+one line, in printable ASCII only, at most 200 characters. A file that goes while the backup runs
+(an agent at work) is skipped quietly; one the backup cannot open or read is named (`could not
+read`), and the backup ends with `backup INCOMPLETE` instead of `backup ok`, still with exit code
+0, so `polvo upgrade` goes on.
 
 Restoring a default backup puts the database and the left column back as they were. That clears
 `pages/staging/` and the build output in scratch folders too, which were not in the backup. It

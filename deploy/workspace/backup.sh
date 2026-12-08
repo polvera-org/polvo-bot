@@ -166,13 +166,30 @@ list() {
   # shellcheck disable=SC2086 # prune is fixed words
   find "$@" \( -path ./pages/staging -o -path './scratch/*' \( -false $prune \) \) -prune -o \
     \( -type d -o -type f -o \( -type l -path './*/*' ! -path './checkouts/*' \) \) -print0 -o \
-    -fprintf /dev/stderr 'polvo-backup: WARN: left out %p: not a file, a folder or a link a restore takes\n'
+    -fprint0 "$t/left"
 }
+# An agent chose these names: each printed on one line, printable ASCII only, at most 200 bytes.
+clean() { LC_ALL=C tr -cd '[:print:]\n' | cut -c1-200; }
+t=$(mktemp -d) || exit 2
+: >"$t/left"
 SH
-  # tar's options before --files-from: an --exclude after it would not apply.
+  # tar's options before --files-from: an --exclude after it would not apply. Its messages go to a
+  # file, read after it (below).
   printf 'list "$@" | tar --create --gzip --file - --numeric-owner --acls --xattrs --hard-dereference --ignore-failed-read --exclude=./pages/staging'
   for b in $SCRATCH_BUILD; do printf ' "--exclude=./scratch/*/%s"' "$b"; done
-  printf ' --warning=no-file-changed --warning=no-file-removed --null --no-recursion --files-from -\n'
+  printf ' --warning=no-file-changed --warning=no-file-removed --null --no-recursion --files-from - 2>"$t/err"\n'
+  cat <<'SH'
+rc=$?
+tr '\0\n' '\n?' <"$t/left" | clean | sed 's/^/polvo-backup: WARN: left out /' >&2
+# A name that went between find and tar is the race of an agent at work (--ignore-failed-read
+# skips it); a file tar could not open or read is a real gap: named, and the backup is incomplete.
+clean <"$t/err" | grep -v 'Cannot stat: No such file or directory' >"$t/msg" || true
+grep -E 'Cannot open|Read error' "$t/msg" | sed 's/^/polvo-backup: WARN: could not read: /' >&2
+grep -vE 'Cannot open|Read error' "$t/msg" | sed 's/^/polvo-backup: WARN: /' >&2
+if grep -qE 'Cannot open|Read error' "$t/msg"; then echo "polvo-backup: WARN: INCOMPLETE" >&2; fi
+rm -rf -- "$t"
+exit "$rc"
+SH
 }
 # The tool homes of a computer run's HOME (agent's computer design 3.2), left out of every backup:
 # what an agent installed, reinstallable. `.local` holds `.local/share/mise` and `.local/bin`. Of
@@ -227,7 +244,7 @@ volume_backup() {
   local compose_file=${POLVO_COMPOSE_FILE:-} conf=${POLVO_CONFIG_DIR:-}
   local vol=${POLVO_DATA_VOLUME:-polvo_data} img=${POLVO_PG_IMAGE:-pgvector/pgvector:0.8.0-pg17}
   local docker=${POLVO_DOCKER_BIN:-docker} file=$out work rc members secrets_in=no fp p root
-  local sign_ins=left-out
+  local sign_ins=left-out incomplete=0
   local -a vcompose excl=() ro=()
   while IFS= read -r p; do excl+=("$p"); done < <(tool_home_excludes)
   while IFS= read -r p; do ro+=("$p"); done < <(data_mount "$vol" ro)
@@ -307,7 +324,10 @@ volume_backup() {
     log "archiving the user data in the volume $vol ($USER_DATA, chat attachments)"
     # shellcheck disable=SC2086 # USER_DATA is fixed words
     "$docker" run --rm --network none --entrypoint sh "${ro[@]}" "$img" -c "$(user_data_script)" \
-      sh $USER_DATA >"$work/data.tar.gz" || rc=$?
+      sh $USER_DATA >"$work/data.tar.gz" 2>"$work/err" || rc=$?
+    # Its warnings, cleaned in the container; INCOMPLETE says a file could not be read.
+    grep -vx 'polvo-backup: WARN: INCOMPLETE' "$work/err" >&2 || true
+    ! grep -qx 'polvo-backup: WARN: INCOMPLETE' "$work/err" || incomplete=1
   fi
   case $rc in
     0) ;;
@@ -346,7 +366,11 @@ volume_backup() {
   chmod 0600 "$work/archive.tar"
   [[ ! -e $file ]] || die "$file appeared while the backup ran; not replacing it"
   mv -- "$work/archive.tar" "$file"
-  log "backup ok: $file ($(du -h "$file" | cut -f1), mode 0600)"
+  if [[ $incomplete -eq 1 ]]; then
+    warn "backup INCOMPLETE: $file ($(du -h "$file" | cut -f1), mode 0600): the files named above could not be read and are not in it; the database and everything else is"
+  else
+    log "backup ok: $file ($(du -h "$file" | cut -f1), mode 0600)"
+  fi
   if [[ $secrets_in == yes && $sign_ins == included ]]; then
     warn "this file holds CREDENTIALS_MASTER_KEY and the agents' sign-in files: anyone with it can read every saved login in it and use those sign-ins. Store it like a password."
   elif [[ $secrets_in == yes ]]; then
