@@ -1208,16 +1208,19 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
 - **No `pull_request_target`, `workflow_run` or `issue_comment`**: none of the events that run
   with the base branch's rights on someone else's input.
 - **Pinned.** Every action is pinned by full commit SHA and the Postgres image by digest.
-  Dependabot proposes updates monthly, in one PR into `dev`.
+  Dependabot proposes updates monthly, in one PR into the default branch (the current version
+  branch).
 - **Caches are scoped by ref.** A PR's turbo and pnpm caches belong to its own merge ref, so
-  `dev` and `main` cannot restore a cache a PR wrote.
+  a version branch and `main` cannot restore a cache a PR wrote.
 - **A same-repo PR runs its own `ci.yml`**, including any `permissions:` it asks for. What stops
   an agent PR from rewriting CI is that **Polvo's GitHub token must not have the Workflows
   permission** (the engine also refuses `.github/` in a fix). Keep it that way.
 - **A PR can still make CI pass by weakening a check** (scripts, `turbo.json`, vitest configs,
   test helpers). CI lists those files in the job summary with a warning, before any PR code runs;
   the review, Polvo's and the owner's, is the control.
-- **No branch protection** on the Free plan: a red PR can still be merged.
+- **Rulesets, with bypass.** `ci ok` is required on `main` and the integration branch, and `main`
+  changes only by pull request; organisation admins, the maintainers' roles and some named accounts can bypass them, so
+  a red PR can still be merged by someone who chooses to.
 - **A pushed branch runs the existing workflows** with whatever secrets they use. With the
   agent's computer on, an agent pushes branches itself.
 
