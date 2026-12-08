@@ -129,10 +129,17 @@ USER_DATA="memory pages policy harness-state known_hosts scratch"
 SCRATCH_BUILD="node_modules target .cache .npm .venv __pycache__"
 # The container's script for a default backup, run as root in the volume, read-only:
 #   sh -c "$(user_data_script)" sh <USER_DATA...>
-# Each entry of USER_DATA that exists (a new install has none of them), and each attachments
-# folder of a checkout reached through no link, by name: tar refuses a name that is missing, and
-# an empty list is an empty archive. Hard links are stored as the files they are.
+# The entries of USER_DATA that exist (a new install has none of them) and each attachments folder
+# of a checkout reached through no link are walked by find (never through a link), and tar gets
+# exactly what a restore takes (restore.sh, 1.): folders, plain files, and links that are neither
+# an entry of USER_DATA itself nor under checkouts/. Anything else an agent left there (a fifo, a
+# socket, a device, such a link) is left out and named on stderr, so it never makes the archive
+# one a restore refuses. Build output and caches in scratch folders (SCRATCH_BUILD) and
+# pages/staging/ are not walked. Hard links are stored as the files they are. A file that goes
+# while the backup runs (an agent working) is skipped (--ignore-failed-read): find listed it, tar
+# finds it gone.
 user_data_script() {
+  local b
   cat <<'SH'
 cd /var/lib/polvo || exit 2
 n=$#
@@ -142,15 +149,30 @@ while [ "$n" -gt 0 ]; do
   n=$((n - 1))
   if [ -e "$f" ] || [ -L "$f" ]; then set -- "$@" "./$f"; fi
 done
-for a in checkouts/*/*/.polvo/attachments; do
-  s=${a%/.polvo/attachments}
-  if [ -d "$a" ] && [ ! -L "$a" ] && [ ! -L "$s/.polvo" ] && [ ! -L "$s" ] && [ ! -L "${s%/*}" ]; then set -- "$@" "./$a"; fi
-done
+if [ -d checkouts ] && [ ! -L checkouts ]; then
+  for a in checkouts/*/*/.polvo/attachments; do
+    s=${a%/.polvo/attachments}
+    if [ -d "$a" ] && [ ! -L "$a" ] && [ ! -L "$s/.polvo" ] && [ ! -L "$s" ] && [ ! -L "${s%/*}" ]; then set -- "$@" "./$a"; fi
+  done
+fi
 SH
-  printf 'exec tar --create --gzip --file - --numeric-owner --acls --xattrs --hard-dereference --exclude=./pages/staging'
-  local b
+  # The scratch folders' build output: never walked.
+  printf 'prune="'
+  for b in $SCRATCH_BUILD; do printf ' -o -name %s' "$b"; done
+  printf '"\n'
+  cat <<'SH'
+list() {
+  [ $# -eq 0 ] && return 0
+  # shellcheck disable=SC2086 # prune is fixed words
+  find "$@" \( -path ./pages/staging -o -path './scratch/*' \( -false $prune \) \) -prune -o \
+    \( -type d -o -type f -o \( -type l -path './*/*' ! -path './checkouts/*' \) \) -print0 -o \
+    -fprintf /dev/stderr 'polvo-backup: WARN: left out %p: not a file, a folder or a link a restore takes\n'
+}
+SH
+  # tar's options before --files-from: an --exclude after it would not apply.
+  printf 'list "$@" | tar --create --gzip --file - --numeric-owner --acls --xattrs --hard-dereference --ignore-failed-read --exclude=./pages/staging'
   for b in $SCRATCH_BUILD; do printf ' "--exclude=./scratch/*/%s"' "$b"; done
-  printf ' --warning=no-file-changed --warning=no-file-removed --files-from /dev/null "$@"\n'
+  printf ' --warning=no-file-changed --warning=no-file-removed --null --no-recursion --files-from -\n'
 }
 # The tool homes of a computer run's HOME (agent's computer design 3.2), left out of every backup:
 # what an agent installed, reinstallable. `.local` holds `.local/share/mise` and `.local/bin`. Of

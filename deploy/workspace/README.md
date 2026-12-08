@@ -1476,6 +1476,11 @@ caches that made a backup of the whole volume take many minutes and gigabytes:
 | Scratch folders of chats without a workspace, `scratch/` (agents save files for you there) | `held-uids.jsonl` (the uids that still own folders on this disk, so it stays with them) |
 | Chat attachments, `checkouts/<space>/<session>/.polvo/attachments/` | |
 
+What an agent can leave in those folders that a restore would refuse is left out of the backup
+and named in a warning (`left out <path>`): a fifo, a socket, a device, a link that is one of the
+folders above itself (`scratch` pointing elsewhere), or a link in the attachments. Hard links are
+stored as the files they are.
+
 Restoring a default backup puts the database and the left column back as they were. That clears
 `pages/staging/` and the build output in scratch folders too, which were not in the backup. It
 leaves the rest of the data volume on this install as it is: the agent homes, checkouts and
@@ -1487,7 +1492,7 @@ their run user's uid next, so they move to `orphaned-before-restore-<time>/` at 
 root's alone (`0700`), together with attachments that found no checkout; the restore names each
 and prints the command that removes the folder. When the restored database lists no space at all
 (none, or a list it cannot read), nothing is moved: the restore warns and names each such folder
-it left in place. A `restore-stage.*/` a killed restore left is removed by the next one. That makes a default backup the way back on the
+it left in place; move them out of the volume by hand before you create a space. A `restore-stage.*/` a killed restore left is removed by the next one. That makes a default backup the way back on the
 same install. It is not a way to move: what the right column calls only on the install is in no
 default backup. To move polvo to another machine, take
 `polvo backup --full`: the whole data volume, as every backup was before (manifest
@@ -1545,8 +1550,8 @@ whether this install's key matches, and `agent_sign_ins=left-out|included`.
 members (`manifest`, `data.tar.gz`, `db.dump` or `sqlite.tar`, `secrets.env`), each once and each a
 plain file (a link, folder or device is refused); refuses a manifest whose `format` and `scope`
 are not 1 and `full` (or none) or 2 and `data`, and a default backup's data archive with anything
-outside the folders it holds, its top folder (`./`), a hard link, a device, or a link inside the
-attachments; refuses a backup of the other database, and a
+outside the folders it holds, its top folder (`./`), a hard link, a device, a link that is one
+of those folders itself, or a link inside the attachments; refuses a backup of the other database, and a
 `sqlite.tar` holding anything but `manifest.json`, `polvo.db` and `spaces/<schema>.db` files;
 refuses a backup made by a newer polvo than the install's (upgrade first); from `secrets.env` takes exactly
 one `CREDENTIALS_MASTER_KEY` and one `BETTER_AUTH_SECRET` of 64 hex each (else it refuses the

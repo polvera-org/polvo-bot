@@ -2387,10 +2387,38 @@ test("#342: when the restored database lists no space, a default restore moves n
     for (const f of left) assert.ok(existsSync(path.join(vol, f)), `${postgres}: ${f} was moved`);
     assert.deepEqual(orphanedDirs(w), [], `${postgres}: something was moved aside`);
     assert.match(r.all, /the restored database lists no space, so nothing was moved aside/);
+    assert.match(r.all, /move them out of the volume by hand before you create a space/);
     for (const f of [`agent-home/${GONE}`, `repos/${LIVE}`, `checkouts/${GONE}`])
       assert.ok(r.all.includes(`left in place: ${f}`), `${postgres}: ${f} not named\n${r.all}`);
     assert.ok(!readdirSync(vol).some((f) => f.startsWith("restore-stage.")), `${postgres}: a stage folder was left`);
   }
+});
+
+test("#342: a default backup leaves out what a restore refuses (a fifo, a link in attachments or at the top) and says so; it still restores", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  plant(w, USER_DATA_FILES);
+  // What an agent can leave: a fifo in its memory, a link in a chat's attachments, a link at the
+  // top of the user data; a link inside memory is fine and kept.
+  assert.equal(spawnSync("mkfifo", [path.join(vol, `memory/${LIVE}/ori/pipe`)]).status, 0);
+  symlinkSync("/etc/passwd", path.join(vol, `checkouts/${LIVE}/s1/.polvo/attachments/m1/link`));
+  symlinkSync("notes.md", path.join(vol, `memory/${LIVE}/ori/alias.md`));
+  mkdirSync(path.join(vol, "elsewhere"));
+  rmSync(path.join(vol, "policy"), { recursive: true });
+  symlinkSync(path.join(vol, "elsewhere"), path.join(vol, "policy"), "dir");
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  for (const f of [`memory/${LIVE}/ori/pipe`, `checkouts/${LIVE}/s1/.polvo/attachments/m1/link`, "policy"])
+    assert.ok(r.all.includes(`left out ./${f}`), `${f} not named\n${r.all}`);
+  const names = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tvzf -`, "sh", a], { encoding: "utf8" }).stdout;
+  assert.match(names, /^l.* \.\/memory\/0123456789abcdef0123456789abcdef\/ori\/alias\.md -> notes\.md$/m);
+  assert.doesNotMatch(names, /pipe|attachments\/m1\/link|\.\/policy/);
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  for (const f of USER_DATA_FILES.filter((f) => !f.startsWith("policy/")))
+    assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} not restored`);
+  assert.equal(readlinkSync(path.join(vol, `memory/${LIVE}/ori/alias.md`)), "notes.md");
 });
 
 test("#342: a full backup restores the whole volume as before, and its safety backup is full too", async () => {
@@ -2446,6 +2474,15 @@ test("#342: restore refuses a default backup whose data archive holds more than 
     ["home", (i) => (put(i, `agent-home/${LIVE}/.bashrc`), ["./memory", "./agent-home"]), /holds "agent-home", which a backup of the database and user data does not have/],
     ["checkout", (i) => (put(i, `checkouts/${LIVE}/s1/README.md`), ["./memory", `./checkouts/${LIVE}/s1/README.md`]), /holds "checkouts", which a backup of the database and user data does not have/],
     ["top", () => ["."], /holds the volume's top folder/],
+    [
+      "top-link",
+      (i) => {
+        rmSync(path.join(i, "scratch"), { recursive: true, force: true });
+        symlinkSync("/etc", path.join(i, "scratch"));
+        return ["./memory", "./scratch"];
+      },
+      /holds a hard link, a device or a link where none belongs/,
+    ],
     [
       "hardlink",
       (i) => {

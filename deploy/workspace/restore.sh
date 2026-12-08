@@ -24,7 +24,8 @@
 #      database as db.dump or sqlite.tar, secrets.env), each once and each a plain file (no link,
 #      folder or device); only format 1 (scope=full or none) or 2 (scope=data); in a format 2 data
 #      archive, only entries under USER_DATA or a checkout's .polvo/attachments, plain files,
-#      folders and (outside the attachments) links, never the volume's top; refuses a backup of a newer polvo than this one, and one of the other
+#      folders and links inside USER_DATA's entries (not an entry itself, none in the
+#      attachments), never the volume's top; refuses a backup of a newer polvo than this one, and one of the other
 #      database (a Postgres backup onto a SQLite install, or the reverse); in secrets.env takes
 #      only CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET, each once and 64 hex (any other line
 #      is ignored and named); checks the dump (or the names and kinds in sqlite.tar) and the
@@ -386,7 +387,9 @@ volume_restore() {
         die "the data archive in $file holds \"$(printable "${top:-/}")\", which a backup of the database and user data does not have; not using it"
       case ${k:0:1} in
         - | d) ;;
-        l) [[ $top != checkouts ]] || die "the data archive in $file holds a hard link, a device or a link where none belongs; not using it" ;;
+        # A link inside the user data, never one of its entries itself (./scratch -> elsewhere)
+        # nor under checkouts/: what backup.sh's user_data_script keeps.
+        l) [[ $top != checkouts && $m == */* ]] || die "the data archive in $file holds a hard link, a device or a link where none belongs; not using it" ;;
         *) die "the data archive in $file holds a hard link, a device or a link where none belongs; not using it" ;;
       esac
     done <<<"$names" 3<<<"$listing"
@@ -559,7 +562,7 @@ volume_restore() {
     die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
   }
   if grep -q '^left: ' <<<"$out"; then
-    warn "the restored database lists no space, so nothing was moved aside; these folders of spaces it may not have are left in place, check them:"
+    warn "the restored database lists no space, so nothing was moved aside; these folders of spaces it may not have are left in place. A space created later may get their run user's uid and read them: move them out of the volume by hand before you create a space (or delete them):"
     while IFS= read -r m; do warn "  left in place: ${m#left: }"; done < <(grep '^left: ' <<<"$out")
   fi
   if grep -q '^kept: ' <<<"$out"; then
