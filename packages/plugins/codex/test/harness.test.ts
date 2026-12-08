@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { acpSkillsRoot } from "@polvo/acp";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { Harness, RunRequest } from "@polvo/kernel";
-import { collectRun, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
+import { collectRun, createMemoryLogger, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
 
 import { CANCEL_WITH_RUN_USER, CANCEL_WITHOUT_RUN_USER, createCodexPlugin } from "../src/index.js";
 
@@ -292,6 +292,25 @@ describe("the codex harness", () => {
     const space = harness({ auth: { kind: "space" }, over: { billing: declared } });
     await run(space, request());
     expect(space.billing?.mode).toBe("subscription");
+  });
+
+  it("a conversation Codex could not start says why, in the card and the server log (#389)", async () => {
+    // The adapter's answer to any error inside session/new (codex-acp 2.12.0 `errorToResult`).
+    const error = { code: -32603, message: "Internal error", data: { details: "Codex did not return any models" } };
+    const log = createMemoryLogger();
+    const req = request({ script: { errors: { "session/new": error } } });
+    const { events } = await run(harness({ over: { log } }), req);
+    expect(events).toEqual([
+      { kind: "error", message: "Codex could not start a conversation (Internal error: Codex did not return any models).", fatal: true },
+    ]);
+    const failed = log.entries.filter((e) => e.msg === "an agent call failed");
+    expect(failed).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        data: { runId: req.runId, harness: "codex", method: "session/new", code: -32603, error: "Internal error", details: error.data },
+      }),
+    ]);
+    expect(log.text()).not.toContain(MCP.token);
   });
 });
 
