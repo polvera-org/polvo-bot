@@ -72,6 +72,13 @@ export interface CharacterHandle {
   express(emotion: Emotion, strength: number): void;
   /** Loudness of the agent's voice, 0 to 1, for the mouth. Values outside are clamped; 0 closes it. */
   setLevel(level: number): void;
+  /**
+   * Something to attend to, usually the pointer, in the drawing's own 100 x 100 space (it may lie
+   * outside it); null lets go. A style shows it as it likes: the eyes follow it, and `silhouette`
+   * adds depth as it comes close. Optional: a style without it ignores the pointer.
+   * `followPointer` sends the pointer here.
+   */
+  attend?(point: readonly [number, number] | null): void;
   /** The element changed size: draw for the new one. */
   resize(): void;
   /** Stop drawing and take the character out of the element. Leaves no timer, frame or context. */
@@ -81,7 +88,7 @@ export interface CharacterHandle {
 /** One way of drawing agents. */
 export interface CharacterStyle {
   /**
-   * Stable id, stored with the agent: `polvo` (rows may hold the removed `dither`). Lowercase
+   * Stable id, stored with the agent: `polvo` or `silhouette` (rows may hold the removed `dither`). Lowercase
    * letters, digits and dashes.
    */
   id: string;

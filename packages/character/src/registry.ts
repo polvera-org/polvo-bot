@@ -1,8 +1,10 @@
 /*
- * The styles an app can draw agents with. `polvo` is always there. A heavy style registers a
- * loader instead of itself, so its code (a 3D mesh, say) is fetched only when an agent uses it.
+ * The styles an app can draw agents with. `polvo` is always there, and `silhouette` beside it
+ * (small and pure SVG, so it is not lazy). A heavy style registers a loader instead of itself, so
+ * its code (a 3D mesh, say) is fetched only when an agent uses it.
  */
 import type { CharacterStyle } from "./contract.js";
+import { silhouetteStyle } from "./silhouette/style.js";
 import { polvoStyle } from "./style.js";
 
 /** The style of an agent that has none stored (`agents.character_style` is null). */
@@ -71,4 +73,5 @@ export function loadedStyle(id: string = DEFAULT_STYLE_ID): CharacterStyle | und
 }
 
 registerStyle(polvoStyle);
+registerStyle(silhouetteStyle);
 

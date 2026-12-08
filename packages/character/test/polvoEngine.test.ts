@@ -465,7 +465,18 @@ describe("a live character", () => {
    them, and that they are still the moodboard prototype's palette. */
 describe("colours", () => {
   it("keeps raw colours out of the engine", () => {
-    for (const file of ["engine.ts", "runtime.ts", "parts.tsx", "svg.ts", "style.ts"]) {
+    for (const file of [
+      "engine.ts",
+      "runtime.ts",
+      "parts.tsx",
+      "svg.ts",
+      "style.ts",
+      "pointer.ts",
+      "silhouette/shapes.ts",
+      "silhouette/look.ts",
+      "silhouette/frame.ts",
+      "silhouette/style.ts",
+    ]) {
       const source = readFileSync(join(HERE, "../src", file), "utf8");
       expect(source, file).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
     }

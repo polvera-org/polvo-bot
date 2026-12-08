@@ -215,10 +215,11 @@ describe("the style registry", () => {
     expect(await getStyle("no-such-style")).toBe(polvoStyle);
   });
 
-  it("ships polvo as the only style; an agent saved with the removed dither style draws as polvo", async () => {
+  it("ships polvo and silhouette; an agent saved with the removed dither style draws as polvo", async () => {
     expect(listStyles()[0]).toEqual({ id: "polvo", name: "Polvo" });
     expect(listStyles().filter((s) => !s.id.startsWith("fake-"))).toEqual([
       { id: "polvo", name: "Polvo" },
+      { id: "silhouette", name: "Silhouette" },
     ]);
     expect(await getStyle("dither")).toBe(polvoStyle);
     expect(loadedStyle("dither")).toBeUndefined();

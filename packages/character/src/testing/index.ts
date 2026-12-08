@@ -221,6 +221,9 @@ function exercise(handle: CharacterHandle, clock: Clock): void {
     handle.setLevel(level);
     clock.frames(3);
   }
+  handle.attend?.([150, -20]);
+  clock.frames(3);
+  handle.attend?.(null);
   handle.resize();
   clock.frames(2);
 }
@@ -339,6 +342,35 @@ export function styleConformance(style: CharacterStyle): StyleConformanceCase[] 
           !BROKEN.test(talk(Number.POSITIVE_INFINITY)),
           "setLevel(Infinity) drew NaN or undefined",
         );
+      },
+    },
+    {
+      name: `${label}: attend, where the style has it, takes any point and null`,
+      run() {
+        onPage((el, clock) => {
+          const handle = style.mount(el, look("agent-1"));
+          if (!handle.attend) {
+            handle.dispose();
+            return;
+          }
+          for (const point of [
+            [50, 50],
+            [400, -300],
+            [-1e6, 1e6],
+            [Number.NaN, 3],
+            [Number.POSITIVE_INFINITY, 0],
+          ] as const) {
+            handle.attend(point);
+            clock.frames(5);
+            ensure(!BROKEN.test(drawn(el)), `attend(${json(point)}): NaN, Infinity or undefined drawn`);
+          }
+          handle.attend(null);
+          clock.frames(5);
+          ensure(!BROKEN.test(drawn(el)), "attend(null): NaN, Infinity or undefined drawn");
+          handle.dispose();
+          handle.attend(null);
+          ensure(clock.pending().length === 0, "attend after dispose scheduled work");
+        });
       },
     },
     {
