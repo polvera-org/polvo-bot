@@ -110,7 +110,8 @@ sha256_of() {
 }
 # ── The update status file (/var/lib/polvo-update/status.json) ─────────────────────────────────
 # JSON, one key per line in a fixed order (status_write), so one key is replaced in place
-# (status_set) without a JSON parser. Root 0644, written by rename in its own folder. Values are
+# (status_set) without a JSON parser. Root 0644, made in the private folder beside it
+# (status_tmp) and renamed in, so no temporary file ever shows in its own folder. Values are
 # validated tokens and polvo's own sentences, escaped here.
 json_string() {
   printf '"%s"' "$(printf '%s' "$1" | utf8_only | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\t\n\r' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
@@ -125,11 +126,20 @@ utf8_only() {
   fi
 }
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# status_tmp <status file>: a new temporary file for it in the root-private folder .requests beside
+# it (0700, never a link). The status folder is bound into the container, whose self-test fails on
+# any file there but status.json and helper.env, so a status is made out of its sight and renamed
+# in: the sibling is on the same filesystem, so the rename stays atomic.
+status_tmp() {
+  local d
+  d=$(dirname "$1")/.requests
+  mkdir -p "$d" && [ -d "$d" ] && [ ! -L "$d" ] && chmod 0700 "$d" && mktemp "$d/.status.XXXXXX"
+}
 # status_set <file> <key> <JSON value> [<key> <JSON value>]...
 status_set() {
   local f=$1 tmp
   shift
-  tmp=$(mktemp "$(dirname "$f")/.status.XXXXXX") || return 1
+  tmp=$(status_tmp "$f") || return 1
   awk '
     BEGIN { for (i = 1; i < ARGC; i += 2) { v[ARGV[i]] = ARGV[i + 1] }; ARGC = 1 }
     {
@@ -1942,7 +1952,7 @@ status_write() {
   opt() { if [ -n "$1" ]; then json_string "$1"; else printf null; fi; }
   mkdir -p "$UPD_DIR"
   chmod 0755 "$UPD_DIR"
-  tmp=$(mktemp "$UPD_DIR/.status.XXXXXX") || die "cannot write into $UPD_DIR"
+  tmp=$(status_tmp "$UPD_STATUS") || die "cannot write into $UPD_TAKE"
   {
     printf '{\n'
     printf '  "schema": 1,\n'
