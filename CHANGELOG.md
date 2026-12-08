@@ -77,6 +77,12 @@
 
 ### Fixes
 
+- **Keys & logins says how a key reaches an agent.** A key ticked for an agent is used for it by
+  polvo's own tools (plugin tools, web search, web questions, calls) from its next message; its
+  runs never get the key as a variable, under any name. The key screen, its "Who may use it" sheet
+  and the agent editor now say so, and no longer promise that an agent can "sign in" with a key for
+  another website, which no tool uses yet. [docs/security.md](docs/security.md#keys-granted-to-an-agent)
+  has the rule, and a test pins it (#330).
 - **Long web addresses in plugin help no longer push the page sideways.** Help and status text on
   plugin pages shows a web address as a short link (host and first path segment, such as
   `github.com/settings`) that opens in a new tab, and any other long word wraps. The GitHub
