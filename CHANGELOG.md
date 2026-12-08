@@ -11,6 +11,15 @@
   each version branch's newest build for testing, behind a warning. Only the install's owner sees
   it (`GET/POST /api/instance/update`, `GET /api/instance/update/prereleases`). An install without
   the helper gets the `sudo polvo upgrade` command to run on the server instead.
+- **Backups hold the database and the user data, not build output.** `polvo backup`, and the
+  backup `polvo upgrade` takes first, now archive the database plus agents' memory, published
+  pages, `policy/`, `harness-state/` and `known_hosts`, and leave out agent homes (build folders,
+  caches, downloads), checkouts, mirrors and scratch folders: on a large install that was many
+  gigabytes and minutes per upgrade. `polvo restore` of such a backup puts the database and those
+  folders back and leaves the rest of the data folder as it is, so going back after a failed
+  upgrade still returns the database to before the migration. `polvo backup --full` keeps the
+  whole data folder, as before, for a move to another machine. A `restore.sh` from before this
+  change refuses the new kind of backup instead of emptying the data folder (#342).
 
 ### Agents
 
