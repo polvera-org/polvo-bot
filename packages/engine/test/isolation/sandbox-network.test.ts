@@ -13,6 +13,7 @@ import { dropPrivileges } from "@polvo/kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { defaultIsolationProbes } from "../../src/isolation/index.js";
+import { stepInterfaces } from "../../src/isolation/lines-sandbox.js";
 import { netnsArgv } from "../../src/sandbox/netns.js";
 import { cleanSlot, defaultSlotOps, killUidProcesses, prepareSlot, runStep, sandboxEnv } from "../../src/sandbox/slot.js";
 import { DATA, IN_CONTAINER, UNTRUSTED, UNTRUSTED_SWEPT } from "./support.js";
@@ -62,7 +63,13 @@ describe.skipIf(!IN_CONTAINER)("isolation: a sandbox step's own network", () => 
     );
     expect(r.kind, JSON.stringify(r)).toBe("ran");
     if (r.kind !== "ran") return;
-    expect(r.interfaces).toEqual(["lo"]);
+    // lo, up with its loopback addresses; anything else only a kernel fallback device, down and
+    // without an address (#337), the rule the self-test's line applies.
+    expect(r.interfaces.find((i) => i.name === "lo"), JSON.stringify(r.interfaces)).toMatchObject({
+      flags: expect.arrayContaining(["UP"]),
+      addresses: expect.arrayContaining(["127.0.0.1/8"]),
+    });
+    expect(stepInterfaces(r.interfaces), JSON.stringify(r.interfaces)).toMatchObject({ ok: true });
     expect(r.self).toBe("connected");
     // Loopback has nothing listening (ECONNREFUSED); everything else has no route (ENETUNREACH).
     for (const t of r.targets)

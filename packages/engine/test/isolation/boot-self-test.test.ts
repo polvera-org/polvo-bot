@@ -31,6 +31,7 @@ import {
   parseDefaultGateway,
   parseProcNetListeners,
   parseResolvConf,
+  parseSandboxNetwork,
   procNetAddress,
 } from "../../src/isolation/index.js";
 // The two halves of `isolationProof`, private to the folder and its tests.
@@ -68,10 +69,19 @@ const RESOLVER_UDP = 45133;
 /** The port the fake kernel picks for a listener on port 0. */
 const PICKED = 40001;
 const DENIED = "unshare: unshare failed: Operation not permitted";
+/** A step's own loopback as `ip -j address show` reports it once the launcher brought it up. */
+const LO = {
+  name: "lo",
+  flags: ["LOOPBACK", "UP", "LOWER_UP"],
+  state: "UNKNOWN",
+  addresses: ["127.0.0.1/8", "::1/128"],
+};
+/** A kernel fallback tunnel device (ipip, ip_gre... loaded): down, no address. */
+const FALLBACK = (name: string) => ({ name, flags: ["NOARP"], state: "DOWN", addresses: [] as string[] });
 /** A sandbox step's network when it holds: lo only, itself, nothing else, the proxy via the relay. */
 const STEP_NETWORK = (targets: [string, number][]) => ({
   kind: "ran" as const,
-  interfaces: ["lo"],
+  interfaces: [LO],
   self: "connected",
   targets: targets.map(([h, p]) => ({ target: `${h}:${p}`, outcome: "error ENETUNREACH" })),
   relay: "HTTP/1.1 407 Proxy Authentication Required",
@@ -640,11 +650,67 @@ describe("boot self-test", () => {
       expect(probe).toHaveBeenCalledWith(SANDBOX, expect.objectContaining({ relayPort: 4422, socket: SOCKET }), 100);
     });
 
+    it("passes with the kernel's fallback tunnel devices when each is down and has no address (#337)", async () => {
+      // What a runner with the tunnel modules loaded showed in every new namespace.
+      const fallback = ["tunl0", "gre0", "gretap0", "erspan0", "sit0", "ip6tnl0", "ip6gre0", "ip_vti0", "ip6_vti0"];
+      const r = await selfTest(
+        holding({
+          sandboxNetworkAs: (_as, q) =>
+            Promise.resolve({ ...STEP_NETWORK(q.targets), interfaces: [LO, ...fallback.map(FALLBACK)] }),
+        }),
+        { egressSocket: SOCKET },
+      ).run();
+      expect(lineOf(r, "sandbox-refused")).toMatchObject({
+        ok: true,
+        reason: expect.stringMatching(
+          /sees lo only \(and the kernel's fallback devices tunl0, gre0, gretap0, erspan0, sit0, ip6tnl0, ip6gre0, ip_vti0, ip6_vti0, down and without an address\), reaches itself/,
+        ),
+      });
+    });
+
+    it("fails closed on any interface but lo that is up, addressed, in an unknown state or not a fallback device", async () => {
+      const ok = STEP_NETWORK([["1.1.1.1", 443]]);
+      const tunl0 = FALLBACK("tunl0");
+      const cases: [unknown[], RegExp][] = [
+        // Up by flag, by state, or both.
+        [[LO, { ...tunl0, flags: ["NOARP", "UP"] }], /tunl0 \(UP, state DOWN, no address\)/],
+        [[LO, { ...tunl0, flags: ["NOARP", "UP", "LOWER_UP"], state: "UNKNOWN" }], /tunl0 \(UP, state UNKNOWN/],
+        [[LO, { ...tunl0, state: "UP" }], /tunl0 \(down, state UP, no address\)/],
+        // Down but with an address: still fails.
+        [[LO, { ...tunl0, addresses: ["10.9.9.9/32"] }], /tunl0 \(down, state DOWN, 10\.9\.9\.9\/32\)/],
+        [[LO, { ...FALLBACK("sit0"), addresses: ["fe80::1/64"] }], /sit0 \(down, state DOWN, fe80::1\/64\)/],
+        // Unknown state: fail closed.
+        [[LO, { ...tunl0, state: "UNKNOWN" }], /tunl0 \(down, state UNKNOWN/],
+        [[LO, { ...tunl0, state: "" }], /tunl0 \(down, state , no address\)/],
+        [[LO, { ...tunl0, state: "LOWERLAYERDOWN" }], /tunl0 \(down, state LOWERLAYERDOWN/],
+        // Down and bare, but not one of the kernel's fallback devices.
+        [[LO, FALLBACK("dummy0")], /dummy0 \(down, state DOWN, no address\), not lo alone/],
+        [[LO, FALLBACK("tunl1")], /tunl1 /],
+        // No lo at all, or a lo with an address that is not a loopback one.
+        [[], /interfaces none, not lo alone/],
+        [[tunl0], /has no lo/],
+        [[{ ...LO, addresses: ["127.0.0.1/8", "10.0.0.2/24"] }], /lo carries 10\.0\.0\.2\/24/],
+      ];
+      for (const [interfaces, reason] of cases) {
+        const r = await selfTest(
+          holding({ sandboxNetworkAs: () => Promise.resolve({ ...ok, interfaces } as typeof ok) }),
+          { egressSocket: SOCKET },
+        ).run();
+        expect(lineOf(r, "sandbox-refused"), JSON.stringify(interfaces)).toMatchObject({
+          ok: false,
+          reason: expect.stringMatching(reason),
+        });
+      }
+    });
+
     it("fails closed on anything but lo only, itself, every target unreachable and a 407 through the relay", async () => {
       const ok = STEP_NETWORK([["1.1.1.1", 443]]);
       const cases: [Awaited<ReturnType<IsolationProbes["sandboxNetworkAs"]>>, RegExp][] = [
         [{ kind: "failed", reason: "unshare: unshare failed: Operation not permitted" }, /could not be started/],
-        [{ ...ok, interfaces: ["lo", "eth0"] }, /interfaces lo, eth0/],
+        [
+          { ...ok, interfaces: [LO, { name: "eth0", flags: ["BROADCAST", "UP"], state: "UP", addresses: ["10.0.0.2/24"] }] },
+          /interfaces lo, eth0 \(UP, state UP, 10\.0\.0\.2\/24\), not lo alone/,
+        ],
         [{ ...ok, self: "error ENETUNREACH" }, /could not connect to itself/],
         [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "connected" }] }, /1\.1\.1\.1:443: connected/],
         [{ ...ok, targets: [{ target: "1.1.1.1:443", outcome: "timeout" }] }, /1\.1\.1\.1:443: timeout/],
@@ -1080,6 +1146,25 @@ describe("computerSelfTestPassed", () => {
       passed: false,
       failed: ["isolation"],
     });
+  });
+});
+
+describe("the sandbox network probe's parser (#337)", () => {
+  const line = (interfaces: unknown) =>
+    JSON.stringify({ interfaces, self: "connected", targets: [], relay: "HTTP/1.1 407 x", userns: "refused x" }) + "\n";
+
+  it("reads each interface's name, flags, state and addresses", () => {
+    const r = parseSandboxNetwork(line([LO, FALLBACK("gre0")]));
+    expect(r.interfaces).toEqual([LO, FALLBACK("gre0")]);
+  });
+
+  it("refuses a report whose interfaces could not be listed or are malformed", () => {
+    expect(() => parseSandboxNetwork(line("error spawnSync /bin/ip ENOENT"))).toThrow(
+      /could not list its interfaces: error spawnSync \/bin\/ip ENOENT/,
+    );
+    // Names only (the old report), or any field missing or of the wrong type: no verdict on state.
+    for (const bad of [["lo"], [{ ...LO, flags: undefined }], [{ ...LO, state: 1 }], [{ ...LO, addresses: "x" }], [{ ...LO, name: null }], [{ ...LO, flags: [1] }]])
+      expect(() => parseSandboxNetwork(line(bad)), JSON.stringify(bad)).toThrow(/interface/);
   });
 });
 

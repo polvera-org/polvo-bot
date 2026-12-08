@@ -49,6 +49,7 @@ export type {
   ReadOutcome,
   ReadableFile,
   ReadableFiles,
+  SandboxInterface,
   SandboxNetworkOutcome,
   UserNamespaceOutcome,
 } from "./probes.js";
