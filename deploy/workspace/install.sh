@@ -2508,9 +2508,10 @@ link_command() {
 # back to the installed version when the new one fails). The installed polvo runs it, except for
 # a pre-release when that polvo predates pre-releases (0.4.0's and older: no release_tag): it and
 # its install.sh would fetch v<version>/, which does not exist. This release's own polvo and
-# install.sh then run it instead, from a root-private folder in the install dir: polvo is checked
-# against the sums built into this file, install.sh against this file's own stamped lines, and
-# install.sh checks every file again (sums, signature) as it installs them. The snapshot polvo
+# install.sh then run it instead, from a root-private folder in the install dir: polvo is
+# downloaded and checked against the sums built into this file; install.sh is this very file, the
+# one the owner checked (gh attestation verify) and ran, copied, never a second download. Piped
+# (curl | sudo bash) there is no file to copy, so it stops and asks for the file first. The snapshot polvo
 # takes first still holds the installed files, so a failed upgrade goes back to them.
 hand_to_upgrade() {
   local bridge f want rc=0
@@ -2519,13 +2520,14 @@ hand_to_upgrade() {
   fi
   [ "$VERSION" = "$DEFAULT_VERSION" ] && [ -n "$RELEASE_SUMS" ] && [ -n "$DEFAULT_DIGEST" ] ||
     fail "the polvo installed here predates pre-releases and cannot fetch $VERSION. Run the install.sh of that pre-release itself (it carries what the upgrade needs): curl -fsSLO $(release_url "$VERSION")/install.sh && sudo bash install.sh"
-  note "the installed polvo predates pre-releases: this upgrade runs with polvo $VERSION's own polvo and install.sh"
+  [ -n "$SELF" ] ||
+    fail "the polvo installed here predates pre-releases, so this upgrade needs this install.sh as a file: download install.sh first (curl -fsSLO $(release_url "$VERSION")/install.sh) and run sudo bash install.sh"
+  note "the installed polvo predates pre-releases: this upgrade runs with polvo $VERSION's own polvo and this install.sh"
   bridge=$(mktemp -d "$DIR/.bridge.XXXXXX")
   STAGE=$bridge
-  for f in polvo install.sh; do
-    curl -fsSL --proto '=https' --tlsv1.2 -o "$bridge/$f" "$(release_url "$VERSION")/$f" ||
-      fail "cannot download $(release_url "$VERSION")/$f. Either release $(release_tag "$VERSION") does not exist, or this machine is offline. Nothing was changed."
-  done
+  cp -- "$SCRIPT_DIR/$(basename "$SELF")" "$bridge/install.sh" || fail "cannot copy $SELF into $bridge"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$bridge/polvo" "$(release_url "$VERSION")/polvo" ||
+    fail "cannot download $(release_url "$VERSION")/polvo. Either release $(release_tag "$VERSION") does not exist, or this machine is offline. Nothing was changed."
   want=""
   for f in $RELEASE_SUMS; do [ "${f#*:}" != polvo ] || want=${f%%:*}; done
   [[ $want =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256_of "$bridge/polvo")" = "$want" ] ||
@@ -2533,7 +2535,7 @@ hand_to_upgrade() {
   [ "$(sed -n 's/^DEFAULT_VERSION=//p' "$bridge/install.sh" | head -n 1)" = "$VERSION" ] &&
     [ "$(sed -n 's/^DEFAULT_DIGEST=//p' "$bridge/install.sh" | head -n 1)" = "$DEFAULT_DIGEST" ] &&
     [ "$(sed -n 's/^RELEASE_SUMS="\(.*\)"$/\1/p' "$bridge/install.sh" | head -n 1)" = "$RELEASE_SUMS" ] ||
-    fail "the release's install.sh is not this one (its stamped version, digest or sums differ); the release's files were changed after it was made. Nothing was changed."
+    fail "the copy of this install.sh in $bridge does not carry its stamped version, digest and sums (it changed while this ran). Nothing was changed."
   chmod 0700 "$bridge/polvo" "$bridge/install.sh"
   POLVO_HOME=$DIR POLVO_UPGRADE_INSTALLER=$bridge/install.sh bash "$bridge/polvo" upgrade "$VERSION" --digest "$DEFAULT_DIGEST" || rc=$?
   exit "$rc"

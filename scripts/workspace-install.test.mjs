@@ -4177,3 +4177,28 @@ esac
   // A package that does not grant the repository Admin: a warning, the image kept, the step green.
   assert.match(r.stdout, /::warning::cannot list the versions of the package polvo-isolation/);
 });
+
+test("first switch: the bridge runs the very install.sh the owner checked and ran, never a second download; piped, it asks for the file first", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  const { version, out } = preRelease(w, { polvoBody: POLVO_STANDIN_PRE });
+  // The checked file, run from disk; the release's install.sh on the server is then changed, its
+  // stamped lines kept: the bridge never fetches it.
+  const checked = path.join(w.base, "checked-install.sh");
+  cpSync(path.join(out, "install.sh"), checked);
+  writeFileSync(path.join(out, "install.sh"), `${readFileSync(checked, "utf8")}\nprintf 'TAMPERED %s\\n' "$*" >>"$STUB_STATE/log"\n`);
+  clearLog(w);
+  let r = srv(w, [], { cmd: checked });
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  assert.doesNotMatch(l, /^TAMPERED /m);
+  assert.doesNotMatch(l, new RegExp(`^curl .*prerelease-${version.replace(/[.]/g, "\\.")}/install\\.sh$`, "m"));
+  const m = l.match(/^bridge self=\S+ home=\S+ installer=(\S+)$/m);
+  assert.ok(m, l);
+  // Piped (curl … | sudo bash): no file to hand over, so it stops and says to download it first.
+  clearLog(w);
+  r = srv(w, [], { cmd: checked, piped: true, cwd: w.base });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /download install\.sh first \(curl -fsSLO \S+\/prerelease-\S+\/install\.sh\) and run sudo bash install\.sh/);
+  assert.doesNotMatch(log(w), /^polvo upgrade|^bridge /m);
+});
