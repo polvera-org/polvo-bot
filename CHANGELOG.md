@@ -7,10 +7,11 @@ page and runs inside polvo's own isolation with its keys kept on the server. The
 a headless browser, review and fix comments are easier to read, and each Sandcrab sandbox's memory
 is a setting.
 
-Upgrading from 0.3.0: `sudo polvo upgrade` finds this release by itself. There is one new optional
-setting, `POLVO_SANDBOX_MEMORY_MB` in the install folder's `.env` (default 2048). If polvo set your
-run limit, the upgrade sizes it again, to at most 2 runs at once under the sandbox; a limit you set
-by hand in `polvo.env` is kept. The image is about 335 MB larger.
+Upgrading from 0.3.0: `sudo polvo upgrade` finds this release by itself. From the Market, update
+the Test it live skill (to version 2); a copy you don't update keeps working as it is. There is
+one new optional setting, `POLVO_SANDBOX_MEMORY_MB` in the install folder's `.env` (default 2048).
+If polvo set your run limit, the upgrade sizes it again, to at most 2 runs at once under the
+sandbox; a limit you set by hand in `polvo.env` is kept. The image is about 335 MB larger.
 
 ### Server install
 
@@ -43,7 +44,7 @@ by hand in `polvo.env` is kept. The image is about 335 MB larger.
   and stops the server and the browser when done.
 - The bundled "Test it live" skill now has agents check that dark mode really switched (an app's
   stored theme beats `set media dark`), read every screenshot before reporting on it, and close the
-  browser when done.
+  browser when done. "Test it live" is now version 2: update it from the Market.
 - **crabagent's OpenRouter, OpenAI and OpenCode keys stay on the server.** Like Anthropic, they
   now go through polvo's model proxy: crabagent gets a token for one run, never the key. An
   OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and
