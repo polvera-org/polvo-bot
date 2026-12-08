@@ -1,6 +1,9 @@
 import {
+  DEFAULT_STYLE_ID,
   followPointer,
   getStyle,
+  loadedStyle,
+  styleIdFor,
   usePolvoMotion,
   type CharacterHandle,
   type CharacterState,
@@ -8,7 +11,7 @@ import {
   type Emotion,
   type Look,
 } from "@polvo/character";
-import { forwardRef, useEffect, useRef, useState, type HTMLAttributes } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
 
@@ -19,9 +22,9 @@ export interface AgentCharacterProps extends Omit<HTMLAttributes<HTMLSpanElement
   name?: string;
   /** Pixel size (square). A page's CSS may override `width` and `height`; it redraws to fit. */
   size?: number;
-  /** The agent's character style (`agent.characterStyle`). Null, absent or unknown: `polvo`. */
+  /** The agent's character style (`agent.characterStyle`). Null, absent, legacy or unknown: `silhouette`. */
   characterStyle?: string | null;
-  /** That style's stored look (`agent.characterLook`); null or another style's: from the seed. */
+  /** That style's stored look (`agent.characterLook`). Ignored for `silhouette`: the seed decides. */
   characterLook?: Record<string, unknown> | null;
   /** What it is doing. */
   state?: CharacterState;
@@ -34,9 +37,13 @@ export interface AgentCharacterProps extends Omit<HTMLAttributes<HTMLSpanElement
   alive?: boolean;
 }
 
-/** The stored look when it is this style's, else the style's look for the seed. */
+/**
+ * The stored look when it is this style's, else the style's look for the seed. A silhouette is
+ * always its seed's: the seed is the one source of how an agent looks.
+ */
 function lookOf(style: CharacterStyle, stored: Record<string, unknown> | null | undefined, seed: string): Look {
   if (
+    style.id !== DEFAULT_STYLE_ID &&
     stored &&
     stored.style === style.id &&
     typeof stored.version === "number" &&
@@ -76,28 +83,31 @@ export const AgentCharacter = forwardRef<HTMLSpanElement, AgentCharacterProps>(f
   const motion = usePolvoMotion();
   const lookKey = characterLook ? JSON.stringify(characterLook) : "";
   const latest = useRef({ characterLook, state, emotion });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { characterLook, state, emotion };
   });
 
-  useEffect(() => {
+  /* a style already loaded (the default always is) mounts before paint, so nothing flickers */
+  useLayoutEffect(() => {
     let mounted: CharacterHandle | null = null;
     let gone = false;
-    getStyle(characterStyle ?? undefined).then(
-      (found) => {
-        const el = box.current;
-        if (gone || !el) return;
-        const now = latest.current;
-        mounted = found.mount(el, lookOf(found, now.characterLook, seed));
-        mounted.setState(now.state);
-        if (now.emotion) mounted.express(now.emotion, 1);
-        setHandle(mounted);
-        setDrawnWith(found.id);
-      },
-      () => {
+    const id = styleIdFor(characterStyle);
+    const draw = (found: CharacterStyle) => {
+      const el = box.current;
+      if (gone || !el) return;
+      const now = latest.current;
+      mounted = found.mount(el, lookOf(found, now.characterLook, seed));
+      mounted.setState(now.state);
+      if (now.emotion) mounted.express(now.emotion, 1);
+      setHandle(mounted);
+      setDrawnWith(found.id);
+    };
+    const ready = loadedStyle(id);
+    if (ready) draw(ready);
+    else
+      getStyle(id).then(draw, () => {
         /* the style could not load: nothing is drawn, the name still stands */
-      },
-    );
+      });
     return () => {
       gone = true;
       mounted?.dispose();

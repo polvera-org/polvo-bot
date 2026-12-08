@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   PolvoCharacter,
   PolvoIcon,
+  silhouetteOutline,
+  silhouetteSpecForSeed,
   PolvoMotion,
   PolvoWordmark,
   generatePolvoAgent,
@@ -186,22 +188,25 @@ describe("PolvoCharacter", () => {
 });
 
 describe("PolvoIcon and PolvoWordmark", () => {
-  it("draws the icon from the engine's own small drawing, on an ink tile", () => {
+  it("draws the icon as Polvo, the lagoon octopus with ink eyes, on an ink tile", () => {
     const { container } = render(<PolvoIcon size={32} />);
     const icon = screen.getByRole("img", { name: "Polvo" });
     expect(icon).toHaveAttribute("width", "32");
     expect(container.querySelector("rect")!.style.fill).toBe("var(--polvo-char-ink)");
-    const tiny = polvoStillFrame(normalizePolvoSpec(), "tiny", "idle", { glyph: false });
-    expect(part(icon, "head")).toHaveAttribute("d", tiny.head);
-    expect(part(icon, "mouth")).toHaveAttribute("d", tiny.mouth!.d);
+    const polvo = silhouetteSpecForSeed("polvo");
+    expect(polvo).toMatchObject({ shape: "octopus", color: "lagoon" });
+    expect(part(icon, "shape")).toHaveAttribute("d", silhouetteOutline("octopus", polvo.wobble));
+    expect(part(icon, "shape")!.getAttribute("style")).toContain("var(--polvo-char-sil-lagoon)");
+    expect(part(icon, "eye0")!.getAttribute("style")).toContain("var(--polvo-char-ink)");
+    expect(part(icon, "mouth")).toHaveAttribute("d", "");
   });
 
-  it("drops the mouth at 16 px and the tile when bare", () => {
+  it("drops the tile when bare", () => {
     const { container } = render(<PolvoIcon size={16} bare label="" />);
     const icon = container.querySelector("svg")!;
     expect(icon).toHaveAttribute("aria-hidden", "true");
     expect(container.querySelector("rect")).toBeNull();
-    expect(part(icon, "mouth")).toHaveAttribute("d", "");
+    expect(part(icon, "shape")).not.toBeNull();
   });
 
   it("draws the lowercase wordmark in the text colour", () => {

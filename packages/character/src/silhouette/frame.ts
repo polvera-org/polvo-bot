@@ -152,18 +152,26 @@ export interface SilhouetteSvgOptions {
  * colour names only, so it needs no escaping.
  */
 export function silhouetteSvgMarkup(spec: SilhouetteSpec, px: number, m?: SilhouetteMotion, o: SilhouetteSvgOptions = {}): string {
-  const p = silhouetteParts(spec, px, m);
   const size = o.size === undefined ? "100%" : fmt(o.size);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" class="polvo-character polvo-silhouette" viewBox="0 0 100 100"` +
     ` width="${size}" height="${size}" aria-hidden="true" focusable="false" data-shape="${spec.shape}">` +
+    silhouettePartsMarkup(spec, px, m) +
+    "</svg>"
+  );
+}
+
+/** The drawing as the children of an `<svg viewBox="0 0 100 100">` (for a logo or an icon). */
+export function silhouettePartsMarkup(spec: SilhouetteSpec, px: number, m?: SilhouetteMotion): string {
+  const p = silhouetteParts(spec, px, m);
+  return (
     `<g data-part="root" transform="${p.root}">` +
     `<g data-part="body" transform="${p.body}"><path data-part="shape" d="${p.shape}" style="fill:${p.fill}"/></g>` +
     `<g data-part="face" transform="${p.face}">` +
     stroke("eye0", p.eye0) +
     stroke("eye1", p.eye1) +
     stroke("mouth", p.mouth) +
-    "</g></g></svg>"
+    "</g></g>"
   );
 }
 

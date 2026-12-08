@@ -57,25 +57,52 @@ export interface SilhouetteLookData extends Pick<SilhouetteSpec, "seed" | "shape
 }
 
 /**
- * Fixed looks for the bundled team, by the avatar seed each agent is saved with
- * (`packages/bundles/content/agents`). Each is a different silhouette and colour.
+ * Normalise a seed, so "Mila", " mila " and "MILA" are one agent: accents dropped, lowercase,
+ * every run of anything but letters and digits (any script) one dash, no dash at either end, at
+ * most 64 characters. `@polvo/shared` normalises a saved `avatarSeed` the same way.
+ */
+export function normalizeSeed(seed: string): string {
+  return seed
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+}
+
+/** The brand: the seed `polvo` (and an empty one) is the lagoon octopus of the app icon. */
+export const POLVO_SEED = "polvo";
+
+/**
+ * The few seeds with a fixed look. `polvo` is the brand octopus; the bundled team is pinned by its
+ * names and by the seeds older builds saved for it (`packages/bundles/content/agents`), so each
+ * team member is the same drawing whichever seed its row holds. Every other seed is hashed.
  */
 export const SILHOUETTE_PRESETS: Readonly<
-  Record<string, Pick<SilhouetteSpec, "shape" | "color">>
+  Record<string, Pick<SilhouetteSpec, "shape" | "color"> & { tilt?: number }>
 > = {
-  "otto-lead": { shape: "octopus", color: "lagoon" },
+  polvo: { shape: "octopus", color: "lagoon", tilt: 0 },
+  ori: { shape: "egg", color: "apricot" },
+  "otto-lead": { shape: "egg", color: "apricot" },
+  mila: { shape: "bunny", color: "sage" },
   "scout-researcher": { shape: "bunny", color: "sage" },
+  vero: { shape: "cat", color: "slate" },
   "wren-reviewer": { shape: "cat", color: "slate" },
+  pixel: { shape: "star", color: "ochre" },
   "pixel-page-maker": { shape: "star", color: "ochre" },
+  pena: { shape: "bubble", color: "mauve" },
   "quill-writer": { shape: "bubble", color: "mauve" },
+  iza: { shape: "acorn", color: "clay" },
   "juno-planner": { shape: "acorn", color: "clay" },
+  ayan: { shape: "mug", color: "moss" },
   "bram-builder": { shape: "mug", color: "moss" },
+  noor: { shape: "ghost", color: "lilac" },
   "noor-clarifier": { shape: "ghost", color: "lilac" },
+  sweep: { shape: "cloud", color: "oat" },
   "sweep-operator": { shape: "cloud", color: "oat" },
 };
-
-/** An empty seed is the main agent, as in the `polvo` style. */
-const FALLBACK_SEED = "otto-lead";
 
 /* the ranges the seeded generator draws from; a stored look is held to them */
 const RANGES = { tilt: [-4, 4], wobble: [0, 1], eyes: [0.92, 1.08] } as const;
@@ -106,9 +133,12 @@ const round = (n: number, places: number): number =>
   Math.round(n * 10 ** places) / 10 ** places || 0;
 const pick = <T>(list: readonly T[], r: number): T => list[Math.floor(r * list.length)] ?? list[0]!;
 
-/** The drawing for a saved avatar seed: the same seed is the same agent, everywhere. */
+/**
+ * The drawing for a saved avatar seed: the same seed is the same agent, everywhere. The seed is
+ * normalised first (`normalizeSeed`); an empty one is Polvo.
+ */
 export function silhouetteSpecForSeed(seed: string): SilhouetteSpec {
-  const key = seed.trim() === "" ? FALLBACK_SEED : seed;
+  const key = normalizeSeed(seed) || POLVO_SEED;
   const r = silhouetteRandom(`silhouette:${key}`);
   const spec: SilhouetteSpec = {
     seed: key,

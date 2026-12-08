@@ -77,6 +77,29 @@ export function agentAvatarSpec(
   return polvoSpecForSeed(seed, look);
 }
 
+/** The seed each bundled preset id stands for: `polvo` is Polvo itself, the brand octopus. */
+const PRESET_SEED: Readonly<Record<PolvoPresetId, string>> = {
+  polvo: "polvo",
+  scout: "scout-researcher",
+  pixel: "pixel-page-maker",
+  quill: "quill-writer",
+  juno: "juno-planner",
+  noor: "noor-clarifier",
+  sweep: "sweep-operator",
+  bram: "bram-builder",
+  wren: "wren-reviewer",
+};
+
+/**
+ * The seed an avatar is drawn from: the agent's own, unless `look` names a preset (`"polvo"` for
+ * Polvo itself). Parts of an octopus spec in `look` do not change a silhouette.
+ */
+export function agentAvatarSeed(seed: string, look?: PolvoPresetId | Partial<PolvoSpec>): string {
+  if (typeof look === "string" && Object.prototype.hasOwnProperty.call(PRESET_SEED, look))
+    return PRESET_SEED[look as PolvoPresetId];
+  return seed;
+}
+
 /**
  * The engine expression for a state. While `idle`, a `happy` or `playful` mood smiles and a
  * `sleepy` one sleeps; every other state wins over the mood.

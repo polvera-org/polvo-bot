@@ -10,6 +10,7 @@
  * `SILHOUETTE_DEPTH_FROM` pixels.
  */
 import type {
+  AvatarOptions,
   AvatarSource,
   CharacterHandle,
   CharacterState,
@@ -273,6 +274,33 @@ export function createSilhouetteMover(spec: SilhouetteSpec, px: number): Silhoue
   };
 }
 
+/**
+ * A still pose for a state and a feeling: the mover run to rest with nothing moving. Undefined for
+ * a resting face (the picture's own default). Talking shows a mouth half open.
+ */
+export function silhouetteStill(
+  spec: SilhouetteSpec,
+  px: number,
+  { state = "idle", emotion = null }: AvatarOptions = {},
+): SilhouetteMotion | undefined {
+  if (state === "idle" && !emotion) return undefined;
+  const mover = createSilhouetteMover(spec, px);
+  const input: SilhouetteInput = {
+    state,
+    emotion: emotion ?? null,
+    emotionAge: 9,
+    level: state === "talking" ? 0.45 : 0,
+    pointer: null,
+    depth: false,
+    still: true,
+  };
+  let motion = mover.step(0.5, input);
+  for (let i = 0; i < 5; i++) motion = mover.step(0.5, input);
+  /* a still talking face keeps its mouth: the mover only opens it while it moves */
+  if (state === "talking" && !emotion) motion = { ...motion, mouth: 0.45 };
+  return motion;
+}
+
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 function motionQuery(): MediaQueryList | null {
@@ -455,11 +483,12 @@ export const silhouetteStyle: CharacterStyle = {
   defaultLook(seed: string): Look {
     return silhouetteLookOf(silhouetteSpecForSeed(seed));
   },
-  avatar(look: Look, size: number): AvatarSource {
+  avatar(look: Look, size: number, options: AvatarOptions = {}): AvatarSource {
     const px = Number.isFinite(size) && size > 0 ? size : 96;
+    const spec = silhouetteSpecOfLook(look);
     return {
       kind: "svg",
-      markup: silhouetteSvgMarkup(silhouetteSpecOfLook(look), px, undefined, { size: px }),
+      markup: silhouetteSvgMarkup(spec, px, silhouetteStill(spec, px, options), { size: px }),
       width: px,
       height: px,
     };

@@ -9,6 +9,7 @@ import {
   SILHOUETTE_SHAPES,
   SILHOUETTE_SHAPE_TABLE,
   createSilhouetteMover,
+  normalizeSeed,
   getStyle,
   loadedStyle,
   silhouetteEyeSize,
@@ -41,7 +42,7 @@ describe("the silhouette style's looks", () => {
       expect(silhouetteStyle.defaultLook(seed)).toEqual(look);
       const stored = JSON.parse(JSON.stringify(look)) as Look;
       expect(stored).toEqual(look);
-      expect(silhouetteSpecOfLook(stored)).toEqual(silhouetteSpecForSeed(seed.trim() === "" ? "otto-lead" : seed));
+      expect(silhouetteSpecOfLook(stored)).toEqual(silhouetteSpecForSeed(seed));
     }
   });
 
@@ -55,12 +56,12 @@ describe("the silhouette style's looks", () => {
       eyes: 1.01,
     });
     expect(silhouetteSpecForSeed("Finance Bot")).toEqual({
-      seed: "Finance Bot",
-      shape: "sprout",
-      color: "stone",
-      tilt: -3.2,
-      wobble: 0.044,
-      eyes: 1.07,
+      seed: "finance-bot",
+      shape: "cactus",
+      color: "mauve",
+      tilt: 0.3,
+      wobble: 0.212,
+      eyes: 0.95,
     });
   });
 
@@ -82,8 +83,37 @@ describe("the silhouette style's looks", () => {
     for (const [seed, preset] of Object.entries(SILHOUETTE_PRESETS)) {
       expect(silhouetteSpecForSeed(seed)).toMatchObject(preset);
     }
-    /* an empty seed is the main agent */
-    expect(silhouetteSpecForSeed("")).toMatchObject(SILHOUETTE_PRESETS["otto-lead"]!);
+    /* each team member is the same drawing by its name and by the seed older builds saved */
+    for (const [name, seed] of Object.entries(ROSTER)) {
+      const { shape, color } = silhouetteSpecForSeed(seed);
+      expect(silhouetteSpecForSeed(name), name).toMatchObject({ shape, color });
+    }
+  });
+
+  it("draws the seed polvo, and an empty one, as the brand: the lagoon octopus", () => {
+    for (const seed of ["polvo", "Polvo", " POLVO ", "", "   "]) {
+      expect(silhouetteSpecForSeed(seed), JSON.stringify(seed)).toMatchObject({
+        seed: "polvo",
+        shape: "octopus",
+        color: "lagoon",
+        tilt: 0,
+      });
+    }
+    /* the octopus means Polvo: no team member wears it */
+    for (const seed of Object.values(ROSTER)) expect(silhouetteSpecForSeed(seed).shape).not.toBe("octopus");
+  });
+
+  it("normalises a seed, so one agent is one drawing however its seed is typed", () => {
+    expect(normalizeSeed("Mila")).toBe("mila");
+    expect(normalizeSeed("  Finance Bot! ")).toBe("finance-bot");
+    expect(normalizeSeed("João  Café")).toBe("joao-cafe");
+    expect(normalizeSeed("--x__y--")).toBe("x-y");
+    /* other scripts stay (their marks drop with the accents) */
+    expect(normalizeSeed("東京 ラボ")).toMatch(/^東京-ラ.$/);
+    expect(normalizeSeed("!!!")).toBe("");
+    expect(normalizeSeed("a".repeat(80))).toHaveLength(64);
+    expect(silhouetteSpecForSeed("Finance Bot")).toEqual(silhouetteSpecForSeed("finance-bot"));
+    expect(silhouetteSpecForSeed("MILA")).toEqual(silhouetteSpecForSeed("mila"));
   });
 
   it("reads a stored look field by field: unknown shapes and colours and wild numbers come from the seed", () => {
@@ -125,6 +155,20 @@ describe("the silhouette style's picture", () => {
     const large = silhouetteEyeSize(256);
     expect(small.w).toBeGreaterThan(large.w);
     expect(small.w * 24).toBeGreaterThanOrEqual(200); /* about 2 px wide */
+  });
+
+  it("draws a state or a feeling into the still picture", () => {
+    const look = silhouetteStyle.defaultLook("states");
+    const rest = silhouetteStyle.avatar(look, 64);
+    const eye = (a: ReturnType<typeof silhouetteStyle.avatar>) =>
+      a.kind === "svg" ? /data-part="eye0" d="([^"]*)"/.exec(a.markup)![1] : "";
+    const mouth = (a: ReturnType<typeof silhouetteStyle.avatar>) =>
+      a.kind === "svg" ? /data-part="mouth" d="([^"]*)"/.exec(a.markup)![1] : "";
+    expect(silhouetteStyle.avatar(look, 64, { state: "idle" })).toEqual(rest);
+    expect(eye(silhouetteStyle.avatar(look, 64, { emotion: "happy" }))).not.toBe(eye(rest));
+    expect(eye(silhouetteStyle.avatar(look, 64, { emotion: "sleeping" }))).not.toBe(eye(rest));
+    expect(mouth(rest)).toBe("");
+    expect(mouth(silhouetteStyle.avatar(look, 64, { state: "talking" }))).not.toBe("");
   });
 
   it("draws the avatar of the seed's look", () => {

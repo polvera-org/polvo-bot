@@ -89,6 +89,8 @@ export {
   AgentAvatar,
   AgentCharacter,
   type AgentCharacterProps,
+  agentAvatarFeeling,
+  agentAvatarSeed,
   agentAvatarSpec,
   agentAvatarExpression,
   agentAvatarDetail,

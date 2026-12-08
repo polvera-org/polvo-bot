@@ -85,10 +85,18 @@ export interface CharacterHandle {
   dispose(): void;
 }
 
+/** What a still picture shows besides the look. A style that cannot draw them ignores them. */
+export interface AvatarOptions {
+  /** What it is doing. */
+  state?: CharacterState;
+  /** A feeling over the state. */
+  emotion?: Emotion | null;
+}
+
 /** One way of drawing agents. */
 export interface CharacterStyle {
   /**
-   * Stable id, stored with the agent: `polvo` or `silhouette` (rows may hold the removed `dither`). Lowercase
+   * Stable id, stored with the agent: `silhouette` or `polvo` (rows may hold the removed `dither`). Lowercase
    * letters, digits and dashes.
    */
   id: string;
@@ -96,7 +104,7 @@ export interface CharacterStyle {
   /** A look for an agent that has none, stable for the same seed (`agents.avatar_seed`, else the name). */
   defaultLook(seed: string): Look;
   /** A still picture for lists and chat headers, `size` pixels square. Cheap: no animation loop. */
-  avatar(look: Look, size: number): AvatarSource;
+  avatar(look: Look, size: number, options?: AvatarOptions): AvatarSource;
   /** The live character, drawn into `el` and sized to it. */
   mount(el: HTMLElement, look: Look): CharacterHandle;
 }
