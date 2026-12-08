@@ -157,7 +157,7 @@ describe("the composer", () => {
     await u.keyboard("{Enter}");
     await waitFor(() => expect(input).toHaveValue(""));
     expect(
-      (await screen.findByText(/alpha\s+omega/)).closest("[data-testid=message]"),
+      (await screen.findByText(/^alpha\s+omega$/)).closest("[data-testid=message]"),
     ).not.toBeNull();
     await idle();
     unmount();

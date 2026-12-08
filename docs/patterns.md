@@ -78,7 +78,8 @@ http://localhost:4410 against the in-browser mock, which is the default in devel
 2. **Register it.** Add the routes to the table in `apps/web/src/router.tsx`.
 3. **A way in.** A screen under Settings is added to `SETTINGS_GROUPS` in
    `apps/web/src/layout/destinations.ts`: a label the owner would use, one plain line under it,
-   and a Phosphor glyph. The jump sheet searches the same list.
+   and a Phosphor glyph. Settings home, the settings sidebar and the jump sheet all read the same
+   list.
 4. **Data.** Go through `apps/web/src/api` only. Use `useSpaceQuery` for anything inside a space
    and `useInvalidateSpace` after a change. A view never calls `fetch` and never imports
    `src/mock`.
@@ -99,6 +100,25 @@ http://localhost:4410 against the in-browser mock, which is the default in devel
 11. **Look at it.** In light and in dark, at phone width (360 px) and wide. Check every hover
     against its selected state. Tests cannot do this for you; say in the pull request what you
     looked at.
+
+## Give a place its own sidebar
+
+**Copy from:** `apps/web/src/routes/settings/SettingsSidebar.tsx`.
+
+On tablet and desktop the sidebar beside the page shows the agents unless the place you are in
+(the icon lit on the strip, `placeOf` in `apps/web/src/layout/places.ts`) brings its own. To give
+one:
+
+1. **The body.** A component in the place's route folder that fills the sidebar under its band
+   (the space switcher and Search stay). Rows are the kit's `NavRow` (through `LinkRow`) with
+   `current` on the open one; the scrolling part carries `polvo-scroll`.
+2. **Register it.** One entry in `PLACE_SIDEBARS` in `apps/web/src/layout/sidebars.tsx`: its name
+   for assistive tech, the component, and `root`, the list it shows. A page whose `back` is that
+   root draws no back arrow while the sidebar is beside it.
+3. **Nothing else.** The shell keeps the agents mounted behind it, gives it the resizable edge and
+   leaves the phone as it was (no sidebar beside the page there; back arrows stay).
+4. **Tests.** Copy `apps/web/test/contextual-sidebar.test.tsx`: which paths get it, the lit row,
+   the back arrow wide and on a phone.
 
 ## Add a plugin
 

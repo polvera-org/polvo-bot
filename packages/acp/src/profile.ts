@@ -199,6 +199,12 @@ export interface AcpProfile {
    */
   stepKind?(call: ToolCallView): StepKind | null;
 
+  /**
+   * The run's input and output tokens from a `session/prompt` answer's `usage`, for an agent whose
+   * `inputTokens` leaves out part of what the model read (cache reads and writes counted apart);
+   * null: none. Absent: `inputTokens` and `outputTokens` as they are.
+   */
+  usage?(usage: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null;
   /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;
   /** Agent text that is the adapter talking, not the model. Dropped. */

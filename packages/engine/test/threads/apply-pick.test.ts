@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import {
+  getRun,
   getSession,
   getSessionWorkspace,
   listSessionFolders,
@@ -452,13 +453,20 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     expect(empty).toMatchObject({ agentDefaults: [api.id], extraDirs: true });
     expect(empty.folders.map((f) => [f.workspace.id, f.primary, f.branch])).toEqual([[api.id, true, null]]);
 
+    // The pick fetches to check "dev", and a folder is fetched at most once a minute: that fetch is
+    // dated a minute back, so the strip's read below fetches again. The clock goes back, never
+    // ahead: the database's app clock never runs backward, so a clock set ahead would date every
+    // later row of this worker (isolate: false) in the future, and recovery's reap would then
+    // refuse a harness as older than its run (gaps.test.ts, gap 10).
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(Date.now() - 61_000);
     await pick(ref.threadId, {
       harness: claude.id,
       folders: [
         { workspaceId: api.id, baseBranch: null },
         { workspaceId: web.id, baseBranch: "dev" },
       ],
-    });
+    }).finally(() => vi.useRealTimers());
     await say(claude, ref.threadId, "look", fakeScripts.reply("ok"));
     // The target gains a commit the chat's copy does not have.
     const src = web.sourcePath!;
@@ -467,10 +475,7 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     git(src, "add", "-A");
     git(src, "commit", "-q", "-m", "later");
     git(src, "checkout", "-q", "main");
-    // A minute on: the pick fetched to check "dev", and a folder is fetched at most once a minute.
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 61_000);
-    const view = await t.engine.threads.workspace(t.space, ref.threadId).finally(() => vi.useRealTimers());
+    const view = await t.engine.threads.workspace(t.space, ref.threadId);
     expect(view).toMatchObject({ harness: claude.id, model: null });
     expect(view.folders.map((f) => [f.workspace.id, f.primary, f.baseBranch])).toEqual([
       [api.id, true, "main"],
@@ -479,5 +484,9 @@ describe.skipIf(!reachable)("the composer's pick", () => {
     expect(view.folders[0]!.branch).toMatch(/^agent\//);
     expect(view.folders[0]).toMatchObject({ behind: 0, ahead: 0, changes: "none" });
     expect(view.folders[1]).toMatchObject({ behind: 1 });
+
+    // The clock was never set ahead: a row written now is not dated past reap's slack of 3 s.
+    const after = await say(claude, ref.threadId, "after", fakeScripts.reply("ok"));
+    expect((await getRun(t.space, after.runId))!.createdAt.getTime()).toBeLessThan(Date.now() + 3000);
   });
 });

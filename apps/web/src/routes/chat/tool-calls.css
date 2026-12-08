@@ -66,6 +66,9 @@
 .tool-facts code {
   font-family: inherit;
 }
+.tool-facts__sep {
+  margin-left: var(--polvo-space-2);
+}
 .tool-facts__bad {
   color: var(--polvo-danger);
 }
@@ -75,4 +78,77 @@
   .tool-fold__time {
     display: none;
   }
+}
+
+/* ---- pictures the agent read: open at first, one as itself, more as a grid (#343) ----
+   The thumbnail is the chat's own `Picture` (a tap opens it full size in the app's dialog). */
+.tool-image {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+}
+.tool-image > .chat-picture {
+  max-width: min(100%, 28rem);
+}
+.tool-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: var(--polvo-space-3) var(--polvo-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tool-images__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+/* a thumbnail fills its cell at one shape; the whole picture is a tap away */
+.tool-images__thumb {
+  width: 100%;
+  border-radius: var(--polvo-radius-md);
+}
+.chat-picture.tool-images__thumb > img {
+  width: 100%;
+  max-height: none;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  object-position: top;
+}
+/* a picture's edge on a page of the same colour: one hairline, no card */
+.tool-image .chat-picture,
+.tool-images__thumb {
+  outline: 1px solid var(--polvo-border);
+  outline-offset: -1px;
+}
+.tool-image .chat-picture:focus-visible,
+.chat-picture.tool-images__thumb:focus-visible {
+  outline: 2px solid var(--polvo-focus-ring);
+  outline-offset: 2px;
+}
+.tool-images__name {
+  overflow: hidden;
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* a thumbnail's cell while its picture comes (the mock fetches it first): the same shape */
+.tool-image__wait {
+  display: block;
+  aspect-ratio: 4 / 3;
+  background-color: var(--polvo-surface-2);
+}
+.tool-image__missing {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.chat-picture__full + .tool-facts {
+  margin-top: var(--polvo-space-2);
 }

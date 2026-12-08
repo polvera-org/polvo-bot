@@ -3,7 +3,7 @@
 // browser's own permission prompt and service worker are not in jsdom; the demo pretends this
 // device's subscription (`lib/push.ts`), which is what is exercised here.
 import { pushStateSchema } from "@polvo/shared";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -70,7 +70,9 @@ describe("notification words", () => {
 describe("Settings › Notifications", () => {
   it("is reached from the settings home", async () => {
     renderApp("/settings", polvera);
-    const link = await screen.findByRole("link", { name: /Notifications/ });
+    // The row on the page: on a wide screen the settings sidebar beside it has one too.
+    const stage = await screen.findByRole("main", {}, { timeout: 3000 });
+    const link = await within(stage).findByRole("link", { name: /Notifications/ });
     expect(link).toHaveAttribute("href", "/settings/notifications");
   });
 

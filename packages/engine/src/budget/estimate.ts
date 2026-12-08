@@ -7,7 +7,9 @@
 // Tier 3 keeps a running character count of everything that entered the conversation (prompt,
 // instructions, skills, assistant text, tool inputs and summaries). At each turn the whole context
 // is read again, so input tokens grow by running ÷ 4. Output tokens are assistant characters ÷ 4.
-// Time is not used: a run waiting on tests or an approval spends time and no tokens.
+// Time is not used: a run waiting on tests or an approval spends time and no tokens. Until the
+// harness shows the model at work (any event but `conversation` and `error`), nothing was read: a
+// run refused or failed before it started costs nothing.
 //
 // Money is integer micro-USD; every conversion rounds up, so an estimate errs high.
 import type { HarnessEvent, HarnessModel } from "@polvo/kernel";
@@ -104,6 +106,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
   const textSeen = new Map<string, number>(); // messageId -> characters counted
   let turns = 0;
   let maxTurn = 0;
+  let working = false; // the model was seen at work: the prompt was read
 
   const add = (chars: number) => {
     running += chars;
@@ -115,6 +118,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
     },
 
     observe(ev) {
+      if (ev.kind !== "conversation" && ev.kind !== "error") working = true;
       switch (ev.kind) {
         case "cost":
           reported = ev.mode === "total" ? ev.microusd : (reported ?? 0) + ev.microusd;
@@ -189,8 +193,8 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
           outputTokens: usageOut,
         };
       }
-      // No turn event yet: the context has still been read once.
-      const read = turns === 0 ? running : inputChars;
+      // No turn event yet: the context has still been read once, if the model was at work at all.
+      const read = turns > 0 ? inputChars : working ? running : 0;
       const inputTokens = Math.ceil(read / CHARS_PER_TOKEN);
       const outputTokens = Math.ceil(outputChars / CHARS_PER_TOKEN);
       return {

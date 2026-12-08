@@ -8,8 +8,8 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 /**
- * The character style an agent is drawn in, when it is not the octopus: null for `polvo` (or no
- * style), for a style this build does not have, and while a heavy style is still loading. The
+ * The character style an agent is drawn in, when it is not the default (`silhouette`): null for
+ * the default, and while a heavy style is still loading. Pass the id through `styleIdFor` first. The
  * first use of a heavy style starts its load; every avatar that wants it redraws when it lands.
  */
 export function useCharacterStyle(id: string | null | undefined): CharacterStyle | null {

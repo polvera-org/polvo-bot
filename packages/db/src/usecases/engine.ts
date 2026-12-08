@@ -369,9 +369,11 @@ export interface WorkCounts {
   /**
    * Open review items, approvals still pending and not past their time, pull request proposals
    * waiting on an approval, and open pull requests the space's agents opened (a `pr_open` child, a
-   * chat's `session_work`, a published proposal, the GitHub plugin's tracked pull requests by its
-   * own account from a branch Polvo named, in a repository it still polls), drafts left out. Each
-   * thing once, a proposal's approval card with its proposal (`countAwaitingOwner`).
+   * chat's `session_work` row the work watcher still reads: of a folder the chat still has, read
+   * within a day; a published proposal, the GitHub plugin's tracked pull requests by its own
+   * account from a branch Polvo named, in a repository it still polls), drafts left out. Merged or
+   * closed from any record is final. Each thing once, a proposal's approval card with its proposal
+   * (`countAwaitingOwner`).
    */
   awaitingOwner: number;
 }

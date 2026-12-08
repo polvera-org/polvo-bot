@@ -19,7 +19,7 @@ import {
   hostSettings,
   profileOptions,
 } from "../src/plugin.js";
-import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER } from "../src/profile.js";
+import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER, capabilitiesOf } from "../src/profile.js";
 import { API_KEY } from "./support.js";
 
 const hosted = (config: Record<string, unknown> = {}, secrets: Record<string, string> = {}, env: Record<string, string> = {}) =>
@@ -133,6 +133,11 @@ describe("the manifest", () => {
     );
   });
 
+  it("says while off what it says while on: the default provider (OpenRouter) reports its cost", () => {
+    expect(capabilitiesOf("openrouter").cost).not.toBe("none");
+    expect(CRABAGENT_FACTS.contributes!().harnesses[0]).toMatchObject({ id: "crabagent", reportsCost: true });
+  });
+
   it("says where the key is: the model proxy for the presets, the process only off it", () => {
     const { manifest } = crabagentPlugin;
     const help = (key: string) => manifest.settings!.fields.find((f) => f.key === key)!.help!;
@@ -143,11 +148,12 @@ describe("the manifest", () => {
     expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
   });
 
-  it("says a key is always pay per use, and the cost is exact only for Anthropic", () => {
+  it("says a key is always pay per use, and where the cost is billed, priced or estimated", () => {
     const help = (key: string) => crabagentPlugin.manifest.settings!.fields.find((f) => f.key === key)?.help ?? "";
     expect(help("billing")).toMatch(/An API key is always pay per use/);
     expect(help("billing")).toMatch(/Subscription changes nothing/);
-    expect(help("billing")).toMatch(/exact only with Anthropic/);
+    expect(help("billing")).toMatch(/With OpenRouter the cost is what OpenRouter says it billed/);
+    expect(help("billing")).toMatch(/with Anthropic crabagent prices it itself/);
     expect(help("billing")).toMatch(/polvo estimates it/);
     expect(help("billing")).not.toMatch(/runs count \$0/);
     expect(help(CRABAGENT_API_KEY_SLOT)).toMatch(/always billed per use/);

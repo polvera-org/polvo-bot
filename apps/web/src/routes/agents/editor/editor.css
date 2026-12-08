@@ -65,6 +65,32 @@
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
+/* The big live character: it notices the pointer (depth), so it gets room to lean. */
+.agent-editor__character {
+  width: 160px;
+  height: 160px;
+}
+@media (max-width: 480px) {
+  .agent-editor__character {
+    width: 128px;
+    height: 128px;
+  }
+}
+/* The look as a seed: the field, and Reset beside it on the field's baseline */
+.agent-editor__seed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--polvo-space-2);
+  width: 100%;
+}
+.agent-editor__seed-reset {
+  /* level with the field under its label */
+  margin-top: calc(
+    var(--polvo-text-sm) * 1.5 + var(--polvo-space-1) +
+      (var(--polvo-control-h-md) - var(--polvo-control-h-sm)) / 2
+  );
+}
 .agent-editor__basics {
   display: grid;
   gap: var(--polvo-space-4);

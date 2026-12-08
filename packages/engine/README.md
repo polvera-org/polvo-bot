@@ -216,10 +216,16 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
   every turn re-reads the running character count ÷ 4, output = assistant characters ÷ 4, × price
   × the plugin's estimate factor; `estimated: true`). A model without a price uses the most
   expensive price the harness lists; a harness with no prices uses `FALLBACK_PRICE` ($15/$75 per
-  MTok). Every conversion rounds up. `snapshot().estimated` is the label to carry to `usage`
-  events, `runs.cost_estimated` and the report.
+  MTok). Every conversion rounds up. Until the harness shows the model at work (any event but
+  `conversation` and `error`), the `engine` tier counts 0 tokens: a run refused or failed before
+  it started costs nothing. `snapshot().estimated` is the label to carry to `usage` events,
+  `runs.cost_estimated` and the report. `snapshot().tier` says which tier the figure came from.
 - **Run meter**: own + tool + delegated; fires `onCap` once with `BUDGET_END`, `onWarn` once at
-  80 %. Cost never goes down within a run.
+  80 %. `setOwn(microusd, estimated, tier)` ranks the sources `engine` < `tokens` < `reported`: a
+  better source replaces the run's own figure, lower or not; the same or a worse source only raises
+  it (a fresh-chat retry's new estimator on top of the first attempt's figure). A cap once reached
+  stays reached. `addDelegated` takes a negative change too: when a child's figure comes in lower,
+  the difference is taken off its ancestors (live meters stop at 0).
 - **Billing mode** (`src/budget/billing.ts`). Each harness plugin has a Billing setting, shown on
   its page in Settings › Plugins, as `Harness.billing`. Default and when unset: **pay per use**
   (`metered`), which works as everything above says. With **subscription**:
@@ -305,7 +311,7 @@ directly. Starting the proxy there only exercises the code path; it is not a bou
 - Run start: `budget.planRun` (refusal → refuse with `describeRefusal`), `createRunMeter({ capMicrousd })`,
   `createCostEstimator({ models, model, estimateFactor })`, `seed` the prompt, instructions,
   context and skills; on every `HarnessEvent`: `estimator.observe`, then `meter.setOwn(snapshot.costMicrousd,
-snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pass
+  snapshot.estimated, snapshot.tier)`; on `onCap` stop the harness and end with `BUDGET_END`. Pass
   `RunLimits.maxCostMicrousd = plan.capMicrousd` for harnesses with `hardBudget`.
 - Run start and end: `redactor.refreshDotenv(checkoutPath)`.
 - Tool pipeline: step 2 `credentials.checkGrant`, step 4 `budget.check`, step 5

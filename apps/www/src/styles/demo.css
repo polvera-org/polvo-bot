@@ -289,7 +289,8 @@
   outline: 2px solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
-.chart__agent .polvo-character {
+.chart__agent .polvo-character,
+.chart__agent .polvo-agent-character {
   display: block;
   pointer-events: none;
 }

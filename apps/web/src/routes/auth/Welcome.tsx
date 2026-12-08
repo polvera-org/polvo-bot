@@ -10,7 +10,6 @@ import {
   Sheet,
   SkeletonList,
   SuggestionChip,
-  agentAvatarSpec,
   usePolvoMotion,
   type PolvoExpression,
 } from "@polvo/ui";
@@ -226,7 +225,6 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   const team = chosenTeam(status.starters, answers.team);
   const templateSeed = lead?.avatarSeed ?? FALLBACK_SEED;
   const [looks, setLooks] = useState(() => initialLooks(templateSeed, answers.leadSeed));
-  const leadSpec = useMemo(() => agentAvatarSpec(leadSeed), [leadSeed]);
   const motion = usePolvoMotion();
   // Who `/start` says hi to: the main agent, or (on a catalog without one) the first agent picked.
   const target = lead
@@ -470,9 +468,7 @@ function WelcomeFlow({ status }: { status: SetupStatus }) {
   const made = lead !== null && step === "lead";
   const hostName = made ? leadName || "Your main agent" : "Polvo";
   const who: HostWho =
-    made && !isPolvoLook(leadSeed)
-      ? { name: hostName, spec: leadSpec, look: leadSeed }
-      : { name: hostName };
+    made && !isPolvoLook(leadSeed) ? { name: hostName, look: leadSeed } : { name: hostName };
 
   const expression: PolvoExpression = complete.isSuccess
     ? "done"

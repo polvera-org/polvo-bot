@@ -2025,7 +2025,8 @@ delete_orphan_volumes() {
   human "Deleting these volumes cannot be undone:$doomed"
   human "They hold that install's database (every account, chat and saved login), its repositories,"
   human "memory and agent homes, and its CLIs. Without its folder's postgres.env and polvo.env they"
-  human "cannot be used again; a backup file made with polvo backup is the way to keep the data."
+  human "cannot be used again; a backup file made with polvo backup --full is the way to keep all of the"
+  human "data (polvo backup alone keeps the database and user data, not the agent homes or checkouts)."
   if [ "$DRY" -eq 1 ]; then
     note "[dry-run] would run: $RT_CLI volume rm$doomed"
     step orphans finished "dry run: nothing deleted"

@@ -176,6 +176,22 @@
     --polvo-char-fg: var(--polvo-text);
     --polvo-char-bg: var(--polvo-bg);
 
+    /* silhouette style: twelve muted bodies, the same in both themes. Each holds an ink face at
+       6:1 or better and stands off the light paper at 1.8:1 or better (the dark page far more).
+       test/polvoTheme.test.ts checks both. */
+    --polvo-char-sil-sage: #8fb3a0;
+    --polvo-char-sil-lagoon: #6fb3c4;
+    --polvo-char-sil-slate: #8ea3c7;
+    --polvo-char-sil-lilac: #a7a3cf;
+    --polvo-char-sil-mauve: #b79ab8;
+    --polvo-char-sil-rose: #d39a9e;
+    --polvo-char-sil-clay: #d4957f;
+    --polvo-char-sil-apricot: #dda172;
+    --polvo-char-sil-ochre: #cfa75a;
+    --polvo-char-sil-moss: #a8b26e;
+    --polvo-char-sil-oat: #c4b393;
+    --polvo-char-sil-stone: #a9aca2;
+
     /* the eight seeded avatar palettes, kept by name: each is now one of the team's crayons.
        AgentAvatar draws with the character engine and reads --polvo-char-* directly. Order
        follows the hues the palettes had (teal, moss, ochre, plum, apricot, sage, lavender,

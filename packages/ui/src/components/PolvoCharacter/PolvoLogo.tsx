@@ -1,4 +1,11 @@
-import { POLVO, PolvoParts, polvoStillFrame, type PolvoExpression } from "@polvo/character";
+import {
+  POLVO_SEED,
+  silhouettePartsMarkup,
+  silhouetteSpecForSeed,
+  silhouetteStill,
+  type Emotion,
+  type PolvoExpression,
+} from "@polvo/character";
 import type { SVGAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
@@ -7,18 +14,29 @@ export interface PolvoIconProps extends Omit<
   SVGAttributes<SVGSVGElement>,
   "children" | "viewBox" | "width" | "height"
 > {
-  /** Size in pixels. Under 48 it is the 4-nub drawing; at 20 and under it loses the mouth. */
+  /** Size in pixels. */
   size?: number;
   /** No ink tile: Polvo alone, for a bar that already has a background. */
   bare?: boolean;
+  /** A face: `happy`, `hello` and `done` smile, `sleeping` sleeps; the rest is the resting face. */
   expression?: PolvoExpression;
   /** Accessible name. Default "Polvo". Pass "" next to the wordmark. */
   label?: string;
 }
 
+const ICON_FACE: Partial<Record<PolvoExpression, Emotion>> = {
+  happy: "happy",
+  hello: "hello",
+  done: "done",
+  sleeping: "sleeping",
+};
+
+const POLVO_LOOK = silhouetteSpecForSeed(POLVO_SEED);
+
 /**
- * The Polvo icon: the engine's own small-size drawing of Polvo on an ink tile. The icon is the
- * avatar, so the brand and the product are one drawing.
+ * The Polvo icon: Polvo itself, the lagoon octopus the seed `polvo` draws (`silhouette` style),
+ * on an ink tile or bare. The icon is the avatar, so the brand and the product are one drawing;
+ * the app icons in `public/` are this drawing too (`scripts/app-icons.mjs`).
  */
 export function PolvoIcon({
   size = 32,
@@ -28,13 +46,14 @@ export function PolvoIcon({
   className,
   ...rest
 }: PolvoIconProps) {
-  const small = size <= 20;
-  const frame = polvoStillFrame(POLVO, size < 48 ? "tiny" : "small", expression, {
-    mouth: !small,
-    glyph: false,
-  });
-  const k = bare ? 1 : small ? 0.9 : 0.8;
+  const emotion = ICON_FACE[expression] ?? null;
+  const k = bare ? 1 : 0.8;
   const off = (100 - 100 * k) / 2;
+  const inner = silhouettePartsMarkup(
+    POLVO_LOOK,
+    size * k,
+    silhouetteStill(POLVO_LOOK, size * k, { emotion }),
+  );
   return (
     <svg
       {...rest}
@@ -47,9 +66,8 @@ export function PolvoIcon({
       {bare ? null : (
         <rect width="100" height="100" rx="22.4" style={{ fill: "var(--polvo-char-ink)" }} />
       )}
-      <g transform={`translate(${off} ${off + (bare ? 0 : 3 * k)}) scale(${k})`}>
-        <PolvoParts frame={frame} />
-      </g>
+      {/* built from numbers and token names only */}
+      <g transform={`translate(${off} ${off}) scale(${k})`} dangerouslySetInnerHTML={{ __html: inner }} />
     </svg>
   );
 }

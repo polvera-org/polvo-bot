@@ -2244,6 +2244,45 @@ test("update-request reads at most 1 KiB of the request, even when a link kept t
   assert.deepEqual(readdirSync(taken), []);
 });
 
+test("every status write, the helper's and the upgrade's steps, is made in the root-private .requests and renamed in: the container never sees a temporary file", () => {
+  // A mv that notes where each status.json comes from, then moves as the real one does.
+  const real = spawnSync("/bin/sh", ["-c", "command -v mv"], { encoding: "utf8" }).stdout.trim();
+  const wrapMv = (w) =>
+    writeFileSync(
+      path.join(w.bin, "mv"),
+      `#!/bin/bash\ncase \${@: -1} in */status.json) printf 'status-from %s\\n' "$1" >>"$STUB_STATE/log" ;; esac\nexec ${real} "$@"\n`,
+      { mode: 0o755 },
+    );
+  const sources = (w) => [...log(w).matchAll(/^status-from (.*)$/gm)].map((m) => m[1]);
+  // The helper: status_write and, through POLVO_STATUS_FILE, the upgrade's own steps.
+  const w = helperWorld();
+  wrapMv(w);
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  let r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  const priv = at(w, "var/lib/polvo-update/.requests");
+  const from = sources(w);
+  // running, the steps fetch, pull, start, verify (at least), succeeded.
+  assert.ok(from.length >= 6, log(w));
+  for (const s of from) assert.equal(path.dirname(s), priv, s);
+  assert.equal(mode(priv), 0o700);
+  assert.deepEqual(readdirSync(priv), [], "a temporary file was left behind");
+  assert.deepEqual(readdirSync(at(w, "var/lib/polvo-update")).filter((n) => n.startsWith(".status")), []);
+  assert.equal(mode(statusPath(w)), 0o644);
+  assert.equal(statusOf(w).state, "succeeded");
+  // POLVO_STATUS_FILE alone: its private sibling folder, never the file's own folder.
+  const w2 = preWorld();
+  stubBackup(w2);
+  wrapMv(w2);
+  const f = statusFixture(w2);
+  r = polvo(w2, ["upgrade", "--branch", "v0.3.0"], { extraEnv: { ...LIST_ENV, POLVO_STATUS_FILE: f } });
+  assert.equal(r.code, 0, r.all);
+  const from2 = sources(w2);
+  assert.ok(from2.length > 0, log(w2));
+  for (const s of from2) assert.equal(path.dirname(s), path.join(path.dirname(f), ".requests"), s);
+  assert.equal(mode(f), 0o644);
+});
+
 test("update-request refuses when its private folder is on another filesystem than the request, so the move is never a copy", () => {
   const w = helperWorld();
   request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);

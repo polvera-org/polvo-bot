@@ -248,7 +248,7 @@ export async function yoursOf(c: MarketCtx, space: SpaceRef, src: Source, l: Lis
     kind: "automation",
     nodes: g.nodes,
     edges: g.edges,
-    agents: agentsUsed.map((a) => ({ entryId: a.sourceKey ?? a.id, name: a.name, avatarSeed: a.avatarSeed ?? a.name })),
+    agents: agentsUsed.map((a) => ({ entryId: a.sourceKey ?? a.id, name: a.name, avatarSeed: a.avatarSeed ?? a.slug })),
   };
 }
 

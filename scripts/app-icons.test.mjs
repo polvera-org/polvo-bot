@@ -28,13 +28,14 @@ test("the committed SVG icons are what the engine draws now", () => {
 });
 
 test("the colours are the light theme's tokens, written out; nothing an icon file cannot read", () => {
-  assert.match(palette.sky, /^#[0-9a-f]{6}$/);
+  assert.match(palette["sil-lagoon"], /^#[0-9a-f]{6}$/);
   assert.match(palette.ink, /^#[0-9a-f]{6}$/);
   for (const [rel, svg] of Object.entries(svgFiles())) {
     assert.doesNotMatch(svg, /var\(|color-mix\(|d=""/, rel);
     const colours = new Set(svg.match(/#[0-9a-f]{6}\b/gi).map((c) => c.toLowerCase()));
     for (const c of colours) assert.ok(Object.values(palette).includes(c), `${rel}: ${c}`);
-    assert.ok(colours.has(palette.sky) && colours.has(palette.ink), rel);
+    // Polvo is the lagoon octopus with ink eyes
+    assert.ok(colours.has(palette["sil-lagoon"]) && colours.has(palette.ink), rel);
   }
 });
 
@@ -57,6 +58,14 @@ test("the plain icon is cropped to the drawing; the maskable one keeps it in the
   const top = ty + box.y * k;
   assert.ok(Math.abs(left - (100 - MASKABLE_SHARE * 100) / 2) < 0.05, `left ${left}`);
   assert.ok(Math.abs(top - (100 - MASKABLE_SHARE * 100) / 2) < 0.05, `top ${top}`);
+});
+
+test("the icon is the seed polvo's drawing: the octopus, at rest", () => {
+  const frame = iconFrame();
+  assert.equal(frame.spec.shape, "octopus");
+  assert.equal(frame.spec.color, "lagoon");
+  assert.equal(frame.eyes.length, 2);
+  assert.match(svgFiles()["apps/web/public/icon.svg"], /data-part="shape"/);
 });
 
 test("the badge is a white silhouette with the face cut out", () => {

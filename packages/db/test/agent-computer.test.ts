@@ -15,11 +15,12 @@ import {
   listSpaceEgress,
 } from "../src/repos/egress.js";
 import { createRun } from "../src/repos/runs.js";
-import { createSession } from "../src/repos/sessions.js";
+import { createSession, updateSession, upsertSessionWorkspace } from "../src/repos/sessions.js";
 import {
   getSessionWork,
   listDueSessionWork,
   listSessionWork,
+  markSessionWorkTried,
   upsertSessionWork,
 } from "../src/repos/work.js";
 import { createWorkspace } from "../src/repos/workspaces.js";
@@ -115,7 +116,12 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
   it("lists pushed rows with no pull request or an open one, not read lately, oldest read first", async () => {
     const at = new Date("2026-11-22T10:00:00Z");
     const ids = await withSpaceDb(S, async (db) => {
-      const mk = () => createSession(db, { agentId }).then((s) => s.id);
+      // Chats whose default folder is `folder`, on a branch: the folders the watcher reads.
+      const mk = async () => {
+        const s = await createSession(db, { agentId, workspaceId: folder.id });
+        await updateSession(db, s.id, { branch: "agent/x" });
+        return s.id;
+      };
       const [never, old, fresh, merged, local] = [
         await mk(),
         await mk(),
@@ -140,13 +146,99 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
       return { never, old };
     });
     const due = await withSpaceDb(S, (db) =>
-      listDueSessionWork(db, { seenBefore: new Date(at.getTime() - 60_000), limit: 10 }),
+      listDueSessionWork(db, { triedBefore: new Date(at.getTime() - 60_000), limit: 10 }),
     );
     const mine = due.filter((r) => r.sessionId === ids.never || r.sessionId === ids.old);
     expect(mine.map((r) => r.sessionId)).toEqual([ids.never, ids.old]);
     expect(due.map((r) => r.remoteBranch)).not.toContain("polvo/c");
     expect(due.map((r) => r.remoteBranch)).not.toContain("polvo/d");
     expect(due.every((r) => r.remoteBranch !== null)).toBe(true);
+  });
+
+  it("does not list a row of a folder its chat no longer has: it would come first every round (#344)", async () => {
+    const at = new Date("2026-11-22T10:00:00Z");
+    const ids = await withSpaceDb(S, async (db) => {
+      const other = await createWorkspace(db, {
+        name: "web",
+        sourceKind: "path",
+        sourcePath: "/y",
+      });
+      // A chat with no folder at all, a chat whose default folder is another one, a chat whose
+      // default folder has no branch: none has `folder`. A chat with `folder` as an extra one does.
+      const bare = (await createSession(db, { agentId })).id;
+      const moved = (await createSession(db, { agentId, workspaceId: other.id })).id;
+      await updateSession(db, moved, { branch: "agent/y" });
+      const unbranched = (await createSession(db, { agentId, workspaceId: folder.id })).id;
+      const extra = (await createSession(db, { agentId, workspaceId: other.id })).id;
+      await upsertSessionWorkspace(db, {
+        sessionId: extra,
+        workspaceId: folder.id,
+        slug: "x",
+        branch: "agent/x",
+        baseSha: "a".repeat(40),
+        checkoutPath: "/c",
+      });
+      for (const id of [bare, moved, unbranched, extra])
+        await upsertSessionWork(db, id, folder.id, {
+          remoteBranch: "polvo/z",
+          prState: "open",
+          prNumber: 3,
+        });
+      return { bare, moved, unbranched, extra };
+    });
+    const due = await withSpaceDb(S, (db) =>
+      listDueSessionWork(db, { triedBefore: new Date(at.getTime() - 60_000), limit: 100 }),
+    );
+    const sessions = due.map((r) => r.sessionId);
+    expect(sessions).toContain(ids.extra);
+    expect(sessions).not.toContain(ids.bare);
+    expect(sessions).not.toContain(ids.moved);
+    expect(sessions).not.toContain(ids.unbranched);
+  });
+
+  it("lists by the last try, not the last read: a row tried lately waits its turn, its last read kept (#344)", async () => {
+    const at = new Date("2026-11-22T10:00:00Z");
+    const ids = await withSpaceDb(S, async (db) => {
+      const mk = async () => {
+        const s = await createSession(db, { agentId, workspaceId: folder.id });
+        await updateSession(db, s.id, { branch: "agent/x" });
+        return s.id;
+      };
+      const [failing, stale] = [await mk(), await mk()];
+      // Never read, tried just now (its read failed).
+      await upsertSessionWork(db, failing, folder.id, { remoteBranch: "polvo/f", prState: "open" });
+      await markSessionWorkTried(db, failing, folder.id, at);
+      // Read, and so tried, two minutes before.
+      await upsertSessionWork(db, stale, folder.id, {
+        remoteBranch: "polvo/s",
+        seenAt: new Date(at.getTime() - 120_000),
+      });
+      // A try at a folder with no row writes none.
+      const none = await createWorkspace(db, { name: "none", sourceKind: "path", sourcePath: "/n" });
+      await markSessionWorkTried(db, failing, none.id, at);
+      expect(await getSessionWork(db, failing, none.id)).toBeNull();
+      return { failing, stale };
+    });
+    const mine = (rows: { sessionId: string }[]) =>
+      rows.map((r) => r.sessionId).filter((s) => s === ids.failing || s === ids.stale);
+    const due = await withSpaceDb(S, (db) =>
+      listDueSessionWork(db, { triedBefore: new Date(at.getTime() - 60_000), limit: 100 }),
+    );
+    expect(mine(due)).toEqual([ids.stale]);
+    expect(await withSpaceDb(S, (db) => getSessionWork(db, ids.failing, folder.id))).toMatchObject({
+      seenAt: null,
+      triedAt: at,
+    });
+    // Once its try is old enough it is due again, after the rows tried before it.
+    const later = await withSpaceDb(S, (db) =>
+      listDueSessionWork(db, { triedBefore: at, limit: 100 }),
+    );
+    expect(mine(later)).toEqual([ids.stale, ids.failing]);
+    // A read stamps both.
+    const read = await withSpaceDb(S, (db) =>
+      upsertSessionWork(db, ids.failing, folder.id, { seenAt: new Date(at.getTime() + 1000) }),
+    );
+    expect(read.triedAt).toEqual(read.seenAt);
   });
 
   it("refuses values outside the closed sets", async () => {

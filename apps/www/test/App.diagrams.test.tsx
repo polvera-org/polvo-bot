@@ -52,7 +52,10 @@ describe("the diagrams", () => {
 
     playUntil(org, "work");
     expect(org.querySelector(".packet")).toBeNull();
-    expect(scene(org, '[data-agent="scout"] svg')).toHaveAttribute("data-expression", "working");
+    expect(scene(org, '[data-agent="scout"] .polvo-agent-character')).toHaveAttribute(
+      "data-expression",
+      "working",
+    );
 
     playUntil(org, "report");
     expect(org.querySelectorAll(".packet--up")).toHaveLength(2);
