@@ -76,7 +76,12 @@ describe.skipIf(!reachable)("work watcher", () => {
     owner: { userId: "u", name: "o", email: "o@x" },
   });
   const make = (
-    o: { github?: WorkGithub | null; now?: () => number; onPull?: WorkWatcherDeps["onPull"] } = {},
+    o: {
+      github?: WorkGithub | null;
+      now?: () => number;
+      onPull?: WorkWatcherDeps["onPull"];
+      batch?: number;
+    } = {},
   ) =>
     createWorkWatcher({
       github: () => (o.github === undefined ? github : o.github),
@@ -86,6 +91,7 @@ describe.skipIf(!reachable)("work watcher", () => {
       log: createMemoryLogger(),
       ...(o.now ? { now: o.now } : {}),
       ...(o.onPull ? { onPull: o.onPull } : {}),
+      ...(o.batch ? { batch: o.batch } : {}),
     });
   const pull = (o: Partial<WorkPull> & { number: number; branch: string }): WorkPull => ({
     url: `https://github.com/${REPO}/pull/${o.number}#${o.branch}`,
@@ -228,6 +234,28 @@ describe.skipIf(!reachable)("work watcher", () => {
     expect((await listRunEgress(space, runId)).map((e) => e.host)).toEqual(["new.example"]);
     expect((await row(id))?.remoteSha).toBe(sha("e"));
     expect((await row(id))?.seenAt).not.toBeNull();
+  });
+
+  it("is not held up by the row of a folder a chat no longer has: it reads the chats' folders (#344)", async () => {
+    // A row left on a chat that no longer has the folder (the next segment took it, or it was
+    // removed): never read first, it would fill a batch of one every round.
+    const gone = (await createSession(space, { agentId })).id;
+    await upsertSessionWork(space, gone, folderId, {
+      remoteBranch: "polvo/gone",
+      prNumber: 1,
+      prState: "open",
+      prUrl: `https://github.com/${REPO}/pull/1`,
+    });
+    const id = await chat("kept", sha("e"));
+    heads.set("polvo/kept", sha("e"));
+    await upsertSessionWork(space, id, folderId, {
+      remoteBranch: "polvo/kept",
+      seenAt: new Date(Date.now() - 120_000),
+    });
+    const w = make({ batch: 1 });
+    for (let i = 0; i < 3; i++) await w.tick(space, { all: true });
+    expect((await row(id))?.remoteSha).toBe(sha("e"));
+    expect(await getSessionWork(space, gone, folderId)).toMatchObject({ seenAt: null, prState: "open" });
   });
 
   it("tells `onPull` when a read first records a pull request and when its state changes, and survives its errors", async () => {

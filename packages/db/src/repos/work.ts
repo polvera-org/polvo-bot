@@ -139,19 +139,32 @@ export async function listSessionWork(db: Db, sessionIds: string[]): Promise<Ses
 }
 
 /**
+ * `session_work w` rows of a folder its chat still has: the segment's default folder (with its
+ * branch) or one of its other folders, the folders the work watcher reads (`foldersOf`). A row of
+ * a folder removed from the chat is never read again.
+ */
+export const workFolderKept = sql`(
+  EXISTS (SELECT 1 FROM sessions fs WHERE fs.id = w.session_id
+    AND fs.workspace_id = w.workspace_id AND fs.branch IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM session_workspaces fw WHERE fw.session_id = w.session_id
+    AND fw.workspace_id = w.workspace_id))`;
+
+/**
  * Rows the work watcher reads again on its own: pushed, with no pull request or an open one, not
- * read since `seenBefore`; least recently read first.
+ * read since `seenBefore`, of a folder the chat still has (any other row would come back every
+ * round, first, and fill the batch); least recently read first.
  */
 export async function listDueSessionWork(
   db: Db,
   o: { seenBefore: Date; limit: number },
 ): Promise<SessionWork[]> {
   const rows = await db.all(
-    sql`SELECT * FROM session_work
-        WHERE remote_branch IS NOT NULL
-          AND (pr_state IS NULL OR pr_state = 'open')
-          AND (seen_at IS NULL OR seen_at <= ${ts.enc(o.seenBefore, db.kind)})
-        ORDER BY seen_at ASC NULLS FIRST, session_id LIMIT ${o.limit}`,
+    sql`SELECT w.* FROM session_work w
+        WHERE w.remote_branch IS NOT NULL
+          AND (w.pr_state IS NULL OR w.pr_state = 'open')
+          AND (w.seen_at IS NULL OR w.seen_at <= ${ts.enc(o.seenBefore, db.kind)})
+          AND ${workFolderKept}
+        ORDER BY w.seen_at ASC NULLS FIRST, w.session_id LIMIT ${o.limit}`,
   );
   return rows.map(toWork);
 }

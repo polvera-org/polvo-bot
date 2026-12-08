@@ -405,7 +405,9 @@ export async function updateSessionWorkspace(
 
 /**
  * Moves every extra checkout from one segment to the next: a segment change never loses the work
- * in the extra folders. Rows the target already has are left where they were.
+ * in the extra folders. Rows the target already has are left where they were. The work watcher's
+ * row of a moved folder (`session_work`) goes with it: left on the ended segment, nothing would
+ * read it again, and its pull request would stay open there forever (issue 344).
  */
 export async function moveSessionWorkspaces(
   db: Db,
@@ -413,6 +415,12 @@ export async function moveSessionWorkspaces(
   toSessionId: string,
 ): Promise<void> {
   if (fromSessionId === toSessionId) return;
+  await db.run(sql`
+    UPDATE session_work SET session_id = ${toSessionId}, updated_at = ${stamp(db.kind)}
+    WHERE session_id = ${fromSessionId}
+      AND workspace_id IN (SELECT workspace_id FROM session_workspaces WHERE session_id = ${fromSessionId})
+      AND workspace_id NOT IN (SELECT workspace_id FROM session_workspaces WHERE session_id = ${toSessionId})
+      AND workspace_id NOT IN (SELECT workspace_id FROM session_work WHERE session_id = ${toSessionId})`);
   await db.run(sql`
     UPDATE session_workspaces SET session_id = ${toSessionId}, updated_at = ${stamp(db.kind)}
     WHERE session_id = ${fromSessionId}

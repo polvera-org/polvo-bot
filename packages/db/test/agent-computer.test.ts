@@ -15,7 +15,7 @@ import {
   listSpaceEgress,
 } from "../src/repos/egress.js";
 import { createRun } from "../src/repos/runs.js";
-import { createSession } from "../src/repos/sessions.js";
+import { createSession, updateSession, upsertSessionWorkspace } from "../src/repos/sessions.js";
 import {
   getSessionWork,
   listDueSessionWork,
@@ -115,7 +115,12 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
   it("lists pushed rows with no pull request or an open one, not read lately, oldest read first", async () => {
     const at = new Date("2026-11-22T10:00:00Z");
     const ids = await withSpaceDb(S, async (db) => {
-      const mk = () => createSession(db, { agentId }).then((s) => s.id);
+      // Chats whose default folder is `folder`, on a branch: the folders the watcher reads.
+      const mk = async () => {
+        const s = await createSession(db, { agentId, workspaceId: folder.id });
+        await updateSession(db, s.id, { branch: "agent/x" });
+        return s.id;
+      };
       const [never, old, fresh, merged, local] = [
         await mk(),
         await mk(),
@@ -147,6 +152,47 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
     expect(due.map((r) => r.remoteBranch)).not.toContain("polvo/c");
     expect(due.map((r) => r.remoteBranch)).not.toContain("polvo/d");
     expect(due.every((r) => r.remoteBranch !== null)).toBe(true);
+  });
+
+  it("does not list a row of a folder its chat no longer has: it would come first every round (#344)", async () => {
+    const at = new Date("2026-11-22T10:00:00Z");
+    const ids = await withSpaceDb(S, async (db) => {
+      const other = await createWorkspace(db, {
+        name: "web",
+        sourceKind: "path",
+        sourcePath: "/y",
+      });
+      // A chat with no folder at all, a chat whose default folder is another one, a chat whose
+      // default folder has no branch: none has `folder`. A chat with `folder` as an extra one does.
+      const bare = (await createSession(db, { agentId })).id;
+      const moved = (await createSession(db, { agentId, workspaceId: other.id })).id;
+      await updateSession(db, moved, { branch: "agent/y" });
+      const unbranched = (await createSession(db, { agentId, workspaceId: folder.id })).id;
+      const extra = (await createSession(db, { agentId, workspaceId: other.id })).id;
+      await upsertSessionWorkspace(db, {
+        sessionId: extra,
+        workspaceId: folder.id,
+        slug: "x",
+        branch: "agent/x",
+        baseSha: "a".repeat(40),
+        checkoutPath: "/c",
+      });
+      for (const id of [bare, moved, unbranched, extra])
+        await upsertSessionWork(db, id, folder.id, {
+          remoteBranch: "polvo/z",
+          prState: "open",
+          prNumber: 3,
+        });
+      return { bare, moved, unbranched, extra };
+    });
+    const due = await withSpaceDb(S, (db) =>
+      listDueSessionWork(db, { seenBefore: new Date(at.getTime() - 60_000), limit: 100 }),
+    );
+    const sessions = due.map((r) => r.sessionId);
+    expect(sessions).toContain(ids.extra);
+    expect(sessions).not.toContain(ids.bare);
+    expect(sessions).not.toContain(ids.moved);
+    expect(sessions).not.toContain(ids.unbranched);
   });
 
   it("refuses values outside the closed sets", async () => {
