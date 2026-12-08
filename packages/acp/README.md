@@ -9,13 +9,14 @@ The design is `docs/plans/acp.design.md`.
 
 ```ts
 import { approvalsFromSettings, createAcpHarness } from "@polvo/acp";
-import { RunPermissions } from "@polvo/kernel";
+import { Redact, RunPermissions } from "@polvo/kernel";
 
 const harness = createAcpHarness(codexProfile, {
   bins: { codex: "/opt/polvo-harness/codex/current/node_modules/@agentclientprotocol/codex-acp/dist/index.js", node },
   auth: lender,                                   // lends the stored key for one call
   approvals: approvalsFromSettings(ctx.config),   // "ask" | "auto"
   permissions: ctx.services.maybe(RunPermissions),
+  redact: ctx.services.maybe(Redact),             // a failed call's cause, redacted before it is cut
   space: ctx.space,
   log: ctx.log,
 });

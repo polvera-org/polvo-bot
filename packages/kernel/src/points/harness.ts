@@ -148,7 +148,15 @@ export interface HarnessModel {
   name: string;
   /** A hint for the router. */
   tier: "fast" | "balanced" | "deep";
-  price?: { inputMicrousdPerMTok: number; outputMicrousdPerMTok: number; pricedAt: string };
+  price?: {
+    inputMicrousdPerMTok: number;
+    outputMicrousdPerMTok: number;
+    /** Cache reads (`usage.cacheReadTokens`). Absent: the input price. */
+    cacheReadMicrousdPerMTok?: number;
+    /** Cache writes (`usage.cacheWriteTokens`). Absent: the input price. */
+    cacheWriteMicrousdPerMTok?: number;
+    pricedAt: string;
+  };
   /** The model's context limit, for harnesses whose `context` events carry no limit. */
   contextWindowTokens?: number;
 }
@@ -401,7 +409,19 @@ export type HarnessEvent =
       output?: { text: string; exitCode?: number };
     }
   | { kind: "turn"; n: number }
-  | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
+  /**
+   * Tokens the model read and wrote. `cacheReadTokens` and `cacheWriteTokens` are the part of
+   * `inputTokens` read from or written to the provider's prompt cache, where the harness counts
+   * them apart (priced apart: `HarnessModel.price`).
+   */
+  | {
+      kind: "usage";
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      mode: "delta" | "total";
+    }
   | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
   /** Tokens the conversation now holds. `limitTokens` null: unknown, use the model's `contextWindowTokens`. */
   | { kind: "context"; usedTokens: number; limitTokens: number | null }
@@ -619,6 +639,8 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("usage"),
     inputTokens: count,
     outputTokens: count,
+    cacheReadTokens: count.optional(),
+    cacheWriteTokens: count.optional(),
     mode: z.enum(["delta", "total"]),
   }),
   z.strictObject({
@@ -681,6 +703,8 @@ export const harnessModelSchema = z.strictObject({
     .strictObject({
       inputMicrousdPerMTok: count,
       outputMicrousdPerMTok: count,
+      cacheReadMicrousdPerMTok: count.optional(),
+      cacheWriteMicrousdPerMTok: count.optional(),
       pricedAt: z.string().min(1),
     })
     .optional(),

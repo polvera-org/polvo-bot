@@ -477,15 +477,39 @@ const tokenCount = (v: unknown): number | null => (typeof v === "number" && Numb
 /**
  * The run's tokens from crabagent's `session/prompt` answer (`usage_json`): `inputTokens` are the
  * uncached prompt tokens, and the cache reads and writes (`cachedReadTokens`,
- * `cachedWriteTokens`) are counted apart. Input is all three: every token the model read. Null
- * without the plain counts.
+ * `cachedWriteTokens`) are counted apart. Input is all three: every token the model read. The
+ * cache reads and writes go with it as such, for their own prices (#359). Null without the plain
+ * counts.
  */
-export function crabagentUsage(usage: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
+export function crabagentUsage(
+  usage: Record<string, unknown>,
+): { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } | null {
   const input = tokenCount(usage.inputTokens);
   const output = tokenCount(usage.outputTokens);
   if (input === null || output === null) return null;
-  const cached = (tokenCount(usage.cachedReadTokens) ?? 0) + (tokenCount(usage.cachedWriteTokens) ?? 0);
-  return { inputTokens: input + cached, outputTokens: output };
+  const read = tokenCount(usage.cachedReadTokens);
+  const write = tokenCount(usage.cachedWriteTokens);
+  return {
+    inputTokens: input + (read ?? 0) + (write ?? 0),
+    outputTokens: output,
+    ...(read !== null ? { cacheReadTokens: read } : {}),
+    ...(write !== null ? { cacheWriteTokens: write } : {}),
+  };
+}
+
+/**
+ * One model request's tokens from crabagent's `usage_update`: it sends one after every model answer
+ * (`EventKind::Usage`), with `used` the provider's count of that request and its answer
+ * (`ContextUsage`, crates/sandcrab-agent/src/engine/context.rs). All of it is counted as read: the
+ * update does not split the answer out. Null for a compaction's update (`_meta.sandcrab.compaction`):
+ * it reports the shorter context, and the summary's own request sent its own update. Without these
+ * the engine's guess read the whole context again on every tool call, and crabagent runs an
+ * answer's calls in parallel (#402).
+ */
+export function crabagentRequestUsage(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
+  if (sandcrabOf(update).compaction !== undefined) return null;
+  const used = tokenCount(update.used);
+  return used === null ? null : { inputTokens: used, outputTokens: 0 };
 }
 
 /** Loopback (the model proxy, polvo's MCP server) never goes through the egress proxy. */
@@ -632,6 +656,7 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     appTool: crabagentAppTool,
     describe: crabagentDescribe,
     usage: crabagentUsage,
+    requestUsage: crabagentRequestUsage,
     ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
     stopMessage: crabagentStopMessage,

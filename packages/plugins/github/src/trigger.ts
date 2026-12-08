@@ -313,9 +313,11 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   const synced = runs.filter((r) => r.kind === "sync" && r.headSha === pr.headSha);
   const live = (r: GhRun) => r.headSha === pr.headSha && (r.state === "queued" || r.state === "running");
   if (runs.some((r) => (r.kind === "sync" || r.kind === "fix") && live(r))) return { kind: "wait" };
-  // GitHub's update-branch answers before it moves the head: give it a while.
+  // GitHub's update-branch answers before it moves the head: give it a while. A merge pull request
+  // into a held head (#414, `delivered: "stacked"`) leaves the head as it is: nothing to wait for.
   const now = s.deps.now().getTime();
-  if (synced.some((r) => r.state === "fixed" && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };
+  const moving = (r: GhRun) => r.state === "fixed" && r.delivered !== "stacked";
+  if (synced.some((r) => moving(r) && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };
   if (synced.length) return { kind: "review" };
   let pull: GhPull;
   try {

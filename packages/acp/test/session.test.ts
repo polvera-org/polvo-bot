@@ -5,8 +5,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "@polvo/base";
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
-import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
+import type { HarnessEvent, Redactor, RunRequest } from "@polvo/kernel";
+import { collectRun, createFakeRedactor, createMemoryLogger, removeRunDirs, type MemoryLogger } from "@polvo/kernel/testing";
 
 import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
@@ -261,6 +261,150 @@ describe("opening", () => {
     const { events } = await run(req);
     expect(last(events)).toMatchObject({ kind: "error", fatal: true });
     expect(last(events)).not.toHaveProperty("retry");
+  });
+
+  describe("a failed call says why, in the message and the log (#389)", () => {
+    // The Codex adapter answers any failure inside session/new this way: the generic JSON-RPC
+    // message, and the real error only in `data` (codex-acp 2.12.0 `errorToResult`).
+    const internal = (data?: unknown) => ({ code: -32603, message: "Internal error", ...(data !== undefined ? { data } : {}) });
+    const failing = (method: string, error: Record<string, unknown>, over: Partial<RunRequest> = {}) =>
+      request({ request: over, script: { errors: { [method]: error } } });
+    const warned = (log: MemoryLogger) => log.entries.filter((e) => e.level === "warn" && e.msg === "an agent call failed");
+
+    it("session/new: the cause from `data` reaches the message, and the whole error is logged", async () => {
+      const log = createMemoryLogger();
+      const req = failing("session/new", internal({ details: "Codex did not return any models" }));
+      const { events } = await run(req, { log });
+      expect(events).toEqual([
+        { kind: "error", message: "Test agent could not start a conversation (Internal error: Codex did not return any models).", fatal: true },
+      ]);
+      expect(warned(log)).toEqual([
+        expect.objectContaining({
+          data: {
+            runId: req.runId,
+            harness: "test-acp",
+            method: "session/new",
+            code: -32603,
+            error: "Internal error",
+            details: { details: "Codex did not return any models" },
+          },
+        }),
+      ]);
+    });
+
+    it("the run's MCP token is never in the message or the log", async () => {
+      const log = createMemoryLogger();
+      const data = { details: `mcp server polvo failed: Authorization: Bearer ${TOKEN}`, headers: [`Bearer ${TOKEN}`] };
+      const { events } = await run(failing("session/new", internal(data)), { log });
+      expect(JSON.stringify(events)).not.toContain(TOKEN);
+      expect(log.text()).not.toContain(TOKEN);
+      expect(events[0]).toMatchObject({ message: expect.stringContaining("mcp server polvo failed: Authorization: Bearer [redacted]") });
+      expect(warned(log)).toHaveLength(1);
+    });
+
+    it("a long or many-line cause is one short line in the message; the log keeps it whole", async () => {
+      const log = createMemoryLogger();
+      const details = `first line\n\n  second\tline ${"x".repeat(400)}`;
+      const { events } = await run(failing("session/new", internal({ details })), { log });
+      const message = (events[0] as { message: string }).message;
+      expect(message).toMatch(/^Test agent could not start a conversation \(Internal error: first line second line x+…\)\.$/);
+      expect(message.length).toBeLessThan(300);
+      expect(warned(log)[0]!.data.details).toEqual({ details });
+    });
+
+    it.each([
+      ["a string", "app-server exited", "Internal error: app-server exited"],
+      ["an object with a message", { message: "thread/start failed" }, "Internal error: thread/start failed"],
+      ["another object", { code: 7, reason: "no" }, 'Internal error: {"code":7,"reason":"no"}'],
+      ["nothing", undefined, "Internal error"],
+      ["the same words", "Internal error", "Internal error"],
+    ])("data that is %s", async (_, data, shown) => {
+      const log = createMemoryLogger();
+      const { events } = await run(failing("session/new", internal(data)), { log });
+      expect(events).toEqual([{ kind: "error", message: `Test agent could not start a conversation (${shown}).`, fatal: true }]);
+      expect(warned(log)).toHaveLength(1);
+    });
+
+    it("initialize and resume failures carry their cause too", async () => {
+      const init = await run(failing("initialize", internal({ details: "bad config.toml" })));
+      expect(init.events).toEqual([{ kind: "error", message: "Test agent did not start (Internal error: bad config.toml).", fatal: true }]);
+      const resumed = await run(failing("session/resume", internal({ details: "thread not loaded" }), { conversationId: "sess-9" }));
+      expect(resumed.events).toEqual([
+        { kind: "error", message: "Test agent could not continue the conversation (Internal error: thread not loaded).", fatal: true },
+      ]);
+    });
+
+    it("a sign-in refusal keeps the profile's sentence, and is logged", async () => {
+      const log = createMemoryLogger();
+      const { events } = await run(request({ script: { authRequired: true } }), { log });
+      expect(events).toEqual([{ kind: "error", message: TEST_PROFILE.auth.notSignedIn, fatal: true, retry: false }]);
+      expect(warned(log)).toEqual([expect.objectContaining({ data: expect.objectContaining({ method: "session/new" }) })]);
+    });
+
+    it("a failed prompt carries the cause in its result and is logged", async () => {
+      const log = createMemoryLogger();
+      const req = request({ turn: [{ error: internal({ details: "stream disconnected" }) }] });
+      const { events } = await run(req, { log });
+      expect(last(events)).toMatchObject({ kind: "result", ok: false, stopReason: "error", text: "Internal error: stream disconnected" });
+      expect(warned(log)).toEqual([expect.objectContaining({ data: expect.objectContaining({ method: "session/prompt", code: -32603 }) })]);
+    });
+
+    it("a mode or model the agent refuses is logged with its reason; the message stays polvo's", async () => {
+      for (const method of ["session/set_mode", "session/set_config_option"]) {
+        const log = createMemoryLogger();
+        const req = request({ request: { model: "deep" }, script: { errors: { [method]: internal({ details: "unknown value" }) } } });
+        const { events } = await run(req, { log });
+        expect(last(events)).toMatchObject({ kind: "error", message: expect.stringContaining("did not accept the"), retry: false });
+        expect(warned(log)).toEqual([expect.objectContaining({ data: expect.objectContaining({ method, details: { details: "unknown value" } }) })]);
+      }
+    });
+
+    describe("the space's redactor sees the cause whole, before it is cut to one line", () => {
+      const SECRET = "Zq7vN2pX9wL4mR8tK1yB6cH3jF5gD0sA"; // 32 characters, no token shape
+      /** The fake redactor's stored secrets, plus the engine's rule for a value under a key like `token`. */
+      const redactor = (): Redactor => {
+        const base = createFakeRedactor([SECRET]);
+        const walk = (v: unknown): unknown =>
+          Array.isArray(v) ? v.map(walk)
+          : isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "token" && typeof x === "string" ? "[redacted]" : walk(x)]))
+          : base.redactJson(v);
+        return { ...base, redactJson: <T>(v: T) => walk(v) as T };
+      };
+      const prefixes = Array.from({ length: SECRET.length - 3 }, (_, i) => SECRET.slice(0, i + 4));
+
+      it("a stored secret across the cut shows no part of itself", async () => {
+        expect(SECRET).toHaveLength(32);
+        const details = `${"x".repeat(190)}${SECRET} and more`;
+        const { events } = await run(failing("session/new", internal({ details })), { redact: redactor() });
+        const message = (events[0] as { message: string }).message;
+        // The cause is cut to 200 characters, "…" included: 190 x's, then "[redacted" (9) and "…".
+        expect(message).toMatch(/^Test agent could not start a conversation \(Internal error: x{190}\[redacted…\)\.$/);
+        for (const p of prefixes) expect(message).not.toContain(p);
+      });
+
+      it("a value under a sensitive key is masked before `data` becomes text", async () => {
+        const { events } = await run(failing("session/new", internal({ token: SECRET.toLowerCase(), reason: "no" })), { redact: redactor() });
+        expect(events).toEqual([
+          { kind: "error", message: 'Test agent could not start a conversation (Internal error: {"token":"[redacted]","reason":"no"}).', fatal: true },
+        ]);
+        expect(JSON.stringify(events)).not.toContain(SECRET.toLowerCase().slice(0, 4));
+      });
+
+      it("a failed prompt's result text, message and cause, is redacted too", async () => {
+        const error = { code: -32603, message: `refused ${SECRET}`, data: { details: `${"y".repeat(195)}${SECRET}` } };
+        const { events } = await run(request({ turn: [{ error }] }), { redact: redactor() });
+        const result = last(events) as { kind: string; text: string };
+        expect(result).toMatchObject({ kind: "result", ok: false, stopReason: "error" });
+        expect(result.text.startsWith("refused [redacted]: yyyy")).toBe(true);
+        for (const p of prefixes) expect(result.text).not.toContain(p);
+      });
+    });
+
+    it("a run that works logs no failure", async () => {
+      const log = createMemoryLogger();
+      await run(request(), { log });
+      expect(warned(log)).toEqual([]);
+    });
   });
 
   it("sends the persona, the extra folders, _meta and polvo's MCP server on session/new", async () => {

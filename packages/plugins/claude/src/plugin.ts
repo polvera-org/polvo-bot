@@ -21,6 +21,7 @@ import { delimiter, join } from "node:path";
 import { approvalsFromSettings, approvalsSettingsField } from "@polvo/acp";
 import {
   definePlugin,
+  Redact,
   RunPermissions,
   type Harness,
   type Plugin,
@@ -280,6 +281,7 @@ export function createClaudePlugin(): Plugin {
       bins: acpBins(ctx, host),
       approvals: approvalsFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
+      redact: ctx.services.maybe(Redact),
       space: ctx.space,
       log: ctx.log,
       profile: { sandbox: host.sandbox, buildPath: host.buildPath, extraAllowedTools },
@@ -304,7 +306,8 @@ export function createClaudePlugin(): Plugin {
       apiVersion: 1,
       icon: "terminal-window",
       // `run-permissions`: the `acp` transport asks the owner through it (design §4.1).
-      uses: { services: [RunPermissions.id], secrets: [TOKEN_SLOT], hosts: CLAUDE_MODEL_HOSTS },
+      // `redact`: on `acp`, a failed call's cause is redacted before the run's card shows it.
+      uses: { services: [RunPermissions.id, Redact.id], secrets: [TOKEN_SLOT], hosts: CLAUDE_MODEL_HOSTS },
       summary: "Runs agents on Claude Code, Anthropic's coding agent CLI.",
       description:
         "Agents chat, edit files and run commands through the `claude` CLI on this machine. polvo hands each run its instructions, skills and the app's tools, and reads back text, tool calls, cost and context use. Runs never bypass permissions: file edits in the agent's folder are accepted, a short list of build commands is allowed, and anything else is refused.",

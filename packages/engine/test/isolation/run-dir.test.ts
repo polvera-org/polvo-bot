@@ -1,7 +1,19 @@
 // Removing a run's folder at its end (`removeRunDir`, W1/W13), for real: what the run user made in
 // it, 0700 included, is gone afterwards; a symbolic link the run user planted is removed as a link
 // and what it points at survives. Before, only a fake `removeDirectory` tested this.
-import { chmod, chown, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  chown,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  rmdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -74,34 +86,44 @@ describe.skipIf(!IN_CONTAINER)("isolation: removeRunDir as the run user", () => 
     expect(await readFile(f.files.scratch!, "utf8")).toBe("secret\n");
   });
 });
-// Review N1 and m7: another process of the run user (a second run of the space, a daemon) keeps
-// filling a folder of the run with a tree it opens to everyone (0777, so the host's own pass
-// really walks it) and swapping `a/b` for a link to a folder of the host's, while a second loop
-// of it refills the folder without pause. The run folder is made again and removed, round after
-// round, until the race is shown to have happened, under a generous time cap:
+// Review N1 and m7: another process of the run user (a second run of the space, a daemon) fills a
+// folder of the run with a tree it opens to everyone (0777, so the host's own pass really walks
+// it) and swaps `a/b` for a link to a folder of the host's (the canary).
 //
-// - The control runs the old primitive, a recursive delete by path as the host (Node's `rm`,
-//   kept here only), against the same attacker, until it loses a file of the canary. That proves
-//   the race is real and steers a path walk on this machine.
-// - Then `removeRunDir`, with the attacker in the run's TMPDIR and in a host-owned harness folder
-//   (`cursor-config`, 2770), until the host's own `find` pass has started on attacker content in
-//   ENTERED rounds (a stand-in for setpriv lists the folder, as the host, right after the run
-//   user's pass) and SWAPS links were swapped in. The canary must be whole at the end.
+// - The control (#411: no race, so it cannot lose one) runs the old primitive, a recursive delete
+//   by path as the host, the shape of Node's `rm` (lstat, then read the folder and recurse by
+//   path), written out here so it can be paused. It stops right after it has seen `a/b` as a
+//   folder; the run user, a process of its own, swaps `a/b` for a link with the same commands
+//   the attacker below uses; the walk goes on and empties the canary through the link. That
+//   proves, every time, that this machine's walls let the run user make that swap in a run folder
+//   and that it steers a path walk: what the tests below must withstand.
+// - Then `removeRunDir`, with an attacker that keeps filling and swapping (a second loop refills
+//   without pause) in the run's TMPDIR and in a host-owned harness folder (`cursor-config`, 2770).
+//   The run folder is made again and removed, round after round, until the host's own `find`
+//   pass has started on attacker content in ENTERED rounds (a stand-in for setpriv lists the
+//   folder, as the host, right after the run user's pass) and SWAPS links were swapped in, under a
+//   generous time cap. The canary must be whole at the end. These need no race won: the counts
+//   come in a few seconds (3.8 to 5.4 s seen in CI).
 //
-// Each fails only when its cap passes first. What it does not prove: that no interleaving at all
-// can steer `find`. That rests on how GNU find walks (fts: O_NOFOLLOW opens relative to the
-// parent's fd, unlinkat), not on this test.
-//
-// Measured in the development stack's container (Docker Desktop, arm64), this file's logic run by
-// hand: the control lost canary files within 2.6 to 3.9 s; removeRunDir reached its counts within
-// 2.6 to 5.4 s (180 to 384 rounds, 104 to 220 swaps), canary whole every time.
+// What it does not prove: that no interleaving at all can steer `find`. That rests on how GNU find
+// walks (fts: O_NOFOLLOW opens relative to the parent's fd, unlinkat), not on this test.
 const FILES = 50;
 const ENTERED = 20;
 const SWAPS = 50;
+/** `$1` the folder, `$files` the names: the tree a path walk through the swapped link would meet. */
+const FILL = [
+  'mkdir -m 0777 "$1/a" "$1/a/b" "$1/a/b/c"',
+  'chmod 0777 "$1/a" "$1/a/b" "$1/a/b/c"',
+  '(cd "$1/a/b/c" && touch $files)',
+];
+/** `$1` the folder, `$2` the canary: `a/b` becomes a link to it. */
+const SWAP = 'mv "$1/a/b" "$1/a/old" && ln -s "$2" "$1/a/b"';
+/** `$4` the count: the canary's file names, in `$files`. */
+const NAMES = 'files=""; i=0; while [ $i -lt $4 ]; do files="$files f$i"; i=$((i + 1)); done';
 const SWAPPER = [
   "n=0",
   "end=$(( $(date +%s) + $3 ))",
-  'files=""; i=0; while [ $i -lt $4 ]; do files="$files f$i"; i=$((i + 1)); done',
+  NAMES,
   // A function's $1.. are its own arguments: keep the control folder in a variable.
   "ctl=$5",
   'go() { [ ! -e "$ctl/stop" ] && [ "$(date +%s)" -lt "$end" ]; }',
@@ -109,16 +131,33 @@ const SWAPPER = [
   '( while go; do mkdir -m 0777 "$1/z"; chmod 0777 "$1/z"; touch "$1/z/f" "$1/y"; sleep 0.01; done ) 2>/dev/null &',
   "while go; do",
   '  chmod 0777 "$1"',
-  '  mkdir -m 0777 "$1/a" "$1/a/b" "$1/a/b/c"',
-  '  chmod 0777 "$1/a" "$1/a/b" "$1/a/b/c"',
-  '  (cd "$1/a/b/c" && touch $files)',
-  '  mv "$1/a/b" "$1/a/old" && ln -s "$2" "$1/a/b" && n=$((n + 1)) && echo "$n" > "$ctl/swaps" && sleep 0.02',
+  ...FILL.map((l) => `  ${l}`),
+  `  ${SWAP} && n=$((n + 1)) && echo "$n" > "$ctl/swaps" && sleep 0.02`,
   '  rm -f "$1/a/b"; mv "$1/a/old" "$1/a/x"; rm -rf "$1/a/x"',
   "done 2>/dev/null",
   "wait",
   'echo "$n"',
   "exit 0",
 ].join("\n");
+
+/**
+ * The old primitive, as the host: a recursive delete by path that checks each entry with `lstat`
+ * (a link is unlinked, never followed), then reads a folder and recurses into its entries by
+ * path. `seen` is awaited after a folder passed its check and before it is read: the window a
+ * swap mid-walk uses. Errors are skipped, as `rm`'s `force` does.
+ */
+async function deleteByPath(p: string, seen: (dir: string) => Promise<void>): Promise<void> {
+  const st = await lstat(p).catch(() => null);
+  if (!st) return;
+  if (!st.isDirectory()) {
+    await unlink(p).catch(() => undefined);
+    return;
+  }
+  await seen(p);
+  for (const name of await readdir(p).catch(() => [] as string[]))
+    await deleteByPath(path.join(p, name), seen);
+  await rmdir(p).catch(() => undefined);
+}
 
 /** A folder of the host's, as a path walk through the swapped link would meet it: `c/f<i>`. */
 async function makeCanary(): Promise<string> {
@@ -253,20 +292,24 @@ describe.skipIf(!IN_CONTAINER)(
       const f = await buildSpace(A);
       made.push(f);
       const canary = await makeCanary();
-      const r = await race({
-        runDir: f.dirs.runDir!,
-        dir: path.join(f.dirs.runDir!, "cursor-config"),
-        canary,
-        capSeconds: 60,
-        remove: () => rm(f.dirs.runDir!, { recursive: true, force: true }).catch(() => undefined),
-        enough: async () => (await canaryLeft(canary)) < FILES,
+      const runDir = f.dirs.runDir!;
+      await makeRunDir(runDir);
+      const cfg = path.join(runDir, "cursor-config");
+      const fill = await shAs(A, [NAMES, ...FILL].join("\n"), cfg, canary, "", String(FILES));
+      expect(fill.error, fill.stderr).toBeNull();
+
+      const swaps: { error: string | null; stderr: string }[] = [];
+      await deleteByPath(runDir, async (dir) => {
+        if (dir === path.join(cfg, "a", "b")) swaps.push(await shAs(A, SWAP, cfg, canary));
       });
-      expect(r.error, r.stderr).toBeNull();
-      // Capped: the race on this machine never steered the old delete, so the tests below would
-      // prove nothing here. Say so; do not loosen it.
-      expect(r.capped, `canary intact after ${r.rounds} rounds, ${r.swaps} swaps`).toBe(false);
-      expect(await canaryLeft(canary)).toBeLessThan(FILES);
-    }, 120_000);
+
+      // The walk reached `a/b` once, and the run user's swap went through: if not, the walls
+      // changed and the tests below would prove nothing here. Say so; do not loosen it.
+      expect(swaps).toHaveLength(1);
+      expect(swaps[0]!.error, swaps[0]!.stderr).toBeNull();
+      expect(await canaryLeft(canary), "the walk went on through the link into the canary").toBe(0);
+      await removeRunDir(runDir, A, true, workspaces);
+    }, 60_000);
 
     for (const where of ["tmp", "cursor-config"]) {
       it(`removeRunDir never steers into the canary (attacker in ${where})`, async () => {

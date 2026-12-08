@@ -423,8 +423,8 @@ both.
       description says what was looked at and what was not.
 - [ ] No secret, key, token or personal path is in the code, the tests, the fixtures or the logs
       you paste.
-- [ ] Docs are updated where behaviour changed, and [CHANGELOG.md](CHANGELOG.md) has a line under
-      "Unreleased".
+- [ ] Docs are updated where behaviour changed, and a user-visible change has its own entry in
+      [changes/](changes/README.md) (not a line in CHANGELOG.md).
 - [ ] You have agreed to the CLA (below).
 
 ## The contributor licence agreement

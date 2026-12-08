@@ -11,7 +11,10 @@
 // the PR opens as a draft that says no checks ran. With `landFixes: "own_prs"` in that preset, a
 // fix whose checks are all green, on a PR the bot opened from a branch Polvo's server named
 // (`polvo/*`, `agent/*`), lands on that branch as one commit instead (design §2.2, `deliver.ts`);
-// everywhere else it stays a stacked PR. The `answered` scope (design §2.4) fixes the questions
+// everywhere else it stays a stacked PR. A head the loop may not push to (#226: the default, a
+// protected or a version branch, or one whose landing push GitHub refused as protected) is no
+// refusal: its fix goes out as a PR into that head whatever `landFixes` says, and the reviewed PR
+// gets a comment with the findings and a link to it. The `answered` scope (design §2.4) fixes the questions
 // the trigger fired with, each with the owner's answer as marked data, on the PR's current head
 // (`headSha`), and marks them fixed only once the fix is delivered; a round that failed asks them
 // again (`settleAnswers`); one refused before it started fires again later (`deferAnswers`). The
@@ -67,8 +70,13 @@ import {
   landing,
   NOT_LANDED_DEPENDENCIES,
   NOT_LANDED_SAME_REPO,
+  HOLD_WORDS,
+  holdOf,
+  pushRefusedAsProtected,
+  readHead,
   resolves,
   roundsText,
+  type HeadHold,
   sayLanded,
   sayRoundsUsed,
   sayFixStop,
@@ -86,7 +94,7 @@ export { modelForTry } from "./fix-checks.js";
 import { guardFix } from "./fix-patch.js";
 import { failuresGiven, FIX_ESTIMATE_MICROUSD, firstFailures, nextAttempt, startAttempt, workspaceOf } from "./fix-try.js";
 export { FIX_ESTIMATE_MICROUSD } from "./fix-try.js";
-import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixPrChecks } from "./markdown.js";
+import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixInto, type FixPrChecks } from "./markdown.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -249,24 +257,17 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (daily.fixes >= cfg.fixesPerDay)
     return f.end("skipped", "daily_cap", `Today's ${cfg.fixesPerDay} fix runs for this repo are used. More tomorrow.`);
 
-  let target: { repoDefault: string; protected: boolean };
+  // A head the loop may not push to (the default, a protected or a version branch) is no refusal
+  // here (#226): the fix goes out as a pull request into that head (`finish`, `readHead`).
   try {
     const repo = await withApi(s, (api) => api.repo(review.fullName));
     if (await cannotPush(s, repo))
       return f.end("failed", "token_problem", "The token can't push to this repository. On GitHub, give it Contents: Read and write.");
-    const branch = await withApi(s, (api) => api.branch(review.fullName, pull.head.ref));
-    target = { repoDefault: repo.default_branch, protected: branch.protected };
   } catch (err) {
     if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden"))
       return f.end("failed", "token_problem", err.message);
     throw err;
   }
-  if (pull.head.ref === target.repoDefault || target.protected)
-    return f.end(
-      "escalated",
-      "fix_refused",
-      `[auto-fix] opens fix PRs only into a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === target.repoDefault ? "the default" : "a protected"} branch.`,
-    );
 
   // `noChecks: "refuse"`: no fix without checks, except in development mode, where none ever run.
   const ready = ctx.services.maybe(Sandbox)?.available();
@@ -479,11 +480,17 @@ async function finish(
   // 5. Deliver. Landing first (design §2.2): only "Review and fix issues" with `landFixes` on, all
   // checks green, the bot's own PR on a branch Polvo's server named; anything else is a stacked
   // PR into the PR's own branch (G8), a draft when no check ran or a broken check stayed broken.
-  let land = await landing(f, pull, ci || (checks.kind === "ran" && isGreen(rows)));
-  if (land.kind === "refuse") return settle("escalated", "fix_refused", land.message, { attempts: attempt, ...ledger });
+  // A head the loop may not push to (#226: `HeadHold`, read now; unreadable, its name alone) never
+  // lands: it gets a PR into it whatever `landFixes` says, and so does one whose landing push
+  // GitHub refuses as protected.
+  const head = await readHead(f, pull.head.ref);
+  let hold: HeadHold | null = head ? head.hold : holdOf(pull.head.ref, null, null);
+  let land = await landing(f, pull, ci || (checks.kind === "ran" && isGreen(rows)), head);
   /** Set when the engine would not land the fix (review M3) and it went out as a stacked PR. */
   let notLanded: string | null = null;
-  const draft = checks.kind !== "ran" || brokenAfterTries;
+  // A held head's fix PR is what GitHub CI checks when CI decides: not a draft, which CI skips.
+  const draftOf = () => (checks.kind !== "ran" && !(hold && checks.kind === "ci")) || brokenAfterTries;
+  const into = (): { into?: FixInto } => (hold ? { into: { branch: pull.head.ref, held: HOLD_WORDS[hold] } } : {});
   const prChecks: FixPrChecks =
     checks.kind === "ran" ? { kind: "ran", rows, tries: attempt, brokenAfterTries } : { kind: checks.kind };
   const bodyOf = (o: { landed?: { sha: string; branch: string; opened: boolean }; stopped?: string } = {}) =>
@@ -494,6 +501,7 @@ async function finish(
       checks: prChecks,
       ledgerId: row.id,
       redact: redactorOf(ctx.services),
+      ...into(),
       ...o,
     });
   const already = verdict?.alreadyFailing ?? [];
@@ -506,7 +514,7 @@ async function finish(
     await sayStopped(f, row.id, bodyOf({ stopped: why }));
     return settle("escalated", reason, `${why} Nothing was pushed.`, { attempts: attempt, ...ledger });
   };
-  if (land.kind === "stacked" && !sidePrAllowed(cfg)) {
+  if (land.kind === "stacked" && !sidePrAllowed(cfg) && !hold) {
     const unchecked = checks.kind === "dev_mode" ? DEV_MODE_CHECKS : checks.kind === "ci" ? "its branch could not be read before landing." : NO_CHECKS;
     if (checks.kind !== "ran") return stopWithoutPr("checks_failed", `The fix was not added to ${pull.head.ref}: ${unchecked}`);
     // Posted on GitHub: host words only, never a test name read from the output.
@@ -522,20 +530,29 @@ async function finish(
       title: fixTitle(review.prNumber),
       body: land.kind === "land" ? "" : bodyOf(),
       expectHeadSha: review.headSha,
-      ...(land.kind === "land" ? { mode: "land" as const, defaultBranch: land.defaultBranch, ...(land.anyBranch ? { anyBranch: true } : {}) } : draft ? { draft: true } : {}),
+      ...(land.kind === "land" ? { mode: "land" as const, defaultBranch: land.defaultBranch, ...(land.anyBranch ? { anyBranch: true } : {}) } : draftOf() ? { draft: true } : {}),
     });
   let published: { prUrl: string | null; prNumber: number | null; pushedSha: string } | null = null;
   try {
     try {
       published = await publish();
     } catch (err) {
-      // A dependency or lockfile change never lands (review M3): it goes out as a stacked PR the
-      // owner merges, which is the gate landing would skip; under `same_repo`, nowhere.
-      if (land.kind !== "land" || (err as { detail?: { reason?: string } }).detail?.reason !== "dependencies") throw err;
-      if (sidePrAllowed(cfg)) {
-        notLanded = NOT_LANDED_DEPENDENCIES;
+      if (land.kind !== "land") throw err;
+      if (pushRefusedAsProtected(err)) {
+        // GitHub protects the head where its branch read did not say so (a ruleset): a PR into it.
+        ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: the landing push was refused as protected; opening a fix PR into the head");
+        hold = "protected";
         land = { kind: "stacked" };
         published = await publish();
+      } else {
+        // A dependency or lockfile change never lands (review M3): it goes out as a stacked PR the
+        // owner merges, which is the gate landing would skip; under `same_repo`, nowhere.
+        if ((err as { detail?: { reason?: string } }).detail?.reason !== "dependencies") throw err;
+        if (sidePrAllowed(cfg)) {
+          notLanded = NOT_LANDED_DEPENDENCIES;
+          land = { kind: "stacked" };
+          published = await publish();
+        }
       }
     }
   } catch (err) {
@@ -585,14 +602,21 @@ async function finish(
       ...ledger,
     });
   }
+  const draft = draftOf();
+  const fixPr = published.prNumber ? ` #${published.prNumber}` : "";
   await f.audit("github.fix.push", row, { branch: row.fixBranch, pushedSha: published.pushedSha });
   if (published.prUrl) await f.audit("github.fix.pr", row, { fixPr: published.prUrl, draft });
   await withApi(s, (api) =>
-    api.comment(review.fullName, review.prNumber, buildFixReply({ fixPrNumber: published.prNumber, draft, ledgerId: row.id })),
+    api.comment(
+      review.fullName,
+      review.prNumber,
+      buildFixReply({ fixPrNumber: published.prNumber, draft, ledgerId: row.id, ...(hold ? { into: { ...into().into!, findings: f.findings, redact: redactorOf(ctx.services) } } : {}) }),
+    ),
   ).catch((err: unknown) => ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: could not link the fix PR on the review"));
+  const intoText = hold ? ` into ${pull.head.ref}, ${HOLD_WORDS[hold]} [auto-fix] does not push to` : "";
   const opened = `${published.prUrl
-    ? `Opened ${draft ? "a draft " : ""}fix PR${published.prNumber ? ` #${published.prNumber}` : ""}.`
-    : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request could not be opened.`}${notLanded ? ` ${notLanded}` : ""}`;
+    ? `Opened ${draft ? "a draft " : ""}fix PR${fixPr}${intoText}.`
+    : `Pushed ${row.fixBranch ?? "the fix branch"}; the pull request${hold ? ` into ${pull.head.ref}` : ""} could not be opened.`}${notLanded ? ` ${notLanded}` : ""}`;
   const patch: Patch = { fixPrUrl: published.prUrl, attempts: attempt, delivered: draft ? "draft" : "stacked", ...ledger };
   if (checks.kind === "dev_mode") return settle("fixed", null, `${opened} ${DEV_MODE_CHECKS}`, patch);
   if (checks.kind === "none") return settle("fixed", null, `${opened} ${NO_CHECKS}`, patch);

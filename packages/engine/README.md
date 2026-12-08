@@ -225,9 +225,12 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
   MTok). Every conversion rounds up. Until the harness shows the model at work (any event but
   `conversation` and `error`), the `engine` tier counts 0 tokens: a run refused or failed before
   it started costs nothing. `snapshot().estimated` is the label to carry to `usage` events,
-  `runs.cost_estimated` and the report. `snapshot().tier` says which tier the figure came from.
+  `runs.cost_estimated` and the report. `snapshot().tier` says which tier the figure came from;
+  the usage tier is `requests` while only `usage` deltas (one per model request) have come, and
+  `tokens` once the harness sends its `total`, which replaces them.
 - **Run meter**: own + tool + delegated; fires `onCap` once with `BUDGET_END`, `onWarn` once at
-  80 %. `setOwn(microusd, estimated, tier)` ranks the sources `engine` < `tokens` < `reported`: a
+  80 %. `setOwn(microusd, estimated, tier)` ranks the sources `engine` < `requests` < `tokens` <
+  `reported`: a
   better source replaces the run's own figure, lower or not; the same or a worse source only raises
   it (a fresh-chat retry's new estimator on top of the first attempt's figure). A cap once reached
   stays reached. `addDelegated` takes a negative change too: when a child's figure comes in lower,

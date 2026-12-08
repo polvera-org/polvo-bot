@@ -11,6 +11,10 @@
 //   up to `attempts`), and lands it with `publishFix` merge: parents exactly [head, base], every
 //   guarded path as the base has it, a leased fast-forward of the head. Counts as a fix run of the
 //   day. What cannot be resolved this way escalates (`base_conflict`) with one comment on the PR.
+// - a head the loop may not push to (#414, `holdOf`: the default, a protected or a version branch,
+//   whatever `landFixes` says): nothing lands on it. Behind: a merge pull request into it and one
+//   comment linking it (`sync-into.ts`); in conflict, or held only by the time the merge would
+//   land: one comment naming the conflict. No `needs-human` stop.
 // Where GitHub CI checks what lands and GitHub did not start it on the head, or its workflow runs
 // could not be read there, the sync waits for CI (`ci_not_run`, `ci-pause.ts`); the CI watch starts
 // it again once CI runs.
@@ -32,7 +36,7 @@ import { checkFailuresPrompt, checksOutcome, failuresOf, ledgerChecks, saveBasel
 import { ciPaused } from "./ci-pause.js";
 import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { TOKEN_SLOT } from "./connection.js";
-import { cannotPush, ciGated, isOwnBranch, openedByPolvo, sayStop } from "./deliver.js";
+import { cannotPush, ciGated, holdOf, isOwnBranch, openedByPolvo, pushRefusedAsProtected, sayStop, type HeadHold } from "./deliver.js";
 import { cloneUrlOf } from "./env.js";
 import { names, runChecks } from "./fix-checks.js";
 import { claimHead } from "./head-claim.js";
@@ -42,6 +46,7 @@ import { syncPrompt } from "./prompt.js";
 import { UNTRUSTED_HARNESSES } from "./review.js";
 import { botIdOrNull, emitRun, markOf, pauseOf, withApi, type Scope } from "./scope.js";
 import { dayOf } from "./store.js";
+import { conflictComment, conflictKeys, conflictText, mergeInto, mergePrComment, mergePrText, sayOnce } from "./sync-into.js";
 
 type Ctx = NodeRunContext<GithubSyncNodeConfig>;
 type Result = NodeResult<GithubSyncNodeOutput>;
@@ -116,12 +121,19 @@ class Sync {
     };
   }
 
-  async end(state: "skipped" | "failed" | "escalated", reason: GithubRunReason, message: string): Promise<Result> {
+  /** `said`: what the PR is told once the row is there, instead of the stop of an escalation. */
+  async end(
+    state: Ended,
+    reason: GithubRunReason | null,
+    message: string,
+    o: { patch?: Patch; said?: (row: GhRun) => Promise<void> } = {},
+  ): Promise<Result> {
     try {
-      const row = await insertGhRun(this.s.space, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}) });
+      const row = await insertGhRun(this.s.space, { ...this.base(), state, reason, message, finishedAt: this.s.deps.now(), ...(state === "escalated" ? { needsHuman: 1 } : {}), ...o.patch });
       emitRun(this.s, row);
-      await this.audit("github.run.skip", row, { reason });
-      if (state === "escalated") await sayStuck(this, row.id, message);
+      await this.audit(state === "fixed" ? "github.sync.merge_pr" : "github.run.skip", row, { reason });
+      if (o.said) await o.said(row);
+      else if (state === "escalated") await sayStuck(this, row.id, message);
       return answer(row);
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -166,22 +178,57 @@ async function sayStuck(y: Sync, ledgerId: string, why: string): Promise<void> {
   await sayStop(s, y.ctx, { fullName: cfg.repo, prNumber: cfg.prNumber }, { marker, body });
 }
 
-/** Whether this pull request's branch is one a sync may change, as a fix may land on it. Null: yes. */
-async function mayChange(y: Sync, pull: GhPull): Promise<string | null> {
+/**
+ * Whether this pull request's branch is one a sync may change, as a fix may land on it. Null: yes.
+ * `hold`: a head the loop never pushes to (#414), whatever `landFixes` says; it gets a merge pull
+ * request into it instead, which needs a token that may push all the same.
+ */
+async function mayChange(y: Sync, pull: GhPull): Promise<{ refused: string } | { hold: HeadHold } | null> {
   const { s, cfg } = y;
   const ask = "Update it on GitHub.";
-  if (cfg.landFixes === "never") return `this automation does not change pull request branches. ${ask}`;
   const repo = await withApi(s, (api) => api.repo(cfg.repo));
-  if (await cannotPush(s, repo)) return `the token cannot push to this repository. ${ask}`;
+  if (await cannotPush(s, repo)) return { refused: `the token cannot push to this repository. ${ask}` };
   const branch = await withApi(s, (api) => api.branch(cfg.repo, pull.head.ref));
-  if (pull.head.ref === repo.default_branch || branch.protected)
-    return `${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch. ${ask}`;
+  const hold = holdOf(pull.head.ref, repo, branch);
+  if (hold) return { hold };
+  if (cfg.landFixes === "never") return { refused: `this automation does not change pull request branches. ${ask}` };
   if (cfg.landFixes === "own_prs") {
     const bot = await botIdOrNull(s);
     const own = bot !== null && pull.user?.id === bot && isOwnBranch(pull.head.ref) && (await openedByPolvo(s, cfg.repo, pull));
-    if (!own) return `[auto-fix] changes only the pull requests it opened. ${ask}`;
+    if (!own) return { refused: `[auto-fix] changes only the pull requests it opened. ${ask}` };
   }
   return null;
+}
+
+/** The held head and the base, as `sync-into.ts` reads them. */
+const intoOf = (y: Sync, pull: GhPull, hold: HeadHold) => ({ repo: y.cfg.repo, prNumber: y.cfg.prNumber, baseSha: y.cfg.baseSha.toLowerCase(), pull, hold });
+
+/** A held head in conflict with its base: a skipped row and one comment naming it, once per head. */
+const conflictSaid = (y: Sync, pull: GhPull, hold: HeadHold) => async (row: GhRun) =>
+  sayOnce(y.s, y.ctx.log, y.cfg, {
+    keys: conflictKeys(row.headSha, SYNC_MARKER_PREFIX),
+    body: conflictComment(intoOf(y, pull, hold), row.headSha, syncMarker(row.id)),
+  });
+
+/** A held head (#414): the merge pull request into it when it is only behind, else the comment. */
+async function syncHeld(y: Sync, pull: GhPull, state: "behind" | "dirty", hold: HeadHold): Promise<Result> {
+  const into = intoOf(y, pull, hold);
+  if (state === "dirty") return y.end("skipped", null, conflictText(into), { said: conflictSaid(y, pull, hold) });
+  let merge;
+  try {
+    merge = await mergeInto(y.s, into);
+  } catch (err) {
+    if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return y.end("failed", "token_problem", err.message);
+    return y.end("failed", "push_failed", `GitHub did not open the merge PR into ${pull.head.ref}: ${shortError(err)}`);
+  }
+  const opened = merge.kind === "opened" ? merge.number : null;
+  return y.end("fixed", null, mergePrText(into, merge), {
+    patch: { delivered: "stacked", fixPrUrl: merge.url },
+    // Linked once, when it opens: a merge PR moved forward was linked then.
+    ...(opened !== null
+      ? { said: (row: GhRun) => sayOnce(y.s, y.ctx.log, y.cfg, { keys: [syncMarker(row.id)], body: mergePrComment(into, opened, syncMarker(row.id)) }) }
+      : {}),
+  });
 }
 
 /** The gate, then GitHub's update-branch or the edit run that resolves the conflicts. */
@@ -213,18 +260,20 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
   const state = pull.mergeable_state;
   if (state !== "behind" && state !== "dirty")
     return y.end("skipped", "nothing_to_fix", "The pull request is not behind its base and has no conflict with it.");
-  // GitHub CI checks the merge and did not run on this head, or cannot be read there: the sync
-  // waits for it (`ci-pause.ts`).
-  const pause = await ciPaused(s, cfg, { fullName: cfg.repo, prNumber: cfg.prNumber, headSha: head }, ctx.log);
-  if (pause) return y.end("skipped", "ci_not_run", pause.text);
-  let refused: string | null;
+  let gate: Awaited<ReturnType<typeof mayChange>>;
   try {
-    refused = await mayChange(y, pull);
+    gate = await mayChange(y, pull);
   } catch (err) {
     if (isGithubError(err) && (err.kind === "unauthorized" || err.kind === "forbidden")) return y.end("failed", "token_problem", err.message);
     throw err;
   }
-  if (refused) return y.end("escalated", "base_conflict", `${state === "dirty" ? "It conflicts with its base" : "It is behind its base"}, and ${refused}`);
+  // Nothing lands on a held head, so its CI does not hold the merge pull request back.
+  if (gate && "hold" in gate) return syncHeld(y, pull, state, gate.hold);
+  // GitHub CI checks the merge and did not run on this head, or cannot be read there: the sync
+  // waits for it (`ci-pause.ts`).
+  const pause = await ciPaused(s, cfg, { fullName: cfg.repo, prNumber: cfg.prNumber, headSha: head }, ctx.log);
+  if (pause) return y.end("skipped", "ci_not_run", pause.text);
+  if (gate) return y.end("escalated", "base_conflict", `${state === "dirty" ? "It conflicts with its base" : "It is behind its base"}, and ${gate.refused}`);
   if (state === "dirty") {
     const budget = await ctx.services.get(Budget).check(s.space, { agentId: cfg.agentId, estimateMicrousd: FIX_ESTIMATE_MICROUSD });
     if (!budget.ok) return y.end("skipped", "budget", "The budget for this agent or the space is used up.");
@@ -297,7 +346,7 @@ function startFailure(err: unknown): [Ended, GithubRunReason, string] {
 async function settleRow(
   y: Sync,
   row: GhRun,
-  o: { state: Ended; reason: GithubRunReason | null; message: string; patch?: Patch },
+  o: { state: Ended; reason: GithubRunReason | null; message: string; patch?: Patch; said?: (row: GhRun) => Promise<void> },
 ): Promise<Result> {
   const { s } = y;
   const { state, reason, message, patch = {} } = o;
@@ -306,7 +355,8 @@ async function settleRow(
   if (!done) throw new Error("The sync's ledger row is gone.");
   emitRun(s, done);
   if (state !== "fixed") await y.audit("github.run.skip", done, { reason });
-  if (state === "escalated") await sayStuck(y, done.id, message);
+  if (o.said) await o.said(done);
+  else if (state === "escalated") await sayStuck(y, done.id, message);
   return answer(done);
 }
 
@@ -373,10 +423,14 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
     managed.discardFix(s.space, { pluginId: PLUGIN_ID, sessionId }).catch((err: unknown) => {
       ctx.log.warn({ err, repo: cfg.repo, pr: cfg.prNumber, sessionId }, "github: could not remove a sync checkout");
     });
-  const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}) => {
+  const settle = async (state: Ended, reason: GithubRunReason | null, message: string, patch: Patch = {}, said?: (row: GhRun) => Promise<void>) => {
     await discard();
-    return settleRow(y, row, { state, reason, message, patch: { costUsd, attempts: attempt, ...patch } });
+    return settleRow(y, row, { state, reason, message, patch: { costUsd, attempts: attempt, ...patch }, ...(said ? { said } : {}) });
   };
+  // The head became one the loop may not push to while the run went (#414): the merge is thrown
+  // away and the conflict is the owner's, said once, as when it was held from the start.
+  const heldNow = (pull: GhPull, hold: HeadHold, ledger: Patch) =>
+    settle("skipped", null, conflictText({ pull, hold }), ledger, conflictSaid(y, pull, hold));
   if (outcome.state !== "succeeded")
     return settle("failed", "harness_error", `The sync run ended ${outcome.state}${outcome.endReason ? ` (${outcome.endReason})` : ""}.`);
   if (await pauseOf(s, cfg.repo)) return settle("skipped", "paused", "Paused before the merge was pushed.");
@@ -424,8 +478,9 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   }
   if (isFork(pull) || pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
-  const refused = await mayChange(y, pull).catch((err: unknown) => `its branch could not be read (${shortError(err)}).`);
-  if (refused) return settle("escalated", "base_conflict", `The merge was not pushed: ${refused}`, ledger);
+  const may = await mayChange(y, pull).catch((err: unknown) => ({ refused: `its branch could not be read (${shortError(err)}).` }));
+  if (may && "hold" in may) return heldNow(pull, may.hold, ledger);
+  if (may) return settle("escalated", "base_conflict", `The merge was not pushed: ${may.refused}`, ledger);
   const repo = await withApi(s, (api) => api.repo(cfg.repo));
   let pushed: string;
   try {
@@ -444,6 +499,8 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   } catch (err) {
     const e = err as { code?: string; detail?: { reason?: string } };
     if (e.detail?.reason === "head_moved") return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
+    // GitHub protects the head where its branch read did not say so (a ruleset).
+    if (pushRefusedAsProtected(err)) return heldNow(pull, "protected", ledger);
     if (e.code === "refused") return settle("escalated", "base_conflict", `The merge was not pushed: ${shortError(err)}`, ledger);
     return settle("failed", "push_failed", shortError(err), ledger);
   }

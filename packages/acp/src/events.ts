@@ -366,6 +366,11 @@ function usageEvents({ update, profile, req }: MapInput): HarnessEvent[] {
     const compacted = profile.compaction?.(update) ?? null;
     if (compacted) out.unshift({ kind: "compacted", ...compacted });
   }
+  const request = profile.requestUsage?.(update) ?? null;
+  const input = count(request?.inputTokens);
+  const output = count(request?.outputTokens);
+  if (input !== null && output !== null)
+    out.push({ kind: "usage", inputTokens: input, outputTokens: output, mode: "delta" });
   const usd = profile.cost?.(update, req) ?? null;
   if (usd !== null && Number.isFinite(usd))
     out.push({ kind: "cost", microusd: Math.max(0, Math.round(usd * 1e6)), mode: "total", estimated: false });
@@ -398,5 +403,17 @@ export function usageOfPrompt(answer: Record<string, unknown>, profile?: Pick<Ac
   const input = count(own ? own.inputTokens : (usage.inputTokens ?? usage.input_tokens));
   const output = count(own ? own.outputTokens : (usage.outputTokens ?? usage.output_tokens));
   if (input === null || output === null) return [];
-  return [{ kind: "usage", inputTokens: input, outputTokens: output, mode: "total" }];
+  // The cache reads and writes inside the input, where the profile counts them apart (#359).
+  const read = count(own?.cacheReadTokens);
+  const write = count(own?.cacheWriteTokens);
+  return [
+    {
+      kind: "usage",
+      inputTokens: input,
+      outputTokens: output,
+      ...(read !== null ? { cacheReadTokens: read } : {}),
+      ...(write !== null ? { cacheWriteTokens: write } : {}),
+      mode: "total",
+    },
+  ];
 }

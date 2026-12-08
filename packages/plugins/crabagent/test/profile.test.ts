@@ -40,6 +40,7 @@ import {
   crabagentCompaction,
   crabagentCost,
   crabagentUsage,
+  crabagentRequestUsage,
   crabagentDescribe,
   crabagentProfile,
   crabagentStopMessage,
@@ -487,16 +488,65 @@ describe("tokens", () => {
   it("input is every token the model read: uncached, cache reads and cache writes", async () => {
     const req = request({ turn: [say("Done."), { stop: "end_turn", usage: answer }] });
     const { events } = await run(req);
+    // The cache reads and writes inside it are split out, for their own prices (#359).
     expect(events.filter((e) => e.kind === "usage")).toEqual([
-      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, mode: "total" },
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, cacheReadTokens: 41_500, cacheWriteTokens: 9_300, mode: "total" },
     ]);
   });
 
   it("reads an answer without the cache counts, and none without the plain ones", () => {
     expect(crabagentUsage({ inputTokens: 10, outputTokens: 2 })).toEqual({ inputTokens: 10, outputTokens: 2 });
     expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: -1, cachedWriteTokens: "3" })).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: 5 })).toEqual({ inputTokens: 15, outputTokens: 2, cacheReadTokens: 5 });
     expect(crabagentUsage({ outputTokens: 2, cachedReadTokens: 5 })).toBeNull();
     expect(crabagentUsage({ inputTokens: 10 })).toBeNull();
+  });
+
+  // #402: crabagent sends one `usage_update` per model request (`EventKind::Usage`), then runs that
+  // answer's tool calls in parallel. The engine's own guess reads the whole context again on every
+  // tool call (ACP's only "turn"), so three parallel searches were charged three reads of one
+  // request, and the run's tokens only came with the answer, after the cap had stopped it.
+  it("counts each model request once, as it happens, whatever its tool calls", async () => {
+    const window = (used: number, extra: Record<string, unknown> = {}) => ({ update: { sessionUpdate: "usage_update", used, size: 128_000, ...extra } });
+    const call = (id: string) => [
+      { update: { sessionUpdate: "tool_call", toolCallId: id, title: `search ${id}`, kind: "search", status: "in_progress" } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: id, status: "completed" } },
+    ];
+    const compaction = { reason: "auto", tokensBefore: 30_000, tokensAfter: 9_000 };
+    const profile = profileOf({ provider: "opencode" });
+    const req = request({
+      profile,
+      request: { model: "kimi-k3" },
+      turn: [
+        window(20_000),
+        ...call("a"),
+        ...call("b"),
+        ...call("c"),
+        window(30_000),
+        ...call("d"),
+        ...call("e"),
+        // A compaction is no request of its own: its summary request sent its own update.
+        window(9_000, { _meta: { sandcrab: { compaction } } }),
+        window(12_000),
+        say("Done."),
+        { stop: "end_turn", usage: answer },
+      ],
+    });
+    const { events } = await run(req, { profile });
+    expect(events.filter((e) => e.kind === "turn")).toHaveLength(5);
+    expect(events.filter((e) => e.kind === "usage")).toEqual([
+      { kind: "usage", inputTokens: 20_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 30_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 12_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, cacheReadTokens: 41_500, cacheWriteTokens: 9_300, mode: "total" },
+    ]);
+  });
+
+  it("reads a request's tokens from `used`, never from a compaction or a bad count", () => {
+    expect(crabagentRequestUsage({ used: 1200, size: 200_000 })).toEqual({ inputTokens: 1200, outputTokens: 0 });
+    expect(crabagentRequestUsage({ used: 0 })).toEqual({ inputTokens: 0, outputTokens: 0 });
+    expect(crabagentRequestUsage({ used: 9000, _meta: { sandcrab: { compaction: { reason: "auto" } } } })).toBeNull();
+    for (const used of [-1, "1200", Number.NaN, undefined]) expect(crabagentRequestUsage({ used })).toBeNull();
   });
 });
 

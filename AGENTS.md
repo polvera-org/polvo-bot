@@ -34,6 +34,11 @@ for background; do not treat them as current instructions, and do not edit them.
   `gh pr create --base "$(node scripts/default-branch.mjs)"`. The owner releases a version branch
   to `main` by pull request ([docs/releasing.md](docs/releasing.md#version-branches)). There is no
   `dev` branch any more.
+- A change someone using or running Polvo would notice gets a changelog entry: add one file,
+  `changes/<issue>-<short-slug>.md` (the pull request's number when there is no issue), in the
+  format and with a section from [changes/README.md](changes/README.md). Never add lines to
+  `CHANGELOG.md`: it holds released versions, and `pnpm lint:root` refuses a pull request that adds
+  to it outside a release (`node scripts/changelog.mjs check`; `preview` shows the next notes).
 - Check visual and interactive work in a real browser with `agent-browser` (not Playwright).
   For `apps/web`, `pnpm web:screenshot <route ...>` starts it in mock mode on a port in
   `$POLVO_PORT_BASE..+99`, saves PNGs of every route in light and dark at 1280x800 and 360x800

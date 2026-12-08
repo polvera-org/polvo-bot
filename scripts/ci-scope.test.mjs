@@ -77,6 +77,20 @@ describe("decide: skip", () => {
     assert.equal(run([]).mode, "skip");
   });
 
+  test("changelog entries with documentation: the root lint checks them, nothing else runs", () => {
+    for (const files of [["changes/415-a.md", "docs/dev.md"], ["CHANGELOG.md"]]) {
+      const s = decide({ base: "abc", files, packages: unused });
+      assert.equal(s.mode, "affected", files.join());
+      assert.equal(s.lint_root, true);
+      assert.equal(s.code, false);
+      assert.deepEqual(s.groups, []);
+      assert.equal(s.filter, "");
+      assert.equal(s.typecheck, "");
+      for (const k of ["isolation", "scripts", "macos", "image"]) assert.equal(s[k], false, k);
+      assert.match(s.reasons.join(), /changelog/);
+    }
+  });
+
   test("Markdown under apps/ and packages/ ships: not documentation", () => {
     const s = run(["packages/plugins/github/README.md"]);
     assert.equal(s.mode, "affected");

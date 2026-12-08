@@ -7,6 +7,7 @@ import type {
   HarnessDiff,
   HarnessModel,
   Logger,
+  Redactor,
   RunPermissionsService,
   RunRequest,
   SpaceRef,
@@ -207,9 +208,23 @@ export interface AcpProfile {
   /**
    * The run's input and output tokens from a `session/prompt` answer's `usage`, for an agent whose
    * `inputTokens` leaves out part of what the model read (cache reads and writes counted apart);
-   * null: none. Absent: `inputTokens` and `outputTokens` as they are.
+   * null: none. Absent: `inputTokens` and `outputTokens` as they are. `cacheReadTokens` and
+   * `cacheWriteTokens`: the part of the input read from and written to the prompt cache, which
+   * the engine prices apart (#359).
    */
-  usage?(usage: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null;
+  usage?(usage: Record<string, unknown>): {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  } | null;
+  /**
+   * The tokens of one model request from a `usage_update`, for an agent that sends one per request;
+   * null for an update that is no request (a compaction). Each becomes a `usage` delta, so the run's
+   * tokens count while it works, once per request; the `session/prompt` answer's total then
+   * replaces them. Absent: the run's tokens come with the answer only.
+   */
+  requestUsage?(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null;
   /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;
   /** Agent text that is the adapter talking, not the model. Dropped. */
@@ -293,6 +308,11 @@ export interface AcpPluginOptions {
   billing?: HarnessBilling;
   /** `ctx.services.maybe(RunPermissions)`. Absent: what would be asked is refused. */
   permissions?: RunPermissionsService | null;
+  /**
+   * `ctx.services.maybe(Redact)`. A failed call's cause is redacted with it before it is cut to
+   * one line for the owner's card. Absent: only the run's own MCP token is taken out.
+   */
+  redact?: Redactor | null;
   space?: SpaceRef;
   log: Logger;
   /** Profile-specific options (Claude: extraAllowedTools, sandbox). */
