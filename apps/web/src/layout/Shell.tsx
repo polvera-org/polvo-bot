@@ -6,7 +6,7 @@ import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { useKeepThreadsFresh, usePushPresence } from "../api";
 import { useNotificationClicks } from "../lib/push";
-import { useViewport } from "../lib/viewport";
+import { useViewport, type Viewport } from "../lib/viewport";
 import { BarSlot } from "./barSlot";
 import { CallBar, useCallBarShown } from "./CallBar";
 import { JumpSheet } from "./JumpSheet";
@@ -64,6 +64,44 @@ export function Shell() {
   );
 }
 
+/**
+ * The sidebar's side of the frame: the place's own sidebar where there is room for one beside the
+ * page (null for the agents), the list it shows for `PageScaffold` (null where it is not beside
+ * the page), and its resizable edge. A drag shows its width on the frame element directly (no
+ * render per move, `SidebarHandle`); its end commits it to `useSidebarWidth`.
+ */
+function useSidebar(pathname: string, viewport: Viewport, focus: boolean) {
+  const phone = viewport === "phone";
+  const sidebar = phone ? null : sidebarOf(pathname);
+  const sidebarRoot = sidebar && !(viewport === "tablet" && focus) ? sidebar.root : null;
+  const width = useSidebarWidth(viewport === "tablet" ? "tablet" : "desktop");
+  const [resizing, setResizing] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const preview = useCallback(
+    (w: number) => frameRef.current?.style.setProperty("--shell-side-w", `${w}px`),
+    [],
+  );
+  // A picked width only; without one the frame's own widths apply (layout.css).
+  const frameStyle =
+    !phone && width.picked !== null
+      ? ({ "--shell-side-w": `${width.picked}px` } as CSSProperties)
+      : undefined;
+  const handle = phone ? null : (
+    <SidebarHandle width={width} onDragging={setResizing} onPreview={preview} />
+  );
+  return {
+    sidebar,
+    sidebarRoot,
+    // The aside's name: the place's sidebar's, or the agents'.
+    label: sidebar?.label ?? "Chats",
+    body: sidebar ? <sidebar.Body /> : null,
+    frameRef,
+    frameStyle,
+    resizing,
+    handle,
+  };
+}
+
 function Frame() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -78,16 +116,10 @@ function Frame() {
   const jumping = jumpAt === pathname;
   // The end of the top bar, where the screen on stage portals its controls.
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
-  // The place's own sidebar, where there is room for one beside the page.
-  const sidebar = phone ? null : sidebarOf(pathname);
-  const sidebarRoot = sidebar && !(viewport === "tablet" && focus) ? sidebar.root : null;
-  const width = useSidebarWidth(viewport === "tablet" ? "tablet" : "desktop");
-  const [resizing, setResizing] = useState(false);
-  // A drag shows its width on the frame directly (no render per move); its end commits it.
-  const frame = useRef<HTMLDivElement>(null);
-  const previewWidth = useCallback(
-    (w: number) => frame.current?.style.setProperty("--shell-side-w", `${w}px`),
-    [],
+  const { sidebar, sidebarRoot, label, body, frameRef, frameStyle, resizing, handle } = useSidebar(
+    pathname,
+    viewport,
+    focus,
   );
   useKeepThreadsFresh();
   usePushPresence();
@@ -119,18 +151,9 @@ function Frame() {
   const newAgent = () => void navigate("/agents/new");
 
   return (
-    <div
-      ref={frame}
-      className={cls}
-      // A picked width only; without one the frame's own widths apply (layout.css).
-      style={
-        !phone && width.picked !== null
-          ? ({ "--shell-side-w": `${width.picked}px` } as CSSProperties)
-          : undefined
-      }
-    >
+    <div ref={frameRef} className={cls} style={frameStyle}>
       {callOnTop ? <CallBar place="top" /> : null}
-      <aside className="shell__roster" aria-label={sidebar?.label ?? "Chats"}>
+      <aside className="shell__roster" aria-label={label}>
         <header className="roster__bar">
           <SpaceSwitcher />
           <IconButton
@@ -149,7 +172,7 @@ function Frame() {
           )}
         </header>
         {calling && !callOnTop ? <CallBar place="side" /> : null}
-        {sidebar ? <sidebar.Body /> : null}
+        {body}
         <div className="roster__scroll polvo-scroll" hidden={sidebar !== null}>
           <Roster />
         </div>
@@ -158,7 +181,7 @@ function Frame() {
             <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
           </div>
         ) : null}
-        {phone ? null : <SidebarHandle width={width} onDragging={setResizing} onPreview={previewWidth} />}
+        {handle}
       </aside>
       {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
       {phone ? null : <TopBar contextRef={setBarSlot} />}
