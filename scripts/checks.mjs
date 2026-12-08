@@ -94,7 +94,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { SHELLCHECKED, defaultBase, localRepo } from "./check-changed.mjs";
+import {
+  SHELLCHECKED,
+  defaultBase,
+  fetchDefaultBranchArgs,
+  localRepo,
+} from "./check-changed.mjs";
 import { defaultBranch, gitIn } from "./default-branch.mjs";
 import { parseTurboLs, scope } from "./ci-scope.mjs";
 import { SERIAL, parallelArgs, serialArgs } from "./test-lanes.mjs";
@@ -1293,7 +1298,7 @@ async function checks(o) {
       let name;
       const branch = () => (name ??= defaultBranch({ git: gitIn(ROOT), env: process.env }));
       if (!o.base && !dry)
-        spawnSync("git", ["fetch", "--quiet", "origin", branch()], { cwd: ROOT, stdio: "ignore" });
+        spawnSync("git", fetchDefaultBranchArgs(branch()), { cwd: ROOT, stdio: "ignore" });
       // As CI scopes it (ci-scope.mjs): the changed packages are tested, their dependents only
       // typechecked; a change outside the packages runs the script tests.
       const s = scope(

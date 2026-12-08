@@ -142,10 +142,19 @@ export function sandboxBase(env) {
 }
 
 /**
+ * `git fetch` of the default branch into origin/<name>, by full ref names: after a release the tag
+ * vX.Y.Z and the branch vX.Y.Z coexist, and `git fetch origin vX.Y.Z` would take the tag.
+ */
+export function fetchDefaultBranchArgs(name) {
+  return ["fetch", "--quiet", "origin", `+refs/heads/${name}:refs/remotes/origin/${name}`];
+}
+
+/**
  * The ref to compare with: --base, else the sandbox's merge base, else origin/<default branch>
- * (what CI compares a pull request with), else the local branch of that name. `branch` names the
- * default branch (scripts/default-branch.mjs), asked only when needed; it throws when it cannot
- * tell, and the error says to pass --base.
+ * (what CI compares a pull request with), else the local branch of that name; both by full ref
+ * name, so a tag of the same name never wins. `branch` names the default branch
+ * (scripts/default-branch.mjs), asked only when needed; it throws when it cannot tell, and the
+ * error says to pass --base.
  */
 export function defaultBase(
   base,
@@ -157,7 +166,9 @@ export function defaultBase(
   const sandbox = sandboxBase(env);
   if (sandbox) return sandbox;
   const name = branch();
-  return refExists(`origin/${name}`) || !refExists(name) ? `origin/${name}` : name;
+  const remote = `refs/remotes/origin/${name}`;
+  const local = `refs/heads/${name}`;
+  return refExists(remote) || !refExists(local) ? remote : local;
 }
 
 /**
@@ -208,7 +219,7 @@ function main() {
   let baseRef;
   try {
     if (!values.base && !known && !values["dry-run"]) {
-      spawnSync("git", ["fetch", "--quiet", "origin", branch()], { cwd: root, stdio: "ignore" });
+      spawnSync("git", fetchDefaultBranchArgs(branch()), { cwd: root, stdio: "ignore" });
     }
     baseRef = defaultBase(values.base, refExists, process.env, branch);
   } catch (err) {
