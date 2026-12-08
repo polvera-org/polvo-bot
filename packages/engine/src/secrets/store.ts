@@ -4,9 +4,10 @@
 //
 // Rules this file keeps:
 // - Plaintext exists only inside a callback (`withSecret`, `PluginSecrets.use`, `withGitAuth`,
-//   `lendToken`). Nothing here returns a secret, and a callback that returns its own secret is refused.
+//   `lendToken`, `withProxyAuth`). Nothing here returns a secret, and a callback that returns its own secret is refused.
 // - Metadata reads never select ciphertext (the db repos guarantee it).
 // - Every write refreshes the redactor's copy of the space's secret values.
+import { PROXYABLE_CREDENTIAL_TYPES } from "@polvo/base";
 import {
   carriesSecret,
   SECRET_LEAK_MIN_LENGTH,
@@ -77,6 +78,13 @@ export interface LentToken {
   token: string;
 }
 
+/** The header the credential proxy adds to one forwarded request (#330). */
+export interface ProxyAuth {
+  headerName: "authorization";
+  /** `Bearer <secret>`. */
+  headerValue: string;
+}
+
 /** Result of checking a tool's credential slots against a caller's grant (pipeline step 2). */
 export type GrantCheck =
   | { ok: true; credentialIds: string[]; unset: string[] }
@@ -124,6 +132,19 @@ export interface CredentialStore {
     id: string,
     host: string,
     fn: (lent: LentToken) => Promise<void>,
+  ): Promise<void>;
+  /**
+   * The credential proxy's header (#330): a saved key as `Authorization: Bearer <secret>`, for `fn`
+   * to put on one request to `host`. `fn` returns nothing; a result that carries the key is refused.
+   * Checked before anything is decrypted: a key that belongs to a plugin, or whose secret is not one
+   * header value (`basic`, an SSH key), is refused with `wrong_type`; a `host` the key's
+   * `allowedHosts` does not name, or a key with no list, with `host_not_allowed`.
+   */
+  withProxyAuth(
+    space: SpaceKey,
+    id: string,
+    host: string,
+    fn: (auth: ProxyAuth) => Promise<void> | void,
   ): Promise<void>;
 
   /** Secret settings of one (space, plugin), by slot. What `createKernel({ secrets })` takes. */
@@ -322,6 +343,43 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     }
   }
 
+  const proxyable = (type: string) =>
+    (PROXYABLE_CREDENTIAL_TYPES as readonly string[]).includes(type);
+  const NOT_PROXYABLE =
+    "only an API key or token that belongs to no plugin can be used through the proxy";
+
+  async function withProxyAuth(
+    space: SpaceKey,
+    id: string,
+    host: string,
+    fn: (auth: ProxyAuth) => Promise<void> | void,
+  ): Promise<void> {
+    // Unlike `lendToken`, no list means no host: a key reaches only the domains its owner named.
+    const meta = await getCredential(space, id);
+    if (!meta) throw new CredentialNotFoundError();
+    if (meta.pluginId !== null || !proxyable(meta.type))
+      throw new CredentialTypeError(NOT_PROXYABLE);
+    if (!meta.allowedHosts || !hostAllowed(meta.allowedHosts, host))
+      throw new CredentialHostError();
+    const { type, bag } = await open(space, id);
+    const strings = secretStrings(bag);
+    try {
+      // The row could have changed between the read and the decrypt.
+      if (!proxyable(type)) throw new CredentialTypeError(NOT_PROXYABLE);
+      const secret = secretOf(type, bag);
+      if (!("value" in secret)) throw new CredentialTypeError(NOT_PROXYABLE);
+      const headerValue = `Bearer ${secret.value}`;
+      strings.push(headerValue);
+      guard(
+        await fn(Object.freeze({ headerName: "authorization" as const, headerValue })),
+        strings,
+      );
+    } finally {
+      forget(bag);
+      strings.length = 0;
+    }
+  }
+
   const slotId = async (space: SpaceKey, pluginId: string, slot: string) =>
     (await getCredentialBySlot(space, pluginId, slot))?.id ?? null;
 
@@ -405,6 +463,7 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     withSecret,
     withGitAuth,
     lendToken,
+    withProxyAuth,
 
     pluginSecrets(space, pluginId) {
       return store.toolSecrets(space, pluginId, "plugin_slots");
