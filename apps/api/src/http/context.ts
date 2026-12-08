@@ -49,10 +49,14 @@ export function spaceOf(req: FastifyRequest): SpaceRef {
  * review) are the owner's, not any member's (orchestration review m3).
  */
 export async function requireSpaceOwner(req: FastifyRequest, message: string): Promise<void> {
+  if (!(await isSpaceOwner(req))) throw new ApiError("forbidden", message);
+}
+
+/** Whether the signed-in person owns the request's space: the test `requireSpaceOwner` makes. */
+export async function isSpaceOwner(req: FastifyRequest): Promise<boolean> {
   const user = userOf(req);
-  const space = spaceOf(req);
-  const member = await getMembership(space.id, user.id);
-  if (member?.role !== "owner") throw new ApiError("forbidden", message);
+  const member = await getMembership(spaceOf(req).id, user.id);
+  return member?.role === "owner";
 }
 
 /**

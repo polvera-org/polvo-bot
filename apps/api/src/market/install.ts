@@ -1,5 +1,6 @@
 // Installing one record from a source into the space, and removing one.
 import { sourceHash } from "@polvo/bundles";
+import type { BundledAgent } from "@polvo/bundles";
 import { inAgentsTx, isUniqueViolation } from "@polvo/db";
 import type { Agent, AgentOps, Skill } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
@@ -44,7 +45,22 @@ export async function installSkill(tx: AgentOps, src: Source, key: string): Prom
   throw conflict(`No free name for the skill "${base}".`);
 }
 
-export async function installAgent(tx: AgentOps, src: Source, key: string): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
+/** Whether a new agent from a source starts working without asking ("Work without asking"). */
+export type NewAgentAutonomy = (src: Source, e: BundledAgent) => boolean;
+
+/**
+ * The setting of a core agent added with no person behind the act: a routine's or a plugin tool's
+ * need (`bundleDeps`, `BundledAgents`). Kept as it was before #372: on for a core agent with
+ * direct chat, off for a plugin's own. Whether it should follow `autonomyByDefault` is asked on
+ * #372. A person's own add (the marketplace, setup) uses `autonomyByDefault`.
+ */
+export const unattendedAutonomy: NewAgentAutonomy = (src, e) => src.plugin === MARKET_PLUGIN && e.directChat;
+
+/**
+ * Installs the agent `key` from `src`, with its skills. `autonomy` decides the setting of a new
+ * row only: an agent already installed is returned as it is.
+ */
+export async function installAgent(tx: AgentOps, src: Source, key: string, autonomy: NewAgentAutonomy): Promise<{ agent: Agent; created: boolean; skills: { skill: Skill; created: boolean }[] }> {
   const e = src.agents.get(key);
   if (!e) throw notFound(`The agent "${key}"`);
   const skills: { skill: Skill; created: boolean }[] = [];
@@ -70,10 +86,9 @@ export async function installAgent(tx: AgentOps, src: Source, key: string): Prom
           allowedTools: e.tools,
           avatarSeed: e.avatarSeed,
           directChat: e.directChat,
-          // A core agent you chat with works without asking by default (owner's decision,
-          // 2026-11-23). Only on its first install: an update never writes the setting, so an
-          // agent the owner turned off stays off. A plugin's agents (GitHub's) stay off.
-          ...(src.plugin === MARKET_PLUGIN && e.directChat ? { autonomy: true } : {}),
+          // Only on its first install: an update never writes the setting, so an agent the owner
+          // turned off stays off.
+          ...(autonomy(src, e) ? { autonomy: true } : {}),
           // The core main agent leads children from its first install (the Work loop needs it).
           // Only here: an update never writes it, so an agent the owner turned off stays off.
           ...(src.plugin === MARKET_PLUGIN && listing?.canLead ? { canLead: true } : {}),

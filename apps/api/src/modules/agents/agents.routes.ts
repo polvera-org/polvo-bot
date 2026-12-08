@@ -1,7 +1,6 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
 import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
-import type { AgentOps, AgentPatch as DbAgentPatch } from "@polvo/db";
-import { harnessAutonomyRefusal } from "@polvo/engine";
+import type { AgentPatch as DbAgentPatch } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
   agentDraftInput,
@@ -21,12 +20,13 @@ import { z } from "zod";
 
 import type { FastifyRequest } from "fastify";
 
+import { auditAutonomy, autonomyByDefault, autonomyRefusal } from "../../agent-autonomy.js";
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { loadAgentDto } from "../../dto/load.js";
 import { microusdOrNull } from "../../dto/map.js";
-import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
-import { ApiError, assistFailure, conflict, invalid, notFound } from "../../http/errors.js";
+import { isSpaceOwner, requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
+import { assistFailure, conflict, invalid, notFound } from "../../http/errors.js";
 import { agentSlugOf, rehashAgent } from "../../market/service.js";
 import { programOptions } from "./programs.js";
 
@@ -66,19 +66,6 @@ async function grantsOrInvalid<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Why "Work without asking" cannot be on with this program, or null when it can (design 9.3).
- * "Polvo picks" (no harness) is allowed: the run's gate decides after the harness is picked, so a
- * run on Claude Code works without asking and a run on a harness without the capability asks as
- * usual and says so in the chat.
- */
-export function autonomyRefusal(deps: ApiDeps, space: SpaceRef, harnessId: string | null): string | null {
-  if (!harnessId) return null;
-  const h = deps.kernel.registry(space.id).harnesses().find((x) => x.value.id === harnessId)?.value;
-  if (!h) return `The harness "${harnessId}" is switched off in this space. Switch it on in Plugins first.`;
-  return harnessAutonomyRefusal(h);
-}
-
-/**
  * "Work without asking" in a create or patch body (design 9.3). Changing it is the space owner's
  * alone. On is refused, with the reason, for a program that cannot: never stored and ignored.
  * Checked whenever the setting or the harness changes, so a Claude agent that works without
@@ -94,31 +81,6 @@ async function checkAutonomy(
   if (!o.want || (o.want === o.current && !o.harnessChanged)) return;
   const why = autonomyRefusal(deps, spaceOf(req), o.harness);
   if (why) throw invalid(why, { reason: "autonomy_unavailable" });
-}
-
-/** The setting of a new agent whose body leaves it out: on unless refused or not the owner's act. */
-async function autonomyByDefault(req: FastifyRequest, deps: ApiDeps, harness: string | null): Promise<boolean> {
-  if (autonomyRefusal(deps, spaceOf(req), harness)) return false;
-  return requireSpaceOwner(req, "").then(
-    () => true,
-    (err: unknown) => {
-      if (err instanceof ApiError && err.code === "forbidden") return false;
-      throw err;
-    },
-  );
-}
-
-/**
- * Every change of the setting is in the space's audit log, with who and on which harness. Written
- * in the transaction that changes it: the change and its row are stored together or not at all.
- */
-async function auditAutonomy(tx: AgentOps, deps: ApiDeps, req: FastifyRequest, agentId: string, on: boolean, harness: string | null) {
-  await tx.writeAudit({
-    actor: { kind: "owner", ref: userOf(req).id },
-    action: "agent.autonomy",
-    target: agentId,
-    detail: deps.redactor.redactJson({ on, harness }),
-  });
 }
 
 /**
@@ -153,7 +115,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     const folders = foldersOf(b) ?? { defaultWorkspaceId: null, extras: [] };
     // On by default (owner's decision, 2026-11-23) where the harness allows it and the space's
     // owner is the one creating it; a member's new agent asks until the owner turns it on.
-    const autonomy = b.autonomy ?? (await autonomyByDefault(req, deps, b.harness));
+    const autonomy = b.autonomy ?? autonomyByDefault(deps, spaceOf(req), b.harness, { owner: await isSpaceOwner(req) });
     await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
     const avatarSeed = b.avatarSeed ?? (await newAvatarSeed(spaceOf(req)));
     const id = await grantsOrInvalid(() =>
@@ -194,7 +156,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         await tx.setAgentSkills(created.id, b.skills);
         await tx.setAgentCredentials(created.id, b.credentialIds);
         await tx.setAgentWorkspaces(created.id, folders.extras, folders.defaultWorkspaceId);
-        if (autonomy) await auditAutonomy(tx, deps, req, created.id, true, b.harness);
+        if (autonomy) await auditAutonomy(tx, deps, userOf(req).id, created.id, true, b.harness);
         return created.id;
       }),
     );
@@ -253,7 +215,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         if (b.credentialIds !== undefined) await tx.setAgentCredentials(g.agent.id, b.credentialIds);
         if (folders) await tx.setAgentWorkspaces(g.agent.id, folders.extras, folders.defaultWorkspaceId);
         await rehashAgent(tx, g.agent.id);
-        if (changed.autonomy) await auditAutonomy(tx, deps, req, g.agent.id, changed.autonomy.on, changed.autonomy.harness);
+        if (changed.autonomy) await auditAutonomy(tx, deps, userOf(req).id, g.agent.id, changed.autonomy.on, changed.autonomy.harness);
       }),
     );
     // Shown in chat now: its thread exists (opening is idempotent).
