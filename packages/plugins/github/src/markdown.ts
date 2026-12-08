@@ -278,7 +278,7 @@ const ICON = { minor: "🟡", major: "🟠", needs_human: "🔴" } as const;
  * A host or owner value shown as inline code: no backticks inside, one line, and no hidden marker
  * (a finding's path is the agent's, and the schema lets `<!-- polvo:… -->` through).
  */
-const code = (text: string, max = 200) => `\`${noMarker(clean(text).replace(/[`\n]/g, " ").slice(0, max))}\``;
+export const code = (text: string, max = 200) => `\`${noMarker(clean(text).replace(/[`\n]/g, " ").slice(0, max))}\``;
 
 /** Where a finding points, `path:line` as inline code, or "". */
 const where = (f: GithubFinding): string => (f.path ? code(`${f.path}${f.line ? `:${f.line}` : ""}`, 400) : "");

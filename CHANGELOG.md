@@ -150,6 +150,11 @@
   (`v0.5.0`), or GitHub refuses the fix's push as protected, the fix run no longer stops with a
   `needs-human` comment: it opens a fix pull request into that head and comments on the reviewed
   pull request with the findings and a link to it (#226).
+- **A release pull request whose base moved gets a merge pull request into its head.** When the
+  head is the default, a protected or a version branch, the base sync no longer stops with "Base
+  not merged" and `needs-human`: it opens one pull request merging the base into the head (or moves
+  the one already open forward), links it with one comment, and never merges it. A conflict gets
+  one comment naming it and no pull request (#414).
 
 ### Work loop
 
