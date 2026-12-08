@@ -13,17 +13,22 @@
 #   ci ok ← all of them: the one status to read and to require.
 #
 # - `scope` runs scripts/ci-scope.mjs once; every other job reads its outputs. PR: the merge base
-#   with the base branch. Push to dev or main: the commit before the push. Only changed packages
-#   are tested (owner decision, 2026-11-25); their dependents are typechecked, not tested; a change
-#   outside the packages runs the script tests (a root config also typechecks every package). No
-#   run checks everything unless asked: a manual
-#   run with "full" on, or a base that cannot be found. Documentation only: no code job runs,
-#   `ci ok` still reports.
+#   with the base branch. Push to a version branch (`vX.Y.Z`) or main: the commit before the push.
+#   Only changed packages are tested (owner decision, 2026-11-25); their dependents are typechecked,
+#   not tested; a change outside the packages runs the script tests (a root config also typechecks
+#   every package). No run checks everything unless asked: a manual run with "full" on, or a base
+#   that cannot be found. Documentation only: no code job runs, `ci ok` still reports.
 # - `ci ok` is green only when `scope` succeeded and every other job succeeded or was skipped
 #   because the scope did not ask for it (scripts/ci-ok.mjs). Failed or cancelled anywhere: red.
-# - PRs: into dev or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR it fixes),
-#   so a fix the review loop could not land still gets an outside signal (github-loop soak, gap 6).
-#   Any other PR triggers the workflow but every job is skipped.
+# - Branches (docs/plans/prerelease-channel.design.md, section 8): feature PRs go into the current
+#   version branch (`v0.5.0`, the repository's default); the version branch goes to main by its
+#   release PR. There is no dev branch.
+# - PRs: into a version branch or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR
+#   it fixes), so a fix the review loop could not land still gets an outside signal (github-loop
+#   soak, gap 6). Not the release PR (a version branch into main): its head commit already carries
+#   the version branch's push run. Any other PR triggers the workflow but every job is skipped
+#   (here a base starting with "v" passes the `if:`; ci-scope.mjs prChecked then skips one that is
+#   not exactly `vX.Y.Z`).
 # - Nothing here names a secret or asks for an identity token: a PR's run holds a read-only token for
 #   this repo and nothing else. No pull_request_target, workflow_run or issue_comment.
 # - Every action is pinned by full commit SHA (Dependabot proposes updates monthly).
@@ -31,17 +36,18 @@ name: CI
 
 on:
   pull_request:
-    # Any base: `scope` and `ci ok` narrow it to dev, main and polvo's fix branches (header).
+    # Any base: `scope` and `ci ok` narrow it to version branches, main and polvo's fix branches
+    # (header).
     # No `edited`: a retargeted PR keeps the scope of its old base until the next push, or a close
     # and reopen. A skipped run on every title edit would post a `skipped` "ci ok" (which counts as
     # passing) over a red one (ci-speed.design.md, section 6).
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [dev, main]
+    branches: [main, 'v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       full:
-        description: Check everything (off = only what differs from dev)
+        description: Check everything (off = only what differs from the default branch)
         type: boolean
         default: false
       force:
@@ -54,7 +60,8 @@ permissions:
 
 concurrency:
   # A new commit on a PR replaces the PR's run before it. Everything else gets a group of its own,
-  # so a run on dev or main is never cancelled (nor dropped while waiting) by a later push.
+  # so a run on a version branch or main is never cancelled (nor dropped while waiting) by a later
+  # push.
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
@@ -70,12 +77,15 @@ env:
 jobs:
   scope:
     name: scope
-    # Not drafts. Not the dev → main PR: its head commit already carries dev's push run. Only PRs
-    # into dev or main, or polvo's stacked fix PRs.
+    # Not drafts. Not the release PR (version branch → main): its head commit already carries the
+    # version branch's push run. Only PRs into a version branch or main, or polvo's stacked fix PRs.
+    # Expressions have no regex: a base starting with "v" passes here, and ci-scope.mjs skips one
+    # that is not exactly vX.Y.Z (prChecked).
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false && github.head_ref != 'dev' &&
-      (github.base_ref == 'dev' || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
+      (github.event.pull_request.draft == false &&
+      !(github.base_ref == 'main' && startsWith(github.head_ref, 'v')) &&
+      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
@@ -140,9 +150,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           FULL_INPUT: ${{ inputs.full }}
           FORCE_INPUT: ${{ inputs.force }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           args=()
-          if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base origin/dev); fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base "origin/$DEFAULT_BRANCH"); fi
           # Writes mode, packages, filter, typecheck, code, groups, lint_root, isolation, scripts, macos,
           # image to GITHUB_OUTPUT and the decision to the job summary. Anything it cannot decide is "full".
           node scripts/ci-scope.mjs "${args[@]}"
@@ -524,7 +535,8 @@ jobs:
   # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
   # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
   # other than a lockfile change alone, and only on the way to main (pull requests into main,
-  # pushes to main, manual runs; ci-scope.mjs macosAllowed). Pull requests into dev skip it.
+  # pushes to a version branch or main, manual runs; ci-scope.mjs macosAllowed). Pull requests into
+  # a version branch skip it.
   scripts-macos:
     name: scripts (macos-15)
     needs: scope
@@ -568,16 +580,17 @@ jobs:
 
   # The one status: green only when scope succeeded and every job above succeeded or was skipped
   # because the scope did not ask for it. Runs whatever happened above (always()), except where
-  # scope itself is not meant to run (drafts, the dev → main PR, PRs into another base that are not
-  # polvo's fix PRs).
+  # scope itself is not meant to run (drafts, the release PR from a version branch into main, PRs
+  # into another base that are not polvo's fix PRs).
   ci-ok:
     name: ci ok
     needs: [scope, static, test, isolation, image, scripts, scripts-macos, audit]
     if: >-
       always() &&
       (github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false && github.head_ref != 'dev' &&
-      (github.base_ref == 'dev' || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))))
+      (github.event.pull_request.draft == false &&
+      !(github.base_ref == 'main' && startsWith(github.head_ref, 'v')) &&
+      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))))
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:

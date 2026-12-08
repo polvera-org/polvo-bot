@@ -2,7 +2,11 @@
 // it; it decides once, and every other job reads its outputs.
 //
 //   node scripts/ci-scope.mjs                  base and event from the GitHub Actions environment
-//   node scripts/ci-scope.mjs --base dev       compare HEAD with its merge base with dev (local use)
+//   node scripts/ci-scope.mjs --base v0.5.0    compare HEAD with its merge base with v0.5.0
+//
+// Branches (docs/plans/prerelease-channel.design.md, section 8): feature branches go by pull
+// request into the current version branch (`vX.Y.Z`, the repository's default), and a version
+// branch goes to main by its release pull request. There is no dev branch.
 //
 // Only what changed is tested (owner decision, 2026-11-25): a package is changed when a file
 // under it changed. Its tests run (on Postgres and SQLite when it has database suites), it is
@@ -172,6 +176,20 @@ export const ROOT_CONFIG =
 
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
+/** A version branch's name, `vX.Y.Z` without leading zeros (VERSION_BRANCH_RE in the design). */
+const VERSION_BRANCH_RE = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
+/** Whether a branch name (not a ref) is a version branch: v0.5.0, never v0.5 or v0.5.0-rc.1. */
+export function isVersionBranch(name) {
+  return typeof name === "string" && VERSION_BRANCH_RE.test(name);
+}
+
+/** Whether a push ref is one CI compares with the commit before it: main or a version branch. */
+function isCheckedBranchRef(ref) {
+  if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return false;
+  const name = ref.slice("refs/heads/".length);
+  return name === "main" || isVersionBranch(name);
+}
 
 /** A list of folders ("x/": everything under it) and files (only itself) as one anchored regex. */
 export function pathsRegex(paths) {
@@ -365,7 +383,7 @@ export function resolveBase({ event, ref, baseRef, before, base }, git) {
         reason: `merge base with origin/${baseRef}`,
       };
     }
-    if (event === "push" && (ref === "refs/heads/dev" || ref === "refs/heads/main")) {
+    if (event === "push" && isCheckedBranchRef(ref)) {
       if (!before || ZERO_SHA.test(before)) {
         return { base: null, reason: "push without a previous commit (new branch): everything" };
       }
@@ -439,19 +457,41 @@ export function parseTurboLs(out) {
 
 /**
  * The macOS script tests are slow to get a runner and billed at 10x, so they run only on the way to
- * main: pushes to dev and main, pull requests into main, and manual runs. A push to dev stays in:
- * the dev to main pull request runs no scope of its own (its head commit already carries dev's push
- * run), and main only fast-forwards from dev, so dev's push run is the last check before main moves.
- * Pull requests into dev (or any other base) keep the Linux script tests alone.
+ * main: pushes to a version branch and to main, pull requests into main, and manual runs. A push to
+ * the version branch stays in: its release pull request into main runs no scope of its own (its
+ * head commit already carries the version branch's push run), so that push run is the last check
+ * before main moves. Pull requests into a version branch (or any other base) keep the Linux script
+ * tests alone.
  */
 export function macosAllowed({ event, ref, baseRef }) {
   if (event === "pull_request") return baseRef === "main";
-  if (event === "push") return ref === "refs/heads/dev" || ref === "refs/heads/main";
+  if (event === "push") return isCheckedBranchRef(ref);
   return true;
+}
+
+/**
+ * Whether a pull request is checked: one into a version branch or main, or polvo's stacked fix PR
+ * (head `polvo/fix-*`, base the PR it fixes). Not the release pull request (a version branch into
+ * main): its head's push run already checked that commit. ci.yml's `if:` can only test that the
+ * base starts with "v" (expressions have no regex); this is the exact rule.
+ */
+export function prChecked({ baseRef, headRef }) {
+  if (baseRef === "main") return !isVersionBranch(headRef);
+  if (isVersionBranch(baseRef)) return true;
+  return typeof headRef === "string" && headRef.startsWith("polvo/fix-");
 }
 
 /** `scopeFor` with the macOS job held to `macosAllowed`, the reason said once. */
 export function scope(input, r) {
+  if (input.event === "pull_request" && !prChecked(input)) {
+    const why =
+      input.baseRef === "main"
+        ? `the release pull request ${input.headRef} into main: its push run checked it, ` +
+          "not checked again"
+        : `pull request into ${input.baseRef || "no base"}, not a version branch or main ` +
+          "(nor a polvo fix PR): not checked";
+    return { ...fullScope(null, [why]), ...SKIPPED };
+  }
   const s = scopeFor(input, r);
   if (!s.macos || macosAllowed(input)) return s;
   return { ...s, macos: false, reasons: [...s.reasons, "macOS script tests: only on the way to main"] };
@@ -485,6 +525,7 @@ export function inputFrom(argv, env) {
       event: { type: "string" },
       ref: { type: "string" },
       "base-ref": { type: "string" },
+      "head-ref": { type: "string" },
       before: { type: "string" },
     },
   });
@@ -501,6 +542,7 @@ export function inputFrom(argv, env) {
     event: values.event ?? env.GITHUB_EVENT_NAME,
     ref: values.ref ?? env.GITHUB_REF,
     baseRef: values["base-ref"] ?? env.GITHUB_BASE_REF,
+    headRef: values["head-ref"] ?? env.GITHUB_HEAD_REF,
     before,
   };
 }

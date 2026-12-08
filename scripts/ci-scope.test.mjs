@@ -14,10 +14,12 @@ import {
   decide,
   groupsFor,
   inputFrom,
+  isVersionBranch,
   macosAllowed,
   outputLines,
   parseTurboLs,
   pathsRegex,
+  prChecked,
   repo,
   resolveBase,
   scope,
@@ -358,60 +360,138 @@ describe("resolveBase", () => {
 
   test("pull request: the merge base with origin/<base>", () => {
     assert.equal(
-      resolveBase({ event: "pull_request", baseRef: "dev" }, git).base,
-      "mb(origin/dev)",
+      resolveBase({ event: "pull_request", baseRef: "v0.5.0" }, git).base,
+      "mb(origin/v0.5.0)",
     );
   });
 
-  test("push to dev: the commit before it", () => {
+  test("push to a version branch: the commit before it", () => {
     assert.equal(
-      resolveBase({ event: "push", ref: "refs/heads/dev", before: "b4" }, git).base,
+      resolveBase({ event: "push", ref: "refs/heads/v0.5.0", before: "b4" }, git).base,
       "b4",
     );
   });
 
-  test("push to dev with an all-zero, missing or non-ancestor before: full", () => {
+  test("push to a version branch with an all-zero, missing or non-ancestor before: full", () => {
     const zero = "0".repeat(40);
     assert.equal(
-      resolveBase({ event: "push", ref: "refs/heads/dev", before: zero }, git).base,
+      resolveBase({ event: "push", ref: "refs/heads/v0.5.0", before: zero }, git).base,
       null,
     );
-    assert.equal(resolveBase({ event: "push", ref: "refs/heads/dev" }, git).base, null);
+    assert.equal(resolveBase({ event: "push", ref: "refs/heads/v0.5.0" }, git).base, null);
     const forced = { ...git, isAncestor: () => false };
     assert.equal(
-      resolveBase({ event: "push", ref: "refs/heads/dev", before: "b4" }, forced).base,
+      resolveBase({ event: "push", ref: "refs/heads/v0.5.0", before: "b4" }, forced).base,
       null,
     );
   });
 
-  test("push to main: the commit before it, as dev", () => {
+  test("push to main: the commit before it, as a version branch", () => {
     assert.equal(
       resolveBase({ event: "push", ref: "refs/heads/main", before: "b4" }, git).base,
       "b4",
     );
   });
 
+  test("push to dev (retired), a branch that only looks like a version, or a tag: full", () => {
+    for (const ref of [
+      "refs/heads/dev",
+      "refs/heads/v0.5",
+      "refs/heads/v0.5.0-rc.1",
+      "refs/heads/voice-fix",
+      "refs/heads/v01.5.0",
+      "refs/tags/v0.5.0",
+    ]) {
+      assert.equal(resolveBase({ event: "push", ref, before: "b4" }, git).base, null, ref);
+    }
+  });
+
   test("schedule, manual run without a base, unknown event: full", () => {
-    assert.equal(resolveBase({ event: "schedule", ref: "refs/heads/dev" }, git).base, null);
+    assert.equal(resolveBase({ event: "schedule", ref: "refs/heads/v0.5.0" }, git).base, null);
     assert.equal(
-      resolveBase({ event: "workflow_dispatch", ref: "refs/heads/dev" }, git).base,
+      resolveBase({ event: "workflow_dispatch", ref: "refs/heads/v0.5.0" }, git).base,
       null,
     );
     assert.equal(resolveBase({}, git).base, null);
   });
 
   test("a merge base that cannot be found: full", () => {
-    const broken = { mergeBase: () => assert.fail("fatal: Not a valid object name origin/dev") };
-    const r = resolveBase({ event: "pull_request", baseRef: "dev" }, broken);
+    const broken = { mergeBase: () => assert.fail("fatal: Not a valid object name origin/v0.5.0") };
+    const r = resolveBase({ event: "pull_request", baseRef: "v0.5.0" }, broken);
     assert.equal(r.base, null);
     assert.match(r.reason, /base not found/);
   });
 
   test("an explicit base (local use) wins over the event", () => {
     assert.equal(
-      resolveBase({ base: "dev", event: "push", ref: "refs/heads/main" }, git).base,
-      "mb(dev)",
+      resolveBase({ base: "v0.5.0", event: "push", ref: "refs/heads/main" }, git).base,
+      "mb(v0.5.0)",
     );
+  });
+});
+
+test("isVersionBranch: vX.Y.Z exactly, no leading zeros, nothing after", () => {
+  for (const ok of ["v0.5.0", "v0.5.1", "v1.0.0", "v10.20.30"]) {
+    assert.equal(isVersionBranch(ok), true, ok);
+  }
+  for (const no of [
+    "dev",
+    "main",
+    "v0.5",
+    "v0.5.0-rc.1",
+    "v0.5.0.1",
+    "v01.5.0",
+    "v0.05.0",
+    "0.5.0",
+    "V0.5.0",
+    "voice-fix",
+    "refs/heads/v0.5.0",
+    "",
+    undefined,
+  ]) {
+    assert.equal(isVersionBranch(no), false, String(no));
+  }
+});
+
+describe("which pull requests are checked", () => {
+  const ok = {
+    head: () => "h",
+    mergeBase: () => "b",
+    isAncestor: () => true,
+    changedFiles: () => ["apps/web/src/a.ts"],
+    packages: () => WORKSPACE,
+  };
+
+  test("into a version branch, into main, and polvo's fix PRs into any base", () => {
+    assert.equal(prChecked({ baseRef: "v0.5.0", headRef: "agent/x" }), true);
+    assert.equal(prChecked({ baseRef: "main", headRef: "agent/x" }), true);
+    assert.equal(prChecked({ baseRef: "agent/x", headRef: "polvo/fix-12" }), true);
+    const s = scope({ event: "pull_request", baseRef: "v0.5.0", headRef: "agent/x" }, ok);
+    assert.equal(s.mode, "affected");
+  });
+
+  // ci.yml's filter is only startsWith(base, 'v'): this is the exact rule.
+  test("into another branch, even one starting with v: skip", () => {
+    for (const baseRef of ["voice-fix", "v0.5", "dev", "agent/x"]) {
+      assert.equal(prChecked({ baseRef, headRef: "agent/y" }), false, baseRef);
+      const s = scope({ event: "pull_request", baseRef, headRef: "agent/y" }, ok);
+      assert.equal(s.mode, "skip", baseRef);
+      assert.equal(s.code, false);
+      assert.deepEqual(s.groups, []);
+      assert.match(s.reasons[0], /not checked/);
+    }
+  });
+
+  test("the release PR (version branch into main): skip, its head's push run checked it", () => {
+    assert.equal(prChecked({ baseRef: "main", headRef: "v0.5.0" }), false);
+    const s = scope({ event: "pull_request", baseRef: "main", headRef: "v0.5.0" }, ok);
+    assert.equal(s.mode, "skip");
+    assert.match(s.reasons[0], /release pull request/);
+  });
+
+  test("pushes and manual runs are not pull requests: not narrowed here", () => {
+    const s = scope({ event: "push", ref: "refs/heads/v0.5.0", before: "b4" }, ok);
+    assert.equal(s.mode, "affected");
   });
 });
 
@@ -425,16 +505,16 @@ describe("scope fails closed", () => {
   };
 
   test("the happy path is affected", () => {
-    const s = scope({ event: "pull_request", baseRef: "dev" }, ok);
+    const s = scope({ event: "pull_request", baseRef: "v0.5.0" }, ok);
     assert.equal(s.mode, "affected");
     assert.equal(s.base, "b");
-    assert.match(s.reasons[0], /merge base with origin\/dev/);
+    assert.match(s.reasons[0], /merge base with origin\/v0.5.0/);
   });
 
   for (const broken of ["head", "changedFiles", "packages"]) {
     test(`${broken} throwing: full`, () => {
       const r = { ...ok, [broken]: () => assert.fail(`${broken} broke`) };
-      const s = scope({ event: "pull_request", baseRef: "dev" }, r);
+      const s = scope({ event: "pull_request", baseRef: "v0.5.0" }, r);
       assert.equal(s.mode, "full");
       assert.match(s.reasons.at(-2), new RegExp(`${broken} broke`));
       assert.equal(s.reasons.at(-1), "macOS script tests: only on the way to main");
@@ -443,35 +523,39 @@ describe("scope fails closed", () => {
   }
 
   test("macOS script tests only on the way to main", () => {
-    assert.equal(macosAllowed({ event: "pull_request", baseRef: "dev" }), false);
+    assert.equal(macosAllowed({ event: "pull_request", baseRef: "v0.5.0" }), false);
     assert.equal(macosAllowed({ event: "pull_request", baseRef: "polvo/fix-1" }), false);
     assert.equal(macosAllowed({ event: "pull_request", baseRef: "main" }), true);
-    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/dev" }), true);
+    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/v0.5.0" }), true);
     assert.equal(macosAllowed({ event: "push", ref: "refs/heads/main" }), true);
+    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/voice-fix" }), false);
     assert.equal(macosAllowed({ event: "push", ref: "refs/heads/polvo/fix-1" }), false);
     assert.equal(macosAllowed({ event: "workflow_dispatch" }), true);
     assert.equal(macosAllowed({}), true);
     const installer = { ...ok, changedFiles: () => ["deploy/workspace/install.sh"] };
-    const dev = scope({ event: "pull_request", baseRef: "dev" }, installer);
-    assert.equal(dev.macos, false);
-    assert.equal(dev.scripts, true);
-    assert.match(dev.reasons.at(-1), /only on the way to main/);
+    const intoVersion = scope({ event: "pull_request", baseRef: "v0.5.0" }, installer);
+    assert.equal(intoVersion.macos, false);
+    assert.equal(intoVersion.scripts, true);
+    assert.match(intoVersion.reasons.at(-1), /only on the way to main/);
     assert.equal(scope({ event: "pull_request", baseRef: "main" }, installer).macos, true);
-    // The dev push run gates the dev to main pull request, which runs no scope of its own.
-    const devPush = scope({ event: "push", ref: "refs/heads/dev", before: "b4" }, installer);
-    assert.equal(devPush.mode, "affected");
-    assert.equal(devPush.macos, true);
+    // The version branch's push run gates the release pull request into main, which runs no
+    // scope of its own.
+    const versionPush = scope({ event: "push", ref: "refs/heads/v0.5.0", before: "b4" }, installer);
+    assert.equal(versionPush.mode, "affected");
+    assert.equal(versionPush.macos, true);
     assert.ok(
-      !devPush.reasons.some((r) => /only on the way to main/.test(r)),
-      devPush.reasons.join("\n"),
+      !versionPush.reasons.some((r) => /only on the way to main/.test(r)),
+      versionPush.reasons.join("\n"),
     );
+    // dev is retired: a push there is not on the way to main any more.
+    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/dev" }), false);
   });
 
   test("turbo printing something unexpected: full", () => {
     assert.throws(() => parseTurboLs("{}"));
     assert.throws(() => parseTurboLs("not json"));
     const r = { ...ok, packages: () => parseTurboLs('{"packages":{"items":[{"name":1}]}}') };
-    assert.equal(scope({ event: "pull_request", baseRef: "dev" }, r).mode, "full");
+    assert.equal(scope({ event: "pull_request", baseRef: "v0.5.0" }, r).mode, "full");
   });
 });
 
@@ -491,17 +575,25 @@ describe("inputs and outputs", () => {
     writeFileSync(eventPath, JSON.stringify({ before: "b4" }));
     const env = {
       GITHUB_EVENT_NAME: "push",
-      GITHUB_REF: "refs/heads/dev",
+      GITHUB_REF: "refs/heads/v0.5.0",
       GITHUB_EVENT_PATH: eventPath,
     };
     assert.deepEqual(inputFrom([], env), {
       base: undefined,
       event: "push",
-      ref: "refs/heads/dev",
+      ref: "refs/heads/v0.5.0",
       baseRef: undefined,
+      headRef: undefined,
       before: "b4",
     });
-    assert.equal(inputFrom(["--base", "dev"], env).base, "dev");
+    assert.equal(inputFrom(["--base", "v0.5.0"], env).base, "v0.5.0");
+    const pr = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_BASE_REF: "main",
+      GITHUB_HEAD_REF: "v0.5.0",
+    };
+    assert.equal(inputFrom([], pr).headRef, "v0.5.0");
+    assert.equal(inputFrom(["--head-ref", "agent/x"], pr).headRef, "agent/x");
   });
 
   test("an unreadable event file leaves no before (a full run)", () => {
@@ -541,7 +633,7 @@ describe("in a git repository", () => {
     const dir = path.join(tmp, `r${n++}`);
     mkdirSync(dir);
     const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-    git("init", "-q", "-b", "dev");
+    git("init", "-q", "-b", "v0.5.0");
     git("config", "user.email", "ci@example.invalid");
     git("config", "user.name", "ci");
     git("config", "commit.gpgsign", "false");
@@ -557,12 +649,12 @@ describe("in a git repository", () => {
     return { dir, git, commit };
   }
 
-  test("a push to dev compares with the commit before it", () => {
+  test("a push to a version branch compares with the commit before it", () => {
     const { dir, commit } = gitRepo();
     const before = commit({ "apps/web/src/a.ts": "1", "docs/a.md": "x" }, "one");
     commit({ "apps/web/src/a.ts": "2" }, "two");
     const r = { ...repo(dir), packages: () => WORKSPACE };
-    const s = scope({ event: "push", ref: "refs/heads/dev", before }, r);
+    const s = scope({ event: "push", ref: "refs/heads/v0.5.0", before }, r);
     assert.equal(s.mode, "affected");
     assert.equal(s.base, before);
     assert.deepEqual(s.packages, ["@polvo/web"]);
@@ -572,7 +664,7 @@ describe("in a git repository", () => {
     const { dir, git, commit } = gitRepo();
     const before = commit({ "docs/a.md": "x", "apps/web/src/a.ts": "1" }, "one");
     commit({ "docs/a.md": "y", "README.md": "z" }, "docs");
-    assert.equal(scope({ event: "push", ref: "refs/heads/dev", before }, repo(dir)).mode, "skip");
+    assert.equal(scope({ event: "push", ref: "refs/heads/v0.5.0", before }, repo(dir)).mode, "skip");
 
     const mid = git("rev-parse", "HEAD");
     git("mv", "apps/web/src/a.ts", "docs/a.ts.md");
@@ -587,7 +679,7 @@ describe("in a git repository", () => {
     const gone = commit({ "apps/web/src/a.ts": "2" }, "two");
     git("reset", "-q", "--hard", "HEAD~1");
     commit({ "apps/web/src/a.ts": "3" }, "three");
-    const s = scope({ event: "push", ref: "refs/heads/dev", before: gone }, repo(dir));
+    const s = scope({ event: "push", ref: "refs/heads/v0.5.0", before: gone }, repo(dir));
     assert.equal(s.mode, "full");
     assert.match(s.reasons[0], /not an ancestor/);
   });
@@ -595,7 +687,7 @@ describe("in a git repository", () => {
   test("a before the clone does not have: full", () => {
     const { dir, commit } = gitRepo();
     commit({ "apps/web/src/a.ts": "1" }, "one");
-    const s = scope({ event: "push", ref: "refs/heads/dev", before: "1".repeat(40) }, repo(dir));
+    const s = scope({ event: "push", ref: "refs/heads/v0.5.0", before: "1".repeat(40) }, repo(dir));
     assert.equal(s.mode, "full");
   });
 
@@ -610,7 +702,7 @@ describe("in a git repository", () => {
       env: {
         ...process.env,
         GITHUB_EVENT_NAME: "push",
-        GITHUB_REF: "refs/heads/dev",
+        GITHUB_REF: "refs/heads/v0.5.0",
         GITHUB_EVENT_PATH: "",
         GITHUB_STEP_SUMMARY: "",
         GITHUB_OUTPUT: out,
@@ -625,7 +717,7 @@ describe("in a git repository", () => {
       env: {
         ...process.env,
         GITHUB_EVENT_NAME: "push",
-        GITHUB_REF: "refs/heads/dev",
+        GITHUB_REF: "refs/heads/v0.5.0",
         GITHUB_OUTPUT: out,
       },
     });
