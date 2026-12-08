@@ -2,6 +2,8 @@
 // waiting for one, children working and stuck, children started since a local midnight, and what
 // waits on the owner (open review items, live approvals, pull request proposals waiting on an
 // approval, and every open pull request an agent opened, each once). Space-wide, on both backends.
+import { readFileSync } from "node:fs";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { readWorkCounts } from "../src/index.js";
@@ -30,9 +32,9 @@ import {
   updateSession,
   upsertSessionWorkspace,
 } from "../src/repos/sessions.js";
-import { listSessionWork, upsertSessionWork } from "../src/repos/work.js";
+import { listDueSessionWork, listSessionWork, upsertSessionWork } from "../src/repos/work.js";
 import { createWorkspace } from "../src/repos/workspaces.js";
-import { sql } from "../src/sql.js";
+import { Sql, sql } from "../src/sql.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -577,6 +579,77 @@ describe.skipIf(!reachable)("work counts", () => {
     expect(await awaiting(w)).toBe(1);
     await withSpaceDb(w.S, (db) => updateSession(db, own.sessionId, { branch: null }));
     expect(await awaiting(w)).toBe(0);
+  });
+
+  it("moves a row left behind by an earlier folder move to the segment that has the folder: read and counted again (migration, #344)", async () => {
+    const w = await world();
+    /** An extra folder's open row, then its folder moved to the next segment the old way. */
+    const strand = async (n: number) => {
+      const c = await child(w, "done");
+      const row = await pullRequest(w, c, "open", {
+        url: prUrl(n),
+        extra: true,
+        seenAt: new Date(Date.now() - 5 * 60_000),
+      });
+      const next = await withSpaceDb(w.S, async (db) => {
+        const seg = await startSegment(db, c.thread.id, { reason: "new" });
+        await db.run(sql`UPDATE session_workspaces SET session_id = ${seg!.id}
+          WHERE session_id = ${row.sessionId}`);
+        return seg!.id;
+      });
+      return { ...row, next };
+    };
+    const left = await strand(26);
+    // The next segment already has its own row of the folder (a run of it was read): it stays.
+    const taken = await strand(27);
+    await withSpaceDb(w.S, (db) =>
+      upsertSessionWork(db, taken.next, taken.workspaceId, { remoteBranch: "polvo/next" }),
+    );
+    const due = () =>
+      withSpaceDb(w.S, (db) =>
+        listDueSessionWork(db, { triedBefore: new Date(Date.now() - 60_000), limit: 100 }),
+      );
+    expect((await due()).map((r) => r.sessionId)).not.toContain(left.next);
+    expect(await awaiting(w)).toBe(0);
+
+    const migration = (kind: string) =>
+      readFileSync(
+        new URL(
+          kind === "pg"
+            ? "../drizzle/tenant/0038_session_work_moved.sql"
+            : "../migrations/sqlite/space/0014_session_work_moved.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+        .split("\n")
+        .filter((line) => !line.startsWith("--"))
+        .join("\n")
+        .trim()
+        .replace(/;$/, "");
+    // Twice: a second run moves nothing more.
+    for (let i = 0; i < 2; i++)
+      await withSpaceDb(w.S, (db) => db.run(new Sql([migration(db.kind)], [])));
+
+    const rows = await withSpaceDb(w.S, (db) =>
+      listSessionWork(db, [left.sessionId, left.next, taken.sessionId, taken.next]),
+    );
+    const where = (r: { sessionId: string; workspaceId: string }) => `${r.sessionId}/${r.workspaceId}`;
+    expect(rows.map(where).sort()).toEqual(
+      [
+        where({ sessionId: left.next, workspaceId: left.workspaceId }),
+        where(taken),
+        where({ sessionId: taken.next, workspaceId: taken.workspaceId }),
+      ].sort(),
+    );
+    expect(rows.find((r) => r.sessionId === left.next)).toMatchObject({
+      prState: "open",
+      prUrl: prUrl(26),
+    });
+    expect((await due()).map(where)).toContain(
+      where({ sessionId: left.next, workspaceId: left.workspaceId }),
+    );
+    expect(await awaiting(w)).toBe(1);
   });
 
   it("does not count an open row the watcher has not read for a day; its merged or closed state still settles a pull request", async () => {

@@ -60,7 +60,11 @@
   longer says a pull request is open. Records tied to one another through a third one count once,
   and an unlinked child's pull request stops counting once every pull request it is tied to has
   merged or closed (#344, #313). The work watcher no longer lists such rows first in every round,
-  where enough of them stopped it from reading any chat.
+  where enough of them stopped it from reading any chat. It now takes its rows by their last try,
+  not their last good read, so rows it can never read (a git or GitHub error that keeps failing, a
+  remote no longer on GitHub) go to the back instead of filling every round. A migration moves the
+  rows earlier folder moves left behind to the segment that has the folder now, so the watcher
+  reads their pull requests again.
 
 ## 0.4.0 (2026-12-07)
 

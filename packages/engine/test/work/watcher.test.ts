@@ -43,10 +43,13 @@ describe.skipIf(!reachable)("work watcher", () => {
   let checks: Record<string, { state: "passing" | "failing" | "running" | "none" | "unknown"; url: string | null }> = {};
   let calls: string[] = [];
   let limitedOnce = false;
+  /** Branches whose read always fails (not a rate limit). */
+  const broken = new Set<string>();
   const github: WorkGithub = {
     botId: () => Promise.resolve(BOT),
     branchHead: (_s, fullName, branch) => {
       calls.push(`head ${fullName} ${branch}`);
+      if (broken.has(branch)) return Promise.reject(new Error("GitHub is down for this branch"));
       if (limitedOnce) {
         limitedOnce = false;
         return Promise.reject(Object.assign(new Error("limited"), { kind: "rate_limited", resetAt: null }));
@@ -256,6 +259,37 @@ describe.skipIf(!reachable)("work watcher", () => {
     for (let i = 0; i < 3; i++) await w.tick(space, { all: true });
     expect((await row(id))?.remoteSha).toBe(sha("e"));
     expect(await getSessionWork(space, gone, folderId)).toMatchObject({ seenAt: null, prState: "open" });
+  });
+
+  it("is not held up by rows it can never read: a try sends a row to the back, its last read stays (#344)", async () => {
+    // Two rows never read, which came first every round while rounds went by the last read: one
+    // whose read keeps failing, one whose folder's remote is not on GitHub.
+    const bad = await chat("broken", sha("e"));
+    broken.add("polvo/broken");
+    await upsertSessionWork(space, bad, folderId, { remoteBranch: "polvo/broken" });
+    const local = await createWorkspace(space, { name: "local", sourceKind: "path", sourcePath: "/l" });
+    const offGithub = (await createSession(space, { agentId, workspaceId: local.id })).id;
+    await updateSession(space, offGithub, { branch: "agent/off", baseSha: sha("0"), tipSha: sha("e"), slug: "off" });
+    await upsertSessionWork(space, offGithub, local.id, { remoteBranch: "polvo/off" });
+    // A real chat, last read two minutes ago.
+    const id = await chat("starved", sha("e"));
+    heads.set("polvo/starved", sha("e"));
+    await upsertSessionWork(space, id, folderId, {
+      remoteBranch: "polvo/starved",
+      seenAt: new Date(Date.now() - 120_000),
+    });
+    const w = make({ batch: 1 });
+    try {
+      for (let i = 0; i < 6; i++) await w.tick(space, { all: true });
+    } finally {
+      broken.delete("polvo/broken");
+    }
+    expect((await row(id))?.remoteSha).toBe(sha("e"));
+    // Tried, never read: `seenAt` still says so, which `work_status` relies on.
+    for (const r of [await row(bad), await getSessionWork(space, offGithub, local.id)]) {
+      expect(r?.triedAt).not.toBeNull();
+      expect(r?.seenAt).toBeNull();
+    }
   });
 
   it("tells `onPull` when a read first records a pull request and when its state changes, and survives its errors", async () => {

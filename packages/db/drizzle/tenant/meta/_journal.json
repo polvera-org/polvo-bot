@@ -260,6 +260,20 @@
       "when": 1795484307246,
       "tag": "0036_session_folders",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795484367246,
+      "tag": "0037_session_work_tried",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795484427246,
+      "tag": "0038_session_work_moved",
+      "breakpoints": true
     }
   ]
 }
