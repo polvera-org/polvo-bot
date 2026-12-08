@@ -44,6 +44,8 @@ a.link {
      phone   < 768        one pane at a time, the dock under the root screens
      tablet  768 – 1099   strip 56px + list 304px + stage
      desktop >= 1100      strip 56px + list 320px + stage
+   From 768px the list's width can be dragged (`SidebarHandle`): the shell then sets
+   --shell-side-w, which replaces 304/320 (src/layout/sidebarWidth.ts holds the limits).
    Both panes are always rendered; these rules only decide which one shows.
    The list is a column of the page behind one hairline: same paper, no panel fill.
    From 768px the stage has the top bar over it (the open chats, `TopBar`); the rail and the chat
@@ -58,7 +60,7 @@ a.link {
   grid-template:
     "strip roster bar" var(--shell-bar-h)
     "strip roster stage" minmax(0, 1fr)
-    / 56px 304px minmax(0, 1fr);
+    / 56px var(--shell-side-w, 304px) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background-color: var(--polvo-bg);
@@ -94,8 +96,57 @@ a.link {
 }
 @media (min-width: 1100px) {
   .shell {
-    grid-template-columns: 56px 320px minmax(0, 1fr);
+    grid-template-columns: 56px var(--shell-side-w, 320px) minmax(0, 1fr);
   }
+}
+
+/* The list's right edge, to drag (tablet and desktop; not rendered on a phone). A strip 9px wide
+   over the hairline, above the stage; the hairline turns ink while it is under the pointer, has
+   focus or is being dragged, so the owner sees what they hold. */
+.shell__resize {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  bottom: 0;
+  z-index: 1;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.shell__resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+  background-color: transparent;
+}
+.shell__resize:hover::after,
+.shell--resizing .shell__resize::after {
+  background-color: var(--polvo-border-strong);
+}
+/* a finger needs more than 9px: a 25px hit area on touch screens, the line still centred on the
+   hairline */
+@media (pointer: coarse) {
+  .shell__resize {
+    right: -13px;
+    width: 25px;
+  }
+  .shell__resize::after {
+    left: 11px;
+  }
+}
+.shell__resize:focus-visible {
+  outline: none;
+}
+.shell__resize:focus-visible::after {
+  background-color: var(--polvo-focus-ring);
+}
+/* while dragging: no text gets selected, and the cursor stays the resize one off the handle */
+.shell--resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 
 /* tablet: a screen that asked for the whole width gets it (route handle `focus`) */

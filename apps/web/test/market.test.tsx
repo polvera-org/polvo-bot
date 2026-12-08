@@ -41,7 +41,8 @@ describe("marketplace", () => {
     expect(within(groups).getByRole("radio", { name: /Skills 18/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 7/ })).toBeInTheDocument();
     // eleven agents: a search box earns its place; see the skills group for a long one
-    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+    // (the page's own: the settings sidebar beside it has one too)
+    expect(within(screen.getByRole("main")).getByRole("searchbox")).toBeInTheDocument();
     // already added says so quietly, instead of offering to add again
     const shelf = screen.getByRole("region", { name: "Ready-made agents" });
     const researcher = within(shelf).getByText("Researcher").closest(".mk-row") as HTMLElement;

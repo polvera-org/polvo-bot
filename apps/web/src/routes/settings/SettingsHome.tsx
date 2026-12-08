@@ -1,4 +1,3 @@
-import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { Avatar, RowGroup, StatusPill } from "@polvo/ui";
 import type { ReactNode } from "react";
 
@@ -14,36 +13,21 @@ import {
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useProgramPlugins } from "../../components/programs/usePrograms";
-import { ACCOUNT_DESTINATION, SETTINGS_GROUPS, type Destination } from "../../layout/destinations";
-import { house } from "../../layout/glyph";
+import { ACCOUNT_DESTINATION, SETTINGS_GROUPS } from "../../layout/destinations";
 import { initialsOf } from "../../layout/initials";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { connectionValue } from "./AiSettings";
+import { PLUGIN_SCREENS, PLUGIN_SCREENS_GROUP } from "./nav";
 import { money, monthName } from "./shared";
-
-/**
- * A plugin with a settings screen of its own gets a row while it is switched on, at the end of
- * Connections (`SETTINGS_GROUPS` stays the one list the jump sheet also reads).
- */
-const PLUGIN_SCREENS: Record<string, Destination> = {
-  github: {
-    to: "/settings/github",
-    label: "GitHub",
-    gloss: "Reviews and small fixes on your pull requests",
-    icon: house(GithubLogoIcon),
-    scope: "space",
-  },
-};
-
-/** The group plugin screens join, after its fixed rows. */
-const PLUGIN_SCREENS_GROUP = "Connections";
 
 /**
  * Route `/settings`: one calm list that leads to everything that is not a conversation. It holds
  * no setting itself. The owner comes first, like the top of a messenger's settings; then the four
  * things everyone sets, the team, what Polvo is connected to, and the rest. Every row says in one
  * line what it is for, so nobody opens it to find out. The one place it says something is wrong:
- * "AI connection", while no program is ready.
+ * "AI connection", while no program is ready. On tablet and desktop the same rows are also in the
+ * settings sidebar beside every section (`SettingsSidebar`); this page stays the overview with
+ * their values.
  */
 export function SettingsHome() {
   const { space, spaces } = useActiveSpace();
