@@ -3655,9 +3655,9 @@ test("polvo has what Settings › Updates tells the owner to run: upgrade --bran
   // apps/web's UpdatesSettings.tsx (cliFor, the stuck hints) and apps/api's update.routes.ts
   // (cliOf) give these to an install; they must not drift from the CLI.
   const text = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8");
-  const usage = text.match(/^#\s+polvo upgrade .*$/m)?.[0];
-  assert.ok(usage, "no `polvo upgrade` line in polvo's usage");
-  assert.match(usage, /--branch\b/);
+  // The usage has one `polvo upgrade` line per form; the pre-release form names both flags.
+  const usage = text.match(/^#\s+polvo upgrade --branch .*$/m)?.[0];
+  assert.ok(usage, "no `polvo upgrade --branch` line in polvo's usage");
   assert.match(usage, /--sha\b/);
   for (const unit of ["polvo-update.path", "polvo-update.service"])
     assert.ok(existsSync(path.join(ROOT, "deploy/workspace", unit)), `deploy/workspace/${unit} is missing`);
