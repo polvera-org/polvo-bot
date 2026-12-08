@@ -111,6 +111,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
     // guarded summary run (`permission: "edit"`, every request refused), never a read run.
     capabilities: { ...profile.capabilities, ...(profile.unaskedWrites ? { unaskedWrites: true } : {}) },
     modelHosts: [...profile.modelHosts],
+    ...(profile.reservedEnv ? { reservedEnv: [...profile.reservedEnv] } : {}),
     // Getters: the plugin's settings and the sign-in can change without the plugin restarting.
     get billing() {
       return acpBilling(o.billing, metered);

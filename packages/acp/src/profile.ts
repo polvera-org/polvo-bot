@@ -116,6 +116,11 @@ export interface AcpProfile {
   id: string;
   name: string;
   modelHosts: string[];
+  /**
+   * Env names the agent reads for its own sign-in or removes from its commands (`Harness.reservedEnv`,
+   * #394): the engine sets none of them for the run's own use. Absent: none.
+   */
+  reservedEnv?: readonly string[];
   capabilities: HarnessCapabilities;
   /** A static list; the ids are what `session/set_config_option` takes for `model`. */
   models: HarnessModel[];

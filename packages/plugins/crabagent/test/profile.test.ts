@@ -702,3 +702,18 @@ describe("where the process starts", () => {
     }
   });
 });
+
+describe("reservedEnv (#394)", () => {
+  it("polvo backend: only the active provider's key variable", () => {
+    expect(crabagentProfile(options({ backend: "polvo", provider: "openrouter" })).reservedEnv).toEqual(["OPENROUTER_API_KEY"]);
+    expect(crabagentProfile(options({ backend: "polvo", provider: "openai" })).reservedEnv).toEqual(["OPENAI_API_KEY"]);
+    expect(crabagentProfile(options({ backend: "polvo", provider: "anthropic" })).reservedEnv).toEqual(["ANTHROPIC_API_KEY"]);
+  });
+
+  it("its own sandbox: every credential proxy variable, since its commands run where the host's loopback is not", () => {
+    for (const backend of ["libkrun", "docker"] as const)
+      expect(crabagentProfile(options({ backend, provider: "anthropic" })).reservedEnv).toEqual(
+        expect.arrayContaining(["OPENROUTER_BASE_URL", "OPENROUTER_API_BASE", "OPENROUTER_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_API_KEY"]),
+      );
+  });
+});

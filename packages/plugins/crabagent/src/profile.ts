@@ -55,7 +55,7 @@
 //   CRABAGENT_CONTEXT_WINDOW                                    optional, from the plugin settings
 import { isAbsolute, join } from "node:path";
 
-import { isRecord } from "@polvo/base";
+import { CREDENTIAL_PROXY_SPECS, isRecord } from "@polvo/base";
 import { AcpError, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
@@ -578,6 +578,18 @@ export function crabagentRunRefusal(o: CrabagentProfileOptions, req: RunRequest)
   return crabagentKeyRefusal(o, { ownSandbox: isOwnSandbox(o.backend), proxied: req.modelProxy != null });
 }
 
+/**
+ * The variables a run's credential proxy keys may not use (`Harness.reservedEnv`, #394). `polvo`:
+ * the active provider's key variable, which crabagent reads for its own model calls (the model
+ * proxy's token). Its own sandbox: every credential proxy variable, since its commands run in the
+ * sandbox, where the host's loopback proxy is not.
+ */
+export function crabagentReservedEnv(backend: CrabagentBackend | null, provider: CrabagentProvider): string[] {
+  if (backend === "polvo") return [CRABAGENT_KEY_ENV[provider]];
+  const proxied = Object.values(CREDENTIAL_PROXY_SPECS).flatMap((s) => [...s.baseUrlVars, s.apiKeyVar]);
+  return [...new Set([CRABAGENT_KEY_ENV[provider], ...proxied])];
+}
+
 export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
   const routed = crabagentRouteOf(o) !== null;
   const own = isOwnSandbox(o.backend);
@@ -585,6 +597,7 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     id: CRABAGENT_HARNESS_ID,
     name: "crabagent",
     modelHosts: modelHostsOf(o),
+    reservedEnv: crabagentReservedEnv(o.backend, o.provider),
     capabilities: capabilitiesOf(o.provider),
     models: o.models.length > 0 ? o.models.map((m) => ({ ...m })) : CRABAGENT_PROVIDER_MODELS[o.provider].map((m) => ({ ...m })),
     probeBin: CRABAGENT_BIN,
