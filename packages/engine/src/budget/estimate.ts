@@ -2,6 +2,7 @@
 //
 //   1. reported   the harness sent `cost` events            estimated = what the events say
 //   2. tokens     `usage` events and no cost: tokens × price estimated = true
+//                 (cache reads and writes the harness splits out at their own price, #359)
 //   3. engine     neither: context growth × price × factor  estimated = true
 //
 // Tier 2 has two ranks. While only `usage` deltas (one per model request) have come, it is
@@ -24,7 +25,19 @@ export const CHARS_PER_TOKEN = 4;
 export interface Price {
   inputMicrousdPerMTok: number;
   outputMicrousdPerMTok: number;
+  /** Cache reads; absent: the input price. */
+  cacheReadMicrousdPerMTok?: number;
+  /** Cache writes; absent: the input price. */
+  cacheWriteMicrousdPerMTok?: number;
 }
+
+/** The part of a run's input tokens read from and written to the provider's prompt cache. */
+export interface CachedTokens {
+  readTokens: number;
+  writeTokens: number;
+}
+
+const NO_CACHE: CachedTokens = { readTokens: 0, writeTokens: 0 };
 
 /**
  * Used when the harness lists no price at all. Deliberately high (a top-tier model's list price)
@@ -55,15 +68,25 @@ export function priceFor(
     : { price: FALLBACK_PRICE, source: "fallback" };
 }
 
-/** Tokens × price, rounded up to a whole micro-USD. */
+/**
+ * Tokens × price, rounded up to a whole micro-USD. `cached` is the part of `inputTokens` that was
+ * a cache read or write (#359): each at its own price, the input price where the model has none.
+ */
 export function tokensCost(
   inputTokens: number,
   outputTokens: number,
   price: Price,
   factor = 1,
+  cached: CachedTokens = NO_CACHE,
 ): number {
+  const read = Math.min(cached.readTokens, inputTokens);
+  const write = Math.min(cached.writeTokens, inputTokens - read);
+  const plain = inputTokens - read - write;
   const raw =
-    (inputTokens * price.inputMicrousdPerMTok + outputTokens * price.outputMicrousdPerMTok) /
+    (plain * price.inputMicrousdPerMTok +
+      read * (price.cacheReadMicrousdPerMTok ?? price.inputMicrousdPerMTok) +
+      write * (price.cacheWriteMicrousdPerMTok ?? price.inputMicrousdPerMTok) +
+      outputTokens * price.outputMicrousdPerMTok) /
     1_000_000;
   return Math.max(0, Math.ceil(raw * factor));
 }
@@ -95,6 +118,11 @@ export interface CostEstimatorOptions {
   estimateFactor?: number;
 }
 
+const cachedOf = (ev: Extract<HarnessEvent, { kind: "usage" }>): CachedTokens => ({
+  readTokens: ev.cacheReadTokens ?? 0,
+  writeTokens: ev.cacheWriteTokens ?? 0,
+});
+
 export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
   const { price } = priceFor(o.models, o.model);
   const factor = o.estimateFactor && o.estimateFactor > 0 ? o.estimateFactor : 1;
@@ -105,6 +133,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
   // Tier 2.
   let usageIn: number | null = null;
   let usageOut = 0;
+  let usageCached: CachedTokens = NO_CACHE; // the part of usageIn the harness split out
   let usageTotal = false; // the harness sent its own total, not only per-request deltas
   // Tier 3.
   let running = 0; // characters now in the context
@@ -135,10 +164,16 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
           if (ev.mode === "total") {
             usageIn = ev.inputTokens;
             usageOut = ev.outputTokens;
+            usageCached = cachedOf(ev);
             usageTotal = true;
           } else {
+            const cached = cachedOf(ev);
             usageIn = (usageIn ?? 0) + ev.inputTokens;
             usageOut += ev.outputTokens;
+            usageCached = {
+              readTokens: usageCached.readTokens + cached.readTokens,
+              writeTokens: usageCached.writeTokens + cached.writeTokens,
+            };
           }
           break;
         case "text": {
@@ -193,7 +228,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
       }
       if (usageIn !== null) {
         return {
-          costMicrousd: tokensCost(usageIn, usageOut, price),
+          costMicrousd: tokensCost(usageIn, usageOut, price, 1, usageCached),
           estimated: true,
           tier: usageTotal ? "tokens" : "requests",
           turns,

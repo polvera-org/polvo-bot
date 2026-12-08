@@ -403,5 +403,17 @@ export function usageOfPrompt(answer: Record<string, unknown>, profile?: Pick<Ac
   const input = count(own ? own.inputTokens : (usage.inputTokens ?? usage.input_tokens));
   const output = count(own ? own.outputTokens : (usage.outputTokens ?? usage.output_tokens));
   if (input === null || output === null) return [];
-  return [{ kind: "usage", inputTokens: input, outputTokens: output, mode: "total" }];
+  // The cache reads and writes inside the input, where the profile counts them apart (#359).
+  const read = count(own?.cacheReadTokens);
+  const write = count(own?.cacheWriteTokens);
+  return [
+    {
+      kind: "usage",
+      inputTokens: input,
+      outputTokens: output,
+      ...(read !== null ? { cacheReadTokens: read } : {}),
+      ...(write !== null ? { cacheWriteTokens: write } : {}),
+      mode: "total",
+    },
+  ];
 }
