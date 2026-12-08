@@ -4,6 +4,11 @@
 //   2. tokens     `usage` events and no cost: tokens × price estimated = true
 //   3. engine     neither: context growth × price × factor  estimated = true
 //
+// Tier 2 has two ranks. While only `usage` deltas (one per model request) have come, it is
+// `requests`; once the harness sends its `total`, it is `tokens`. The total replaces the deltas and
+// may come in lower, so the meter must rank it above them for the stored cost to be that of the
+// stored tokens (#402).
+//
 // Tier 3 keeps a running character count of everything that entered the conversation (prompt,
 // instructions, skills, assistant text, tool inputs and summaries). At each turn the whole context
 // is read again, so input tokens grow by running ÷ 4. Output tokens are assistant characters ÷ 4.
@@ -63,7 +68,8 @@ export function tokensCost(
   return Math.max(0, Math.ceil(raw * factor));
 }
 
-export type CostTier = "reported" | "tokens" | "engine";
+/** `requests` is tier 2 from `usage` deltas only; `tokens` is tier 2 once a `total` came. */
+export type CostTier = "reported" | "tokens" | "requests" | "engine";
 
 export interface CostSnapshot {
   costMicrousd: number;
@@ -99,6 +105,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
   // Tier 2.
   let usageIn: number | null = null;
   let usageOut = 0;
+  let usageTotal = false; // the harness sent its own total, not only per-request deltas
   // Tier 3.
   let running = 0; // characters now in the context
   let inputChars = 0; // characters read across all turns
@@ -128,6 +135,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
           if (ev.mode === "total") {
             usageIn = ev.inputTokens;
             usageOut = ev.outputTokens;
+            usageTotal = true;
           } else {
             usageIn = (usageIn ?? 0) + ev.inputTokens;
             usageOut += ev.outputTokens;
@@ -187,7 +195,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
         return {
           costMicrousd: tokensCost(usageIn, usageOut, price),
           estimated: true,
-          tier: "tokens",
+          tier: usageTotal ? "tokens" : "requests",
           turns,
           inputTokens: usageIn,
           outputTokens: usageOut,

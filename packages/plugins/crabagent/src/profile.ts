@@ -488,6 +488,21 @@ export function crabagentUsage(usage: Record<string, unknown>): { inputTokens: n
   return { inputTokens: input + cached, outputTokens: output };
 }
 
+/**
+ * One model request's tokens from crabagent's `usage_update`: it sends one after every model answer
+ * (`EventKind::Usage`), with `used` the provider's count of that request and its answer
+ * (`ContextUsage`, crates/sandcrab-agent/src/engine/context.rs). All of it is counted as read: the
+ * update does not split the answer out. Null for a compaction's update (`_meta.sandcrab.compaction`):
+ * it reports the shorter context, and the summary's own request sent its own update. Without these
+ * the engine's guess read the whole context again on every tool call, and crabagent runs an
+ * answer's calls in parallel (#402).
+ */
+export function crabagentRequestUsage(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
+  if (sandcrabOf(update).compaction !== undefined) return null;
+  const used = tokenCount(update.used);
+  return used === null ? null : { inputTokens: used, outputTokens: 0 };
+}
+
 /** Loopback (the model proxy, polvo's MCP server) never goes through the egress proxy. */
 const NO_PROXY = "127.0.0.1,localhost";
 
@@ -619,6 +634,7 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     appTool: crabagentAppTool,
     describe: crabagentDescribe,
     usage: crabagentUsage,
+    requestUsage: crabagentRequestUsage,
     ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
     stopMessage: crabagentStopMessage,

@@ -68,6 +68,13 @@
   cost is what OpenRouter says it billed. Where polvo estimates a run's cost, the figure from the
   harness's own tokens replaces the guess made while the run went on, so the stored cost is that of
   the stored tokens; it kept the higher guess before (#346).
+- **crabagent's runs are charged once per model request.** Where polvo estimates a crabagent run's
+  cost (every provider but Anthropic and OpenRouter), it counted the whole conversation again on
+  every tool call, and crabagent runs an answer's tool calls in parallel: a research run firing
+  three searches at once was charged three times for one request, and one was stopped at its
+  budget after seven minutes. Each model request now counts once, from crabagent's own token count,
+  while the run works. The price is still the high fallback for models polvo has no price for
+  (#359) (#402).
 - **Keys & logins sets where an inference key goes and how much it may be used.** Add a key has an
   OpenAI choice, and a key may name more than one domain (an OpenRouter or OpenAI key only its
   provider's). Each key's menu has **Domains & limits**: its domains and, for OpenRouter and
@@ -135,6 +142,14 @@
   cut to length, so no part of a secret reaches the card. The server log gets the whole error ("an
   agent call failed": run, harness, call, code and details), with the run's token and stored keys
   masked. Before, the reason was dropped and nothing was logged (#389).
+
+### Review loop
+
+- **A release pull request gets its fixes as a pull request into its head.** When a pull
+  request's head is the repository's default branch, a protected branch or a version branch
+  (`v0.5.0`), or GitHub refuses the fix's push as protected, the fix run no longer stops with a
+  `needs-human` comment: it opens a fix pull request into that head and comments on the reviewed
+  pull request with the findings and a link to it (#226).
 
 ### Work loop
 

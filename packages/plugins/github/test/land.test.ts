@@ -284,31 +284,107 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(w.gh.state.refUpdates).toEqual([]);
   });
 
-  it("a default or protected branch is refused, at the gate and when it became so during the run", async () => {
-    let r = await setup();
-    w.gh.state.repos[REPO]!.protectedBranches = [OWN];
-    expect(await fixAll(ctx({ reviewId: r.id }))).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
-    expect(w.fakes.runs.started.filter((x) => x.input.checkout?.mode === "edit")).toHaveLength(0);
-    await w.close();
+  it("a head that became the default or protected during the run gets a fix PR into it, never a push", async () => {
+    for (const [i, [become, words]] of ([
+      [() => void (w.gh.state.repos[REPO]!.protectedBranches = [OWN]), "a protected branch"],
+      [() => void (w.gh.state.repos[REPO]!.default_branch = OWN), "the default branch"],
+    ] as const).entries()) {
+      if (i) await w.close();
+      const r = await setup();
+      checks();
+      const out = await fixAll(ctx({ reviewId: r.id }), become);
+      expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+      expect((out as { summary: string }).summary).toContain(`into ${OWN}, ${words}`);
+      expect(landed()).toHaveLength(0);
+      expect(ownUpdates()).toEqual([]);
+      expect(w.gh.openedPulls(REPO)).toEqual([expect.objectContaining({ body: expect.objectContaining({ base: OWN }) })]);
+    }
+  });
 
-    r = await setup();
+  // ── a protected or integration head: a fix PR into it (#226, owner decision) ────────────────
+
+  /** The one fix PR opened: the POST's body. */
+  const fixPr = () => {
+    const opened = w.gh.openedPulls(REPO);
+    expect(opened).toHaveLength(1);
+    return opened[0]!.body as { head: string; base: string; body: string; draft?: boolean };
+  };
+  const fixPrNumber = () => w.gh.state.repos[REPO]!.pulls.find((p) => p.number !== 1)!.number;
+
+  it("a release PR whose head is the default, a protected or a version branch gets a fix PR into that head and a comment linking it", async () => {
+    const cases: [string, string, () => void, Record<string, unknown>][] = [
+      ["default", "v0.5.0", () => void (w.gh.state.repos[REPO]!.default_branch = "v0.5.0"), { landFixes: "same_repo" }],
+      ["protected", "release-x", () => void (w.gh.state.repos[REPO]!.protectedBranches = ["release-x"]), { landFixes: "same_repo" }],
+      ["version", "v1.2.3", () => {}, { landFixes: "same_repo" }],
+      ["version, own_prs", "v0.5.0", () => {}, {}],
+      ["default, small preset", "v0.5.0", () => void (w.gh.state.repos[REPO]!.default_branch = "v0.5.0"), { findings: "minor", landFixes: "never" }],
+    ];
+    for (const [i, [name, ref, hold, config]] of cases.entries()) {
+      if (i) await w.close();
+      const r = await setup({ own: false, ref });
+      hold();
+      checks();
+      const out = await fixAll(ctx({ reviewId: r.id, ...config }));
+      expect({ name, out }).toMatchObject({ name, out: { port: "fixed", output: { state: "fixed" } } });
+      // Nothing pushed onto the head: one fix branch, one PR into the head.
+      expect({ name, landed: landed().length, own: ownUpdates(ref).length }).toEqual({ name, landed: 0, own: 0 });
+      expect(w.workspaces.published).toEqual([expect.objectContaining({ base: ref, expectHeadSha: sha("a") })]);
+      const pr = fixPr();
+      expect({ name, base: pr.base, draft: pr.draft ?? false }).toEqual({ name, base: ref, draft: false });
+      expect(pr.head).toMatch(/^(agent|polvo)\/fix-1-/);
+      expect(pr.body).toContain("#1");
+      // The release PR: one comment with the findings and the fix PR, and no stop.
+      const said = comments().filter((k) => k.body.includes("<!-- polvo:fix run="));
+      expect(said).toHaveLength(1);
+      expect(said[0]!.body).toContain(`#${fixPrNumber()}`);
+      expect(said[0]!.body).toContain(`\`${ref}\``);
+      expect(said[0]!.body).toContain("Typo");
+      expect(comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body))).toEqual([]);
+      expect(w.gh.state.repos[REPO]!.labels[1] ?? []).not.toContain("needs-human");
+      expect(prHead()).toBe(sha("a"));
+      const row = (await ledger(fixId(out)))!;
+      expect({ name, delivered: row.delivered, fixPrUrl: row.fixPrUrl !== null }).toEqual({ name, delivered: "stacked", fixPrUrl: true });
+    }
+  });
+
+  it("a protected head with GitHub CI as the gate gets a fix PR that is not a draft, so CI runs on it", async () => {
+    const r = await setup({ own: false, ref: "v0.5.0" });
+    w.gh.state.repos[REPO]!.default_branch = "v0.5.0";
+    await repoHasCi();
+    const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect(w.sandbox.calls).toHaveLength(0);
+    expect(fixPr()).toMatchObject({ base: "v0.5.0" });
+    expect(fixPr().draft ?? false).toBe(false);
+    expect(fixPr().body).toContain("[auto-fix] ran no checks of its own: GitHub CI on the pull request decides.");
+    expect(ownUpdates("v0.5.0")).toEqual([]);
+  });
+
+  it("a landing push GitHub refuses as protected goes out as a fix PR into the head instead of a stop", async () => {
+    const r = await setup();
     checks();
-    const out = await fixAll(ctx({ reviewId: r.id }), () => {
-      w.gh.state.repos[REPO]!.protectedBranches = [OWN];
-    });
+    const refusal = (text: string) =>
+      Object.assign(new Error(`git push failed (exit 1): ${text}`), { code: "refused", detail: { reason: "git" } });
+    errorAfterPush = { error: refusal("GH013: Repository rule violations found for refs/heads/polvo/chat-tabs. | refs/heads/polvo/chat-tabs [remote rejected] (push declined due to repository rule violations)"), reached: false };
+    const out = await fixAll(ctx({ reviewId: r.id }));
+    expect(out).toMatchObject({ port: "fixed", output: { state: "fixed" } });
+    expect((out as { summary: string }).summary).toContain(`into ${OWN}, a protected branch`);
+    expect(ownUpdates()).toEqual([]);
+    expect(fixPr()).toMatchObject({ base: OWN });
+    expect(comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body))).toEqual([]);
+    expect(comments().find((k) => k.body.includes("<!-- polvo:fix run="))!.body).toContain(`#${fixPrNumber()}`);
+  });
+
+  it("a landing push refused for another reason still stops, as before", async () => {
+    const r = await setup();
+    checks();
+    errorAfterPush = {
+      error: Object.assign(new Error("git push failed (exit 1): refs/heads/polvo/chat-tabs [remote rejected] (pre-receive hook declined)"), { code: "refused", detail: { reason: "git" } }),
+      reached: false,
+    };
+    const out = await fixAll(ctx({ reviewId: r.id }));
     expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
-    expect((out as { summary: string }).summary).toContain("is a protected branch now. Nothing was pushed.");
-    expect(w.workspaces.published).toHaveLength(0);
-    await w.close();
-
-    r = await setup();
-    checks();
-    const out2 = await fixAll(ctx({ reviewId: r.id }), () => {
-      w.gh.state.repos[REPO]!.default_branch = OWN;
-    });
-    expect((out2 as { summary: string }).summary).toContain("is the default branch now.");
-    expect(w.workspaces.published).toHaveLength(0);
-    expect(w.gh.state.refUpdates).toEqual([]);
+    expect(w.gh.openedPulls(REPO)).toEqual([]);
   });
 
   it("a moved head throws the fix away, whether the PR says so or the push does", async () => {
@@ -520,11 +596,12 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     expect(landed()).toHaveLength(0);
   });
 
-  it("same_repo refuses a protected or default branch and never fixes a fork", async () => {
+  it("same_repo never pushes onto a protected or default branch and never fixes a fork", async () => {
     let r = await setup({ own: false, ref: "feature-1" });
     w.gh.state.repos[REPO]!.protectedBranches = ["feature-1"];
-    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }))).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
-    expect(w.gh.state.refUpdates).toEqual([]);
+    checks();
+    expect(await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }))).toMatchObject({ output: { state: "fixed" } });
+    expect(ownUpdates("feature-1")).toEqual([]);
     await w.close();
 
     r = await setup({ own: false, ref: "feature-1" });
@@ -532,8 +609,8 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
     const out = await fixAll(ctx({ reviewId: r.id, landFixes: "same_repo" }), () => {
       w.gh.state.repos[REPO]!.default_branch = "feature-1";
     });
-    expect((out as { summary: string }).summary).toContain("is the default branch now.");
-    expect(w.gh.state.refUpdates).toEqual([]);
+    expect((out as { summary: string }).summary).toContain("into feature-1, the default branch");
+    expect(ownUpdates("feature-1")).toEqual([]);
     await w.close();
 
     r = await setup({ own: false, ref: "feature-1", fork: true });
@@ -798,7 +875,7 @@ describe.skipIf(!available)("landing a fix (github-autofix §2.2)", () => {
 
   it("an escalated fix posts one marked comment with the reason, labels the PR needs-human and counts for a person", async () => {
     const r = await setup();
-    w.gh.state.repos[REPO]!.protectedBranches = [OWN];
+    w.workspaces.commitNext({ sha: null, files: 0 });
     const out = await fixAll(ctx({ reviewId: r.id }));
     expect(out).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
     const said = comments().filter((k) => /<!-- polvo:stopped run=/.test(k.body));

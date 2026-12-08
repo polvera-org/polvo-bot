@@ -405,6 +405,20 @@ name and "opened through Polvo" rules above no longer apply. These still do:
 next push is rejected as not a fast-forward. Leave the select on "Pull requests polvo opened" (the
 default) if that is not what you want. Switching the repository to "Small things" turns landing off.
 
+### Fixes on a release pull request
+
+A pull request whose head is a branch fixes are never pushed onto gets its fix as a pull request
+into that head, whatever **Land fixes** says. That is a head that is the repository's default
+branch, a branch GitHub reports as protected, or a version branch (`v` and two or three numbers,
+such as `v0.5.0`): the case of a release pull request from a version branch into `main`. A landing
+push GitHub refuses as protected (`GH006`, `GH013`, a ruleset) goes the same way. The fix branch
+is cut from the reviewed head and holds every fix of that review; the fix pull request goes into
+the head branch and names the release pull request, which gets one comment with the findings and
+a link to the fix pull request. That is no stop: no `needs-human` comment or label, unless the
+fix still breaks a check, as anywhere else. With GitHub CI as the check
+(`checksMode: "ci"`) the fix pull request opens ready for review, so CI runs on it. Polvo never
+merges it: once you merge it, the release pull request has the fixes.
+
 ## The review loop ("Review and fix issues")
 
 Under "Review and fix issues", one pull request goes round a loop until it is ready to merge or

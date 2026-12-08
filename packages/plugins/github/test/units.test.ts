@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import { createGithubApi } from "../src/api.js";
 import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
+import { holdOf, pushRefusedAsProtected } from "../src/deliver.js";
 import { githubEnv } from "../src/env.js";
 import { countFindings, findingKeys, heldPermissionsText, holdPermissions, parseFindings, scopeReReview } from "../src/findings.js";
 import { findingsInScope } from "../src/fix-result.js";
@@ -647,5 +648,32 @@ describe("the loop guard's mark (R-05)", () => {
     expect(markKeyOf(undefined)(SPACE)).toBeNull();
     expect(markKeyOf("short")(SPACE)).toBeNull();
     expect(keys(SPACE)!.equals(key)).toBe(true);
+  });
+});
+
+// #226: which heads the fix never pushes onto, and which push refusals mean "protected".
+describe("held heads", () => {
+  it("holds the default, a protected and a version branch, and nothing else", () => {
+    const repo = { default_branch: "v0.5.0" };
+    expect(holdOf("v0.5.0", repo, { protected: false })).toBe("default");
+    expect(holdOf("release", repo, { protected: true })).toBe("protected");
+    for (const ref of ["v1.2.3", "v0.5", "v10.20.30"]) expect(holdOf(ref, null, null)).toBe("version");
+    for (const ref of ["feature-1", "polvo/chat-tabs", "agent/fix-1-abc", "v1", "v1.2.3-rc1", "vx.1.2", "release/v1.2.3", "main"])
+      expect([ref, holdOf(ref, { default_branch: "dev" }, { protected: false })]).toEqual([ref, null]);
+  });
+
+  it("reads a push GitHub refused for protection or a ruleset, and only that", () => {
+    const refused = (message: string, reason = "git") => Object.assign(new Error(message), { code: "refused", detail: { reason } });
+    for (const m of [
+      "git push failed (exit 1): GH006: Protected branch update failed for refs/heads/v0.5.0.",
+      "git push failed (exit 1): refs/heads/x [remote rejected] (protected branch hook declined)",
+      "git push failed (exit 1): GH013: Repository rule violations found for refs/heads/x.",
+      "git push failed (exit 1): refs/heads/x [remote rejected] (push declined due to repository rule violations)",
+    ])
+      expect([m, pushRefusedAsProtected(refused(m))]).toEqual([m, true]);
+    expect(pushRefusedAsProtected(refused("git push failed (exit 1): [remote rejected] (pre-receive hook declined)"))).toBe(false);
+    expect(pushRefusedAsProtected(refused("GH006: Protected branch update failed", "not_one_commit"))).toBe(false);
+    expect(pushRefusedAsProtected(Object.assign(new Error("GH006: Protected branch update failed"), { code: "failed" }))).toBe(false);
+    expect(pushRefusedAsProtected(null)).toBe(false);
   });
 });
