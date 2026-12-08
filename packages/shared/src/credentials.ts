@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isoDate } from "./common.js";
 
 export {
+  CREDENTIAL_PROXY_DEFAULTS,
   CREDENTIAL_PROXY_PROVIDERS,
   CREDENTIAL_PROXY_SPECS,
   matchCredentialProxyProvider,
