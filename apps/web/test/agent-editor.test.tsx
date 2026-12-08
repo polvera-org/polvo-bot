@@ -81,6 +81,8 @@ describe("agent editor: new agent", () => {
     expect(screen.getByText("Harness")).toBeInTheDocument();
     expect(screen.queryByText("Program")).toBeNull();
     expect(await screen.findByText("Read files")).toBeInTheDocument();
+    // Keys reach it only through polvo's tools; its runs never get one as a variable (#330).
+    expect(screen.getByText(/no variable in its runs holds it/)).toBeInTheDocument();
   });
 
   it("a look from the strip or Randomize changes the drawn look", async () => {

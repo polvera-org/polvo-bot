@@ -170,6 +170,60 @@ describe.skipIf(!reachable)("market contract (web client against the composed se
     });
   });
 
+  // #329: the market draws an agent from the seed every other screen draws it from.
+  it("an agent's look in the market is the look of the agent the add gives the space", async () => {
+    const e = (await list()).find((x) => x.kind === "agent" && !x.installed && x.id !== "core/lead")!;
+    const r = marketInstallResult.parse(await web.installMarketEntry(e.id));
+    const seedNow = async () => agentSchema.parse(await agents.getAgent(r.id)).avatarSeed;
+    const shown = async () => ({
+      listed: (await list()).find((x) => x.id === e.id)!.avatarSeed,
+      detail: marketEntryDetail.parse(await web.getMarketEntry(e.id)).avatarSeed,
+    });
+    // Before and after the add: one face.
+    expect(e.avatarSeed).toBe(await seedNow());
+
+    // A copy saved before seeds defaulted has none: it is drawn from its slug, here as in chat.
+    await updateRows(space(), "agents", { id: r.id }, { avatar_seed: null });
+    const slug = await seedNow();
+    expect(slug).not.toBe(e.avatarSeed);
+    expect(await shown()).toEqual({ listed: slug, detail: slug });
+
+    // The owner's own seed.
+    await agents.updateAgent(r.id, { avatarSeed: "my-own-look" });
+    expect(await shown()).toEqual({ listed: "my-own-look", detail: "my-own-look" });
+  });
+
+  it("a routine's agents in the market are drawn as the space's copies once added", async () => {
+    // The core routine that names its agent (the rest ask the main agent by reference).
+    const routine = "core/friday-changelog";
+    const seedsOf = async () => {
+      const d = marketEntryDetail.parse(await web.getMarketEntry(routine));
+      if (d.content.kind !== "automation") throw new Error(`${routine} is not a routine`);
+      return new Map(d.content.agents.map((a) => [a.entryId, a.avatarSeed]));
+    };
+    // Its agents not in the space yet, whatever the tests before added.
+    for (const x of await list())
+      if (x.installed && (x.id === routine || (await seedsOf()).has(x.id))) await web.removeMarketEntry(x.id);
+    const before = await seedsOf();
+    expect(before.size).toBeGreaterThan(0);
+
+    const r = marketInstallResult.parse(await web.installMarketEntry(routine));
+    const added = r.added.filter((a) => a.kind === "agent" && before.has(a.entryId));
+    expect(added.map((a) => a.entryId).sort()).toEqual([...before.keys()].sort());
+    for (const a of added) {
+      // Before the add, the face the add gives it; then a copy with no seed of its own.
+      expect(before.get(a.entryId)).toBe(agentSchema.parse(await agents.getAgent(a.id)).avatarSeed);
+      await updateRows(space(), "agents", { id: a.id }, { avatar_seed: null });
+    }
+    const after = await seedsOf();
+    for (const a of added) {
+      const slug = agentSchema.parse(await agents.getAgent(a.id)).avatarSeed;
+      expect(slug).not.toBe(before.get(a.entryId));
+      expect(after.get(a.entryId)).toBe(slug);
+    }
+    await web.removeMarketEntry(routine);
+  });
+
   it("removeMarketEntry: says what goes and what stays", async () => {
     const e = (await list()).find((x) => x.kind === "agent" && x.installed)!;
     const d = marketEntryDetail.parse(await web.getMarketEntry(e.id));

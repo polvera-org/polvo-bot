@@ -124,7 +124,7 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
     ["read", { path: `${WORK}/sub/.pi` }],
     ["ls", { path: ".claude/" }],
     ["write", { path: ".claude/settings.json", content: "{}" }],
-    ["bash", { command: "cat .pi/agent/extensions/x.ts" }],
+    ["bash", { command: "cat a.ts > .pi/agent/extensions/x.ts" }],
     ["bash", { command: "rm -rf '.claude'" }],
     ["find", { pattern: "*.json", path: ".pi" }],
     ["read", { path: `${RUN}/pi-agent/mcp.json` }],
@@ -151,6 +151,71 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
       }),
     );
     expect(r.d).toEqual({ allow: true, notice: false });
+  });
+
+  // #365: a command that only reads, or grep's pattern, may name a control file; a write, move or
+  // delete of one, by a tool or a shell command, is refused as before. Names built from parts.
+  const PI = `.${"pi"}`;
+  const AG = `.${"agents"}`;
+  const CL = `.${"claude"}`;
+
+  it.each([
+    ["bash", { command: `grep -rn "\\${AG}\\|\\${CL}\\|\\${PI}" /opt/pi/dist` }],
+    ["bash", { command: `ls -la ${PI}/agent && cat ${PI}/agent/settings.json | head -20` }],
+    ["bash", { command: `find . -name '${PI}' -type d 2>/dev/null`, timeout: 30 }],
+  ])("%s %j is asked, not refused", async (tool, args) => {
+    const r = await decide(input(tool, args));
+    expect(r.d).toEqual({ allow: true, notice: false });
+    expect(r.asked).toBe(1);
+  });
+
+  it("grep's pattern may name one: inside the run's folders it reads without a card", async () => {
+    const r = await decide(input("grep", { pattern: `\\${PI}/skills|${CL}/`, path: "src" }));
+    expect(r.d).toEqual({ allow: true, notice: false });
+    expect(r.asked + r.recorded).toBe(0);
+    const outside = await decide(input("grep", { pattern: `\\${PI}/skills`, path: "/opt/pi/dist" }));
+    expect(outside.d).toEqual({ allow: true, notice: false });
+    expect(outside.asked).toBe(1);
+  });
+
+  it("with autonomy such a command is allowed and recorded", async () => {
+    const r = await decide(input("bash", { command: `grep -rn "\\${PI}" src` }, { req: { autonomy: true } }));
+    expect(r.d).toEqual({ allow: true, notice: true });
+    expect(r.recorded).toBe(1);
+  });
+
+  it.each([
+    ["bash", { command: `echo '{}' > ${PI}/settings.json` }],
+    ["bash", { command: `grep -rn x . >> ${CL}/settings.json` }],
+    ["bash", { command: `mv ext.ts ${PI}/extensions/ext.ts` }],
+    ["bash", { command: `rm -rf ${PI}` }],
+    ["bash", { command: `find ${PI} -delete` }],
+    ["bash", { command: `find ${PI} -exec rm {} +` }],
+    ["bash", { command: `cat a | tee ${PI}/x` }],
+    ["bash", { command: `grep $(rm -rf ${PI}) a` }],
+    ["bash", { command: `cat ${RUN}/pi-agent/auth.json` }],
+    ["write", { path: `${PI}/settings.json`, content: "{}" }],
+    ["write", { path: `${MEMORY}/${PI}/settings.json`, content: "{}" }],
+    ["edit", { path: `${CL}/settings.json`, edits: [{ oldText: "a", newText: "b" }] }],
+    ["grep", { pattern: "x", path: PI }],
+    ["grep", { pattern: "x", glob: `**/${PI}/*` }],
+    ["grep", { pattern: `${RUN}/x`, path: "." }],
+    ["grep", { pattern: "x", path: ".", nested: { pattern: `${PI}/x` } }],
+  ])("%s %j is still refused, even with autonomy", async (tool, args) => {
+    const r = await decide(input(tool, args, { req: { autonomy: true } }));
+    expect(r.d).toMatchObject({ allow: false });
+    expect(r.asked + r.recorded).toBe(0);
+  });
+
+  it("the agent's memory notes whose text names control files are written without a card", async () => {
+    for (const args of [
+      { path: `${MEMORY}/MEMORY.md`, content: `pi reads skills from ${AG}/skills and ${PI}/skills; Claude from ${CL}/` },
+      { path: `${MEMORY}/MEMORY.md`, edits: [{ oldText: `see ${PI}/`, newText: `see ${AG}/skills` }] },
+    ]) {
+      const r = await decide(input(args.content ? "write" : "edit", args, { req: { autonomy: true } }));
+      expect(r.d).toEqual({ allow: true, notice: false });
+      expect(r.asked + r.recorded).toBe(0);
+    }
   });
 
   it("a name that only contains .pi is no control file", async () => {

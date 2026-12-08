@@ -54,7 +54,7 @@ Direct `<svg>` children (Phosphor icons through `Icon`) are sized to 16px; compo
   options={agents.map((a) => ({
     value: a.id,
     label: a.name,
-    icon: <AgentAvatar seed={a.avatarSeed ?? a.name} size="xs" />,
+    icon: <AgentAvatar seed={agentSeed(a)} size="xs" />,
   }))}
   value={agentId}
   onChange={setAgentId}

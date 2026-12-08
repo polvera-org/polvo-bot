@@ -1,0 +1,163 @@
+// `readOnlyCommand`: a command line made only of a short list of commands that read (#365), parsed
+// the way a POSIX shell would split it, and false for anything it cannot place.
+import { describe, expect, it } from "vitest";
+
+import { readOnlyArgv, readOnlyCommand } from "../src/read-only.js";
+
+// Control file names built from parts, so this file's own text names none.
+const AG = `.${"agents"}`;
+const CL = `.${"claude"}`;
+
+describe("readOnlyCommand", () => {
+  it.each([
+    `grep -rn "\\${AG}" /opt/pi/dist`,
+    `grep -rn "\\${AG}\\|\\${CL}\\|\\.pi" /opt/pi/dist`,
+    `grep -rnE '${AG}|${CL}' . | head -50`,
+    `egrep -l ${AG} src && fgrep -c ${CL} README.md`,
+    `rg -n --hidden '${AG}/skills' ~/src`,
+    `rg -n ${AG} src --glob '*.ts'`,
+    `ls -la ${AG}/skills`,
+    `cat ${AG}/skills/x/SKILL.md | wc -l`,
+    `find . -name '${AG}' -type d -print`,
+    `find ${AG} -maxdepth 2 -name '*.md'`,
+    `head -n 20 ${AG}/a.md; tail -5 ${CL}/b.md`,
+    `grep -rn ${AG} . 2>/dev/null`,
+    `grep -rn ${AG} . 2> /dev/null | head`,
+    `grep -rn ${AG} . 2>&1 | head`,
+    `grep -rn ${AG} . >/dev/null || ls ${AG}`,
+    `grep -n 'end$' a.txt`,
+    `grep -rn "a b$" a.txt`,
+    `grep -rn ${AG} .\ngrep -rn ${CL} .`,
+    `grep x\\ y a.txt`,
+    `ls ~/notes`,
+  ])("reads only: %s", (line) => {
+    expect(readOnlyCommand(line)).toBe(true);
+  });
+
+  it.each([
+    // Writes, moves and deletes.
+    `echo x > ${AG}/hooks.json`,
+    `grep -rn x . > ${AG}/out`,
+    `grep -rn x . >> ${AG}/out`,
+    `cat a >| ${AG}/x`,
+    `grep x a &> ${AG}/x`,
+    `grep x a 1>${AG}/x`,
+    `cat a <> ${AG}/x`,
+    `cat < ${AG}/x`,
+    `cat <<EOF\nx\nEOF`,
+    `mv a ${AG}/x`,
+    `cp a ${AG}/x`,
+    `rm -rf ${AG}`,
+    `touch ${AG}/x`,
+    `mkdir -p ${AG}/skills`,
+    `ln -s /tmp/x ${AG}`,
+    `cat a | tee ${AG}/x`,
+    `grep -l x . | xargs rm`,
+    `sed -n 'w ${AG}/x' a`,
+    `sort -o ${AG}/x a`,
+    // find's actions that run, delete or write.
+    `find ${AG} -delete`,
+    `find . -name x -exec rm {} \\;`,
+    `find . -execdir rm {} +`,
+    `find . -ok rm {} \\;`,
+    `find . -okdir rm {} \\;`,
+    `find . -fprint ${AG}/x`,
+    `find . -fprint0 ${AG}/x`,
+    `find . -fprintf ${AG}/x %p`,
+    `find . -fls ${AG}/x`,
+    `find . "-delete"`,
+    // ripgrep's preprocessor runs a program.
+    `rg --pre sh x .`,
+    `rg --pre=./x.sh x .`,
+    `rg --pre-glob '*' --pre sh x .`,
+    // ripgrep runs its hostname program for hyperlinks.
+    `rg --hostname-bin=sh x .`,
+    `rg --hostname-bin sh x .`,
+    `rg --hostname-bin=${AG}/x --hyperlink-format=default x .`,
+    // What the shell expands or runs besides the words given.
+    `grep $(rm -rf ${AG}) a`,
+    "grep `rm -rf x` a",
+    `grep "$(rm x)" a`,
+    `grep "\`rm x\`" a`,
+    `grep $X a`,
+    `grep "$X" a`,
+    `grep \${X} a`,
+    `grep $'\\x41' a`,
+    `grep $"x" a`,
+    `grep $[1+2] a`,
+    `grep "$[1+2]" a`,
+    `grep "$[a[\\$(touch x)]]" f`,
+    `find . $ACTION`,
+    `grep x <(rm a)`,
+    `grep x >(tee a)`,
+    `ls *`,
+    `ls ${AG}/*.json`,
+    `ls a?`,
+    `ls [ab]`,
+    `ls {a,b}`,
+    `(rm a)`,
+    `{ rm a; }`,
+    `grep x a & rm a`,
+    `grep x a |& tee b`,
+    `grep x a ;; ls`,
+    `ls # ${AG}`,
+    `X=1 grep x a`,
+    `PATH=. grep x a`,
+    // Not a listed command, or not by its bare name.
+    `./grep x a`,
+    `/tmp/grep x a`,
+    `command grep x a`,
+    `env grep x a`,
+    `sudo cat a`,
+    `bash -c "grep x a"`,
+    `git grep ${AG}`,
+    // Shapes it does not read whole.
+    `grep "x a`,
+    `grep 'x a`,
+    `grep x a\\`,
+    `| grep x`,
+    `grep x a |`,
+    `grep x a && && ls`,
+    ``,
+    `   `,
+    `grep x a\0`,
+  ])("does not: %s", (line) => {
+    expect(readOnlyCommand(line)).toBe(false);
+  });
+
+  it("a trailing separator is fine; quotes keep operators and globs as text", () => {
+    expect(readOnlyCommand("ls a;")).toBe(true);
+    expect(readOnlyCommand(`grep -rn '> ${AG}/x; rm *' .`)).toBe(true);
+    expect(readOnlyCommand(`grep -rn "a | b && c ; (d)" .`)).toBe(true);
+    expect(readOnlyCommand(`grep -rn \\> .`)).toBe(true);
+  });
+});
+
+// `readOnlyArgv`: an argv run with no shell, judged by its words as the program receives them.
+describe("readOnlyArgv", () => {
+  it.each([
+    [["cat", `${AG}/config.toml`]],
+    [["grep", "-rn", "$(rm x) | tee a", "."]],
+    [["find", AG, "-name", "*.md"]],
+    [["rg", "-n", "--hidden", AG, "."]],
+    [["ls", "-la", `${AG}/*`]],
+  ])("reads only: %j", (argv) => {
+    expect(readOnlyArgv(argv)).toBe(true);
+  });
+
+  it.each([
+    // Quote characters are plain words here: `-delete` is still its own word.
+    [["find", AG, "'", "-delete", "-o", "-name", "'"]],
+    [["find", ".", "-exec", "rm", "{}", ";"]],
+    [["rg", "--pre", "sh", "x", "."]],
+    [["rg", "--hostname-bin=sh", "x", "."]],
+    [["rg", "--hostname-bin", "sh", "x", "."]],
+    [["rm", "-rf", AG]],
+    [["./cat", "a"]],
+    [["sh", "-c", "cat a"]],
+    [["cat", "a\0"]],
+    [[]],
+  ])("does not: %j", (argv) => {
+    expect(readOnlyArgv(argv)).toBe(false);
+  });
+});

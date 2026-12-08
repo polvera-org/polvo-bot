@@ -153,6 +153,29 @@ boundary, scopes services to one space, and records failures, so a broken plugin
 app down. None of that stops a malicious plugin: it could import `node:fs` or open a socket.
 Install only plugins you would run as the `polvo` user. See [Writing a plugin](writing-a-plugin.md).
 
+## Keys granted to an agent
+
+A key saved under **Settings › Keys & logins** and ticked for an agent (AGT-5) reaches that agent's
+runs as a credential id on the run's grants, never as a value. The app's own tools use it for the
+run: a plugin tool whose credential slot holds it (`CredentialStore.checkGrant` and `toolSecrets`),
+`search_web` and `ask_web` for a Tavily or OpenRouter key ([web-tools.md](web-tools.md#keys)), and a
+voice call's talker for an OpenRouter key. A run started after the grant has it; a run already
+working keeps the grants it started with. A helper or child gets only what both it and its lead
+may use ([orchestration.md](orchestration.md)).
+
+**No run gets a granted key as an environment variable**, under any name: no `OPENROUTER_API_KEY`,
+no `POLVO_*`, nothing in the harness's request. The environment is built from nothing
+(`buildHarnessEnv`), and the agent's process can read and print its own environment, so a key
+there would reach the transcript, which no secret may
+([coding-standards.md](coding-standards.md#secrets)). `packages/engine/test/runs/granted-keys.test.ts`
+pins it. The Keys & logins screen and the agent editor say the same.
+
+Two things are not grants. A harness plugin's own key (Claude Code, Cursor and the others) is the
+plugin's, whoever is ticked; [the model proxy](#s-01-the-model-proxy) says how it reaches a run. The
+GitHub token of a computer run is lent one command at a time by
+[the broker](#the-github-token-sealed-lent-per-command). A key saved for any other website has no
+tool that uses it yet, so ticking agents for it gives them nothing.
+
 ## S-01: the model proxy
 
 **The problem.** A harness CLI needs the owner's Claude credential. In the child's environment,
@@ -460,6 +483,21 @@ Every CONNECT through the proxy is counted per run, host, port and verdict, and 
 run's details in the chat show a **Network** section (hosts reached, with counts; refused ones with
 why); **Settings › Security** lists the space's hosts of the last 1 to 30 days (7 by default), with a
 filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
+
+### The browser
+
+A computer run can drive a headless browser: `agent-browser`, first on PATH as the shim
+`/opt/polvo/agent/bin/agent-browser` ([deploy/agent/README.md](../deploy/agent/README.md)), runs
+as the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<slot>` (0700,
+refused if it is not the run user's own). Chrome's own sandbox is off (`--no-sandbox`: the
+container's seccomp profile refuses the namespaces it needs), so the run's OS user, its folders
+and its network are the wall, as for every other command. Pages outside loopback go through the
+egress proxy with the same rules and log: Chrome answers the proxy's `407` with the run's proxy
+credentials (seen against the real proxy; a public page end to end is #374). The shim is on every
+computer run's PATH, whatever the harness. crabagent (`polvo` backend) and pi are checked with a
+live test each: the agent's `bash` opens a loopback page in one call, then screenshots it and
+closes the browser in the next (#371). A browser the agent leaves open outlives the run until the
+run user's sweep (#373).
 
 ### The rules layer is guidance, not a wall
 

@@ -45,6 +45,10 @@
   planted in front of the agent's `git` and `gh`. pi takes a computer run only through polvo's
   model proxy: with the proxy off, the run is refused, so the provider key never reaches its
   commands (#345).
+- **crabagent and pi drive the browser on the agent's computer.** In a computer run, both run
+  `agent-browser` from their `bash` tool: a live test per harness, with no model spend, has the
+  agent open a page in one command and screenshot it in the next, and checks the picture is the
+  page. A browser the agent does not close still outlives the run for now (#371).
 - **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
   and no cost; it was charged for its prompt. crabagent's runs store every input token the model
   read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their
@@ -83,10 +87,24 @@
 
 ### Fixes
 
+- **Keys & logins says how a key reaches an agent.** A key ticked for an agent is used for it by
+  polvo's own tools (plugin tools, web search, web questions, calls) from its next message; its
+  runs never get the key as a variable, under any name. The key screen, its "Who may use it" sheet
+  and the agent editor now say so, and no longer promise that an agent can "sign in" with a key for
+  another website, which no tool uses yet. [docs/security.md](docs/security.md#keys-granted-to-an-agent)
+  has the rule, and a test pins it (#330).
 - **Long web addresses in plugin help no longer push the page sideways.** Help and status text on
   plugin pages shows a web address as a short link (host and first path segment, such as
   `github.com/settings`) that opens in a new tab, and any other long word wraps. The GitHub
   plugin's token field links GitHub's prefilled token page this way (#356).
+- **A command that only reads is no longer refused for naming a control file.** A search such as
+  `grep -rn "\.agents" <folder>` or `ls .pi/` used to stop an agent with "it touches .agents,
+  which can start programs"; now it is asked, or allowed when the agent works without asking, like
+  any other command. Only `grep`, `rg`, `ls`, `cat`, `find`, `head`, `tail` and `wc`, joined by
+  pipes or `&&`, count; a redirect, `find -delete`/`-exec`, a `$(…)` or a glob still refuses. A
+  file change is judged by its path: an Antigravity edit of the agent's own notes whose old or new
+  text mentions `.agents` is allowed again. Writing, moving or deleting a control file stays
+  refused, on the ACP agents and pi alike (#365).
 
 ### Work loop
 

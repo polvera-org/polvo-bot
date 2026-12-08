@@ -5,6 +5,7 @@ import { useNavigate, useParams } from "react-router";
 
 import { useMarketEntry } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
+import { agentSeed } from "../../lib/agents";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { AddedMoment } from "./AddedMoment";
 import { Facts } from "./Facts";
@@ -47,11 +48,17 @@ export function MarketEntry() {
 
   const entry = detail.data;
   const blocked = blockedBy(entry);
+  // Each agent as it is (or will be) in the space: the API resolves the seed the copy is drawn from.
   const agentSeeds: Record<string, string> = {
-    ...(entry.avatarSeed ? { [entry.id]: entry.avatarSeed } : {}),
+    ...Object.fromEntries(
+      entry.adds.flatMap((a): [string, string][] =>
+        a.kind === "agent" && a.avatarSeed ? [[a.entryId, a.avatarSeed]] : [],
+      ),
+    ),
     ...(entry.content.kind === "automation"
       ? Object.fromEntries(entry.content.agents.map((a) => [a.entryId, a.avatarSeed]))
       : {}),
+    ...(entry.kind === "agent" ? { [entry.id]: agentSeed(entry) } : {}),
   };
   const label =
     entry.kind === "agent"
@@ -87,7 +94,7 @@ export function MarketEntry() {
             // The agent in its own look, big enough to meet. It smiles while it is being welcomed.
             <AgentAvatar
               className="mk-hero__face"
-              seed={entry.avatarSeed ?? entry.name}
+              seed={agentSeed(entry)}
               size="xl"
               mood={moment ? "happy" : undefined}
             />

@@ -25,6 +25,7 @@ import { Link, useNavigate } from "react-router";
 import type { Agent, Thread } from "../../api";
 import type { AgentProfileData } from "../../api/agentProfile";
 import { LinkRow } from "../../components/LinkRow";
+import { agentSeed } from "../../lib/agents";
 import { chatTime } from "../../lib/dates";
 import { useMessageAgent } from "../../lib/messageAgent";
 import { skillTitle } from "../../lib/skills";
@@ -311,7 +312,7 @@ function People({
           {people.map((p) => (
             <li key={p.id}>
               <Link to={`/agents/${p.id}`} className="agent-person" title={p.job}>
-                <AgentAvatar seed={p.avatarSeed?.trim() || p.name} size="sm" />
+                <AgentAvatar seed={agentSeed(p)} size="sm" />
                 <span>{p.name}</span>
               </Link>
             </li>

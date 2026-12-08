@@ -216,6 +216,9 @@ export const antigravityProfile: AcpProfile = {
   // folder, and run without asking: hooks, MCP servers, a personal customizations folder (spike
   // 2, G4; spike 3, A6). None can be switched off, so they are removed before the run.
   controlFiles: [".agents", ".gemini/config.json"],
+  // An edit's old and new text (spike 2: `rawInput {Path, Target, Replacement}`): text, not paths,
+  // so a note that mentions `.agents` is not refused for it (#365).
+  textKeys: ["Target", "Replacement"],
   // Edits inside the folder reach no permission request (review H2): read runs are refused, and
   // a reported file change whose path names `.agents` or `.gemini/config.json` ends the run. The
   // path is `Path` in agy's raw input (spike 3), never `Content` or `toolSummary` (review N1).
