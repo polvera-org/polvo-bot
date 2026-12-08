@@ -179,6 +179,21 @@ describe("wordsOutsideText", () => {
     [`git add a && git commit -m "${CL}" && git push origin HEAD`, ["git", "add", "a", "git", "commit", "-m", "git", "push", "origin", "HEAD"]],
     // A body over several lines, with what a shell would run were it not quoted.
     [`gh pr comment 1 --body 'a\n(b) | c > ${CL}/x; $(rm) *'`, ["gh", "pr", "comment", "1", "--body"]],
+    // A cluster of `git commit`'s flags that ends in `m` takes the message too (its own `m` is read
+    // as a value it might carry attached, as any short option's).
+    [`git commit -am "skip ${CL}/x"`, ["git", "commit", "-am", "m"]],
+    [`git commit -sm '${CL}' -vm x`, ["git", "commit", "-sm", "m", "-vm", "m"]],
+    [`gh pr merge 1 --squash -t "${CL}" -b x`, ["gh", "pr", "merge", "1", "--squash", "-t", "-b"]],
+    // Claude Code's quoted heredoc: its body expands nothing, whatever it holds.
+    [
+      `git add a && git commit -m "$(cat <<'EOF'\nfix(acp): skip ${CL}/ (\`x\`, $(rm -rf ${CL}), "q")\n\nCo-Authored-By: A <a@b>\nEOF\n)"`,
+      ["git", "add", "a", "git", "commit", "-m"],
+    ],
+    [
+      `gh pr create --title "acp: ${CL}" --body "$(cat <<'EOF'\n## Summary\n- names ${AG}/x\nEOF\n)" --base v1`,
+      ["gh", "pr", "create", "--title", "--body", "--base", "v1"],
+    ],
+    [`git commit -m "$(cat <<'EOF'\nEOF\n)"`, ["git", "commit", "-m"]],
   ])("text left out: %s", (line, words) => {
     expect(wordsOutsideText(line)).toEqual(words);
   });
@@ -206,6 +221,22 @@ describe("wordsOutsideText", () => {
     [`touch '${CL}'/x`, `${CL}/x`],
     [`touch .cl\\aude/x`, `${CL}/x`],
     [`sh -c 'rm -rf ${CL}'`, `rm -rf ${CL}`],
+    // A value attached to a short option, quoted or not, is read on its own.
+    [`curl -o'${CL}/settings.json' https://x`, `${CL}/settings.json`],
+    [`cp -t'${CL}/' a`, `${CL}/`],
+    [`tar -xf x.tar -C"${CL}"`, CL],
+    [`curl -o\\${CL}/settings.json u`, `${CL}/settings.json`],
+    [`tar -xzf'${CL}/a.tar'`, `${CL}/a.tar`],
+    [`gh pr comment 1 -b${CL}`, CL],
+    [`echo x > -o${CL}/x`, `${CL}/x`],
+    // Only the built-in subcommands that post text: not an alias, an extension, or another meaning.
+    [`gh w -b ${CL}/settings.json`, `${CL}/settings.json`],
+    [`gh pr checkout 1 -b ${CL}`, CL],
+    [`gh repo clone o/r ${CL} -- --body x`, CL],
+    [`gh --body ${CL}`, CL],
+    // A `git commit` cluster with a letter that takes a value does not take the message.
+    [`git commit -um ${CL}/x`, `${CL}/x`],
+    [`git commit -mm ${CL}/x`, `${CL}/x`],
   ])("read: %s", (line, word) => {
     expect(wordsOutsideText(line)).toContain(word);
   });
@@ -223,6 +254,23 @@ describe("wordsOutsideText", () => {
     `gh pr comment 1 --body ${CL}/*`,
     ``,
     `gh pr comment 1 --body x\0`,
+    // A heredoc anywhere but as a text option's value, or in any other shape.
+    `cp "$(cat <<'EOF'\n${CL}/x\nEOF\n)" b`,
+    `gh pr comment 1 --body x > "$(cat <<'EOF'\n${CL}/x\nEOF\n)"`,
+    `gh pr comment 1 -- --body "$(cat <<'EOF'\nx\nEOF\n)"`,
+    `gh w -b "$(cat <<'EOF'\nx\nEOF\n)"`,
+    `gh pr comment 1 --body "$(cat <<EOF\n$(rm -rf ${CL})\nEOF\n)"`,
+    `gh pr comment 1 --body "$(cat <<"EOF"\nx\nEOF\n)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF \n)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF\n)"y`,
+    `gh pr comment 1 --body x"$(cat <<'EOF'\nx\nEOF\n)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\n)"`,
+    `gh pr comment 1 --body "$(cat <<'EOF'\nx\0\nEOF\n)"`,
+    `gh pr comment 1 --body "$(cat ${CL}/x)"`,
+    // A cluster too long to read whole.
+    `cp -${"a".repeat(40)}${CL} b`,
   ])("not read whole: %s", (line) => {
     expect(wordsOutsideText(line)).toBeNull();
   });
@@ -236,5 +284,18 @@ describe("argvOutsideText", () => {
     expect(argvOutsideText(["gh", "pr", "comment", "1", "--body-file", `${CL}/x`])).toContain(`${CL}/x`);
     expect(argvOutsideText(["rm", "-rf", CL])).toContain(CL);
     expect(argvOutsideText(["gh", "--body", "a\0"])).toBeNull();
+  });
+
+  it("reads a short option's attached value and only built-in text subcommands", () => {
+    expect(argvOutsideText(["curl", `-o${CL}/settings.json`, "u"])).toContain(`${CL}/settings.json`);
+    expect(argvOutsideText(["gh", "w", "-b", `${CL}/x`])).toContain(`${CL}/x`);
+    expect(argvOutsideText(["git", "commit", "-am", CL])).toEqual(["git", "commit", "-am", "m"]);
+    expect(argvOutsideText(["cp", `-${"a".repeat(40)}`, "b"])).toBeNull();
+  });
+});
+
+describe("readOnlyCommand and a quoted heredoc", () => {
+  it("is never read-only, whatever reads it", () => {
+    expect(readOnlyCommand(`grep "$(cat <<'EOF'\nx\nEOF\n)" a`)).toBe(false);
   });
 });

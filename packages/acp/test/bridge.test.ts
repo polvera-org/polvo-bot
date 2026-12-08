@@ -658,6 +658,16 @@ describe("control file names in a command's text arguments", () => {
     ["Codex's argv through a shell", bash(["bash", "-lc", `gh pr comment 1 -b '${CT}'`])],
     ["a direct argv", bash(["gh", "pr", "comment", "1", "--body", `${CL}/settings.json`])],
     ["a title that only describes the command", bash(`gh pr comment 1 --body '${CL}'`, "Comment on #1")],
+    ["a commit message after `-am`", bash(`git commit -am "acp: let text name ${CL}/"`)],
+    // Claude Code's own forms for a commit and a pull request: a quoted heredoc expands nothing.
+    [
+      "Claude's heredoc commit",
+      bash(`git add -A && git commit -m "$(cat <<'EOF'\nfix(acp): skip ${CL}/ in text\n\nCo-Authored-By: Claude <noreply@example.com>\nEOF\n)"`),
+    ],
+    [
+      "Claude's heredoc pull request",
+      bash(`gh pr create --base v1 --title "acp: ${CL} in text" --body "$(cat <<'EOF'\n## Summary\n- \`${CT}/hooks.json\` $(x)\nEOF\n)"`),
+    ],
   ])("%s is asked, not refused", async (_name, toolCall) => {
     const { answer, permissions } = await ask({ toolCall });
     expect(answer).toEqual(ALLOW);
@@ -689,6 +699,19 @@ describe("control file names in a command's text arguments", () => {
     ["a body in a control cwd", { ...bash(`gh pr comment 1 --body x`), rawInput: { command: "gh pr comment 1 --body x", cwd: `/w/${CT}` } }],
     ["a body beside a second command field that writes", { ...bash("gh pr comment 1 --body x"), rawInput: { command: `gh pr comment 1 --body ${CL}`, CommandLine: `rm -rf ${CL}` } }],
     ["a title naming it beside a command that does not quote it", bash(`gh pr comment 1 --body x`, `rm -rf ${CL}`)],
+    // A value attached to a short option, quoted or escaped, is read on its own.
+    ["a quoted attached output file", bash(`curl -o'${CL}/settings.json' u`)],
+    ["a quoted attached target folder", bash(`cp -t'${CL}/' a`)],
+    ["a double-quoted attached folder", bash(`tar -xf x.tar -C"${CL}"`)],
+    ["an escaped attached output file", bash(`curl -o\\${CL}/settings.json u`)],
+    ["an attached output file in a direct argv", bash(["curl", `-o${CT}/hooks.json`, "u"])],
+    // A `gh` alias or extension gives `-b` any meaning.
+    ["a body option of an unknown gh subcommand", bash(`gh w -b ${CL}/settings.json`)],
+    ["a branch option of gh pr checkout", bash(`gh pr checkout 1 -b ${CT}`)],
+    // A heredoc anywhere but a text option's value is not read as text.
+    ["a heredoc given to an unknown gh subcommand", bash(`gh w -b "$(cat <<'EOF'\n${CL}/settings.json\nEOF\n)"`)],
+    ["commands after a heredoc's delimiter", bash(`git commit -m "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`)],
+    ["a commit cluster whose letter takes a value", bash(`git commit -um ${CL}/settings.json`)],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
     expect(answer).toEqual(REJECT);

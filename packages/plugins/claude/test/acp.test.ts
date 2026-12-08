@@ -649,6 +649,7 @@ describe("approvals", () => {
   it.each([
     ["a comment whose body names the settings folder", `gh pr comment 387 --body "Fixed: a command naming ${SETTINGS}/ is no longer refused."`],
     ["a grep for the settings folder", `grep -rn "${SETTINGS}/" packages/plugins/claude/src`],
+    ["a heredoc commit message that names it", `git commit -m "$(cat <<'EOF'\nfix(acp): skip ${SETTINGS}/ in text\nEOF\n)"`],
   ])("%s is allowed on a gate-approved run (#387)", async (_name, command) => {
     const p = permissions(false);
     await run(harness({ approvals: "auto", permissions: p }), request({ turn: bashTurn(command, "allow-once"), request: { autonomy: true } }));
@@ -661,6 +662,7 @@ describe("approvals", () => {
     ["a write into it after a comment", `gh pr comment 1 --body ok && cp a ${SETTINGS}/settings.json`],
     ["a move into it", `mv hooks.json ${SETTINGS}/settings.local.json`],
     ["a delete of it", `rm -rf ${SETTINGS}`],
+    ["a download into it", `curl -o'${SETTINGS}/settings.json' https://example.com/x`],
   ])("%s is still refused, never asked (#387)", async (_name, command) => {
     const p = permissions(true);
     await run(harness({ approvals: "auto", permissions: p }), request({ turn: bashTurn(command, "reject-once"), request: { autonomy: true } }));
