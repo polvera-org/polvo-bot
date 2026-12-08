@@ -2,13 +2,16 @@ import {
   ORCHESTRATION_DEFAULTS,
   spaceSettingsPatch,
   budgetPatch,
+  CREDENTIAL_PROXY_SPECS,
   credentialCreateInput,
   credentialUpdateInput,
+  matchCredentialProxyProvider,
   workspaceCreateInput,
   workspacePatchInput,
   type AboutDto,
   type IsolationReportDto,
   type BudgetDto,
+  type CredentialProxyConfig,
   type HarnessCheck,
   type SpaceSettingsDto,
   type WorkspaceBranchesDto,
@@ -53,6 +56,36 @@ function isTimeZone(tz: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The real API's refusals of proxy settings (#330, `settings.routes.ts`), in its words: none on a
+ * plugin's key, and no route that manages a provider account (whole segments, any case).
+ */
+function proxyRefusal(
+  key: Pick<CredentialRow, "pluginId" | "type" | "allowedHosts">,
+  proxy: CredentialProxyConfig | null | undefined,
+): void {
+  if (!proxy) return;
+  if (key.pluginId !== null)
+    throw invalid("A plugin's key is used by its plugin only, so it takes no proxy settings.");
+  const provider = matchCredentialProxyProvider(key);
+  if (!provider) return;
+  const spec = CREDENTIAL_PROXY_SPECS[provider];
+  const blocked = (proxy.allowedRoutes ?? []).filter((r) => {
+    const path = r
+      .slice(r.indexOf(" ") + 1)
+      .toLowerCase()
+      .replace(/\/{2,}/g, "/");
+    return spec.blockedPathPrefixes.some((raw) => {
+      const prefix = raw.toLowerCase();
+      return path === prefix || path.startsWith(`${prefix}/`);
+    });
+  });
+  if (blocked.length > 0)
+    throw invalid(
+      `Routes that manage the account or its billing cannot be enabled on a ${spec.label} key: ${blocked.join(", ")}.`,
+    );
 }
 
 /** Limits are stored; the month's spend is added up from the runs. */
@@ -328,6 +361,7 @@ export const routes = [
     (ctx) => {
       // The secret is validated like the real API, then dropped: the mock never keeps it.
       const { secret: _secret, ...v } = parse(credentialCreateInput, ctx.body);
+      proxyRefusal(v, v.proxy);
       const now = ctx.now();
       return strip(
         ctx.db.table<CredentialRow>(T.credentials).insert({
@@ -347,6 +381,13 @@ export const routes = [
   route("PATCH", "/credentials/:id", (ctx) => {
     const cred = getInSpace<CredentialRow>(ctx, T.credentials, ctx.params.id ?? "", "Credential");
     const { secret: _secret, ...v } = parse(credentialUpdateInput, ctx.body);
+    // As the API: domains and settings are checked together, so moving a key onto a provider's
+    // domains checks the routes it already lists.
+    if (v.allowedHosts !== undefined || v.proxy !== undefined)
+      proxyRefusal(
+        { ...cred, allowedHosts: v.allowedHosts ?? cred.allowedHosts },
+        v.proxy !== undefined ? v.proxy : cred.proxy,
+      );
     return strip(
       ctx.db.table<CredentialRow>(T.credentials).update(cred.id, { ...v, updatedAt: ctx.now() }) ??
         cred,

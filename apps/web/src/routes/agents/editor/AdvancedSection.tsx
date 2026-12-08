@@ -1,6 +1,7 @@
 import { CurrencyDollarIcon } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
 import { Button, Icon, Input, RowGroup, Select, Switch, FormField } from "@polvo/ui";
+import { CREDENTIAL_PROXY_SPECS, matchCredentialProxyProvider } from "@polvo/shared";
 
 import {
   useAgentEditorOptions,
@@ -8,6 +9,7 @@ import {
   useCredentials,
   useHarnesses,
   useWorkspaces,
+  type Credential,
 } from "../../../api";
 import { AdvancedDisclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
@@ -18,6 +20,21 @@ import { AUTONOMY_GUARANTEE, autonomyBlock } from "./form";
 import type { EditorForm, FormErrors } from "./form";
 
 const AUTO = "Let polvo choose";
+
+/**
+ * Where a key may go, and for an inference key the names its runs get from polvo's proxy (#330):
+ * a per-run token, never the key. Codex brings its own OpenAI sign-in, so its runs keep their own
+ * OPENAI_* (owner, 2026-12-08): said for a Codex agent, and as a caveat while no harness is chosen.
+ */
+function keyLine(c: Credential, harness: string): string {
+  const where = `Only for ${c.allowedHosts.join(", ")}`;
+  const provider = matchCredentialProxyProvider(c);
+  if (!provider) return where;
+  const { baseUrlVars, apiKeyVar } = CREDENTIAL_PROXY_SPECS[provider];
+  if (provider === "openai" && harness === "codex") return `${where}. Codex runs don't get OPENAI_* yet.`;
+  const line = `${where}. Its runs get ${baseUrlVars[0]} and ${apiKeyVar}: a token, never the key.`;
+  return provider === "openai" && harness === "" ? `${line} Codex runs don't get them yet.` : line;
+}
 
 /**
  * Advanced, closed unless asked for. Every row has a default that works and one line of help.
@@ -186,7 +203,7 @@ export function AdvancedSection({
 
         <RowGroup
           title="Keys & logins it may use"
-          note="polvo's own tools use these for it. It never sees the secret: no variable in its runs holds it."
+          note="polvo's tools and proxy use these for it. It never sees the secret itself."
         >
           {credentials.length === 0 ? (
             <p className="agent-editor__muted agent-editor__pad">No keys or logins saved yet.</p>
@@ -195,7 +212,7 @@ export function AdvancedSection({
               <Switch
                 key={c.id}
                 label={c.name}
-                description={`Only for ${c.allowedHosts.join(", ")}`}
+                description={keyLine(c, form.harness)}
                 checked={form.credentialIds.includes(c.id)}
                 onCheckedChange={(on) =>
                   onChange({ credentialIds: toggle(form.credentialIds, c.id, on) })
