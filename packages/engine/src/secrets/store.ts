@@ -364,7 +364,8 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     const { type, allowedHosts, bag } = await open(space, id);
     const strings = secretStrings(bag);
     try {
-      // The row could have changed between the read and the decrypt: check the decrypted row again.
+      // The row could have changed between the read and the decrypt: check the type and the host
+      // list again on the row that was decrypted, so a list the owner just narrowed applies.
       if (!proxyable(type)) throw new CredentialTypeError(NOT_PROXYABLE);
       if (!allowedHosts || !hostAllowed(allowedHosts, host)) throw new CredentialHostError();
       const secret = secretOf(type, bag);
