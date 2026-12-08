@@ -65,7 +65,9 @@ export type GithubScenario = (typeof GITHUB_SCENARIOS)[number]["id"];
 export const isGithubScenario = (s: unknown): s is GithubScenario =>
   GITHUB_SCENARIOS.some((x) => x.id === s);
 
-export const GITHUB_TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new";
+/** The server's prefilled token page (plugin-github `TOKEN_PAGE_URL`). */
+export const GITHUB_TOKEN_PAGE =
+  "https://github.com/settings/personal-access-tokens/new?name=polvo-bot&description=polvo+reviews+and+fixes&contents=write&pull_requests=write&issues=write&metadata=read&statuses=read&actions=write&organization_projects=write";
 const BOT = {
   login: "polvo-bot",
   userId: 1234567,
@@ -274,7 +276,7 @@ export const githubManifest: PluginManifest = {
         key: "token",
         kind: "secret",
         label: "Bot account token",
-        help: "A fine-grained token of the bot account. The GitHub screen in Settings walks you through it.",
+        help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one on GitHub's token page: ${GITHUB_TOKEN_PAGE}`,
         required: true,
         credentialType: "bearer",
       },
