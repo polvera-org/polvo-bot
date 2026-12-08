@@ -282,6 +282,34 @@ describe("createCostEstimator: three tiers", () => {
     });
   });
 
+  // #366: a fatal error without `retry: false` is not a sign the prompt was sent. The kernel's
+  // `exitErrorEvent` gives the same shape to a binary that never started, a sandbox that never
+  // answered, and a process that died mid-request, so the engine cannot keep a guess for the last
+  // without charging the first two. A harness that shows the model at work first (a `usage` per
+  // request, a turn, text, a tool, a context size, a result) is charged as before.
+  it("tier 3: a fatal error alone cannot tell 'never started' from 'died after sending': no cost", () => {
+    const fatal: Extract<HarnessEvent, { kind: "error" }>[] = [
+      { kind: "error", message: "could not start crabagent: spawn ENOENT", fatal: true },
+      {
+        kind: "error",
+        message: "could not start crabagent: the sandbox service did not answer, so nothing ran.",
+        fatal: true,
+      },
+      {
+        kind: "error",
+        message: "crabagent exited without a result (code null, signal SIGKILL)",
+        fatal: true,
+      },
+    ];
+    for (const ev of fatal) {
+      const e = createCostEstimator({ models, model: "small" });
+      e.seed("p".repeat(4000));
+      e.observe({ kind: "conversation", id: "c1" });
+      e.observe(ev);
+      expect(e.snapshot(), ev.message).toMatchObject({ costMicrousd: 0, inputTokens: 0 });
+    }
+  });
+
   it("tier 3: any sign of the model at work counts the prompt once", () => {
     const signs: HarnessEvent[] = [
       { kind: "turn", n: 1 },
