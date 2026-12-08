@@ -68,6 +68,13 @@
   cost is what OpenRouter says it billed. Where polvo estimates a run's cost, the figure from the
   harness's own tokens replaces the guess made while the run went on, so the stored cost is that of
   the stored tokens; it kept the higher guess before (#346).
+- **crabagent's runs are charged once per model request.** Where polvo estimates a crabagent run's
+  cost (every provider but Anthropic and OpenRouter), it counted the whole conversation again on
+  every tool call, and crabagent runs an answer's tool calls in parallel: a research run firing
+  three searches at once was charged three times for one request, and one was stopped at its
+  budget after seven minutes. Each model request now counts once, from crabagent's own token count,
+  while the run works. The price is still the high fallback for models polvo has no price for
+  (#359) (#402).
 - **Keys & logins sets where an inference key goes and how much it may be used.** Add a key has an
   OpenAI choice, and a key may name more than one domain (an OpenRouter or OpenAI key only its
   provider's). Each key's menu has **Domains & limits**: its domains and, for OpenRouter and
