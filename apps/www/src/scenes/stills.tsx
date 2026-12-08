@@ -1,6 +1,6 @@
 /*
  * The app, drawn on the page. Each mock is built from the same @polvo/ui components the app uses
- * (Button, ChatRow, Switch, Input, TypingDots, PolvoCharacter) in the landing's theme scope, and
+ * (Button, ChatRow, Switch, Input, TypingDots, AgentCharacter) in the landing's theme scope, and
  * shows only what the app has today, in the app's own words (see content.ts).
  *
  * A mock is a picture: it is `inert`, so nothing in it takes focus or a click, and the caption

@@ -6,7 +6,7 @@
  * The three lists lie in the same place and only the chosen one shows, so the section keeps the
  * height of the longest and the page does not move when you switch.
  */
-import { PolvoCharacter, SegmentedControl, agentAvatarSpec } from "@polvo/ui";
+import { AgentAvatar, SegmentedControl } from "@polvo/ui";
 import { useState, type ReactNode } from "react";
 
 import { CONNECTIONS, type MarketKind, type MarketState } from "../content";
@@ -60,7 +60,7 @@ export function Market() {
       <Entry
         key={agent.name}
         id={agent.seed}
-        mark={<PolvoCharacter spec={agentAvatarSpec(agent.seed)} size={40} label="" />}
+        mark={<AgentAvatar seed={agent.seed} size={40} />}
         name={agent.name}
         text={agent.text}
         note={`${c.agentNote}: ${agent.note}`}
