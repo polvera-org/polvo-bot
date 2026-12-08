@@ -42,7 +42,13 @@
 - **crabagent and pi drive the browser on the agent's computer.** In a computer run, both run
   `agent-browser` from their `bash` tool: a live test per harness, with no model spend, has the
   agent open a page in one command and screenshot it in the next, and checks the picture is the
-  page. A browser the agent does not close still outlives the run for now (#371).
+  page (#371).
+- **A run's browser ends with the run.** A browser an agent leaves open (`agent-browser` and its
+  Chrome, a few hundred MB) used to keep running after the run, and the next run in the same slot
+  found its page, cookies and storage. Each run now has its own browser socket dir
+  (`POLVO_RUN_ID`), and when a run ends polvo closes the browser in it, stops whatever would not
+  close, and removes the dir, for every harness, before the slot is free for the next run. A
+  computer run is also told to close the browser when done (#373).
 - **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
   and no cost; it was charged for its prompt. crabagent's runs store every input token the model
   read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their
