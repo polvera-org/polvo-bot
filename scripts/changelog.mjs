@@ -24,6 +24,7 @@ import {
   existsSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -101,7 +102,8 @@ export function parseFragment(text, sections) {
       errors.push("write the text without the leading `- ` or `#`: the release adds the bullet");
     }
     for (const n of issues) {
-      if (body.includes(`#${n})`) || body.includes(`(#${n}`)) {
+      // The whole number only: issues [34] and a text naming (#345) is no repeat.
+      if (new RegExp(`#${n}(?!\\d)`).test(body)) {
         errors.push(`(#${n}) is in the text and in \`issues\`: keep one`);
       }
     }
@@ -268,6 +270,15 @@ export function changelogRefusal({ diff, baseText, release: isRelease = false })
   ].join("\n");
 }
 
+/** A path with its symlinks resolved; as given (made absolute) when it does not exist. */
+function realPath(p) {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
 /** The ref to compare with: `{ ref, label }`, or `{ why }` when there is none here. */
 function baseOf(root, base, git) {
   let top;
@@ -276,7 +287,9 @@ function baseOf(root, base, git) {
   } catch {
     return { why: "not a git checkout" };
   }
-  if (path.resolve(top) !== path.resolve(root)) return { why: "not a git checkout" };
+  // realpath: git prints the real path, and a root reached through a symlink (macOS's tmpdir
+  // under /var, which is /private/var) is still this checkout.
+  if (realPath(top) !== realPath(root)) return { why: "not a git checkout" };
   if (git("rev-parse", "--is-shallow-repository").trim() === "true") {
     return { why: "a shallow clone has no base (CI's static job)" };
   }

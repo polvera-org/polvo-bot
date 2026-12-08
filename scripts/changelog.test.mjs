@@ -12,6 +12,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,7 +118,20 @@ describe("parseFragment", () => {
       entry("Agents", "Text (#402).", "[402]"),
       /\(#402\) is in the text/,
     ],
+    [
+      "the issue in the middle of a list in the text",
+      entry("Agents", "Text (#1, #402, #3).", "[402]"),
+      /\(#402\) is in the text/,
+    ],
   ];
+
+  test("an issue number that only begins another in the text is no repeat", () => {
+    for (const body of ["Text (#345).", "Text (#340, #1).", "Text (#1, #345)."]) {
+      const { entry: e, errors } = parseFragment(entry("Agents", body, "[34]"), sections);
+      assert.deepEqual(errors, [], body);
+      assert.deepEqual(e.issues, [34]);
+    }
+  });
   for (const [what, text, why] of refused) {
     test(`refused: ${what}`, () => {
       const { entry: e, errors } = parseFragment(text, sections);
@@ -254,6 +268,16 @@ describe("check: CHANGELOG.md edits against the base", () => {
       /CHANGELOG\.md gains lines outside a release[\s\S]*Sneaked in/,
     );
     assert.match(r.errors.join("\n"), /changes\//);
+  });
+
+  test("a root reached through a symlink (macOS's tmpdir) is still compared", () => {
+    const real = gitRepo();
+    const root = path.join(tmp, `link${++n}`);
+    symlinkSync(real, root, "dir");
+    writeFileSync(path.join(root, "CHANGELOG.md"), HISTORY + "- Sneaked in.\n");
+    const r = check({ root, base: "base" });
+    assert.match(r.errors.join("\n"), /CHANGELOG\.md gains lines outside a release/);
+    assert.match(r.note, /compared with base/);
   });
 
   test("uncommitted and committed edits both count", () => {
