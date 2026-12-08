@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -310,6 +310,116 @@ describe.skipIf(!reachable)("credential store", () => {
         return Promise.resolve();
       }),
     ).rejects.toBeInstanceOf(CredentialTypeError);
+    expect(called).toBe(false);
+  });
+
+  it("withProxyAuth hands a bearer header for one callback and stamps last-used", async () => {
+    const value = `fake-proxy-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, {
+      label: "Proxy key",
+      secret: { type: "api_key", value },
+      allowedHosts: ["openrouter.ai", "*.openrouter.ai"],
+    });
+    expect(meta.lastUsedAt).toBeNull();
+    const seen: string[] = [];
+    await store.withProxyAuth(space, meta.id, "eu.OpenRouter.ai", (auth) => {
+      seen.push(auth.headerName, auth.headerValue === `Bearer ${value}` ? "bearer-ok" : "bearer-wrong");
+      expect(Object.isFrozen(auth)).toBe(true);
+    });
+    expect(seen).toEqual(["authorization", "bearer-ok"]);
+    expect((await store.get(space, meta.id))!.lastUsedAt).not.toBeNull();
+    // The token types are one header value too.
+    for (const type of ["bearer", "token"] as const) {
+      const other = await store.create(space, {
+        label: `Proxy ${type}`,
+        secret: { type, value: `fake-proxy-${randomBytes(6).toString("hex")}` },
+        allowedHosts: ["api.openai.com"],
+      });
+      await expect(store.withProxyAuth(space, other.id, "api.openai.com", () => undefined)).resolves.toBeUndefined();
+    }
+  });
+
+  it("withProxyAuth refuses a callback that keeps the key, the header or the value", async () => {
+    const value = `fake-proxy-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, {
+      label: "Proxy leak",
+      secret: { type: "bearer", value },
+      allowedHosts: ["api.openai.com"],
+    });
+    const leak = (pick: (auth: { headerValue: string }) => unknown) =>
+      store.withProxyAuth(space, meta.id, "api.openai.com", (auth) => pick(auth) as void);
+    await expect(leak((a) => a.headerValue)).rejects.toBeInstanceOf(SecretLeakError);
+    await expect(leak((a) => ({ h: a.headerValue }))).rejects.toBeInstanceOf(SecretLeakError);
+    await expect(leak((a) => Promise.resolve(a.headerValue.slice("Bearer ".length)))).rejects.toBeInstanceOf(
+      SecretLeakError,
+    );
+  });
+
+  it("withProxyAuth refuses missing, plugin-owned, non-header and off-list keys before decrypting", async () => {
+    // A store with another master key cannot decrypt these rows: a refusal that came after the
+    // decrypt would surface as a decrypt error, and a stamp of last-used would show it too.
+    const blind = createCredentialStore({ masterKey: randomBytes(32).toString("hex") });
+    const make = (label: string, secret: Parameters<CredentialStore["create"]>[1]["secret"], allowedHosts?: string[] | null) =>
+      store.create(space, { label, secret, allowedHosts: allowedHosts ?? null });
+    const fake = () => `fake-proxy-${randomBytes(6).toString("hex")}`;
+    const basic = await make("Proxy basic", { type: "basic", username: "someone", password: fake() }, ["api.openai.com"]);
+    const ssh = await make("Proxy ssh", { type: "ssh_key", privateKey: fake() }, ["api.openai.com"]);
+    const scoped = await make("Proxy scoped", { type: "api_key", value: fake() }, ["openrouter.ai"]);
+    const open = await make("Proxy no list", { type: "api_key", value: fake() }, null);
+    const none = await make("Proxy empty list", { type: "api_key", value: fake() }, []);
+    const plugin = await store.setSlot(space, { pluginId: "research", slot: "proxyKey", secret: { type: "api_key", value: fake() } });
+    await store.update(space, plugin.id, { allowedHosts: ["api.openai.com"] });
+
+    let called = false;
+    const call = (id: string, host = "api.openai.com") =>
+      blind.withProxyAuth(space, id, host, () => {
+        called = true;
+      });
+    await expect(call(randomUUID())).rejects.toBeInstanceOf(CredentialNotFoundError);
+    await expect(call(plugin.id)).rejects.toBeInstanceOf(CredentialTypeError);
+    await expect(call(basic.id)).rejects.toBeInstanceOf(CredentialTypeError);
+    await expect(call(ssh.id)).rejects.toBeInstanceOf(CredentialTypeError);
+    await expect(call(scoped.id, "api.openai.com")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(scoped.id, "openrouter.ai.example.com")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(scoped.id, "")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(open.id)).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(none.id)).rejects.toBeInstanceOf(CredentialHostError);
+    expect(called).toBe(false);
+    for (const id of [plugin.id, basic.id, ssh.id, scoped.id, open.id, none.id])
+      expect((await store.get(space, id))!.lastUsedAt, id).toBeNull();
+    // And the same rows on the right host do reach the decrypt (which this store cannot do).
+    await expect(call(scoped.id, "openrouter.ai")).rejects.toBeInstanceOf(CredentialDecryptError);
+  });
+
+  it("withProxyAuth checks the host list again on the row it decrypts", async () => {
+    const meta = await store.create(space, {
+      label: "Proxy narrowed",
+      secret: { type: "api_key", value: `fake-proxy-${randomBytes(6).toString("hex")}` },
+      allowedHosts: ["api.openai.com"],
+    });
+    // A host that passes the check before the decrypt and fails every later one: what a request
+    // sees when the owner removes its domain between the two reads of the row.
+    let reads = 0;
+    const shifting = {
+      trim: () => (reads++ === 0 ? "api.openai.com" : "removed.example"),
+    } as unknown as string;
+    let called = false;
+    await expect(
+      store.withProxyAuth(space, meta.id, shifting, () => {
+        called = true;
+      }),
+    ).rejects.toBeInstanceOf(CredentialHostError);
+    expect(reads).toBe(2);
+    expect(called).toBe(false);
+
+    // The list the decrypt reads is the live one: narrowed after the first use, the key is refused.
+    await expect(store.withProxyAuth(space, meta.id, "api.openai.com", () => undefined)).resolves.toBeUndefined();
+    await store.update(space, meta.id, { allowedHosts: ["openrouter.ai"] });
+    await expect(
+      store.withProxyAuth(space, meta.id, "api.openai.com", () => {
+        called = true;
+      }),
+    ).rejects.toBeInstanceOf(CredentialHostError);
     expect(called).toBe(false);
   });
 

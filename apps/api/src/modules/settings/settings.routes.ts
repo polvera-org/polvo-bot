@@ -19,6 +19,7 @@ import {
   updateWorkspace,
   writeAudit,
 } from "@polvo/db";
+import { CREDENTIAL_PROXY_SPECS, isBlockedManagementPath, isRecord, matchCredentialProxyProvider } from "@polvo/base";
 import type { SpaceRef } from "@polvo/kernel";
 import type { Workspace } from "@polvo/db";
 import type { SecretValue } from "@polvo/kernel";
@@ -38,12 +39,12 @@ import {
   workspacePatchInput,
   workspaceSchema,
 } from "@polvo/shared";
-import type { BudgetDto, WorkspaceCheckDto } from "@polvo/shared";
+import type { BudgetDto, CredentialProxyConfig, CredentialUpdateInput, WorkspaceCheckDto } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
-import { credentialDto, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
+import { credentialDto, credentialProxyOf, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { conflict, invalid, notFound } from "../../http/errors.js";
 import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
@@ -130,6 +131,49 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   if (w.sourceKind === "path" && w.sourcePath)
     return (await folderProblem(w.sourcePath, ctx.deps.config.hostEnv)) ?? checkOk;
   return checkOk;
+}
+
+/**
+ * Refuses proxy settings a key must not have (#330): any on a plugin's key (only free keys are ever
+ * proxied), and, on a key of a provider, a listed route that manages the account or its billing.
+ * The proxy refuses those paths anyway; the screen should never show them as enabled.
+ */
+function proxyRefusal(
+  key: { pluginId: string | null; type: string; allowedHosts: readonly string[] | null },
+  proxy: CredentialProxyConfig | null | undefined,
+): void {
+  if (!proxy) return;
+  if (key.pluginId !== null) throw invalid("A plugin's key is used by its plugin only, so it takes no proxy settings.");
+  const provider = matchCredentialProxyProvider(key);
+  if (!provider) return;
+  const blocked = (proxy.allowedRoutes ?? []).filter((r) => isBlockedManagementPath(provider, r.slice(r.indexOf(" ") + 1)));
+  if (blocked.length > 0)
+    throw invalid(
+      `Routes that manage the account or its billing cannot be enabled on a ${CREDENTIAL_PROXY_SPECS[provider].label} key: ${blocked.join(", ")}.`,
+    );
+}
+
+/** A credential's config with `proxy` replaced (or removed, for null); every other field kept. */
+function configWithProxy(config: unknown, proxy: CredentialProxyConfig | null): Record<string, unknown> {
+  const { proxy: _old, ...rest } = isRecord(config) ? config : {};
+  return proxy ? { ...rest, proxy } : rest;
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The fields a credential PATCH changes, by their wire names (a given secret always counts). */
+function changedFieldsOf(
+  current: { label: string; allowedHosts: string[] | null },
+  b: CredentialUpdateInput,
+  proxyBefore: CredentialProxyConfig | null,
+): string[] {
+  const changed = {
+    name: b.name !== undefined && b.name !== current.label,
+    allowedHosts: b.allowedHosts !== undefined && !sameJson(b.allowedHosts, current.allowedHosts ?? []),
+    proxy: b.proxy !== undefined && !sameJson(b.proxy, proxyBefore),
+    secret: b.secret !== undefined,
+  };
+  return Object.entries(changed).filter(([, on]) => on).map(([field]) => field);
 }
 
 /** The space's settings as the wire has them, with the main agent resolved. */
@@ -281,6 +325,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/credentials", { schema: { body: credentialCreateInput, response: { 201: credentialSchema } } }, async (req, reply) => {
     const b = req.body;
     const space = spaceOf(req);
+    proxyRefusal({ pluginId: b.pluginId, type: b.type, allowedHosts: b.allowedHosts }, b.proxy);
     try {
       // A plugin's login preset (Slack's bot token) fills the same slot as its own plugin page.
       const loginSlot = b.pluginId !== null ? ctx.deps.kernel.facts(b.pluginId)?.loginSlot : undefined;
@@ -300,6 +345,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
         label: b.name,
         secret: secretValueOf(b.type, b.secret),
         allowedHosts: b.allowedHosts,
+        ...(b.proxy ? { config: { proxy: b.proxy } } : {}),
       });
       return reply.code(201).send(credentialDto(meta));
     } catch (err) {
@@ -314,13 +360,34 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     if (!current) throw notFound("That login");
     // The GitHub bot token is the owner's alone, as on the GitHub page (its secret, its hosts, its name).
     if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
+    const b = req.body;
+    // Proxy settings and domains are checked together: moving a key onto a provider's domains
+    // checks the routes it already lists against that provider.
+    const proxyBefore = credentialProxyOf(current);
+    const proxy = b.proxy !== undefined ? b.proxy : proxyBefore;
+    if (b.allowedHosts !== undefined || b.proxy !== undefined)
+      proxyRefusal({ pluginId: current.pluginId, type: current.type, allowedHosts: b.allowedHosts ?? current.allowedHosts }, proxy);
+    const changed = changedFieldsOf(current, b, proxyBefore);
     try {
       const meta = await credentials.update(space, current.id, {
-        ...(req.body.name !== undefined ? { label: req.body.name } : {}),
-        ...(req.body.allowedHosts !== undefined ? { allowedHosts: req.body.allowedHosts } : {}),
-        ...(req.body.secret !== undefined ? { secret: secretValueOf(current.type, req.body.secret) } : {}),
+        ...(b.name !== undefined ? { label: b.name } : {}),
+        ...(b.allowedHosts !== undefined ? { allowedHosts: b.allowedHosts } : {}),
+        ...(b.proxy !== undefined ? { config: configWithProxy(current.config, b.proxy) } : {}),
+        ...(b.secret !== undefined ? { secret: secretValueOf(current.type, b.secret) } : {}),
       });
       if (!meta) throw notFound("That login");
+      // Where a key may be sent and how agents may use it are the owner's record (metadata only).
+      if (changed.includes("allowedHosts") || changed.includes("proxy"))
+        await writeAudit(space, {
+          actor: { kind: "owner", ref: userOf(req).id },
+          action: "credential.updated",
+          target: current.id,
+          detail: {
+            credentialId: current.id,
+            changedFields: changed,
+            allowedHosts: meta.allowedHosts ?? [],
+          },
+        });
       return credentialDto(meta);
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A login with that name exists already.");

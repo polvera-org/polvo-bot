@@ -332,6 +332,7 @@ export const routes = [
       return strip(
         ctx.db.table<CredentialRow>(T.credentials).insert({
           ...v,
+          proxy: v.proxy ?? null,
           id: ctx.uuid(),
           spaceId: ctx.space(),
           lastUsedAt: null,

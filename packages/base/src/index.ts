@@ -11,3 +11,15 @@ export { sleep } from "./time.js";
  * installed copy is the same graph in every space and follows a change of main agent.
  */
 export const MAIN_AGENT_REF = "main";
+export {
+  CREDENTIAL_PROXY_DEFAULTS,
+  CREDENTIAL_PROXY_PROVIDERS,
+  CREDENTIAL_PROXY_SPECS,
+  PROXYABLE_CREDENTIAL_TYPES,
+  PROXY_ROUTE_WILDCARD_MIN_SEGMENTS,
+  isBlockedManagementPath,
+  isProxyRouteAllowed,
+  matchCredentialProxyProvider,
+  primaryConcreteHost,
+} from "./credential-proxy.js";
+export type { CredentialProxyProvider, CredentialProxySpec } from "./credential-proxy.js";

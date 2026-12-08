@@ -1,5 +1,6 @@
 // Row -> DTO mappers. Pure functions over what the packages return; the contract tests parse every
 // result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
+import { isRecord } from "@polvo/base";
 import { sha256Hex } from "@polvo/base/node";
 import { isPolvoBranch } from "@polvo/engine";
 import type { ApprovalView, HarnessInstallStatus, LoginStatus } from "@polvo/engine";
@@ -40,7 +41,8 @@ import type {
   ThreadSegment,
   WorkspaceDtoOutput,
 } from "@polvo/shared";
-import { traitsInInstructions } from "@polvo/shared";
+import { credentialProxyConfigSchema, traitsInInstructions } from "@polvo/shared";
+import type { CredentialProxyConfig } from "@polvo/shared";
 
 export const iso = (d: Date): string => d.toISOString();
 export const isoOrNull = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
@@ -85,6 +87,16 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
   };
 }
 
+/**
+ * A credential's proxy settings (`config.proxy`, #330). A stored value the schema does not take (an
+ * older or hand-edited row) reads as none, which is what the proxy will do with it too.
+ */
+export function credentialProxyOf(c: Pick<CredentialMeta, "config">): CredentialProxyConfig | null {
+  const raw = isRecord(c.config) ? c.config.proxy : undefined;
+  const parsed = credentialProxyConfigSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
 /** Shared's credential types are a subset of the store's; `token` is shown as `oauth`. */
 export function credentialDto(c: CredentialMeta): CredentialDto {
   const type =
@@ -99,6 +111,7 @@ export function credentialDto(c: CredentialMeta): CredentialDto {
     type,
     allowedHosts: c.allowedHosts ?? [],
     pluginId: c.pluginId,
+    proxy: credentialProxyOf(c),
     lastUsedAt: isoOrNull(c.lastUsedAt),
     createdAt: iso(c.createdAt),
     updatedAt: iso(c.updatedAt),
