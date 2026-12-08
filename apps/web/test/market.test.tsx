@@ -185,11 +185,11 @@ describe("the marketplace in direction A", () => {
     const rowOf = (name: string) =>
       within(shelf).getByText(name, { selector: "a" }).closest(".mk-row");
     expect(face(rowOf("Ayan"))).toHaveAttribute("data-color", "moss");
-    expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "coral");
+    expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "lilac");
     const first = screen.getByRole("region", { name: "Good first teammates" });
     const iza = within(first).getByRole("checkbox", { name: /Iza/ });
     const izaFace = () => face(iza.closest(".mk-pick"));
-    expect(izaFace()).toHaveAttribute("data-color", "leaf");
+    expect(izaFace()).toHaveAttribute("data-color", "clay");
     expect(izaFace()).toHaveAttribute("data-expression", "idle");
     // the one you pick looks pleased
     await user.click(iza);
@@ -227,7 +227,7 @@ describe("the marketplace in direction A", () => {
     mountApp("/market?show=skills");
     await user.click(await screen.findByRole("button", { name: "Add Define done" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(face(moment)).toHaveAttribute("data-color", "sky");
+    expect(face(moment)).toHaveAttribute("data-color", "lagoon");
     expect(face(moment)).toHaveAttribute("data-state", "done");
     expect(within(moment).queryByRole("button", { name: /Say hello/ })).toBeNull();
   });
@@ -237,7 +237,7 @@ describe("the marketplace in direction A", () => {
     renderApp("/market/core/pixel", polvera);
     await screen.findByRole("heading", { level: 1, name: "Pixel" });
     const hero = () => face(document.querySelector(".mk-hero"));
-    expect(hero()).toHaveAttribute("data-color", "rose");
+    expect(hero()).toHaveAttribute("data-color", "ochre");
     expect(hero()).toHaveAttribute("data-expression", "idle");
     await user.click(screen.getByRole("button", { name: "Add Pixel to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });

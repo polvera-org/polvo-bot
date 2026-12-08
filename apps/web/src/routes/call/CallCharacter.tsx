@@ -1,5 +1,7 @@
 import {
+  DEFAULT_STYLE_ID,
   getStyle,
+  styleIdFor,
   usePrefersReducedMotion,
   type CharacterHandle,
   type CharacterState,
@@ -9,11 +11,16 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import type { CallAgent } from "../../api";
+import { agentSeed } from "../../lib/agents";
 
-/** The agent's stored look when it belongs to this style, else the style's look for its seed. */
+/**
+ * The agent's stored look when it belongs to this style, else the style's look for its seed. A
+ * silhouette is always its seed's (the seed is the one source of a look), as in every other view.
+ */
 export function lookFor(style: CharacterStyle, agent: CallAgent): Look {
   const stored = agent.characterLook;
   if (
+    style.id !== DEFAULT_STYLE_ID &&
     stored &&
     stored.style === style.id &&
     typeof stored.version === "number" &&
@@ -21,7 +28,7 @@ export function lookFor(style: CharacterStyle, agent: CallAgent): Look {
     stored.data !== null
   )
     return stored as unknown as Look;
-  return style.defaultLook(agent.avatarSeed?.trim() || agent.name.trim() || "agent");
+  return style.defaultLook(agentSeed(agent));
 }
 
 /**
@@ -53,7 +60,7 @@ export function CallCharacter({
   useEffect(() => {
     let mounted: CharacterHandle | null = null;
     let gone = false;
-    getStyle(characterStyle ?? undefined).then(
+    getStyle(styleIdFor(characterStyle)).then(
       (style) => {
         if (gone || !el.current) return;
         mounted = style.mount(el.current, lookFor(style, agentNow.current));

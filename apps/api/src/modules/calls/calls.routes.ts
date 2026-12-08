@@ -317,7 +317,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
         agent: {
           id: agent.id,
           name: agent.name,
-          avatarSeed: agent.avatarSeed,
+          avatarSeed: agent.avatarSeed ?? agent.slug,
           characterStyle: agent.characterStyle,
           characterLook: agent.characterLook,
         },

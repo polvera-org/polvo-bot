@@ -11,6 +11,8 @@ import {
   agentPatchSchema,
   agentReviseInput,
   agentSchema,
+  POLVO_AVATAR_SEED,
+  randomAvatarSeed,
   syncTraits,
   traitsInInstructions,
 } from "@polvo/shared";
@@ -119,6 +121,16 @@ async function auditAutonomy(tx: AgentOps, deps: ApiDeps, req: FastifyRequest, a
   });
 }
 
+/**
+ * The look of an agent made without one: the space's first live agent is Polvo itself (the seed
+ * `polvo`, the lagoon octopus of the app icon); every later one a random seed, so a new agent is a
+ * new character rather than one its name happens to hash to. Renaming never changes it.
+ */
+async function newAvatarSeed(space: SpaceRef): Promise<string> {
+  if ((await listAgents(space)).length === 0) return POLVO_AVATAR_SEED;
+  return randomAvatarSeed();
+}
+
 export function agentRoutes(app: ZApp, ctx: RouteContext): void {
   const { market, deps } = ctx;
 
@@ -143,6 +155,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     // owner is the one creating it; a member's new agent asks until the owner turns it on.
     const autonomy = b.autonomy ?? (await autonomyByDefault(req, deps, b.harness));
     await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
+    const avatarSeed = b.avatarSeed ?? (await newAvatarSeed(spaceOf(req)));
     const id = await grantsOrInvalid(() =>
       inAgentsTx(spaceOf(req), async (tx) => {
         const base = b.slug ?? agentSlugOf(b.name);
@@ -159,7 +172,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
                 harness: b.harness,
                 model: b.model,
                 allowedTools: b.allowedTools,
-                avatarSeed: b.avatarSeed,
+                avatarSeed,
                 directChat: b.directChat,
                 defaultWorkspaceId: folders.defaultWorkspaceId,
                 runCapMicrousd: microusdOrNull(b.perRunLimitUsd),

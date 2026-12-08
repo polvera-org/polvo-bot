@@ -14,6 +14,7 @@ import {
 import { Disclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { agentSeed } from "../../lib/agents";
 import { GithubActivity } from "./GithubActivity";
 import { GithubConnectionSection } from "./GithubConnection";
 import { GithubRepos } from "./GithubRepos";
@@ -37,7 +38,7 @@ export const GITHUB_DEMO_STATES = [
 /** The face the Reviewer has on this screen: the space's Reviewer agent, if it has one. */
 function useReviewerSeed(): string {
   const reviewer = useAgents().data?.find((a) => a.name === "Reviewer");
-  return reviewer?.avatarSeed ?? "Reviewer";
+  return reviewer ? agentSeed(reviewer) : "reviewer";
 }
 
 /**

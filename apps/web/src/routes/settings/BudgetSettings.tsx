@@ -25,6 +25,7 @@ import {
 import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { agentSeed } from "../../lib/agents";
 import { money, monthlyOf, monthName, weeklyOf } from "./shared";
 import "./settings.css";
 
@@ -169,7 +170,7 @@ export function BudgetSettings() {
                 <RowGroup title="Who spent it">
                   {byAgent.map(({ agent, spentUsd }) => (
                     <div className="set-who" key={agent?.id}>
-                      <AgentAvatar seed={agent?.avatarSeed ?? agent?.name ?? ""} size="sm" />
+                      <AgentAvatar seed={agentSeed(agent)} size="sm" />
                       <span className="set-who__name">{agent?.name}</span>
                       <span className="set-who__amount">{money(spentUsd)}</span>
                       <div className="set-bar" aria-hidden>
@@ -250,7 +251,7 @@ export function BudgetSettings() {
                       {list.map((a) => (
                         <NavRow
                           key={a.id}
-                          icon={<AgentAvatar seed={a.avatarSeed ?? a.name} size="sm" />}
+                          icon={<AgentAvatar seed={agentSeed(a)} size="sm" />}
                           label={a.name}
                           value={limitText(monthlyOf(a.weeklyLimitUsd ?? null))}
                           onClick={() => setTarget(agentTarget(a))}

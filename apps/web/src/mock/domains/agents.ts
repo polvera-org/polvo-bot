@@ -2,6 +2,8 @@ import {
   agentDraftInput,
   agentInputSchema,
   agentPatchSchema,
+  POLVO_AVATAR_SEED,
+  randomAvatarSeed,
   agentReviseInput,
 } from "@polvo/shared";
 
@@ -106,8 +108,13 @@ export const routes = [
       if (inSpace<AgentRow>(ctx, T.agents).some((a) => a.slug === slug))
         throw conflict(`An agent called "${slug}" already exists`);
       const now = ctx.now();
+      // As the API: no seed → Polvo for the space's first agent, else a random one.
+      const live = inSpace<AgentRow>(ctx, T.agents);
+      const avatarSeed =
+        v.avatarSeed ?? (live.length === 0 ? POLVO_AVATAR_SEED : randomAvatarSeed());
       const row: AgentRow = {
         ...v,
+        avatarSeed,
         // Absent: the first listed folder, or Scratch when none (`agentInputSchema`).
         defaultWorkspaceId:
           v.defaultWorkspaceId === undefined ? (v.workspaceIds?.[0] ?? null) : v.defaultWorkspaceId,

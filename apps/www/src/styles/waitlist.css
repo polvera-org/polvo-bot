@@ -24,7 +24,7 @@
 }
 .wl-intro__team {
   display: flex;
-  gap: 2px;
+  gap: 6px;
 }
 .wl-intro__heading {
   font-size: clamp(30px, 4.6vw, 48px);
@@ -204,6 +204,71 @@
 }
 
 /* ------------------------------------------------------------------ */
+/* /waitlist?characters: the character style's range, for review       */
+/* ------------------------------------------------------------------ */
+.wl-gallery {
+  display: grid;
+  gap: 16px;
+  margin-top: clamp(48px, 8vw, 96px);
+  padding-top: clamp(32px, 5vw, 56px);
+  border-top: 1px solid var(--polvo-border);
+}
+.wl-gallery h2 {
+  font-size: clamp(26px, 3.4vw, 36px);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.wl-gallery h3 {
+  margin-top: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--polvo-text-muted);
+}
+.wl-gallery ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wl-gallery li {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.wl-gallery__team li span {
+  font-weight: 600;
+}
+.wl-gallery__shapes li {
+  grid-template-columns: auto auto;
+  align-items: end;
+  column-gap: 10px;
+}
+.wl-gallery__shapes li span {
+  grid-column: 1 / -1;
+  color: var(--polvo-text-muted);
+}
+.wl-gallery__matrix {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 40px));
+  gap: 8px clamp(4px, 1.2vw, 12px);
+}
+/* the cells shrink with the page, so the grid never scrolls sideways */
+.wl-gallery__matrix .polvo-agent-avatar {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.wl-gallery__seeded li span {
+  font-size: 12px;
+  color: var(--polvo-text-muted);
+}
+
+/* ------------------------------------------------------------------ */
 /* Phones: the intro shrinks to a line so the first question is seen   */
 /* ------------------------------------------------------------------ */
 @media (max-width: 799px) {
@@ -217,7 +282,7 @@
   }
   .wl-intro__polvo {
     width: 64px;
-    height: auto;
+    height: 64px;
   }
   /* the team stays, smaller, on Polvo's row: no extra height, fits at 320px */
   .wl-intro__cast {
@@ -225,7 +290,7 @@
   }
   .wl-intro__mate {
     width: 32px;
-    height: auto;
+    height: 32px;
   }
   .wl-intro .eyebrow {
     display: none;

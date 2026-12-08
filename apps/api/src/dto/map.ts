@@ -137,7 +137,8 @@ export function agentDto(
     ],
     allowedTools: a.allowedTools,
     skills: grants.skillIds,
-    avatarSeed: a.avatarSeed,
+    // The seed every view draws it from: one saved before seeds defaulted to the slug has none.
+    avatarSeed: a.avatarSeed ?? a.slug,
     directChat: a.directChat,
     // Stored as the style block in the instructions (shared `agentStyle.ts`), read back from it.
     traits: grants.traits ?? traitsInInstructions(a.instructions),
