@@ -90,6 +90,12 @@
   as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
   Stacked children keep the old line on every run.
 
+### Fixes
+
+- **The isolation self-test no longer stops a server whose kernel has tunnel modules loaded.** Its
+  sandbox network line now accepts the kernel's fallback devices (`tunl0`, `gre0`, `sit0`…) in a
+  step's namespace when each is down and has no address; anything up or addressed still fails.
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the

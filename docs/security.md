@@ -110,10 +110,13 @@ merges (see [What a computer run can still do](#what-a-computer-run-can-still-do
 Each step of a sandboxed check runs in a fresh user and network namespace
 (`packages/engine/src/sandbox/netns.ts`, behind the `StepRuntime` seam in `runtime.ts`).
 
-- **Its own loopback, nothing else.** The only interface is `lo`, private to the step: a test
-  server on `127.0.0.1` (any port, port 0 included) and its client meet, and nothing outside does.
-  The API, its proxies (4420, 4421, 4423), Postgres, the LAN, the internet and other slots have no
-  route from inside.
+- **Its own loopback, nothing else.** The only usable interface is `lo`, private to the step: a
+  test server on `127.0.0.1` (any port, port 0 included) and its client meet, and nothing outside
+  does. The API, its proxies (4420, 4421, 4423), Postgres, the LAN, the internet and other slots
+  have no route from inside. With tunnel modules loaded, the kernel also adds its fallback devices
+  to every new namespace (`tunl0`, `gre0`, `sit0` and others, the list in
+  `packages/engine/src/isolation/lines-sandbox.ts`); they are down and have no address, and the
+  boot self-test fails if any of them is up or addressed, or if any other interface is present.
 - **Egress through the proxy only.** A `registry` step gets `HTTPS_PROXY` at `127.0.0.1:<port>`
   inside its namespace; a relay there forwards to the egress proxy's unix socket, whose per-step
   token allows the registry hosts alone. A step with network `off` has no relay. Without the
