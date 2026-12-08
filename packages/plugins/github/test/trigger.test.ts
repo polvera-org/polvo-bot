@@ -167,7 +167,8 @@ describe.skipIf(!available)("github.pull_request", () => {
     w.gh.pull(REPO, { number: 7, sha: sha("7") }, { message: marked(sha("e")), authorId: 7, committerId: 7, parents: [sha("e")] });
     // The bot's account with a mark copied onto another parent: reviewed.
     w.gh.pull(REPO, { number: 8, sha: sha("8") }, { message: marked(sha("e")), authorId: BOT.id, parents: [sha("f")] });
-    const t = trigger({ forks: "review" });
+    // Six heads to review: above the default `catchUp` (5 a tick), which is not what this test is about.
+    const t = trigger({ forks: "review", catchUp: 10 });
     await t.poll();
     later(61_000);
     await t.poll();
