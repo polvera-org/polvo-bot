@@ -5,6 +5,7 @@ import {
   messageCreateInput,
   PAGE_NAME_RE,
   pullRequestInput,
+  runImageType,
   sessionCreateInput,
   sessionPatchInput,
   type ApprovalDto,
@@ -15,6 +16,7 @@ import {
 } from "@polvo/shared";
 
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
+import { screenshotSvg } from "../pictures";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow, type Step } from "../player";
 import { buildHelperScript, buildScript, helperFails, pickScript, type ScriptKind } from "../scripts";
 import {
@@ -753,6 +755,29 @@ export const routes = [
   route("POST", "/runs/:id/approvals/:approvalId", (ctx) => {
     getInSpace<RunRow>(ctx, T.runs, ctx.params.id ?? "", "Run");
     return decide(ctx, ctx.params.approvalId ?? "");
+  }),
+
+  /**
+   * A picture the run read (#343). The API serves it from the run's folders; the mock draws the
+   * screenshot its script read (`mock/pictures.ts`), and has nothing else to serve.
+   */
+  route("GET", "/runs/:id/image", (ctx) => {
+    const run = getInSpace<RunRow>(ctx, T.runs, ctx.params.id ?? "", "Run");
+    const path = ctx.query.get("path") ?? "";
+    if (!path) throw invalid("Say which picture: path");
+    const read = ctx.db
+      .table<EventRow>(T.events)
+      .find(
+        ({ event: e }) =>
+          e.runId === run.id &&
+          e.type === "tool.started" &&
+          e.kind === "read" &&
+          typeof e.input === "object" &&
+          e.input !== null &&
+          (e.input as { file_path?: unknown }).file_path === path,
+      );
+    if (!read || !runImageType(path)) throw notFound("That picture");
+    return new Response(screenshotSvg(path), { headers: { "content-type": "image/svg+xml" } });
   }),
 
   route("GET", "/runs/:id/events", () => {

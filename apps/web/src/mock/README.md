@@ -76,6 +76,8 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
 | steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
 | tools, terminal                                        | `tools`      | Calls as ACP reports them: a kind on each, a command that arrives after its call started, an allowed command folded into its call, a diff, output and exit codes. Its first five calls come with no words between them, so they fold into one line once done |
+| screenshot                                             | `screenshot` | Takes a screenshot and reads it: the picture shows, open                      |
+| screenshots                                            | `screenshots`| Reads five screenshots in a row: one grid of thumbnails                       |
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
 | computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
@@ -228,6 +230,7 @@ GET    /approvals?status=            GET /approvals/:id
 POST   /approvals/:id/decision       { decision: "approve" | "deny" }   (409 once answered)
 GET    /runs/:id                     POST /runs/:id/cancel
 GET    /runs/:id/events?after=&space=   (SSE, one event name per RunEvent type)
+GET    /runs/:id/image?path=         (a picture the run read: the screenshot drawn by `pictures.ts`)
 POST   /runs/:id/approvals/:approvalId  (older spelling of the decision route, kept as an alias)
 
 GET    /agents                       POST /agents
