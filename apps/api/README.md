@@ -186,7 +186,7 @@ missing acknowledgement is not an error.
 | Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |
 | Team | `GET/POST/PUT /api/team/edges`, `DELETE /api/team/edges/:id`, `GET /api/team/suggested` |
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
-| Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
+| Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets; `allowedHosts` 1 to 20 names, and `proxy`, an inference key's credential proxy settings, below) |
 | Budget | `GET/PATCH /api/budget` |
 | Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel`, `POST /api/plugins/:id/sign-out` (a sign-in kept as a file: Codex, Antigravity) |
 | GitHub | `GET/POST/DELETE /api/plugins/github/connection`, `POST /api/plugins/github/connection/check`, `GET /api/plugins/github/overview`, `GET /api/plugins/github/limits`, `POST /api/plugins/github/pause`, `GET /api/plugins/github/repos`, `PATCH /api/plugins/github/repos/:owner/:repo`, `POST /api/plugins/github/repos/:owner/:repo/pause`, `POST /api/plugins/github/repos/:owner/:repo/automation/reset`, `GET /api/plugins/github/repos/:owner/:repo/check-suggestions`, `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`, `GET /api/plugins/github/runs`, `GET /api/plugins/github/runs/:id`, `POST /api/plugins/github/questions/:id/answer`, `POST /api/plugins/github/questions/:id/answer/post` |
@@ -239,3 +239,15 @@ as the style block of the instructions (`traitsInInstructions` in shared reads t
 `pluginId: "slack"` credential fills the Slack plugin's bot-token slot, other plugin keys go
 through `PATCH /plugins/:id { secrets }`; plugin health `checkedAt` lives in memory per process;
 team lines have a composite key, and their `id` is a stable uuid derived from the pair.
+
+Credential proxy settings (#330, `settings.routes.ts`): `proxy` on `POST /api/credentials` and
+`PATCH /api/credentials/:id` is `credentialProxyConfigSchema` from `@polvo/shared`
+(`allowedRoutes`, `maxRequestsPerRun` 1 to 2,000, `maxRequestsPerMinute` 1 to 600,
+`maxRunSpendMicrousd` or null). It is stored in the credential's `config.proxy`; on PATCH it
+replaces the old settings, null removes them and absent leaves them. Unset caps are
+`CREDENTIAL_PROXY_DEFAULTS`. The answer is 400 for proxy settings on a plugin's key, for a route
+that manages the provider account or its billing, and (schema) for a `/*` route with fewer than
+two segments before it (`/v1/*`). Every credential DTO carries `proxy` (null when unset). A PATCH
+that changes the domains or the proxy settings writes one `credential.updated` audit row (the
+changed fields and the key's domains, never a secret). Keys & logins
+edits domains and caps in its **Domains & limits** sheet.
