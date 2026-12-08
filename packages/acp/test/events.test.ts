@@ -82,6 +82,19 @@ describe("mapUpdate", () => {
     ]);
   });
 
+  it("usage_update is one request's tokens, as a delta, when the profile reads them", () => {
+    const update = { sessionUpdate: "usage_update", used: 1200, size: 200_000 };
+    expect(mapper().map(update).filter((e) => e.kind === "usage")).toEqual([]);
+    const counted = mapper({ ...TEST_PROFILE, requestUsage: (u) => (u.skip ? null : { inputTokens: u.used as number, outputTokens: 7 }) });
+    expect(counted.map(update)).toEqual([
+      { kind: "context", usedTokens: 1200, limitTokens: 200_000 },
+      { kind: "usage", inputTokens: 1200, outputTokens: 7, mode: "delta" },
+    ]);
+    expect(counted.map({ ...update, skip: true })).toEqual([{ kind: "context", usedTokens: 1200, limitTokens: 200_000 }]);
+    const bad = mapper({ ...TEST_PROFILE, requestUsage: () => ({ inputTokens: -1, outputTokens: 2 }) });
+    expect(bad.map(update).filter((e) => e.kind === "usage")).toEqual([]);
+  });
+
   it("a usage_update the profile reads a compaction from is `compacted` first, only with compaction self", () => {
     const compaction = (u: Record<string, unknown>) => (u.compacted === true ? { trigger: "auto" as const, preTokens: 900 } : null);
     const update = { sessionUpdate: "usage_update", used: 100, size: 1000, compacted: true };
