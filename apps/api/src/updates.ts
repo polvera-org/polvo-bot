@@ -190,6 +190,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         if ((v as { reachable?: boolean }).reachable === false) entry.ttl = UNREACHABLE_MS;
       },
       () => {
+        // ignore: the caller gets this same rejection; here the failed look is only forgotten
         if (cache.get(url) === entry) cache.delete(url);
       },
     );
