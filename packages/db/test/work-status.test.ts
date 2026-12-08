@@ -2,6 +2,8 @@
 // waiting for one, children working and stuck, children started since a local midnight, and what
 // waits on the owner (open review items, live approvals, pull request proposals waiting on an
 // approval, and every open pull request an agent opened, each once). Space-wide, on both backends.
+import { readFileSync } from "node:fs";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { readWorkCounts } from "../src/index.js";
@@ -22,10 +24,17 @@ import {
   ensureCurrentSegment,
   getOrCreateDefaultThread,
   setThreadArchived,
+  startSegment,
 } from "../src/repos/threads.js";
-import { upsertSessionWork } from "../src/repos/work.js";
+import {
+  deleteSessionWorkspace,
+  moveSessionWorkspaces,
+  updateSession,
+  upsertSessionWorkspace,
+} from "../src/repos/sessions.js";
+import { listDueSessionWork, listSessionWork, upsertSessionWork } from "../src/repos/work.js";
 import { createWorkspace } from "../src/repos/workspaces.js";
-import { sql } from "../src/sql.js";
+import { Sql, sql } from "../src/sql.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -127,25 +136,41 @@ describe.skipIf(!reachable)("work counts", () => {
       }),
     );
 
-  /** The chat's folder has a pull request GitHub reports as `prState` (the work watcher's row). */
+  /**
+   * The chat's default folder has a pull request GitHub reports as `prState`: the work watcher's
+   * row, as its last read (`seenAt`, default now) left it. `extra`: the chat's other folder.
+   */
   async function pullRequest(
     w: World,
     c: { thread: Thread },
     prState: "open" | "merged" | "closed" | null,
-    o: { url?: string; draft?: boolean } = {},
+    o: { url?: string; draft?: boolean; seenAt?: Date; extra?: boolean } = {},
   ) {
-    await withSpaceDb(w.S, async (db) => {
+    return withSpaceDb(w.S, async (db) => {
       const ws = await createWorkspace(db, {
-        name: `repo-${c.thread.id.slice(0, 8)}`,
+        name: `repo-${c.thread.id.slice(0, 8)}-${o.extra ? "x" : "d"}`,
         sourceKind: "path",
         sourcePath: `/tmp/repo-${c.thread.id.slice(0, 8)}`,
       });
       const seg = await ensureCurrentSegment(db, c.thread.id);
+      if (o.extra)
+        await upsertSessionWorkspace(db, {
+          sessionId: seg.id,
+          workspaceId: ws.id,
+          slug: "extra",
+          branch: "agent/extra",
+          baseSha: "a".repeat(40),
+          checkoutPath: `/tmp/checkouts/${seg.id}--${ws.id}`,
+        });
+      else await updateSession(db, seg.id, { workspaceId: ws.id, branch: "agent/work" });
       await upsertSessionWork(db, seg.id, ws.id, {
+        remoteBranch: "polvo/work",
         prState,
         prUrl: prState ? (o.url ?? `https://example.test/pr/${c.thread.id}`) : null,
         prDraft: o.draft ?? false,
+        seenAt: o.seenAt ?? new Date(),
       });
+      return { sessionId: seg.id, workspaceId: ws.id };
     });
   }
 
@@ -490,5 +515,160 @@ describe.skipIf(!reachable)("work counts", () => {
     expect(await awaiting(w)).toBe(0);
     await polled(w, { paused: true });
     expect(await awaiting(w)).toBe(1);
+  });
+
+  it("counts records that share a key through a third one as one thing (#313 item 1)", async () => {
+    const w = await world();
+    const c = await child(w, "in_review");
+    const p = await proposal(w, c);
+    // Read in this order: the card (its proposal), the child's review item (the child), then the
+    // proposal, which is both. Three records, one thing.
+    await approval(w, DAY, { kind: "pr", proposalId: p.id, branch: "agent/x" });
+    await review(w, c.id);
+    expect(await awaiting(w)).toBe(1);
+  });
+
+  it("does not count a child's pull request known by no link of its own when its chat's row says it merged", async () => {
+    const w = await world();
+    // A pr_open child with no link: only the watcher's row of its chat knows the pull request.
+    const c = await child(w, "pr_open");
+    const row = await pullRequest(w, c, "open", { url: prUrl(18) });
+    expect(await awaiting(w)).toBe(1);
+    await withSpaceDb(w.S, (db) =>
+      upsertSessionWork(db, row.sessionId, row.workspaceId, { prState: "merged", seenAt: new Date() }),
+    );
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("does not count a row of a folder its chat no longer has: moved to the next segment or removed (#344)", async () => {
+    const w = await world();
+    // A chat's extra folder with an open pull request, as the watcher read it.
+    const c = await child(w, "done");
+    const row = await pullRequest(w, c, "open", { url: prUrl(19), extra: true });
+    expect(await awaiting(w)).toBe(1);
+    // The chat's next segment takes the folder over, and its row with it: still one, and the
+    // watcher keeps reading it there.
+    const next = await withSpaceDb(w.S, async (db) => {
+      const seg = await startSegment(db, c.thread.id, { reason: "new" });
+      await moveSessionWorkspaces(db, row.sessionId, seg!.id);
+      return seg!;
+    });
+    expect(await awaiting(w)).toBe(1);
+    const moved = await withSpaceDb(w.S, (db) => listSessionWork(db, [row.sessionId, next.id]));
+    expect(moved.map((r) => r.sessionId)).toEqual([next.id]);
+    // The owner removes the folder from the chat: nothing reads the row again, it does not count.
+    await withSpaceDb(w.S, (db) => deleteSessionWorkspace(db, next.id, row.workspaceId));
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("does not count a row left behind by a move before the rows moved with their folder (#344)", async () => {
+    const w = await world();
+    // The stray of #344: a row at `pr_state = 'open'` whose folder went to the next segment, left
+    // on the ended one, where the watcher never reads it again.
+    const c = await child(w, "done");
+    const row = await pullRequest(w, c, "open", { url: prUrl(20), extra: true });
+    await withSpaceDb(w.S, async (db) => {
+      const seg = await startSegment(db, c.thread.id, { reason: "new" });
+      await db.run(sql`UPDATE session_workspaces SET session_id = ${seg!.id}
+        WHERE session_id = ${row.sessionId}`);
+    });
+    expect(await awaiting(w)).toBe(0);
+    // A default folder a chat no longer has (no branch on its segment) is not read either.
+    const d = await child(w, "done");
+    const own = await pullRequest(w, d, "open", { url: prUrl(21) });
+    expect(await awaiting(w)).toBe(1);
+    await withSpaceDb(w.S, (db) => updateSession(db, own.sessionId, { branch: null }));
+    expect(await awaiting(w)).toBe(0);
+  });
+
+  it("moves a row left behind by an earlier folder move to the segment that has the folder: read and counted again (migration, #344)", async () => {
+    const w = await world();
+    /** An extra folder's open row, then its folder moved to the next segment the old way. */
+    const strand = async (n: number) => {
+      const c = await child(w, "done");
+      const row = await pullRequest(w, c, "open", {
+        url: prUrl(n),
+        extra: true,
+        seenAt: new Date(Date.now() - 5 * 60_000),
+      });
+      const next = await withSpaceDb(w.S, async (db) => {
+        const seg = await startSegment(db, c.thread.id, { reason: "new" });
+        await db.run(sql`UPDATE session_workspaces SET session_id = ${seg!.id}
+          WHERE session_id = ${row.sessionId}`);
+        return seg!.id;
+      });
+      return { ...row, next };
+    };
+    const left = await strand(26);
+    // The next segment already has its own row of the folder (a run of it was read): it stays.
+    const taken = await strand(27);
+    await withSpaceDb(w.S, (db) =>
+      upsertSessionWork(db, taken.next, taken.workspaceId, { remoteBranch: "polvo/next" }),
+    );
+    const due = () =>
+      withSpaceDb(w.S, (db) =>
+        listDueSessionWork(db, { triedBefore: new Date(Date.now() - 60_000), limit: 100 }),
+      );
+    expect((await due()).map((r) => r.sessionId)).not.toContain(left.next);
+    expect(await awaiting(w)).toBe(0);
+
+    const migration = (kind: string) =>
+      readFileSync(
+        new URL(
+          kind === "pg"
+            ? "../drizzle/tenant/0038_session_work_moved.sql"
+            : "../migrations/sqlite/space/0014_session_work_moved.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+        .split("\n")
+        .filter((line) => !line.startsWith("--"))
+        .join("\n")
+        .trim()
+        .replace(/;$/, "");
+    // Twice: a second run moves nothing more.
+    for (let i = 0; i < 2; i++)
+      await withSpaceDb(w.S, (db) => db.run(new Sql([migration(db.kind)], [])));
+
+    const rows = await withSpaceDb(w.S, (db) =>
+      listSessionWork(db, [left.sessionId, left.next, taken.sessionId, taken.next]),
+    );
+    const where = (r: { sessionId: string; workspaceId: string }) => `${r.sessionId}/${r.workspaceId}`;
+    expect(rows.map(where).sort()).toEqual(
+      [
+        where({ sessionId: left.next, workspaceId: left.workspaceId }),
+        where(taken),
+        where({ sessionId: taken.next, workspaceId: taken.workspaceId }),
+      ].sort(),
+    );
+    expect(rows.find((r) => r.sessionId === left.next)).toMatchObject({
+      prState: "open",
+      prUrl: prUrl(26),
+    });
+    expect((await due()).map(where)).toContain(
+      where({ sessionId: left.next, workspaceId: left.workspaceId }),
+    );
+    expect(await awaiting(w)).toBe(1);
+  });
+
+  it("does not count an open row the watcher has not read for a day; its merged or closed state still settles a pull request", async () => {
+    const w = await world();
+    const c = await child(w, "done");
+    await pullRequest(w, c, "open", { url: prUrl(22), seenAt: new Date(Date.now() - 2 * DAY) });
+    expect(await awaiting(w)).toBe(0);
+    await pullRequest(w, await child(w, "done"), "open", { url: prUrl(23) });
+    expect(await awaiting(w)).toBe(1);
+    // An old read that the pull request merged is final, whoever else still has it open.
+    const p = await child(w, "pr_open");
+    await withSpaceDb(w.S, (db) => setChildState(db, p.id, "pr_open", { patch: { prUrl: prUrl(24) } }));
+    expect(await awaiting(w)).toBe(2);
+    await pullRequest(w, p, "merged", { url: prUrl(24), seenAt: new Date(Date.now() - 2 * DAY) });
+    expect(await awaiting(w)).toBe(1);
+    // An old draft flag does not hide it: the pull request may be ready by now.
+    const q = await child(w, "pr_open");
+    await withSpaceDb(w.S, (db) => setChildState(db, q.id, "pr_open", { patch: { prUrl: prUrl(25) } }));
+    await pullRequest(w, q, "open", { url: prUrl(25), draft: true, seenAt: new Date(Date.now() - 2 * DAY) });
+    expect(await awaiting(w)).toBe(2);
   });
 });

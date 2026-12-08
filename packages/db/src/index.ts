@@ -459,8 +459,13 @@ export const {
 export { PROPOSAL_LIVE_UQ } from "./repos/proposals.js";
 export type { Proposal, ProposalCreate, ProposalPatch } from "./repos/proposals.js";
 
-export const { upsertSessionWork, getSessionWork, listSessionWork, listDueSessionWork } =
-  spaceFns(work);
+export const {
+  upsertSessionWork,
+  getSessionWork,
+  listSessionWork,
+  listDueSessionWork,
+  markSessionWorkTried,
+} = spaceFns(work);
 export type { SessionWork, SessionWorkPatch } from "./repos/work.js";
 
 export const { addRunEgress, listRunEgress, listSpaceEgress, deleteRunEgressBefore } =
