@@ -3,6 +3,7 @@ import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { KeyIcon } from "@phosphor-icons/react/dist/csr/Key";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { PathIcon } from "@phosphor-icons/react/dist/csr/Path";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { UsersIcon } from "@phosphor-icons/react/dist/csr/Users";
 import {
@@ -20,9 +21,19 @@ import {
   RowGroup,
   Select,
   Sheet,
+  Textarea,
   useToast,
 } from "@polvo/ui";
-import { CREDENTIAL_TYPES, type CredentialType } from "@polvo/shared";
+import {
+  CREDENTIAL_PROXY_DEFAULTS,
+  CREDENTIAL_PROXY_SPECS,
+  CREDENTIAL_TYPES,
+  matchCredentialProxyProvider,
+  type CredentialProxyConfig,
+  type CredentialProxyProvider,
+  type CredentialType,
+  type CredentialUpdateInput,
+} from "@polvo/shared";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -40,6 +51,7 @@ import { AdvancedDisclosure } from "../../components/Disclosure";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
+import { money } from "./shared";
 import "./settings.css";
 
 /** The one key an owner is likely to want first. */
@@ -71,7 +83,7 @@ const PLUGIN_LABEL: Record<string, string> = {
   elevenlabs: "ElevenLabs",
 };
 
-type Kind = "router" | "search" | "slack" | "other";
+type Kind = "router" | "search" | "openai" | "slack" | "other";
 /** The words of the two optional extras' rows and sheets. */
 export const ROUTER_LABEL =
   "Better answers about the web, and help writing instructions (OpenRouter)";
@@ -79,6 +91,12 @@ export const SEARCH_LABEL = "Web search (Tavily)";
 const KINDS: Record<Kind, { label: string; name: string; host: string; type: CredentialType }> = {
   router: { label: ROUTER_LABEL, name: "OpenRouter", host: ROUTER_HOST, type: "api_key" },
   search: { label: SEARCH_LABEL, name: "Tavily", host: SEARCH_HOST, type: "api_key" },
+  openai: {
+    label: "OpenAI",
+    name: "OpenAI",
+    host: CREDENTIAL_PROXY_SPECS.openai.hosts[0]!,
+    type: "api_key",
+  },
   slack: { label: "Slack", name: "Slack", host: "slack.com", type: "bearer" },
   other: { label: "Another website or service", name: "", host: "", type: "api_key" },
 };
@@ -98,6 +116,17 @@ const STEPS: Partial<Record<Kind, { site: string; url: string; copy: string }>> 
     url: "https://tavily.com",
     copy: "Copy the API key on its dashboard.",
   },
+  openai: {
+    site: "platform.openai.com",
+    url: "https://platform.openai.com/api-keys",
+    copy: "Create a secret key under API keys there. Copy it.",
+  },
+};
+
+/** The kinds whose key goes through polvo's proxy: it may only ever name that provider's hosts. */
+const KIND_PROVIDER: Partial<Record<Kind, CredentialProxyProvider>> = {
+  router: "openrouter",
+  openai: "openai",
 };
 
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
@@ -113,6 +142,11 @@ export const isSearchKey = (c: Pick<Credential, "allowedHosts" | "pluginId">) =>
 export function purposeOf(c: Credential): string {
   if (isRouterKey(c)) return "OpenRouter. " + ROUTER_UNLOCKS;
   if (isSearchKey(c)) return "Web search. " + SEARCH_UNLOCKS;
+  const provider = matchCredentialProxyProvider(c);
+  if (provider) {
+    const { label } = CREDENTIAL_PROXY_SPECS[provider];
+    return `${label}. Lets ticked agents' own code call ${label} without ever holding the key.`;
+  }
   const plugin = c.pluginId ? (PLUGIN_LABEL[c.pluginId] ?? c.pluginId) : null;
   const where = c.allowedHosts.join(", ");
   return plugin ? `For the ${plugin} plugin, on ${where}` : `${TYPE_LABEL[c.type]} for ${where}`;
@@ -132,11 +166,12 @@ export function lastUsed(iso: string | null, now: number = Date.now()): string {
 }
 
 /**
- * How a key reaches an agent it is granted to (AGT-5, docs/security.md "Keys granted to an agent"):
- * polvo's own tools use it for the agent's runs. No run gets it as a variable, under any name.
+ * What an agent never gets (AGT-5, docs/security.md "Keys granted to an agent"): the key itself.
+ * polvo's own tools use it for the agent's runs, and for an inference key polvo's proxy attaches it
+ * host-side to a run's requests (#330). No run holds it, under any name, in env or on disk.
  */
 export const KEY_NOT_IN_RUNS =
-  "An agent never sees a key you tick for it: no variable in its runs holds it.";
+  "An agent never sees a key you tick for it: no run holds it, in a variable or a file.";
 
 /**
  * Plugins whose tools check an agent's grant before they use the key (their tools declare
@@ -144,10 +179,35 @@ export const KEY_NOT_IN_RUNS =
  */
 const GRANTED_TOOL_PLUGINS = new Set(["github", "research", "slack"]);
 
-/** What ticking agents for this key gives them, in plain words, and that their runs never see it. */
-export function howAgentsGetIt(c: Pick<Credential, "allowedHosts" | "pluginId">): string {
+/** A key's place in the proxy: the provider it is attached for, or null for every other key. */
+type KeyShape = Pick<Credential, "allowedHosts" | "pluginId" | "type">;
+
+/** "OPENAI_BASE_URL (also OPENAI_API_BASE) and OPENAI_API_KEY", from the provider table. */
+function proxyNames(provider: CredentialProxyProvider): string {
+  const { baseUrlVars, apiKeyVar } = CREDENTIAL_PROXY_SPECS[provider];
+  const [first, ...also] = baseUrlVars;
+  return `${first}${also.length > 0 ? ` (also ${also.join(", ")})` : ""} and ${apiKeyVar}`;
+}
+
+/**
+ * What ticking agents for this key gives them, in plain words, and that their runs never hold it.
+ * An inference key (OpenRouter, OpenAI) also reaches their runs' own code through polvo's proxy,
+ * under the names of the provider table: a per-run token, never the key.
+ */
+export function howAgentsGetIt(c: KeyShape): string {
   if (c.pluginId && !GRANTED_TOOL_PLUGINS.has(c.pluginId))
     return `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin uses it itself; ticking agents changes nothing.`;
+  const provider = matchCredentialProxyProvider(c);
+  if (provider) {
+    const { apiKeyVar } = CREDENTIAL_PROXY_SPECS[provider];
+    const runs = `runs can call ${c.allowedHosts.join(", ")} through polvo's proxy with ${proxyNames(provider)}, from their next message.`;
+    const lead = isRouterKey(c)
+      ? `Ticked agents' web questions and calls use it, and their ${runs}`
+      : `Ticked agents' ${runs}`;
+    // Codex brings its own OpenAI sign-in, so its runs keep their own OPENAI_* (owner, 2026-12-08).
+    const codex = provider === "openai" ? " Codex runs don't get them yet." : "";
+    return `${lead} ${apiKeyVar} holds a token for that one run, never the key: an agent never sees the key itself.${codex}`;
+  }
   const use = c.pluginId
     ? `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin's tools use it for the agents ticked here, from their next message.`
     : isRouterKey(c)
@@ -156,6 +216,70 @@ export function howAgentsGetIt(c: Pick<Credential, "allowedHosts" | "pluginId">)
         ? "Ticked agents' web searches use it, from their next message."
         : "No tool uses a key for another website yet, so ticking agents gives them nothing for now.";
   return `${use} ${KEY_NOT_IN_RUNS}`;
+}
+
+/**
+ * A proxied key's limits in words ("Up to 200 requests a run and 60 a minute"), defaults filled
+ * in; null for a key the proxy never attaches.
+ */
+export function limitsOf(c: KeyShape & Pick<Credential, "proxy">): string | null {
+  const provider = matchCredentialProxyProvider(c);
+  if (!provider) return null;
+  const p = c.proxy ?? {};
+  const perRun = p.maxRequestsPerRun ?? CREDENTIAL_PROXY_DEFAULTS.maxRequestsPerRun;
+  const perMinute = p.maxRequestsPerMinute ?? CREDENTIAL_PROXY_DEFAULTS.maxRequestsPerMinute;
+  const requests = `Up to ${perRun} requests a run and ${perMinute} a minute`;
+  if (!CREDENTIAL_PROXY_SPECS[provider].parseUsage) return requests;
+  return p.maxRunSpendMicrousd
+    ? `${requests}, and ${money(p.maxRunSpendMicrousd / 1_000_000)} a run`
+    : `${requests}; spend counts against the run's budget`;
+}
+
+/** The hostname pattern of `@polvo/shared` (`credentialCreateInput.allowedHosts`). */
+const HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+const MAX_HOSTS = 20;
+
+/** The addresses an owner typed, one per line or comma-separated: lower-cased, each once. */
+export function parseHosts(text: string): string[] {
+  return [
+    ...new Set(
+      text
+        .split(/[\s,]+/)
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+/** What is wrong with a key's addresses, in words, or undefined. */
+function hostsProblem(
+  hosts: string[],
+  provider: CredentialProxyProvider | null,
+): string | undefined {
+  if (hosts.length === 0) return "Write at least one address, like api.example.com.";
+  const bad = hosts.find((h) => !HOST.test(h));
+  if (bad !== undefined) return `Write addresses like api.example.com: "${bad}" is not one.`;
+  if (hosts.length > MAX_HOSTS) return `At most ${MAX_HOSTS} addresses.`;
+  if (!provider) return undefined;
+  const spec = CREDENTIAL_PROXY_SPECS[provider];
+  if (
+    matchCredentialProxyProvider({ pluginId: null, type: "api_key", allowedHosts: hosts }) ===
+    provider
+  )
+    return undefined;
+  const plain = spec.hosts.find((h) => !h.startsWith("*."));
+  const outside = hosts.some(
+    (h) =>
+      matchCredentialProxyProvider({
+        pluginId: null,
+        type: "api_key",
+        allowedHosts: [h, plain ?? h],
+      }) !== provider,
+  );
+  const an = /^[aeiou]/i.test(spec.label) ? "An" : "A";
+  return outside
+    ? `${an} ${spec.label} key goes only to ${spec.hosts.join(", ")}.`
+    : `Add one plain address too, like ${plain}.`;
 }
 
 /** Who may use it: the agents that hold it, or the plugin that owns it. */
@@ -185,6 +309,7 @@ export function CredentialsSettings() {
   const [adding, setAdding] = useState<Kind | null>(null);
   const [replacing, setReplacing] = useState<Credential | null>(null);
   const [sharing, setSharing] = useState<Credential | null>(null);
+  const [limiting, setLimiting] = useState<Credential | null>(null);
   const [removing, setRemoving] = useState<Credential | null>(null);
 
   const allAgents = agents.data ?? [];
@@ -198,7 +323,7 @@ export function CredentialsSettings() {
       <p className="set-lede">
         <Icon icon={LockIcon} size={14} className="set-lede__icon" />
         Kept encrypted on this machine and never shown again once you save them. Agents only use the
-        ones you allow, through polvo&apos;s own tools. {KEY_NOT_IN_RUNS}
+        ones you allow, through polvo&apos;s own tools and proxy. {KEY_NOT_IN_RUNS}
       </p>
       <QueryView query={credentials} label="keys" isEmpty={() => false} empty={{ title: "" }}>
         {(list) => {
@@ -219,6 +344,7 @@ export function CredentialsSettings() {
               <div className="set-row__text">
                 <span className="set-row__label">{c.name}</span>
                 <span className="set-row__line">{purposeOf(c)}</span>
+                {limitsOf(c) ? <span className="set-row__line">{limitsOf(c)}</span> : null}
                 <span className="set-row__line">{whoMayUse(c, allAgents)}</span>
                 <span className="set-row__line">{lastUsed(c.lastUsedAt)}</span>
               </div>
@@ -245,11 +371,15 @@ export function CredentialsSettings() {
                   <MenuItem icon={<Icon icon={UsersIcon} />} onSelect={() => setSharing(c)}>
                     Who may use it
                   </MenuItem>
-                  <MenuItem
-                    icon={<Icon icon={TrashIcon} />}
-                    danger
-                    onSelect={() => setRemoving(c)}
-                  >
+                  {c.pluginId ? null : (
+                    <MenuItem
+                      icon={<Icon icon={SlidersHorizontalIcon} />}
+                      onSelect={() => setLimiting(c)}
+                    >
+                      Domains &amp; limits
+                    </MenuItem>
+                  )}
+                  <MenuItem icon={<Icon icon={TrashIcon} />} danger onSelect={() => setRemoving(c)}>
                     Remove…
                   </MenuItem>
                 </Menu>
@@ -319,8 +449,9 @@ export function CredentialsSettings() {
                 ) : (
                   <div className="set-pad">
                     <p className="set-lede">
-                      Nothing here yet. No tool uses a key for another website yet: a key saved here
-                      waits for one.
+                      Nothing here yet. An OpenAI key here lets ticked agents&apos; own code call
+                      OpenAI through polvo&apos;s proxy. No tool uses a key for another website yet:
+                      such a key waits for one.
                     </p>
                     <div className="set-actions">
                       <Button variant="secondary" onClick={() => setAdding("other")}>
@@ -338,6 +469,7 @@ export function CredentialsSettings() {
       <AddKeySheet kind={adding} onClose={() => setAdding(null)} agents={allAgents} />
       <ReplaceSheet credential={replacing} onClose={() => setReplacing(null)} />
       <ShareSheet credential={sharing} agents={allAgents} onClose={() => setSharing(null)} />
+      <LimitsSheet credential={limiting} onClose={() => setLimiting(null)} />
 
       <ConfirmDialog
         open={removing !== null}
@@ -351,10 +483,12 @@ export function CredentialsSettings() {
                   : isSearchKey(removing)
                     ? "Agents can no longer search the web. "
                     : removing.pluginId
-                    ? `The ${PLUGIN_LABEL[removing.pluginId] ?? removing.pluginId} plugin stops working until you add a new key. `
-                    : allAgents.some((a) => credsOf(a).includes(removing.id))
-                      ? "No tool uses it yet, so no agent loses anything. "
-                      : "No agent uses it right now. "
+                      ? `The ${PLUGIN_LABEL[removing.pluginId] ?? removing.pluginId} plugin stops working until you add a new key. `
+                      : !allAgents.some((a) => credsOf(a).includes(removing.id))
+                        ? "No agent uses it right now. "
+                        : matchCredentialProxyProvider(removing)
+                          ? `Ticked agents' runs can no longer call ${removing.allowedHosts.join(", ")}. `
+                          : "No tool uses it yet, so no agent loses anything. "
               }The secret is deleted and can't be shown again.`
             : undefined
         }
@@ -428,7 +562,7 @@ function AddKeySheet({
   const { toast } = useToast();
   const [picked, setPicked] = useState<Kind | null>(null);
   const [name, setName] = useState<string | null>(null);
-  const [host, setHost] = useState<string | null>(null);
+  const [hosts, setHosts] = useState<string | null>(null);
   const [type, setType] = useState<CredentialType | null>(null);
   const [secret, setSecret] = useState("");
   const [who, setWho] = useState<Set<string>>(new Set());
@@ -438,14 +572,17 @@ function AddKeySheet({
   const k = picked ?? kind ?? "other";
   const preset = KINDS[k];
   // Opened from an extra's own row: the steps and one field. "Add a key" keeps every field.
-  const steps = kind !== null && kind !== "other" ? STEPS[kind] : undefined;
+  const fromRow = kind !== null && kind !== "other";
+  const steps = STEPS[k];
   const nameV = name ?? preset.name;
-  // A known kind's website is the kind's own, whatever was typed: a known key never goes elsewhere.
-  const hostV = k === "other" ? (host ?? "") : preset.host;
+  // A known kind starts on its own website; more may be added, and an inference key may only ever
+  // name its provider's hosts (#393).
+  const hostsV = hosts ?? preset.host;
+  const hostList = parseHosts(hostsV);
   const typeV = type ?? preset.type;
   const problems = {
     name: nameV.trim() === "",
-    host: !/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(hostV.trim()),
+    host: hostsProblem(hostList, KIND_PROVIDER[k] ?? null),
     secret: secret === "",
   };
 
@@ -453,7 +590,7 @@ function AddKeySheet({
     setSecret("");
     setPicked(null);
     setName(null);
-    setHost(null);
+    setHosts(null);
     setType(null);
     setWho(new Set());
     setTried(false);
@@ -469,7 +606,7 @@ function AddKeySheet({
       const made = await create.mutateAsync({
         name: nameV.trim(),
         type: typeV,
-        allowedHosts: [hostV.trim().toLowerCase()],
+        allowedHosts: hostList,
         pluginId: k === "slack" ? "slack" : null,
         secret,
       });
@@ -511,8 +648,9 @@ function AddKeySheet({
       label="Who may use it?"
       optional
       description={howAgentsGetIt({
-        allowedHosts: [hostV.trim().toLowerCase()],
+        allowedHosts: hostList,
         pluginId: k === "slack" ? "slack" : null,
+        type: typeV,
       })}
     >
       <AgentChecks agents={agents} chosen={who} onChange={setWho} />
@@ -537,7 +675,7 @@ function AddKeySheet({
       }
     >
       <FormStack onSubmit={(e) => void submit(e)}>
-        {steps ? null : (
+        {fromRow ? null : (
           <Select
             label="What is it for?"
             options={(Object.keys(KINDS) as Kind[]).map((v) => ({ value: v, label: KINDS[v].label }))}
@@ -545,7 +683,7 @@ function AddKeySheet({
             onChange={(v) => {
               setPicked(v as Kind);
               setName(null);
-              setHost(null);
+              setHosts(null);
               setType(null);
             }}
           />
@@ -564,15 +702,15 @@ function AddKeySheet({
             <li>Paste it here.</li>
           </ol>
         ) : null}
-        {steps ? null : nameField}
+        {fromRow ? null : nameField}
         {k === "other" ? (
           <Input
             label="Which website or service?"
-            hint="Its address, like api.example.com. The key is only ever used there."
+            hint="Its address, like api.example.com; several with commas. The key is only ever used there."
             placeholder="api.example.com"
-            value={hostV}
-            error={tried && problems.host ? "Write an address like api.example.com." : undefined}
-            onChange={(e) => setHost(e.target.value)}
+            value={hostsV}
+            error={tried ? problems.host : undefined}
+            onChange={(e) => setHosts(e.target.value)}
           />
         ) : null}
         <Input
@@ -584,17 +722,24 @@ function AddKeySheet({
           error={tried && problems.secret ? "Paste the key or token." : undefined}
           onChange={(e) => setSecret(e.target.value)}
         />
-        {steps ? null : whoField}
-        <AdvancedDisclosure changed={steps ? (nameV.trim() === preset.name ? 0 : 1) : undefined}>
+        {fromRow ? null : whoField}
+        <AdvancedDisclosure
+          changed={
+            fromRow
+              ? Number(nameV.trim() !== preset.name) + Number(hostList.join() !== preset.host)
+              : undefined
+          }
+        >
           <div className="stack">
-            {steps ? nameField : null}
-            {steps ? whoField : null}
+            {fromRow ? nameField : null}
+            {fromRow ? whoField : null}
             {k === "other" ? null : (
               <Input
-                label="Only on this website or service"
-                hint="Set by the kind of key, so it is only ever sent there."
-                value={hostV}
-                readOnly
+                label="Only on these websites"
+                hint="Set by the kind of key; add more of its own with commas. It is only ever sent there."
+                value={hostsV}
+                error={tried ? problems.host : undefined}
+                onChange={(e) => setHosts(e.target.value)}
               />
             )}
             <Select
@@ -753,6 +898,188 @@ function ShareSheet({
       }
     >
       <AgentChecks agents={agents} chosen={value} onChange={setChosen} />
+    </Sheet>
+  );
+}
+
+/** What is wrong with a typed cap, or undefined; blank is the default. */
+function capProblem(text: string, ceiling: number, fallback: number): string | undefined {
+  if (text.trim() === "") return undefined;
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 1 && n <= ceiling
+    ? undefined
+    : `A whole number from 1 to ${ceiling}, or blank for ${fallback}.`;
+}
+
+/** What is wrong with a typed spend cap in dollars, or undefined; blank is no cap of its own. */
+function spendProblem(text: string): string | undefined {
+  if (text.trim() === "") return undefined;
+  const micro = Math.round(Number(text) * 1_000_000);
+  const ceiling = CREDENTIAL_PROXY_DEFAULTS.maxRunSpendMicrousdCeiling;
+  return Number.isFinite(micro) && micro >= 1 && micro <= ceiling
+    ? undefined
+    : `An amount up to ${money(ceiling / 1_000_000)}, or blank to stay within the run's budget.`;
+}
+
+/**
+ * "Domains & limits" of a key that belongs to no plugin: the addresses it may be sent to and, for
+ * an inference key, the proxy's caps (#393). Caps left blank are the defaults; routes set through
+ * the API are kept as they are. The API's own refusal is shown as it comes.
+ */
+function LimitsSheet({
+  credential,
+  onClose,
+}: {
+  credential: Credential | null;
+  onClose: () => void;
+}) {
+  const update = useUpdateCredential();
+  const { toast } = useToast();
+  const [hosts, setHosts] = useState<string | null>(null);
+  const [perRun, setPerRun] = useState<string | null>(null);
+  const [perMinute, setPerMinute] = useState<string | null>(null);
+  const [spend, setSpend] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
+  const provider = credential ? matchCredentialProxyProvider(credential) : null;
+  const saved = credential?.proxy ?? {};
+  const text = (n: number | null | undefined) => (n == null ? "" : String(n));
+  const hostsV = hosts ?? credential?.allowedHosts.join("\n") ?? "";
+  const perRunV = perRun ?? text(saved.maxRequestsPerRun);
+  const perMinuteV = perMinute ?? text(saved.maxRequestsPerMinute);
+  const spendV =
+    spend ?? (saved.maxRunSpendMicrousd ? String(saved.maxRunSpendMicrousd / 1_000_000) : "");
+  const metered = provider !== null && CREDENTIAL_PROXY_SPECS[provider].parseUsage;
+  const D = CREDENTIAL_PROXY_DEFAULTS;
+  const problems = {
+    hosts: hostsProblem(parseHosts(hostsV), provider),
+    perRun: capProblem(perRunV, D.maxRequestsPerRunCeiling, D.maxRequestsPerRun),
+    perMinute: capProblem(perMinuteV, D.maxRequestsPerMinuteCeiling, D.maxRequestsPerMinute),
+    spend: metered ? spendProblem(spendV) : undefined,
+  };
+
+  const close = () => {
+    setHosts(null);
+    setPerRun(null);
+    setPerMinute(null);
+    setSpend(null);
+    setTried(false);
+    onClose();
+  };
+
+  /** The key's proxy settings with the caps as typed; every other setting kept. */
+  function proxyOf(): CredentialProxyConfig | null {
+    const {
+      maxRequestsPerRun: _run,
+      maxRequestsPerMinute: _minute,
+      maxRunSpendMicrousd: _spend,
+      ...kept
+    } = saved;
+    const next: CredentialProxyConfig = { ...kept };
+    if (perRunV.trim() !== "") next.maxRequestsPerRun = Number(perRunV);
+    if (perMinuteV.trim() !== "") next.maxRequestsPerMinute = Number(perMinuteV);
+    if (metered && spendV.trim() !== "")
+      next.maxRunSpendMicrousd = Math.round(Number(spendV) * 1_000_000);
+    return Object.keys(next).length > 0 ? next : null;
+  }
+
+  function submit(e?: FormEvent) {
+    e?.preventDefault();
+    setTried(true);
+    if (!credential || Object.values(problems).some(Boolean)) return;
+    const patch: CredentialUpdateInput = { allowedHosts: parseHosts(hostsV) };
+    if (provider) patch.proxy = proxyOf();
+    update.mutate(
+      { id: credential.id, patch },
+      {
+        onSuccess: () => {
+          toast({ title: `${credential.name} saved`, variant: "success" });
+          close();
+        },
+        onError: (err) =>
+          toast({
+            title: err instanceof ApiError ? err.message : "Couldn't save that. Try again.",
+            variant: "danger",
+          }),
+      },
+    );
+  }
+
+  return (
+    <Sheet
+      open={credential !== null}
+      onClose={close}
+      title="Domains & limits"
+      description={
+        credential
+          ? provider
+            ? howAgentsGetIt(credential)
+            : "The key is only ever sent to these addresses."
+          : undefined
+      }
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="primary" loading={update.isPending} onClick={() => submit()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <FormStack onSubmit={submit}>
+        <Textarea
+          label="Allowed domains"
+          hint="One per line, or separated by commas."
+          rows={3}
+          autosize
+          value={hostsV}
+          error={tried ? problems.hosts : undefined}
+          onChange={(e) => setHosts(e.target.value)}
+        />
+        {provider ? (
+          <>
+            <Input
+              label="Most requests in one run"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={D.maxRequestsPerRunCeiling}
+              placeholder={String(D.maxRequestsPerRun)}
+              hint={`Blank: ${D.maxRequestsPerRun}.`}
+              value={perRunV}
+              error={tried ? problems.perRun : undefined}
+              onChange={(e) => setPerRun(e.target.value)}
+            />
+            <Input
+              label="Most requests in a minute"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={D.maxRequestsPerMinuteCeiling}
+              placeholder={String(D.maxRequestsPerMinute)}
+              hint={`Blank: ${D.maxRequestsPerMinute}.`}
+              value={perMinuteV}
+              error={tried ? problems.perMinute : undefined}
+              onChange={(e) => setPerMinute(e.target.value)}
+            />
+            {metered ? (
+              <Input
+                label="Most spend in one run (USD)"
+                type="number"
+                inputMode="decimal"
+                min={0.01}
+                step={0.01}
+                hint="Blank: only the run's own budget."
+                value={spendV}
+                error={tried ? problems.spend : undefined}
+                onChange={(e) => setSpend(e.target.value)}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </FormStack>
     </Sheet>
   );
 }

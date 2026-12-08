@@ -81,8 +81,8 @@ describe("agent editor: new agent", () => {
     expect(screen.getByText("Harness")).toBeInTheDocument();
     expect(screen.queryByText("Program")).toBeNull();
     expect(await screen.findByText("Read files")).toBeInTheDocument();
-    // Keys reach it only through polvo's tools; its runs never get one as a variable (#330).
-    expect(screen.getByText(/no variable in its runs holds it/)).toBeInTheDocument();
+    // Keys reach it through polvo's tools and proxy; it never holds one (#330, #393).
+    expect(screen.getByText(/It never sees the secret itself/)).toBeInTheDocument();
   });
 
   it("a look from the strip or Randomize changes the drawn look", async () => {
@@ -652,5 +652,25 @@ describe("agent editor: work without asking", () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText(warning)).toBeInTheDocument();
+  });
+});
+
+describe("agent editor: keys it may use (#393)", () => {
+  it("says polvo's tools and proxy use them, and names the proxy's variables for an inference key", async () => {
+    const user = userEvent.setup();
+    renderApp(`/agents/${AGENT.mavuBuilder}/edit`, { spaceId: SPACE.mavu });
+    await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const keys = await screen.findByRole("region", { name: /Keys & logins it may use/ });
+    expect(
+      within(keys).getByText("polvo's tools and proxy use these for it. It never sees the secret itself."),
+    ).toBeInTheDocument();
+    const openai = within(keys).getByRole("switch", { name: /^OpenAI/ });
+    expect(openai).toHaveAccessibleDescription(
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key.",
+    );
+    expect(within(keys).getByRole("switch", { name: /^Package registry/ })).toHaveAccessibleDescription(
+      "Only for registry.example.com",
+    );
   });
 });
