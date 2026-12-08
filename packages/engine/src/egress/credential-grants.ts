@@ -16,7 +16,10 @@
 //   8. Redirects are passed back, never followed; set-cookie is dropped.
 //
 // Every request gets one decision (`onEgressDecision`) and one metadata-only log line: never a
-// header value, a body or a token. OpenRouter answers are tapped for `usage.cost` as they stream.
+// header value, a body or a token. OpenRouter answers are tapped for `usage.cost` as they stream;
+// one the run leaves after sending its whole request is still read to its end for that cost (the
+// provider bills it anyway), holding its place in the key's limits until then. Time limits: 30 s to
+// reach the provider, then only silence counts (5 min), so a long answer is never cut.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { ClientRequest, IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
@@ -44,7 +47,7 @@ import {
   type PinnedAddress,
   type UpstreamCheck,
 } from "./upstream.js";
-import { createUsageTap, type ProviderUsage } from "./usage.js";
+import { createUsageTap, type ProviderUsage, type UsageTap } from "./usage.js";
 
 export interface CredentialProxyAuth {
   headerName: "authorization";
@@ -91,8 +94,19 @@ export interface IssuedCredentialGrant {
   revoke(): void;
 }
 
-/** Answer headers wait at most this long (DNS, connect and the provider's first byte). */
+/**
+ * Reaching the provider takes at most this long: DNS, the key's lookup and the connection (TLS
+ * included). The provider's own work is not in it: OpenAI sends a non-streaming answer's headers
+ * only once the answer is complete.
+ */
 export const CREDENTIAL_UPSTREAM_TIMEOUT_MS = 30_000;
+/** Once connected, the provider's connection may be silent at most this long (504, or cut). */
+export const CREDENTIAL_UPSTREAM_IDLE_MS = 5 * 60_000;
+/**
+ * An OpenRouter answer the run left is still read for its `usage.cost` (the provider bills it
+ * anyway), up to this many bytes of answer in all; past it the answer is cut, its cost unknown.
+ */
+export const CREDENTIAL_DRAIN_MAX_BYTES = 32 * 1024 * 1024;
 const MINUTE_MS = 60_000;
 const GRANT_ID = /^[0-9a-f]{16}$/;
 /** Client headers a credential request never forwards, beyond the hop-by-hop ones. */
@@ -173,7 +187,10 @@ export interface CredentialGrantsOptions {
   upstreamCheck: UpstreamCheck;
   /** `http://127.0.0.1:<port>` of the listening proxy. */
   proxyUrl: () => string;
+  /** DNS, the key's lookup and the connection. Default `CREDENTIAL_UPSTREAM_TIMEOUT_MS`. */
   timeoutMs?: number;
+  /** The connected provider's longest silence. Default `CREDENTIAL_UPSTREAM_IDLE_MS`. */
+  idleTimeoutMs?: number;
   /** Tests only (with insecure upstreams): send every credential request here, not to https://<host>. */
   upstreamUrl?: string;
   onDecision?: (d: EgressDecision) => void;
@@ -205,6 +222,7 @@ function checkGrant(g: CredentialProxyGrant): string[] {
 interface FlightContext {
   o: CredentialGrantsOptions;
   timeoutMs: number;
+  idleTimeoutMs: number;
   override: URL | null;
   /** The grant is still live (not revoked). */
   isLive(id: string): boolean;
@@ -220,7 +238,17 @@ class Flight {
   private bytesIn = 0;
   private bytesOut = 0;
   private usage: ProviderUsage | null = null;
+  /** Until the provider's connection is up (`timeoutMs`). */
   private timer: NodeJS.Timeout | null = null;
+  private upRes: IncomingMessage | null = null;
+  private tap: UsageTap | null = null;
+  /** The answer reached its end (usage read, if it had any). */
+  private answerEnded = false;
+  /** The run left; the provider's answer is still read for its cost. */
+  private draining = false;
+  /** The provider's request is over (ended, cut or failed): a drain would never end. */
+  private upClosed = false;
+  private finished = false;
   private readonly entry: { res: ServerResponse; up: ClientRequest | null };
   private readonly live: Live;
   private readonly req: IncomingMessage;
@@ -276,6 +304,7 @@ class Flight {
     this.live.count++;
     this.live.minute.push(Date.now());
     this.live.active++;
+    // Cleared once the connection is up (`send`); the provider's work is under the idle limit.
     this.timer = setTimeout(() => this.timedOut(), this.ctx.timeoutMs);
     // Nothing in `connect` should throw; if it does, the run gets a 502, never a crashed engine.
     this.connect(method, `${upstreamPath}${target.query}`).catch(() => {
@@ -361,9 +390,24 @@ class Flight {
     const lookup = Array.isArray(pinned) ? { lookup: pinnedLookup(pinned) } : {};
     const send = where.protocol === "https:" ? httpsRequest : httpRequest;
     const up = send({ ...where, method, headers, ...lookup }, (upRes) => this.answered(upRes, pinned));
+    // The connect limit ends with the connection (after TLS on https): a kept-alive socket is
+    // already up. From then on only silence counts, however long the provider works.
+    const ready = where.protocol === "https:" ? "secureConnect" : "connect";
+    up.on("socket", (socket) => {
+      if (!socket.connecting) return this.clearTimer();
+      socket.once(ready, () => this.clearTimer());
+    });
+    up.setTimeout(this.ctx.idleTimeoutMs, () => this.idle());
     up.on("error", () => {
+      // The run left: there is no one to answer; `close` below ends the flight.
+      if (this.draining) return this.decide(false, "connect");
       if (this.res.headersSent) return this.res.destroy();
       this.refuse(502, "api_error", "the provider could not be reached", "connect");
+    });
+    // A drained answer ends here, whether it ended, was cut or was revoked.
+    up.on("close", () => {
+      this.upClosed = true;
+      if (this.draining) this.finish();
     });
     return up;
   }
@@ -391,15 +435,25 @@ class Flight {
       CREDENTIAL_PROXY_SPECS[this.live.g.provider].parseUsage && encoding === "identity"
         ? createUsageTap(String(upRes.headers["content-type"] ?? ""))
         : null;
-    this.res.writeHead(upRes.statusCode ?? 502, out);
+    this.upRes = upRes;
+    this.tap = tap;
     upRes.on("data", (chunk: Buffer) => {
       this.bytesOut += chunk.length;
       tap?.write(chunk);
+      // A drained answer is read only for its cost, and only so far.
+      if (this.draining && this.bytesOut > CREDENTIAL_DRAIN_MAX_BYTES) this.entry.up?.destroy();
     });
     upRes.on("end", () => {
+      this.answerEnded = true;
       if (tap) this.counted(tap.end());
     });
     upRes.on("error", () => this.res.destroy());
+    if (this.draining) {
+      // The run left before the headers came: read on for the cost, or stop when there is none.
+      if (!tap) return void this.entry.up?.destroy();
+      return void upRes.resume();
+    }
+    this.res.writeHead(upRes.statusCode ?? 502, out);
     upRes.pipe(this.res);
   }
 
@@ -416,10 +470,20 @@ class Flight {
     }
   }
 
+  /** The provider could not be reached in time (DNS, the key's lookup, the connection). */
   private timedOut(): void {
     this.timer = null;
     this.entry.up?.destroy();
-    this.refuse(504, "api_error", "the provider did not answer in time", "connect");
+    if (this.draining) return;
+    this.refuse(504, "api_error", "the provider could not be reached in time", "connect");
+  }
+
+  /** The connected provider went silent for `idleTimeoutMs`: before its headers a 504, after them cut. */
+  private idle(): void {
+    this.entry.up?.destroy();
+    if (this.draining) return;
+    if (!this.res.headersSent) return this.refuse(504, "api_error", "the provider did not answer in time", "connect");
+    this.res.destroy();
   }
 
   private clearTimer(): void {
@@ -427,12 +491,49 @@ class Flight {
     this.timer = null;
   }
 
+  /**
+   * The run left with the whole request sent, on a key whose answers carry their cost: the
+   * provider bills the answer anyway, so it is read to its end for that cost (and the flight keeps
+   * its place among the key's requests until then). Not for a revoked grant, nor an answer with
+   * nothing to read.
+   */
+  private canDrain(up: ClientRequest): boolean {
+    return (
+      CREDENTIAL_PROXY_SPECS[this.live.g.provider].parseUsage === true &&
+      this.ctx.isLive(this.live.id) &&
+      up.writableEnded &&
+      !this.upClosed &&
+      !this.answerEnded &&
+      (this.upRes === null || (this.tap !== null && !this.upRes.destroyed))
+    );
+  }
+
   private closed(): void {
+    const up = this.entry.up;
+    if (!this.res.writableFinished && up && !up.destroyed) {
+      if (this.canDrain(up)) {
+        this.draining = true;
+        if (this.upRes) {
+          this.upRes.unpipe(this.res);
+          this.upRes.resume();
+        }
+        // The connect limit (if still running) and the idle limit both still hold.
+        return;
+      }
+      // The run left (or was revoked) mid-answer: nothing more is sent upstream.
+      up.destroy();
+    }
+    this.finish();
+  }
+
+  private finish(): void {
+    if (this.finished) return;
+    this.finished = true;
     this.clearTimer();
-    // The run left (or was revoked) mid-answer: nothing more is sent upstream.
-    if (!this.res.writableFinished) this.entry.up?.destroy();
     if (this.live.flights.delete(this.entry)) this.live.active--;
     const { g } = this.live;
+    // An answer that had a cost to read but was cut before its end: the cost is unknown, not 0.
+    const lost = this.usage === null && this.draining && !this.answerEnded;
     this.ctx.o.log.info(
       {
         runId: g.runId,
@@ -445,7 +546,8 @@ class Flight {
         latencyMs: Date.now() - this.started,
         bytesIn: this.bytesIn,
         bytesOut: this.bytesOut,
-        costMicrousd: this.usage?.costMicrousd ?? 0,
+        costMicrousd: lost ? null : (this.usage?.costMicrousd ?? 0),
+        ...(this.draining ? { drained: true } : {}),
       },
       "credential proxy request",
     );
@@ -455,8 +557,9 @@ class Flight {
 export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGrants {
   const grants = new Map<string, Live>();
   const timeoutMs = o.timeoutMs ?? CREDENTIAL_UPSTREAM_TIMEOUT_MS;
+  const idleTimeoutMs = o.idleTimeoutMs ?? CREDENTIAL_UPSTREAM_IDLE_MS;
   const override = o.upstreamUrl ? new URL(o.upstreamUrl) : null;
-  const ctx: FlightContext = { o, timeoutMs, override, isLive: (id) => grants.has(id) };
+  const ctx: FlightContext = { o, timeoutMs, idleTimeoutMs, override, isLive: (id) => grants.has(id) };
 
   function find(id: string | null, token: string | null): Live | null {
     if (!id || !token || !GRANT_ID.test(id)) return null;

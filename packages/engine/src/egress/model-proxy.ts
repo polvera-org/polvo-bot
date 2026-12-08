@@ -82,8 +82,10 @@ export interface ModelProxyOptions {
    * instead of `https://<host>`; the `host` header still names the provider host.
    */
   credentialUpstreamUrl?: string;
-  /** Credential requests: DNS, connect and answer headers within this. Default 30 s. */
+  /** Credential requests: DNS, the key's lookup and the connection within this. Default 30 s. */
   upstreamTimeoutMs?: number;
+  /** Credential requests: the connected provider's longest silence. Default 5 min. */
+  credentialIdleTimeoutMs?: number;
   /** One decision per credential request, allowed or refused. Never receives a token. */
   onEgressDecision?: (d: EgressDecision) => void;
 }
@@ -109,6 +111,7 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
     upstreamCheck: upstreamAddress,
     proxyUrl: () => bound,
     ...(o.upstreamTimeoutMs !== undefined ? { timeoutMs: o.upstreamTimeoutMs } : {}),
+    ...(o.credentialIdleTimeoutMs !== undefined ? { idleTimeoutMs: o.credentialIdleTimeoutMs } : {}),
     ...(o.credentialUpstreamUrl ? { upstreamUrl: o.credentialUpstreamUrl } : {}),
     ...(o.onEgressDecision ? { onDecision: o.onEgressDecision } : {}),
   });

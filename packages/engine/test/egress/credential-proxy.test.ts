@@ -518,7 +518,15 @@ describe("credential grants: limits", () => {
   });
 
   it("no answer headers in time: 504, and the upstream request is ended", async () => {
-    const quick = createModelProxy({ port: 0, log: createMemoryLogger(), insecureUpstreams: true, credentialUpstreamUrl: upstreamUrl, upstreamTimeoutMs: 150 });
+    // A connected provider that stays silent: the idle limit ends it.
+    const quick = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      upstreamTimeoutMs: 150,
+      credentialIdleTimeoutMs: 150,
+    });
     await quick.start();
     try {
       behave = () => undefined;
@@ -526,6 +534,42 @@ describe("credential grants: limits", () => {
       const res = await call({ via: quick, path: `${base}/v1/chat/completions`, token: issued.token });
       expect(res.status).toBe(504);
       await expect.poll(() => open.size).toBe(0);
+      issued.revoke();
+    } finally {
+      await quick.close();
+    }
+  });
+
+  it("a provider working past the connect limit still answers: the limit covers reaching it only", async () => {
+    const quick = createModelProxy({ port: 0, log: createMemoryLogger(), insecureUpstreams: true, credentialUpstreamUrl: upstreamUrl, upstreamTimeoutMs: 150 });
+    await quick.start();
+    try {
+      // OpenAI sends a non-streaming answer's headers only once the answer is complete.
+      behave = (_s, res) => {
+        setTimeout(() => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(OK_JSON);
+        }, 500);
+      };
+      const { issued, base } = grantFor({ via: quick, provider: "openai", hosts: ["api.openai.com"] });
+      const res = await call({ via: quick, path: `${base}/v1/responses`, token: issued.token });
+      expect(res.status).toBe(200);
+      expect(res.body).toBe(OK_JSON);
+      issued.revoke();
+    } finally {
+      await quick.close();
+    }
+  });
+
+  it("the key's lookup not done in time: 504, nothing sent upstream", async () => {
+    const quick = createModelProxy({ port: 0, log: createMemoryLogger(), insecureUpstreams: true, credentialUpstreamUrl: upstreamUrl, upstreamTimeoutMs: 150 });
+    await quick.start();
+    try {
+      const before = seen.length;
+      const { issued, base } = grantFor({ via: quick, withAuth: () => new Promise<void>(() => undefined) });
+      const res = await call({ via: quick, path: `${base}/v1/chat/completions`, token: issued.token });
+      expect(res.status).toBe(504);
+      expect(seen.length).toBe(before);
       issued.revoke();
     } finally {
       await quick.close();
@@ -602,7 +646,98 @@ describe("credential grants: OpenRouter spend", () => {
     expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(429);
     issued.revoke();
   });
+
+  it("the run leaves before the usage event: the answer is still read, its cost counted, the cap then refuses", async () => {
+    let finish: () => void = () => undefined;
+    behave = (_s, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      finish = () => {
+        res.write('data: {"choices":[],"usage":{"cost":0.000042,"prompt_tokens":3,"completion_tokens":4}}\n\n');
+        res.end("data: [DONE]\n\n");
+      };
+    };
+    const { issued, usage, base } = grantFor({ maxRunSpendMicrousd: 42, maxConcurrent: 1 });
+    const path = `${base}/v1/chat/completions`;
+    await leaveAfter({ path, token: issued.token, marker: "hi" });
+    // The run is gone; the provider's answer is not cut, and it still holds the key's one place.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(open.size).toBe(1);
+    const busy = await call({ path, token: issued.token });
+    expect(busy.status).toBe(429);
+    expect(errorType(busy)).toBe("rate_limit_error");
+    finish();
+    await expect.poll(() => usage.length).toBe(1);
+    expect(usage[0]).toEqual({ runId: "run-1", credentialId: "cred-uuid-1", costMicrousd: 42, inputTokens: 3, outputTokens: 4 });
+    const res = await call({ path, token: issued.token });
+    expect(res.status).toBe(429);
+    expect(errorType(res)).toBe("budget_exceeded");
+    issued.revoke();
+  });
+
+  it("a left answer that goes silent is cut at the idle limit, its cost logged as unknown", async () => {
+    const quickLog = createMemoryLogger();
+    const quick = createModelProxy({
+      port: 0,
+      log: quickLog,
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialIdleTimeoutMs: 150,
+    });
+    await quick.start();
+    try {
+      behave = (_s, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      };
+      const { issued, usage, base } = grantFor({ via: quick });
+      await leaveAfter({ via: quick, path: `${base}/v1/chat/completions`, token: issued.token, marker: "hi" });
+      await expect.poll(() => open.size).toBe(0);
+      const line = () =>
+        (quickLog.entries as { msg?: string; data?: Record<string, unknown> }[]).find((e) => e.msg === "credential proxy request");
+      await expect.poll(() => line()).toBeDefined();
+      expect(line()?.data).toMatchObject({ costMicrousd: null, drained: true });
+      expect(usage).toEqual([]);
+      issued.revoke();
+    } finally {
+      await quick.close();
+    }
+  });
+
+  it("OpenAI: an answer the run leaves is ended upstream, not read on", async () => {
+    behave = (_s, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('data: {"delta":"hi"}\n\n');
+    };
+    const { issued, base } = grantFor({ provider: "openai", hosts: ["api.openai.com"] });
+    await leaveAfter({ path: `${base}/v1/responses`, token: issued.token, marker: "hi" });
+    await expect.poll(() => open.size).toBe(0);
+    issued.revoke();
+  });
 });
+
+/** A run that reads its answer up to `marker`, then drops the connection. */
+function leaveAfter(o: { path: string; token: string; marker: string; via?: ModelProxy }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      `${(o.via ?? proxy).url()}${o.path}`,
+      { method: "POST", headers: { authorization: `Bearer ${o.token}`, "content-type": "application/json" } },
+      (res) => {
+        let body = "";
+        res.on("data", (c: Buffer) => {
+          body += c.toString();
+          if (body.includes(o.marker)) {
+            req.destroy();
+            resolve();
+          }
+        });
+        res.on("error", () => undefined);
+      },
+    );
+    req.on("error", (e) => (req.destroyed ? undefined : reject(e)));
+    req.end('{"model":"m","messages":[],"stream":true}');
+  });
+}
 
 describe("credential grants: what is reported", () => {
   it("one decision per request, allowed or refused, and a metadata-only log line", async () => {
