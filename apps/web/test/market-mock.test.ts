@@ -224,6 +224,14 @@ describe("market mock: adding, undoing, removing", () => {
     expect(entry.adds.every((a) => a.inSpace)).toBe(true);
   });
 
+  it("an agent the owner adds works without asking, as the API's default (#372)", async () => {
+    const s = server();
+    const res = await call<{ id: string }>(s, "POST", `/market/${enc("core/juno")}/install`);
+    expect(res.status).toBe(201);
+    const agent = await call<{ autonomy: boolean }>(s, "GET", `/agents/${res.body.id}`);
+    expect(agent.body.autonomy).toBe(true);
+  });
+
   it("brings only what is missing, and says what it already had", async () => {
     const s = server();
     await call(s, "POST", `/market/${enc("core/juno")}/install`);

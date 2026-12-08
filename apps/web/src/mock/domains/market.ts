@@ -231,7 +231,7 @@ function resolveNodes(ctx: MockContext, nodes: AutomationNode[]): AutomationNode
 }
 
 /** Create the record for one entry (its dependencies are already in the space). Returns its id. */
-function createRecord(ctx: MockContext, e: MarketCatalogEntry): string {
+function createRecord(ctx: MockContext, e: MarketCatalogEntry, byOwner: boolean): string {
   const spaceId = ctx.space();
   const now = ctx.now();
   const id = ctx.uuid();
@@ -276,6 +276,9 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry): string {
       perRunLimitUsd: t.agent.perRunLimitUsd ?? null,
       weeklyLimitUsd: t.agent.weeklyLimitUsd ?? null,
       canLead: t.agent.canLead ?? false,
+      // As the API (#372): the owner's own add works without asking (the mock's user is the
+      // owner); an add with no person behind it keeps the old rule, on for a core chat agent.
+      autonomy: byOwner || (!e.pluginId && (t.agent.directChat ?? true)),
       isBundled: true,
       bundledVersion: version,
       ...by,
@@ -332,7 +335,11 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry): string {
  * /market/:id/install` and by switching on a plugin (its bundles). Returns null when the entry
  * itself is already there.
  */
-export function installEntry(ctx: MockContext, entryId: string): MarketInstallResult | null {
+export function installEntry(
+  ctx: MockContext,
+  entryId: string,
+  o: { byOwner?: boolean } = {},
+): MarketInstallResult | null {
   const entry = catalogEntry(entryId);
   if (!entry) throw notFound("Market entry");
   if (installOf(ctx, entry)) return null;
@@ -342,7 +349,7 @@ export function installEntry(ctx: MockContext, entryId: string): MarketInstallRe
   const added: MarketChange[] = [];
   for (const e of set) {
     const had = installOf(ctx, e);
-    const id = had ? had.installedId : createRecord(ctx, e);
+    const id = had ? had.installedId : createRecord(ctx, e, o.byOwner === true);
     const rec = recordOf(ctx, e, id);
     const name = rec && "name" in rec ? String(rec.name) : e.name;
     added.push({
@@ -847,7 +854,7 @@ export const routes = [
           `Couldn't add ${e.name} just now. Nothing was added.`,
         );
       }
-      const res = installEntry(ctx, e.id);
+      const res = installEntry(ctx, e.id, { byOwner: true });
       if (!res) throw conflict(`${e.name} is already in this space`);
       return res;
     },
