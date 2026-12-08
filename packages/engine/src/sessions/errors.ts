@@ -1,7 +1,7 @@
 // What the session actions and the proposals share without importing each other (the proposals
 // service is made by the session actions): the typed form of a workspace refusal, a failure as one
 // short line, and what an approved push or pull request did.
-import { isWorkspaceError } from "@polvo/workspaces";
+import { isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -14,6 +14,25 @@ export interface PublishedInfo {
   ok: boolean;
   prUrl: string | null;
   error: string | null;
+}
+
+/**
+ * Why a folder could not be prepared, in a few words naming the cause (#227), or null when nothing
+ * says. `fetchError`: the redacted failure of the fetch just before, null when it fetched. A base
+ * branch the mirror lacks after a good fetch is one the remote does not have; after a failed one,
+ * the fetch is the cause and the copy may only be stale.
+ */
+export function prepareCause(
+  err: unknown,
+  baseBranch: string,
+  fetchError: string | null,
+): string | null {
+  if (isWorkspaceError(err, "base")) {
+    if (fetchError === null) return `its base branch "${baseBranch}" does not exist on the remote`;
+    const fetchCause = remoteFailureCause(fetchError) ?? "polvo could not fetch from the remote";
+    return `${fetchCause}, and its base branch "${baseBranch}" is not in polvo's copy`;
+  }
+  return remoteFailureCause(err instanceof Error ? err.message : "");
 }
 
 /** A failure's redacted text as one short line the owner can read. */

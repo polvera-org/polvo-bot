@@ -13,6 +13,7 @@ import type { CheckoutRef, GitAuth, Workspaces } from "@polvo/workspaces";
 import type { SpaceRuntime, Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
+import { prepareCause } from "./errors.js";
 import { effectiveBase, selectedFolders } from "./folders-of.js";
 import type { CredentialStore } from "../secrets/index.js";
 
@@ -171,8 +172,16 @@ export function createWorkdirs(deps: WorkdirDeps) {
     return Boolean(thread?.parentThreadId);
   }
 
-  /** Refreshes a mirror's base branch; a failed fetch is not fatal (the last known base is used). */
-  async function refreshBase(space: SpaceRef, rt: SpaceRuntime, workspace: Workspace) {
+  /**
+   * Refreshes a mirror's base branch; a failed fetch is not fatal (the last known base is used).
+   * Returns the failure, redacted, so a folder that then cannot be prepared can say why; null when
+   * it fetched.
+   */
+  async function refreshBase(
+    space: SpaceRef,
+    rt: SpaceRuntime,
+    workspace: Workspace,
+  ): Promise<string | null> {
     const mirrorPath = spaces.paths(rt).mirror(workspace.id);
     try {
       if (workspace.cloneCredentialId)
@@ -180,8 +189,10 @@ export function createWorkdirs(deps: WorkdirDeps) {
           workspaces.updateBase({ mirrorPath, auth }),
         );
       else await workspaces.updateBase({ mirrorPath });
+      return null;
     } catch (err) {
       deps.log.warn({ workspaceId: workspace.id, err }, "could not refresh the workspace's base");
+      return deps.redactor.redactError(err);
     }
   }
 
@@ -230,7 +241,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         );
         continue;
       }
-      await refreshBase(space, rt, workspace);
+      const fetchError = await refreshBase(space, rt, workspace);
       const make = (slug: string) =>
         workspaces.createCheckout({
           mirrorPath: paths.mirror(workspace.id),
@@ -254,8 +265,11 @@ export function createWorkdirs(deps: WorkdirDeps) {
         }
       } catch (err) {
         deps.log.warn({ workspaceId: workspace.id, err }, "could not prepare an extra folder");
+        const cause = prepareCause(err, baseBranch, fetchError);
         skipped.push(
-          `The folder "${workspace.name}" could not be prepared, so it is not available in this run.`,
+          cause
+            ? `The folder "${workspace.name}" could not be prepared: ${cause}. It is not available in this run.`
+            : `The folder "${workspace.name}" could not be prepared, so it is not available in this run.`,
         );
         continue;
       }
@@ -372,7 +386,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
 
     // A fresh checkout starts from the newest base it can get. One cut from another chat's branch
     // starts at that branch's tip, which the base does not move.
-    if (!o.from) await refreshBase(space, rt, workspace);
+    const fetchError = o.from ? null : await refreshBase(space, rt, workspace);
 
     let created: { branch: string; baseSha: string; checkoutPath: string };
     const slug = makeSlug(session.title || agent.name);
@@ -388,11 +402,13 @@ export function createWorkdirs(deps: WorkdirDeps) {
         ...(o.from ? { from: o.from } : {}),
       });
     } catch (err) {
-      if (isWorkspaceError(err))
+      if (isWorkspaceError(err)) {
+        const cause = prepareCause(err, baseBranch, fetchError);
         throw new EngineError(
           "workspace_unavailable",
-          `Could not prepare a folder in "${workspace.name}": ${deps.redactor.redact(err.message)}`,
+          `Could not prepare a folder in "${workspace.name}": ${cause ? `${cause}.` : deps.redactor.redact(err.message)}`,
         );
+      }
       throw err;
     }
     const updated = await updateSession(space, session.id, {
