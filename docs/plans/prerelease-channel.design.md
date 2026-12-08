@@ -10,8 +10,9 @@
   branch becomes the current version branch, and every tool that used `dev` reads the default
   branch instead.
 
-Status: design, for implementation in three PRs into `v0.5.0` (section 10). New names (files,
-flags, routes, env) are marked **new**; everything else exists in the code today.
+Status: design, for implementation in three PRs into `v0.5.0` (section 10). The owner's decisions
+are in section 11 and are final. New names (files, flags, routes, env) are marked **new**;
+everything else exists in the code today.
 
 ---
 
@@ -206,7 +207,7 @@ version ── build-images (uses image-build.yml, environment: prerelease) ─�
     `polvo` and `polvo-isolation`. Their untagged per-arch children are left as they are: public
     package storage is free, and deleting children risks breaking a live index.
   - If the token lacks admin rights on the package, image pruning logs a warning and skips (see
-    owner question Q3).
+    decision 3, section 11).
 
 ### 4.3 `release-assets.sh` change (frozen)
 
@@ -263,7 +264,7 @@ polvo upgrade --branch vX.Y.Z [--sha <7..40 hex>] [--no-backup]                 
     line: `This install runs a pre-release. The official releases catch up with it at <X.Y.Z>;
     to go back to <newest> now, restore the pre-upgrade backup (polvo restore --force <file>).`
 - **Signature policy:** the same as releases. It is verified when gh ≥ 2.49 is present, and
-  otherwise says "NOT verified" (owner question Q2). For a pre-release, install.sh's
+  otherwise says "NOT verified" (decision 2, section 11). For a pre-release, install.sh's
   `verify_release` uses signer `.github/workflows/prerelease.yml` and `--source-ref
   refs/heads/v<X.Y.Z>`. Ayan checks whether this gh supports `--source-digest <full sha>` and adds
   it when it does.
@@ -486,8 +487,8 @@ owner.
      - a `Button variant="danger"` "Update to this build" (disabled unless `newer`), which opens
        a confirm dialog.
    - The brief said "type or pick". The design is **pick only**: a branch with no published
-     build cannot be installed, so a free-text field only adds an error path. If the owner wants
-     typing, the `Select` becomes the `@polvo/ui` combobox; that is Q4.
+     build cannot be installed, so a free-text field only adds an error path. The owner chose
+     pick only (decision 4, section 11).
 4. **Helper absent**: groups 2 and 3 keep their information, but the buttons are replaced by a
    `CodeBlock` with the exact CLI (`sudo polvo upgrade` or
    `sudo polvo upgrade --branch v0.5.0 --sha <sha12>`) and one line: "Updating from the app needs
@@ -539,7 +540,7 @@ then: cut v<next> from main, make it the default, delete branch vX.Y.Z (and its 
 - **Name clash:** branch `v0.5.0` and tag `v0.5.0` coexist briefly.
   - Workflows always test the full `github.ref`, never `ref_name`.
   - People push the tag as `git push origin refs/tags/v0.5.0`.
-  - The branch is deleted right after the tag (Q1).
+  - The branch is deleted right after the tag (decision 1, section 11).
 
 ### 8.2 CI: `.github/workflows/ci.yml` and `scripts/ci-scope.mjs`
 
@@ -779,21 +780,18 @@ Shared-file warnings:
 
 ---
 
-## 11. Open questions for the owner (recommendations)
+## 11. Decisions (owner, 2026-12-08)
 
-- **Q1. Delete the version branch right after its tag?** The `v0.5.0` branch and tag clash as
-  names in git. Recommend **yes**: delete it once the tag is pushed (it is merged into `main`).
-  Pre-releases of a tagged branch are pruned 14 days later.
-- **Q2. Must a pre-release's signature be verified (refuse without gh ≥ 2.49)?** Recommend **no,
-  same policy as releases**: verify when possible, and say "not verified" in the CLI and the UI.
-  Ubuntu 24.04 ships gh 2.45, and refusing would make the in-app path fail on a stock server.
-  Tighten it later by running the gh that is already pinned inside the image.
-- **Q3. Retention.** Recommend keeping 5 builds per branch, and pruning GHCR tags only if the
-  package grants this repository Admin access (package settings → Manage Actions access).
-  Otherwise prune only the releases. The cost is up to 5 pre-release entries per active branch
-  on the public Releases page.
-- **Q4. "Type or pick" a branch.** Recommend **pick only** (a `Select` of branches that have
-  builds). Typing adds only a "no such build" error path.
-- **Q5. GitHub default branch = the current version branch** (section 2.3). It moves the public
-  landing branch off `main`. Recommend **yes**: it makes `gh pr create`, Dependabot, "Closes #n"
-  and the push guard right with no per-tool configuration.
+The five open questions were answered; each took the recommendation. They are final.
+
+1. **Delete the version branch right after its tag.** Yes: once the tag is pushed (the branch is
+   merged into `main`), the branch is deleted. Its pre-releases are pruned 14 days later.
+2. **Pre-releases install without a checked signature.** Allowed, same policy as releases:
+   verify when possible (gh ≥ 2.49), and say "not verified" in the CLI and the UI otherwise.
+3. **Retention:** keep 5 builds per branch. Prune GHCR tags only if the package grants this
+   repository Admin access; otherwise prune only the releases.
+4. **Branch choice in the UI:** pick only (a `Select` of branches that have builds); no typing.
+5. **GitHub default branch = the current version branch** (section 2.3). Yes. Making the next
+   version branch the default is one command per release, done by hand
+   (`gh repo edit polvera-org/polvo-bot --default-branch v<next>`): a workflow would need an
+   admin-scoped secret. docs/releasing.md has the step.
