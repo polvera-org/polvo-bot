@@ -4,7 +4,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { getRun, getSession, upsertSessionWorkspace } from "@polvo/db";
+import { appendRunEvents, getRun, getSession, upsertSessionWorkspace } from "@polvo/db";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
   MAX_RUN_IMAGE_BYTES,
@@ -15,9 +15,10 @@ import {
   threadSchema,
   workspaceSchema,
 } from "@polvo/shared";
+import type { RunEvent, StepKind } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { openRunImage } from "../src/modules/runs/run-image.js";
+import { openRunImage, picturesRead } from "../src/modules/runs/run-image.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
 
@@ -31,16 +32,137 @@ const PNG = Buffer.from(
 );
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>alert(1)</script></svg>`;
 
+/** The bodies of a read call as a harness reports it: started, then finished. */
+const started = (
+  id: string,
+  input: unknown,
+  o: { kind?: StepKind | null; name?: string; origin?: "harness" | "app" } = {},
+): Record<string, unknown> => ({
+  type: "tool.started",
+  toolCallId: id,
+  name: o.name ?? "Read",
+  origin: o.origin ?? "harness",
+  summary: "Reading",
+  input,
+  // `null`: a run stored before kinds.
+  ...(o.kind === null ? {} : { kind: o.kind ?? "read" }),
+});
+const finished = (id: string, ok = true): Record<string, unknown> => ({ type: "tool.finished", toolCallId: id, name: "Read", ok });
+
+describe("picturesRead", () => {
+  const events = (...bodies: Record<string, unknown>[]): RunEvent[] =>
+    bodies.map((b, i) => ({ runId: "r", seq: i + 1, at: "2026-01-01T00:00:00.000Z", ...b }) as RunEvent);
+
+  it("names each picture a read call got, as the call named it", () => {
+    const read = picturesRead(
+      events(
+        started("a", { file_path: "shots/home.png" }),
+        finished("a"),
+        started("b", { path: " /srv/run/logo.svg " }),
+        finished("b"),
+        started("c", { notebook_path: "out/plot.webp" }),
+        finished("c"),
+      ),
+    );
+    expect([...read].sort()).toEqual(["/srv/run/logo.svg", "out/plot.webp", "shots/home.png"]);
+  });
+
+  it("leaves out a read that failed or never finished, a file that is no picture, and other kinds", () => {
+    const read = picturesRead(
+      events(
+        started("failed", { file_path: "failed.png" }),
+        finished("failed", false),
+        started("open", { file_path: "open.png" }),
+        started("text", { file_path: "notes.txt" }),
+        finished("text"),
+        started("edit", { file_path: "edited.png" }, { kind: "edit", name: "Write" }),
+        finished("edit"),
+        started("search", { path: "found.png" }, { kind: "search", name: "Glob" }),
+        finished("search"),
+        finished("nobody"),
+      ),
+    );
+    expect([...read]).toEqual([]);
+  });
+
+  it("follows an update of the kind or the input, as the chat does", () => {
+    const read = picturesRead(
+      events(
+        started("late", {}, { kind: "other", name: "view" }),
+        { type: "tool.updated", toolCallId: "late", kind: "read", input: { file_path: "late.png" } },
+        finished("late"),
+        started("moved", { file_path: "first.png" }),
+        finished("moved"),
+        { type: "tool.updated", toolCallId: "moved", input: { file_path: "second.png" } },
+        started("demoted", { file_path: "demoted.png" }),
+        { type: "tool.updated", toolCallId: "demoted", kind: "terminal" },
+        finished("demoted"),
+      ),
+    );
+    expect([...read].sort()).toEqual(["late.png", "second.png"]);
+  });
+
+  it("knows a read stored before kinds by the harness's own name, not an app tool of that name", () => {
+    const read = picturesRead(
+      events(
+        started("old", { file_path: "old.png" }, { kind: null }),
+        finished("old"),
+        started("app", { file_path: "app.png" }, { kind: null, origin: "app" }),
+        finished("app"),
+        started("mcp", { file_path: "mcp.png" }, { kind: null, name: "mcp__files__read" }),
+        finished("mcp"),
+      ),
+    );
+    expect([...read]).toEqual(["old.png"]);
+  });
+});
+
 describe.skipIf(!reachable)("run images", () => {
   let w: World;
   let cookie: string;
   let space: string;
   let runId: string;
+  let threadId: string;
   /** The run's folder: a scratch chat's own. */
   let root: string;
   const call = (url: string, o: { cookie?: string; space?: string } = { cookie, space }) =>
     w.call("GET", url, o);
-  const image = (p: string, id = runId) => call(`/api/runs/${id}/image?path=${encodeURIComponent(p)}`);
+  /** Asks for a picture, without recording that the run read it. */
+  const fetchImage = (p: string, id = runId) => call(`/api/runs/${id}/image?path=${encodeURIComponent(p)}`);
+
+  /** The last event stored for each run: what `record` adds comes after it. */
+  const lastSeq = new Map<string, number>();
+  let calls = 0;
+  /** Stores in `run`'s events what its harness would have reported. Not concurrent. */
+  const record = async (run: string, ...bodies: Record<string, unknown>[]) => {
+    const ref = await w.spaceRef(space);
+    let seq = lastSeq.get(run) ?? ((await w.engine.hub.read(ref, run)).at(-1)?.seq ?? 0);
+    const at = new Date().toISOString();
+    const rows = bodies.map(({ type, ...data }) => ({ seq: ++seq, type: String(type), data: { ...data, at } }));
+    lastSeq.set(run, seq);
+    await appendRunEvents(ref, run, rows);
+  };
+  /** The run read `p` as its harness reports it, and got it (`ok: false`: the read failed). */
+  const readIt = (p: string, o: { run?: string; ok?: boolean } = {}) => {
+    const id = `read-${++calls}`;
+    return record(o.run ?? runId, started(id, { file_path: p }), finished(id, o.ok ?? true));
+  };
+  /** The run reads `p`, then the chat asks for it (of run `id`). */
+  const image = async (p: string, id = runId) => {
+    await readIt(p);
+    return fetchImage(p, id);
+  };
+
+  const newRun = async (): Promise<string> => {
+    w.harness.script(fakeScripts.reply("Looked"));
+    const sent = messageCreateResult.parse(
+      (await w.call("POST", `/api/threads/${threadId}/messages`, { cookie, space, body: { text: "Look" } })).json(),
+    );
+    const id = sent.run!.id;
+    await until(async () => isTerminalRunState(runSchema.parse((await call(`/api/runs/${id}`)).json()).status), "run");
+    await w.engine.idle();
+    return id;
+  };
 
   beforeAll(async () => {
     w = await startWorld();
@@ -49,14 +171,8 @@ describe.skipIf(!reachable)("run images", () => {
     space = s.spaceId;
     const a = await w.call("POST", "/api/agents", { cookie, space, body: { name: "Looker", harness: "fake", model: "fake-1" } });
     const ref = await w.engine.threads.open(await w.spaceRef(space), a.json<{ id: string }>().id);
-    const thread = threadSchema.parse((await call(`/api/threads/${ref.threadId}`)).json());
-    w.harness.script(fakeScripts.reply("Looked"));
-    const sent = messageCreateResult.parse(
-      (await w.call("POST", `/api/threads/${thread.id}/messages`, { cookie, space, body: { text: "Look" } })).json(),
-    );
-    runId = sent.run!.id;
-    await until(async () => isTerminalRunState(runSchema.parse((await call(`/api/runs/${runId}`)).json()).status), "run");
-    await w.engine.idle();
+    threadId = threadSchema.parse((await call(`/api/threads/${ref.threadId}`)).json()).id;
+    runId = await newRun();
     const ref2 = await w.spaceRef(space);
     const run = await getRun(ref2, runId);
     const session = await getSession(ref2, run!.sessionId);
@@ -79,6 +195,35 @@ describe.skipIf(!reachable)("run images", () => {
       expect(res.headers["content-length"]).toBe(String(PNG.length));
       expect(res.rawPayload.equals(PNG)).toBe(true);
     }
+  });
+
+  it("serves only a picture this run read and got, named as the read named it", async () => {
+    for (const name of ["unread", "failed", "elsewhere", "exact"]) writeFileSync(path.join(root, "shots", `${name}.png`), PNG);
+    const refused = async (p: string) => {
+      const res = await fetchImage(p);
+      expect(res.statusCode, p).toBe(404);
+      expect(res.rawPayload.equals(PNG), p).toBe(false);
+    };
+    // In the folder, a picture, never read: no way to browse the run's folders by naming files.
+    await refused("shots/unread.png");
+    await refused(path.join(root, "shots", "unread.png"));
+    // A read that failed.
+    await readIt("shots/failed.png", { ok: false });
+    await refused("shots/failed.png");
+    // A read that is still open.
+    await record(runId, started("still-open", { file_path: "shots/exact.png" }));
+    await refused("shots/exact.png");
+    // Another kind of call on the same file.
+    await record(runId, started("wrote", { file_path: "shots/exact.png" }, { kind: "edit", name: "Write" }), finished("wrote"));
+    await refused("shots/exact.png");
+    // Another run's read.
+    const other = await newRun();
+    await readIt("shots/elsewhere.png", { run: other });
+    await refused("shots/elsewhere.png");
+    // Read as one name, asked for as another of the same file.
+    await readIt("shots/exact.png");
+    await refused("./shots/exact.png");
+    expect((await fetchImage("shots/exact.png")).statusCode).toBe(200);
   });
 
   it("serves an SVG as an image, sandboxed so its script never runs if it is opened on its own", async () => {
@@ -141,13 +286,14 @@ describe.skipIf(!reachable)("run images", () => {
         renameSync(r + "/race", r + "/real"); renameSync(r + "/link", r + "/race");
         renameSync(r + "/race", r + "/link"); renameSync(r + "/real", r + "/race");
       }`;
+    await readIt("race/a.png");
     const swapper = spawn(process.execPath, ["-e", swap], { stdio: "ignore" });
     try {
       await new Promise((r) => setTimeout(r, 200));
       const seen = new Set<string>();
       const end = Date.now() + 4000;
       while (Date.now() < end) {
-        const res = await image("race/a.png");
+        const res = await fetchImage("race/a.png");
         seen.add(`${res.statusCode}`);
         expect(res.body).not.toContain("SECRET-FROM-OUTSIDE");
       }
@@ -161,7 +307,8 @@ describe.skipIf(!reachable)("run images", () => {
     execFileSync("mkfifo", [path.join(root, "shots", "hang.png")]);
     const quick = <T>(p: Promise<T>) =>
       Promise.race([p, new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 2000))]);
-    const pipes = await quick(Promise.all([0, 1, 2, 3, 4, 5].map(() => image("shots/hang.png"))));
+    await readIt("shots/hang.png");
+    const pipes = await quick(Promise.all([0, 1, 2, 3, 4, 5].map(() => fetchImage("shots/hang.png"))));
     expect(pipes).not.toBe("timeout");
     expect((pipes as { statusCode: number }[]).map((r) => r.statusCode)).toEqual([404, 404, 404, 404, 404, 404]);
     const other = await quick(image("shots/home.png"));
@@ -206,6 +353,7 @@ describe.skipIf(!reachable)("run images", () => {
   });
 
   it("needs a path, the run's space and a sign-in", async () => {
+    await readIt("shots/home.png");
     expect((await call(`/api/runs/${runId}/image`)).statusCode).toBe(400);
     expect((await image("shots/home.png", "00000000-0000-4000-8000-000000000001")).statusCode).toBe(404);
     // An `<img>` sends no headers: the space comes in the query.
@@ -220,6 +368,7 @@ describe.skipIf(!reachable)("run images", () => {
     expect(created.statusCode).toBe(201);
     const other = spaceSchema.parse(created.json()).id;
     expect(other).not.toBe(space);
+    await readIt("shots/home.png");
     const res = await w.call("GET", `/api/runs/${runId}/image?path=shots%2Fhome.png&space=${other}`, { cookie });
     expect(res.statusCode).toBe(404);
     expect(res.rawPayload.equals(PNG)).toBe(false);

@@ -3,6 +3,7 @@
 import { enginePaths, runTmpOf, type Engine } from "@polvo/engine";
 import { getRun, getSession, listRunEgress, listSessionWorkspaces } from "@polvo/db";
 import { APPROVAL_STATUSES, MAX_RUN_IMAGE_BYTES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
+import type { RunEvent } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -12,7 +13,7 @@ import { approvalDto, runDto, runEgressDto } from "../../dto/map.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, notFound } from "../../http/errors.js";
 import { cursorOf, streamRun } from "../../http/sse.js";
-import { openRunImage } from "./run-image.js";
+import { openRunImage, picturesRead } from "./run-image.js";
 
 const idParam = z.object({ id: z.uuid() });
 
@@ -74,10 +75,12 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
     },
   );
 
-  // A picture the agent read, for its chat to show (#343): from the run's folders only (its own,
-  // the checkouts of its extra folders and its own TMPDIR), an image type only, never through a
-  // link. An SVG is served sandboxed with no script: the chat draws it in an `<img>`, and opened on
-  // its own it still runs nothing. `?space=` because an `<img>` sends no headers.
+  // A picture the agent read, for its chat to show (#343): only a path a read call of this run
+  // named and got (`picturesRead`, from the run's events), so no member can browse the run's
+  // folders by naming files. From the run's folders only (its own, the checkouts of its extra
+  // folders and its own TMPDIR), an image type only, never through a link. An SVG is served
+  // sandboxed with no script: the chat draws it in an `<img>`, and opened on its own it still runs
+  // nothing. `?space=` because an `<img>` sends no headers.
   app.get(
     "/api/runs/:id/image",
     {
@@ -87,6 +90,8 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const space = spaceOf(req);
       const run = await mustRun(req, req.params.id);
+      const events = (await engine.hub.read(space, run.id)) as unknown as RunEvent[];
+      if (!picturesRead(events).has(req.query.path)) throw notFound("That picture");
       const session = await getSession(space, run.sessionId);
       const cwd = session?.checkoutPath;
       if (!session || !cwd) throw notFound("That picture");

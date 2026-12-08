@@ -1,5 +1,7 @@
 // A picture an agent read, found in its run's folders for the chat to show (`GET
-// /api/runs/:id/image`). The folders are agent-writable and the agent runs while we read, so:
+// /api/runs/:id/image`). Only a path the run read as a picture, and got, is served
+// (`picturesRead`): the route is no way to browse the run's folders. The folders are
+// agent-writable and the agent runs while we read, so:
 // - a run folder is trusted by its parent's real path and its own name, never by resolving the
 //   folder itself: an agent that renames its folder away and puts a link in its place (another
 //   space's checkout) is refused. No run folder is ever made as a link, so none is lost.
@@ -16,7 +18,44 @@ import type { FileHandle } from "node:fs/promises";
 import { lstat, open, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { runImageType, type RunImageType } from "@polvo/shared";
+import { runImageType, type RunEvent, type RunImageType, type StepKind } from "@polvo/shared";
+
+const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** The file a call names, as the chat reads it (`pathOf` in `apps/web/src/routes/chat/toolRows.ts`). */
+function pathIn(input: unknown): string {
+  const o = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  return text(o.file_path) || text(o.path) || text(o.notebook_path);
+}
+
+/**
+ * The paths a run read as pictures and got, exactly as the chat names them, so it serves what the
+ * chat draws and nothing else: a call of kind `read` (for a run stored before kinds, a harness tool
+ * named "Read", as the chat's `legacyKind`) whose input names a picture, finished with `ok`. A
+ * `tool.updated` replaces the kind or the input, as it does on screen; a call started again under
+ * the same id starts over.
+ */
+export function picturesRead(events: readonly RunEvent[]): Set<string> {
+  const calls = new Map<string, { kind: StepKind; input: unknown; ok: boolean | null }>();
+  for (const e of events) {
+    if (e.type === "tool.started") {
+      const legacy: StepKind = e.origin === "harness" && e.name.toLowerCase() === "read" ? "read" : "other";
+      calls.set(e.toolCallId, { kind: e.kind ?? legacy, input: e.input, ok: null });
+    } else if (e.type === "tool.updated") {
+      const c = calls.get(e.toolCallId);
+      if (c) calls.set(e.toolCallId, { ...c, kind: e.kind ?? c.kind, input: e.input !== undefined ? e.input : c.input });
+    } else if (e.type === "tool.finished") {
+      const c = calls.get(e.toolCallId);
+      if (c) calls.set(e.toolCallId, { ...c, ok: e.ok });
+    }
+  }
+  const out = new Set<string>();
+  for (const c of calls.values()) {
+    const p = c.kind === "read" && c.ok === true ? pathIn(c.input) : "";
+    if (p && runImageType(p)) out.add(p);
+  }
+  return out;
+}
 
 export interface RunImage {
   fh: FileHandle;

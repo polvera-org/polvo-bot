@@ -758,25 +758,31 @@ export const routes = [
   }),
 
   /**
-   * A picture the run read (#343). The API serves it from the run's folders; the mock draws the
-   * screenshot its script read (`mock/pictures.ts`), and has nothing else to serve.
+   * A picture the run read (#343). The API serves only a path a read call of the run named and
+   * finished with `ok`, from the run's folders; the mock keeps that rule and draws the screenshot
+   * its script read (`mock/pictures.ts`), and has nothing else to serve.
    */
   route("GET", "/runs/:id/image", (ctx) => {
     const run = getInSpace<RunRow>(ctx, T.runs, ctx.params.id ?? "", "Run");
     const path = ctx.query.get("path") ?? "";
     if (!path) throw invalid("Say which picture: path");
-    const read = ctx.db
-      .table<EventRow>(T.events)
-      .find(
-        ({ event: e }) =>
-          e.runId === run.id &&
-          e.type === "tool.started" &&
-          e.kind === "read" &&
-          typeof e.input === "object" &&
-          e.input !== null &&
-          (e.input as { file_path?: unknown }).file_path === path,
-      );
-    if (!read || !runImageType(path)) throw notFound("That picture");
+    const events = ctx.db.table<EventRow>(T.events);
+    const read = events.find(
+      ({ event: e }) =>
+        e.runId === run.id &&
+        e.type === "tool.started" &&
+        e.kind === "read" &&
+        typeof e.input === "object" &&
+        e.input !== null &&
+        (e.input as { file_path?: unknown }).file_path === path,
+    );
+    const callId = read?.event.type === "tool.started" ? read.event.toolCallId : null;
+    const got =
+      callId !== null &&
+      events.find(
+        ({ event: e }) => e.runId === run.id && e.type === "tool.finished" && e.toolCallId === callId && e.ok,
+      ) !== undefined;
+    if (!got || !runImageType(path)) throw notFound("That picture");
     return new Response(screenshotSvg(path), { headers: { "content-type": "image/svg+xml" } });
   }),
 

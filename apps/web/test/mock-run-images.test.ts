@@ -58,4 +58,26 @@ describe("mock pictures an agent read", () => {
     // Another space's run is not there.
     expect((await image(rid(301, 2), first!, SPACE.polvera)).status).toBe(404);
   });
+
+  it("refuses a picture whose read failed or never finished, as the API does", async () => {
+    start();
+    const runId = rid(301, 2);
+    const events = server.db.table<EventRow>(T.events);
+    const at = "2026-01-01T00:00:00.000Z";
+    const read = (toolCallId: string, path: string, seq: number) =>
+      events.insert({
+        id: `${runId}:${toolCallId}:started`,
+        spaceId: SPACE.mavu,
+        event: { runId, seq, at, type: "tool.started", toolCallId, name: "Read", origin: "harness", summary: "Read", kind: "read", input: { file_path: path } },
+      });
+    read("failed-read", "/work/mavu-app/screenshots/failed.png", 9001);
+    events.insert({
+      id: `${runId}:failed-read:finished`,
+      spaceId: SPACE.mavu,
+      event: { runId, seq: 9002, at, type: "tool.finished", toolCallId: "failed-read", name: "Read", ok: false },
+    });
+    read("open-read", "/work/mavu-app/screenshots/open.png", 9003);
+    expect((await image(runId, "/work/mavu-app/screenshots/failed.png")).status).toBe(404);
+    expect((await image(runId, "/work/mavu-app/screenshots/open.png")).status).toBe(404);
+  });
 });
