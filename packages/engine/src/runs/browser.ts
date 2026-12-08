@@ -3,7 +3,8 @@
 // next), so the harness ending does not end it, nor its Chrome. Each run has its own socket dir
 // (`browserSocketDir`, from the run's `POLVO_RUN_ID`), and at the run's end the engine, as the run
 // user: asks every session in that dir to close (`agent-browser close --all`); stops what is
-// still there (a daemon that would not close, or a Chrome its daemon left behind) by its session;
+// still there (a daemon that would not close, or a Chrome its daemon left behind) by its session,
+// only the processes whose environment names this run's dir (#400);
 // and removes the dir, so a later run never reaches this run's page, cookies or storage.
 // A run that never opened the browser has no dir, and costs one `lstat`.
 import { lstat } from "node:fs/promises";
@@ -18,10 +19,21 @@ export const BROWSER_CLOSE_TIMEOUT_MS = 20_000;
 
 /**
  * Run as the run user, `$1` the socket dir. The dir must be a real dir of this uid, else it is left
- * alone (`foreign`). A `*.pid` file names a session's daemon: its session is stopped unless that
- * pid now belongs to another program (a reused pid). A daemon that is gone may have left its
- * Chrome running: that Chrome is still in the daemon's session, and `pkill -s` finds it. Prints
- * `close=<status>` (`none`: no agent-browser on PATH) and `stopped=<pid>` for each session stopped.
+ * alone (`foreign`). A `*.pid` file names a session's daemon. A daemon that is gone may have left
+ * its Chrome running: that Chrome is still in the daemon's session. Runs of one space share a run
+ * user (#400), so the uid does not tell this run's processes from another run's: of the session's
+ * processes, only those whose environment names this socket dir (`AGENT_BROWSER_SOCKET_DIR`, set by
+ * the shim and inherited by the daemon and its Chrome) are stopped, with their children in the
+ * session. The children are taken by parent, not environment: Chrome's zygote and renderers write
+ * their process title over their environment. A pid file naming another run's daemon, or a pid
+ * reused by another program, stops nothing. Prints `close=<status>`
+ * (`none`: no agent-browser on PATH) and `stopped=<pid>` for each session something was stopped in.
+ *
+ * What this close does not reach, the run user's sweep when the space's last run ends does:
+ * - a run that sets `AGENT_BROWSER_SOCKET_DIR` or `POLVO_RUN_ID` itself puts its browser in a dir
+ *   this close never looks at;
+ * - a Chrome whose daemon is gone and whose pid file was already removed is not found, nor a
+ *   renderer whose Chrome is gone (its parent is no longer in the session).
  */
 export const CLOSE_SCRIPT = `d=$1
 [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || { echo foreign; exit 0; }
@@ -37,13 +49,23 @@ for f in "$d"/*.pid; do
   p=$(head -c 16 "$f")
   case $p in ''|*[!0-9]*) continue ;; esac
   [ "$p" -gt 1 ] || continue
-  if kill -0 "$p" 2>/dev/null; then
-    case $(tr '\\0' ' ' <"/proc/$p/cmdline" 2>/dev/null) in
-      *agent-browser*) ;;
-      *) continue ;;
-    esac
-  fi
-  pkill -KILL -U "$uid" -s "$p" && echo "stopped=$p"
+  all=$(pgrep -U "$uid" -s "$p" | tr '\\n' ' ')
+  ours=
+  for q in $all; do
+    tr '\\0' '\\n' <"/proc/$q/environ" 2>/dev/null | grep -Fxq -- "AGENT_BROWSER_SOCKET_DIR=$d" && ours="$ours $q"
+  done
+  [ -n "$ours" ] || continue
+  more=1
+  while [ -n "$more" ]; do
+    more=
+    for q in $all; do
+      case " $ours " in *" $q "*) continue ;; esac
+      pp=$(sed 's/.*) //' "/proc/$q/stat" 2>/dev/null | cut -d' ' -f2)
+      case " $ours " in *" $pp "*) ours="$ours $q"; more=1 ;; esac
+    done
+  done
+  kill -KILL $ours 2>/dev/null
+  echo "stopped=$p"
 done
 rm -rf -- "$d"
 `;
@@ -60,8 +82,11 @@ export interface RunBrowserEnd {
 }
 
 /**
- * Ends the browser of run `runId` and removes its socket dir, as `runAs` (null: polvo's own uid,
- * development). `env`: the run's environment, for its PATH (the shim first, on a computer run) and
+ * Ends the browser of run `runId` and removes its socket dir, as `runAs`. Null only without users
+ * isolation (development): then the close runs as polvo's own uid, and only the environment check
+ * of `CLOSE_SCRIPT` keeps it to this run's browser. A computer run always has a run user: it needs
+ * users isolation (`decideComputer`), under which every space's runtime has its harness uid as
+ * `runAs` (a space without one does not open). `env`: the run's environment, for its PATH (the shim first, on a computer run) and
  * HOME. Never throws: what goes wrong is in `problem`, and logged.
  */
 export async function closeRunBrowser(o: {
