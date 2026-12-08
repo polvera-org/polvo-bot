@@ -1,8 +1,8 @@
 // Runs and approvals. Approvals are a resource of their own: not every approval has a run (a pull
 // request, a page publish). The first decision wins; a second one answers 409.
 import type { Engine } from "@polvo/engine";
-import { getRun, listRunEgress } from "@polvo/db";
-import { APPROVAL_STATUSES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
+import { getRun, getSession, listRunEgress, listSessionWorkspaces } from "@polvo/db";
+import { APPROVAL_STATUSES, MAX_RUN_IMAGE_BYTES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -10,10 +10,14 @@ import type { RouteContext, ZApp } from "../../app.js";
 import { isVisibleEvent } from "../../dto/load.js";
 import { approvalDto, runDto, runEgressDto } from "../../dto/map.js";
 import { spaceOf, userOf } from "../../http/context.js";
-import { conflict, notFound } from "../../http/errors.js";
+import { ApiError, conflict, notFound } from "../../http/errors.js";
 import { cursorOf, streamRun } from "../../http/sse.js";
+import { openRunImage } from "./run-image.js";
 
 const idParam = z.object({ id: z.uuid() });
+
+/** A picture served from a run's folders: nothing loads, nothing runs, nothing frames it. */
+const IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'";
 
 /** The hub as the screen sees it: internal notices (`INTERNAL_NOTICE_CODES`) are left out. */
 function visibleHub(hub: Engine["hub"]): Engine["hub"] {
@@ -67,6 +71,39 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const run = await mustRun(req, req.params.id);
       await streamRun(req, reply, hub, spaceOf(req), run.id, cursorOf(req, req.query.after), ctx.sseHeartbeatMs);
+    },
+  );
+
+  // A picture the agent read, for its chat to show (#343): from the run's folders only (its own,
+  // and the checkouts of its extra folders), an image type only, never through a link. An SVG is
+  // served sandboxed with no script: the chat draws it in an `<img>`, and opened on its own it
+  // still runs nothing. `?space=` because an `<img>` sends no headers.
+  app.get(
+    "/api/runs/:id/image",
+    {
+      config: { spaceFromQuery: true },
+      schema: { params: idParam, querystring: z.object({ path: z.string().min(1).max(4096), space: z.string().optional() }) },
+    },
+    async (req, reply) => {
+      const space = spaceOf(req);
+      const run = await mustRun(req, req.params.id);
+      const session = await getSession(space, run.sessionId);
+      const cwd = session?.checkoutPath;
+      if (!session || !cwd) throw notFound("That picture");
+      const extras = (await listSessionWorkspaces(space, session.id)).flatMap((w) => (w.checkoutPath ? [w.checkoutPath] : []));
+      const found = await openRunImage([cwd, ...extras], cwd, req.query.path);
+      if (!found) throw notFound("That picture");
+      if (found.size > MAX_RUN_IMAGE_BYTES) {
+        await found.fh.close();
+        throw new ApiError("validation_error", "That picture is too large to show.", undefined, 413);
+      }
+      return reply
+        .header("content-type", found.mime)
+        .header("content-length", String(found.size))
+        .header("cache-control", "private, max-age=300")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", IMAGE_CSP)
+        .send(found.fh.createReadStream());
     },
   );
 
