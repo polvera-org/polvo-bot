@@ -359,6 +359,33 @@ describe("agent editor: editing", () => {
     expect((await read()).avatarSeed ?? slug).toBe(slug);
   });
 
+  it("a saved agent's Reset says default and goes back to the slug, not the new name", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    const { slug } = (await (
+      await server.fetch(`/api/agents/${AGENT.polZine}`, { headers: { "x-space-id": SPACE.polvera } })
+    ).json()) as { slug: string };
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Night Owl");
+    expect(screen.queryByRole("button", { name: "Reset to name" })).toBeNull();
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    await user.click(screen.getByRole("button", { name: "Reset to default" }));
+    expect(seedField).toHaveValue(slug);
+    expect(screen.getByRole("button", { name: "Reset to default" })).toBeDisabled();
+
+    await user.clear(seedField);
+    await user.type(seedField, "!!!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(
+        "Use at least one letter or digit, or leave it empty for the default.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("opens on the instructions, shows what changed, saves", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);

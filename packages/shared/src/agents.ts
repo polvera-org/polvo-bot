@@ -126,7 +126,10 @@ const agentFields = {
    * refused for a harness that cannot (Cursor).
    */
   autonomy: z.boolean(),
-  /** Character style id: `polvo` (rows may hold the removed `dither`). Null: the `polvo` style. */
+  /**
+   * Character style id, kept as saved; the app no longer writes one. Null, `polvo`, the removed
+   * `dither` or an unknown id: drawn as `silhouette`.
+   */
   characterStyle: z.string().trim().min(1).max(64).nullable(),
   /** The style's look for this agent (a JSON object only the style reads). Null: from the seed. */
   characterLook: z.record(z.string(), z.unknown()).nullable(),
@@ -195,7 +198,8 @@ export const agentSchema = z.object({
   canLead: z.boolean().default(false),
   /** Work without asking. Optional in the type, like `canLead`; the API sends it. */
   autonomy: z.boolean().default(false),
-  // Character and voice (null: the `polvo` style, the look from the seed, the default voice).
+  // Character and voice (null: the `silhouette` style, the look from the seed, the default voice;
+  // `polvo`, `dither` or an unknown style is drawn as `silhouette` too, its look unread).
   // Optional so rows built before them type-check; the API always sends them.
   characterStyle: z.string().nullable().optional(),
   characterLook: z.record(z.string(), z.unknown()).nullable().optional(),

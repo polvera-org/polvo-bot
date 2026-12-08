@@ -15,8 +15,9 @@ busy while the helper writes or a save runs. Under it, printed on the page with 
 
 - six looks to tap (the one it opened with, then five rolls, each a different shape in a different colour) and
   **Randomize**, which deals five new ones and takes the first;
-- **Look seed**, a text field with the seed itself, and **Reset to name** beside it (the saved agent's slug, or
-  the slug of the name being typed). The hint says it: the same seed is the same character on every screen, and
+- **Look seed**, a text field with the seed itself, and a Reset button beside it: **Reset to default** on a
+  saved agent (its slug, which a rename does not change), **Reset to name** on a new one (the slug of the name
+  being typed). The hint says it: the same seed is the same character on every screen, and
   renaming keeps the look. Typing redraws live; "Polvo" or "polvo" is Polvo's lagoon octopus. A seed with no
   letter or digit is refused next to the field.
 

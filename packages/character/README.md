@@ -1,12 +1,12 @@
 # @polvo/character
 
-The Polvo character engine: one grammar that draws Polvo and every agent (a flat, seeded blob
-body, sometimes two-toned, with small nubs for tentacles in the same colour, an ink face of two
-dots and a line inside a face-safe zone, now and then a quirk, at most one accessory). It also
-holds the contract every character style implements (`CharacterStyle`), and a registry of styles
-with two in it: `silhouette`, the default, each agent as a familiar flat shape in one muted colour
-with the same ink face, and `polvo`, which started as a port of the moodboard A prototype
-(`docs/design/moodboard-a/polvo-engine.js`) and still draws the kit's `PolvoCharacter`.
+The Polvo character engine: the contract every character style implements (`CharacterStyle`), and
+a registry of styles with two in it. `silhouette`, the default, draws every agent as a familiar
+flat shape in one muted colour with an ink face. `polvo` is the octopus engine (a flat, seeded
+blob body, sometimes two-toned, with small nubs for tentacles in the same colour, an ink face of
+two dots and a line inside a face-safe zone, now and then a quirk, at most one accessory); it
+started as a port of the moodboard A prototype (`docs/design/moodboard-a/polvo-engine.js`) and
+still draws the kit's `PolvoCharacter`, but no agent is drawn in it.
 
 **One seed, one character.** An agent's `avatarSeed` is the one source of how it looks: every view
 (avatars, chat, call screen, editor, landing page) draws it with `silhouetteSpecForSeed(seed)`.
@@ -38,11 +38,13 @@ A style draws an agent from a `Look`, the JSON stored per agent (`{ style, versi
 `data` belongs to the style).
 
 ```ts
-import { getStyle, type Look } from "@polvo/character";
+import { getStyle, styleIdFor, type Look } from "@polvo/character";
 
-const style = await getStyle(agent.characterStyle ?? undefined); // unknown or absent: `polvo`
+const style = await getStyle(styleIdFor(agent.characterStyle)); // unknown or absent: silhouette
 const stored = agent.characterLook as Look | null; // the JSON column, as saved
-const look = stored ?? style.defaultLook(agent.avatarSeed ?? agent.name);
+// a look saved for another style (a legacy `polvo` or `dither` row) is not read
+const look =
+  stored?.style === style.id ? stored : style.defaultLook(agent.avatarSeed ?? agent.name);
 
 const picture = style.avatar(look, 40); // { kind: "svg", markup } or { kind: "image", url }
 

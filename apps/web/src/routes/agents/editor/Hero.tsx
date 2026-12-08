@@ -53,7 +53,8 @@ function caption(name: string, job: string, editing: boolean): string {
 
 /**
  * The top of the editor: the agent as it will look, big and alive, and its look as a seed the
- * owner can pick from the strip, randomize, type, or reset to its name. The seed is the one source
+ * owner can pick from the strip, randomize, type, or reset (to the name for a new agent, to the
+ * slug for a saved one). The seed is the one source
  * of how the agent looks on every screen; renaming never changes it. Then the only two things a
  * new agent needs, its name and what it is for.
  */
@@ -165,7 +166,8 @@ export function Hero({
           disabled={drawn === normalizeAvatarSeed(resetTo)}
           onClick={() => choose(resetTo)}
         >
-          Reset to name
+          {/* a saved agent's default is its slug, which a rename does not change */}
+          {slug ? "Reset to default" : "Reset to name"}
         </Button>
       </div>
 

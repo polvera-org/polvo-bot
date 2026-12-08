@@ -195,7 +195,7 @@ export function validate(f: EditorForm, takenNames: string[], savedName?: string
   if (!job) e.job = "Say in one sentence what it is for. polvo starts its instructions from this.";
   else if (job.length > 200) e.job = "Shorten it to one sentence (200 letters at most).";
   if (f.seed?.trim() && !normalizeAvatarSeed(f.seed))
-    e.seed = "Use at least one letter or digit, or leave it empty to go back to the name.";
+    e.seed = "Use at least one letter or digit, or leave it empty for the default.";
   if (parseUsd(f.perRunLimit) === undefined)
     e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
   if (parseUsd(f.monthlyLimit) === undefined)
