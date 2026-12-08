@@ -22,6 +22,7 @@ export {
   approvalsSettingsField,
 } from "./settings.js";
 export { answerFor, permissionRequest, unasked } from "./bridge.js";
+export { readOnlyCommand } from "./read-only.js";
 export { modeOf } from "./events.js";
 export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
 export { SKILLS_KEEP_MS, placeSkillFiles, removePerRunFolder, stripControlFiles, type LocalOps } from "./local.js";

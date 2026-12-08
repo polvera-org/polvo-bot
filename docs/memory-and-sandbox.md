@@ -127,8 +127,9 @@ the checkout:
   asking, in any trusted run that may edit, with Approvals on `ask` too. They still ask for a move
   or rename, for a path written through the link (`.polvo/memory/...`, not mapped to the folder),
   and for a path the rule cannot read (a `~/` path, a URI that is not `file:`, a location with no
-  path). A change that names a control file (`.codex`, `.claude/`, and the like) is still refused,
-  inside memory too, and so is a request too big to read whole. A read run may not write at all.
+  path). A change whose path names a control file (`.codex`, `.claude/`, and the like) is still
+  refused, inside memory too, and so is a request too big to read whole; text that only mentions
+  one (a note's content, an edit's old and new text) does not count (#365). A read run may not write at all.
 
 The file tools give an agent no way into another agent's folder. A computer run has a shell and
 runs as the space's user, as every agent of the space does, so it can reach every agent's folder of

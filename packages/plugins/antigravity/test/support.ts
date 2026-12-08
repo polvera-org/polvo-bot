@@ -93,7 +93,7 @@ export const AGY_CALLS = {
 } as const;
 
 /** The permission step agy sends for `call`, then its update on allow and on reject. */
-export function agyPermission(call: (typeof AGY_CALLS)[keyof typeof AGY_CALLS], o: { expect?: string } = {}) {
+export function agyPermission(call: Record<string, unknown> & { title: string }, o: { expect?: string } = {}) {
   const pending = { ...call, status: "pending" };
   return [
     { update: call },
