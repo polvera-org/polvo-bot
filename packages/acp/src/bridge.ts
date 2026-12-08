@@ -15,7 +15,7 @@ import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
-import { readOnlyArgv, readOnlyCommand } from "./read-only.js";
+import { argvOutsideText, readOnlyArgv, readOnlyCommand, wordsOutsideText } from "./read-only.js";
 
 /** Kinds that change something: a read run refuses them. */
 const CHANGING_KINDS = new Set(["edit", "delete", "move", "execute"]);
@@ -166,36 +166,46 @@ const COMMAND_KEY = /^(command|commandline)$/i;
 const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
 
 /**
- * A command call that only reads (#365), whose command then may name a control file: the values
- * of its command fields as the agent sent them (a string, an argv's words and their joined form,
- * which the profile's `describe` may show), and whether its title quotes the command. Every
- * command field of its raw input (`COMMAND_KEY`) must read only: a string or a shell's script as a
- * line (`readOnlyCommand`), any other argv by its words as the program receives them
- * (`readOnlyArgv`), never joined and parsed again. Null when it is not such a call, or has no
- * command field (a title alone is never taken for one).
+ * A command call whose command fields are read as words, not as text: the values of its command
+ * fields as the agent sent them (a string, an argv's words and their joined form, which the
+ * profile's `describe` may show), whether its title quotes the command, and the words the
+ * control-file check reads instead (`named`). A command that only reads (#365) names nothing; any
+ * other names its words outside a known text option's value (#387, `wordsOutsideText`), so a
+ * comment's body may name a control file but a path it writes may not. Every command field of its
+ * raw input (`COMMAND_KEY`) must split whole: a string or a shell's script as a line, any other
+ * argv by its words as the program receives them, never joined and parsed again. Null when one
+ * does not, or there is no command field (a title alone is never taken for one).
  */
-function readOnlyCall(view: ToolCallView): { commands: Set<string>; title: boolean } | null {
+function commandCall(view: ToolCallView): { commands: Set<string>; title: boolean; named: string[] } | null {
   if (view.kind !== "execute") return null;
   const fields = Object.entries(view.rawInput ?? {}).filter(([k]) => COMMAND_KEY.test(k));
   if (fields.length === 0) return null;
   const commands = new Set<string>();
+  const named: string[] = [];
   // What the title may quote for each field: the string, a shell's script, or the words joined.
   const shown: string[] = [];
+  const line = (l: string): boolean => {
+    if (readOnlyCommand(l)) return true;
+    const words = wordsOutsideText(l);
+    if (words) named.push(...words);
+    return !!words;
+  };
   for (const [, v] of fields) {
     if (typeof v === "string") {
-      if (!readOnlyCommand(v)) return null;
+      if (!line(v)) return null;
       shown.push(v);
       commands.add(v);
     } else if (Array.isArray(v) && v.length > 0 && v.every((x): x is string => typeof x === "string")) {
       const viaShell = v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!);
-      const ok = viaShell ? readOnlyCommand(v[2]!) : readOnlyArgv(v);
-      if (!ok) return null;
+      const words = viaShell || readOnlyArgv(v) ? [] : argvOutsideText(v);
+      if ((viaShell && !line(v[2]!)) || !words) return null;
+      named.push(...words);
       shown.push(viaShell ? v[2]! : v.join(" "));
       for (const x of v) commands.add(x);
       commands.add(v.join(" "));
     } else return null;
   }
-  return { commands, title: shown.some((l) => view.title.includes(l)) };
+  return { commands, title: shown.some((l) => view.title.includes(l)), named };
 }
 
 /** Kinds that change a file: their control-file check reads paths, not a title (#365). */
@@ -203,21 +213,22 @@ const FILE_KINDS = new Set(["edit", "delete", "move"]);
 
 /**
  * The control file a request names, or null (design §4.3 step 4: a string check, nothing more).
- * Polvo's run folder is refused wherever it is named. Not read for a control file (#365): the
- * command fields of a command that only reads, and its title when that quotes the command
- * (`readOnlyCall`); the title of a file change that names its paths elsewhere (`rootedPaths`),
- * since its paths decide. Skipped by where a string sits, never by its value alone.
+ * Polvo's run folder is refused wherever it is named. A command whose fields split whole
+ * (`commandCall`) is read by its words, not its text: the command fields, and its title when that
+ * quotes the command, are skipped, and its words outside a text option's value are read instead
+ * (#365, #387). The title of a file change that names its paths elsewhere (`rootedPaths`) is
+ * skipped too, since its paths decide. Skipped by where a string sits, never by its value alone.
  */
 function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];
   const strings = stringsOf(i.profile, view, request.input, rawCall(i));
   // A request too big or too deep to read whole is refused, as if it named a control file.
   if (!strings) return "more than polvo can read";
-  const reads = readOnlyCall(view);
+  const command = commandCall(view);
   const pathsNamed = FILE_KINDS.has(view.kind) && !!rootedPaths(i, view, request)?.some((p) => p !== "");
   const skipped = (key: string, s: string): boolean =>
-    key === TITLE ? pathsNamed || !!reads?.title : !!reads && COMMAND_KEY.test(key) && reads.commands.has(s);
-  for (const { key, s } of strings) {
+    key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
+  for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
     if (s.includes(i.req.runDir)) return "polvo's run folder";
     if (skipped(key, s)) continue;
     const hit = names.find((n) => namesPath(s, n));

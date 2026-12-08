@@ -8,6 +8,10 @@
 // replace with names, a subshell or group, a background `&`, a comment, an assignment, a
 // redirection other than to `/dev/null` or `2>&1`, an unclosed quote. A string check of the text,
 // like the rule it serves: a shell function or alias defined by an earlier command is not seen.
+//
+// The same split gives the words of any command line a control-file check reads (#387,
+// `wordsOutsideText`): every word but the value of a known text option, so a comment's body or a
+// commit's message may name a control file while the command's own paths are still read.
 
 /**
  * Commands that only read, by bare name (a path such as `./grep` may be anything). Their options
@@ -179,14 +183,10 @@ export function readOnlyArgv(argv: string[]): boolean {
   return reads(argv);
 }
 
-/**
- * True when `line` only reads: every command in it is a listed reader by its bare name, joined by
- * `|`, `&&`, `||`, `;` or a newline, with no redirection but to `/dev/null` or `2>&1`. False for
- * anything else, and for anything this cannot split whole.
- */
-export function readOnlyCommand(line: string): boolean {
+/** The line's simple commands, split at `|`, `||`, `&&`, `;` and newlines, or null. */
+function commandsOf(line: string): Token[][] | null {
   const all = tokens(line);
-  if (!all || all.length === 0) return false;
+  if (!all || all.length === 0) return null;
   const parts: Token[][] = [[]];
   for (const t of all) {
     if ("op" in t && ["|", "||", "&&", ";"].includes(t.op)) parts.push([]);
@@ -195,8 +195,81 @@ export function readOnlyCommand(line: string): boolean {
   // Only a `;` (or a newline) may end the line with nothing after it.
   const last = all[all.length - 1]!;
   if (parts[parts.length - 1]!.length === 0 && "op" in last && last.op === ";") parts.pop();
-  return parts.every((part) => {
-    const words = commandWords(part);
-    return !!words && reads(words);
-  });
+  return parts;
+}
+
+/**
+ * True when `line` only reads: every command in it is a listed reader by its bare name, joined by
+ * `|`, `&&`, `||`, `;` or a newline, with no redirection but to `/dev/null` or `2>&1`. False for
+ * anything else, and for anything this cannot split whole.
+ */
+export function readOnlyCommand(line: string): boolean {
+  const parts = commandsOf(line);
+  return (
+    !!parts &&
+    parts.every((part) => {
+      const words = commandWords(part);
+      return !!words && reads(words);
+    })
+  );
+}
+
+/**
+ * Options whose value is text a program only sends or stores, never a path it opens nor a command
+ * it runs (#387), by the program's bare name: `gh`'s bodies, titles and notes (any subcommand: no
+ * `gh` command takes a file under these names; `--body-file`, `-F` and `-f` are not text), and
+ * `git commit`'s message (`-F` is a file). Only the exact option, its value as the next word or
+ * after `=`; never an attached short value (`-bx`), and nothing after `--`.
+ */
+const TEXT_OPTIONS: { program: string; sub?: string; options: Set<string> }[] = [
+  { program: "gh", options: new Set(["--body", "-b", "--title", "-t", "--notes", "--raw-field"]) },
+  { program: "git", sub: "commit", options: new Set(["--message", "-m"]) },
+];
+
+/** `args` (a command's words, program first) without the values of its text options. */
+function withoutText(args: string[]): string[] {
+  const [program, sub] = args;
+  const known = TEXT_OPTIONS.find((t) => t.program === program && (t.sub === undefined || t.sub === sub));
+  if (!known) return args;
+  const out: string[] = [];
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]!;
+    if (a === "--") return [...out, ...args.slice(k)];
+    if (known.options.has(a.split("=", 1)[0]!) && a.includes("=")) continue;
+    out.push(a);
+    if (known.options.has(a) && k + 1 < args.length) k++;
+  }
+  return out;
+}
+
+/**
+ * The words of `line` a control-file check reads (#387): every word of every command, its
+ * redirections' targets included, with quotes removed, but not the value of a known text option
+ * (`TEXT_OPTIONS`): a comment's body or a commit's message may name a control file. Null where
+ * this cannot split the line whole (as `readOnlyCommand`: an expansion, a substitution, a glob, a
+ * subshell, a background `&`, any `<`, an unclosed quote), so the caller reads it as text. A string
+ * check, like the rule it serves: a program named `gh` earlier on the PATH, or an alias, is not seen.
+ */
+export function wordsOutsideText(line: string): string[] | null {
+  const parts = commandsOf(line);
+  if (!parts) return null;
+  const out: string[] = [];
+  for (const part of parts) {
+    const args: string[] = [];
+    let target = false;
+    for (const t of part) {
+      if ("op" in t) target = t.op !== "fd";
+      else if (target) {
+        out.push(t.word);
+        target = false;
+      } else args.push(t.word);
+    }
+    out.push(...withoutText(args));
+  }
+  return out;
+}
+
+/** `wordsOutsideText` for an argv run with no shell, word by word; null for a word with a NUL. */
+export function argvOutsideText(argv: string[]): string[] | null {
+  return argv.some((w) => w.includes("\0")) ? null : withoutText(argv);
 }

@@ -123,7 +123,13 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    redirection, `find -exec`/`-delete`/`-fprint*`, `rg --pre` or `rg --hostname-bin`; an argv
    not run through a shell is judged by its own words, `readOnlyArgv`) may name one in those fields and
    in a title that quotes the command; and a file change (`edit`, `delete`, `move`) that names a
-   path elsewhere is not judged by its title, since its paths decide;
+   path elsewhere is not judged by its title, since its paths decide. Any other `execute` call
+   whose every command field splits the same way is read by its words, redirection targets
+   included, instead of its text (#387, `wordsOutsideText`, `argvOutsideText`): the value of a
+   known text option is left out (`gh`'s `--body`/`-b`, `--title`/`-t`, `--notes`,
+   `--raw-field`; `git commit -m`/`--message`; never an attached `-bx`, nothing after `--`), so a
+   comment's body or a commit's message may name a control file, while every path the command
+   names is still read; a line it cannot split is read as text, as before;
 5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,

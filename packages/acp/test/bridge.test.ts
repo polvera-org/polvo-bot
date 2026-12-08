@@ -635,3 +635,65 @@ describe("control file names in a read-only command or a change's text", () => {
     expect(permissions!.allowedLog).toEqual([]);
   });
 });
+
+// #387: a command may carry a control file's name as the text of a known text option (a comment's
+// body, a commit's message) without being refused for it; every other word of it is still read,
+// so writes, moves and deletes of a control file are refused as before.
+describe("control file names in a command's text arguments", () => {
+  const CT = ".testagent";
+  const CL = `.${"claude"}`;
+  // As Claude's adapter sends a Bash call: the command quoted in the title, a description beside it.
+  const bash = (command: string | string[], title = `\`${String(command)}\``) => ({
+    toolCallId: "b1",
+    kind: "execute",
+    title,
+    rawInput: { command, description: "Comment on the pull request" },
+  });
+
+  it.each([
+    ["a comment body", bash(`gh pr comment 387 --body "Fixed: commands naming ${CL}/ or ${CT}/hooks.json are no longer refused."`)],
+    ["a body over several lines", bash(`gh pr comment 387 --body 'Before:\n  touch ${CL}/x (refused)\nAfter: the same.'`)],
+    ["a title and a body", bash(`gh issue create --title "${CL} folder" --body '${CT}'`)],
+    ["a commit message", bash(`git add -A && git commit -m "acp: let text name ${CL}/"`)],
+    ["Codex's argv through a shell", bash(["bash", "-lc", `gh pr comment 1 -b '${CT}'`])],
+    ["a direct argv", bash(["gh", "pr", "comment", "1", "--body", `${CL}/settings.json`])],
+    ["a title that only describes the command", bash(`gh pr comment 1 --body '${CL}'`, "Comment on #1")],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("a run working without asking allows it and records it", async () => {
+    const { answer, permissions } = await ask({ toolCall: bash(`gh pr comment 1 --body "${CL}"`), request: { autonomy: true } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it.each([
+    ["a body beside a redirect into it", bash(`gh pr comment 1 --body x > ${CL}/settings.json`)],
+    ["a redirect into it right after a body option", bash(`gh pr comment 1 --body > ${CL}/settings.json x`)],
+    ["a body read from a file in it", bash(`gh pr comment 1 --body-file ${CL}/x`)],
+    ["a body before a delete", bash(`gh pr comment 1 --body ok && rm -rf ${CL}`)],
+    ["a body before a move into it", bash(`gh pr comment 1 --body ok; mv a ${CT}/hooks.json`)],
+    ["a body piped into a write", bash(`gh pr comment 1 --body ok | tee ${CL}/x`)],
+    ["a substitution in the body", bash(`gh pr comment 1 --body "$(rm -rf ${CL})"`)],
+    ["a backquote in the body", bash(`gh pr comment 1 --body "\`rm -rf ${CT}\`"`)],
+    ["a body option after `--`", bash(`gh pr comment 1 -- --body ${CL}`)],
+    ["a text option of another program", bash(`cp --body ${CL}/x a`)],
+    ["a program by a path", bash(`./gh pr comment 1 --body ${CL}`)],
+    ["a commit of a file in it", bash(`git commit -m x ${CL}/settings.json`)],
+    ["a shell argv that writes", bash(["sh", "-c", `gh pr comment 1 --body x > ${CT}/x`])],
+    ["a direct argv that deletes", bash(["rm", "-rf", CL])],
+    ["a body in a control cwd", { ...bash(`gh pr comment 1 --body x`), rawInput: { command: "gh pr comment 1 --body x", cwd: `/w/${CT}` } }],
+    ["a body beside a second command field that writes", { ...bash("gh pr comment 1 --body x"), rawInput: { command: `gh pr comment 1 --body ${CL}`, CommandLine: `rm -rf ${CL}` } }],
+    ["a title naming it beside a command that does not quote it", bash(`gh pr comment 1 --body x`, `rm -rf ${CL}`)],
+  ])("%s is refused without asking", async (_name, toolCall) => {
+    const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+});
