@@ -223,9 +223,11 @@ it, and every change is in the audit log. Agents work without asking by default:
 space's owner creates starts with it on where its harness allows it, whether made in the editor,
 added from the Market, made by setup or kept as a copy on an update (`autonomyByDefault` in
 `apps/api/src/agent-autonomy.ts`, audited as the owner's). A member's new agent starts with it off,
-as does a copy of an agent that is off. An agent added with no person behind the act (a routine's
-or a plugin tool's need, `unattendedAutonomy`) keeps the older rule: on for a core catalog agent
-with direct chat, off for a plugin's own agents. GitHub's runs use the core agents Vero
+as does a copy of an agent that is off. An agent added as a routine's or a plugin tool's need
+(`unattendedAutonomy`) still keeps the older rule, whoever installed or reset the routine or enabled
+the plugin: on for a core catalog agent with direct chat, off for a plugin's own agents, with no
+audit row. So a member's routine install can still add an agent that works without asking; making
+these paths follow the owner rule is #390. GitHub's runs use the core agents Vero
 (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never work without
 asking. A bundle update never writes the switch, and existing agents were not changed when the
 default moved (2026-11-23) or widened to every creation path (#372).

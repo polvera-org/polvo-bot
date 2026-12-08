@@ -1,6 +1,6 @@
 // "Work without asking" on every path that creates an agent (#372): a person's own add follows
 // `autonomyByDefault` (on for the space's owner where the harness allows it, off for a member), and
-// is audited; a path with no person behind it keeps its old rule; nothing an update does changes
+// is audited; a routine's or a plugin tool's need keeps its old rule (#390); nothing an update does changes
 // the setting of an agent that exists. The agents route itself is in `autonomy.test.ts`, setup in
 // `auth.test.ts`.
 import { addMember, listAudit } from "@polvo/db";
@@ -113,7 +113,7 @@ describe.skipIf(!reachable)("work without asking on every creation path", () => 
     expect((await agent(id)).autonomy).toBe(true);
   });
 
-  it("an add with no person behind it (a routine's or a plugin tool's need) keeps its old rule", async () => {
+  it("an add for a routine's or a plugin tool's need keeps its old rule (#390)", async () => {
     // As GitHub's tool asking for its core reviewer (`BundledAgents`): a core chat agent, on.
     const ref = await w.spaceRef(space);
     const { agents } = await w.app.polvoMarket.bundleDeps(ref, { pluginId: "bundles", key: "core/wren", agents: ["core/wren"], skills: [] }, { forPlugin: true });

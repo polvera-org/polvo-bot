@@ -49,10 +49,12 @@ export async function installSkill(tx: AgentOps, src: Source, key: string): Prom
 export type NewAgentAutonomy = (src: Source, e: BundledAgent) => boolean;
 
 /**
- * The setting of a core agent added with no person behind the act: a routine's or a plugin tool's
- * need (`bundleDeps`, `BundledAgents`). Kept as it was before #372: on for a core agent with
- * direct chat, off for a plugin's own. Whether it should follow `autonomyByDefault` is asked on
- * #372. A person's own add (the marketplace, setup) uses `autonomyByDefault`.
+ * The setting of an agent added as a routine's or a plugin tool's need (`bundleDeps`,
+ * `BundledAgents`): a routine install or reset and a plugin enable still use it, whoever did them,
+ * so a member's routine install can still add a core chat agent with it on and no audit row. Kept
+ * as it was before #372: on for a core agent with direct chat, off for a plugin's own. Making these
+ * paths follow `autonomyByDefault` is #390. A person's Market add, copy and setup use
+ * `autonomyByDefault`.
  */
 export const unattendedAutonomy: NewAgentAutonomy = (src, e) => src.plugin === MARKET_PLUGIN && e.directChat;
 

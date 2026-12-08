@@ -60,9 +60,10 @@ or a plugin's listing). A member's add comes with it off, until the owner turns 
 on an update makes the copy a new agent of whoever kept it: on for the owner's copy, unless the
 agent it copies is off; off for a member's. The owner's add that turns it on is in the audit log.
 
-An agent added with no person behind the act keeps the older rule: a core agent you chat with is
-on, a plugin's own agent is off. That is a routine's agent added as the routine needs it, and an
-agent a plugin's tool asks for. GitHub's reviews run as Vero (`core/wren`) and its fixes as Ayan
+An agent added as a routine's or a plugin tool's need still keeps the older rule, whoever
+installed or reset the routine or enabled the plugin: a core agent you chat with is on, a plugin's
+own agent is off. So a member's routine install can still add an agent that works without asking
+(#390 makes these follow the owner rule). GitHub's reviews run as Vero (`core/wren`) and its fixes as Ayan
 (`core/bram`), core agents the plugin installs when they are missing; their GitHub runs are
 untrusted and never work without asking, whatever the switch says.
 

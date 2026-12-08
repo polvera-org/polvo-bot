@@ -304,7 +304,7 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry, byOwner: boolean)
       weeklyLimitUsd: t.agent.weeklyLimitUsd ?? null,
       canLead: t.agent.canLead ?? false,
       // As the API (#372): the owner's own add works without asking (the mock's user is the
-      // owner); an add with no person behind it keeps the old rule, on for a core chat agent.
+      // owner); a routine's or plugin's need keeps the old rule, on for a core chat agent (#390).
       autonomy: byOwner || (!e.pluginId && (t.agent.directChat ?? true)),
       isBundled: true,
       bundledVersion: version,
