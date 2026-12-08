@@ -18,7 +18,7 @@ import {
   useToast,
   type StatusTone,
 } from "@polvo/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import {
@@ -299,11 +299,19 @@ export function Picture({
   alt,
   width,
   height,
+  details,
+  className,
+  onError,
 }: {
   url: string;
   alt: string;
   width?: number | null | undefined;
   height?: number | null | undefined;
+  /** Said under the full-size picture: where it came from (a picture an agent read). */
+  details?: ReactNode;
+  className?: string | undefined;
+  /** It could not be loaded. */
+  onError?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const label = alt || "Picture";
@@ -311,14 +319,22 @@ export function Picture({
     <>
       <button
         type="button"
-        className="chat-picture"
+        className={className ? `chat-picture ${className}` : "chat-picture"}
         aria-label={`Open picture: ${label}`}
         onClick={() => setOpen(true)}
       >
-        <img src={url} alt={label} loading="lazy" {...(width && height ? { width, height } : {})} />
+        <img
+          src={url}
+          alt={label}
+          loading="lazy"
+          decoding="async"
+          {...(width && height ? { width, height } : {})}
+          {...(onError ? { onError } : {})}
+        />
       </button>
       <Dialog open={open} onClose={() => setOpen(false)} title={label} size="lg">
         <img className="chat-picture__full" src={url} alt={label} />
+        {details}
       </Dialog>
     </>
   );

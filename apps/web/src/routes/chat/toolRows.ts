@@ -1,4 +1,4 @@
-import type { StepKind, ToolDiff } from "@polvo/shared";
+import { runImageType, type StepKind, type ToolDiff } from "@polvo/shared";
 
 import { lineDiff, type DiffLine } from "../../lib/diff";
 import {
@@ -33,7 +33,18 @@ export interface FoldEntry {
   id: string;
   steps: StepEntry[];
 }
-export type RowEntry = StepEntry | FoldEntry;
+/**
+ * Pictures the agent read one after another, shown, not folded (#343): one picture open at
+ * first, more as a grid. `runId`: the run whose folders they are served from.
+ */
+export interface ImagesEntry {
+  kind: "images";
+  /** The first read's id: the grid keeps it while it grows. */
+  id: string;
+  runId: string;
+  steps: StepEntry[];
+}
+export type RowEntry = StepEntry | FoldEntry | ImagesEntry;
 
 export type TurnBlock =
   | { kind: "part"; part: RunPart; first: boolean; last: boolean }
@@ -104,6 +115,49 @@ export function foldRun(run: readonly StepEntry[], growing: boolean): RowEntry[]
   return out;
 }
 
+/**
+ * The picture a read call looked at, or null when it is not one. The one place that tells: every
+ * harness reports a read as kind `read` (its own name, or ACP's kind) with the file in its input
+ * (`pathOf`), and the file's extension says whether it is a picture (`runImageType`).
+ */
+export function imagePathOf(step: WorkStep): string | null {
+  if (step.kind !== "read") return null;
+  const path = pathOf(step);
+  return path && runImageType(path) ? path : null;
+}
+
+/** A picture read that worked: the only kind shown as a picture. */
+const shownPicture = (e: StepEntry): boolean =>
+  e.state === "done" && e.step.ok === true && imagePathOf(e.step) !== null;
+
+/**
+ * One list of calls with its pictures drawn: each run of pictures read one after another is one
+ * `images` entry, and the calls between them fold by `foldRun`. Only the list's last stretch can
+ * still be growing.
+ */
+function withPictures(run: readonly StepEntry[], growing: boolean, runId: string): RowEntry[] {
+  const out: RowEntry[] = [];
+  let calls: StepEntry[] = [];
+  let pictures: StepEntry[] = [];
+  const flushPictures = () => {
+    if (pictures.length > 0) out.push({ kind: "images", id: pictures[0]!.step.id, runId, steps: pictures });
+    pictures = [];
+  };
+  for (const entry of run) {
+    if (shownPicture(entry)) {
+      if (calls.length > 0) out.push(...foldRun(calls, false));
+      calls = [];
+      pictures.push(entry);
+    } else {
+      flushPictures();
+      calls.push(entry);
+    }
+  }
+  flushPictures();
+  if (calls.length > 0) out.push(...foldRun(calls, growing));
+  return out;
+}
+
 /** The turn, in order: parts, and lists of calls folded where the rule says. */
 export function turnBlocks(view: RunView): TurnBlock[] {
   const items = turnItems(view);
@@ -117,7 +171,7 @@ export function turnBlocks(view: RunView): TurnBlock[] {
   let run: StepEntry[] = [];
   const close = (growing: boolean) => {
     if (run.length === 0) return;
-    blocks.push({ kind: "rows", id: run[0]!.step.id, rows: foldRun(run, growing) });
+    blocks.push({ kind: "rows", id: run[0]!.step.id, rows: withPictures(run, growing, view.runId) });
     run = [];
   };
   items.forEach((item, i) => {
