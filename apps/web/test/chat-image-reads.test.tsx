@@ -160,6 +160,8 @@ describe("drawing them", () => {
     const row = screen.getByTestId("tool-images");
     const head = within(row).getAllByRole("button")[0]!;
     expect(head).toHaveAttribute("aria-expanded", "true");
+    // Said as done, like the grid: it looked at it.
+    expect(head).toHaveTextContent(/^Looked at home\.png/);
     const img = within(row).getByRole("img");
     expect(img.getAttribute("src")).toBe(
       "/api/runs/r/image?path=%2Fw%2Fshots%2Fhome.png&space=00000000-0000-4000-8000-00000000000a",
@@ -187,6 +189,9 @@ describe("drawing them", () => {
     expect(dialog).toHaveAccessibleName("c.png");
     expect(within(dialog).getByRole("img")).toHaveAttribute("src", expect.stringContaining("path=%2Fw%2Fshots%2Fc.png"));
     expect(dialog).toHaveTextContent("/w/shots/c.png");
+    // Facts wrap after their dot, never before it: no line starts with "·".
+    const facts = within(dialog).getByTestId("tool-facts");
+    for (const item of facts.children) expect(item.textContent?.trim().startsWith("·"), item.textContent ?? "").toBe(false);
   });
 
   it("says so in words when a picture cannot be shown, and keeps its path", () => {

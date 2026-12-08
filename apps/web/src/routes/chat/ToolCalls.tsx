@@ -20,7 +20,7 @@ import {
   ToolRows,
   type IconGlyph,
 } from "@polvo/ui";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useRunImage } from "../../api";
 import { skillTitle } from "../../lib/skills";
@@ -125,17 +125,24 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The quiet last line: "Exit 0 · 15 min · in polvo-bot · Bash". Bad facts are flame. */
+/**
+ * The quiet last line: "Exit 0 · 15 min · in polvo-bot · Bash". Bad facts are flame. Each dot
+ * stays with the fact before it, so a line that wraps starts with a fact, not a dot.
+ */
 function Facts({ items }: { items: readonly (readonly [ReactNode, boolean?] | null)[] }) {
   const shown = items.filter((i): i is readonly [ReactNode, boolean?] => i !== null && i[0] !== "");
   if (shown.length === 0) return null;
   return (
     <p className="tool-facts" data-testid="tool-facts">
       {shown.map(([fact, bad], i) => (
-        <Fragment key={i}>
-          {i > 0 ? <span aria-hidden="true">·</span> : null}
+        <span key={i}>
           <span className={bad ? "tool-facts__bad" : undefined}>{fact}</span>
-        </Fragment>
+          {i < shown.length - 1 ? (
+            <span className="tool-facts__sep" aria-hidden="true">
+              ·
+            </span>
+          ) : null}
+        </span>
       ))}
     </p>
   );
@@ -528,7 +535,7 @@ function ImagesRow({ entry, rows }: { entry: ImagesEntry; rows: OpenRows }) {
   return (
     <ToolRow
       icon={one ? ImageIcon : ImagesIcon}
-      words={one ? one.summary : `Looked at ${steps.length} pictures`}
+      words={one ? `Looked at ${fileName(imagePathOf(one) ?? "")}` : `Looked at ${steps.length} pictures`}
       meta={
         one ? (
           rowMeta(one, "done", 0)

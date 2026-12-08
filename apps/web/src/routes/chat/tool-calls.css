@@ -66,6 +66,9 @@
 .tool-facts code {
   font-family: inherit;
 }
+.tool-facts__sep {
+  margin-left: var(--polvo-space-2);
+}
 .tool-facts__bad {
   color: var(--polvo-danger);
 }
