@@ -31,20 +31,22 @@ entry.
 Never the user's `~/.pi`. HOME and pi's agent dir are per run, so two runs of one space never
 share a `models.json` or `mcp.json`; sessions and skills are per space.
 
-| Path                          | Mode                  | Owner           | What                                                               |
-| ----------------------------- | --------------------- | --------------- | ------------------------------------------------------------------ |
-| `<runDir>/pi-user`            | 2770                  | host, run group | HOME (pi writes nothing there when given `--agent-dir`)            |
-| `<runDir>/pi-agent`           | 3770 (sticky)         | host, run group | `--agent-dir`; pi adds its own `auth.json` and `models-store.json` |
-| `pi-agent/models.json`        | 0640                  | host, run group | only with `req.modelProxy`; no secret in it (#313)                 |
-| `pi-agent/mcp.json`           | 0600                  | run user        | only with `req.mcp`; holds the MCP token                           |
-| `pi-agent/system.md`          | 0640                  | host, run group | `req.instructions`, for `--append-system-prompt`                   |
-| `<runDir>/pi-ext`             | 2750                  | host, run group | the gate extension's folder                                        |
-| `pi-ext/gate.mjs`             | 0640                  | host, run group | `-e <gate.mjs>`, loaded after `builtin:mcp`                        |
-| `<stateDir>/pi/sessions`      | 2770                  | host, run group | `--session-dir`, kept across runs                                  |
-| `<stateDir>/pi/skills/<hash>` | 2750 (`skills/` 2710) | host, run group | `--skill <dir>`, placed by `@polvo/acp`'s `placeSkillFiles`        |
+| Path                          | Mode                  | Owner           | What                                                                             |
+| ----------------------------- | --------------------- | --------------- | -------------------------------------------------------------------------------- |
+| `<runDir>/pi-user`            | 2770                  | host, run group | HOME (pi writes nothing there when given `--agent-dir`); none for a computer run |
+| `<runDir>/pi-agent`           | 3770 (sticky)         | host, run group | `--agent-dir`; pi adds its own `auth.json` and `models-store.json`               |
+| `pi-agent/bin`                | 2750, empty           | host, run group | pi's `getBinDir()`: first on its commands' PATH, where it looks for `fd`/`rg`    |
+| `pi-agent/models.json`        | 0640                  | host, run group | only with `req.modelProxy`; no secret in it (#313)                               |
+| `pi-agent/mcp.json`           | 0600                  | run user        | only with `req.mcp`; holds the MCP token                                         |
+| `pi-agent/system.md`          | 0640                  | host, run group | `req.instructions`, for `--append-system-prompt`                                 |
+| `<runDir>/pi-ext`             | 2750                  | host, run group | the gate extension's folder                                                      |
+| `pi-ext/gate.mjs`             | 0640                  | host, run group | `-e <gate.mjs>`, loaded after `builtin:mcp`                                      |
+| `<stateDir>/pi/sessions`      | 2770                  | host, run group | `--session-dir`, kept across runs                                                |
+| `<stateDir>/pi/skills/<hash>` | 2750 (`skills/` 2710) | host, run group | `--skill <dir>`, placed by `@polvo/acp`'s `placeSkillFiles`                      |
 
 The agent dir is sticky: pi writes its own files in it, but the run user cannot remove or replace
-the host's (`models.json`, `system.md`), so a run cannot point its model traffic elsewhere.
+the host's (`models.json`, `system.md`, `bin`), so a run cannot point its model traffic elsewhere.
+It is made closed (0700) and opened only once `bin` and the host's files are in it.
 
 Without a `stateDir`, sessions go to `<runDir>/pi-sessions` and skills to `<runDir>/pi-skills`,
 both removed with the run (so such a run cannot be resumed). A fork reads the original from
@@ -106,7 +108,7 @@ authType?}`, exit 0 `ready`, 1 `not_ready` (`credentials_not_configured`,
 `--no-context-files` and `--no-tools` on a summary, `--no-session` without a state folder. Tools:
 `read,grep,find,ls` for a read run, `read,bash,edit,write,grep,find,ls` for an edit run, each
 followed by `mcp__polvo__*` when polvo's tools are on (a list without it drops them). Env: the
-run's own, HOME = `pi-user`, `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, the proxy token (else the
+run's own, HOME = `pi-user` (a computer run keeps the computer's), `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, the proxy token (else the
 provider's key variable), `POLVO_ALLOWED_APP_TOOLS` and `POLVO_SESSION_CWD` for the gate. No
 secret is ever on the command line.
 
@@ -117,8 +119,8 @@ untrusted, read-only (anything but a read tool), or the call names `.pi`, `.clau
 folder; allowed without a card for a read inside the run's folders (workdir, extra folders,
 memory, shared folder, skills) and for an edit or write inside memory or the shared folder;
 allowed and noted with `req.autonomy`; else the owner is asked through `RunPermissions` (absent:
-refused). Any other dialog pi opens is cancelled. Untrusted runs, computer runs and an unknown
-permission are refused before anything starts (`retry: false`).
+refused). Any other dialog pi opens is cancelled. Untrusted runs and an unknown permission are
+refused before anything starts (`retry: false`).
 
 The driver sends `get_state` (the session file, reported as the conversation id before any text,
 except for a fork, whose copy is removed with the run), then the prompt (the run's context first,
@@ -154,25 +156,52 @@ spend:
 - The probe's `pi auth check` was ready with a key in its variable, and said what to do without
   one.
 
-## Computer runs: refused (#345)
+## Computer runs (#345)
 
 On a server with the agent's computer on (`POLVO_COMPUTER=on`), the runs of an agent that works
-without asking are computer runs, and pi refuses every one before it starts (`piRefusal`). Such an
-agent cannot use pi there; one that asks before acting can. What stands in the way, read in pi
-1.8.0's own code (`dist/utils/shell.js`, `dist/config.js`):
+without asking are computer runs, and pi takes them as `@polvo/acp` takes one
+(`checkComputerLaunch`, called from `prepareWith`): pi's entry must lie under the harness root
+(`/opt/polvo-harness`; `..` is folded first), `node` outside every folder the run can write, and
+the engine's env reaches pi unchanged (HOME, PATH with `/opt/polvo/agent/bin` first, git, egress
+proxy and broker variables). Anything else is refused before the spawn, `retry: false`. The gate
+is the same: with `req.autonomy` a command is allowed and noted, never asked.
 
-- pi's `bash` runs commands with its own environment and `<agent dir>/bin` put first on PATH
-  (`getShellEnv`, `getBinDir`). The agent dir is `<runDir>/pi-agent`, which the run user can write
-  (3770), so a command could put a program there in front of the agent's shims (`git`, `gh`).
-- HOME is `pi-user`, the run's own, not the computer's (tool homes, `~/.gitconfig`). Giving pi the
-  computer's HOME needs a check that pi reads nothing there when given `--agent-dir`, as was done
-  for Antigravity.
-- The launch (`node` and pi's entry) is not checked the way `@polvo/acp` checks a computer run's
-  (`checkComputerLaunch`): the pinned entry from the harness root, `node` outside the run's folders,
-  the engine's env unchanged.
+What made this safe to allow, read in pi 1.8.0's own code:
+
+- **pi's bin folder.** pi puts `<agent dir>/bin` first on PATH for every `bash` command
+  (`dist/utils/shell.js`, `getShellEnv`) and looks there first for `fd` and `rg` (`find`, `grep`;
+  `dist/utils/tools-manager.js`, `getToolPath`). On every run, computer or not, polvo makes it
+  empty, the host's, 2750, before the agent dir opens to the run's group: the run user cannot write
+  in it, and the sticky agent dir keeps it from being removed or renamed (the run folder itself is
+  the host's, 0710). So entry 0 of PATH is always an empty folder and the agent's shims come
+  next. `migrateToolsToBin` (`dist/migrations.js`) does nothing without `<agent dir>/tools`, and
+  `PI_OFFLINE=1` stops downloads. Cleanup needs no change: the run user's pass leaves `bin`, the
+  host's pass removes it.
+- **HOME.** A computer run gets no `pi-user` (`PiRunFiles.home` null) and keeps the computer's
+  HOME, never emptied or removed. With `--agent-dir`, pi reads its config, auth, models, MCP and
+  AGENTS.md from the agent dir only (`getAgentDir`, `dist/config.js`), and `--no-skills` drops
+  `~/.agents/skills`. `test/live/computer.test.ts` plants decoys of all of them in HOME and checks
+  none is loaded or run.
+
+Known: pi's commands get pi's whole environment, so a computer run's commands can read the run's
+model proxy token (`POLVO_MODEL_PROXY_TOKEN`), as a standard run's can.
+
+### Checked live against pi 1.8.0 (#345)
+
+2026-12-08, `POLVO_PI_LIVE_BIN=<pinned pi>/dist/bundle/cli.js pnpm --filter @polvo/plugin-pi exec
+vitest run test/live/computer.test.ts`: the harness drives the pinned CLI against a loopback fake
+of Anthropic's streaming API (as the model proxy) and of polvo's MCP endpoint; zero spend. A
+`bash` call, allowed and noted under `autonomy` with nobody asked, printed the computer's HOME,
+`PATH=<runDir>/pi-agent/bin:<the engine's PATH>`, the broker and proxy variables, the agent's shim
+`git` ahead of the system's, and an empty 2750 bin folder. Decoys in HOME
+(`~/.pi/agent/{settings,models,auth,mcp}.json`, `AGENTS.md`, `extensions/decoy.js`,
+`~/.agents/skills/decoy/SKILL.md`) were not loaded and did not run. With `--agent-dir`,
+`--no-extensions` and `--no-skills` taken out of pi's command line, the same test saw the decoy
+models.json take the model traffic and the decoy extension and MCP server run. The run user was
+the test's own (no `setpriv`), so the bin folder's owner was that user too.
 
 ## Not checked yet
 
 A real provider (owner-gated paid run, #301), pi's real idle timeout for a held MCP call, OAuth
-sign-ins (off in v1), Sandcrab mounts, and a run as its own run user (the live check above ran
+sign-ins (off in v1), Sandcrab mounts, and a run as its own run user (the live checks above ran
 as the host's user, without isolation; the modes are unit-tested).

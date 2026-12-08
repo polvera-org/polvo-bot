@@ -50,7 +50,7 @@ uninstalls; `polvo upgrade` and `polvo rollback` are in `deploy/workspace/polvo`
 
 Agents work in their own computer with real `git` and `gh`, in place of a long list of special
 tools; every harness that can work without asking gets it (Claude Code, Codex, Antigravity,
-crabagent on its default backend; pi not yet, #345). A pull request is the place where you review;
+crabagent on its default backend, pi). A pull request is the place where you review;
 the merge is yours. Later steps move the agents into
 a box of their own, apart from the app and its secrets (the Sandcrab sandbox), and let you approve
 the system packages an agent asks for. Until then, Codex and Antigravity agents that work without
