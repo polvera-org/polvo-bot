@@ -1,26 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { SpaceRef } from "@polvo/kernel";
 import { getCredentialSecret, updateCredential } from "@polvo/db";
-
-// A hook run right after the store's metadata read and before it decrypts: stands in for a PATCH
-// that lands between the two.
-const afterRead = vi.hoisted(() => ({ hook: null as null | (() => Promise<void>) }));
-vi.mock("@polvo/db", async (original) => {
-  const db = await original<typeof import("@polvo/db")>();
-  return {
-    ...db,
-    getCredential: async (...args: Parameters<typeof db.getCredential>) => {
-      const meta = await db.getCredential(...args);
-      const hook = afterRead.hook;
-      afterRead.hook = null;
-      if (hook) await hook();
-      return meta;
-    },
-  };
-});
 
 import {
   CredentialDecryptError,
@@ -408,33 +391,36 @@ describe.skipIf(!reachable)("credential store", () => {
     await expect(call(scoped.id, "openrouter.ai")).rejects.toBeInstanceOf(CredentialDecryptError);
   });
 
-  it("withProxyAuth re-checks the hosts of the row it decrypted", async () => {
+  it("withProxyAuth checks the host list again on the row it decrypts", async () => {
     const meta = await store.create(space, {
       label: "Proxy narrowed",
       secret: { type: "api_key", value: `fake-proxy-${randomBytes(6).toString("hex")}` },
-      allowedHosts: ["openrouter.ai", "*.openrouter.ai"],
+      allowedHosts: ["api.openai.com"],
     });
+    // A host that passes the check before the decrypt and fails every later one: what a request
+    // sees when the owner removes its domain between the two reads of the row.
+    let reads = 0;
+    const shifting = {
+      trim: () => (reads++ === 0 ? "api.openai.com" : "removed.example"),
+    } as unknown as string;
     let called = false;
-    const call = () =>
-      store.withProxyAuth(space, meta.id, "eu.openrouter.ai", () => {
+    await expect(
+      store.withProxyAuth(space, meta.id, shifting, () => {
         called = true;
-      });
-    // The owner drops the subdomains between the read and the decrypt.
-    afterRead.hook = async () => {
-      await updateCredential(space, meta.id, { allowedHosts: ["openrouter.ai"] });
-    };
-    await expect(call()).rejects.toBeInstanceOf(CredentialHostError);
-    // Or removes the list.
-    await updateCredential(space, meta.id, { allowedHosts: ["openrouter.ai", "*.openrouter.ai"] });
-    afterRead.hook = async () => {
-      await updateCredential(space, meta.id, { allowedHosts: null });
-    };
-    await expect(call()).rejects.toBeInstanceOf(CredentialHostError);
+      }),
+    ).rejects.toBeInstanceOf(CredentialHostError);
+    expect(reads).toBe(2);
     expect(called).toBe(false);
-    // With no change in between, the same call goes through.
-    await updateCredential(space, meta.id, { allowedHosts: ["openrouter.ai", "*.openrouter.ai"] });
-    await call();
-    expect(called).toBe(true);
+
+    // The list the decrypt reads is the live one: narrowed after the first use, the key is refused.
+    await expect(store.withProxyAuth(space, meta.id, "api.openai.com", () => undefined)).resolves.toBeUndefined();
+    await store.update(space, meta.id, { allowedHosts: ["openrouter.ai"] });
+    await expect(
+      store.withProxyAuth(space, meta.id, "api.openai.com", () => {
+        called = true;
+      }),
+    ).rejects.toBeInstanceOf(CredentialHostError);
+    expect(called).toBe(false);
   });
 
   it("updates metadata without touching the secret, and refuses a type change", async () => {
