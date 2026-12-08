@@ -1,3 +1,4 @@
+import { ArrowCircleUpIcon } from "@phosphor-icons/react/dist/csr/ArrowCircleUp";
 import { BellIcon } from "@phosphor-icons/react/dist/csr/Bell";
 import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
 import { FadersIcon } from "@phosphor-icons/react/dist/csr/Faders";
@@ -176,6 +177,14 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         icon: house(FadersIcon),
         keywords: "advanced expert limits checks",
         scope: "space",
+      },
+      {
+        to: "/settings/updates",
+        label: "Updates",
+        gloss: "Official releases, and pre-releases for testing",
+        icon: house(ArrowCircleUpIcon),
+        keywords: "update upgrade release version pre-release",
+        scope: "server",
       },
       {
         to: "/settings/about",

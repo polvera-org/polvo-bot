@@ -1,5 +1,5 @@
 // What the guard puts on a request, and the small helpers every route uses to read it.
-import { getMembership } from "@polvo/db";
+import { getBootstrap, getMembership } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import type { FastifyRequest } from "fastify";
 
@@ -53,4 +53,15 @@ export async function requireSpaceOwner(req: FastifyRequest, message: string): P
   const space = spaceOf(req);
   const member = await getMembership(space.id, user.id);
   if (member?.role !== "owner") throw new ApiError("forbidden", message);
+}
+
+/**
+ * Refuses (403) unless the signed-in person owns this install: the account first-run setup made
+ * (the bootstrap row's owner), whoever that is. Host-level acts (updating the server, its walls'
+ * report) are the install owner's, not a space owner's.
+ */
+export async function requireInstanceOwner(req: FastifyRequest, message: string): Promise<void> {
+  const user = userOf(req);
+  const claim = await getBootstrap();
+  if (!claim?.ownerUserId || claim.ownerUserId !== user.id) throw new ApiError("forbidden", message);
 }

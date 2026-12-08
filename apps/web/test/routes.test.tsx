@@ -83,6 +83,7 @@ describe("route smoke tests (mock transport)", () => {
   it("settings: keys & logins", () => expectView("/settings/credentials", "Keys & logins"));
   it("settings: spending", () => expectView("/settings/budgets", "Spending"));
   it("settings: about", () => expectView("/settings/about", "About"));
+  it("settings: updates", () => expectView("/settings/updates", "Updates"));
   it("settings: network and safety checks", () =>
     expectView("/settings/security", "Network and safety checks"));
   it("settings: AI connection", () => expectView("/settings/ai", "AI connection"));

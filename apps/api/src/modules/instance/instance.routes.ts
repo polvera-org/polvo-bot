@@ -44,7 +44,7 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../../app.js";
 import { authHeaders } from "../../auth.js";
 import { DEFAULT_AUTH_RATE_LIMIT } from "../../config.js";
-import { spaceOf, userOf } from "../../http/context.js";
+import { requireInstanceOwner, spaceOf, userOf } from "../../http/context.js";
 import { ApiError, errorBody } from "../../http/errors.js";
 import {
   ACCOUNT_FAILURE_LIMIT,
@@ -225,9 +225,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/instance/isolation",
     { config: none, schema: { response: { 200: isolationReportSchema } } },
     async (req): Promise<IsolationReportDto> => {
-      const user = userOf(req);
-      const claim = await getBootstrap();
-      if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can see this.");
+      await requireInstanceOwner(req, "Only the owner can see this.");
       const report = deps.isolation?.report() ?? ISOLATION_NOT_RUN;
       return deps.sandcrab ? { ...report, sandcrab: await deps.sandcrab.status() } : report;
     },

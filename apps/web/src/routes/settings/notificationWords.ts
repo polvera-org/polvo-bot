@@ -1,5 +1,6 @@
 import type { StatusTone } from "@polvo/ui";
 
+import { ago } from "../../lib/dates";
 import type { PushEnv } from "../../lib/push";
 
 /**
@@ -63,17 +64,6 @@ export function deviceLine(d: { createdAt: string; lastSentAt: string | null }, 
   const added = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(d.createdAt));
   if (!d.lastSentAt) return `Added ${added}. Nothing sent yet.`;
   return `Added ${added}. Last one ${ago(Date.parse(d.lastSentAt), now)}.`;
-}
-
-function ago(at: number, now: number): string {
-  const s = Math.max(0, Math.round((now - at) / 1000));
-  if (s < 60) return "just now";
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  const days = Math.round(h / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
 /** The toast after "Send a test". */

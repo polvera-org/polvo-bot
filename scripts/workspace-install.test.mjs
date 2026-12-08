@@ -3639,6 +3639,33 @@ test("version_newer: install.sh's, polvo's and restore.sh's copies are the same,
   }
 });
 
+test("version_newer agrees with the app's compareVersions on the shared table (scripts/fixtures/version-order.json)", () => {
+  const ours = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8").match(/^version_newer\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
+  assert.ok(ours, "no version_newer in polvo");
+  const { cases } = JSON.parse(readFileSync(path.join(ROOT, "scripts/fixtures/version-order.json"), "utf8"));
+  assert.ok(cases.length > 20);
+  // One bash for the whole table: a line of 1 (newer) or 0 per case.
+  const script = `${ours}\n${cases.map((c) => `if version_newer ${JSON.stringify(c.a)} ${JSON.stringify(c.b)}; then echo 1; else echo 0; fi`).join("\n")}`;
+  const r = spawnSync("/bin/bash", ["-c", script], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    r.stdout.trim().split("\n").map((l, i) => `${cases[i].a} ${cases[i].b} ${l === "1"}`),
+    cases.map((c) => `${c.a} ${c.b} ${c.newer}`),
+  );
+});
+
+test("polvo has what Settings › Updates tells the owner to run: upgrade --branch/--sha and the polvo-update units", () => {
+  // apps/web's UpdatesSettings.tsx (cliFor, the stuck hints) and apps/api's update.routes.ts
+  // (cliOf) give these to an install; they must not drift from the CLI.
+  const text = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8");
+  // The usage has one `polvo upgrade` line per form; the pre-release form names both flags.
+  const usage = text.match(/^#\s+polvo upgrade --branch .*$/m)?.[0];
+  assert.ok(usage, "no `polvo upgrade --branch` line in polvo's usage");
+  assert.match(usage, /--sha\b/);
+  for (const unit of ["polvo-update.path", "polvo-update.service"])
+    assert.ok(existsSync(path.join(ROOT, "deploy/workspace", unit)), `deploy/workspace/${unit} is missing`);
+});
+
 test("restore.sh's version_ge orders release candidates and the final release as polvo does", () => {
   const text = readFileSync(path.join(ROOT, "deploy/workspace/restore.sh"), "utf8");
   const fns = ["version_newer", "version_ge"].map((n) => {
