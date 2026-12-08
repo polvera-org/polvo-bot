@@ -1208,9 +1208,10 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
 - **No `pull_request_target`, `workflow_run` or `issue_comment`**: none of the events that run
   with the base branch's rights on someone else's input.
 - **Pinned.** Every action is pinned by full commit SHA and the Postgres image by digest.
-  Dependabot proposes updates monthly, in one PR into `dev`.
+  Dependabot proposes updates monthly, in one PR into the default branch (the current version
+  branch).
 - **Caches are scoped by ref.** A PR's turbo and pnpm caches belong to its own merge ref, so
-  `dev` and `main` cannot restore a cache a PR wrote.
+  a version branch and `main` cannot restore a cache a PR wrote.
 - **A same-repo PR runs its own `ci.yml`**, including any `permissions:` it asks for. What stops
   an agent PR from rewriting CI is that **Polvo's GitHub token must not have the Workflows
   permission** (the engine also refuses `.github/` in a fix). Keep it that way.

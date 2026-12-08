@@ -23,13 +23,16 @@ for background; do not treat them as current instructions, and do not edit them.
 
 ## Rules
 
-- Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
-  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Push your own
-  branch (never `dev`, `main` or a tag; the push guard refuses those anyway) and open the pull
-  request into `dev` once the local checks pass. Never merge: the owner merges.
-- Cut branches from `origin/dev`, and open every pull request into `dev` (`gh pr create --base
-  dev`), never `main`: the default branch is `main`, so a bare `gh pr create` targets it. The owner
-  merges `dev` into `main` once they have tested and validated it.
+- Work on a feature branch, never on `main` or a version branch (`v0.5.0`). Make small commits,
+  one logical change each, in Conventional Commit style (`feat(web): ...`, `fix(api): ...`,
+  `docs: ...`). Push your own branch (never `main`, a version branch or a tag; the push guard
+  refuses those anyway) and open the pull request into the current version branch once the local
+  checks pass. Never merge: the owner merges.
+- Cut branches from the current version branch, the repository's default, which
+  `node scripts/default-branch.mjs` prints. Open every pull request into it, never `main`:
+  `gh pr create --base "$(node scripts/default-branch.mjs)"`. The owner releases a version branch
+  to `main` by pull request ([docs/releasing.md](docs/releasing.md#version-branches)). There is no
+  `dev` branch any more.
 - Check visual and interactive work in a real browser with `agent-browser` (not Playwright).
   For `apps/web`, `pnpm web:screenshot <route ...>` starts it in mock mode on a port in
   `$POLVO_PORT_BASE..+99`, saves PNGs of every route in light and dark at 1280x800 and 360x800
@@ -50,10 +53,10 @@ for background; do not treat them as current instructions, and do not edit them.
     commit or merge.
   - **At the end of the implementation**, when every slice is on one integrated branch, run one
     check: build, lint, typecheck and the tests for what changed. `pnpm check:changed` runs what
-    CI would for what your branch changed since `origin/dev` (committed or not), and says what it
-    skipped and why (`--base <ref>` for another base). Without `TEST_DATABASE_URL` the database
-    suites skip there unless you set `POLVO_TEST_DB=sqlite`, which runs them on SQLite with no
-    server; CI runs them on both backends.
+    CI would for what your branch changed since the default branch (committed or not), and says
+    what it skipped and why (`--base <ref>` for another base). Without `TEST_DATABASE_URL` the
+    database suites skip there unless you set `POLVO_TEST_DB=sqlite`, which runs them on SQLite
+    with no server; CI runs them on both backends.
   - **Then fix in a batch**: collect every failure, group them by area, fix them all (in parallel
     where the areas do not overlap), and run the check once more. Review findings go the same
     way: fix all of them, then one rerun.
