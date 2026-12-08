@@ -11,6 +11,8 @@ Wants=docker.service
 
 [Service]
 Type=oneshot
+# systemd sets no HOME for a system service; polvo and install.sh read it.
+Environment=HOME=/root
 ExecStart=/usr/local/bin/polvo update-request
 TimeoutStartSec=60min
 ExecStopPost=/usr/local/bin/polvo update-request --recover
