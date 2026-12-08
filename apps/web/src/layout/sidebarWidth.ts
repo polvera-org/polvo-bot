@@ -9,8 +9,11 @@ import type { Viewport } from "../lib/viewport";
  * reset is "forget the choice", not "store the default".
  */
 
-/** The compact end: an agent's face and a short name still fit. */
-export const SIDEBAR_MIN = 240;
+/**
+ * The compact end: an agent's face and the start of its name still fit beside the time and the
+ * chat count (at 240 a name came down to its first letter).
+ */
+export const SIDEBAR_MIN = 264;
 /** The wide end, on a window big enough for it. */
 export const SIDEBAR_MAX = 480;
 /** On a narrower window the sidebar takes at most this share of it, so the page keeps its room. */
