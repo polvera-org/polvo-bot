@@ -5,7 +5,7 @@
 //
 // The run's own cost never goes down while it comes from the same source. A better source
 // replaces it, lower or not: the engine's guess from context growth gives way to the harness's
-// tokens, and both to what the harness says was billed. A worse source only raises it (a retry's
+// per-request tokens, those to its final token total, and all to what the harness says was billed. A worse source only raises it (a retry's
 // fresh estimator on top of the first attempt's billed cost). A cap reached on the guess stays
 // reached.
 import { BUDGET_END, remaining } from "./caps.js";
@@ -46,7 +46,7 @@ export interface RunMeterOptions {
 }
 
 /** How exact each source of a run's own cost is. */
-const TIER_RANK: Record<CostTier, number> = { engine: 0, tokens: 1, reported: 2 };
+const TIER_RANK: Record<CostTier, number> = { engine: 0, requests: 1, tokens: 2, reported: 3 };
 
 export function createRunMeter(o: RunMeterOptions): RunMeter {
   const cap = Math.max(0, Math.floor(o.capMicrousd));
