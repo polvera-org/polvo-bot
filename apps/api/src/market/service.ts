@@ -184,7 +184,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       const have = await installed(c, space);
       return {
         ...entryDto(src, listing, have, pluginFacts(c, space), leadKeyOf(src, key)),
-        content: catalogContent(c, space, src, listing),
+        content: catalogContent(c, space, src, listing, have),
         yours: await yoursOf(c, space, src, listing, have),
         removal: await removalOf(space, listing, have),
       };

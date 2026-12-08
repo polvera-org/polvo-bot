@@ -7,6 +7,7 @@ import {
   type MarketEntry,
   type MarketInstallResult,
 } from "../../api";
+import { agentSeed } from "../../lib/agents";
 import { useMessageAgent } from "../../lib/messageAgent";
 import { recordPath, sentence } from "./lib";
 
@@ -52,7 +53,7 @@ export function momentFor(results: MarketInstallResult[], extra: { team?: number
       title: `${sentence(names)} ${names.length === 1 ? "joins" : "join"} your team.`,
       line: [skillsLine, team].filter(Boolean).join(" ") || null,
       agents: agents.map((m) => ({
-        seed: m.r.entry.avatarSeed ?? m.r.entry.name,
+        seed: agentSeed(m.r.entry),
         name: m.r.entry.name,
       })),
       next: first ? { label: `Say hello to ${first.r.entry.name}`, helloTo: first.r.id } : null,

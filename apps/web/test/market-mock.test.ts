@@ -224,6 +224,43 @@ describe("market mock: adding, undoing, removing", () => {
     expect(entry.adds.every((a) => a.inSpace)).toBe(true);
   });
 
+  // #329: as the API, the market draws an agent from the seed every other screen draws it from.
+  it("draws an agent as the space's copy once added: the bundled seed first, then the owner's", async () => {
+    const s = server();
+    const seeds = async () => {
+      const e = (await find(s, "core/juno")) as Entry & { avatarSeed: string | null };
+      const detail = (
+        await call<{ avatarSeed: string | null }>(s, "GET", `/market/${enc("core/juno")}`)
+      ).body;
+      return { listed: e.avatarSeed, detail: detail.avatarSeed };
+    };
+    const before = await seeds();
+    expect(before).toEqual({ listed: "juno-planner", detail: "juno-planner" });
+    const res = await call<{ id: string }>(s, "POST", `/market/${enc("core/juno")}/install`);
+    const own = async () =>
+      (await call<{ avatarSeed: string }>(s, "GET", `/agents/${res.body.id}`)).body.avatarSeed;
+    expect(await own()).toBe("juno-planner");
+    expect(await seeds()).toEqual(before);
+
+    await call(s, "PATCH", `/agents/${res.body.id}`, { avatarSeed: "My Own Look" });
+    expect(await seeds()).toEqual({ listed: await own(), detail: await own() });
+    expect(await own()).toBe("my-own-look");
+  });
+
+  it("names the lead a routine adds with the face it will have", async () => {
+    const s = server();
+    const listed = (
+      await call<{ items: (Entry & { adds: { entryId: string; avatarSeed: string | null }[] })[] }>(
+        s,
+        "GET",
+        "/market",
+        undefined,
+        SPACE.mavu,
+      )
+    ).body.items.find((e) => e.id === "core/morning-summary")!;
+    expect(listed.adds.find((a) => a.entryId === "core/lead")?.avatarSeed).toBe("otto-lead");
+  });
+
   it("brings only what is missing, and says what it already had", async () => {
     const s = server();
     await call(s, "POST", `/market/${enc("core/juno")}/install`);
@@ -320,20 +357,16 @@ describe("market mock: adding, undoing, removing", () => {
       );
     const ids = added.body.added.filter((a) => !a.alreadyHad).map((a) => a.id);
     expect(
-      (
-        await call(
-          s,
-          "POST",
-          `/market/${enc("core/morning-summary")}/undo`,
-          { ids },
-          SPACE.mavu,
-        )
-      ).status,
+      (await call(s, "POST", `/market/${enc("core/morning-summary")}/undo`, { ids }, SPACE.mavu))
+        .status,
     ).toBe(204);
-    const after = (await call<{ items: Entry[] }>(s, "GET", "/market", undefined, SPACE.mavu))
-      .body.items;
+    const after = (await call<{ items: Entry[] }>(s, "GET", "/market", undefined, SPACE.mavu)).body
+      .items;
     for (const k of ["core/lead", ...leadSkills])
-      expect(after.find((e) => e.id === k), k).toMatchObject({ installed: false });
+      expect(
+        after.find((e) => e.id === k),
+        k,
+      ).toMatchObject({ installed: false });
 
     // With a main agent (Polvera's), the same listing adds no agent.
     const polvera = await find(s, "core/morning-summary");
@@ -367,7 +400,13 @@ describe("market mock: adding, undoing, removing", () => {
     const main = agents.find((a) => a.id === mainId)!;
     expect(main.canLead).toBe(true);
     const skill = (
-      await call<{ items: { id: string; name: string }[] }>(s, "GET", "/skills", undefined, SPACE.mavu)
+      await call<{ items: { id: string; name: string }[] }>(
+        s,
+        "GET",
+        "/skills",
+        undefined,
+        SPACE.mavu,
+      )
     ).body.items.find((x) => x.name === "break-down-a-request")!;
     expect(main.skills).toContain(skill.id);
   });
@@ -383,8 +422,15 @@ describe("market mock: adding, undoing, removing", () => {
     );
     await call(s, "PATCH", `/agents/${lead.body.id}`, { canLead: false }, SPACE.mavu);
     const settings = async () =>
-      (await call<{ mainAgentId: string | null }>(s, "GET", "/space/settings", undefined, SPACE.mavu))
-        .body.mainAgentId;
+      (
+        await call<{ mainAgentId: string | null }>(
+          s,
+          "GET",
+          "/space/settings",
+          undefined,
+          SPACE.mavu,
+        )
+      ).body.mainAgentId;
     expect(await settings()).toBeNull();
     const added = await call<{ added: { kind: string }[] }>(
       s,
