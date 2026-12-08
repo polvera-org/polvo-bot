@@ -1,0 +1,237 @@
+// The `polvo` backend (#295): `crabagent acp --host-sandbox` inside polvo's own per-run isolation,
+// against the scripted agent. Its tools run in its own process, so everything that keeps them in
+// bounds is polvo's: the spawn goes to the run launcher (a run user, or the run's Sandcrab
+// sandbox), with the mirrors read-only in its folders; a run with no run user is refused; the
+// command line carries none of the flags host-sandbox mode refuses; no backend variable and no
+// state root of the owner's reach it; the state root is a new empty folder; and the key never
+// reaches the process, only the model proxy's token.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import type { AcpProfile } from "@polvo/acp";
+import { fakeAcpRecord, fakeAcpRequest, fakeAcpScript, FAKE_ACP_TURNS } from "@polvo/acp/testing";
+import type { HarnessEvent, RunAs, RunRequest } from "@polvo/kernel";
+import { bindLauncher, bindRunLauncher, buildHarnessEnv, type LaunchSpec } from "@polvo/kernel/harness";
+import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
+
+import {
+  CRABAGENT_DEFAULT_BACKEND,
+  CRABAGENT_KEY_ENV,
+  CRABAGENT_SETTLE_MS,
+  CRABAGENT_STATE_DIR,
+  NO_MODEL_PROXY,
+  NO_RUN_USER,
+  PROBE_KEY,
+  crabagentProfile,
+  crabagentSettleMs,
+  type CrabagentProfileOptions,
+} from "../src/profile.js";
+import { API_KEY, harness, options } from "./support.js";
+
+const made: RunRequest[] = [];
+const temps: string[] = [];
+afterAll(() => {
+  made.forEach(removeRunDirs);
+  temps.forEach((d) => rmSync(d, { recursive: true, force: true }));
+});
+const temp = (): string => {
+  const d = mkdtempSync(join(tmpdir(), "polvo-crabagent-host-"));
+  temps.push(d);
+  return d;
+};
+
+/** The run user: the test's own, so polvo's chown of a run folder to the run's group works. */
+const RUN_AS: RunAs = { uid: process.getuid!(), gid: process.getgid!() };
+const PROXY = { url: "http://127.0.0.1:4423", token: `polvo-run-${"p".repeat(64)}` };
+const MCP = { name: "polvo" as const, url: "http://127.0.0.1:1/mcp", token: "t".repeat(64), tools: [] };
+/** What `crabagent acp --host-sandbox` refuses, or ignores, in that mode (sandcrab docs/crabagent.md). */
+const REFUSED_FLAGS = ["--template", "--templates-dir", "--network", "--env", "--backend", "--fake-executor"];
+
+/** Every setting of crabagent's own sandbox given, so none of them can leak into this mode. */
+const polvo = (over: Partial<CrabagentProfileOptions> = {}): AcpProfile =>
+  crabagentProfile(
+    options({
+      backend: "polvo",
+      template: "base",
+      sandcrabHome: "/var/lib/sandcrab",
+      crabd: "/opt/sandcrab/crabd",
+      templatesDir: "/opt/sandcrab/templates",
+      ...over,
+    }),
+  );
+
+function request(profile: AcpProfile, over: Partial<RunRequest> = {}): RunRequest {
+  return fakeAcpRequest({
+    profile,
+    turn: FAKE_ACP_TURNS.reply,
+    made,
+    request: { mcp: MCP, model: "openai/gpt-5.4-nano", runAs: RUN_AS, modelProxy: PROXY, ...over },
+  });
+}
+
+/**
+ * A run with a sandbox launcher bound for harness runs and another for everything else, as the
+ * API binds them under POLVO_ISOLATION=sandcrab. `onSpawn` sees the spec before the process starts.
+ */
+async function run(profile: AcpProfile, req: RunRequest, onSpawn?: (spec: LaunchSpec) => void) {
+  const runs = createFakeLauncher({ spawn: (spec) => (onSpawn?.(spec), undefined) });
+  const local = createFakeLauncher();
+  const unbindRuns = bindRunLauncher(runs);
+  const unbindLocal = bindLauncher(local);
+  try {
+    const { events } = await collectRun(await harness({ profile }).start(req));
+    return { events, runs, local };
+  } finally {
+    unbindLocal();
+    unbindRuns();
+  }
+}
+
+const launched = (req: RunRequest) => fakeAcpRecord(req)[0] as { argv: string[]; env: Record<string, string> };
+const last = (events: HarnessEvent[]) => events.at(-1);
+const started = (req: RunRequest) => existsSync(req.env.FAKE_ACP_RECORD!);
+
+describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)", () => {
+  it("is the default", () => {
+    expect(CRABAGENT_DEFAULT_BACKEND).toBe("polvo");
+  });
+
+  it("starts on the run launcher as the run user, never on the host's", async () => {
+    const profile = polvo();
+    expect(profile.placement).toBeUndefined();
+    const req = request(profile);
+    const { events, runs, local } = await run(profile, req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true, text: "Hello." });
+    expect(local.spawns()).toEqual([]);
+    expect(runs.spawns()).toHaveLength(1);
+    expect(runs.spawns()[0]!.as).toEqual({ kind: "run", runAs: RUN_AS });
+  });
+
+  it("libkrun and docker still start on the host: crabagent makes their sandbox itself", () => {
+    for (const backend of ["libkrun", "docker"] as const) expect(crabagentProfile(options({ backend })).placement).toBe("host");
+  });
+
+  it("gives the mirrors to the launcher read-only, so a command cannot write them either", async () => {
+    const [mirror, extra, memoryDir] = [temp(), temp(), temp()];
+    const profile = polvo();
+    const req = request(profile, { mirrorDirs: [mirror], extraDirs: [extra], memoryDir });
+    const { runs } = await run(profile, req);
+    const folders = runs.spawns()[0]!.folders!;
+    expect(folders).toContainEqual({ path: mirror, mode: "ro", role: "mirror" });
+    expect(folders).toContainEqual({ path: extra, mode: "rw", role: "extra" });
+    expect(folders).toContainEqual({ path: req.workdir, mode: "rw", role: "workdir" });
+    // crabagent's own check stays too: its file tools refuse the mirror by path.
+    const opened = fakeAcpRecord(req).find((m) => m.method === "session/new")!.params as Record<string, unknown>;
+    expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [mirror] } });
+  });
+
+  it("launches `crabagent acp --host-sandbox`: no flag the mode refuses, whatever the settings say", async () => {
+    const profile = polvo();
+    const req = request(profile);
+    await run(profile, req);
+    const { argv } = launched(req);
+    expect(argv).toEqual(["acp", "--host-sandbox"]);
+    for (const flag of REFUSED_FLAGS) expect(argv.some((a) => a === flag || a.startsWith(`${flag}=`))).toBe(false);
+  });
+
+  it("passes no backend, no crabd and none of the owner's Sandcrab state: only its own empty state root", async () => {
+    const profile = polvo();
+    const req = request(profile, { stateDir: temp() });
+    await run(profile, req);
+    const { env } = launched(req);
+    const own = Object.fromEntries(Object.entries(env).filter(([k]) => /^(CRABAGENT_|SANDCRAB_)/.test(k)));
+    expect(own).toEqual({
+      CRABAGENT_PROVIDER: "openrouter",
+      CRABAGENT_BASE_URL: `${PROXY.url}/v1`,
+      CRABAGENT_MODEL: "openai/gpt-5.4-nano",
+      CRABAGENT_ACP_MODE: "ask",
+      CRABAGENT_PERMISSION_TIMEOUT_SECS: "86400",
+      CRABAGENT_MCP_CALL_TIMEOUT_SECS: "240",
+      CRABAGENT_SESSIONS_DIR: join(req.stateDir!, "crabagent", "sessions"),
+      CRABAGENT_ALLOWED_ROOTS: req.workdir,
+      SANDCRAB_HOME: join(req.runDir, CRABAGENT_STATE_DIR),
+    });
+  });
+
+  it("starts with an empty state root, so no key saved by /login is in it; it goes with the run", async () => {
+    const profile = polvo();
+    const req = request(profile);
+    const root = join(req.runDir, CRABAGENT_STATE_DIR);
+    // An earlier attempt's leftovers, a saved key among them.
+    mkdirSync(join(root, "agent"), { recursive: true });
+    writeFileSync(join(root, "agent", "credentials.json"), JSON.stringify({ keys: { openrouter: API_KEY } }));
+    let seen: string[] | null = null;
+    const { events } = await run(profile, req, () => {
+      seen = readdirSync(root);
+    });
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(seen).toEqual([]);
+    expect(existsSync(root)).toBe(false);
+    // Never the space HOME's own `.sandcrab`, which an agent's command could have written.
+    expect(launched(req).env.SANDCRAB_HOME).not.toBe(join(req.env.HOME!, ".sandcrab"));
+  });
+
+  it.each(["openrouter", "openai", "opencode", "anthropic"] as const)(
+    "%s: the process holds the model proxy's token, never the key",
+    async (provider) => {
+      const profile = polvo({ provider });
+      const req = request(profile, { model: "some-model" });
+      const { events } = await run(profile, req);
+      expect(last(events)).toMatchObject({ kind: "result", ok: true });
+      const { env, argv } = launched(req);
+      expect(env[CRABAGENT_KEY_ENV[provider]]).toBe(PROXY.token);
+      expect(JSON.stringify({ env, argv })).not.toContain(API_KEY);
+    },
+  );
+
+  it("never puts the key in an environment, even where the proxy rule is not asked (the health check)", async () => {
+    const profile = polvo();
+    // The probe's `session/new` needs a key to be there, never a real one: it checks no key.
+    expect(PROBE_KEY).toMatch(/^polvo-probe-/);
+    expect(profile.auth.env({ kind: "secret", value: API_KEY })).toStrictEqual({ OPENROUTER_API_KEY: PROBE_KEY });
+    expect(profile.auth.env({ kind: "none" })).toEqual({});
+    const home = temp();
+    const script = join(home, "script.json");
+    const record = join(home, "record.jsonl");
+    writeFileSync(script, JSON.stringify(fakeAcpScript(profile, [])));
+    const env = { ...buildHarnessEnv({ home }), FAKE_ACP_SCRIPT: script, FAKE_ACP_RECORD: record };
+    expect((await harness({ profile }).probe({ env })).status).toBe("ok");
+    expect(readdirSync(home)).toContain("record.jsonl");
+    expect(JSON.stringify(fakeAcpRecord({ env } as unknown as RunRequest)[0])).not.toContain(API_KEY);
+  });
+
+  it("without the proxy's token, the run is refused before anything starts", async () => {
+    const profile = polvo();
+    const req = request(profile, { modelProxy: null });
+    const { events, runs } = await run(profile, req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect((last(events) as { message: string }).message).toContain(NO_MODEL_PROXY);
+    expect(runs.spawns()).toEqual([]);
+    expect(started(req)).toBe(false);
+  });
+
+  it("with no run user (POLVO_ISOLATION=none) it is refused: nothing would keep its commands out of the mirrors or end what they leave", async () => {
+    const profile = polvo();
+    const req = request(profile, { runAs: null });
+    const { events, runs } = await run(profile, req);
+    expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
+    expect((last(events) as { message: string }).message).toContain(NO_RUN_USER);
+    expect(runs.spawns()).toEqual([]);
+    expect(started(req)).toBe(false);
+    expect(NO_RUN_USER).toMatch(/libkrun or docker/);
+  });
+
+  it("crabagent's own sandbox runs with no run user, as before (a computer one person owns)", () => {
+    const profile = crabagentProfile(options({ backend: "libkrun" }));
+    expect(profile.runRefusal!(request(profile, { runAs: null }))).toBeNull();
+  });
+
+  it("waits the ACP default after the result: no sandbox of crabagent's own to take down", () => {
+    expect(crabagentSettleMs("polvo")).toBeUndefined();
+    expect(crabagentSettleMs("libkrun")).toBe(CRABAGENT_SETTLE_MS);
+    expect(crabagentSettleMs("docker")).toBe(CRABAGENT_SETTLE_MS);
+  });
+});

@@ -127,6 +127,16 @@ const comment = z.object({
   /** The writer's tie to the repository (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`…). */
   author_association: z.string().optional(),
 });
+/** An issue; GitHub serves a pull request here too, with `pull_request` set. */
+const issue = z.object({
+  number: z.number(),
+  title: z.string(),
+  body: z.string().nullable().optional(),
+  user: z.object({ login: z.string(), id: z.number() }).nullable(),
+  author_association: z.string().optional(),
+  state: z.string(),
+  pull_request: z.object({}).nullable().optional(),
+});
 const review = z.object({ id: z.number(), html_url: z.string() });
 const reviewComment = z.object({ id: z.number(), html_url: z.string() });
 const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
@@ -178,6 +188,7 @@ export type GhPull = z.infer<typeof pull>;
 export type GhPrFile = z.infer<typeof prFile>;
 export type GhCommit = z.infer<typeof commit>;
 export type GhComment = z.infer<typeof comment>;
+export type GhIssue = z.infer<typeof issue>;
 export type GhActionsRun = z.infer<typeof actionsRun>;
 export type GhActionsJob = z.infer<typeof actionsJob>;
 export type GhCheckRun = z.infer<typeof checkRun>;
@@ -318,6 +329,28 @@ export function createGithubApi(o: GithubApiOptions) {
     return { items, truncated: true };
   }
 
+  /**
+   * The newest `maxPages` pages of `per_page=100`, oldest first: page 1 gives the `rel="last"`
+   * link, and when there are more pages the last ones are read instead (GitHub has no newest-first
+   * order for an issue's comments). `truncated`: older pages were left.
+   */
+  async function latestPages<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    o2: { maxPages: number; what: string },
+  ): Promise<{ items: T[]; truncated: boolean }> {
+    const sep = path.includes("?") ? "&" : "?";
+    const at = (page: number) =>
+      json("GET", `${path}${sep}per_page=100&page=${page}`, z.array(schema), { what: o2.what });
+    const first = await at(1);
+    const last = Number(/<[^>]*[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(first.headers.get("link") ?? "")?.[1] ?? 1);
+    if (!Number.isSafeInteger(last) || last <= 1) return { items: first.data, truncated: false };
+    const from = Math.max(1, last - o2.maxPages + 1);
+    const items: T[] = from === 1 ? [...first.data] : [];
+    for (let page = Math.max(2, from); page <= last; page++) items.push(...(await at(page)).data);
+    return { items, truncated: from > 1 };
+  }
+
   return {
     /** `GET /user`, with the token's expiry and classic scopes. */
     async user() {
@@ -373,6 +406,17 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `the comments of ${fullName}#${n}`,
         })
       ).items,
+    /** The newest comments on an issue (at most 300), oldest first. */
+    latestComments: async (fullName: string, n: number) =>
+      (
+        await latestPages(`${repoPath(fullName)}/issues/${n}/comments`, comment, {
+          maxPages: 3,
+          what: `the comments of ${fullName}#${n}`,
+        })
+      ).items,
+    /** An issue, or a pull request read as one (`pull_request` set). Untrusted text. */
+    issue: async (fullName: string, n: number) =>
+      (await json("GET", `${repoPath(fullName)}/issues/${n}`, issue, { what: `issue ${fullName}#${n}` })).data,
     /** Always a COMMENT review: this client cannot approve or request changes. */
     review: async (
       fullName: string,

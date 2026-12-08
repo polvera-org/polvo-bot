@@ -84,8 +84,12 @@ describe.skipIf(!reachable)("harness CLI install routes", () => {
     const started = await call("POST");
     expect(started.statusCode).toBe(200);
     expect(["installing", "idle"]).toContain(started.json<HarnessInstallDto>().state);
-    await until(async () => (await call("GET")).json<HarnessInstallDto>().installed === "2.1.322");
-    const after = (await call("GET")).json<HarnessInstallDto>();
+    // The new version shows once `current` is switched; the job ends (state idle) only after the
+    // old versions are swept, so wait for both.
+    const after = await until(async () => {
+      const s = (await call("GET")).json<HarnessInstallDto>();
+      return s.installed === "2.1.322" && s.state !== "installing" ? s : null;
+    }, "the install");
     expect(after).toMatchObject({ state: "idle", error: null });
     expect(
       execFileSync(path.join(root, "claude", "current", "claude"), { encoding: "utf8" }).trim(),

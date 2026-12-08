@@ -15,7 +15,10 @@ export type ReadSource =
   | "job log"
   | "comments"
   | "review threads"
-  | "reviews";
+  | "reviews"
+  | "agent rules"
+  | "issues"
+  | "pull request";
 
 /** Which read failed, and of what. */
 export interface ReadAt {
@@ -24,6 +27,10 @@ export interface ReadAt {
   repo: string;
   pr?: number;
   sha?: string;
+  /** An issue a pull request links (`context.ts`). */
+  issue?: number;
+  /** A branch a file was read on. */
+  ref?: string;
   /** A CI job, for its log. */
   jobId?: number;
 }

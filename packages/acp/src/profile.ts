@@ -131,6 +131,22 @@ export interface AcpProfile {
   homes(req: RunRequest): AcpHomes;
   /** Links made in the per-run folders, to state that outlives the run (see `AcpLink`). */
   links?(i: LaunchInput): AcpLink[];
+  /**
+   * Where the agent's process starts. Absent: through the launcher bound for harness runs
+   * (`currentRunLauncher`), so with a sandbox launcher inside the run's sandbox. `host`: through
+   * the launcher bound for everything else (`currentLauncher`), so on this host as the run user
+   * even when harness runs are sandboxed. Only for an agent that runs every tool in a sandbox of
+   * its own making and nothing of the run in its own process; the spec is the same
+   * (`launchSpecOf`), so the run user, its limits and its sweep hold as for any local run.
+   */
+  placement?: "host";
+  /**
+   * More folders for the session's `additionalDirectories`, after `req.extraDirs` and the skills
+   * folder (absolute paths; one already listed is not repeated). For an agent whose tools see
+   * only the session's folders (a sandbox of its own): the memory folders and the git mirrors,
+   * which any other agent reaches through the run's own file system.
+   */
+  sessionDirs?(req: RunRequest): string[];
 
   /** The same ids in ask and auto; never a bypass or auto mode. */
   modes: { read: string; edit: string };
@@ -187,8 +203,19 @@ export interface AcpProfile {
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;
   /** Agent text that is the adapter talking, not the model. Dropped. */
   noise?(text: string): boolean;
-  /** JSON-RPC error → what the owner reads; null for the default mapping. */
-  classifyError?(err: { code: number; message: string }): AcpFailure | null;
+  /** JSON-RPC error (`data` as the agent sent it, unchecked) → what the owner reads; null for the default mapping. */
+  classifyError?(err: { code: number; message: string; data?: unknown }): AcpFailure | null;
+  /**
+   * The agent compacted its own context, read from a `usage_update`; null when the update says no
+   * such thing. Only with capability `compaction: "self"`: the base then emits `compacted`.
+   */
+  compaction?(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null;
+  /**
+   * Why a turn that did not end by itself stopped, from the `session/prompt` answer (a stop reason
+   * other than `end_turn` and `cancelled`), for the owner; null for the agent's text so far. It
+   * becomes the failed result's text.
+   */
+  stopMessage?(answer: Record<string, unknown>): string | null;
 
   /**
    * How the agent gets the agent's skills (`req.skills`). `extraRoot`: it loads
@@ -219,6 +246,12 @@ export interface AcpProfile {
    * refused before the spawn, never retried.
    */
   computer?: { hostBins: string[] };
+  /**
+   * A run this agent must not take, for a reason of its own, said to the owner: checked before
+   * the sign-in is lent and anything spawned, on start, resume and prepare, never retried. Never
+   * asked for the health check, which is not a run. Absent: the base's own refusals only.
+   */
+  runRefusal?(req: RunRequest): string | null;
   auth: AcpAuthProfile;
   /** Model proxy env for a run with `req.modelProxy`. Absent: this agent has no proxy route. */
   proxyEnv?(proxy: { url: string; token: string }): Record<string, string>;

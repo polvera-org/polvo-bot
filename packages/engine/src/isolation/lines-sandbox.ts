@@ -3,6 +3,7 @@
 import type { RunAs } from "@polvo/kernel";
 
 import { allowedPorts, describe, isFirewallRefusal, line } from "./ports.js";
+import type { SandboxInterface } from "./probes.js";
 import type { LineContext } from "./ports.js";
 import type { IsolationLine } from "./self-test.js";
 
@@ -37,7 +38,7 @@ export async function sandboxLine(c: LineContext): Promise<IsolationLine> {
 
 /**
  * A sandbox step's network (sandbox/netns.ts), as the slot uid through the real launcher: only
- * `lo`, a connection to itself works, the API, the tool and model proxies, the gateway and the
+ * `lo` (besides the kernel's inert fallback devices, `stepInterfaces`), a connection to itself works, the API, the tool and model proxies, the gateway and the
  * internet are unreachable, and the egress proxy answers through the relay (407: no token).
  * Fails closed: a launcher that did not run, or any target that connected or only timed out.
  */
@@ -61,8 +62,8 @@ async function sandboxNetwork(
     .catch((err: unknown) => ({ kind: "failed" as const, reason: String(err) }));
   if (r.kind === "failed")
     return { ok: false, reason: `A sandbox step could not be started in a network namespace: ${r.reason}.` };
-  if (r.interfaces.join(",") !== "lo")
-    return { ok: false, reason: `A sandbox step sees the interfaces ${r.interfaces.join(", ") || "none"}, not lo alone.` };
+  const ifs = stepInterfaces(r.interfaces);
+  if (!ifs.ok) return ifs;
   if (r.self !== "connected")
     return { ok: false, reason: `A sandbox step could not connect to itself on loopback (${r.self}).` };
   // Its own loopback may refuse (nothing listens there); anything else must have no route: a
@@ -79,8 +80,55 @@ async function sandboxNetwork(
     return { ok: false, reason: `A sandbox step did not reach the egress proxy through its relay (${r.relay}).` };
   return {
     ok: true,
-    reason: `A sandbox step sees lo only, reaches itself, is refused ${r.targets.map((t) => t.target).join(", ")}, reaches the egress proxy through its relay, and cannot create a user namespace.`,
+    reason: `A sandbox step sees lo only${ifs.fallback.length ? ` (and the kernel's fallback devices ${ifs.fallback.join(", ")}, down and without an address)` : ""}, reaches itself, is refused ${r.targets.map((t) => t.target).join(", ")}, reaches the egress proxy through its relay, and cannot create a user namespace.`,
   };
+}
+
+/**
+ * The fallback devices the kernel adds to every new network namespace while a tunnel module is
+ * loaded (ipip, ip_gre, ip_vti, ip6_vti, sit, ip6_tunnel, ip6_gre): #337.
+ */
+export const KERNEL_FALLBACK_DEVICES: ReadonlySet<string> = new Set([
+  "tunl0",
+  "gre0",
+  "gretap0",
+  "erspan0",
+  "ip_vti0",
+  "ip6_vti0",
+  "sit0",
+  "ip6tnl0",
+  "ip6gre0",
+]);
+
+const LOOPBACK_ADDRESS = /^(127\.\d+\.\d+\.\d+|::1)\/\d+$/;
+
+/**
+ * Whether a step's namespace holds `lo` and nothing that can move a packet: `lo` with loopback
+ * addresses only, and anything else a kernel fallback device that is down (no `UP` flag, state
+ * `DOWN`) and has no address. Fails closed: any other name, flag, state or address fails, and the
+ * reason names what was seen.
+ */
+export function stepInterfaces(
+  interfaces: readonly SandboxInterface[],
+): { ok: true; fallback: string[] } | { ok: false; reason: string } {
+  const seen = () => interfaces.map((i) => (i.name === "lo" ? "lo" : describeInterface(i))).join(", ") || "none";
+  const lo = interfaces.filter((i) => i.name === "lo");
+  const others = interfaces.filter((i) => i.name !== "lo");
+  const inert = (i: SandboxInterface) =>
+    KERNEL_FALLBACK_DEVICES.has(i.name) && !i.flags.includes("UP") && i.state === "DOWN" && i.addresses.length === 0;
+  if (lo.length !== 1 || !others.every(inert))
+    return {
+      ok: false,
+      reason: `A sandbox step sees the interfaces ${seen()}, not lo alone or with the kernel's fallback devices down and without an address${interfaces.length && !lo.length ? " (it has no lo)" : ""}.`,
+    };
+  const foreign = lo[0]!.addresses.filter((a) => !LOOPBACK_ADDRESS.test(a));
+  if (foreign.length)
+    return { ok: false, reason: `A sandbox step's lo carries ${foreign.join(", ")}, not loopback addresses only.` };
+  return { ok: true, fallback: others.map((i) => i.name) };
+}
+
+function describeInterface(i: SandboxInterface): string {
+  return `${i.name} (${i.flags.includes("UP") ? "UP" : "down"}, state ${i.state}, ${i.addresses.join(" ") || "no address"})`;
 }
 
 /**

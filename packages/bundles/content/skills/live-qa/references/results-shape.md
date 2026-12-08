@@ -7,6 +7,7 @@ Use this shape in your reply, or in the review file when the repository keeps on
 - **Verdict:** pass | fail
 - **Surfaces:** command line / API / page / background job
 - **Where:** operating system, runtime versions, local port or scratch folder
+- **Looked at:** the pages, widths and themes of every screenshot you read, or "no pages"
 
 ## Scenarios
 | # | Scenario | Command or action | What came back | Result |

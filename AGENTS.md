@@ -24,14 +24,24 @@ for background; do not treat them as current instructions, and do not edit them.
 ## Rules
 
 - Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
-  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Do not push unless
-  the person you work for asks you to.
+  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Push your own
+  branch (never `dev`, `main` or a tag; the push guard refuses those anyway) and open the pull
+  request into `dev` once the local checks pass. Never merge: the owner merges.
 - Cut branches from `origin/dev`, and open every pull request into `dev` (`gh pr create --base
   dev`), never `main`: the default branch is `main`, so a bare `gh pr create` targets it. The owner
   merges `dev` into `main` once they have tested and validated it.
-- Check visual and interactive work in a real browser with `agent-browser` (not Playwright):
-  open the page, use it, and look at it in light and dark. A person still has the final look:
-  hand over the URL and say what you checked and what you did not. Never describe something as
+- Check visual and interactive work in a real browser with `agent-browser` (not Playwright).
+  For `apps/web`, `pnpm web:screenshot <route ...>` starts it in mock mode on a port in
+  `$POLVO_PORT_BASE..+99`, saves PNGs of every route in light and dark at 1280x800 and 360x800
+  (`--widths 1280,390` for 390x844) under `apps/web/test/screenshots/`, reports console and page
+  errors, and stops Vite and the browser when done (`--help` for the options). For interactive
+  checks drive `agent-browser` yourself (`snapshot`, `click`, `fill`, `console`, `errors`) and end
+  with `agent-browser close`. `apps/web` keeps its theme in `localStorage` (`polvo.theme`), so
+  `agent-browser set media dark` alone leaves it light. Where `agent-browser` is missing, run
+  `bash deploy/agent/install-browser.sh` without asking: it is this repository's own install, once
+  and without root, so here it overrides a skill's "do not install it without asking". Read every
+  PNG you take, then report `I looked at: …` with the routes, widths, themes and the errors checked.
+  A person still has the final say on design: hand over the URL, and never describe something as
   checked by a person unless a person looked at it.
 - Checks are batched: compute is the bottleneck, so run them once per phase, not once per edit.
   - **While you implement**, run only the narrowest test for what you are changing, as the

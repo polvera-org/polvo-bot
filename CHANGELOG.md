@@ -1,5 +1,111 @@
 # Changelog
 
+## 0.4.0 (2026-12-07)
+
+Two new agent harnesses, crabagent and pi, both off until switched on; crabagent installs from its
+page and runs inside polvo's own isolation with its keys kept on the server. The image now carries
+a headless browser, review and fix comments are easier to read, and each Sandcrab sandbox's memory
+is a setting.
+
+Upgrading from 0.3.0: `sudo polvo upgrade` finds this release by itself. From the Market, update
+the Test it live skill (to version 2); a copy you don't update keeps working as it is. There is
+one new optional setting, `POLVO_SANDBOX_MEMORY_MB` in the install folder's `.env` (default 2048).
+If polvo set your run limit, the upgrade sizes it again, to at most 2 runs at once under the
+sandbox; a limit you set by hand in `polvo.env` is kept. The image is about 335 MB larger.
+
+### Server install
+
+- **The memory of each Sandcrab sandbox is a setting.** `POLVO_SANDBOX_MEMORY_MB` in the install
+  folder's `.env` (default 2048) is written into the installed `polvo` template by
+  `polvo sandbox on`, `polvo sandbox repin` and `polvo upgrade`, so an upgrade keeps it; the
+  template's `version` is raised once when the value changes, never on a rerun. The installer's
+  low-memory line and the run limit use the same value.
+- **At most 2 agent runs at once under the sandbox.** The installer and polvo size `POLVO_MAX_RUNS`
+  as the server's memory less Polvo's own limit, divided by the sandbox memory, from 1 to 2 (was
+  up to 4). `polvo upgrade` and `polvo sandbox repin` size again a run limit polvo set; one set by
+  hand in `polvo.env` is kept.
+
+### Agents
+
+- crabagent, Sandcrab's own coding agent, as a harness plugin (off until switched on).
+- pi, the pi coding agent, as a harness plugin (off until switched on): installed from its page,
+  with an Anthropic, OpenAI or OpenRouter API key.
+- crabagent's billing help now says what is true: an API key is always pay per use, so
+  Subscription changes nothing, and the cost is exact only with Anthropic (polvo estimates it for
+  OpenRouter, OpenAI and the others).
+- crabagent installs from its plugin page: Sandcrab 0.3.0's static Linux build (amd64, arm64),
+  checked against pinned archive and binary SHA-256, into `/opt/polvo-harness/crabagent/current`.
+- **A headless browser is in the image.** `agent-browser` and its engine, Chrome for Testing's
+  `chrome-headless-shell`, with their libraries and fonts, come with the image (about 335 MB more
+  on disk), so agents need no download to open a page in a browser. The screenshot step agents
+  use to check their own web work comes in a later change.
+- `pnpm web:screenshot [route ...]` screenshots the web app in light and dark, wide and narrow
+  (1280 and 360 px by default), with `agent-browser`: it starts the mock dev server on a free port of the run, forces the theme,
+  and stops the server and the browser when done.
+- The bundled "Test it live" skill now has agents check that dark mode really switched (an app's
+  stored theme beats `set media dark`), read every screenshot before reporting on it, and close the
+  browser when done. "Test it live" is now version 2: update it from the Market.
+- **crabagent's OpenRouter, OpenAI and OpenCode keys stay on the server.** Like Anthropic, they
+  now go through polvo's model proxy: crabagent gets a token for one run, never the key. An
+  OpenAI-compatible server, or a provider on another base URL, cannot go through the proxy and
+  is refused where crabagent's tools run in its own process. The model proxy now forwards only
+  over https to public addresses.
+- **crabagent runs inside polvo's own isolation by default.** Its new default backend starts
+  `crabagent acp --host-sandbox` like any other agent CLI, as the space's run user or in the run's
+  Sandcrab sandbox, with no `/dev/kvm` or Docker socket. Its commands cannot write the read-only
+  git mirrors, what they leave running is stopped with the space's run user or the sandbox, it
+  starts with a new empty state root and only a per-run token, and an install with no run user
+  refuses it. `libkrun` and `docker` move under Advanced.
+- **An independent child on its own computer is told to push and open its pull request.** Its
+  task used to end with "do not push and do not open a pull request", which contradicted its lead's
+  brief. Now each of the child's runs is told what fits that run: on a computer run, push your own
+  branch, open the pull request into the base branch once your checks pass, never merge; on any
+  other run (its agent's "Work without asking" off, no egress proxy, after a restart) the old line,
+  as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
+  Stacked children keep the old line on every run.
+
+### Review loop
+
+- **Review and fix comments are easier to read.** Each finding is its own block: a heading with
+  its severity, a line with its category and `file:line`, the explanation, then the suggested fix,
+  with a rule between findings and the counts under the summary. Reviewers now write markdown for
+  a reader who is not always an engineer: the impact first, code and paths in `backticks`,
+  snippets in code blocks, and a `mermaid` diagram where a flow is easier seen than read. A fix
+  comment opens with what was added where, then a table of the findings it fixed, their detail
+  folded away when there are several. What could ping someone, link an issue, carry HTML or a
+  "suggestion" block is still turned into plain text.
+- **Reviews and fixes read only the pull request's own change.** When a pull request's branch has
+  another branch merged in that its base does not have (a branch into `main` with `dev` merged
+  in), that branch's work is no longer in the diff the reviewer and the fixer read, so it gets no
+  finding and the fixer leaves it alone. Only work another branch of the repository holds is left
+  out: work merged in from a branch only the author has (or a fork's), and a merge-style
+  `git pull` of the pull request's own branch, stay in the diff. The review summary may mention
+  that merging would bring it into the base. If those branches conflict with the base, or there
+  are more than 8, the diff includes them as before and says so.
+- **A change to who is allowed to do something always comes to you.** A review finding about a
+  permission, owner, role, membership or login check, or a route or action opened to more or fewer
+  callers, is now its own category and always a question for you, whatever label the reviewer
+  gave it: it is never fixed on its own. The review's message says how many were sent to you.
+- **The reviewer and the fixer know what a pull request is for.** Both are now given the
+  repository's `AGENTS.md` as its base branch has it (never the pull request's own version) and
+  the issues the description links with "Closes #n", "Fixes #n", "Resolves #n" or "Part of #n",
+  as data. An issue written by someone outside the repository is not shown, and only comments by
+  people inside the repository (and those listed in Who may answer) are given.
+
+### Work loop
+
+- **The awaiting-owner cap counts every pull request an agent opened.** `work_status` now counts
+  pull request proposals waiting on your approval, and every open pull request the space's agents
+  opened (with `gh pr create` too, after the child is closed or the review loop pushed a fix to
+  it) until it is merged or closed, each once. Drafts are left out, and so are your own pull
+  requests when the GitHub plugin uses your token, and those of a repository it no longer polls.
+
+### Fixes
+
+- **The isolation self-test no longer stops a server whose kernel has tunnel modules loaded.** Its
+  sandbox network line now accepts the kernel's fallback devices (`tunl0`, `gre0`, `sit0`…) in a
+  step's namespace when each is down and has no address; anything up or addressed still fails.
+
 ## 0.3.0 (2026-12-06)
 
 Any agent can be the main agent, each chat picks its model, folders and target branches under the

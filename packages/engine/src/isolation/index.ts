@@ -39,6 +39,7 @@ export {
   parseResolvConf,
   parseSandboxNetwork,
   parseStatus,
+  sandboxNetworkBudgetMs,
   procNetAddress,
 } from "./probes.js";
 export type {
@@ -49,6 +50,7 @@ export type {
   ReadOutcome,
   ReadableFile,
   ReadableFiles,
+  SandboxInterface,
   SandboxNetworkOutcome,
   UserNamespaceOutcome,
 } from "./probes.js";

@@ -48,15 +48,15 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
 
   /**
    * A run this agent must not take, before anything is spawned: a read run on an agent that writes
-   * in its folder without asking (review H2), or a computer run on one that cannot keep the
-   * computer's guarantees (`profile.computer`). A summary run with `permission: "edit"` (the
+   * in its folder without asking (review H2), a computer run on one that cannot keep the
+   * computer's guarantees (`profile.computer`), or one the profile refuses (`runRefusal`). A summary run with `permission: "edit"` (the
    * engine's guarded ask) is taken: the bridge refuses its every request, and the engine checks
    * the folder around it.
    */
   const refusal = (req: RunRequest): string | null => {
     if (profile.unaskedWrites && req.permission === "read") return profile.unaskedWrites.readOnly;
     if (acpComputerRun(req) && !profile.computer) return noComputer(profile.name);
-    return null;
+    return profile.runRefusal?.(req) ?? null;
   };
 
   async function run(req: RunRequest, mode: "start" | "resume"): Promise<RunHandle> {
@@ -83,7 +83,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
           return refused(`${profile.id}: could not prepare the run (${errorMessage(err)})`);
         }
         const driver = createAcpDriver({ req: prepared.req, profile, options: o, mode });
-        return launchAcp({ req: r, prepared: prepared.prepared, name: profile.id, driver, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}) });
+        return launchAcp({ req: r, prepared: prepared.prepared, name: profile.id, driver, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(profile.placement ? { placement: profile.placement } : {}) });
       });
     } catch (err) {
       return failedHandle(`${profile.id}: could not read the sign-in (${errorMessage(err)})`);

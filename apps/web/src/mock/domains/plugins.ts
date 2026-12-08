@@ -93,6 +93,18 @@ const PINNED: Record<string, { name: string; version: string; bytes: number; hos
     bytes: 278_000_000,
     host: "storage.googleapis.com",
   },
+  crabagent: {
+    name: "crabagent",
+    version: "0.3.0",
+    bytes: 5_413_658,
+    host: "github.com",
+  },
+  pi: {
+    name: "pi coding agent",
+    version: "1.8.0",
+    bytes: 175_000_000,
+    host: "registry.npmjs.org",
+  },
 };
 export const INSTALL_MS = 2000;
 
@@ -375,6 +387,153 @@ function programHealth(
   };
 }
 
+/** crabagent's own default base URL of each provider polvo's model proxy routes (profile.ts `CRABAGENT_UPSTREAMS`). */
+const CRABAGENT_ROUTED_BASE_URLS: Record<string, string> = {
+  anthropic: "https://api.anthropic.com",
+  openrouter: "https://openrouter.ai/api/v1",
+  opencode: "https://opencode.ai/inference/openai/v1",
+  openai: "https://api.openai.com/v1",
+};
+
+/** As the plugin's `profileOptions` then `crabagentRouteOf`: a preset at crabagent's default base URL (or none). */
+function crabagentRouted(cfg: Record<string, unknown>): boolean {
+  // A provider the plugin does not know is its default, OpenRouter; openai-compatible is never routed.
+  if (cfg.provider === "openai-compatible") return false;
+  const provider =
+    typeof cfg.provider === "string" && Object.hasOwn(CRABAGENT_ROUTED_BASE_URLS, cfg.provider)
+      ? cfg.provider
+      : "openrouter";
+  const preset = CRABAGENT_ROUTED_BASE_URLS[provider];
+  if (!preset) return false;
+  if (provider === "anthropic") return true;
+  const raw = typeof cfg.baseUrl === "string" ? cfg.baseUrl.trim() : "";
+  let baseUrl = "";
+  try {
+    const u = raw ? new URL(raw) : null;
+    if (u && (u.protocol === "https:" || u.protocol === "http:") && u.hostname) baseUrl = raw;
+  } catch {
+    // Not an address: the plugin drops it, as if unset.
+  }
+  const trim = (u: string) => u.replace(/\/+$/, "");
+  return !baseUrl || trim(baseUrl) === trim(preset);
+}
+
+/** As the real plugin's health: a backend it does not know, no run. Unset, polvo's isolation.
+ * With polvo's isolation, a provider the model proxy cannot reach (`UNROUTABLE_PROVIDER`).
+ * Then its probe: no API key, no sign-in (`NOT_SIGNED_IN`); with one, "<version>, signed in."
+ * Either way the backend's note follows. The message and fix are split as the API's `splitFix` does,
+ * and the checks are the API's own two for a harness (plugins.routes.ts `checksOf`). */
+function crabagentHealth(
+  cfg: Record<string, unknown>,
+  rt: PluginRuntimeRow,
+): Omit<PluginHealth, "checkedAt"> {
+  const backend =
+    cfg.backend === undefined || cfg.backend === null || cfg.backend === "" ? "polvo" : cfg.backend;
+  if (backend !== "polvo" && backend !== "docker" && backend !== "libkrun")
+    return {
+      status: "unavailable",
+      message:
+        "crabagent's Sandcrab backend is not one it knows. Choose one under Advanced on the crabagent plugin page.",
+      checks: [
+        check("installed", "Installed on this machine", "unknown"),
+        check("signed-in", "Signed in", "problem"),
+      ],
+    };
+  if (backend === "polvo" && !crabagentRouted(cfg))
+    return {
+      status: "unavailable",
+      message:
+        "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.",
+      checks: [
+        check("installed", "Installed on this machine", "unknown"),
+        check("signed-in", "Signed in", "problem"),
+      ],
+    };
+  const note =
+    backend === "docker"
+      ? "Docker backend: the run user needs the Docker socket, which is as good as root on this computer. Use it only on a computer one person owns."
+      : backend === "libkrun"
+        ? "libkrun backend: each sandbox is a microVM of the run user's own, with no daemon."
+        : "polvo's isolation: crabagent's tools run in its own process, as the space's run user or in the run's Sandcrab sandbox, like any other agent's.";
+  const version = PINNED.crabagent?.version ?? "";
+  // As the ACP base's probe: the pinned binary missing comes before the key.
+  if (rt.scenario === "not_installed" || rt.scenario === "install_fails")
+    return {
+      status: "unavailable",
+      message: `The pinned crabagent (/opt/polvo-harness/crabagent/current/crabagent) is missing. Install it on the plugin page. ${note}`,
+      checks: [
+        check("installed", "Installed on this machine", "problem", "Not found"),
+        check("signed-in", "Signed in", "unknown"),
+      ],
+    };
+  const installed = check("installed", "Installed on this machine", "ok", `Version ${version}`);
+  if (!rt.secretsSet.includes("apiKey"))
+    return {
+      status: "unavailable",
+      message: "crabagent has no API key.",
+      fix: `Paste the key of the chosen provider on the crabagent plugin page. ${note}`,
+      detail: { version },
+      checks: [installed, check("signed-in", "Signed in", "problem")],
+    };
+  return {
+    status: "ok",
+    message: `crabagent ${version}, signed in. ${note}`,
+    detail: { version },
+    checks: [installed, check("signed-in", "Signed in", "ok")],
+  };
+}
+
+const PI_PROVIDER_NAMES: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+};
+
+/** As the pi plugin's probe: installed, a provider chosen, its API key saved. No sign-in. */
+function piHealth(
+  cfg: Record<string, unknown>,
+  rt: PluginRuntimeRow,
+): Omit<PluginHealth, "checkedAt"> {
+  const version = PINNED.pi?.version ?? "";
+  const configured = typeof cfg.binaryPath === "string" && cfg.binaryPath ? cfg.binaryPath : null;
+  const missing = rt.scenario === "not_installed" || rt.scenario === "install_fails";
+  if (missing || (configured && !configured.endsWith("/dist/bundle/cli.js")))
+    return {
+      status: "unavailable",
+      message: `pi is not installed (${configured ?? "pi (not installed)"} is missing). Install it from the pi plugin page.`,
+      checks: [
+        check("installed", "Installed", "problem", "Not found"),
+        check("version", "Version", "unknown"),
+        check("key", "API key", "unknown"),
+      ],
+    };
+  const installed = [
+    check("installed", "Installed", "ok", configured ? `At ${configured}` : "From this page"),
+    check("version", "Version", "ok", version),
+  ];
+  const name = PI_PROVIDER_NAMES[typeof cfg.provider === "string" ? cfg.provider : "anthropic"];
+  if (!name)
+    return {
+      status: "unavailable",
+      message: "Choose a model provider on the pi plugin page.",
+      detail: { version },
+      checks: [...installed, check("key", "API key", "unknown")],
+    };
+  if (!rt.secretsSet.includes("apiKey"))
+    return {
+      status: "unavailable",
+      message: `Paste your ${name} API key on the pi plugin page.`,
+      detail: { version },
+      checks: [...installed, check("key", "API key", "problem", "Not saved")],
+    };
+  return {
+    status: "ok",
+    message: `pi ${version} is ready with your ${name} key.`,
+    detail: { version },
+    checks: [...installed, check("key", "API key", "ok", `Your ${name} key`)],
+  };
+}
+
 function healthOf(
   m: PluginManifest,
   cfg: Record<string, unknown>,
@@ -418,6 +577,7 @@ function healthOf(
       where: "from this page",
       fromPage: { account: "Google" },
     });
+  if (m.id === "pi") return piHealth(cfg, rt);
   if (m.id === "slack") {
     const need = [
       { key: "botToken", word: "bot token", has: rt.secretsSet.includes("botToken") },
@@ -491,6 +651,7 @@ function healthOf(
       return { status: "degraded", message: c.message, fix: c.fix, checks: [token] };
     return { status: "ok", message: c.message, checks: [token] };
   }
+  if (m.id === "crabagent") return crabagentHealth(cfg, rt);
   if (m.id === "elevenlabs") {
     const key = rt.secretsSet.includes("apiKey");
     if (!key)
@@ -556,9 +717,17 @@ export const autonomyUnsupported = (name: string): string =>
 /** The harnesses that run on the space's own sign-in, with no model proxy in between. */
 const OWN_SIGN_IN = ["codex", "antigravity"];
 
-/** As the engine's `harnessAutonomyRefusal`: Claude, Codex and Antigravity may; the mock plays the space's own sign-in. */
+/** The harnesses that reach their models through polvo's proxy and may work without asking. */
+const PROXIED_AUTONOMY = ["claude", "pi"];
+
+/**
+ * As the engine's `harnessAutonomyRefusal`: Claude, pi, Codex and Antigravity may; the mock plays
+ * the space's own sign-in for the last two.
+ */
 function autonomyRefusal(h: { id: string; name: string }): string | null {
-  return h.id === "claude" || OWN_SIGN_IN.includes(h.id) ? null : autonomyUnsupported(h.name);
+  return PROXIED_AUTONOMY.includes(h.id) || OWN_SIGN_IN.includes(h.id)
+    ? null
+    : autonomyUnsupported(h.name);
 }
 
 /**
@@ -595,7 +764,7 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
         // always take more folders, Cursor only on a 2026.x CLI. The mock plays an older Cursor
         // CLI, so the single-folder note has a harness to show on.
         manyFolders: h.id !== "cursor",
-        // As the real API: Claude Code, Codex and Antigravity.
+        // As the real API: Claude Code, Codex, Antigravity and pi.
         autonomy: autonomyRefusal(h) === null,
         autonomyReason: autonomyRefusal(h),
         autonomyWarning: ownLoginWarning(h),

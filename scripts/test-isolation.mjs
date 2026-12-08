@@ -26,6 +26,8 @@
 //      would skip fails instead. `exec` into the running container, not a `compose run` of a
 //      second one (design 7.4 said run): the suites need the API's proxies, test-db (which lives
 //      in the workspace's network namespace) and the firewall the entrypoint loaded at start.
+//      Then, in the same container, agent-browser screenshots a page as a pool uid with no
+//      capability (the browser under seccomp.json, issue #219).
 //   6. Tears the project down with `down -v` (its own volumes and network only), also on failure
 //      or Ctrl-C. On failure it first prints what is needed to debug from a CI log: the ruleset,
 //      `id`, capabilities, kernel, container state and logs.
@@ -314,6 +316,55 @@ function suites() {
   );
 }
 
+/**
+ * The agents' browser (issue #219) as a run uses it: a pool uid with no capability, inside the
+ * running workspace container (seccomp.json, cap_drop ALL, no-new-privileges, the firewall
+ * loaded), computer-run PATH. agent-browser must render a page to a PNG. seccomp.json refuses
+ * clone(CLONE_NEWPID), so Chromium's own sandbox cannot start: this holds the shim's --no-sandbox
+ * to account. The /usr/local/bin link standard runs use must lead to the same shim.
+ */
+function browserCheck() {
+  const uid = AGENT_POOL.split("-")[0];
+  const script = [
+    "set -eu",
+    '[ "$(readlink -f /usr/local/bin/agent-browser)" = /opt/polvo/agent/bin/agent-browser ]',
+    '[ "$(command -v agent-browser)" = /opt/polvo/agent/bin/agent-browser ]',
+    "d=$(mktemp -d)",
+    'export HOME="$d" TMPDIR="$d"',
+    `trap 'agent-browser close >/dev/null 2>&1 || true; rm -rf "$d" /tmp/ab-${uid}-*' EXIT`,
+    "agent-browser open 'data:text/html,<h1>ok</h1>'",
+    'agent-browser screenshot "$d/ok.png"',
+    "agent-browser close",
+    `[ "$(head -c 8 "$d/ok.png" | od -An -tx1 | tr -d ' \\n')" = 89504e470d0a1a0a ]`,
+    'echo "a PNG of $(stat -c %s "$d/ok.png") bytes, as uid $(id -u)"',
+  ].join("\n");
+  return run(
+    "docker",
+    compose(
+      "exec",
+      "-T",
+      "-u",
+      "root",
+      "workspace",
+      "/usr/bin/setpriv",
+      `--reuid=${uid}`,
+      `--regid=${uid}`,
+      "--clear-groups",
+      "--no-new-privs",
+      "--inh-caps=-all",
+      "--ambient-caps=-all",
+      "--bounding-set=-all",
+      "--",
+      "/usr/bin/env",
+      "-i",
+      "PATH=/opt/polvo/agent/bin:/usr/local/bin:/usr/bin:/bin",
+      "/bin/bash",
+      "-c",
+      script,
+    ),
+  );
+}
+
 function diagnostics() {
   say("\n== diagnostics");
   const sh = (title, a) => {
@@ -413,6 +464,13 @@ function main() {
     } else {
       say("\n== suites, inside the workspace container");
       if (suites() !== 0) failed = true;
+      say(
+        `\n== agent-browser as pool uid ${AGENT_POOL.split("-")[0]}, inside the workspace container`,
+      );
+      if (browserCheck() !== 0) {
+        warn("agent-browser could not screenshot a page as a pool user");
+        failed = true;
+      }
     }
     if (failed) diagnostics();
   } finally {

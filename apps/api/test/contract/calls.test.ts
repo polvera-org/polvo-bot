@@ -94,6 +94,13 @@ interface AgentsClient {
 
 const errorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 const voices = (v: unknown) => callVoicesSchema.parse(v);
+/**
+ * The ceiling of a wait on a hand-off's run: it goes through the engine's run queue and the fake
+ * harness, so it takes as long as the machine is busy (measured 2026-12-07: about 0.2 s idle,
+ * just over 1 s on 4 cores with 6 busy loops beside it: past `vi.waitFor`'s 1 s default). Each
+ * wait still returns the moment its state holds.
+ */
+const RUN_WAIT = { timeout: 15_000 };
 
 describe.skipIf(!reachable)("calls contract (web client against the composed server, fake ElevenLabs)", () => {
   let fake: FakeElevenLabs;
@@ -710,7 +717,7 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
       expect(read.children).toHaveLength(1);
       expect(read.children[0]!.run?.status).toBe("succeeded");
       return read.children[0]!;
-    });
+    }, RUN_WAIT);
     expect(child.session).toMatchObject({
       parentSessionId: call.callId,
       rootSessionId: call.callId,
@@ -727,8 +734,9 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     expect(m.fake!.runs.at(-1)!.prompt).toContain("«Can you count the open invoices?»");
 
     // The page heard it start and finish.
-    await vi.waitFor(() =>
-      expect(stream.events).toContainEqual({ type: "task", id: child.run!.id, state: "done", title: "Open invoices" }),
+    await vi.waitFor(
+      () => expect(stream.events).toContainEqual({ type: "task", id: child.run!.id, state: "done", title: "Open invoices" }),
+      RUN_WAIT,
     );
     expect(stream.events).toContainEqual({ type: "task", id: child.run!.id, state: "running", title: "Open invoices" });
 
@@ -767,8 +775,8 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
       const read = (await m.composed.engine.sessions.getCall(space, call.callId))!;
       expect(read.children[0]?.run?.status).toBe("running");
       return read.children[0]!;
-    });
-    await vi.waitFor(() => expect(m.fake!.runs.some((r) => r.runId === child.run!.id)).toBe(true));
+    }, RUN_WAIT);
+    await vi.waitFor(() => expect(m.fake!.runs.some((r) => r.runId === child.run!.id)).toBe(true), RUN_WAIT);
     return { call, stream, talk, child, runId: child.run!.id };
   }
 
@@ -780,9 +788,13 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     expect(fastModel.calls.at(-1)!.messages.filter((msg) => msg.role === "tool").map((msg) => msg.content)).toEqual([
       'Stopped "Draft the newsletter", with any work it had passed on. Say in a few words that it is stopped.',
     ]);
-    await vi.waitFor(async () => expect(await getRun(space, runId)).toMatchObject({ status: "cancelled", endReason: "user" }));
-    await vi.waitFor(() =>
-      expect(stream.events).toContainEqual({ type: "task", id: runId, state: "stopped", title: "Draft the newsletter" }),
+    await vi.waitFor(
+      async () => expect(await getRun(space, runId)).toMatchObject({ status: "cancelled", endReason: "user" }),
+      RUN_WAIT,
+    );
+    await vi.waitFor(
+      () => expect(stream.events).toContainEqual({ type: "task", id: runId, state: "stopped", title: "Draft the newsletter" }),
+      RUN_WAIT,
     );
     // Never news: no "failed" or "done" for it, and a turn of silence asks the model nothing.
     expect(stream.events.filter((e) => e.type === "task" && (e.state === "failed" || e.state === "done"))).toEqual([]);
@@ -803,7 +815,10 @@ describe.skipIf(!reachable)("calls contract: work handed off from a call (fake h
     const { call, stream, child, runId } = await longHandOff("Count the stock");
     await web.endCall(call.callId);
     await stream.closed;
-    await vi.waitFor(async () => expect(await getRun(space, runId)).toMatchObject({ status: "cancelled", endReason: "parent" }));
+    await vi.waitFor(
+      async () => expect(await getRun(space, runId)).toMatchObject({ status: "cancelled", endReason: "parent" }),
+      RUN_WAIT,
+    );
     const d = (await m.composed.engine.sessions.getCall(space, call.callId))!;
     expect(d.messages.at(-1)!.text.split("\n").slice(-2)).toEqual([
       "Work started in the call:",

@@ -6,6 +6,7 @@ import {
   GITHUB_RUN_REASONS,
   GITHUB_RUN_STATES,
   githubTokenProblem,
+  type GithubFinding,
   type GithubFindingV1,
 } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
@@ -13,7 +14,8 @@ import { describe, expect, it } from "vitest";
 import { createGithubApi } from "../src/api.js";
 import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
 import { githubEnv } from "../src/env.js";
-import { countFindings, findingKeys, parseFindings, scopeReReview } from "../src/findings.js";
+import { countFindings, findingKeys, heldPermissionsText, holdPermissions, parseFindings, scopeReReview } from "../src/findings.js";
+import { findingsInScope } from "../src/fix-result.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
 import { reviewOutput } from "../src/nodes.js";
 import {
@@ -212,6 +214,92 @@ describe("parseFindings", () => {
       expect(parseFindings(v2([f]), "autonomous").ok).toBe(false);
     });
 
+    // #258: who is allowed to do something is the owner's call, whatever label the reviewer wrote.
+    describe("permission findings go to the owner", () => {
+      const permission = (o: Record<string, unknown> = {}) => ({
+        ...finding({ severity: "major" as never, category: "permissions", path: "src/routes.ts", line: 4, title: "Route opened to every member", fix: "Put the owner check back." }),
+        decision: "Chose to drop the check because members need it.",
+        ...o,
+      });
+
+      it("turns a version 1 permissions/minor into needs_human, and counts it", () => {
+        const parsed = parseFindings(block({ ...good, findings: [finding({ category: "permissions", title: "Owner check removed" }), finding()] }));
+        expect(parsed).toMatchObject({ ok: true, dropped: [] });
+        if (!parsed.ok) return;
+        expect(parsed.findings.findings[0]).toEqual(finding({ severity: "needs_human", category: "permissions", title: "Owner check removed" }));
+        expect(parsed.findings.findings[1]).toEqual(finding());
+        expect(parsed.held).toEqual([{ index: 0, severity: "minor" }]);
+        expect(countFindings(parsed.findings)).toEqual({ minor: 1, major: 0, needsHuman: 1 });
+      });
+
+      it.each(["major", "minor"])("turns a version 2 permissions/%s into the host's question, decision null, fix kept", (severity) => {
+        const parsed = parseFindings(v2([permission({ severity })]), "autonomous");
+        expect(parsed).toMatchObject({ ok: true, dropped: [], held: [{ index: 0, severity }] });
+        if (!parsed.ok) return;
+        expect(parsed.findings.findings[0]).toEqual({
+          ...permission(),
+          severity: "needs_human",
+          question: "Is this change to who is allowed to do this intended?",
+          options: ["Yes, keep it as the pull request has it", "No, apply the reviewer's fix"],
+          recommended: "Yes, keep it as the pull request has it",
+          decision: null,
+          fix: "Put the owner check back.",
+        });
+      });
+
+      it.each(["major", "minor"])("offers no reviewer's fix for a version 2 permissions/%s that has none", (severity) => {
+        const parsed = parseFindings(v2([permission({ severity, fix: null, decision: severity === "major" ? "Chose X over Y because Z." : null })]), "autonomous");
+        expect(parsed).toMatchObject({ ok: true, findings: { version: 2 }, dropped: [], held: [{ index: 0, severity }] });
+        // Narrows to version 2 findings, which carry `options`; the assertion above already holds the version.
+        if (!parsed.ok || parsed.findings.version !== 2) return;
+        const held = parsed.findings.findings[0]!;
+        expect(held).toMatchObject({
+          severity: "needs_human",
+          fix: null,
+          decision: null,
+          question: "Is this change to who is allowed to do this intended?",
+          options: ["Yes, keep it as the pull request has it", "No, put it back as the base branch has it"],
+          recommended: "Yes, keep it as the pull request has it",
+        });
+        expect(JSON.stringify(held.options)).not.toContain("reviewer's fix");
+      });
+
+      it("leaves a permissions/needs_human with the reviewer's own question as written", () => {
+        const own = { ...permission({ severity: "needs_human", decision: null }), question: "Should members see billing?", options: ["yes", "no"], recommended: "no" };
+        const parsed = parseFindings(v2([own]), "autonomous");
+        expect(parsed).toMatchObject({ ok: true, held: [] });
+        if (parsed.ok) expect(parsed.findings.findings[0]).toEqual(own);
+        const v1 = parseFindings(block({ ...good, findings: [finding({ severity: "needs_human", category: "permissions" })] }));
+        expect(v1).toMatchObject({ ok: true, held: [] });
+      });
+
+      it("leaves a security/major untouched", () => {
+        const security = { ...major, category: "security" };
+        const parsed = parseFindings(v2([security]), "autonomous");
+        expect(parsed).toMatchObject({ ok: true, held: [] });
+        if (parsed.ok) expect(parsed.findings.findings[0]).toEqual({ ...security, question: null, options: null, recommended: null });
+      });
+
+      it("still drops a permission finding the schema refuses", () => {
+        const parsed = parseFindings(v2([finding(), permission({ path: "../etc/passwd" })]), "autonomous");
+        expect(parsed).toMatchObject({ ok: true, held: [], dropped: [{ path: "findings.1.path" }] });
+      });
+
+      it("holdPermissions is pure: it returns a new finding, or null, and leaves its input alone", () => {
+        const raw = { ...major, category: "permissions", question: null, options: null, recommended: null } as GithubFinding;
+        const copy = structuredClone(raw);
+        expect(holdPermissions(raw, 2)).toMatchObject({ severity: "needs_human" });
+        expect(raw).toEqual(copy);
+        expect(holdPermissions(finding({ category: "permissions" }) as GithubFinding, 1)).toMatchObject({ severity: "needs_human" });
+        expect(holdPermissions(finding({ category: "bug" }) as GithubFinding, 1)).toBeNull();
+      });
+
+      it("names the count for the ledger message", () => {
+        expect(heldPermissionsText(1)).toBe("1 permission finding was sent to you instead of being fixed.");
+        expect(heldPermissionsText(3)).toBe("3 permission findings were sent to you instead of being fixed.");
+      });
+    });
+
     it("holds each rubric to its own version", () => {
       expect(parseFindings(block(good), "autonomous")).toMatchObject({ ok: false, error: expect.stringContaining("version 2") });
       expect(parseFindings(v2([finding()]))).toMatchObject({ ok: false, error: expect.stringContaining("version 1") });
@@ -244,6 +332,50 @@ describe("scopeReReview (design §2.5, re-reviews)", () => {
     expect(out.heldBack.map((x) => x.title)).toEqual(["Small new bug", "More tests", "Nit"]);
     expect(out.findings.summary).toBe("s");
   });
+
+  // #258: a change to who is allowed to do something may be raised on a re-review.
+  it("keeps a new permissions finding", () => {
+    const found = {
+      version: 2 as const,
+      summary: "s",
+      findings: [f({ severity: "needs_human", category: "permissions", path: "src/c.ts", line: 7, title: "Owner check gone", question: "Intended?", options: ["a", "b"], recommended: "a" })],
+    };
+    expect(scopeReReview(found, earlier)).toMatchObject({ findings: { findings: [{ title: "Owner check gone" }] }, heldBack: [] });
+  });
+});
+
+// #258: once parsed, no permissions finding is minor or major, so the fix scopes that act on
+// their own never take one; the scopes that follow the owner's answer do.
+describe("findingsInScope and permission findings", () => {
+  const raw = (o: Record<string, unknown>) => ({
+    severity: "major",
+    category: "permissions",
+    path: "src/routes.ts",
+    line: 4,
+    title: "Route opened",
+    body: "b",
+    fix: "Put the check back.",
+    decision: "Chose open because members need it.",
+    ...o,
+  });
+  const reviewOf = (text: string, rubric: "standard" | "autonomous") => {
+    const parsed = parseFindings(text, rubric);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return { findings: parsed.findings } as GhRun;
+  };
+  const block = (version: number, findings: unknown[]) =>
+    `\`\`\`polvo-findings\n${JSON.stringify({ version, summary: "s", findings })}\n\`\`\``;
+
+  it.each([
+    ["version 2, major", reviewOf(block(2, [raw({}), raw({ severity: "minor", decision: null, title: "Login check loosened" })]), "autonomous")],
+    ["version 1, minor", reviewOf(block(1, [{ severity: "minor", category: "permissions", path: null, line: null, title: "Login check gone", body: "b", fix: "Put it back." }]), "standard")],
+  ])("%s: scope all or minor takes none; answered and approved take it", (_name, review) => {
+    const n = (review.findings as { findings: unknown[] }).findings.length;
+    expect(findingsInScope(review, "all")).toEqual([]);
+    expect(findingsInScope(review, "minor")).toEqual([]);
+    expect(findingsInScope(review, "answered")).toHaveLength(n);
+    expect(findingsInScope(review, "approved")).toHaveLength(n);
+  });
 });
 
 describe("buildReview", () => {
@@ -275,7 +407,7 @@ describe("buildReview", () => {
 
   it("version 1 keeps its counts line; version 2 counts, lists and decides major findings, in the diff or not", () => {
     const v1 = buildReview({ findings: { version: 1, summary: "s", findings: [finding()] }, diff, ledgerId: ID, redact: (s) => s });
-    expect(v1.body).toContain("\nMinor: 1 · Needs a person: 0\n");
+    expect(v1.body).toContain("\n**1 finding** · 🟡 Minor: 1 · 🔴 Needs a person: 0\n");
     expect(v1.body).not.toContain("Major");
 
     const major = (o: Partial<GithubFindingV1> & { decision: string }) => ({ ...finding(o), severity: "major" as const, category: "bug" as const, question: null, options: null, recommended: null, decision: o.decision });
@@ -294,19 +426,19 @@ describe("buildReview", () => {
       ledgerId: ID,
       redact: (s) => s.replace("SECRET", "[redacted]"),
     });
-    expect(built.body).toContain("\nMajor: 3 · Minor: 1 · Needs a person: 0\n");
+    expect(built.body).toContain("\n**4 findings** · 🟠 Major: 3 · 🟡 Minor: 1 · 🔴 Needs a person: 0\n");
     // Off-diff majors are in the body, under their own heading, before the minor ones, with their decision.
     const body = built.body;
     expect(body.indexOf("**Major**")).toBeGreaterThan(0);
     expect(body.indexOf("**Major**")).toBeLessThan(body.indexOf("**Minor**"));
     expect(body).toContain("Off the diff");
     expect(body).toContain("Whole PR");
-    expect(body).toContain(`Decision: Chose a guard over a rewrite because @${ZWSP}dev said so`);
-    expect(body).toContain("Decision: Chose tests over docs");
+    expect(body).toContain(`**Decision**\n\nChose a guard over a rewrite because @${ZWSP}dev said so`);
+    expect(body).toContain("**Decision**\n\nChose tests over docs");
     // The in-diff one is inline, with its decision.
     expect(built.comments).toHaveLength(1);
-    expect(built.comments[0]!.body).toMatch(/^\*\*Major · bug:\*\* On the diff/);
-    expect(built.comments[0]!.body).toContain("Decision: Chose X over Y because Z");
+    expect(built.comments[0]!.body).toMatch(/^#### 🟠 On the diff\n\n\*\*Major\*\* · bug\n/);
+    expect(built.comments[0]!.body).toContain("**Decision**\n\nChose X over Y because Z");
     expect(body).not.toContain("On the diff");
   });
 

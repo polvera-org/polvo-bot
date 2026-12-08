@@ -635,7 +635,7 @@ export const PHONE = {
   heading: "Your polvo, in your pocket.",
   body: [
     "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
-    "There is no app store and no hosted service in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
+    "There is no app store in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
   ],
   mock: {
     title: "Pena",
@@ -1052,7 +1052,7 @@ export const MOCK = {
 export const YOURS = {
   eyebrow: "Yours",
   heading: "It runs on your computer, with the AI you already use.",
-  lede: "polvo is an app you run yourself. There is no hosted version, and no account on someone else's server.",
+  lede: "polvo is an app you run yourself. No account on someone else's server. Self-host today; managed hosting is coming.",
   points: [
     {
       title: "Your computer",
@@ -1155,12 +1155,12 @@ export const FAQ_SECTION = {
 export const CLOSING = {
   says: "Ready when you are.",
   heading: "Give Ori a job.",
-  text: "The first time, polvo opens on setup. After that, on your chats.",
+  text: "Join the waitlist. We will write when your spot opens.",
 } as const;
 
 export const FOOTER = {
   line: "polvo, by polvera.",
-  privacy: "This page collects nothing and sends nothing.",
+  privacy: "This page sends one anonymous visit count: no cookies, nothing that identifies you.",
 } as const;
 
 export const CONTROLS = {
@@ -1170,4 +1170,59 @@ export const CONTROLS = {
   play: "Play motion",
   skip: "Skip to content",
   home: "polvo. Back to top.",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* The legal pages (/terms, /privacy): their text is docs/legal/*.md    */
+/* ------------------------------------------------------------------ */
+
+export const LEGAL = {
+  /** Link words for each legal page, by path. */
+  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
+  home: "polvo. Back to the home page.",
+  links: "Terms and privacy",
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* The waitlist (/waitlist): a short fold and the form, nothing else    */
+/* ------------------------------------------------------------------ */
+
+/** The landing's way to the waitlist. The questions themselves are in waitlist/form.json. */
+export const JOIN = {
+  label: "Join the waitlist",
+} as const;
+
+export const WAITLIST = {
+  title: "Join the polvo waitlist",
+  eyebrow: "Waitlist",
+  heading: "Get your own small team of AI agents.",
+  pitch: [
+    "One chat with your main agent, and a team behind it that asks before anything goes out.",
+    "A minute of questions, so we invite the right people first.",
+  ],
+  polvo: "Polvo, saying hello",
+  team: "Ori and the team: Mila, Pixel, Pena and Iza",
+  progress: (step: number, total: number) => `${step} of ${total}`,
+  continue: "Continue",
+  next: "Next",
+  back: "Back",
+  skip: "Skip",
+  optional: "optional",
+  finish: "Join the waitlist",
+  emailInvalid: "Enter an email address, like you@example.com.",
+  termsRequired: "Tick this to join. The Terms and the Privacy policy say what we keep and why.",
+  failed: "That didn't save. Check your connection and try again.",
+  alreadyJoined: "You're already on the waitlist. We'll be in touch.",
+  tooMany: "Too many tries from here. Wait a minute and try again.",
+  refused: "We could not save this. Try again later.",
+  expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
+  /** Link words for the pages a question points at, by path. */
+  pages: LEGAL.pages,
+  doneSays: "You're on the list.",
+  doneHeading: "Thanks. We'll write when your spot opens.",
+  doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
+  home: "Back to the home page",
+  /** Names everything capture.ts sends without asking, as well as the answers. */
+  privacy:
+    "What you type here goes to the polvo forms server, and only there. With it go a few things the page notes without asking: the page that sent you here, any campaign tags in the link, which button brought you, and your browser's language.",
 } as const;

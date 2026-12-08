@@ -382,11 +382,15 @@ POLVO_TEST_DB=sqlite pnpm turbo run test --continue --concurrency=1   # the SQLi
 
 (Port 5441 here so it does not collide with `polvo-pg` on 5440; CI uses 5440 on its own machine.)
 
-**Times and minutes.** Measured on GitHub on 2026-11-12, on the runner (`ubuntu-24.04`, 2 vCPU):
-the first run, with a cold cache, took about 15 minutes. A warm push to `dev` took 8 minutes:
-lint 2.5, tests 3.7. Free private repositories get 2,000 minutes a month, and each job is rounded
-up to a whole minute, so roughly 250 warm runs. When the minutes run out, runs do not start.
-Treat these numbers as a snapshot: they move with the suite.
+**Times and minutes.** CI now runs on Blacksmith runners (`blacksmith-4vcpu-ubuntu-2404` for the
+Linux jobs, `blacksmith-6vcpu-macos-15` for the macOS leg of `scripts`). The numbers below are
+older: they were measured on GitHub on 2026-11-12, on the GitHub-hosted runner it used then
+(`ubuntu-24.04`, 2 vCPU), and have not been measured again on Blacksmith. Then, the first run,
+with a cold cache, took about 15 minutes. A warm push to `dev` took 8 minutes: lint 2.5, tests
+3.7. The minutes budget was GitHub's for its hosted runners (2,000 a month on a free private
+repository, each job rounded up to a whole minute, so roughly 250 warm runs); Blacksmith runners
+are billed by Blacksmith, not from that budget. Treat these numbers as a snapshot: they move with
+the suite and the runner.
 
 **No branch protection.** This repository is private on GitHub's Free plan, which has no branch
 protection or required checks. Nothing stops the merge button on a red PR, so "do not merge red"

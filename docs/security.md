@@ -51,7 +51,7 @@ depth.
 | **Harness capability check.** The engine refuses an untrusted run unless the harness declares `capabilities.untrusted`. The GitHub nodes and the `github_review_pr` tool refuse Cursor before that | engine runner; `packages/plugins/github/src/review.ts`, `fix.ts`, `tools.ts` | A harness that cannot be held to the profile |
 | **Pinned checkout.** The host fetches `refs/pull/<n>/head`, checks it is exactly the reviewed commit, clones without hooks, submodules or LFS, removes `origin` and every `credential.*`, checks a review's read checkout out with `core.symlinks=false` (a link is a small file holding its target; the diff still shows the link), and strips agent config (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore`, and `.claude/`, `.cursor/`, `.polvo/` at any depth) | `packages/workspaces/src/pinned-checkouts.ts`, `pinned.ts` | Repository files posing as the agent's own settings, hooks or MCP servers; git credentials in the folder; a link in the pull request that leads a review out of its folder |
 | **The PR as data.** The diff and the PR's metadata are host-written files (`.polvo/pr/`); the prompt is host-built and says they are data | `packages/plugins/github/src/prompt.ts` | Instructions in the PR being read as orders (reduced, not removed: see limits) |
-| **Escaped output.** Findings are parsed as structured JSON, redacted, then made inert: `@mentions`, `#n` and `GH-n` references, URLs, HTML, code fences, `suggestion` blocks, control and bidi characters. Inline notes only on lines in the diff | `packages/plugins/github/src/markdown.ts` (`toGithubMarkdown`), `findings.ts` | Pinging people, one-click suggested changes, markup tricks |
+| **Sanitized output.** Findings are parsed as structured JSON, redacted, then passed through an allowlist (`agentMarkdown` for a finding's body, fix and decision and a review's summary; `agentInline` for titles, questions, options and table cells). It keeps emphasis, inline code, lists, tables, block quotes and fenced code in a plain language (`mermaid` too). It makes inert: `@mentions`, `#n`, `owner/repo#n` and `GH-n` references outside code, links, images and autolinks (a URL is shown as inline code), HTML, hidden `<!--` markers (in code too, and in a finding's path), `suggestion` fences and any info string that is not a plain name, headings (made bold), and a fence left open (closed). Control and bidi characters are stripped. The owner's answers and host messages go through `toGithubMarkdown`, which escapes every markdown character. Inline notes only on lines in the diff | `packages/plugins/github/src/markdown.ts` (`agentMarkdown`, `agentInline`, `toGithubMarkdown`), `findings.ts` | Pinging people, linking issues, one-click suggested changes, forged markers, markup tricks |
 | **Narrow posts.** Reviews are always `COMMENT`. Fixes only open a PR from `polvo/fix-<pr>-<sha12>` into that PR's own head branch, never from a fork. That name is public, so it is pushed create-only unless Polvo pushed it before: a branch of that name someone else made is refused (`branch_taken`), never fast-forwarded, and their PR is never taken as Polvo's. Nothing in the plugin can approve, merge, close, force-push or delete. Other comments and labels go through `outward` tools with an approval | `review.ts`, `fix.ts`, `tools.ts` | Polvo acting beyond the owner's consent |
 | **Push guard.** `publishFix` pushes only local `agent/*` branches (a stacked fix lands as `polvo/<slug>` on the remote), never forced, and refuses CI configuration (`.github/`, `.gitlab-ci.yml`, `.circleci/` and others), git hook and package-manager files (`.husky/`, `.npmrc`, `.yarnrc*`), `package.json` `scripts` changes, sensitive paths, and a PR head that moved | `packages/engine/src/publish.ts` (`fixRefusal`), `packages/workspaces/src/paths.ts` | A fix that edits workflows or install scripts, or lands on a moved branch |
 | **Forks.** Skipped by the trigger unless its `forks` setting is `review` (the default `skip` holds for a trigger saved before it); then reviewed only, under a daily cap of their own (`forkReviewsPerDay`, default 3, `gh_daily.fork_reviews`) that never takes from the owner's. Refused twice in the fix flow, and their checks never run | `trigger.ts`, `review.ts`, `fix.ts` | Running a stranger's code with the bot's push rights; outsiders using up the owner's reviews |
@@ -110,10 +110,13 @@ merges (see [What a computer run can still do](#what-a-computer-run-can-still-do
 Each step of a sandboxed check runs in a fresh user and network namespace
 (`packages/engine/src/sandbox/netns.ts`, behind the `StepRuntime` seam in `runtime.ts`).
 
-- **Its own loopback, nothing else.** The only interface is `lo`, private to the step: a test
-  server on `127.0.0.1` (any port, port 0 included) and its client meet, and nothing outside does.
-  The API, its proxies (4420, 4421, 4423), Postgres, the LAN, the internet and other slots have no
-  route from inside.
+- **Its own loopback, nothing else.** The only usable interface is `lo`, private to the step: a
+  test server on `127.0.0.1` (any port, port 0 included) and its client meet, and nothing outside
+  does. The API, its proxies (4420, 4421, 4423), Postgres, the LAN, the internet and other slots
+  have no route from inside. With tunnel modules loaded, the kernel also adds its fallback devices
+  to every new namespace (`tunl0`, `gre0`, `sit0` and others, the list in
+  `packages/engine/src/isolation/lines-sandbox.ts`); they are down and have no address, and the
+  boot self-test fails if any of them is up or addressed, or if any other interface is present.
 - **Egress through the proxy only.** A `registry` step gets `HTTPS_PROXY` at `127.0.0.1:<port>`
   inside its namespace; a relay there forwards to the egress proxy's unix socket, whose per-step
   token allows the registry hosts alone. A step with network `off` has no relay. Without the
@@ -168,7 +171,11 @@ change it; `packages/engine/src/egress/model-proxy.ts`). For each run:
    `POST /v1/messages/count_tokens`, drops the client's credential headers, adds the real ones
    (`x-api-key` for an API key; `authorization: Bearer` plus the OAuth beta header for a setup
    token), streams the answer, caps request bodies at 32 MiB, and logs no body or header value.
-4. The grant is revoked when the run's network closes.
+4. The proxy forwards only to an `https` upstream whose name resolves to public addresses only
+   (the egress proxy's rule: no private, loopback, link-local, CGNAT or unique-local address),
+   and connects to the address it checked. Anything else is a 502 and a warning in the log, so a
+   grant can never send the credential to a private network or over plain http.
+5. The grant is revoked when the run's network closes.
 
 With the proxy in use and the run's network off, the model hosts leave the run's egress policy,
 so a key the agent brought itself has no route out. In the workspace container the nftables rules
@@ -578,6 +585,29 @@ before the CLI reads it, is not stopped. Doing so needs code already running as 
 The CLI in use does not read a config dir `mcp.json`. Reviews:
 [reviews/cursor-continuity-c.md](reviews/cursor-continuity-c.md),
 [reviews/cursor-continuity-final.md](reviews/cursor-continuity-final.md).
+
+## crabagent: tools in its own process
+
+crabagent's default backend runs `crabagent acp --host-sandbox` inside Polvo's own isolation (see
+[the crabagent README](../packages/plugins/crabagent/README.md)). Its file and command tools run
+in its own process, through the run launcher like any other agent CLI, so **its boundary is
+Polvo's isolation**: strongest with `POLVO_ISOLATION=sandcrab` (the process and its tools in the
+run's Sandcrab sandbox), and under `POLVO_ISOLATION=users` the same as every other agent CLI's
+(the space's run user, file permissions, the run firewall, the egress and model proxies). With no
+run user (`POLVO_ISOLATION=none`) the run is refused.
+
+- **Read-only folders are read-only for the OS.** crabagent refuses a write into a read-only
+  folder (the git mirrors) in its file tools only; its `bash` writes as the run user. The mirrors
+  are host-owned and group read-only under `users`, and mounted read-only under `sandcrab`.
+- **What a run leaves.** A program that calls `setsid`, or one whose crabagent was killed with
+  SIGKILL, outlives the run. Under `users` the run user's sweep ends it when the space's last run
+  ends; under `sandcrab` the run's sandbox is destroyed before the run ends.
+- **No key in the process.** Only a provider the model proxy reaches runs, and only with the
+  proxy's grant: the environment holds the per-run token, never the key, even for the health
+  check. The state root is a new empty folder per run, so no key saved by crabagent's `/login`
+  is in it. A command can still read what the environment holds (the run's token, the egress
+  proxy's per-run credentials); they reach this run's grants only, as for every agent CLI.
+- **No flag the mode would ignore.** No `--template`, `--network`, `--env` or backend is passed.
 
 ## Agent memory
 

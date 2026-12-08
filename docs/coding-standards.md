@@ -241,7 +241,9 @@ line from the core or safety. `pnpm lint` runs them (`lint:root`).
   `test/<area>/` to mirror `src/<area>/`. The API keeps one contract test per module,
   `test/contract/<domain>.test.ts`. A test moves in the commit that moves its subject.
 - Everything runs under Vitest with no browser. UI tests use jsdom and Testing Library. Do not add
-  browser automation; visual review is done by a person.
+  browser automation to a test suite. Visual and interactive checks happen outside the tests, in a
+  real browser with `agent-browser` (`pnpm web:screenshot <route ...>` for `apps/web`; see
+  `AGENTS.md`), and a person still has the final say on design.
 - **Database tests run on a real database, both backends.** `POLVO_TEST_DB=sqlite` gives each
   test file a fresh SQLite directory; unset (or `pg`), they read `TEST_DATABASE_URL`, refuse a
   database named `polvo`, and skip with a message when no Postgres is reachable. They create and

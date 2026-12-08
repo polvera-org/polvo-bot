@@ -4,10 +4,11 @@
 // reads "Stopped: …".
 import { afterAll, describe, expect, it } from "vitest";
 
+import { isRecord } from "@polvo/base";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
 
-import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions } from "../src/index.js";
+import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
 import { TEST_PROFILE, fakePermissions, testOptions } from "./support.js";
 
@@ -377,6 +378,22 @@ describe("the end of a turn", () => {
   it("a JSON-RPC error on the prompt is a failed result", async () => {
     const { events } = await run(request({ turn: FAKE_ACP_TURNS.error }));
     expect(last(events)).toMatchObject({ kind: "result", ok: false, stopReason: "error", text: "the model refused" });
+  });
+
+  it("the profile reads a JSON-RPC error's data, and says why a turn stopped", async () => {
+    const profile: AcpProfile = {
+      ...TEST_PROFILE,
+      classifyError: (err) => (isRecord(err.data) && err.data.kind === "full" ? { message: "The chat is full.", retry: false } : null),
+      stopMessage: (answer) => (isRecord(answer._meta) && typeof answer._meta.why === "string" ? answer._meta.why : null),
+    };
+    const runWith = async (turn: unknown[]) => collectRun(await createAcpHarness(profile, testOptions()).start(request({ turn })));
+    const failed = await runWith([{ error: { code: -32603, message: "internal", data: { kind: "full" } } }]);
+    expect(failed.events.filter((e) => e.kind === "error")).toEqual([{ kind: "error", message: "The chat is full.", fatal: true, retry: false }]);
+    const chunk = { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "so far" } } };
+    const stopped = await runWith([chunk, { stop: "max_turn_requests", meta: { why: "Too many steps." } }]);
+    expect(last(stopped.events)).toMatchObject({ kind: "result", ok: false, stopReason: "max_turn_requests", text: "Too many steps." });
+    const plain = await runWith([chunk, { stop: "max_turn_requests" }]);
+    expect(last(plain.events)).toMatchObject({ kind: "result", ok: false, text: "so far" });
   });
 
   it("max_tokens is not ok", async () => {

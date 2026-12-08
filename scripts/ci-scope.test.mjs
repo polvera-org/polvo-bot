@@ -14,6 +14,7 @@ import {
   decide,
   groupsFor,
   inputFrom,
+  macosAllowed,
   outputLines,
   parseTurboLs,
   pathsRegex,
@@ -145,6 +146,17 @@ describe("decide: changed packages only", () => {
     ])
       assert.equal(run([f]).isolation, true, f);
     assert.equal(run(["apps/api/src/compose/spaces.ts"]).isolation, false);
+    // What the image's `base` stage takes from deploy/agent: only the isolation job builds `base`,
+    // and its suites run the browser as a pool uid. The user-space installer is not in the image.
+    for (const f of [
+      "deploy/agent/browser.pin",
+      "deploy/agent/bin/agent-browser",
+      "deploy/agent/bin/gh",
+      "deploy/agent/libexec/git-credential-polvo",
+      "deploy/agent/hooks/pre-push",
+    ])
+      assert.equal(run([f]).isolation, true, f);
+    assert.equal(run(["deploy/agent/install-browser.sh"]).isolation, false);
     assert.equal(run(["packages/kernel/src/testing/conformance/harness.ts"]).isolation, false);
     // What starts processes as other users (01-launcher spec, finding F2).
     for (const f of [
@@ -424,9 +436,36 @@ describe("scope fails closed", () => {
       const r = { ...ok, [broken]: () => assert.fail(`${broken} broke`) };
       const s = scope({ event: "pull_request", baseRef: "dev" }, r);
       assert.equal(s.mode, "full");
-      assert.match(s.reasons.at(-1), new RegExp(`${broken} broke`));
+      assert.match(s.reasons.at(-2), new RegExp(`${broken} broke`));
+      assert.equal(s.reasons.at(-1), "macOS script tests: only on the way to main");
+      assert.equal(s.macos, false);
     });
   }
+
+  test("macOS script tests only on the way to main", () => {
+    assert.equal(macosAllowed({ event: "pull_request", baseRef: "dev" }), false);
+    assert.equal(macosAllowed({ event: "pull_request", baseRef: "polvo/fix-1" }), false);
+    assert.equal(macosAllowed({ event: "pull_request", baseRef: "main" }), true);
+    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/dev" }), true);
+    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/main" }), true);
+    assert.equal(macosAllowed({ event: "push", ref: "refs/heads/polvo/fix-1" }), false);
+    assert.equal(macosAllowed({ event: "workflow_dispatch" }), true);
+    assert.equal(macosAllowed({}), true);
+    const installer = { ...ok, changedFiles: () => ["deploy/workspace/install.sh"] };
+    const dev = scope({ event: "pull_request", baseRef: "dev" }, installer);
+    assert.equal(dev.macos, false);
+    assert.equal(dev.scripts, true);
+    assert.match(dev.reasons.at(-1), /only on the way to main/);
+    assert.equal(scope({ event: "pull_request", baseRef: "main" }, installer).macos, true);
+    // The dev push run gates the dev to main pull request, which runs no scope of its own.
+    const devPush = scope({ event: "push", ref: "refs/heads/dev", before: "b4" }, installer);
+    assert.equal(devPush.mode, "affected");
+    assert.equal(devPush.macos, true);
+    assert.ok(
+      !devPush.reasons.some((r) => /only on the way to main/.test(r)),
+      devPush.reasons.join("\n"),
+    );
+  });
 
   test("turbo printing something unexpected: full", () => {
     assert.throws(() => parseTurboLs("{}"));

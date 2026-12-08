@@ -9,13 +9,14 @@
 // through `POST /graphql`.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { NEEDS, RANK, updateBranchAnswer } from "./fake-access.js";
+import { fileAt, initBare, issueAnswer, pushToBranch } from "./fake-content.js";
 import { commitFiles, runGit } from "./fake-git.js";
 import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
 import type {
@@ -191,9 +192,14 @@ export async function startFakeGithub(
       }, h);
     const cm = /^\/contents\/(.+)$/.exec(rest);
     if (cm && method === "GET") {
-      const file = repo.files?.[decodeURIComponent(cm[1]!)];
-      if (file === undefined) return send(res, 404, { message: "Not Found" }, h);
+      const file = fileAt(repo, bareOf(repo.full_name), decodeURIComponent(cm[1]!), query.get("ref"));
+      if (file === null) return send(res, 404, { message: "Not Found" }, h);
       return send(res, 200, { type: "file", encoding: "base64", content: Buffer.from(file).toString("base64") }, h);
+    }
+    const im = /^\/issues\/(\d+)$/.exec(rest);
+    if (im && method === "GET") {
+      const issue = issueAnswer(repo, Number(im[1]), url);
+      return issue ? send(res, 200, issue, h) : send(res, 404, { message: "Not Found" }, h);
     }
     const bm = /^\/branches\/(.+)$/.exec(rest);
     if (bm && method === "GET") {
@@ -384,8 +390,13 @@ export async function startFakeGithub(
         list.push(c);
         return send(res, 201, c, h);
       }
+      // Paged as GitHub pages them, oldest first, with `next` and `last` links.
       const page = Number(query.get("page") ?? "1");
-      return send(res, 200, page === 1 ? list : [], h);
+      const per = Number(query.get("per_page") ?? "30");
+      const last = Math.max(1, Math.ceil(list.length / per));
+      const at = (p: number) => `<${url}/repos/${repo.full_name}/issues/${n}/comments?per_page=${per}&page=${p}>`;
+      const link: Record<string, string> = page < last ? { link: `${at(page + 1)}; rel="next", ${at(last)}; rel="last"` } : {};
+      return send(res, 200, list.slice((page - 1) * per, page * per), { ...h, ...link });
     }
     pm = /^\/issues\/(\d+)\/labels$/.exec(rest);
     if (pm && method === "POST") {
@@ -536,18 +547,7 @@ export async function startFakeGithub(
     const bare = bareOf(fullName);
     if (!bare) throw new Error("fake GitHub: start it with gitRoot to make real pull requests");
     if (!state.repos[fullName]) addRepo(fullName);
-    if (existsSync(bare)) return bare;
-    mkdirSync(bare, { recursive: true });
-    runGit(bare, "init", "-q", "--bare", "-b", "main");
-    runGit(bare, "config", "http.receivepack", "true");
-    const work = mkdtempSync(join(tmpdir(), "fake-github-work-"));
-    try {
-      runGit(work, "init", "-q", "-b", "main");
-      commitFiles(work, { "README.md": `# ${fullName}\n` }, "Initial commit");
-      runGit(work, "push", "-q", bare, "HEAD:refs/heads/main");
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
+    if (!existsSync(bare)) initBare(bare, fullName);
     return bare;
   }
 
@@ -606,6 +606,9 @@ export async function startFakeGithub(
       } finally {
         rmSync(work, { recursive: true, force: true });
       }
+    },
+    pushTo(fullName, branch, files, message = `Change ${branch}`) {
+      return pushToBranch(needBare(fullName), branch, files, message);
     },
     receive(fullName, branch, commit, o = {}) {
       const repo = state.repos[fullName] ?? addRepo(fullName);

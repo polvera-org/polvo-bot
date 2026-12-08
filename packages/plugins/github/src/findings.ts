@@ -3,7 +3,8 @@
 // `invalid_output` and nothing is posted. The rubric fixes the version (github-autofix design
 // §2.5): `standard` takes version 1, `autonomous` version 2. Findings are parsed one at a time
 // (review M1): what is safe to repair is repaired, a finding that still fails is dropped and
-// named, and the review fails only when the block had findings and every one was dropped.
+// named, and the review fails only when the block had findings and every one was dropped. A
+// finding about who is allowed to do something is then held as a question (#258).
 import {
   githubFindingV1Schema,
   githubFindingV2Schema,
@@ -31,8 +32,11 @@ const envelopeSchema = z.strictObject({
 /** A finding that did not parse after repair: where (`findings.<i>.<key>`) and why. */
 export type DroppedFinding = { path: string; issue: string };
 
+/** A `permissions` finding the host sent to the owner (`holdPermissions`): its place in the findings and the label it came with. */
+export type HeldFinding = { index: number; severity: "minor" | "major" };
+
 export type ParsedFindings =
-  | { ok: true; findings: GithubFindings; dropped: DroppedFinding[] }
+  | { ok: true; findings: GithubFindings; dropped: DroppedFinding[]; held: HeldFinding[] }
   | { ok: false; error: string };
 
 export function parseFindings(text: string, rubric: GithubReviewRubric = "standard"): ParsedFindings {
@@ -57,10 +61,14 @@ export function parseFindings(text: string, rubric: GithubReviewRubric = "standa
   const schema = version === 1 ? githubFindingV1Schema : githubFindingV2Schema;
   const kept: GithubFinding[] = [];
   const dropped: DroppedFinding[] = [];
+  const held: HeldFinding[] = [];
   raw.forEach((item, i) => {
     const parsed = schema.safeParse(repair(item, version));
-    if (parsed.success) kept.push(parsed.data);
-    else {
+    if (parsed.success) {
+      const asked = holdPermissions(parsed.data, version);
+      if (asked) held.push({ index: kept.length, severity: parsed.data.severity as HeldFinding["severity"] });
+      kept.push(asked ?? parsed.data);
+    } else {
       const first = parsed.error.issues[0];
       dropped.push({ path: ["findings", i, ...(first?.path ?? [])].join("."), issue: first?.message ?? "invalid" });
     }
@@ -76,8 +84,43 @@ export function parseFindings(text: string, rubric: GithubReviewRubric = "standa
     ok: true,
     findings: { version, summary: withDropNote(summary, dropped.length), findings: kept } as GithubFindings,
     dropped,
+    held,
   };
 }
+
+/** The question the host asks for a `permissions` finding the reviewer labelled `minor` or `major`. */
+export const PERMISSIONS_QUESTION = {
+  question: "Is this change to who is allowed to do this intended?",
+  options: ["Yes, keep it as the pull request has it", "No, apply the reviewer's fix"],
+  recommended: "Yes, keep it as the pull request has it",
+} as const;
+
+/** The same question for a finding the reviewer gave no fix: its second option offers none. */
+export const PERMISSIONS_QUESTION_NO_FIX = {
+  question: PERMISSIONS_QUESTION.question,
+  options: ["Yes, keep it as the pull request has it", "No, put it back as the base branch has it"],
+  recommended: PERMISSIONS_QUESTION.recommended,
+} as const;
+
+/**
+ * Who is allowed to do something is the owner's call (#258), whatever the reviewer labelled it: a
+ * parsed `permissions` finding labelled `minor` (version 1) or `minor` or `major` (version 2)
+ * becomes `needs_human`. In version 2 it gets the host's question (`PERMISSIONS_QUESTION`, or
+ * `PERMISSIONS_QUESTION_NO_FIX` when the reviewer gave no fix); its `decision` is dropped and its
+ * `fix` kept for the fixer, should the owner pick it. The fixer still never removes or loosens a
+ * check (`FIX_PERMISSION_RULE`, `fix-guard.ts`): such a fix is left and reported. Null: the
+ * finding stands as written.
+ */
+export function holdPermissions(f: GithubFinding, version: 1 | 2): GithubFinding | null {
+  if (f.category !== "permissions" || f.severity === "needs_human") return null;
+  if (version === 1) return { ...f, severity: "needs_human" };
+  const asked = f.fix === null ? PERMISSIONS_QUESTION_NO_FIX : PERMISSIONS_QUESTION;
+  return { ...f, severity: "needs_human", ...asked, options: [...asked.options], decision: null };
+}
+
+/** "N permission findings were sent to you instead of being fixed." for the ledger message. */
+export const heldPermissionsText = (n: number) =>
+  `${n} permission finding${n === 1 ? " was" : "s were"} sent to you instead of being fixed.`;
 
 /** "N findings were dropped as malformed." for the posted summary and the ledger message. */
 export const droppedText = (n: number) => `${n} finding${n === 1 ? " was" : "s were"} dropped as malformed.`;
@@ -141,8 +184,12 @@ export function findingKeys(f: Pick<GithubFinding, "path" | "line" | "title">): 
   return keys;
 }
 
-/** A new finding that blocks the merge: a bug (the fix's own, a broken build, data loss) or a security problem, above minor. */
-export const blocksMerge = (f: GithubFinding) => f.category === "security" || (f.category === "bug" && f.severity !== "minor");
+/**
+ * A new finding that blocks the merge: a bug (the fix's own, a broken build, data loss) above
+ * minor, a security problem, or a change to who is allowed to do something (#258).
+ */
+export const blocksMerge = (f: GithubFinding) =>
+  f.category === "security" || f.category === "permissions" || (f.category === "bug" && f.severity !== "minor");
 
 /**
  * A re-review's scope (github-autofix design §2.5): it checks what earlier reviews found and adds
