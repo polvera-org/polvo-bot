@@ -12,7 +12,7 @@ import { collectRun, createMemoryLogger, removeRunDirs } from "@polvo/kernel/tes
 
 import { acpComputerRun } from "../src/computer.js";
 import { prepareAcpRun } from "../src/local.js";
-import { createAcpHarness, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
+import { checkComputerLaunch, createAcpHarness, type AcpPluginOptions, type AcpProfile, type ComputerLaunch } from "../src/index.js";
 import { asComputerRun, FAKE_ACP_PATH, FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
 import { TEST_PROFILE, fakePermissions, testOptions } from "./support.js";
 
@@ -51,6 +51,24 @@ describe("which runs are computer runs", () => {
     expect(acpComputerRun({ computer: null })).toBe(false);
     expect(acpComputerRun({ computer: { box: true, credential: true }, profile: "untrusted" })).toBe(false);
     expect(acpComputerRun({ computer: { box: true, credential: true }, purpose: "summary" })).toBe(false);
+  });
+});
+
+describe("checkComputerLaunch, for a harness outside the ACP base", () => {
+  // pi (#345) launches itself: only a name and its host tools, no AcpProfile.
+  const base = (): ComputerLaunch => {
+    const req = computerRequest();
+    return { req, profile: { name: "pi", computer: { hostBins: ["node"] } }, bins: BINS, argv: [process.execPath, FAKE_ACP_PATH], env: { ...req.env, EXTRA: "1" }, root: ROOT };
+  };
+
+  it("passes the engine's env unchanged plus variables of its own", () => {
+    expect(() => checkComputerLaunch(base())).not.toThrow();
+  });
+
+  it("names the harness in a refusal: a pinned entry outside the root, a changed variable", () => {
+    const c = base();
+    expect(() => checkComputerLaunch({ ...c, bins: { ...BINS, "test-acp": process.execPath } })).toThrow(/^pi: .*pinned test-acp/);
+    expect(() => checkComputerLaunch({ ...c, env: { ...c.env, HOME: "/elsewhere" } })).toThrow(/^pi: .*HOME would differ/);
   });
 });
 

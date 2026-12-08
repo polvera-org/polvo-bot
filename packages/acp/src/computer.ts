@@ -45,7 +45,8 @@ function writable(req: RunRequest): string[] {
 
 export interface ComputerLaunch {
   req: RunRequest;
-  profile: AcpProfile;
+  /** Who launches (named in a refusal) and its host tools; a harness outside the ACP base too. */
+  profile: Pick<AcpProfile, "name" | "computer">;
   bins: Record<string, string>;
   argv: string[];
   env: Record<string, string>;
