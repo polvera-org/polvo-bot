@@ -18,7 +18,16 @@
 #                                  no version: the newest published release (on a pre-release,
 #                                  pre-releases included). With a version and no --digest:
 #                                  the digest from that release's install.sh. With the sandbox
-#                                  on, the release's Sandcrab and template are pinned first
+#                                  on, the release's Sandcrab and template are pinned first.
+#                                  Exit: 0 upgraded or nothing to do; 1 refused or failed
+#                                  before anything stopped; 5 the rollback's wall check failed
+#                                  (stopped); 12 the new version failed its checks, rolled back;
+#                                  13 no such pre-release build; 14 older than the installed
+#                                  version (refused: polvo only moves forward); 130 interrupted
+#   polvo upgrade --branch vX.Y.Z [--sha <commit>] [--no-backup]
+#                                  the newest pre-release build of that version branch, or the
+#                                  one of that commit (7 to 40 hex), published by CI
+#                                  (.github/workflows/prerelease.yml)
 #   polvo rollback                 back to the version before the last upgrade, then verify;
 #                                  the isolation of now is kept (with the sandbox on, that
 #                                  version's template is pinned again)
@@ -31,6 +40,8 @@
 #                                  back on users and verified there; 5: users failed its wall
 #                                  check too, the stack stopped; 1: polvo did not start again),
 #                                  off, repin (this release's pins), status
+#   polvo update-request           used by the polvo-update service: runs the upgrade the app
+#                                  asked for (a server install, as root)
 #   polvo uninstall [--delete-data] [--yes]
 #
 # Every call addresses the runtime install.sh recorded in .env (POLVO_DOCKER_CONTEXT or
@@ -93,6 +104,48 @@ kv_set() {
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
+# ── The update status file (/var/lib/polvo-update/status.json) ─────────────────────────────────
+# JSON, one key per line in a fixed order (status_write), so one key is replaced in place
+# (status_set) without a JSON parser. Root 0644, written by rename in its own folder. Values are
+# validated tokens and polvo's own sentences, escaped here.
+json_string() {
+  printf '"%s"' "$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\t\n\r' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# status_set <file> <key> <JSON value> [<key> <JSON value>]...
+status_set() {
+  local f=$1 tmp
+  shift
+  tmp=$(mktemp "$(dirname "$f")/.status.XXXXXX") || return 1
+  awk '
+    BEGIN { for (i = 1; i < ARGC; i += 2) { v[ARGV[i]] = ARGV[i + 1] }; ARGC = 1 }
+    {
+      if (match($0, /^  "[A-Za-z]+": /)) {
+        k = substr($0, 4, RLENGTH - 6)
+        if (k in v) { c = ($0 ~ /,$/) ? "," : ""; print "  \"" k "\": " v[k] c; next }
+      }
+      print
+    }
+  ' "$@" <"$f" >"$tmp" && chmod 0644 "$tmp" && mv "$tmp" "$f" || {
+    rm -f -- "$tmp"
+    return 1
+  }
+}
+# status_get <file> <key>: the key's JSON value as written (null, a number or a quoted string).
+status_get() {
+  [ -f "$1" ] || return 0
+  sed -n "s/^  \"$2\": \(.*\)\$/\1/p" "$1" | sed 's/,$//' | head -n 1
+}
+# progress <step> [<key> <JSON value>]...: the upgrade's step into POLVO_STATUS_FILE, which only
+# polvo update-request sets; without it, nothing.
+progress() {
+  [ -n "${POLVO_STATUS_FILE:-}" ] && [ -f "$POLVO_STATUS_FILE" ] || return 0
+  local step=$1
+  shift
+  status_set "$POLVO_STATUS_FILE" step "$(json_string "$step")" updatedAt "$(json_string "$(now_utc)")" "$@" ||
+    warn "could not write the step $step into $POLVO_STATUS_FILE"
+}
+
 # version_newer <a> <b>: a is a later version than b, the way releases are ordered:
 # 1.2.10 > 1.2.9, 1.2.3 > 1.2.3-rc.2 > 1.2.3-rc.1. A leading v and +build are ignored.
 version_newer() {
@@ -716,8 +769,27 @@ upgrade_interrupted() {
   die_with 130 "upgrade interrupted; the files and settings of $UPGRADE_FROM are back. If the new version had started already, run: polvo start$also"
 }
 
+# forward_only <target> <installed>: a pre-release can never be left for an older version, nor an
+# install moved back to an older pre-release: the database changes of the newer one cannot be
+# undone. Exit 14 with the way back (the backup), before anything is downloaded.
+forward_sentence() {
+  printf '%s is older than the installed %s. Database changes cannot be undone, so polvo only moves forward. To go back, restore the backup taken before the upgrade: sudo polvo restore --force %s/backups/pre-upgrade-…tar' "$1" "$2" "$DIR"
+}
+forward_only() {
+  [[ $1 =~ $PRE_VERSION_RE ]] || [[ $2 =~ $PRE_VERSION_RE ]] || return 0
+  [ "$1" != "$2" ] || return 0
+  version_newer "$1" "$2" || die_with 14 "$(forward_sentence "$1" "$2")"
+}
+# pre_note <newest release>: said with "already on" when this install runs a pre-release.
+pre_note() {
+  [[ $VERSION =~ $PRE_VERSION_RE ]] || return 0
+  say "This install runs a pre-release. The official releases catch up with it at ${VERSION%%-*}; to go back to $1 now, restore the pre-upgrade backup (polvo restore --force $DIR/backups/pre-upgrade-…tar)."
+}
+
+UPGRADE_USAGE="usage: polvo upgrade [version] [--digest sha256:...] [--no-backup] [--allow-unpinned], or polvo upgrade --branch vX.Y.Z [--sha <commit>] [--no-backup]"
 cmd_upgrade() {
-  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 from_release=0 extra=()
+  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 from_release=0 extra=() branch="" sha="" by_branch=0
+  progress resolve
   while [ $# -gt 0 ]; do
     case $1 in
       --digest)
@@ -731,19 +803,56 @@ cmd_upgrade() {
         unpinned=1
         extra+=(--allow-unpinned)
         ;;
-      -*) die "usage: polvo upgrade [version] [--digest sha256:...] [--no-backup] [--allow-unpinned]" ;;
+      --branch)
+        [ $# -ge 2 ] && [ "${2#-}" = "$2" ] || die "--branch needs a value, like v0.5.0"
+        branch=$2
+        by_branch=1
+        shift
+        ;;
+      --branch=*)
+        branch=${1#--branch=}
+        by_branch=1
+        ;;
+      --sha)
+        [ $# -ge 2 ] && [ "${2#-}" = "$2" ] || die "--sha needs a value: 7 to 40 hex characters of a commit"
+        sha=$2
+        [ -n "$sha" ] || sha=-
+        shift
+        ;;
+      --sha=*)
+        sha=${1#--sha=}
+        [ -n "$sha" ] || sha=-
+        ;;
+      -*) die "$UPGRADE_USAGE" ;;
       *) new=$1 ;;
     esac
     shift
   done
   [ -z "$digest" ] || [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "--digest is sha256:<64 hex>, from the release notes"
-  if [ -z "$new" ]; then
+  if [ "$by_branch" -eq 1 ] || [ -n "$sha" ]; then
+    [ "$by_branch" -eq 1 ] || die "--sha needs --branch: polvo upgrade --branch vX.Y.Z --sha <commit>"
+    [ -z "$new" ] || die "--branch picks the version itself: give a version or --branch, not both"
+    [ -z "$digest" ] && [ "$unpinned" -eq 0 ] ||
+      die "--digest and --allow-unpinned do not go with --branch: a pre-release's image digest always comes from its own install.sh"
+    case $SOURCE in
+      release | "") ;;
+      *) die "a clone upgrades from its own checkout: --branch is for an install from the releases (this one is the clone at $SOURCE)" ;;
+    esac
+    [[ $branch =~ $VERSION_BRANCH_RE ]] || die "\"$branch\" is not a version branch like v0.5.0"
+    if [ -n "$sha" ]; then
+      sha=$(printf '%s' "$sha" | tr 'A-F' 'a-f')
+      [[ $sha =~ ^[0-9a-f]{7,40}$ ]] || die "--sha is 7 to 40 hex characters of a commit"
+    fi
+    branch_build "$branch" "$sha"
+    new=$BRANCH_VERSION
+  elif [ -z "$new" ]; then
     case $SOURCE in
       release | "")
         # 1: nothing newer is published, and it said so.
         newest_release "$old" || return 0
         if [ "$LATEST_VERSION" != "$old" ] && ! version_newer "$LATEST_VERSION" "$old"; then
           say "already on $old; the newest published release is $LATEST_VERSION"
+          pre_note "$LATEST_VERSION"
           return 0
         fi
         new=$LATEST_VERSION
@@ -759,6 +868,7 @@ cmd_upgrade() {
       release | "") [[ $new =~ $VERSION_RE ]] || die "\"$new\" is not a version like 1.2.3 or 1.2.3-rc.1" ;;
     esac
   fi
+  forward_only "$new" "$old"
   # The installed version with no digest given means the installed image: nothing to do. A new
   # digest for it (--digest) still re-pins; a repair is the install command run again.
   if [ "$new" = "$old" ] && { [ -z "$digest" ] || [ "$digest" = "$old_digest" ]; }; then
@@ -770,8 +880,8 @@ cmd_upgrade() {
   if [ -z "$digest" ] && [ "$unpinned" -eq 0 ]; then
     case $SOURCE in
       release | "")
-        release_install_sh "$RELEASE_BASE_URL/v$new/install.sh" "$new" \
-          "the release v$new is not published, or this machine is offline" "the digest of $new" \
+        release_install_sh "$RELEASE_BASE_URL/$(release_tag "$new")/install.sh" "$new" \
+          "the release $(release_tag "$new") is not published, or this machine is offline" "the digest of $new" \
           "To give it yourself: polvo upgrade $new --digest sha256:... (from the release notes)"
         digest=$LATEST_DIGEST
         from_release=1
@@ -794,7 +904,9 @@ cmd_upgrade() {
   if [ "$no_backup" -eq 1 ]; then
     warn "--no-backup: no backup before the upgrade; the new version's migrations cannot be undone"
     backup_file=""
+    progress backup to "$(json_string "$new")"
   else
+    progress backup to "$(json_string "$new")" backup "$(json_string "$(basename "$backup_file")")"
     if on_postgres && [ -z "$(dc ps --status running -q db 2>/dev/null || true)" ]; then
       say "the database is not running; starting it to take the backup"
       dc up -d --wait --no-build db ||
@@ -807,6 +919,7 @@ cmd_upgrade() {
   UPGRADE_FROM=$old
   trap upgrade_interrupted INT TERM HUP
   # 3. The new version's files and .env, through the installer (secrets are never rewritten).
+  progress fetch
   if ! bash "$DIR/install.sh" --dir "$DIR" --version "$new" ${digest:+--digest "$digest"} \
     ${extra[@]+"${extra[@]}"} --yes --no-open --no-start --from-upgrade; then
     trap - INT TERM HUP
@@ -815,31 +928,38 @@ cmd_upgrade() {
   fi
   load_cfg
   # 4. Pull before anything stops.
+  progress pull
   if ! (cmd_pull); then
     trap - INT TERM HUP
     restore_snapshot
     die "could not pull $new; still on $old, nothing restarted"
   fi
   # 4b. With the sandbox on: Sandcrab and the template of the new release, polvo stopped first.
+  progress start
   sb_before_start
   # 5. Start, health, the wall check. Any failure goes back.
   if ! up_wait; then
     why="the stack did not become healthy"
   elif ! wait_health 180; then
     why="$HEALTH_URL did not answer"
-  elif ! cmd_verify; then
+  elif ! {
+    progress verify
+    cmd_verify
+  }; then
     why="the isolation check failed"
   fi
   if [ -n "$why" ]; then
     trap - INT TERM HUP
     warn "$why on $new; rolling back to $old"
+    progress rollback
     restore_snapshot
     load_cfg
     sb_before_start
     up_wait || start_failed "the rollback to $old did not become healthy either. See: polvo logs workspace"
     wait_health 180 || start_failed "$old did not answer $HEALTH_URL after the rollback either. See: polvo logs workspace"
     verify_or_stop "the rollback to $old"
-    die "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
+    # 12: the new version failed; the old one runs again, its walls verified.
+    die_with 12 "upgrade to $new failed ($why); back on $old. Migrations $new ran are not undone${backup_file:+; the database as it was before: $backup_file (polvo restore --force)}"
   fi
   trap - INT TERM HUP
   say "upgraded to $new at $URL${backup_file:+ (backup from before: $backup_file)}"
@@ -858,6 +978,15 @@ LATEST_URL=${POLVO_RELEASE_LATEST_URL:-https://github.com/polvera-org/polvo-bot/
 LIST_URL=${POLVO_RELEASE_LIST_URL:-https://api.github.com/repos/polvera-org/polvo-bot/releases?per_page=100}
 RELEASE_BASE_URL=${POLVO_RELEASE_BASE_URL:-https://github.com/polvera-org/polvo-bot/releases/download}
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+# A pre-release build of a version branch (vX.Y.Z), published by .github/workflows/prerelease.yml
+# as the GitHub release prerelease-<version>: X.Y.Z-pre.<commits>.g<commit, 12 hex>. The same
+# regular expressions are in install.sh and prerelease.yml.
+PRE_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-pre\.([1-9][0-9]*)\.g([0-9a-f]{12})$'
+VERSION_BRANCH_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+# release_tag <version>: the GitHub tag its files are published under.
+release_tag() {
+  if [[ $1 =~ $PRE_VERSION_RE ]]; then printf 'prerelease-%s' "$1"; else printf 'v%s' "$1"; fi
+}
 LATEST_VERSION=""
 LATEST_DIGEST=""
 # newest_release <installed version>: LATEST_VERSION and LATEST_DIGEST, or dies. Returns 1, having
@@ -889,9 +1018,44 @@ newest_listed_release() {
   [ -n "$newest" ] || die "the list of releases at $LIST_URL names no release; nothing was changed"
   if ! version_newer "$newest" "$1"; then
     say "already on $1; the newest published release (pre-releases included) is $newest"
+    pre_note "$newest"
     return 1
   fi
   release_install_sh "$RELEASE_BASE_URL/v$newest/install.sh" "$newest" "the release v$newest has no install.sh, or this machine is offline"
+}
+# branch_build <vX.Y.Z> <commit prefix or "">: BRANCH_VERSION, the pre-release build of that branch
+# in GitHub's list of releases: the one with the most commits (N), or the one whose commit starts
+# with the prefix (a longer prefix than the 12 the version carries is compared on those 12). Two
+# matches: exit 1, ambiguous; none: exit 13.
+BRANCH_VERSION=""
+branch_build() {
+  local f t v xyz=${1#v} want=${2:0:12} best="" best_n=0 n matches=0
+  f=$(mktemp "$DIR/.releases.XXXXXX") || die "cannot make a temporary file in $DIR"
+  if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "$LIST_URL"; then
+    rm -f -- "$f"
+    die "cannot read the list of releases at $LIST_URL to find the builds of $1: this machine is offline, or GitHub refused (its API limits how often it is asked). Nothing was changed"
+  fi
+  for t in $(grep -o '"tag_name"[[:space:]]*:[[:space:]]*"prerelease-[^"]*"' "$f" | sed 's/.*"prerelease-\([^"]*\)"$/\1/'); do
+    v=$t
+    [[ $v =~ $PRE_VERSION_RE ]] || continue
+    [ "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}" = "$xyz" ] || continue
+    n=${BASH_REMATCH[4]}
+    if [ -n "$want" ]; then
+      case ${BASH_REMATCH[5]} in "$want"*) ;; *) continue ;; esac
+      matches=$((matches + 1))
+      best=$v
+    elif [ -z "$best" ] || [ "$n" -gt "$best_n" ]; then
+      best=$v
+      best_n=$n
+    fi
+  done
+  rm -f -- "$f"
+  [ "$matches" -le 1 ] || die "--sha $2 is ambiguous: $matches builds of $1 start with it; give more of the commit"
+  if [ -z "$best" ]; then
+    if [ -n "$want" ]; then die_with 13 "no pre-release build of $1 at commit $2 is published (GitHub, Releases: prerelease-$xyz-pre.*); nothing was changed"; fi
+    die_with 13 "no pre-release build of $1 is published (GitHub, Releases: prerelease-$xyz-pre.*); nothing was changed"
+  fi
+  BRANCH_VERSION=$best
 }
 # release_install_sh <url> <expected version or ""> <why a download fails> [<what it is read for>
 # <what to do instead>]: LATEST_VERSION and LATEST_DIGEST from that install.sh, read, never run.
@@ -908,7 +1072,7 @@ release_install_sh() {
   [[ $LATEST_VERSION =~ $VERSION_RE ]] ||
     die "the install.sh at $1 names no version; nothing was changed"
   [ -z "$2" ] || [ "$LATEST_VERSION" = "$2" ] ||
-    die "the install.sh of release v$2 ($1) names version $LATEST_VERSION, not $2; nothing was changed"
+    die "the install.sh of release $(release_tag "$2") ($1) names version $LATEST_VERSION, not $2; nothing was changed"
   [[ $LATEST_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] ||
     die "the install.sh at $1 pins no image digest; not upgrading to a tag alone. $instead"
 }
@@ -959,6 +1123,7 @@ cmd_uninstall() {
   dc down --remove-orphans
   say "containers and network removed"
   sb_uninstall
+  upd_uninstall
   # Data in host folders and SQLite (a server install): no volume at all, and polvo deletes no host
   # folder, so nothing to ask; only what to remove by hand, the command's link among it.
   if [ "$SAME_PATH" -eq 1 ] && ! on_postgres; then
@@ -1706,6 +1871,224 @@ cmd_sandbox() {
   esac
 }
 
+# ── Updates from the app: the polvo-update service ───────────────────────────────────────────
+# The app (as polvo's uid, in the container) asks for an upgrade by writing a request file into
+# its data folder; the systemd path unit polvo-update.path (shipped with the release, installed by
+# install.sh on a server) starts polvo-update.service, whose one command is `polvo update-request`,
+# as root. The request is the trust boundary: everything above it may be compromised, so the file
+# is taken only from a plain folder and only when it is the data folder owner's, small and regular,
+# moved out of reach before it is read, and parsed strictly; nothing in it is ever echoed, run or
+# passed on but the validated tokens. The upgrade itself is `polvo upgrade` with a backup, never
+# with --no-backup, --digest, --allow-unpinned, a URL, a repository or anything from the
+# environment of the request. Its progress and result go to the root-owned status folder, which the
+# container mounts read-only (compose.sandcrab.yaml): root never writes into the container's tree.
+# POLVO_UPDATE_OWNER_UID (the owner the request must have) is a hook for the tests and counts only
+# with POLVO_INSTALL_TEST=1.
+UPD_DATA=$HOST_ROOT$SAME_PATH_DATA
+UPD_REQ_DIR=$UPD_DATA/ops/upgrade
+UPD_DIR=$HOST_ROOT/var/lib/polvo-update
+UPD_STATUS=$UPD_DIR/status.json
+UPD_UNITS="polvo-update.path polvo-update.service"
+UPD_UNIT_DIR=$HOST_ROOT/etc/systemd/system
+UPD_REFUSED="The update request was refused: it is not one this server accepts. Nothing was changed."
+UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+uid_of() { ls -nd -- "$1" 2>/dev/null | awk 'NR == 1 { print $3 }'; }
+
+# The status of the request R_* is about. status_write <state> <step> <message> <exitCode JSON>
+# <finishedAt JSON> [<log JSON array>]; to, backup and verified come from U_TO, U_BACKUP and
+# U_VERIFIED (JSON values).
+U_FROM="" U_STARTED="" U_TO=null U_BACKUP=null U_VERIFIED=null
+status_write() {
+  local tmp opt
+  opt() { if [ -n "$1" ]; then json_string "$1"; else printf null; fi; }
+  mkdir -p "$UPD_DIR"
+  chmod 0755 "$UPD_DIR"
+  tmp=$(mktemp "$UPD_DIR/.status.XXXXXX") || die "cannot write into $UPD_DIR"
+  {
+    printf '{\n'
+    printf '  "schema": 1,\n'
+    printf '  "id": %s,\n' "$(opt "$R_id")"
+    printf '  "kind": %s,\n' "$(opt "$R_kind")"
+    printf '  "state": %s,\n' "$(json_string "$1")"
+    printf '  "step": %s,\n' "$(json_string "$2")"
+    printf '  "from": %s,\n' "$(json_string "$U_FROM")"
+    printf '  "to": %s,\n' "$U_TO"
+    printf '  "branch": %s,\n' "$(opt "$R_branch")"
+    printf '  "sha": %s,\n' "$(opt "$R_sha")"
+    printf '  "backup": %s,\n' "$U_BACKUP"
+    printf '  "verified": %s,\n' "$U_VERIFIED"
+    printf '  "message": %s,\n' "$(json_string "$3")"
+    printf '  "log": %s,\n' "${6:-[]}"
+    printf '  "exitCode": %s,\n' "$4"
+    printf '  "startedAt": %s,\n' "$(json_string "$U_STARTED")"
+    printf '  "updatedAt": %s,\n' "$(json_string "$(now_utc)")"
+    printf '  "finishedAt": %s\n' "$5"
+    printf '}\n'
+  } >"$tmp"
+  chmod 0644 "$tmp"
+  mv "$tmp" "$UPD_STATUS"
+}
+
+# take_request <owner uid> <private copy>: moves the request out of the container's folder into a
+# root-private path, or fails. The folder is entered by its physical path and checked to be the
+# one expected (no link in the way), so the move cannot be pointed elsewhere while it runs.
+take_request() {
+  local owner=$1 dest=$2 want p
+  want=$(cd -P "$UPD_DATA" && pwd -P)/ops/upgrade
+  for p in "$UPD_DATA/ops" "$UPD_REQ_DIR"; do
+    [ -d "$p" ] && [ ! -L "$p" ] || return 1
+  done
+  (
+    cd -P "$UPD_REQ_DIR" || exit 1
+    [ "$(pwd -P)" = "$want" ] || exit 1
+    [ "$(uid_of .)" = "$owner" ] || exit 1
+    # One stat, no open: a regular file (not a link, a FIFO or a folder), its owner, at most 1024 bytes.
+    [ -n "$(find request -prune -type f -user "$owner" -size -1025c 2>/dev/null)" ] || {
+      # Refused, and still consumed, so the path unit does not start the service again and again.
+      mv -f -- request "$dest.refused" 2>/dev/null
+      exit 1
+    }
+    mv -f -- request "$dest"
+  ) || {
+    rm -rf -- "$dest.refused"
+    return 1
+  }
+  [ -n "$(find "$dest" -prune -type f -user "$owner" -size -1025c 2>/dev/null)" ]
+}
+
+# parse_request <file>: R_schema, R_id, R_kind, R_branch, R_sha, R_version, or fails. Each line
+# key=value of the six keys, each at most once, values of [A-Za-z0-9._-]{0,64}.
+R_schema="" R_id="" R_kind="" R_branch="" R_sha="" R_version=""
+parse_request() {
+  local line seen=" " k v
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^(schema|id|kind|branch|sha|version)=([A-Za-z0-9._-]{0,64})$ ]] || return 1
+    k=${BASH_REMATCH[1]}
+    v=${BASH_REMATCH[2]}
+    case $seen in *" $k "*) return 1 ;; esac
+    seen="$seen$k "
+    case $k in
+      schema) R_schema=$v ;;
+      id) R_id=$v ;;
+      kind) R_kind=$v ;;
+      branch) R_branch=$v ;;
+      sha) R_sha=$v ;;
+      version) R_version=$v ;;
+    esac
+  done <"$1"
+  [ "$R_schema" = 1 ] && [[ $R_id =~ $UUID_RE ]] || return 1
+  case $R_kind in
+    prerelease)
+      [[ $R_branch =~ $VERSION_BRANCH_RE ]] && [[ $R_sha =~ ^[0-9a-f]{12}$ ]] && [ -z "$R_version" ] ;;
+    release)
+      [ -z "$R_branch$R_sha" ] || return 1
+      [ -z "$R_version" ] || { [[ $R_version =~ $VERSION_RE ]] && ! [[ $R_version =~ $PRE_VERSION_RE ]]; } ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_update_request() {
+  local owner tmp out rc=0 state msg cur log_json now_v
+  [ $# -eq 0 ] || die "usage: polvo update-request (the polvo-update service runs it)"
+  [ "$(kv_get "$ENV_FILE" POLVO_LAYOUT)" = host-folders ] ||
+    die "polvo update-request is for a server install (POLVO_LAYOUT=host-folders in $ENV_FILE); this one is not"
+  [ "$(id -u)" = 0 ] || die "polvo update-request runs as root (the polvo-update service): sudo polvo update-request"
+  [ -d "$UPD_DATA" ] && [ ! -L "$UPD_DATA" ] || die "$SAME_PATH_DATA is not a folder; nothing to do"
+  if [ ! -e "$UPD_REQ_DIR/request" ] && [ ! -L "$UPD_REQ_DIR/request" ] && [ ! -L "$UPD_REQ_DIR" ] && [ ! -L "$UPD_DATA/ops" ]; then
+    say "no update request"
+    return 0
+  fi
+  owner=$(uid_of "$UPD_DATA")
+  [ "${POLVO_INSTALL_TEST:-}" != 1 ] || owner=${POLVO_UPDATE_OWNER_UID:-$owner}
+  U_FROM=$VERSION
+  U_STARTED=$(now_utc)
+  tmp=$DIR/.update-request.$$
+  rm -rf -- "$tmp" "$tmp.refused" "$tmp.log"
+  if ! take_request "$owner" "$tmp" || ! parse_request "$tmp"; then
+    rm -f -- "$tmp"
+    R_schema="" R_id="" R_kind="" R_branch="" R_sha="" R_version=""
+    status_write refused done "$UPD_REFUSED" 1 "$(json_string "$(now_utc)")"
+    die "$UPD_REFUSED"
+  fi
+  rm -f -- "$tmp"
+  # The same request twice (a replay, or the path unit started again) runs once.
+  cur=$(status_get "$UPD_STATUS" id)
+  if [ "$cur" = "\"$R_id\"" ]; then
+    say "update request $R_id was already handled (status.json); dropped"
+    return 0
+  fi
+  # A release, too, only forward: the app could name any version, and polvo upgrade by hand
+  # allows an older release (the forward-only rule of polvo upgrade is the pre-releases').
+  if [ -n "$R_version" ] && [ "$R_version" != "$VERSION" ] && ! version_newer "$R_version" "$VERSION"; then
+    U_TO=$(json_string "$R_version")
+    msg=$(forward_sentence "$R_version" "$VERSION")
+    status_write refused done "$msg" 1 "$(json_string "$(now_utc)")"
+    die "$msg"
+  fi
+  [ -z "$R_version" ] || U_TO=$(json_string "$R_version")
+  status_write running resolve "Updating." null null
+  local args=(upgrade)
+  if [ "$R_kind" = prerelease ]; then args+=(--branch "$R_branch" --sha "$R_sha"); elif [ -n "$R_version" ]; then args+=("$R_version"); fi
+  say "update request $R_id: polvo ${args[*]}"
+  # A child, so this process outlives the files the upgrade replaces (each by rename).
+  set +e
+  POLVO_STATUS_FILE=$UPD_STATUS bash "$DIR/bin/polvo" "${args[@]}" </dev/null 2>&1 | tee "$tmp.log"
+  rc=${PIPESTATUS[0]}
+  set -e
+  out=$(tail -n 40 "$tmp.log" 2>/dev/null || true)
+  # What the upgrade wrote meanwhile: its target and the backup's file name.
+  U_TO=$(status_get "$UPD_STATUS" to)
+  U_BACKUP=$(status_get "$UPD_STATUS" backup)
+  [ -n "$U_TO" ] || U_TO=null
+  [ -n "$U_BACKUP" ] || U_BACKUP=null
+  if grep -q 'signature verified: ' "$tmp.log" 2>/dev/null; then
+    U_VERIFIED=true
+  elif grep -q 'NOT verified' "$tmp.log" 2>/dev/null; then U_VERIFIED=false; fi
+  msg=$(sed -n 's/^polvo: ERROR: //p' "$tmp.log" 2>/dev/null | tail -n 1)
+  rm -f -- "$tmp.log"
+  log_json=$(printf '%s\n' "$out" | sed '/^$/d' | while IFS= read -r line; do json_string "$line"; printf ','; done)
+  log_json="[${log_json%,}]"
+  case $rc in
+    0)
+      state=succeeded
+      load_cfg
+      now_v=$VERSION
+      if [ "$now_v" = "$U_FROM" ]; then msg="Already on $now_v; nothing to do."; else msg="Updated to $now_v."; fi
+      U_TO=$(json_string "$now_v")
+      ;;
+    12)
+      state=rolled_back
+      msg="$(printf '%s' "$U_TO" | sed 's/^"\(.*\)"$/\1/') failed its checks, so Polvo went back to $U_FROM."
+      ;;
+    13 | 14) state=refused ;;
+    *)
+      state=failed
+      [ -n "$msg" ] || msg="The update did not finish (polvo upgrade exited $rc); still on $U_FROM."
+      ;;
+  esac
+  [ -n "$msg" ] || msg="polvo upgrade exited $rc."
+  status_write "$state" done "$msg" "$rc" "$(json_string "$(now_utc)")" "$log_json"
+  say "update request $R_id: $state (exit $rc)"
+  return "$rc"
+}
+
+# polvo uninstall: the polvo-update units install.sh put in place, and the status folder, as root.
+upd_uninstall() {
+  local u any=0
+  for u in $UPD_UNITS; do [ ! -e "$UPD_UNIT_DIR/$u" ] || any=1; done
+  [ "$any" -eq 1 ] || [ -d "$UPD_DIR" ] || return 0
+  if [ "$(id -u)" != 0 ]; then
+    warn "the polvo-update service (updates from the app) is installed here, and only root can remove it: sudo polvo uninstall"
+    return 0
+  fi
+  systemctl disable --now polvo-update.path >/dev/null 2>&1 || warn "polvo-update.path could not be stopped (systemctl disable --now polvo-update.path)"
+  for u in $UPD_UNITS; do rm -f -- "$UPD_UNIT_DIR/$u"; done
+  systemctl daemon-reload >/dev/null 2>&1 || warn "systemctl daemon-reload failed"
+  rm -rf -- "$UPD_DIR"
+  say "removed the polvo-update service (updates from the app) and its status folder"
+}
+
 usage() {
   sed -n '2,/^#   polvo uninstall/p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
@@ -1729,6 +2112,7 @@ case $cmd in
   restore) cmd_restore "$@" ;;
   uninstall) cmd_uninstall "$@" ;;
   sandbox) cmd_sandbox "$@" ;;
+  update-request) cmd_update_request "$@" ;;
   -h | --help | help | "") usage ;;
   *) die "unknown command $cmd (polvo help)" ;;
 esac

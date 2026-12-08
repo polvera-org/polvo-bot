@@ -2579,7 +2579,8 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   assert.match(bad.all, /--digest is sha256:<64 hex>/);
   writeFileSync(path.join(w.state, "verify-fail"), "");
   const r = polvo(w, ["upgrade", "0.9.0"]);
-  assert.equal(r.code, 1, r.all);
+  // 12: the new version failed its checks; rolled back, and the old one runs, verified.
+  assert.equal(r.code, 12, r.all);
   assert.match(r.all, new RegExp(String.raw`rolling back to ${VERSION_RX}`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(
