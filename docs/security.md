@@ -1218,7 +1218,9 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
 - **A PR can still make CI pass by weakening a check** (scripts, `turbo.json`, vitest configs,
   test helpers). CI lists those files in the job summary with a warning, before any PR code runs;
   the review, Polvo's and the owner's, is the control.
-- **No branch protection** on the Free plan: a red PR can still be merged.
+- **Rulesets, with bypass.** `ci ok` is required on `main` and the integration branch, and `main`
+  changes only by pull request; organisation admins and the maintainers' roles can bypass them, so
+  a red PR can still be merged by someone who chooses to.
 - **A pushed branch runs the existing workflows** with whatever secrets they use. With the
   agent's computer on, an agent pushes branches itself.
 

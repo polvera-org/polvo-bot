@@ -429,8 +429,10 @@ SQLite. The full guide is
   not yet re-measured on Blacksmith): first run, cold cache, about 15 minutes; warm push to `dev`
   (the integration branch then), 8 minutes (lint 2.5, tests 3.7). The 2,000 free minutes a month were GitHub's budget for its
   hosted runners; Blacksmith runners are billed by Blacksmith.
-- **No branch protection** on the Free plan: "do not merge red" is a habit. Polvo's PR review and
-  the CI status both show on the PR.
+- **Rulesets:** `ci ok` is required on `main` and the integration branch, `main` changes only by
+  pull request, neither branch can be deleted or force-pushed, and `v*` tags are locked
+  ([CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration) has the details). Polvo's PR
+  review and the CI status both show on the PR.
 
 Deploys are not automated. See [deploy/workspace/README.md](../deploy/workspace/README.md#upgrade).
 

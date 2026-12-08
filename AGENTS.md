@@ -25,9 +25,10 @@ for background; do not treat them as current instructions, and do not edit them.
 
 - Work on a feature branch, never on `main` or a version branch (`v0.5.0`). Make small commits,
   one logical change each, in Conventional Commit style (`feat(web): ...`, `fix(api): ...`,
-  `docs: ...`). Push your own branch (never `main`, a version branch or a tag; the push guard
-  refuses those anyway) and open the pull request into the current version branch once the local
-  checks pass. Never merge: the owner merges.
+  `docs: ...`). Push your own branch, never `main`, a version branch or a tag (the push guard
+  refuses `main`, tags, the folder's base branch and the remote's default branch) and open the
+  pull request into the current version branch once the local checks pass. Never merge: the owner
+  merges.
 - Cut branches from the current version branch, the repository's default, which
   `node scripts/default-branch.mjs` prints. Open every pull request into it, never `main`:
   `gh pr create --base "$(node scripts/default-branch.mjs)"`. The owner releases a version branch
@@ -63,8 +64,12 @@ for background; do not treat them as current instructions, and do not edit them.
   - **A reviewer** takes that last run as the test evidence, read from the run's own output, not
     from the builder's summary, and confirms it ran on the commit under review. It runs the checks
     again only on a mismatch, when it suspects a weakened gate, or to prove a specific finding.
-  - **A release** still gets one full check on the merged branch: `pnpm turbo run build`,
-    `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+  - **A release** gets one full check of its version branch before the release pull request is
+    opened, because the branch's own CI runs check only what each push changed: CI by hand with
+    "Check everything" (`gh workflow run ci.yml --ref v<version> -f full=true`), or
+    `node scripts/checks-remote.mjs --all --ref origin/v<version>` on a check host. The release
+    pull request opens only when it is green
+    ([docs/releasing.md](docs/releasing.md#steps)).
 - The whole check in one go is `pnpm checks` (`scripts/checks.mjs`), on Linux with Docker. Where
   you have a check host, run the checks there, not on a laptop: `node scripts/checks-remote.mjs
   --scope step --ref HEAD --base origin/<branch>` for the one check at the end of the

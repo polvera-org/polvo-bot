@@ -395,10 +395,21 @@ repository, each job rounded up to a whole minute, so roughly 250 warm runs); Bl
 are billed by Blacksmith, not from that budget. Treat these numbers as a snapshot: they move with
 the suite and the runner.
 
-**No branch protection.** This repository is private on GitHub's Free plan, which has no branch
-protection or required checks. Nothing stops the merge button on a red PR, so "do not merge red"
-is a habit. Polvo's own PR review sits beside the checks: it posts a comment review, CI posts a
-status on the same commit, and you read both.
+**Rulesets.** The repository is public, and GitHub rulesets (Settings, Rules) guard its branches
+and tags (as read on 2026-12-08):
+
+- **`ci ok` is required** on `main` and on the integration branch: a pull request into them cannot
+  merge until `ci ok` passed on its head. A `ci ok` skipped by its condition counts as passing,
+  which is how the release pull request into `main` merges on its version branch's push run.
+- **`main` changes only by pull request** (no approval required).
+- **`main` and the integration branch cannot be deleted or force-pushed.**
+- **`v*` tags** cannot be created, moved or deleted except by the maintainers.
+- Organisation admins and the maintainers' roles can bypass every rule.
+
+Until the version-branch migration (docs/plans/prerelease-channel.design.md, section 8.6) the
+integration branch in these rulesets is `dev`; after it, `v*.*.*`. Polvo's own PR review sits
+beside the checks: it posts a comment review, CI posts a status on the same commit, and you read
+both.
 
 ## Pull request checklist
 
