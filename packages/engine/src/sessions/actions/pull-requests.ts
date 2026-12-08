@@ -17,7 +17,7 @@ import type { CheckoutRef, CheckoutStatus, Workspaces } from "@polvo/workspaces"
 
 import type { ApprovalView } from "../../approvals/index.js";
 import { EngineError } from "../../core/errors.js";
-import { asEngineError } from "../errors.js";
+import { asEngineError, plainReason } from "../errors.js";
 import { effectiveBase } from "../folders-of.js";
 import { publishBranch, remoteNameCandidates } from "../publish.js";
 import { branchSlug, composePrBody, folderLeftRefusal } from "../writeup.js";
@@ -361,7 +361,7 @@ export async function executeApproved(
     changed(c, space, session);
   } catch (err) {
     const shown = asEngineError(err, c.redactor);
-    const message = c.redactor.redactError(shown);
+    const message = plainReason(shown, c.redactor);
     c.d.log.warn({ sessionId: b.sessionId, err: shown }, "push failed");
     outcome.ok = false;
     outcome.error = message;
@@ -445,7 +445,7 @@ export async function approvedProposal(
     return;
   } catch (err) {
     const shown = asEngineError(err, c.redactor);
-    error = c.redactor.redactError(shown);
+    error = plainReason(shown, c.redactor);
     c.d.log.warn({ sessionId: b.sessionId, err: shown }, "push failed");
     await say(`The push did not go through: ${error}`).catch((sayErr: unknown) => {
       c.d.log.warn(
