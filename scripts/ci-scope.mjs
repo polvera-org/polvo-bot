@@ -458,9 +458,9 @@ export function parseTurboLs(out) {
 /**
  * The macOS script tests are slow to get a runner and billed at 10x, so they run only on the way to
  * main: pushes to a version branch and to main, pull requests into main, and manual runs. A push to
- * the version branch stays in: its release pull request into main runs no scope of its own (its
- * head commit already carries the version branch's push run), so that push run is the last check
- * before main moves. Pull requests into a version branch (or any other base) keep the Linux script
+ * the version branch stays in: its release pull request into main checks nothing of its own (scope
+ * mode skip: its head commit already carries the version branch's push run), so that push run is
+ * the last check before main moves. Pull requests into a version branch (or any other base) keep the Linux script
  * tests alone.
  */
 export function macosAllowed({ event, ref, baseRef }) {
@@ -471,10 +471,11 @@ export function macosAllowed({ event, ref, baseRef }) {
 
 /**
  * The release pull request: this repository's own default branch (the current version branch)
- * into main. Its head's push run already checked that commit, so it runs no scope. All of it must
- * be known and match: a fork's branch of the same name, another version branch (a patch branch
- * while the default is the next version) or any other head into main is checked. ci.yml's `if:`
- * holds the same rule.
+ * into main. Its head's push run already checked that commit, so its scope is mode skip and `ci ok`
+ * reports success. All of it must be known and match: a fork's branch of the same name, another
+ * version branch (a patch branch while the default is the next version) or any other head into
+ * main is checked. ci.yml's `if:` lets every pull request into main through; this is the only
+ * place the rule lives.
  */
 export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBranch }) {
   return (

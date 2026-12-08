@@ -399,8 +399,9 @@ the suite and the runner.
 and tags (as read on 2026-12-08):
 
 - **`ci ok` is required** on `main` and on the integration branch: a pull request into them cannot
-  merge until `ci ok` passed on its head. A `ci ok` skipped by its condition counts as passing,
-  which is how the release pull request into `main` merges on its version branch's push run.
+  merge until `ci ok` passed on its head. On the release pull request into `main`, `scope` returns
+  mode "skip" (`isReleasePr` in `scripts/ci-scope.mjs`) and `ci ok` reports success, because its
+  version branch's push run already checked that commit; that is how it merges.
 - **`main` changes only by pull request** (no approval required).
 - **`main` and the integration branch cannot be deleted or force-pushed.**
 - **`v*` tags** cannot be created, moved or deleted except by the maintainers.

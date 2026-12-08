@@ -520,6 +520,8 @@ describe("the check host's mirror follows the default branch", () => {
   // setup.sh (at setup) and polvo-checks (at each mirror fetch) point the mirror's HEAD at
   // origin's default branch, the current version branch, which moves with every release. The
   // block between the markers is run here as it is in each script, with the user switch stubbed.
+  // The check host is Linux, where coreutils' `timeout` runs for real; macOS has none (the macOS
+  // script tests run this file too), so there alone it is stood in for by a plain call.
   const tmp = mkdtempSync(path.join(tmpdir(), "mirror-head-"));
   after(() => rmSync(tmp, { recursive: true, force: true }));
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -551,6 +553,7 @@ describe("the check host's mirror follows the default branch", () => {
       [
         "-c",
         `set -euo pipefail\nas() { shift; "$@"; }\nas_user() { shift; "$@"; }\n` +
+          `command -v timeout >/dev/null || timeout() { shift; "$@"; }\n` +
           `BASE=${JSON.stringify(dir)}\nfetch_user=me\n${block(file)}`,
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },

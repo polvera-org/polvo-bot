@@ -566,8 +566,8 @@ describe("scope fails closed", () => {
     assert.equal(intoVersion.scripts, true);
     assert.match(intoVersion.reasons.at(-1), /only on the way to main/);
     assert.equal(scope({ event: "pull_request", baseRef: "main" }, installer).macos, true);
-    // The version branch's push run gates the release pull request into main, which runs no
-    // scope of its own.
+    // The version branch's push run gates the release pull request into main, which checks
+    // nothing of its own (scope mode skip).
     const versionPush = scope({ event: "push", ref: "refs/heads/v0.5.0", before: "b4" }, installer);
     assert.equal(versionPush.mode, "affected");
     assert.equal(versionPush.macos, true);
