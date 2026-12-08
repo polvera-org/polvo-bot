@@ -163,8 +163,17 @@ describe("AgentAvatar", () => {
     const scout = render(<AgentAvatar seed="scout-researcher" />);
     const quill = render(<AgentAvatar seed="quill-writer" />);
     expect(drawing(scout.container)).not.toBe(drawing(quill.container));
-    expect(avatar(scout.container)).toHaveAttribute("data-color", "sun");
-    expect(avatar(quill.container)).toHaveAttribute("data-color", "lilac");
+    expect(avatar(scout.container)).toHaveAttribute("data-style", "silhouette");
+    expect(avatar(scout.container)).toHaveAttribute("data-shape", "bunny");
+    expect(avatar(scout.container)).toHaveAttribute("data-color", "sage");
+    expect(avatar(quill.container)).toHaveAttribute("data-shape", "bubble");
+    expect(avatar(quill.container)).toHaveAttribute("data-color", "mauve");
+  });
+
+  it("draws one agent the same whatever case or spacing its seed is saved in", () => {
+    const a = render(<AgentAvatar seed="Finance Bot" />);
+    const b = render(<AgentAvatar seed="finance-bot" />);
+    expect(drawing(a.container)).toBe(drawing(b.container));
   });
 
   it("is decorative without a name, and an image with one", () => {
@@ -230,28 +239,20 @@ describe("AgentAvatar", () => {
     }
   });
 
-  it("draws a state glyph by size tier: none when tiny, the three that matter when small", () => {
-    const glyph = (size: number, state: AgentAvatarState): boolean => {
-      const { container, unmount } = render(
-        <AgentAvatar seed="Planner" size={size} state={state} />,
-      );
-      const idle = render(<AgentAvatar seed="Planner" size={size} />);
-      const marks = (root: HTMLElement): string =>
-        ["glyphA", "glyphB"]
-          .map((part) => root.querySelector(`[data-part="${part}"]`)?.outerHTML ?? "")
-          .join("");
-      const differs = marks(container) !== marks(idle.container);
+  it("badges the three states that matter above 28px: lime, a check, flame", () => {
+    const badge = (size: number, state: AgentAvatarState): string | null => {
+      const { container, unmount } = render(<AgentAvatar seed="Planner" size={size} state={state} />);
+      const found = container.querySelector(".polvo-agent-avatar__badge")?.getAttribute("data-badge") ?? null;
       unmount();
-      idle.unmount();
-      return differs;
+      return found;
     };
-    expect(glyph(24, "needs-you")).toBe(false);
-    expect(glyph(24, "working")).toBe(false);
-    expect(glyph(40, "needs-you")).toBe(true);
-    expect(glyph(40, "done")).toBe(true);
-    expect(glyph(40, "failed")).toBe(true);
-    expect(glyph(40, "working")).toBe(false);
-    expect(glyph(96, "working")).toBe(true);
+    expect(badge(24, "needs-you")).toBeNull();
+    expect(badge(40, "needs-you")).toBe("needs");
+    expect(badge(40, "waiting")).toBe("needs");
+    expect(badge(40, "done")).toBe("done");
+    expect(badge(40, "failed")).toBe("failed");
+    expect(badge(40, "working")).toBeNull();
+    expect(badge(40, "idle")).toBeNull();
   });
 
   it("stays still in a list: small sizes do not animate unless asked", () => {
@@ -264,9 +265,23 @@ describe("AgentAvatar", () => {
     expect(avatar(asked.container)).toHaveClass("polvo-agent-avatar--animated");
   });
 
-  it("moves by default when large, and never when motion is off", () => {
-    const large = render(<AgentAvatar seed="a" size="xl" />);
+  it("stays still by default at any size: a list of idle agents mounts no live character", () => {
+    const { container } = render(
+      <div>
+        {Array.from({ length: 12 }, (_, i) => (
+          <AgentAvatar key={i} seed={`agent-${i}`} size={i % 2 ? 56 : "xl"} />
+        ))}
+      </div>,
+    );
+    expect(container.querySelectorAll(".polvo-agent-avatar")).toHaveLength(12);
+    expect(container.querySelectorAll(".polvo-agent-character")).toHaveLength(0);
+    expect(container.querySelectorAll(".polvo-agent-avatar--animated")).toHaveLength(0);
+  });
+
+  it("moves only when asked, and never when motion is off", () => {
+    const large = render(<AgentAvatar seed="a" size="xl" animated />);
     expect(avatar(large.container)).toHaveClass("polvo-agent-avatar--animated");
+    expect(large.container.querySelectorAll(".polvo-agent-character")).toHaveLength(1);
     const off = render(<AgentAvatar seed="a" size="xl" animated={false} />);
     expect(avatar(off.container)).not.toHaveClass("polvo-agent-avatar--animated");
     const reduced = render(
@@ -281,9 +296,10 @@ describe("AgentAvatar", () => {
     expect(drawing(reduced.container)).not.toBe("");
   });
 
-  it("draws the main agent as Polvo with `look`", () => {
+  it("draws Polvo itself, the lagoon octopus, with `look` or the seed polvo", () => {
     const { container } = render(<AgentAvatar seed="someone-else" look="polvo" />);
-    expect(avatar(container)).toHaveAttribute("data-color", "sky");
+    expect(avatar(container)).toHaveAttribute("data-shape", "octopus");
+    expect(avatar(container)).toHaveAttribute("data-color", "lagoon");
     const polvo = render(<AgentAvatar seed="polvo" />);
     expect(drawing(container)).toBe(drawing(polvo.container));
   });

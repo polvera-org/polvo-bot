@@ -8,10 +8,11 @@
  *
  * With motion off it is a still picture: every line and every label, nothing travelling.
  */
-import { PolvoCharacter, usePolvoMotion, type PolvoExpression } from "@polvo/ui";
+import { usePolvoMotion, type PolvoExpression } from "@polvo/ui";
 import type { CSSProperties } from "react";
 
-import { CAST } from "../cast";
+import { CAST_SEEDS } from "../cast";
+import { Character } from "../Character";
 import { ORG_STEPS, TEAM } from "../content";
 import { curve, px } from "../lib/geometry";
 import { useInView, useScript, useWidth } from "../lib/hooks";
@@ -121,7 +122,12 @@ export function OrgDiagram() {
         </p>
 
         <p className="org__node" style={{ left: l.cx, top: l.leadTop, width: l.lead + 40 }}>
-          <PolvoCharacter size={l.lead} expression={motion ? view.polvo : "idle"} label="" />
+          <Character
+            seed={CAST_SEEDS.polvo}
+            size={l.lead}
+            expression={motion ? view.polvo : "idle"}
+            label=""
+          />
           <b className="org__name org__name--lead">{TEAM.lead}</b>
         </p>
 
@@ -137,7 +143,7 @@ export function OrgDiagram() {
                 data-state={expression}
                 style={{ left: l.xs[i], top: l.rowTop, width: l.slot }}
               >
-                <PolvoCharacter spec={CAST[id]} size={l.avatar} expression={expression} label="" />
+                <Character seed={CAST_SEEDS[id]} size={l.avatar} expression={expression} label="" />
                 <b className="org__name">{agent.name}</b>
                 <span className="org__role">{agent.role}</span>
               </li>

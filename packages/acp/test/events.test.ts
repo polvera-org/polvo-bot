@@ -289,4 +289,20 @@ describe("closeOpenTools and usageOfPrompt", () => {
     expect(usageOfPrompt({ usage: { input_tokens: 3, output_tokens: 4 } })).toHaveLength(1);
     expect(usageOfPrompt({ stopReason: "end_turn" })).toEqual([]);
   });
+
+  it("a profile that counts its tokens apart reads them itself", () => {
+    const usage = (u: Record<string, unknown>) => {
+      const n = (k: string) => (typeof u[k] === "number" ? u[k] : 0);
+      return { inputTokens: n("inputTokens") + n("cachedReadTokens"), outputTokens: n("outputTokens") };
+    };
+    const profile = { ...TEST_PROFILE, usage };
+    expect(usageOfPrompt({ usage: { inputTokens: 8, outputTokens: 4, cachedReadTokens: 900 } }, profile)).toEqual([
+      { kind: "usage", inputTokens: 908, outputTokens: 4, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: { inputTokens: 8, outputTokens: 4, cachedReadTokens: 900 } }, TEST_PROFILE)).toEqual([
+      { kind: "usage", inputTokens: 8, outputTokens: 4, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: { inputTokens: 8 } }, { ...profile, usage: () => null })).toEqual([]);
+    expect(usageOfPrompt({ stopReason: "end_turn" }, profile)).toEqual([]);
+  });
 });

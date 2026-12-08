@@ -1,8 +1,9 @@
 // Runs and approvals. Approvals are a resource of their own: not every approval has a run (a pull
 // request, a page publish). The first decision wins; a second one answers 409.
 import type { Engine } from "@polvo/engine";
-import { getRun, listRunEgress } from "@polvo/db";
-import { APPROVAL_STATUSES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
+import { getRun, getSession, listRunEgress, listSessionWorkspaces } from "@polvo/db";
+import { APPROVAL_STATUSES, MAX_RUN_IMAGE_BYTES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
+import type { RunEvent } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
@@ -10,10 +11,14 @@ import type { RouteContext, ZApp } from "../../app.js";
 import { isVisibleEvent } from "../../dto/load.js";
 import { approvalDto, runDto, runEgressDto } from "../../dto/map.js";
 import { spaceOf, userOf } from "../../http/context.js";
-import { conflict, notFound } from "../../http/errors.js";
+import { ApiError, conflict, notFound } from "../../http/errors.js";
 import { cursorOf, streamRun } from "../../http/sse.js";
+import { openRunImage, picturesRead } from "./run-image.js";
 
 const idParam = z.object({ id: z.uuid() });
+
+/** A picture served from a run's folders: nothing loads, nothing runs, nothing frames it. */
+const IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'";
 
 /** The hub as the screen sees it: internal notices (`INTERNAL_NOTICE_CODES`) are left out. */
 function visibleHub(hub: Engine["hub"]): Engine["hub"] {
@@ -67,6 +72,55 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
     async (req, reply) => {
       const run = await mustRun(req, req.params.id);
       await streamRun(req, reply, hub, spaceOf(req), run.id, cursorOf(req, req.query.after), ctx.sseHeartbeatMs);
+    },
+  );
+
+  // A picture the agent read, for its chat to show (#343): only a path a read call of this run
+  // named and got (`picturesRead`, from the run's events), so no member can browse the run's
+  // folders by naming files. From the run's folders only (its own and the checkouts of its extra
+  // folders; not its TMPDIR, which is the run user's own 0700 folder, deleted when the run ends),
+  // an image type only, never through a link. An SVG is served
+  // sandboxed with no script: the chat draws it in an `<img>`, and opened on its own it still runs
+  // nothing. `?space=` because an `<img>` sends no headers.
+  app.get(
+    "/api/runs/:id/image",
+    {
+      config: { spaceFromQuery: true },
+      schema: { params: idParam, querystring: z.object({ path: z.string().min(1).max(4096), space: z.string().optional() }) },
+    },
+    async (req, reply) => {
+      const space = spaceOf(req);
+      const run = await mustRun(req, req.params.id);
+      const events = (await engine.hub.read(space, run.id)) as unknown as RunEvent[];
+      if (!picturesRead(events).has(req.query.path)) throw notFound("That picture");
+      const session = await getSession(space, run.sessionId);
+      const cwd = session?.checkoutPath;
+      if (!session || !cwd) throw notFound("That picture");
+      const extras = (await listSessionWorkspaces(space, session.id)).flatMap((w) => (w.checkoutPath ? [w.checkoutPath] : []));
+      const found = await openRunImage([cwd, ...extras], cwd, req.query.path);
+      if (!found) throw notFound("That picture");
+      if (found.size > MAX_RUN_IMAGE_BYTES) {
+        await found.fh.close();
+        throw new ApiError("validation_error", "That picture is too large to show.", undefined, 413);
+      }
+      // Checked again on every view (an agent may take the same screenshot again): no-cache, with
+      // an ETag of size and time so an unchanged picture is a 304.
+      reply
+        .header("cache-control", "private, no-cache")
+        .header("etag", found.etag)
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", IMAGE_CSP);
+      if (req.headers["if-none-match"] === found.etag) {
+        await found.fh.close();
+        return reply.code(304).send();
+      }
+      reply.header("content-type", found.mime).header("content-length", String(found.size));
+      if (found.size === 0) {
+        await found.fh.close();
+        return reply.send(Buffer.alloc(0));
+      }
+      // Only the bytes measured: a file that grows meanwhile cannot pass the length or the cap.
+      return reply.send(found.fh.createReadStream({ start: 0, end: found.size - 1 }));
     },
   );
 

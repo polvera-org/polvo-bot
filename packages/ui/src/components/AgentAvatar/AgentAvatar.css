@@ -2,6 +2,7 @@
   /* An agent printed on the page: no tile, no ring. The drawing is the Polvo character engine's;
      this only gives it a square to sit in. A glyph or a raised arm may reach past the edge. */
   .polvo-agent-avatar {
+    position: relative;
     display: inline-flex;
     flex: none;
     width: 32px;
@@ -16,6 +17,34 @@
   /* another character style's still picture (an image, or its own markup) */
   .polvo-agent-avatar__picture,
   .polvo-agent-avatar__picture > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* a state's badge (needs you, done, failed) over the top right; it may reach past the edge.
+     Two classes, so it beats the picture's `> svg` rule above. */
+  .polvo-agent-avatar > .polvo-agent-avatar__badge {
+    position: absolute;
+    top: -4%;
+    right: -4%;
+    width: 40%;
+    height: 40%;
+    min-width: 12px;
+    min-height: 12px;
+    overflow: visible;
+  }
+
+  /* AgentCharacter: a live character in a square the size of the prop */
+  .polvo-agent-character {
+    display: inline-block;
+    width: var(--polvo-agent-character-size, 96px);
+    height: var(--polvo-agent-character-size, 96px);
+    flex: none;
+    line-height: 0;
+    user-select: none;
+  }
+  .polvo-agent-character > svg {
     display: block;
     width: 100%;
     height: 100%;

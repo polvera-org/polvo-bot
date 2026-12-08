@@ -17,6 +17,8 @@ import {
   polvoStyle,
   polvoSvgMarkup,
   registerStyle,
+  silhouetteStyle,
+  styleIdFor,
   type CharacterHandle,
   type CharacterStyle,
   type Look,
@@ -207,20 +209,30 @@ describe("mount", () => {
 });
 
 describe("the style registry", () => {
-  it("has polvo, the default, ready at once", async () => {
-    expect(DEFAULT_STYLE_ID).toBe("polvo");
+  it("has silhouette, the default, and polvo ready at once", async () => {
+    expect(DEFAULT_STYLE_ID).toBe("silhouette");
     expect(listStyles()).toContainEqual({ id: "polvo", name: "Polvo" });
-    expect(loadedStyle()).toBe(polvoStyle);
-    expect(await getStyle()).toBe(polvoStyle);
-    expect(await getStyle("no-such-style")).toBe(polvoStyle);
+    expect(loadedStyle()).toBe(silhouetteStyle);
+    expect(loadedStyle("polvo")).toBe(polvoStyle);
+    expect(await getStyle()).toBe(silhouetteStyle);
+    expect(await getStyle("no-such-style")).toBe(silhouetteStyle);
+    expect(await getStyle("polvo")).toBe(polvoStyle);
   });
 
-  it("ships polvo as the only style; an agent saved with the removed dither style draws as polvo", async () => {
+  it("draws an agent saved with no style, polvo, dither or an unknown style in silhouette", () => {
+    for (const stored of [null, undefined, "", "polvo", "dither", "no-such-style"]) {
+      expect(styleIdFor(stored), String(stored)).toBe("silhouette");
+    }
+    expect(styleIdFor("silhouette")).toBe("silhouette");
+  });
+
+  it("ships polvo and silhouette; an agent saved with the removed dither style draws as the default", async () => {
     expect(listStyles()[0]).toEqual({ id: "polvo", name: "Polvo" });
     expect(listStyles().filter((s) => !s.id.startsWith("fake-"))).toEqual([
       { id: "polvo", name: "Polvo" },
+      { id: "silhouette", name: "Silhouette" },
     ]);
-    expect(await getStyle("dither")).toBe(polvoStyle);
+    expect(await getStyle("dither")).toBe(silhouetteStyle);
     expect(loadedStyle("dither")).toBeUndefined();
   });
 

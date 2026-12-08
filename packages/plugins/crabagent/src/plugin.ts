@@ -43,6 +43,7 @@ import {
   NO_BACKEND,
   NO_RUN_USER,
   UNROUTABLE_PROVIDER,
+  capabilitiesOf,
   crabagentProfile,
   crabagentSettleMs,
   crabagentRouteOf,
@@ -83,7 +84,8 @@ export const CRABAGENT_FACTS: PluginFacts = {
         id: CRABAGENT_HARNESS_ID,
         name: "crabagent",
         models: CRABAGENT_PROVIDER_MODELS[CRABAGENT_DEFAULT_PROVIDER].map((m) => ({ id: m.id, name: m.name })),
-        reportsCost: false,
+        // As the plugins route says it while on: the default provider (OpenRouter) gives its cost.
+        reportsCost: capabilitiesOf(CRABAGENT_DEFAULT_PROVIDER).cost !== "none",
       },
     ],
     channels: [],
@@ -322,7 +324,7 @@ export function createCrabagentPlugin(): Plugin {
           ...ADVANCED_FIELDS,
           approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
-            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. The cost is exact only with Anthropic, which crabagent prices itself; with OpenRouter, OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
+            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. With OpenRouter the cost is what OpenRouter says it billed, and with Anthropic crabagent prices it itself; with OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
           ),
         ],
       },

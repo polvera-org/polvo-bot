@@ -30,6 +30,7 @@ import {
   NAME_IDEAS,
   PERSONALITIES,
   initialLooks,
+  isPolvoLook,
   leadMessage,
   lookName,
   nextName,
@@ -141,7 +142,7 @@ describe("first run", () => {
     const looks = screen.getByRole("radiogroup", { name: "Look" });
     expect(within(looks).getAllByRole("radio")).toHaveLength(6);
     expect(within(looks).getAllByRole("radio")[0]).toHaveAccessibleName("Look 1: Polvo's own");
-    await user.click(within(looks).getByRole("radio", { name: "Look 3: moss with a beret" }));
+    await user.click(within(looks).getByRole("radio", { name: "Look 3: a moss sprout" }));
     expect(screen.getByRole("img", { name: "Mara, idle" })).toBeInTheDocument();
     const talks = screen.getByRole("radiogroup", { name: "How it talks" });
     expect(within(talks).getAllByRole("radio")).toHaveLength(5);
@@ -865,26 +866,35 @@ describe("first run: the main agent", () => {
     const looks = shuffledLooks("lead-sky", () => (n++ % 97) / 97, ["otto-lead"]);
     expect(looks).toHaveLength(6);
     expect(looks[0]).toBe("lead-sky");
-    // Polvo's own look is never dealt away.
+    // The template's own look is never dealt away.
     expect(looks[1]).toBe("otto-lead");
     expect(new Set(looks).size).toBe(6);
   });
 
-  it("the six looks are six different characters: Polvo first, then one crayon each", () => {
+  it("the six looks are six different characters: Polvo's own first, then one shape each", () => {
     const first = initialLooks("otto-lead", null);
     expect(first).toEqual(["otto-lead", ...FIRST_LOOKS]);
     expect(first.map(lookName)).toEqual([
       "Polvo's own",
-      "coral with a sprout",
-      "moss with a beret",
-      "sand with a pencil",
-      "stone with glasses",
-      "lilac with a cap",
+      "an oat cactus",
+      "a moss sprout",
+      "a stone drop",
+      "a slate mushroom",
+      "a rose heart",
     ]);
-    // A shuffle deals one crayon each too.
+    // A shuffle deals one shape and one colour each too.
     let n = 0;
     const dealt = shuffledLooks("otto-lead", () => (n++ % 89) / 89);
-    expect(new Set(dealt.map((seed) => lookName(seed).split(" ")[0])).size).toBe(6);
+    expect(new Set(dealt.map((seed) => lookName(seed).split(" ").at(-1))).size).toBe(6);
+    expect(new Set(dealt.map((seed) => lookName(seed).split(" ").at(-2))).size).toBe(6);
+  });
+
+  it("names the seed polvo as Polvo's own: the lagoon octopus", () => {
+    expect(lookName("polvo")).toBe("Polvo's own");
+    expect(isPolvoLook("Polvo")).toBe(true);
+    // the main agent the bundles ship is Polvo's octopus too
+    expect(isPolvoLook("otto-lead")).toBe(true);
+    expect(isPolvoLook("lead-0")).toBe(false);
   });
 
   it("addresses the first message to the chosen name", () => {

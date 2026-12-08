@@ -47,7 +47,10 @@ export interface MockContext extends MockServices {
   space: () => string;
 }
 
-/** Return value of a handler: a JSON body (status 200/201) or `undefined` for 204. */
+/**
+ * Return value of a handler: a JSON body (status 200/201), `undefined` for 204, or a `Response`
+ * sent as it is (a file: a picture a run read).
+ */
 export type MockResult = unknown;
 
 export interface MockRoute {

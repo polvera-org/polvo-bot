@@ -15,7 +15,7 @@
 }
 .hero__polvo {
   width: clamp(132px, 20vw, 172px);
-  height: auto;
+  height: clamp(132px, 20vw, 172px);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;

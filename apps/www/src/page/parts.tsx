@@ -3,9 +3,11 @@
  * app, content that eases in, a line Polvo says, a section's heading, and the links to the legal
  * pages.
  */
-import { PolvoCharacter, type PolvoExpression } from "@polvo/ui";
+import type { PolvoExpression } from "@polvo/ui";
 import { Fragment, type ReactNode } from "react";
 
+import { CAST_SEEDS } from "../cast";
+import { Character } from "../Character";
 import { APP_URL, JOIN, LEGAL, OPEN_APP } from "../content";
 import { useSeen } from "../lib/hooks";
 import { waitlistHref } from "../waitlist/capture";
@@ -94,7 +96,12 @@ export function Says({
 }) {
   return (
     <div className="says" data-state={state}>
-      <PolvoCharacter size={88} expression={state} label={`Polvo, ${label.toLowerCase()}`} />
+      <Character
+        seed={CAST_SEEDS.polvo}
+        size={88}
+        expression={state}
+        label={`Polvo, ${label.toLowerCase()}`}
+      />
       <p className="says__line">“{says}”</p>
     </div>
   );

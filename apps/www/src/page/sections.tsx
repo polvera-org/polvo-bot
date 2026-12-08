@@ -4,8 +4,10 @@
  * diagram, still screens, a diagram, a phone, a printed list, and so on. Every word is in
  * content.ts.
  */
-import { FAQ, PolvoCharacter } from "@polvo/ui";
+import { FAQ } from "@polvo/ui";
 
+import { CAST_SEEDS } from "../cast";
+import { Character } from "../Character";
 import {
   BILL,
   CLOSING,
@@ -223,7 +225,12 @@ export function Limits() {
     <section id="limits" className="block" aria-labelledby="limits-heading">
       <div className="wrap">
         <div className="aside-head">
-          <PolvoCharacter size={120} expression="failed" label="Polvo, couldn't finish" />
+          <Character
+            seed={CAST_SEEDS.polvo}
+            size={120}
+            expression="failed"
+            label="Polvo, couldn't finish"
+          />
           <header className="block-head">
             <p className="eyebrow">{LIMITS.eyebrow}</p>
             <h2 id="limits-heading">{LIMITS.heading}</h2>
@@ -262,7 +269,7 @@ export function Closing() {
   return (
     <section className="block closing" aria-labelledby="closing-heading">
       <div className="wrap closing__in">
-        <PolvoCharacter size={168} expression="happy" label="Polvo, happy" />
+        <Character seed={CAST_SEEDS.polvo} size={168} expression="happy" label="Polvo, happy" />
         <div className="closing__copy">
           <p className="quote">“{CLOSING.says}”</p>
           <h2 id="closing-heading">{CLOSING.heading}</h2>

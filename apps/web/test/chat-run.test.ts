@@ -378,6 +378,8 @@ const PROMPTS: Record<ScriptKind, string> = {
   restart: "Run the tests, then restart",
   compact: "Tidy up what we know",
   image: "Draw a chart of sales",
+  screenshot: "Take a screenshot of the footer",
+  screenshots: "Show me screenshots of the footer",
   computer: "Check it from your own computer",
   tools: "Show me the tools",
 };

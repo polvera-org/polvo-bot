@@ -3,8 +3,8 @@
 // whether it exists, so these lists are suggestions the owner replaces with the plugin's `models`
 // setting. The Anthropic ids are the ones crabagent itself lists (`KNOWN_MODELS`); the OpenRouter
 // ids are the two crabagent's documentation reports checked live against OpenRouter; the OpenCode id
-// is an example only (crabagent's `opencode` preset is built from docs and not verified). Unpriced: crabagent prices only Anthropic's models, and for any other the engine
-// estimates.
+// is an example only (crabagent's `opencode` preset is built from docs and not verified). Unpriced: crabagent gives the cost of a run itself (Anthropic's list
+// prices, what OpenRouter says it billed), and for any other provider the engine estimates.
 import type { HarnessModel } from "@polvo/kernel";
 
 export const CRABAGENT_PROVIDERS = ["opencode", "openrouter", "openai-compatible", "openai", "anthropic"] as const;

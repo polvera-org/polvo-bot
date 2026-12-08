@@ -16,6 +16,8 @@ import { mountApp, renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 const title = (name: string) => screen.findByRole("heading", { level: 1, name });
+/** The page on stage: on a wide screen the settings sidebar beside it has rows of the same names. */
+const page = () => within(screen.getByRole("main"));
 
 /** The mock changed first (as another tab or the server would), then the app opened at `path`. */
 async function openAfter(path: string, change: (server: MockServer) => Promise<unknown>) {
@@ -235,17 +237,17 @@ describe("settings home", () => {
   it("leads to everything, with the owner and the space on top", async () => {
     renderApp("/settings", polvera);
     expect(await title("Settings")).toBeInTheDocument();
-    const space = await screen.findByRole("link", { name: /polvera/i });
+    const space = await page().findByRole("link", { name: /polvera/i });
     expect(space).toHaveAttribute("href", "/settings/spaces");
     for (const label of ["AI connection", "Folders", "Keys & logins", "Spending", "General", "Advanced", "About"])
-      expect(screen.getByRole("link", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
+      expect(page().getByRole("link", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
     // the spending row shows this month's spend
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /^Spending/ })).toHaveTextContent("$"),
+      expect(page().getByRole("link", { name: /^Spending/ })).toHaveTextContent("$"),
     );
     // a program is ready in the demo space: the row says which, and nothing waits on you
     await waitFor(() =>
-      expect(screen.getByRole("link", { name: /^AI connection/ })).toHaveTextContent(
+      expect(page().getByRole("link", { name: /^AI connection/ })).toHaveTextContent(
         /Claude Code.*ready/,
       ),
     );
@@ -258,15 +260,16 @@ describe("settings home", () => {
         await api(server, `/spaces/${id}/archive`, { method: "POST" });
     });
     expect(await title("Settings")).toBeInTheDocument();
-    await screen.findByRole("link", { name: /^AI connection/ });
-    expect(screen.queryByRole("link", { name: /^polvera/ })).toBeNull();
+    await page().findByRole("link", { name: /^AI connection/ });
+    expect(page().queryByRole("link", { name: /^polvera/ })).toBeNull();
   });
 
   it("says, in one place, when no program is ready", async () => {
     await openAfter("/settings", (server) =>
       api(server, "/plugins/claude/demo", { method: "POST", body: JSON.stringify({ scenario: "not_installed" }) }),
     );
-    const row = await screen.findByRole("link", { name: /^AI connection/ });
+    expect(await title("Settings")).toBeInTheDocument();
+    const row = await page().findByRole("link", { name: /^AI connection/ });
     await waitFor(() => expect(row).toHaveTextContent("Not connected"));
     expect(row.querySelector(".polvo-status--needs")).not.toBeNull();
   });
@@ -339,10 +342,10 @@ describe("advanced", () => {
       ["Network and safety checks", "/settings/security"],
       ["Spaces", "/settings/spaces"],
     ] as const)
-      expect(screen.getByRole("link", { name: new RegExp(`^${label}`) })).toHaveAttribute("href", to);
-    const buttons = screen.getAllByRole("button");
+      expect(page().getByRole("link", { name: new RegExp(`^${label}`) })).toHaveAttribute("href", to);
+    const buttons = page().getAllByRole("button");
     expect(buttons[buttons.length - 1]).toHaveAccessibleName(/^Delete this space/);
-    expect(screen.queryByRole("button", { name: /^Delete account/ })).toBeNull();
+    expect(page().queryByRole("button", { name: /^Delete account/ })).toBeNull();
   });
 
   it("says how many of the helper limits were changed from their defaults", async () => {
@@ -359,8 +362,9 @@ describe("advanced", () => {
 
   it("left at the defaults, the helpers row says nothing", async () => {
     renderApp("/settings/advanced", polvera);
-    const row = await screen.findByRole("link", { name: /^Helpers and merging/ });
-    await screen.findByRole("link", { name: /^Spaces/ });
+    expect(await title("Advanced")).toBeInTheDocument();
+    const row = await page().findByRole("link", { name: /^Helpers and merging/ });
+    await page().findByRole("link", { name: /^Spaces/ });
     expect(row).not.toHaveTextContent(/changed/);
   });
 

@@ -41,7 +41,8 @@ describe("marketplace", () => {
     expect(within(groups).getByRole("radio", { name: /Skills 18/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 7/ })).toBeInTheDocument();
     // eleven agents: a search box earns its place; see the skills group for a long one
-    expect(screen.getByRole("searchbox")).toBeInTheDocument();
+    // (the page's own: the settings sidebar beside it has one too)
+    expect(within(screen.getByRole("main")).getByRole("searchbox")).toBeInTheDocument();
     // already added says so quietly, instead of offering to add again
     const shelf = screen.getByRole("region", { name: "Ready-made agents" });
     const researcher = within(shelf).getByText("Researcher").closest(".mk-row") as HTMLElement;
@@ -184,11 +185,11 @@ describe("the marketplace in direction A", () => {
     const rowOf = (name: string) =>
       within(shelf).getByText(name, { selector: "a" }).closest(".mk-row");
     expect(face(rowOf("Ayan"))).toHaveAttribute("data-color", "moss");
-    expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "coral");
+    expect(face(rowOf("Noor"))).toHaveAttribute("data-color", "lilac");
     const first = screen.getByRole("region", { name: "Good first teammates" });
     const iza = within(first).getByRole("checkbox", { name: /Iza/ });
     const izaFace = () => face(iza.closest(".mk-pick"));
-    expect(izaFace()).toHaveAttribute("data-color", "leaf");
+    expect(izaFace()).toHaveAttribute("data-color", "clay");
     expect(izaFace()).toHaveAttribute("data-expression", "idle");
     // the one you pick looks pleased
     await user.click(iza);
@@ -226,7 +227,7 @@ describe("the marketplace in direction A", () => {
     mountApp("/market?show=skills");
     await user.click(await screen.findByRole("button", { name: "Add Define done" }));
     const moment = await screen.findByRole("status", { name: "Added" });
-    expect(face(moment)).toHaveAttribute("data-color", "sky");
+    expect(face(moment)).toHaveAttribute("data-color", "lagoon");
     expect(face(moment)).toHaveAttribute("data-state", "done");
     expect(within(moment).queryByRole("button", { name: /Say hello/ })).toBeNull();
   });
@@ -236,7 +237,7 @@ describe("the marketplace in direction A", () => {
     renderApp("/market/core/pixel", polvera);
     await screen.findByRole("heading", { level: 1, name: "Pixel" });
     const hero = () => face(document.querySelector(".mk-hero"));
-    expect(hero()).toHaveAttribute("data-color", "rose");
+    expect(hero()).toHaveAttribute("data-color", "ochre");
     expect(hero()).toHaveAttribute("data-expression", "idle");
     await user.click(screen.getByRole("button", { name: "Add Pixel to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });

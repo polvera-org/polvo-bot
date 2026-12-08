@@ -1,23 +1,33 @@
 /*
- * /waitlist: the landing cut down to its first fold (Polvo, the team, two lines) with the form
+ * /waitlist: the landing cut down to its first fold (Ori, the team, two lines) with the form
  * beside it, so the first question is on screen on a phone too. When the form is done the same
- * place says thanks.
+ * place says thanks. The characters are drawn in the `silhouette` style; `/waitlist?characters`
+ * adds a gallery of every shape and colour under the fold, for review.
  */
-import { PolvoCharacter, PolvoIcon, PolvoMotion, PolvoWordmark, ThemeProvider } from "@polvo/ui";
+import {
+  AgentAvatar,
+  AgentCharacter,
+  PolvoIcon,
+  PolvoMotion,
+  PolvoWordmark,
+  ThemeProvider,
+} from "@polvo/ui";
 import { useEffect, useMemo, useState } from "react";
 
-import { CAST, type CastId } from "../cast";
+import { CAST_SEEDS, type CastId } from "../cast";
 import { DOMAIN, FOOTER, WAITLIST } from "../content";
 import { prefersReducedMotion, usePageTheme } from "../lib/theme";
 import { captureHidden } from "../waitlist/capture";
 import type { SaveStep } from "../waitlist/client";
 import { Wizard } from "../waitlist/Wizard";
 
+import { CharacterGallery, CHARACTER_STYLE, showsGallery } from "./CharacterGallery";
 import { LegalLinks, LinkButton } from "./parts";
 import { ThemeToggle } from "./ThemeToggle";
 
 const SCOPE = "polvo-a";
 const TEAM: readonly CastId[] = ["scout", "pixel", "quill", "juno"];
+const HELLO_MS = 2400;
 
 export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => number }) {
   const { theme, setTheme } = usePageTheme();
@@ -27,6 +37,13 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
     [],
   );
   const [done, setDone] = useState<string | null>(null);
+  const gallery = useMemo(() => showsGallery(window.location.search), []);
+  /* Ori says hello when the page opens, then settles; the thanks is a smile that stays */
+  const [greeting, setGreeting] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setGreeting(false), HELLO_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add(SCOPE);
@@ -50,16 +67,24 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
             <div className="wrap wl-page__in">
               <section className="wl-intro" aria-labelledby="wl-heading">
                 <div className="wl-intro__cast">
-                  <PolvoCharacter
+                  <AgentCharacter
                     className="wl-intro__polvo"
+                    seed={CAST_SEEDS.polvo}
+                    characterStyle={CHARACTER_STYLE}
                     size={96}
                     alive
-                    expression={done ? "happy" : "hello"}
-                    label={WAITLIST.polvo}
+                    emotion={done ? "happy" : greeting ? "hello" : null}
+                    name={WAITLIST.polvo}
                   />
                   <span className="wl-intro__team" role="img" aria-label={WAITLIST.team}>
                     {TEAM.map((id) => (
-                      <PolvoCharacter key={id} className="wl-intro__mate" spec={CAST[id]} size={44} label="" />
+                      <AgentAvatar
+                        key={id}
+                        className="wl-intro__mate"
+                        seed={CAST_SEEDS[id]}
+                        characterStyle={CHARACTER_STYLE}
+                        size="lg"
+                      />
                     ))}
                   </span>
                 </div>
@@ -89,6 +114,7 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
                 )}
               </section>
             </div>
+            {gallery ? <CharacterGallery /> : null}
           </main>
           <footer className="foot">
             <div className="wrap foot__in">

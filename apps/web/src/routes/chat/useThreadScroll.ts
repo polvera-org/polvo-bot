@@ -4,10 +4,10 @@ import { forgetScroll, recallScroll, rememberScroll } from "./scrollMemory";
 import {
   bottomOf,
   distanceFromBottom,
-  isAtBottom,
   isAway,
   isNearTop,
   scrollTopAfter,
+  stillAtEnd,
   wasPrepended,
   wasReplaced,
   type ScrollMetrics,
@@ -127,8 +127,8 @@ export function useThreadScroll({
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const m = measure(e.currentTarget);
+    stuck.current = stillAtEnd(seen.current?.metrics ?? null, m, stuck.current);
     if (seen.current) seen.current.metrics = m;
-    stuck.current = isAtBottom(m);
     if (memory.current) {
       const lastId = seen.current?.lastId ?? null;
       rememberScroll(

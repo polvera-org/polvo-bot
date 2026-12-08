@@ -11,6 +11,19 @@
   each version branch's newest build for testing, behind a warning. Only the install's owner sees
   it (`GET/POST /api/instance/update`, `GET /api/instance/update/prereleases`). An install without
   the helper gets the `sudo polvo upgrade` command to run on the server instead.
+- **Backups hold the database and the user data, not build output.** `polvo backup`, and the
+  backup `polvo upgrade` takes first, now archive the database plus agents' memory, published
+  pages, `policy/`, `harness-state/`, `known_hosts`, the scratch folders (without the
+  `node_modules`, `target`, `.cache`, `.npm`, `.venv` and `__pycache__` in them) and the chats'
+  attachments in checkouts. Agent homes (build folders, caches, downloads, the CLIs' sign-ins and
+  conversations), the rest of the checkouts and the mirrors are left out: on a large install that
+  was many gigabytes and minutes per upgrade, and those stay only on the install. `polvo restore`
+  of such a backup puts the database and that data back and leaves the rest of the data folder as
+  it is, so going back after a failed upgrade still returns the database to before the migration;
+  the folders of spaces the restored database does not have move to a folder only root can open.
+  `polvo backup --full` keeps the whole data folder, as before, for a move to another machine. A
+  `restore.sh` from before this change refuses the new kind of backup instead of emptying the
+  data folder (#342).
 
 ### Agents
 
@@ -26,6 +39,12 @@
   planted in front of the agent's `git` and `gh`. pi takes a computer run only through polvo's
   model proxy: with the proxy off, the run is refused, so the provider key never reaches its
   commands (#345).
+- **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
+  and no cost; it was charged for its prompt. crabagent's runs store every input token the model
+  read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their
+  cost is what OpenRouter says it billed. Where polvo estimates a run's cost, the figure from the
+  harness's own tokens replaces the guess made while the run went on, so the stored cost is that of
+  the stored tokens; it kept the higher guess before (#346).
 
 ### Server install
 
@@ -55,6 +74,21 @@
   `pnpm check:changed`, `pnpm checks`, `pnpm test:affected` and `scripts/checks-remote.mjs`
   compare with the default branch; `node scripts/default-branch.mjs` prints it.
   [docs/releasing.md](docs/releasing.md#version-branches) has the cycle.
+
+### Work loop
+
+- **The awaiting-owner count no longer counts stale pull requests.** `work_status` counted a pull
+  request as open from a chat folder's work row that nothing updated any more: an extra folder
+  moved to the chat's next segment left its row behind on the ended one, still open. That row now
+  moves with its folder; a row of a folder the chat no longer has, or not read for a day, no
+  longer says a pull request is open. Records tied to one another through a third one count once,
+  and an unlinked child's pull request stops counting once every pull request it is tied to has
+  merged or closed (#344, #313). The work watcher no longer lists such rows first in every round,
+  where enough of them stopped it from reading any chat. It now takes its rows by their last try,
+  not their last good read, so rows it can never read (a git or GitHub error that keeps failing, a
+  remote no longer on GitHub) go to the back instead of filling every round. A migration moves the
+  rows earlier folder moves left behind to the segment that has the folder now, so the watcher
+  reads their pull requests again.
 
 ## 0.4.0 (2026-12-07)
 

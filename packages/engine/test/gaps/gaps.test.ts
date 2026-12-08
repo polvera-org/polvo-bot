@@ -367,8 +367,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
   it("gap 10: recovery stops the recorded harness of an interrupted run", async () => {
     const space = await db.space();
     const first = await startEngine({ space, harnesses: [createFakeHarness()] });
-    const child = longRunner();
-    const pid = child.pid!;
+    let pid: number | undefined;
     try {
       const agent = await first.agent();
       const session = await createSession(first.space, { agentId: agent.id });
@@ -380,6 +379,9 @@ describe.skipIf(!reachable)("engine gaps", () => {
       if (!created.ok) throw new Error("not created");
       const runId = created.run.id;
       await markRunRunning(first.space, runId);
+      // Started after its run row, as the engine starts a harness: `reap` refuses a process older
+      // than the row (a reused pid), so starting it before would hang on how long the setup took.
+      pid = longRunner().pid!;
       await setRunProcess(first.space, runId, { pid, command: process.execPath });
       first.crash();
 
@@ -397,7 +399,7 @@ describe.skipIf(!reachable)("engine gaps", () => {
         await second.dispose();
       }
     } finally {
-      if (alive(pid)) process.kill(-pid, "SIGKILL");
+      if (pid !== undefined && alive(pid)) process.kill(-pid, "SIGKILL");
       await first.dispose().catch(() => undefined);
     }
   });

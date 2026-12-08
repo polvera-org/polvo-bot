@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
-import { POLVO_TEAM_COLORS } from "../src/index.js";
+import { POLVO_TEAM_COLORS, SILHOUETTE_COLORS } from "../src/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -20,6 +20,9 @@ describe("character colours (theme/tokens.css)", () => {
     if (!m) throw new Error(`--polvo-char-${name} is not a hex colour in tokens.css`);
     return m[1]!;
   };
+  /* the light page and the dark page (tokens.css: --polvo-bg in each theme) */
+  const PAPER = "#f1faee";
+  const INK_PAGE = "#252422";
   const luminance = (hex: string): number => {
     const [r, g, b] = [1, 3, 5].map((i) => {
       const c = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -39,6 +42,16 @@ describe("character colours (theme/tokens.css)", () => {
     }
     for (const badge of ["lime", "flame"]) {
       expect(contrast(ink, token(badge)), badge).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("has a token for every silhouette body: ink eyes at 6:1, and it stands off light and dark pages", () => {
+    const ink = token("ink");
+    for (const id of SILHOUETTE_COLORS) {
+      const body = token(`sil-${id}`);
+      expect(contrast(ink, body), id).toBeGreaterThanOrEqual(6);
+      expect(contrast(PAPER, body), `${id} on paper`).toBeGreaterThanOrEqual(1.8);
+      expect(contrast(INK_PAGE, body), `${id} on the dark page`).toBeGreaterThanOrEqual(5);
     }
   });
 

@@ -4,9 +4,13 @@
 // run's broker): the branch's head, the pull request from it, the checks on its head.
 //
 // When: `observe` right after a computer run ends (the runner calls it), and about once a minute
-// for every row with pushed work and no ended pull request (`listDueSessionWork`, oldest read
-// first, at most `batch` per space per round). A space backs off after GitHub's rate limit. The
-// same rounds remove `run_egress` rows older than 30 days, once an hour per space.
+// for every row with pushed work and no ended pull request, of a folder its chat still has
+// (`listDueSessionWork`, least recently tried first, at most `batch` per space per round). A read
+// that writes nothing (nothing to read, an error) still stamps the row's `triedAt`, so a row that
+// keeps failing goes to the back and never fills the batch; `seenAt` stays its last good read,
+// which `work_status` uses: a row not read for a day does not count as an open pull request. A
+// space backs off after GitHub's rate limit. The same rounds remove `run_egress` rows older than
+// 30 days, once an hour per space.
 //
 // A pull request is the chat's only when its head commit is in the chat's adopted history and its
 // author is the bot's account (design 8.4, step 3). Then `sessions.pr_url` /
@@ -20,6 +24,7 @@ import {
   getWorkspace,
   listDueSessionWork,
   listSessionWorkspaces,
+  markSessionWorkTried,
   updateSession,
   updateSessionWorkspace,
   upsertSessionWork,
@@ -215,7 +220,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     const at = now();
     if (backoff.until(space.id) > at) return report;
     const rows = await listDueSessionWork(space, {
-      seenBefore: new Date(o.all ? at : at - interval),
+      triedBefore: new Date(o.all ? at : at - interval),
       limit: batch,
     });
     const sessions = [...new Set(rows.map((r) => r.sessionId))];
@@ -310,16 +315,21 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     );
     if (!github || !rt) {
       report.skipped += folders.length;
+      for (const f of folders) await tried(space, sessionId, f.workspaceId);
       return;
     }
     for (const f of folders) {
       if (stopped) return;
       try {
         if (await readFolder(space, rt, github, sessionId, f)) report.read++;
-        else report.skipped++;
+        else {
+          report.skipped++;
+          await tried(space, sessionId, f.workspaceId);
+        }
       } catch (err) {
         const until = rateLimitedUntil(err, now() + interval);
         if (until !== null) throw new RateLimited(until);
+        await tried(space, sessionId, f.workspaceId);
         if (notConnected(err)) {
           report.skipped++;
           continue;
@@ -331,6 +341,18 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         );
       }
     }
+  }
+
+  /**
+   * Notes a read of a row that did not write it (nothing to read, or an error), so the row goes to
+   * the back of the rounds; its `seenAt` stays the last read that worked. A failure here is only
+   * logged: the read's own outcome is what the report says.
+   */
+  async function tried(space: SpaceRef, sessionId: string, workspaceId: string): Promise<void> {
+    await markSessionWorkTried(space, sessionId, workspaceId, new Date(now())).catch(
+      (err: unknown) =>
+        log.warn({ sessionId, workspaceId, err }, "a chat folder's read try could not be noted"),
+    );
   }
 
   /** Reads one folder from GitHub and writes its row. False when there was nothing to read. */
@@ -405,6 +427,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
       ? await github.checks(space, fullName, checksSha)
       : { state: "none" as const, url: null };
 
+    const readAt = new Date(now());
     const patch: SessionWorkPatch = {
       remoteBranch: remoteSha ? branch : null,
       remoteSha,
@@ -418,7 +441,8 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
       prBase: pr?.base ?? null,
       checksState: checks.state,
       checksUrl: checks.url ?? (pr ? `${pr.url}/checks` : null),
-      seenAt: new Date(now()),
+      seenAt: readAt,
+      triedAt: readAt,
     };
     await upsertSessionWork(space, sessionId, f.workspaceId, patch);
     if (pr && f.prUrl !== pr.url) {

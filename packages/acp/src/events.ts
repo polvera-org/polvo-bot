@@ -386,12 +386,17 @@ export function closeOpenTools(state: EventState, profile: AcpProfile): HarnessE
   return out;
 }
 
-/** The `usage` event from a `session/prompt` answer (`usage.inputTokens/outputTokens`), or none. */
-export function usageOfPrompt(answer: Record<string, unknown>): HarnessEvent[] {
+/**
+ * The `usage` event from a `session/prompt` answer, or none: `profile.usage` where the agent counts
+ * its tokens apart, else `usage.inputTokens/outputTokens` as they are.
+ */
+export function usageOfPrompt(answer: Record<string, unknown>, profile?: Pick<AcpProfile, "usage">): HarnessEvent[] {
   const usage = answer.usage;
   if (!isRecord(usage)) return [];
-  const input = count(usage.inputTokens ?? usage.input_tokens);
-  const output = count(usage.outputTokens ?? usage.output_tokens);
+  const own = profile?.usage ? profile.usage(usage) : undefined;
+  if (own === null) return [];
+  const input = count(own ? own.inputTokens : (usage.inputTokens ?? usage.input_tokens));
+  const output = count(own ? own.outputTokens : (usage.outputTokens ?? usage.output_tokens));
   if (input === null || output === null) return [];
   return [{ kind: "usage", inputTokens: input, outputTokens: output, mode: "total" }];
 }

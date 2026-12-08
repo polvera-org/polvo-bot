@@ -1,6 +1,7 @@
-import { PolvoCharacter, usePolvoMotion, type PolvoCharacterHandle } from "@polvo/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { AgentCharacter, useCharacterCues, usePolvoMotion } from "@polvo/ui";
+import { useCallback, useEffect, useState } from "react";
 
+import { CAST_SEEDS } from "../cast";
 import { HERO, type DemoStepId } from "../content";
 import { AppDemo } from "../demo/AppDemo";
 
@@ -12,15 +13,16 @@ import { JoinWaitlist, LinkButton, SpokenLine } from "./parts";
  * whole job; when the job is done Polvo is pleased about it.
  */
 export function Hero() {
-  const polvo = useRef<PolvoCharacterHandle>(null);
   const motion = usePolvoMotion();
+  /* with motion off there is no greeting to play, so the still pose is the wave itself */
+  const { props: face, say, hop, emote } = useCharacterCues(motion ? "idle" : "hello");
   const total = HERO.greeting.split(" ").length;
   const [lit, setLit] = useState(0);
   const [greeted, setGreeted] = useState(false);
 
   useEffect(() => {
     const hello = window.setTimeout(() => {
-      polvo.current?.say(HERO.greeting, {
+      say(HERO.greeting, {
         wave: true,
         onWord: (i) => setLit(i + 1),
         onEnd: () => setGreeted(true),
@@ -32,28 +34,29 @@ export function Hero() {
       window.clearTimeout(hello);
       window.clearTimeout(settle);
     };
+    // once, on arrival: a change of motion must not greet again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const onStep = useCallback(
     (step: DemoStepId) => {
       if (!motion || step !== "result") return;
-      polvo.current?.emote("happy", 2.4);
-      polvo.current?.hop();
+      emote("happy", 2.4);
     },
-    [motion],
+    [motion, emote],
   );
 
   return (
     <section id="top" className="hero" aria-labelledby="hero-heading">
       <div className="wrap hero__in">
-        {/* with motion off there is no greeting to play, so the still pose is the wave itself */}
-        <PolvoCharacter
-          ref={polvo}
+        <AgentCharacter
           className="hero__polvo"
+          seed={CAST_SEEDS.polvo}
           size={172}
           alive
-          expression={motion ? "idle" : "hello"}
-          label={HERO.polvo}
+          {...face}
+          name={HERO.polvo}
+          onClick={motion ? hop : undefined}
         />
         <p className="eyebrow">{HERO.eyebrow}</p>
         <h1 id="hero-heading" className="hero__hello" aria-label={HERO.greeting}>

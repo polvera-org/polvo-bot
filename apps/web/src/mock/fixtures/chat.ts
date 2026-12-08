@@ -705,6 +705,17 @@ export function chat(): ChatSeed {
           kind: "diff",
           minutesAgo: 45,
         },
+        // Pictures the agent read (#343): one shown open, then five in a row as one grid.
+        {
+          text: "Take a screenshot of the history screen",
+          kind: "screenshot",
+          minutesAgo: 40,
+        },
+        {
+          text: "Now screenshots at every size, light and dark",
+          kind: "screenshots",
+          minutesAgo: 35,
+        },
       ],
     },
     out,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AGENT_TRAITS } from "./agentStyle.js";
+import { normalizeAvatarSeed } from "./agents.js";
 import { timeZoneName, userSchema } from "./spaces.js";
 
 /**
@@ -80,7 +81,13 @@ const knownTraits = new Set(AGENT_TRAITS.map((t) => t.id));
 /** The main agent as the owner made it in setup. Its personality is a set of editor trait ids. */
 export const setupLeadInput = z.object({
   name: z.string().trim().min(1).max(80),
-  avatarSeed: z.string().trim().min(1).max(100),
+  avatarSeed: z
+    .string()
+    .max(100)
+    .refine((v) => normalizeAvatarSeed(v) !== "", {
+      message: "An avatar seed needs at least one letter or digit",
+    })
+    .transform(normalizeAvatarSeed),
   traits: z
     .array(z.string())
     .max(10)

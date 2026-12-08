@@ -1115,6 +1115,11 @@ describe("computer lines (design 5.1, G1 and G2)", () => {
       expect(publicReadable("/opt/polvo-harness/.check/x")).toBe(false);
       expect(publicReadable("/opt/polvo-harness-other/a/b")).toBe(false);
       expect(publicReadable("/run/polvo/other")).toBe(false);
+      // The host update helper's files are public by design; anything else in its folder is not.
+      expect(publicReadable("/run/polvo-update/helper.env")).toBe(true);
+      expect(publicReadable("/run/polvo-update/status.json")).toBe(true);
+      expect(publicReadable("/run/polvo-update/.status.abc123")).toBe(false);
+      expect(publicReadable("/run/polvo-update/.requests/r.json")).toBe(false);
     });
   });
 });

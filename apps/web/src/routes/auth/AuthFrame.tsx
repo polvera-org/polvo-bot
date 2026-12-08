@@ -1,12 +1,11 @@
 import {
+  AgentCharacter,
   POLVO_EXPRESSIONS,
-  PolvoCharacter,
   PolvoIcon,
   PolvoWordmark,
   usePolvoMotion,
-  type PolvoCharacterHandle,
+  useCharacterCues,
   type PolvoExpression,
-  type PolvoSpec,
 } from "@polvo/ui";
 import { forwardRef, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -76,9 +75,7 @@ export interface HostCue {
 /** Who hosts: Polvo by default, or the main agent in the look the owner picked. */
 export interface HostWho {
   name: string;
-  /** What the engine draws. Leave out for Polvo itself. */
-  spec?: Partial<PolvoSpec>;
-  /** Changes when the look changes: the new look pops in. */
+  /** Its avatar seed. Leave out for Polvo itself (the seed `polvo`, the lagoon octopus). */
   look?: string;
 }
 
@@ -123,8 +120,9 @@ export const Host = forwardRef<
   },
   ref,
 ) {
-  const polvo = useRef<PolvoCharacterHandle>(null);
   const motion = usePolvoMotion();
+  const cues = useCharacterCues(expression);
+  const { say, hop } = cues;
 
   // The cue the page opened on may be spelled out. `spoken` counts its lit words; null = all.
   const [spellKey] = useState(() => (cue?.spell && motion ? cue.key : null));
@@ -142,11 +140,10 @@ export const Host = forwardRef<
     const spell = now.key === spellKey && !spelled.current;
     const start = window.setTimeout(
       () => {
-        const character = polvo.current;
-        if (now.hop) character?.hop();
+        if (now.hop) hop();
         if (spell) {
           spelled.current = true;
-          character?.say(now.say ?? "", {
+          say(now.say ?? "", {
             ...(now.wave ? { wave: true } : {}),
             onWord: (i) => setSpoken(i + 1),
             onEnd: () => setSpoken(null),
@@ -154,12 +151,12 @@ export const Host = forwardRef<
           return;
         }
         setSpoken(null);
-        if (now.say) character?.say(now.say, now.wave ? { wave: true } : {});
+        if (now.say) say(now.say, now.wave ? { wave: true } : {});
       },
       spell ? 500 : 150,
     );
     return () => window.clearTimeout(start);
-  }, [cueKey, spellKey]);
+  }, [cueKey, spellKey, say, hop]);
   // Whatever happens to the animation, the question ends up readable.
   useEffect(() => {
     const settle = window.setTimeout(() => setSpoken(null), 4000);
@@ -178,15 +175,15 @@ export const Host = forwardRef<
 
   return (
     <header className="auth-host" data-size={size}>
-      <PolvoCharacter
+      <AgentCharacter
         key={who.look ?? "polvo"}
-        ref={polvo}
         className="auth-host__polvo"
+        seed={who.look ?? "polvo"}
         size={168}
         alive
-        {...(who.spec ? { spec: who.spec } : {})}
-        expression={expression}
-        label={label ?? `${who.name}, ${state}`}
+        {...cues.props}
+        onClick={motion ? hop : undefined}
+        name={label ?? `${who.name}, ${state}`}
       />
       <div key={wordsKey} className="auth-host__words">
         <h1

@@ -6,17 +6,11 @@
  * The hero's app (demo/), the phone and the still screens (scenes/) are drawn from these.
  * Anything that asks for your OK never carries a character.
  */
-import {
-  Button,
-  IconButton,
-  Input,
-  PolvoCharacter,
-  TypingDots,
-  type PolvoExpression,
-} from "@polvo/ui";
+import { Button, IconButton, Input, TypingDots, type PolvoExpression } from "@polvo/ui";
 import type { ReactNode, Ref } from "react";
 
-import { CAST, type CastId } from "../cast";
+import { CAST_SEEDS, type CastId } from "../cast";
+import { Character } from "../Character";
 import { Icon } from "../lib/icons";
 
 import type { StatusTone } from "./types";
@@ -30,7 +24,7 @@ export function Face({
   size: number;
   expression?: PolvoExpression;
 }) {
-  return <PolvoCharacter spec={CAST[who]} size={size} expression={expression} label="" />;
+  return <Character seed={CAST_SEEDS[who]} size={size} expression={expression} label="" />;
 }
 
 export function MockFigure({
