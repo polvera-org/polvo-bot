@@ -395,7 +395,7 @@ describe.skipIf(!reachable)("run images", () => {
       sessionId: run!.sessionId,
       workspaceId: ws.id,
       slug: "extra-one",
-      branch: "polvo/extra-one",
+      branch: "agent/extra-one",
       baseSha: "0".repeat(40),
       checkoutPath: extra,
     });
