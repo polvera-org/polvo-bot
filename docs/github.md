@@ -420,11 +420,14 @@ fix still breaks a check, as anywhere else. With GitHub CI as the check
 merges it: once you merge it, the release pull request has the fixes.
 
 The base sync treats such a head the same way. When the base of a release pull request moves on (a
-hotfix on `main`), nothing is merged onto the head: the sync creates the branch `polvo/sync-<number>`
+hotfix on `main`), nothing is merged onto the head: the sync creates the branch `polvo/sync_<number>`
 at the base commit and opens a pull request from it into the head, then comments once on the
-release pull request with a link to it. If that pull request is still open the next time, no second
-one opens: its branch moves forward to the new base commit, never forced (if it cannot, it is left
-as it is). Merge it with a merge commit, so the base's commits keep their history in the head;
+release pull request with a link to it. The underscore keeps it apart from a chat's branch, such as
+`polvo/sync-2`, which is reviewed like any other. If that pull request is still open the next time,
+no second one opens: its branch moves forward to the new base commit, never forced (if it cannot, it
+is left as it is). If the branch is still there from a merge pull request merged or closed before,
+it moves forward the same way and a new pull request opens; if it cannot move without a force, the
+sync fails and opens nothing. Merge it with a merge commit, so the base's commits keep their history in the head;
 Polvo never merges it and does not review it. If the base conflicts with the head, no pull request
 opens: the release pull request gets one comment naming the two branches and their commits, once
 per head, and you merge and resolve it yourself. Neither is a stop: no "Base not merged" comment

@@ -154,7 +154,9 @@ describe.skipIf(!available)("github.pull_request", () => {
     w.gh.pull(REPO, { number: 4, sha: sha("4"), head: { ref: "agent/fix-1-abcdef123456", sha: sha("4"), repo: { full_name: REPO } } });
     w.gh.pull(REPO, { number: 9, sha: sha("9"), head: { ref: "polvo/fix-1-abcdef123456", sha: sha("9"), repo: { full_name: REPO } } });
     // A base sync's merge PR into a held head (#414): the base's commits, polvo's own by name.
-    w.gh.pull(REPO, { number: 11, sha: sha("b"), head: { ref: "polvo/sync-1", sha: sha("b"), repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
+    w.gh.pull(REPO, { number: 11, sha: sha("b"), head: { ref: "polvo/sync_1", sha: sha("b"), repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
+    // A chat titled "Sync" published as `polvo/sync-2` (its name was taken): a person's, reviewed.
+    w.gh.pull(REPO, { number: 12, sha: sha("12"), head: { ref: "polvo/sync-2", sha: sha("12"), repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
     // A fork, on a trigger that reviews forks: reviewed.
     w.gh.pull(REPO, { number: 5, sha: sha("5"), head: { ref: "patch-1", sha: sha("5"), repo: { full_name: "stranger/app" } } });
     // The bot's account AND a valid mark on its parent: polvo's own, under the trailer's name
@@ -169,14 +171,14 @@ describe.skipIf(!available)("github.pull_request", () => {
     await t.poll();
     later(61_000);
     await t.poll();
-    expect(new Set(t.fired.map((f) => f.key))).toEqual(new Set([2, 3, 5, 7, 8].map((n) => `${REPO}#${n}@${sha(String(n))}`)));
+    expect(new Set(t.fired.map((f) => f.key))).toEqual(new Set([2, 3, 5, 7, 8, 12].map((n) => `${REPO}#${n}@${sha(String(n))}`)));
     expect(t.fired.find((f) => f.key.includes("#5@"))!.payload).toMatchObject({ fromFork: true });
     // The own-head check is remembered per head: the commit is read once.
     later(61_000);
     await t.poll();
     // The commit itself, not its CI (check runs and statuses, read by the CI watch).
     const commitReads = w.gh.state.requests.filter((r) => /\/commits\/[^/]+$/.test(r.path));
-    expect(commitReads).toHaveLength(7); // every PR but #4, #9 and #11, known by their branch names
+    expect(commitReads).toHaveLength(8); // every PR but #4, #9 and #11, known by their branch names
   });
 
   it("skips pull requests from forks by default, quietly and for good; `forks: review` fires them (#116)", async () => {

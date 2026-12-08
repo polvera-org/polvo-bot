@@ -258,15 +258,15 @@ describe.skipIf(!available)("github.sync", () => {
       const out = await sync(ctx(config));
       expect({ name, out }).toMatchObject({ name, out: { status: "succeeded", output: { state: "fixed", reason: null } } });
       // A branch at the base commit the sync was given, and one PR from it into the head.
-      expect({ name, refs: refWrites().map((x) => [x.method, x.body]) }).toEqual({ name, refs: [["POST", { ref: "refs/heads/polvo/sync-1", sha: BASE }]] });
+      expect({ name, refs: refWrites().map((x) => [x.method, x.body]) }).toEqual({ name, refs: [["POST", { ref: "refs/heads/polvo/sync_1", sha: BASE }]] });
       expect(opened()).toHaveLength(1);
       const pr = opened()[0]!.body as { head: string; base: string; title: string; body: string; draft?: boolean };
-      expect({ name, head: pr.head, base: pr.base, draft: pr.draft ?? false }).toEqual({ name, head: "polvo/sync-1", base: ref, draft: false });
+      expect({ name, head: pr.head, base: pr.base, draft: pr.draft ?? false }).toEqual({ name, head: "polvo/sync_1", base: ref, draft: false });
       expect(pr.title).toBe(`Merge main into ${ref}`);
       expect(pr.body).toContain("#1");
       expect(pr.body).toContain("never merges");
       // The PR itself: one comment linking the merge PR, and no stop.
-      const merge = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === "polvo/sync-1")!;
+      const merge = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === "polvo/sync_1")!;
       expect(comments()).toHaveLength(1);
       expect(comments()[0]!.body).toContain(`#${merge.number}`);
       expect(comments()[0]!.body).toContain(`\`${ref}\``);
@@ -286,16 +286,16 @@ describe.skipIf(!available)("github.sync", () => {
     const OLD = sha("c");
     const seed = () => {
       const repo = w.gh.state.repos[REPO]!;
-      repo.branches = { "polvo/sync-1": { sha: OLD, message: "Older base" } };
+      repo.branches = { "polvo/sync_1": { sha: OLD, message: "Older base" } };
       repo.commits.push({ sha: OLD, message: "Older base" }, { sha: BASE, message: "Hotfix", parents: [OLD] });
-      w.gh.pull(REPO, { number: 7, sha: OLD, head: { ref: "polvo/sync-1", sha: OLD, repo: { full_name: REPO } }, base: { ref: "v0.5.0" }, user: { login: BOT.login, id: BOT.id } });
+      w.gh.pull(REPO, { number: 7, sha: OLD, head: { ref: "polvo/sync_1", sha: OLD, repo: { full_name: REPO } }, base: { ref: "v0.5.0" }, user: { login: BOT.login, id: BOT.id } });
     };
     await setup({ state: "behind", ref: "v0.5.0" });
     seed();
     const out = await sync(ctx());
     expect(out).toMatchObject({ output: { state: "fixed" } });
     expect(opened()).toEqual([]);
-    expect(refWrites().map((x) => [x.method, x.path, x.body])).toEqual([["PATCH", `/repos/${REPO}/git/refs/heads/polvo/sync-1`, { sha: BASE, force: false }]]);
+    expect(refWrites().map((x) => [x.method, x.path, x.body])).toEqual([["PATCH", `/repos/${REPO}/git/refs/heads/polvo/sync_1`, { sha: BASE, force: false }]]);
     expect(w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 7)!.head.sha).toBe(BASE);
     expect((await row(out))!.fixPrUrl).toMatch(/\/pull\/7$/);
     expect((await row(out))!.message).toContain("#7");
@@ -307,8 +307,8 @@ describe.skipIf(!available)("github.sync", () => {
     // Already at the base: nothing written at all.
     await setup({ state: "behind", ref: "v0.5.0" });
     seed();
-    w.gh.state.repos[REPO]!.branches!["polvo/sync-1"] = { sha: BASE, message: "Hotfix" };
-    w.gh.pull(REPO, { number: 7, sha: BASE, head: { ref: "polvo/sync-1", sha: BASE, repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
+    w.gh.state.repos[REPO]!.branches!["polvo/sync_1"] = { sha: BASE, message: "Hotfix" };
+    w.gh.pull(REPO, { number: 7, sha: BASE, head: { ref: "polvo/sync_1", sha: BASE, repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
     expect(await sync(ctx())).toMatchObject({ output: { state: "fixed" } });
     expect(refWrites()).toEqual([]);
     expect(opened()).toEqual([]);
@@ -322,9 +322,57 @@ describe.skipIf(!available)("github.sync", () => {
     const left = await sync(ctx());
     expect(left).toMatchObject({ output: { state: "fixed" } });
     expect(refWrites().map((x) => (x.body as { force?: unknown }).force)).toEqual([false]);
-    expect(w.gh.state.repos[REPO]!.branches?.["polvo/sync-1"]?.sha).toBe(OLD);
+    expect(w.gh.state.repos[REPO]!.branches?.["polvo/sync_1"]?.sha).toBe(OLD);
     expect(opened()).toEqual([]);
     expect((await row(left))!.message).toContain("#7");
+    noStop();
+  });
+
+  it("a merge branch left from a closed merge pull request moves forward, and a new pull request opens", async () => {
+    const OLD = sha("c");
+    const seed = () => {
+      const repo = w.gh.state.repos[REPO]!;
+      // GitHub keeps a merged or closed PR's branch unless auto-delete is on.
+      repo.branches = { "polvo/sync_1": { sha: OLD, message: "Older base" } };
+      repo.commits.push({ sha: OLD, message: "Older base" }, { sha: BASE, message: "Hotfix", parents: [OLD] });
+      w.gh.pull(REPO, { number: 7, sha: OLD, state: "closed", head: { ref: "polvo/sync_1", sha: OLD, repo: { full_name: REPO } }, base: { ref: "v0.5.0" }, user: { login: BOT.login, id: BOT.id } });
+    };
+    await setup({ state: "behind", ref: "v0.5.0" });
+    seed();
+    const out = await sync(ctx());
+    expect(out).toMatchObject({ status: "succeeded", output: { state: "fixed", reason: null } });
+    // Create answers 422 (it exists), then a fast-forward move: never forced.
+    expect(refWrites().map((x) => [x.method, x.path, x.body])).toEqual([
+      ["POST", `/repos/${REPO}/git/refs`, { ref: "refs/heads/polvo/sync_1", sha: BASE }],
+      ["PATCH", `/repos/${REPO}/git/refs/heads/polvo/sync_1`, { sha: BASE, force: false }],
+    ]);
+    expect(w.gh.state.repos[REPO]!.branches?.["polvo/sync_1"]?.sha).toBe(BASE);
+    // A new pull request into the head, not the closed one, and one comment linking it.
+    expect(opened()).toHaveLength(1);
+    const pr = opened()[0]!.body as { head: string; base: string };
+    expect({ head: pr.head, base: pr.base }).toEqual({ head: "polvo/sync_1", base: "v0.5.0" });
+    const merge = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === "polvo/sync_1" && (p.state ?? "open") === "open")!;
+    expect(merge.number).not.toBe(7);
+    expect(comments()).toHaveLength(1);
+    expect(comments()[0]!.body).toContain(`#${merge.number}`);
+    expect(comments()[0]!.body).toContain(syncMarker(syncId(out)));
+    const r = (await row(out))!;
+    expect({ delivered: r.delivered, link: r.fixPrUrl?.endsWith(`/pull/${merge.number}`) }).toEqual({ delivered: "stacked", link: true });
+    noStop();
+    await w.close();
+
+    // The left branch went elsewhere (no fast-forward): the sync fails, nothing opens, nothing is forced.
+    await setup({ state: "behind", ref: "v0.5.0" });
+    seed();
+    w.gh.state.repos[REPO]!.commits = w.gh.state.repos[REPO]!.commits.map((c) => (c.sha === BASE ? { ...c, parents: [sha("d")] } : c));
+    const failed = await sync(ctx());
+    expect(failed).toMatchObject({ output: { state: "failed", reason: "push_failed" } });
+    expect(refWrites().map((x) => x.method)).toEqual(["POST", "PATCH"]);
+    expect(refWrites().map((x) => (x.body as { force?: unknown }).force)).toEqual([undefined, false]);
+    expect(w.gh.state.repos[REPO]!.branches?.["polvo/sync_1"]?.sha).toBe(OLD);
+    expect(opened()).toEqual([]);
+    expect(comments()).toEqual([]);
+    expect((await row(failed))!.state).toBe("failed");
     noStop();
   });
 

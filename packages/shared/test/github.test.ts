@@ -89,8 +89,23 @@ describe("github names", () => {
     // Fix PRs opened before the rename (`agent/fix-…`) are still recognised as polvo's own.
     for (const name of [b, local]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
     // A base sync's merge branch into a held head (#414) is polvo's own too.
+    expect(githubSyncBranch(414)).toBe("polvo/sync_414");
     expect(GITHUB_FIX_BRANCH_RE.test(githubSyncBranch(414))).toBe(true);
-    for (const name of ["polvo/fix-all-chats-new-chat-button-name", "polvo/fix-42-0123", "feature/fix-42-0123456789ab", "polvo/sync-0", "polvo/sync-4x", "agent/sync-4"])
+    // A chat or proposal titled "Sync" (or "Sync 2") publishes `polvo/sync`, then `polvo/sync-2`…:
+    // those are a person's pull requests, reviewed and fixed like any other.
+    for (const name of [
+      "polvo/fix-all-chats-new-chat-button-name",
+      "polvo/fix-42-0123",
+      "feature/fix-42-0123456789ab",
+      "polvo/sync",
+      "polvo/sync-2",
+      "polvo/sync-4",
+      "polvo/sync-414",
+      "polvo/sync_0",
+      "polvo/sync_4x",
+      "agent/sync_4",
+      "agent/sync-4",
+    ])
       expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(false);
   });
 });
