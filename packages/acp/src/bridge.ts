@@ -15,6 +15,7 @@ import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
+import { readOnlyCommand } from "./read-only.js";
 
 /** Kinds that change something: a read run refuses them. */
 const CHANGING_KINDS = new Set(["edit", "delete", "move", "execute"]);
@@ -93,6 +94,8 @@ const rawCall = (i: BridgeInput): Record<string, unknown> =>
  * `output_body_file` and `diffPath` name files. Not `pattern` nor `query`: a glob names paths.
  */
 const TEXT_END = /(text|contents?|string|body|summary|description|title|reason|message)$/i;
+/** A key whose value is text: `TEXT_END`, or one of the profile's own text keys (#365). */
+const textKey = (profile: AcpProfile, key: string): boolean => TEXT_END.test(key) || !!profile.textKeys?.includes(key);
 /** Keys that end in a patch or a diff: a one-line value under one is a path (review F1). */
 const PATCH_END = /(patch|diff)$/i;
 /**
@@ -102,24 +105,28 @@ const PATCH_END = /(patch|diff)$/i;
 const isPatch = (key: string, v: string): boolean =>
   /patch|diff/i.test(key) && (v.includes("\n") || /^(@@|\*\*\* |--- |\+\+\+ |diff --git )/.test(v));
 
+/** Where a string of a request sits: its title, a path the view names, or the key it is under. */
+const TITLE = "#title";
+const VIEW_PATH = "#path";
+
 /**
- * Every string a request carries that names a path or a command, at any depth (review S1, B1): its
- * title, locations and diff paths; every object key; the file headers and move targets of a patch;
- * every other string value except text (`TEXT_END`), so a change whose text mentions a control
- * file is not refused for it. Commands (`command`, `CommandLine`) and their folder are kept. Null
- * when a walk hit its bounds before seeing everything.
+ * Every string a request carries that names a path or a command, at any depth (review S1, B1), with
+ * where it sits: its title, locations and diff paths; every object key (under `""`); the file
+ * headers and move targets of a patch; every other string value except text (`textKey`), so a
+ * change whose text mentions a control file is not refused for it. Commands (`command`,
+ * `CommandLine`) and their folder are kept. Null when a walk hit its bounds before seeing
+ * everything.
  */
-function stringsOf(view: ToolCallView, input: Record<string, unknown>, raw: unknown): string[] | null {
-  const out: string[] = [view.title];
-  for (const l of view.locations ?? []) out.push(l.path);
-  if (view.diff) out.push(view.diff.path);
-  out.push(...(view.diffPaths ?? []));
+function stringsOf(profile: AcpProfile, view: ToolCallView, input: Record<string, unknown>, raw: unknown): { key: string; s: string }[] | null {
+  const out: { key: string; s: string }[] = [{ key: TITLE, s: view.title }];
+  const viewPaths = [...(view.locations ?? []).map((l) => l.path), ...(view.diff ? [view.diff.path] : []), ...(view.diffPaths ?? [])];
+  out.push(...viewPaths.map((s) => ({ key: VIEW_PATH, s })));
   for (const source of [view.rawInput ?? {}, input, raw]) {
     const whole = walk(source, (k, v) => {
       if (typeof v !== "string") return;
-      if (k === "") out.push(v);
-      else if (isPatch(k, v)) out.push(...patchPaths(v).names);
-      else if (!TEXT_END.test(k)) out.push(v);
+      if (k === "") out.push({ key: k, s: v });
+      else if (isPatch(k, v)) out.push(...patchPaths(v).names.map((s) => ({ key: k, s })));
+      else if (!textKey(profile, k)) out.push({ key: k, s: v });
     });
     if (!whole) return null;
   }
@@ -153,14 +160,62 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   return hit ? `it touched ${hit}, which can start programs` : null;
 }
 
-/** The control file a request names, or null (design §4.3 step 4: a string check, nothing more). */
-function controlFileNamed(i: BridgeInput, view: ToolCallView, input: Record<string, unknown>): string | null {
+/** Keys of a command's raw input that hold the command it runs (Claude, Codex, crabagent; agy). */
+const COMMAND_KEY = /^(command|commandline)$/i;
+/** A shell run on one script: Codex's `["bash", "-lc", "<script>"]`. */
+const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
+
+/**
+ * A command call that only reads (#365), whose command then may name a control file: the values
+ * of its command fields as the agent sent them (a string, an argv's words and their joined form,
+ * which the profile's `describe` may show), and whether its title quotes the command. Every
+ * command field of its raw input (`COMMAND_KEY`) must read only (`readOnlyCommand`); an argv is
+ * read as its script when it runs one through a shell, else as its words joined. Null when it is
+ * not such a call, or has no command field (a title alone is never taken for one).
+ */
+function readOnlyCall(view: ToolCallView): { commands: Set<string>; title: boolean } | null {
+  if (view.kind !== "execute") return null;
+  const fields = Object.entries(view.rawInput ?? {}).filter(([k]) => COMMAND_KEY.test(k));
+  if (fields.length === 0) return null;
+  const commands = new Set<string>();
+  const lines: string[] = [];
+  for (const [, v] of fields) {
+    if (typeof v === "string") {
+      lines.push(v);
+      commands.add(v);
+    } else if (Array.isArray(v) && v.length > 0 && v.every((x): x is string => typeof x === "string")) {
+      const viaShell = v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!);
+      lines.push(viaShell ? v[2]! : v.join(" "));
+      for (const x of v) commands.add(x);
+      commands.add(v.join(" "));
+    } else return null;
+  }
+  if (!lines.every(readOnlyCommand)) return null;
+  return { commands, title: lines.some((l) => view.title.includes(l)) };
+}
+
+/** Kinds that change a file: their control-file check reads paths, not a title (#365). */
+const FILE_KINDS = new Set(["edit", "delete", "move"]);
+
+/**
+ * The control file a request names, or null (design §4.3 step 4: a string check, nothing more).
+ * Polvo's run folder is refused wherever it is named. Not read for a control file (#365): the
+ * command fields of a command that only reads, and its title when that quotes the command
+ * (`readOnlyCall`); the title of a file change that names its paths elsewhere (`rootedPaths`),
+ * since its paths decide. Skipped by where a string sits, never by its value alone.
+ */
+function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];
-  const strings = stringsOf(view, input, rawCall(i));
+  const strings = stringsOf(i.profile, view, request.input, rawCall(i));
   // A request too big or too deep to read whole is refused, as if it named a control file.
   if (!strings) return "more than polvo can read";
-  for (const s of strings) {
+  const reads = readOnlyCall(view);
+  const pathsNamed = FILE_KINDS.has(view.kind) && !!rootedPaths(i, view, request)?.some((p) => p !== "");
+  const skipped = (key: string, s: string): boolean =>
+    key === TITLE ? pathsNamed || !!reads?.title : !!reads && COMMAND_KEY.test(key) && reads.commands.has(s);
+  for (const { key, s } of strings) {
     if (s.includes(i.req.runDir)) return "polvo's run folder";
+    if (skipped(key, s)) continue;
     const hit = names.find((n) => namesPath(s, n));
     if (hit) return hit;
   }
@@ -310,7 +365,7 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
         if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(asPath(v));
         return;
       }
-      const text = TEXT_END.test(key);
+      const text = textKey(i.profile, key);
       if (MOVE_KEY.test(key) && !text) moves = true;
       if (typeof v !== "string") return;
       if (isPatch(key, v)) {
@@ -378,7 +433,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   if (req.profile === "untrusted") return { allow: false, message: "this run may not use that tool" };
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind))
     return { allow: false, message: "this run may read only, so it may not change files or run commands" };
-  const control = controlFileNamed(i, view, request.input);
+  const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   if (ownFoldersOnly(i, view, request)) return { allow: true, notice: false };
   return null;

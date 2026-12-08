@@ -39,13 +39,14 @@ async function ask(o: {
   permissions?: FakePermissions | null;
   over?: Partial<AcpPluginOptions>;
   ready?: () => boolean;
+  profile?: AcpProfile;
 }) {
   const permissions = o.permissions === undefined ? fakePermissions() : o.permissions;
   const state = createEventState();
   const answer = await answerPermission({
     params: { sessionId: "s", toolCall: o.toolCall, options: o.options ?? ALL },
     state,
-    profile: TEST_PROFILE,
+    profile: o.profile ?? TEST_PROFILE,
     req: req(o.request),
     options: testOptions({ permissions, ...o.over }),
     ...(o.ready ? { ready: o.ready } : {}),
@@ -477,7 +478,7 @@ describe("the agent's own memory folder", () => {
       edit(["/w/a.md"], { rawInput: { diff: "@@ -1 +1 @@\n-a\n+b\n+++ b/.testagent/x\n" } }),
       edit(["/w/a.md"], { rawInput: { diffPath: "/w/.testagent/x" } }),
       edit(["/w/a.md"], { rawInput: { output_body_file: "/w/.testagent/x" } }),
-      { toolCallId: "b2", kind: "execute", title: "Run", rawInput: { command: ["sh", "-c", "cat .testagent/config.toml"] } },
+      { toolCallId: "b2", kind: "execute", title: "Run", rawInput: { command: ["sh", "-c", "cat a > .testagent/config.toml"] } },
       { toolCallId: "b3", kind: "execute", title: "Run", rawInput: { CommandLine: "rm -rf .claude", Cwd: "/w" } },
       { toolCallId: "b4", kind: "execute", title: "Run", rawInput: { command: "ls", cwd: "/w/.testagent" } },
       { toolCallId: "b5", kind: "search", title: "Find", rawInput: { pattern: "**/.claude/*" } },
@@ -506,5 +507,129 @@ describe("unasked", () => {
     expect(unasked(req(user), testOptions(), TEST_PROFILE)).toBe(false);
     expect(unasked(req(user), o, { ...TEST_PROFILE, proxyEnv: () => ({}) })).toBe(false);
     expect(unasked(req({ autonomy: true }), testOptions(), TEST_PROFILE)).toBe(true);
+  });
+});
+
+// #365: a command that only reads may name a control file in its text (a search pattern, a folder
+// it lists); a file change is judged by its paths, never its text or title. Writes, moves and
+// deletes of a control file are refused as before.
+describe("control file names in a read-only command or a change's text", () => {
+  const MEM = "/mem/agent";
+  const CT = ".testagent";
+  const CL = `.${"claude"}`;
+  const run = (rawInput: Record<string, unknown>, title = "Run") => ({ toolCallId: "r1", kind: "execute", title, rawInput });
+
+  it.each([
+    ["a grep for the names", run({ command: `grep -rn "\\${CT}\\|\\${CL}\\|\\.pi" /opt/pi/dist` })],
+    ["agy's CommandLine, titled with it", run({ CommandLine: `grep -rn ${CT} /w`, Cwd: "/w" }, `grep -rn ${CT} /w`)],
+    ["a title quoting the command", run({ command: `ls -la ${CT}/skills`, description: "list" }, `\`ls -la ${CT}/skills\``)],
+    ["Codex's argv through a shell", run({ command: ["bash", "-lc", `find . -name '${CL}' -type d | head`], cwd: "/w" })],
+    ["an argv of the reader itself", run({ command: ["cat", `${CT}/config.toml`] })],
+    ["a pipeline with stderr dropped", run({ command: `grep -rln ${CT} . 2>/dev/null | wc -l` })],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("a run working without asking allows it and records it", async () => {
+    const { answer, permissions } = await ask({ toolCall: run({ command: `grep -rn "\\${CT}" /w` }), request: { autonomy: true } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it.each([
+    ["a redirect into it", run({ command: `echo '{}' > ${CT}/hooks.json` })],
+    ["an append into it", run({ command: `grep -rn x . >> ${CL}/settings.json` })],
+    ["a move into it", run({ command: `mv hooks.json ${CT}/hooks.json` })],
+    ["a copy into it", run({ command: `cp a ${CL}/settings.json` })],
+    ["a delete", run({ CommandLine: `rm -rf ${CT}` })],
+    ["find deleting", run({ command: `find ${CT} -delete` })],
+    ["find running a program", run({ command: `find ${CT} -name x -exec rm {} +` })],
+    ["a reader piped into a writer", run({ command: `cat a | tee ${CT}/x` })],
+    ["a substitution", run({ command: `grep $(rm -rf ${CT}) a` })],
+    ["a shell argv that writes", run({ command: ["sh", "-c", `cat a > ${CT}/x`] })],
+    ["a read-only command under a title that names a control file otherwise", run({ command: "ls" }, `rm -rf ${CT}`)],
+    ["a read-only command beside a second command field that writes", run({ command: `ls ${CT}`, CommandLine: `rm -rf ${CT}` })],
+    ["a read-only command in a control folder", run({ command: "grep -rn x .", cwd: `/w/${CT}` })],
+    ["a read-only command with a control file in another field", run({ command: "grep -rn x .", env: { F: `${CT}/x` } })],
+    ["a read-only command whose argv word is also its control cwd", run({ command: ["cat", `/w/${CT}`], cwd: `/w/${CT}` })],
+    ["a nested command field that writes", run({ command: "ls", options: { command: `rm -rf ${CT}` } })],
+    ["a read-only command given only as the title", { toolCallId: "r2", kind: "execute", title: `grep -rn ${CT} .` }],
+  ])("%s is refused without asking", async (_name, toolCall) => {
+    const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("a read-only command naming the run's folder is still refused", async () => {
+    const r = req();
+    const permissions = fakePermissions();
+    const answer = await answerPermission({
+      params: { toolCall: run({ command: `cat ${r.runDir}/x` }), options: ALL },
+      state: createEventState(),
+      profile: TEST_PROFILE,
+      req: r,
+      options: testOptions({ permissions }),
+    });
+    expect(answer).toEqual(REJECT);
+    expect(permissions.asked).toEqual([]);
+  });
+
+  const AGY_LIKE: AcpProfile = { ...TEST_PROFILE, textKeys: ["Target", "Replacement"] };
+  const agyEdit = (path: string, over: Record<string, unknown> = {}) => ({
+    toolCallId: "e1",
+    kind: "edit",
+    title: `File ${path}`,
+    locations: [{ path }],
+    rawInput: { Path: path, Target: "old line", Replacement: `pi reads skills from ${CT}/skills too` },
+    args: { Path: path, Target: "old line", Replacement: `pi reads skills from ${CT}/skills too` },
+    ...over,
+  });
+
+  it("an edit of the memory notes whose text names a control file is allowed without a question", async () => {
+    for (const toolCall of [
+      agyEdit(`${MEM}/MEMORY.md`),
+      agyEdit(`${MEM}/MEMORY.md`, { rawInput: { Path: `${MEM}/MEMORY.md`, Target: `see ${CT}/skills`, Replacement: "x" } }),
+      agyEdit(`${MEM}/MEMORY.md`, { title: `File ${MEM}/MEMORY.md: note where ${CT}/skills is` }),
+      agyEdit(`${MEM}/MEMORY.md`, { kind: "edit", rawInput: { Content: `pi: ${CT}/skills, ${CL}/`, Path: `${MEM}/MEMORY.md`, toolSummary: `note ${CT}` } }),
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, profile: AGY_LIKE, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("outside the memory folder such an edit is asked, not refused", async () => {
+    const { answer, permissions } = await ask({ toolCall: agyEdit("/w/notes.md"), profile: AGY_LIKE, request: { memoryDir: MEM } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("without the profile's text keys the same edit is refused (they are what makes it text)", async () => {
+    const { answer, permissions } = await ask({ toolCall: agyEdit(`${MEM}/MEMORY.md`), request: { memoryDir: MEM } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+  });
+
+  it.each([
+    ["an edit whose Path is one", agyEdit(`/w/${CT}/hooks.json`)],
+    ["an edit inside the memory folder whose Path is one", agyEdit(`${MEM}/${CT}/hooks.json`)],
+    ["a write whose path is one, with no locations", { toolCallId: "e2", kind: "edit", title: "Write", rawInput: { file_path: `${CL}/settings.json`, content: "{}" } }],
+    ["a delete of one", { toolCallId: "e3", kind: "delete", title: "Delete", locations: [{ path: `/w/${CT}` }] }],
+    ["a move into one", { toolCallId: "e4", kind: "move", title: "Move", locations: [{ path: "/w/hooks.json" }], rawInput: { source: "/w/hooks.json", destination: `/w/${CT}/hooks.json` } }],
+    ["a move by an unknown key", { toolCallId: "e5", kind: "move", title: "Move", locations: [{ path: "/w/a" }], rawInput: { new_name: `${CT}` } }],
+    ["a change whose only path is its title", { toolCallId: "e6", kind: "edit", title: `Write ${CT}/hooks.json` }],
+    ["a change whose title is the same control path as its location", { toolCallId: "e7", kind: "edit", title: `/w/${CT}/hooks.json`, locations: [{ path: `/w/${CT}/hooks.json` }] }],
+    ["a change whose title is the same control path as its raw path", agyEdit(`/w/${CT}/x`, { title: `/w/${CT}/x`, locations: [] })],
+    ["a change naming one under a key that is not text", agyEdit(`${MEM}/MEMORY.md`, { rawInput: { Path: `${MEM}/MEMORY.md`, Other: `${CT}/hooks.json` } })],
+  ])("%s is still refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall, profile: AGY_LIKE, request: { memoryDir: MEM, autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
   });
 });

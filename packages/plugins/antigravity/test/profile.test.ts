@@ -19,7 +19,7 @@ import {
   ANTIGRAVITY_LOGIN_STORE,
   ANTIGRAVITY_NO_READ_ONLY,
 } from "../src/index.js";
-import { AGY_CALLS, API_KEY, agyOptions, agyPermission, fakePermissions } from "./support.js";
+import { AGY_CALLS, AGY_OPTIONS, API_KEY, agyOptions, agyPermission, fakePermissions } from "./support.js";
 
 const made: RunRequest[] = [];
 afterAll(() => made.forEach(removeRunDirs));
@@ -293,6 +293,82 @@ describe("permissions", () => {
       ok: true,
       stopReason: "end_turn",
       text: "Stopped: polvo refused touch denied.txt: Not now.",
+    });
+  });
+
+  // #365: on agy, a command that only reads may name `.agents`, and an edit of the memory notes is
+  // judged by its path, not by the old and new text (`Target`, `Replacement`).
+  describe("control file names in text (#365)", () => {
+    const MEM = "/mem/agent";
+    const AG = `.${"agents"}`;
+    const command = (line: string, id: string) => ({
+      ...AGY_CALLS.shell,
+      toolCallId: id,
+      title: line,
+      args: { CommandLine: line, WaitMsBeforeAsync: 5000, toolSummary: `Search for ${AG}` },
+      rawInput: { CommandLine: line, WaitMsBeforeAsync: 5000, toolSummary: `Search for ${AG}` },
+    });
+    const replace = (path: string, target: string, replacement: string) => ({
+      ...AGY_CALLS.write,
+      toolCallId: "call_replace_1",
+      name: "replace_file_content",
+      title: `File ${path}`,
+      locations: [{ path }],
+      args: { Path: path, Target: target, Replacement: replacement },
+      rawInput: { Path: path, Target: target, Replacement: replacement },
+    });
+
+    it("a grep whose pattern names .agents is asked, not refused", async () => {
+      const permissions = fakePermissions();
+      const line = `grep -rn "\\${AG}\\|\\.claude\\|\\.pi" /opt/pi/dist`;
+      const req = request({ turn: [...agyPermission(command(line, "call_grep_1"), { expect: "allow" }), say("found"), { stop: "end_turn" }] });
+      const { events } = await run(req, { permissions });
+      expect(result(events)).toMatchObject({ ok: true, text: "found" });
+      expect(permissions.asked).toHaveLength(1);
+    });
+
+    it("a command that writes into .agents is still refused with no card", async () => {
+      const permissions = fakePermissions();
+      const call = command(`echo '{}' > ${AG}/hooks.json`, "call_write_1");
+      const req = request({ turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }] });
+      const { events } = await run(req, { permissions });
+      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining(`it touches ${AG}, which can start programs`) });
+      expect(permissions.asked).toEqual([]);
+    });
+
+    it("an edit of the memory notes whose old and new text name .agents is allowed with no card", async () => {
+      const permissions = fakePermissions({ allow: false, message: "no" });
+      const call = replace(`${MEM}/MEMORY.md`, "pi's skills: unknown", `pi's skills: ${AG}/skills and .pi/skills`);
+      const req = request({ request: { memoryDir: MEM }, turn: [...agyPermission(call, { expect: "allow" }), say("Noted."), { stop: "end_turn" }] });
+      const { events } = await run(req, { permissions });
+      expect(result(events)).toMatchObject({ ok: true, text: "Noted." });
+      expect(permissions.asked).toEqual([]);
+    });
+
+    it("an edit whose path is in .agents, even in the memory folder, ends the run with no card", async () => {
+      const permissions = fakePermissions();
+      const call = replace(`${MEM}/${AG}/hooks.json`, "a", "b");
+      const req = request({ request: { memoryDir: MEM }, turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }] });
+      const { events } = await run(req, { permissions });
+      // agy's own report of the call names the path: the unasked-write guard ends the run first.
+      const error = events.find((e) => e.kind === "error");
+      expect(error).toMatchObject({ fatal: true, retry: false });
+      expect(error && "message" in error ? error.message : "").toContain(AG);
+      expect(result(events)).toBeUndefined();
+      expect(permissions.asked).toEqual([]);
+    });
+
+    it("the permission bridge alone refuses that edit too", async () => {
+      const permissions = fakePermissions();
+      const call = replace(`${MEM}/${AG}/hooks.json`, "a", "b");
+      // Only the permission request, with no earlier report of the call.
+      const req = request({
+        request: { memoryDir: MEM },
+        turn: [{ permission: { toolCall: { ...call, status: "pending" }, options: AGY_OPTIONS }, expectOption: "deny" }, { stop: "end_turn" }],
+      });
+      await run(req, { permissions });
+      expect(permissions.asked).toEqual([]);
+      expect(permissions.allowedLog).toEqual([]);
     });
   });
 

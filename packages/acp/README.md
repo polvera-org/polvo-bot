@@ -113,8 +113,15 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
 4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
    or the run's folder → reject (a string check, nothing more). It reads paths, keys, patch
-   headers and commands at any depth, never the text of a change; a request too deep or too big
-   to read whole is refused;
+   headers and commands at any depth, never the text of a change (`TEXT_END` keys and the
+   profile's own `textKeys`, such as agy's `Target` and `Replacement`); a request too deep or too
+   big to read whole is refused. Two exceptions, for a control file only, never the run's folder
+   (#365): an `execute` call whose every command field (`command`, `CommandLine`, a string or an
+   argv) only reads (`readOnlyCommand`: `grep`, `egrep`, `fgrep`, `rg`, `ls`, `cat`, `find`,
+   `head`, `tail`, `wc`, joined by `|`, `&&`, `||`, `;`, with no expansion, glob, write
+   redirection, `find -exec`/`-delete`/`-fprint*` or `rg --pre`) may name one in those fields and
+   in a title that quotes the command; and a file change (`edit`, `delete`, `move`) that names a
+   path elsewhere is not judged by its title, since its paths decide;
 5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,

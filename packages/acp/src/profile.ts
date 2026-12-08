@@ -236,6 +236,13 @@ export interface AcpProfile {
   /** Paths (relative to a checkout root) removed before the run (design §7). */
   controlFiles: string[];
   /**
+   * Keys of the agent's raw input whose value is text its tools write or match, never a path or a
+   * command, that the bridge's own key rules do not read as text (agy's `Target` and
+   * `Replacement`, #365): the control-file check skips them and the memory-folder rule does not
+   * take them for paths. Matched exactly, at any depth. Absent: none.
+   */
+  textKeys?: string[];
+  /**
    * Set for an agent that changes files in its folder without a permission request (Antigravity's
    * `default` mode), so the bridge never sees those changes (review H2). Then a `permission:
    * "read"` run is refused with `readOnly` (it cannot be held read-only), and every reported tool
