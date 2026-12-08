@@ -2436,7 +2436,11 @@ test("#342: a left-out name is printed on one line without control bytes; a file
   const named = lines.filter((l) => l.includes("WARN: left out"));
   assert.equal(named.length, 1, r.all);
   assert.equal(named[0], `polvo-backup: WARN: left out ./memory/${LIVE}/ori/bad[2K]0;pwned?polvo-backup: backup ok`);
-  assert.doesNotMatch(r.all, /[\u0000-\u0008\u000b-\u001f\u007f]/);
+  const control = [...r.all].filter((c) => {
+    const n = c.codePointAt(0);
+    return (n < 0x20 && n !== 0x09 && n !== 0x0a) || n === 0x7f;
+  });
+  assert.deepEqual(control, [], "a control byte reached the terminal");
   assert.ok(!lines.some((l) => l.trim() === "polvo-backup: backup ok"), "a line was forged");
   assert.match(r.all, /^polvo-backup: backup ok: /m);
   // A file tar cannot open (a run user's, unreadable here): the backup still ends with 0, so an
