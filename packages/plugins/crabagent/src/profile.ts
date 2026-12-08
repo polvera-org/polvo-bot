@@ -17,6 +17,13 @@
 // - Keys: the state root (`SANDCRAB_HOME`) is a new empty per-run folder, so no key saved by
 //   `/login` is in it, and only the model proxy's token is in the environment: a provider the
 //   proxy cannot carry, or a run it was not granted, is refused (`crabagentKeyRefusal`).
+// - A computer run (#345): crabagent hands its `bash` and `process_start` commands its own
+//   environment less the model key variables (sandcrab v0.3.0, `acp/host.rs` `model_key_vars`,
+//   `sandcrab-guest` `tools/exec.rs`), and changes neither HOME nor PATH. Its process gets the
+//   engine's env unchanged (`@polvo/acp`'s `checkComputerLaunch`), so its commands see HOME, PATH
+//   with the agent's shims first, git and the broker's variables, as Claude Code's do. It reads
+//   nothing in HOME: its state root is `SANDCRAB_HOME`, the run's own. Its binary comes from the
+//   harness root, where the recipe installs it.
 //
 // `libkrun` and `docker` (for a computer one person owns, POLVO_ISOLATION=none):
 // `crabagent --template <template> acp`. The agent's process runs none of the run's work. Each
@@ -572,8 +579,9 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     sessionDirs: crabagentSessionDirs,
     // For runs only: the health check opens no session that runs a tool.
     runRefusal: (req) => crabagentRunRefusal(o, req),
-    // No `computer`: a computer run is refused. Its tools would run in crabagent's sandbox, not
-    // in the agent's computer; with `polvo` the computer is not checked with crabagent yet.
+    // `polvo` serves a computer run (top of this file): crabagent from the harness root, no host
+    // tool. crabagent's own sandbox does not: its commands would run there, not on the computer.
+    ...(o.backend === "polvo" ? { computer: { hostBins: [] } } : {}),
     modes: { ...CRABAGENT_MODES },
     forbiddenModes: [...CRABAGENT_FORBIDDEN_MODES],
     // crabagent sends `current_mode_update` after every `session/set_mode`, changed or not.

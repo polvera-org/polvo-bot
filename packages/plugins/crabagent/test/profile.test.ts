@@ -1,8 +1,9 @@
 // The crabagent profile against the scripted agent: the exact command line and environment, no
-// secret on argv, the refusals before a spawn (no backend, no model, no base URL, a computer run),
-// the session's folders with the read-only ones named, hardening to `ask`, the model set verbatim,
-// permissions, cost, the model-proxy route of every provider with a fixed address, what is refused
-// when the key would sit beside the tools, and the launch on the host.
+// secret on argv, the refusals before a spawn (no backend, no model, no base URL, a computer run in
+// crabagent's own sandbox), the session's folders with the read-only ones named, hardening to
+// `ask`, the model set verbatim, permissions, cost, the model-proxy route of every provider with a
+// fixed address, what is refused when the key would sit beside the tools, and the launch on the
+// host.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -203,7 +204,7 @@ describe("refused before anything starts", () => {
   it("no model, for a provider that has no default", () =>
     refusedWith(profileOf({ provider: "openai-compatible", baseUrl: "https://llm.example/v1" }), NO_MODEL, { model: null }));
 
-  it("a computer run", async () => {
+  it("a computer run in crabagent's own sandbox (libkrun here; the polvo backend takes one: host-sandbox.test.ts)", async () => {
     const req = asComputerRun(request());
     const { events } = await run(req);
     expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });

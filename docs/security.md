@@ -358,6 +358,19 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
+
+   Which harnesses take the run the gate gives:
+
+   | Harness | Computer run |
+   | --- | --- |
+   | Claude Code, Codex, Antigravity | yes |
+   | crabagent, `polvo` backend (the default) | yes: its commands get its environment less the model key variables ([README](../packages/plugins/crabagent/README.md)) |
+   | crabagent, `libkrun` or `docker` backend | refused: its commands would run in crabagent's own sandbox |
+   | pi | refused before it starts: pi puts a folder of its agent dir in front of PATH for its commands, and its HOME is not the computer's (#345) |
+   | Cursor | cannot work without asking, so never gets one |
+
+   A refused computer run is not run as anything else: an agent that works without asking on a
+   harness that refuses one cannot use that harness while `POLVO_COMPUTER=on`.
 5. **The computer self-test passed** in this API process (four lines, below): the launcher's
    `computer` capability, read at each decision like `isolation` above, and never ok while
    `isolation` is not.
@@ -492,7 +505,8 @@ Also accepted:
 3. From the compose folder, `docker compose up -d` for the whole project.
 4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
 5. In the agent's settings (Advanced), check that **Work without asking** is on (the default for
-   new agents). Its runs must be on Claude Code, Codex or Antigravity: pinned, or picked by polvo.
+   new agents). Its runs must be on Claude Code, Codex, Antigravity or crabagent (its default
+   `polvo` backend): pinned, or picked by polvo. pi refuses a computer run (the table above).
    Codex and Antigravity get it on the space's own sign-in or a saved key only, and their agent
    can then read that sign-in (the warning under the switch).
 6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer
@@ -608,6 +622,13 @@ run user (`POLVO_ISOLATION=none`) the run is refused.
   is in it. A command can still read what the environment holds (the run's token, the egress
   proxy's per-run credentials); they reach this run's grants only, as for every agent CLI.
 - **No flag the mode would ignore.** No `--template`, `--network`, `--env` or backend is passed.
+- **A computer run** gets the engine's environment unchanged, and crabagent hands it to its
+  commands less the model key variables: HOME, PATH with the agent's shims first, git, the egress
+  proxy and the broker's variables, as Claude Code's commands get them. crabagent starts from the
+  harness root only, and reads nothing in the computer's HOME (its state root is the run's own).
+  Its file tools stay limited to the agent's folders; a command running as the same user can
+  still read crabagent's own environment, including the run's model proxy token, as with every
+  agent CLI.
 
 ## Agent memory
 
