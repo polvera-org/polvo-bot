@@ -333,13 +333,25 @@ export const routes = [
   route("PATCH", "/workspaces/:id", (ctx) => {
     const ws = getInSpace<WorkspaceRow>(ctx, T.workspaces, ctx.params.id ?? "", "Workspace");
     const v = parse(workspacePatchInput, ctx.body);
+    // As the API: a git folder's target branch must be one its remote has (#227).
+    const branch = v.defaultBranch;
+    const checked = branch !== undefined && branch !== ws.defaultBranch && !isPlainFolder(ws) && ws.status === "ready";
+    if (checked && !DEMO_BRANCHES.includes(branch))
+      throw new HttpError(
+        "validation_error",
+        `"${ws.name}" has no branch "${branch}" on its remote. Make the branch there first, or pick one it has.`,
+        { reason: "branch_not_found" },
+      );
     // An empty check command is saved as none, as the API does.
     const checkCommand = v.checkCommand === undefined ? {} : { checkCommand: v.checkCommand || null };
-    return strip(
-      ctx.db
-        .table<WorkspaceRow>(T.workspaces)
-        .update(ws.id, { ...v, ...checkCommand, updatedAt: ctx.now() }) ?? ws,
-    );
+    return {
+      ...strip(
+        ctx.db
+          .table<WorkspaceRow>(T.workspaces)
+          .update(ws.id, { ...v, ...checkCommand, updatedAt: ctx.now() }) ?? ws,
+      ),
+      warning: null,
+    };
   }),
 
   route("DELETE", "/workspaces/:id", (ctx) => {

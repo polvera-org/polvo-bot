@@ -29,6 +29,7 @@ import { Link } from "react-router";
 import { useGithubRepos } from "../../api/github";
 
 import {
+  branchRefusalOf,
   errorMessage,
   useAgents,
   useCheckWorkspace,
@@ -460,10 +461,13 @@ function TargetBranchDialog({
   const update = useUpdateWorkspace();
   const { toast } = useToast();
   const [text, setText] = useState("");
+  // The server's refusal of a branch the folder's remote does not have, until the name changes.
+  const [refused, setRefused] = useState<string | null>(null);
   const [shownFor, setShownFor] = useState<string | null>(null);
   // Every time it opens, it starts from the folder's saved branch.
   if ((workspace?.id ?? null) !== shownFor) {
     setShownFor(workspace?.id ?? null);
+    setRefused(null);
     if (workspace) setText(workspace.defaultBranch);
   }
   const name = text.trim();
@@ -481,12 +485,20 @@ function TargetBranchDialog({
     update.mutate(
       { id: workspace.id, patch: { defaultBranch: name } },
       {
-        onSuccess: () => {
-          toast({ title: "Saved", variant: "success" });
+        // A branch polvo could not check (the remote could not be read) is saved with a warning.
+        onSuccess: (saved) => {
+          toast(
+            saved.warning
+              ? { title: saved.warning, variant: "warning" }
+              : { title: "Saved", variant: "success" },
+          );
           onClose();
         },
-        onError: (err) =>
-          toast({ title: errorMessage(err, "Couldn't save that. Try again."), variant: "danger" }),
+        onError: (err) => {
+          const refusal = branchRefusalOf(err);
+          if (refusal) return setRefused(refusal);
+          toast({ title: errorMessage(err, "Couldn't save that. Try again."), variant: "danger" });
+        },
       },
     );
   };
@@ -509,13 +521,16 @@ function TargetBranchDialog({
       <form onSubmit={save}>
         <Input
           label="Target branch"
-          hint="New conversations start from this branch and pull requests go into it. It must exist in the project already. Pull requests that are open keep their branch."
+          hint="New conversations start from this branch and pull requests go into it. It must exist on the folder's remote already. Pull requests that are open keep their branch."
           placeholder="dev"
           value={text}
           autoFocus
           spellCheck={false}
-          error={error}
-          onChange={(e) => setText(e.target.value)}
+          error={error ?? refused ?? undefined}
+          onChange={(e) => {
+            setText(e.target.value);
+            setRefused(null);
+          }}
         />
       </form>
     </Dialog>
