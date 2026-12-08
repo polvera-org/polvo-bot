@@ -299,6 +299,13 @@ export function createExecuteOps(
     const built = await requestOf();
     settledWith(built.credentialsSettled);
     let { req, closeNetwork, autonomy, computerReason } = built;
+    // At once: the request issued the run's tokens, and whatever throws from here on still ends
+    // in finalize, which must close them. Reads `closeNetwork` when called, so a retry's counts.
+    const revokeScope = a.revoke;
+    a.revoke = () => {
+      revokeScope();
+      closeNetwork();
+    };
     a.runDir = req.runDir;
     // Review N1: never started next to a run working without asking; its harness never ran.
     if (built.refused)
@@ -321,11 +328,6 @@ export function createExecuteOps(
     c.ops.noteComputer(a, req);
     a.env = req.env;
     a.network = req.network ? "on" : "off";
-    const revokeScope = a.revoke;
-    a.revoke = () => {
-      revokeScope();
-      closeNetwork();
-    };
     a.estimator.seed(req.prompt);
     a.estimator.seed(req.instructions);
     a.estimator.seed(req.context ?? "");

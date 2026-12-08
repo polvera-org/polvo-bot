@@ -66,6 +66,14 @@ describe.skipIf(!reachable)("a key granted to an agent", () => {
   const harness = createFakeHarness();
   // Codex-like: keeps the OpenAI variables for its own sign-in.
   const reserving = createFakeHarness({ id: "reserving", reservedEnv: ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"] });
+  // Throws after the run's tokens were issued, before the harness starts (execute.ts).
+  let thrownOn: RunRequest | null = null;
+  const throwing = Object.assign(createFakeHarness({ id: "throwing" }), {
+    permissionToolFor(req: RunRequest): boolean {
+      thrownOn = req;
+      throw new Error("the harness could not say");
+    },
+  });
 
   beforeAll(async () => {
     upstream = createServer((req, res) => {
@@ -81,7 +89,7 @@ describe.skipIf(!reachable)("a key granted to an agent", () => {
     db = await openTestDb();
     t = await startEngine({
       space: await db.space(),
-      harnesses: [harness, reserving],
+      harnesses: [harness, reserving, throwing],
       secrets: [OPENROUTER_KEY, OPENAI_KEY],
       credentialUpstreamUrl: upstreamUrl,
     });
@@ -177,6 +185,33 @@ describe.skipIf(!reachable)("a key granted to an agent", () => {
     expect(audit.filter((a) => (a.detail as { runId?: string }).runId === started.runId)).toEqual([
       expect.objectContaining({ actorKind: "agent", actorRef: agent.id, target: openrouter.id, detail: { runId: started.runId, host: "openrouter.ai" } }),
     ]);
+  });
+
+  it("a cancelled run's tokens are refused once it has ended", async () => {
+    const agent = await t.agent();
+    const { openrouter } = await keys();
+    await setAgentCredentials(t.space, agent.id, [openrouter.id]);
+    const { started, req } = await run(agent.id, harness, [{ hang: true }]);
+    await until(() => harness.calls.some((c) => c.req.runId === started.runId), "the run's request");
+    const r = req();
+    expect(await callProxy(r.env.OPENROUTER_BASE_URL!, r.env.OPENROUTER_API_KEY!)).toBe(200);
+    await t.engine.runs.stop(t.space, started.runId, { userId: t.ownerId });
+    expect((await t.done(started.runId)).state).toBe("cancelled");
+    expect(await callProxy(r.env.OPENROUTER_BASE_URL!, r.env.OPENROUTER_API_KEY!)).toBe(401);
+  });
+
+  it("a run that fails after its tokens were issued, before its harness starts: the tokens are refused", async () => {
+    const agent = await t.agent({ harness: "throwing" });
+    const { openrouter } = await keys();
+    await setAgentCredentials(t.space, agent.id, [openrouter.id]);
+    thrownOn = null;
+    const started = await t.engine.runs.start(t.space, { agentId: agent.id, prompt: "Use the key.", origin: owner(t.ownerId) });
+    expect((await t.done(started.runId)).state).toBe("failed");
+    const r = thrownOn as RunRequest | null;
+    expect(r?.runId).toBe(started.runId);
+    expect(r!.env.OPENROUTER_API_KEY).toMatch(TOKEN);
+    expect(throwing.calls).toEqual([]);
+    expect(await callProxy(r!.env.OPENROUTER_BASE_URL!, r!.env.OPENROUTER_API_KEY!)).toBe(401);
   });
 
   it("a key nobody granted, a plugin's key or one no provider takes: no variable, no prompt line", async () => {
