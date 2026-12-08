@@ -4,8 +4,9 @@
 // Postgres, its own temp dir, everything removed on exit. Detach it and read the summary later; an
 // ssh drop does not stop it. From a laptop: scripts/checks-remote.mjs sends a commit to a host.
 //
-//   pnpm checks [--base ref]            what changed since the merge base with origin/dev (the
-//                                       default, also --changed), as CI scopes it (ci-scope.mjs):
+//   pnpm checks [--base ref]            what changed since the merge base with origin/<default
+//                                       branch>, the current version branch (the default, also
+//                                       --changed), as CI scopes it (ci-scope.mjs):
 //                                       the changed packages are tested, their dependents only
 //                                       typechecked; root changes run the script tests
 //   pnpm checks --scope step            a flow step's check: build, lint and typecheck as above,
@@ -94,6 +95,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { SHELLCHECKED, defaultBase, localRepo } from "./check-changed.mjs";
+import { defaultBranch, gitIn } from "./default-branch.mjs";
 import { parseTurboLs, scope } from "./ci-scope.mjs";
 import { SERIAL, parallelArgs, serialArgs } from "./test-lanes.mjs";
 
@@ -1288,11 +1290,16 @@ async function checks(o) {
       const refExists = (ref) =>
         spawnSync("git", ["rev-parse", "--verify", "-q", `${ref}^{commit}`], { cwd: ROOT })
           .status === 0;
+      let name;
+      const branch = () => (name ??= defaultBranch({ git: gitIn(ROOT), env: process.env }));
       if (!o.base && !dry)
-        spawnSync("git", ["fetch", "--quiet", "origin", "dev"], { cwd: ROOT, stdio: "ignore" });
+        spawnSync("git", ["fetch", "--quiet", "origin", branch()], { cwd: ROOT, stdio: "ignore" });
       // As CI scopes it (ci-scope.mjs): the changed packages are tested, their dependents only
       // typechecked; a change outside the packages runs the script tests.
-      const s = scope({ base: defaultBase(o.base, refExists, process.env) }, localRepo(ROOT));
+      const s = scope(
+        { base: defaultBase(o.base, refExists, process.env, branch) },
+        localRepo(ROOT),
+      );
       summary.mode = `changed (${s.mode})`;
       summary.reasons.push(...s.reasons);
       if (s.mode !== "full") {

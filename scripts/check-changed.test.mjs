@@ -103,34 +103,34 @@ describe("plan", () => {
   });
 });
 
-test("the base: --base, else origin/dev, else dev", () => {
-  assert.equal(
-    defaultBase("main", () => true),
-    "main",
-  );
-  assert.equal(
-    defaultBase(undefined, () => true),
-    "origin/dev",
-  );
-  assert.equal(
-    defaultBase(undefined, (r) => r === "dev"),
-    "dev",
-  );
-  assert.equal(
-    defaultBase(undefined, () => false),
-    "origin/dev",
-  );
+test("the base: --base, else origin/<the default branch>, else the local branch", () => {
+  const branch = () => "v0.5.0";
+  const unasked = () => assert.fail("the default branch is not asked for when --base is given");
+  assert.equal(defaultBase("main", () => true, {}, unasked), "main");
+  assert.equal(defaultBase(undefined, () => true, {}, branch), "origin/v0.5.0");
+  assert.equal(defaultBase(undefined, (r) => r === "v0.5.0", {}, branch), "v0.5.0");
+  assert.equal(defaultBase(undefined, () => false, {}, branch), "origin/v0.5.0");
+  // The next cycle's version branch, with no change here.
+  assert.equal(defaultBase(undefined, () => true, {}, () => "v0.6.0"), "origin/v0.6.0");
+  const unknown = () => {
+    throw new Error("cannot tell the default branch; pass --base");
+  };
+  assert.throws(() => defaultBase(undefined, () => true, {}, unknown), /pass --base/);
+});
+
+test("the default base follows scripts/default-branch.mjs (POLVO_BASE_BRANCH first)", () => {
+  assert.equal(defaultBase(undefined, () => true, { POLVO_BASE_BRANCH: "v0.7.0" }), "origin/v0.7.0");
 });
 
 test("in polvo's check sandbox the base is POLVO_CHECK_BASE, unless --base says otherwise", () => {
   const sha = "a".repeat(40);
   const env = { POLVO_CHECK_BASE: sha };
   assert.equal(sandboxBase(env), sha);
-  assert.equal(sandboxBase({ POLVO_CHECK_BASE: "origin/dev" }), null);
+  assert.equal(sandboxBase({ POLVO_CHECK_BASE: "origin/v0.5.0" }), null);
   assert.equal(sandboxBase({ POLVO_CHECK_BASE: "--output=x" }), null);
   assert.equal(sandboxBase({}), null);
   assert.equal(
-    defaultBase(undefined, () => false, env),
+    defaultBase(undefined, () => false, env, () => assert.fail("not asked in the sandbox")),
     sha,
   );
   assert.equal(
@@ -138,13 +138,13 @@ test("in polvo's check sandbox the base is POLVO_CHECK_BASE, unless --base says 
     "main",
   );
   assert.equal(
-    defaultBase(undefined, () => true, { POLVO_CHECK_BASE: "nope" }),
-    "origin/dev",
+    defaultBase(undefined, () => true, { POLVO_CHECK_BASE: "nope" }, () => "v0.5.0"),
+    "origin/v0.5.0",
   );
   // The merge base it names is its own merge base, even where the copy's history stops at it.
   const r = withKnownMergeBase({ mergeBase: () => { throw new Error("shallow"); } }, sha);
   assert.equal(r.mergeBase(sha), sha);
-  assert.throws(() => r.mergeBase("origin/dev"), /shallow/);
+  assert.throws(() => r.mergeBase("origin/v0.5.0"), /shallow/);
   assert.equal(withKnownMergeBase(r, null), r);
 });
 
