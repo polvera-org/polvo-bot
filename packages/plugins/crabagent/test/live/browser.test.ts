@@ -1,15 +1,18 @@
 // A computer run (#371) on the real `crabagent acp --host-sandbox` drives the browser, with no model
-// spend: the loopback stand-in model asks for one `bash` call that runs `agent-browser` against a
-// loopback page the test serves and screenshots it into the run's working directory; the run works
-// without asking, so polvo's bridge allows the call and notes it, with no card. The test reads the
-// PNG: the page's colour must fill most of it, with the heading drawn on top.
+// spend: the loopback stand-in model asks for two `bash` calls that run `agent-browser` against a
+// loopback page the test serves: the first opens the page, the second reads its title, screenshots
+// it into the run's working directory and closes the browser. The run works without asking, so
+// polvo's bridge allows both calls and notes them, with no card. The test reads the PNG: the page's
+// colour must fill most of it, with the heading drawn on top.
 // Skipped unless CRABAGENT_HOST_SANDBOX_BIN is set (the absolute path of a crabagent binary, e.g.
 // the release `pin.ts` pins) and the agent-browser shim is installed in /opt/polvo/agent/bin
 // (deploy/agent/bin/agent-browser, as in the workspace image). Linux; no sandbox, no Docker.
 //
 // The run user is the test's own, so the run launcher starts crabagent without `setpriv` (a run
 // user's sweep would stop the test runner itself).
+import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -51,6 +54,14 @@ const SHOT = "browser-shot.png";
 const made: RunRequest[] = [];
 const closers: (FakeModel | TestPage)[] = [];
 afterAll(async () => {
+  // A run that stopped between `open` and `close` leaves the browser's daemon running: close it
+  // through the shim (which finds the same socket dir from the slot) before its socket dir goes.
+  if (MISSING === null)
+    spawnSync(AGENT_BROWSER_SHIM, ["close"], {
+      env: { PATH: "/usr/bin:/bin", HOME: tmpdir(), POLVO_RUN_SLOT: SLOT },
+      timeout: 15_000,
+      stdio: "ignore",
+    });
   made.forEach(removeRunDirs);
   await Promise.all(closers.map((c) => c.close()));
   rmSync(SOCKET_DIR, { recursive: true, force: true });

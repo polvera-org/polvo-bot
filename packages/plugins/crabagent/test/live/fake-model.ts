@@ -1,5 +1,6 @@
 // The live tests' stand-in for Anthropic's streaming Messages API, reached as polvo's model proxy:
-// it asks for one `bash` call, then says "Done." once a request carries the tool's result. No spend.
+// it asks for one `bash` call per command, each once the request before it carries the previous
+// call's result, then says "Done.". No spend.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
