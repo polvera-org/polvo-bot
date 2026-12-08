@@ -8,14 +8,11 @@
 // The run user is the test's own, so the run launcher here starts crabagent without `setpriv`
 // (a run user's sweep would stop the test runner itself); what is checked is what crabagent hands
 // its commands, which the launcher does not change.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { createAcpHarness } from "@polvo/acp";
-import { isRecord } from "@polvo/base";
 import { asComputerRun } from "@polvo/acp/testing";
 import type { RunAs, RunRequest } from "@polvo/kernel";
 import { bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
@@ -23,6 +20,7 @@ import { collectRun, createMemoryLogger, removeRunDirs, tempRunRequest, testSpac
 
 import { CRABAGENT_BIN, crabagentProfile } from "../../src/profile.js";
 import { options, permissions } from "../support.js";
+import { fakeModel, printed, toolResults, type FakeModel } from "./fake-model.js";
 
 const BIN = process.env.CRABAGENT_HOST_SANDBOX_BIN ?? "";
 const TOKEN = `polvo-run-${"c".repeat(64)}`;
@@ -32,82 +30,17 @@ const VARS = ["HOME", "PATH", "POLVO_BROKER_URL", "POLVO_BROKER_TOKEN_FILE", "HT
 const COMMAND = VARS.map((v) => `printf '${v}=%s\\n' "\${${v}--}"`).join("; ");
 
 const made: RunRequest[] = [];
-const servers: Server[] = [];
+const models: FakeModel[] = [];
 afterAll(async () => {
   made.forEach(removeRunDirs);
-  await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
+  await Promise.all(models.map((m) => m.close()));
 });
-
-const event = (v: Record<string, unknown>) => `event: ${String(v.type)}\ndata: ${JSON.stringify(v)}\n\n`;
-
-/** One streamed Messages answer: a text or one `tool_use` block, then the stop. */
-function sse(block: { text: string } | { tool: string; input: Record<string, unknown> }, stop: string): string {
-  const start =
-    "text" in block ? { type: "text", text: "" } : { type: "tool_use", id: "toolu_1", name: block.tool, input: {} };
-  const delta =
-    "text" in block ? { type: "text_delta", text: block.text } : { type: "input_json_delta", partial_json: JSON.stringify(block.input) };
-  return [
-    event({ type: "message_start", message: { id: "m", model: "claude-haiku-5-5", usage: { input_tokens: 10, output_tokens: 1 } } }),
-    event({ type: "content_block_start", index: 0, content_block: start }),
-    event({ type: "content_block_delta", index: 0, delta }),
-    event({ type: "content_block_stop", index: 0 }),
-    event({ type: "message_delta", delta: { stop_reason: stop }, usage: { output_tokens: 7 } }),
-    event({ type: "message_stop" }),
-  ].join("");
-}
-
-/** The stand-in model: `bash` first, then "Done." once the request carries a tool result. */
-async function model(): Promise<{ url: string; bodies: Record<string, unknown>[] }> {
-  const bodies: Record<string, unknown>[] = [];
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => {
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<string, unknown>;
-      bodies.push({ ...body, _auth: req.headers["x-api-key"], _path: req.url });
-      const answered = JSON.stringify(body.messages ?? []).includes("tool_result");
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(answered ? sse({ text: "Done." }, "end_turn") : sse({ tool: "bash", input: { command: COMMAND } }, "tool_use"));
-    });
-  });
-  servers.push(server);
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, bodies };
-}
-
-/** The text of a `tool_result` block: a string, or its text parts joined. */
-function resultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.map((c: unknown) => (isRecord(c) && typeof c.text === "string" ? c.text : "")).join("");
-}
-
-/** The text of every `tool_result` block of a Messages request, joined. */
-function toolResults(body: Record<string, unknown>): string {
-  const messages: unknown[] = Array.isArray(body.messages) ? body.messages : [];
-  const blocks = messages.flatMap((m): unknown[] => (isRecord(m) && Array.isArray(m.content) ? m.content : []));
-  return blocks
-    .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === "tool_result")
-    .map((b) => resultText(b.content))
-    .join("\n");
-}
-
-/** `NAME=value` lines of the command's stdout: the result as text, or crabagent's JSON with `stdout`. */
-function printed(result: string): Record<string, string> {
-  let out = result;
-  try {
-    const parsed = JSON.parse(result) as unknown;
-    if (isRecord(parsed) && typeof parsed.stdout === "string") out = parsed.stdout;
-  } catch {
-    // ignore: the result is plain text
-  }
-  const lines = out.split("\n").filter((l) => VARS.some((v) => l.startsWith(`${v}=`)));
-  return Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-}
 
 describe.skipIf(!BIN)("crabagent acp --host-sandbox: a computer run's command sees the computer's environment", () => {
   it("HOME, PATH with the shims first and the broker's variables reach `bash`; the proxy token does not; nothing is asked", async () => {
-    const { url, bodies } = await model();
+    const model = await fakeModel(COMMAND);
+    models.push(model);
+    const { url, bodies } = model;
     const profile = crabagentProfile(options({ backend: "polvo", provider: "anthropic", models: [] }));
     const asked = permissions(false);
     const harness = createAcpHarness(profile, {
@@ -139,7 +72,7 @@ describe.skipIf(!BIN)("crabagent acp --host-sandbox: a computer run's command se
       ["/v1/messages", TOKEN],
     ]);
     const result = toolResults(bodies[1]!);
-    const seen = printed(result);
+    const seen = printed(result, VARS);
     expect(seen, result).toEqual({
       HOME: req.env.HOME,
       PATH: req.env.PATH,
