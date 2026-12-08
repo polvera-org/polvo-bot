@@ -361,11 +361,12 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
       throw new CredentialTypeError(NOT_PROXYABLE);
     if (!meta.allowedHosts || !hostAllowed(meta.allowedHosts, host))
       throw new CredentialHostError();
-    const { type, bag } = await open(space, id);
+    const { type, allowedHosts, bag } = await open(space, id);
     const strings = secretStrings(bag);
     try {
-      // The row could have changed between the read and the decrypt.
+      // The row could have changed between the read and the decrypt: check the decrypted row again.
       if (!proxyable(type)) throw new CredentialTypeError(NOT_PROXYABLE);
+      if (!allowedHosts || !hostAllowed(allowedHosts, host)) throw new CredentialHostError();
       const secret = secretOf(type, bag);
       if (!("value" in secret)) throw new CredentialTypeError(NOT_PROXYABLE);
       const headerValue = `Bearer ${secret.value}`;
