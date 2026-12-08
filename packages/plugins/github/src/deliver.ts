@@ -85,11 +85,49 @@ export const isGreen = (rows: CheckRow[]) =>
  */
 export const sidePrAllowed = (cfg: Pick<GithubFixNodeConfig, "landFixes">) => cfg.landFixes !== "same_repo";
 
+/**
+ * Why the loop may not push onto a pull request's head (#226): it is the repository's default
+ * branch (the folder's base, where releases are cut from), GitHub reports it protected, or it is a
+ * version branch (`v0.5.0`, `v1.2`), a release's integration branch whatever its settings. A push
+ * GitHub refuses as protected (`pushRefusedAsProtected`) counts too, as "protected". Such a head
+ * gets the fix as a pull request into it, never a push; any other head as before.
+ */
+export type HeadHold = "default" | "protected" | "version";
+
+const VERSION_BRANCH_RE = /^v\d+\.\d+(\.\d+)?$/;
+
+export const holdOf = (ref: string, repo: { default_branch: string } | null, branch: { protected: boolean } | null): HeadHold | null =>
+  repo && ref === repo.default_branch ? "default" : branch?.protected ? "protected" : VERSION_BRANCH_RE.test(ref) ? "version" : null;
+
+/** The hold in words, after the branch's name: "the default branch". */
+export const HOLD_WORDS: Record<HeadHold, string> = { default: "the default branch", protected: "a protected branch", version: "a version branch" };
+
+/** What delivery reads of the head, once: the repo's default branch and the hold. Null: unreadable. */
+export type HeadFacts = { defaultBranch: string; hold: HeadHold | null };
+
+export async function readHead(f: FixScope, ref: string): Promise<HeadFacts | null> {
+  const { s, ctx, review } = f;
+  try {
+    const repo = await withApi(s, (api) => api.repo(review.fullName));
+    const branch = await withApi(s, (api) => api.branch(review.fullName, ref));
+    return { defaultBranch: repo.default_branch, hold: holdOf(ref, repo, branch) };
+  } catch (err) {
+    ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: could not read the branch before delivering the fix");
+    return null;
+  }
+}
+
+/**
+ * GitHub declined the push for the branch's protection or a ruleset (the engine's `refused` with
+ * git's own words: `GH006`, `GH013`, "protected branch hook declined", "repository rule violations").
+ */
+export const pushRefusedAsProtected = (err: unknown): boolean => {
+  const e = (err ?? {}) as { code?: string; message?: string; detail?: { reason?: string } };
+  return e.code === "refused" && e.detail?.reason === "git" && /\bGH0(06|13)\b|protected branch|repository rule violations/i.test(e.message ?? "");
+};
+
 /** `opened`: Polvo opened the pull request (its comment may say "a branch it opened"). */
-export type Landing =
-  | { kind: "stacked" }
-  | { kind: "land"; defaultBranch: string; anyBranch: boolean; opened: boolean }
-  | { kind: "refuse"; message: string };
+export type Landing = { kind: "stacked" } | { kind: "land"; defaultBranch: string; anyBranch: boolean; opened: boolean };
 
 /**
  * Whether this fix lands on the PR's own branch (design §2.2). All must hold: the "Review and fix
@@ -97,14 +135,14 @@ export type Landing =
  * (by id) through Polvo's own flow (`openedByPolvo`), from this repository, on an `agent/*` or
  * `polvo/*` branch that is neither the default nor protected now. With `landFixes: "same_repo"`
  * the bot, branch-name and `openedByPolvo` rules drop: any pull request from this repository
- * whose branch is neither the default nor protected. A branch that became the default or protected since the gate refuses, as the
- * gate does; any other miss is a stacked PR. The engine checks the branch, the one commit and the
- * head again when it pushes.
+ * whose branch is neither the default nor protected. `head`: read just before (`readHead`); a held
+ * head (`fix.ts`) never gets here, and an unreadable one gets a stacked PR. The engine checks the
+ * branch, the one commit and the head again when it pushes.
  */
-export async function landing(f: FixScope, pull: GhPull, green: boolean): Promise<Landing> {
+export async function landing(f: FixScope, pull: GhPull, green: boolean, head: HeadFacts | null): Promise<Landing> {
   const { s, ctx, review } = f;
   const mode = ctx.config.landFixes;
-  if (mode === "never" || !resolves(ctx.config) || !green) return { kind: "stacked" };
+  if (mode === "never" || !resolves(ctx.config) || !green || !head || head.hold) return { kind: "stacked" };
   if (isFork(pull)) return { kind: "stacked" };
   // Who opened it, from the pull request (soak1 re-run defect 5): not `gh_prs.head_own`, which says
   // whose the head commit is and turns true once polvo pushed a merge onto a person's branch.
@@ -112,19 +150,7 @@ export async function landing(f: FixScope, pull: GhPull, green: boolean): Promis
   const opened =
     bot !== null && pull.user?.id === bot && isOwnBranch(pull.head.ref) && (await openedByPolvo(s, review.fullName, pull));
   if (mode === "own_prs" && !opened) return { kind: "stacked" };
-  try {
-    const repo = await withApi(s, (api) => api.repo(review.fullName));
-    const branch = await withApi(s, (api) => api.branch(review.fullName, pull.head.ref));
-    if (pull.head.ref === repo.default_branch || branch.protected)
-      return {
-        kind: "refuse",
-        message: `[auto-fix] adds fixes only to a pull request's own working branch, and ${pull.head.ref} is ${pull.head.ref === repo.default_branch ? "the default" : "a protected"} branch now. Nothing was pushed.`,
-      };
-    return { kind: "land", defaultBranch: repo.default_branch, anyBranch: mode === "same_repo", opened };
-  } catch (err) {
-    ctx.log.warn({ err, repo: review.fullName, pr: review.prNumber }, "github: could not read the branch before landing; opening a stacked PR");
-    return { kind: "stacked" };
-  }
+  return { kind: "land", defaultBranch: head.defaultBranch, anyBranch: mode === "same_repo", opened };
 }
 
 /** Why a fix that could have landed went out as a PR instead (review M3). */
