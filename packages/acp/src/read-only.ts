@@ -1,0 +1,193 @@
+// Whether a command line only reads (#365): a short list of commands that read and never write,
+// run, move or delete, joined by `|`, `&&`, `||`, `;` or a newline. The permission checks use it to
+// let such a command name a control file in its text (a search pattern, a folder it lists)
+// without being refused for it; it is then asked or allowed like any other command.
+//
+// The line is split the way a POSIX shell splits it, and anything this does not read whole is not
+// read-only (fail closed): an expansion (`$`, a backquote), a glob or brace that the shell would
+// replace with names, a subshell or group, a background `&`, a comment, an assignment, a
+// redirection other than to `/dev/null` or `2>&1`, an unclosed quote. A string check of the text,
+// like the rule it serves: a shell function or alias defined by an earlier command is not seen.
+
+/**
+ * Commands that only read, by bare name (a path such as `./grep` may be anything). Their options
+ * that run or write: `find`'s actions (`FIND_ACTIONS`) and ripgrep's preprocessor (`--pre`).
+ */
+const READERS = new Set(["grep", "egrep", "fgrep", "rg", "ls", "cat", "find", "head", "tail", "wc"]);
+/** `find` actions that run a program, delete or write a file. */
+const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+
+type Token = { op: string } | { word: string };
+
+/** A `$` that starts an expansion: a name, `{`, `(`, a digit, a special parameter, `'` or `"`. */
+const EXPANDS = /[A-Za-z_{(0-9@*#?$!'"-]/;
+/** Characters that end an unquoted word. */
+const BREAKS = new Set([" ", "\t", "\n", "|", "&", ";", "<", ">", "(", ")"]);
+/** Unquoted, the shell replaces these with file names (a glob) or several words (a brace). */
+const GLOBS = new Set(["*", "?", "[", "{", "}"]);
+
+/** The line as words (quotes removed) and operators, or null where it is not read whole. */
+function tokens(line: string): Token[] | null {
+  const out: Token[] = [];
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    const c = line[i]!;
+    if (c === " " || c === "\t") {
+      i++;
+      continue;
+    }
+    if (c === "\n" || c === ";") {
+      if (line[i + 1] === ";") return null;
+      out.push({ op: ";" });
+      i++;
+      continue;
+    }
+    if (c === "|") {
+      if (line[i + 1] === "&") return null;
+      const op = line[i + 1] === "|" ? "||" : "|";
+      out.push({ op });
+      i += op.length;
+      continue;
+    }
+    if (c === "&") {
+      if (line[i + 1] === "&") {
+        out.push({ op: "&&" });
+        i += 2;
+        continue;
+      }
+      if (line[i + 1] !== ">") return null;
+      const op = line[i + 2] === ">" ? "&>>" : "&>";
+      out.push({ op });
+      i += op.length;
+      continue;
+    }
+    if (c === ">") {
+      const next = line[i + 1];
+      if (next === "|") return null;
+      const op = next === ">" ? ">>" : next === "&" ? ">&" : ">";
+      out.push({ op });
+      i += op.length;
+      continue;
+    }
+    if (c === "<" || c === "(" || c === ")") return null;
+    if (c === "#") return null;
+    const word = readWord(line, i);
+    if (!word) return null;
+    i = word.end;
+    // A word of digits alone right before `>` is the redirected descriptor: `2>/dev/null`.
+    if (line[i] === ">" && /^\d+$/.test(word.raw)) {
+      out.push({ op: `fd` });
+      continue;
+    }
+    out.push({ word: word.value });
+  }
+  return out;
+}
+
+/**
+ * One word from `start`: its value with quotes removed and its raw text, or null when it holds
+ * something the shell would expand or that does not end.
+ */
+function readWord(line: string, start: number): { value: string; raw: string; end: number } | null {
+  let value = "";
+  let i = start;
+  const n = line.length;
+  while (i < n && !BREAKS.has(line[i]!)) {
+    const c = line[i]!;
+    if (c === "\0" || c === "`" || GLOBS.has(c)) return null;
+    if (c === "'") {
+      const close = line.indexOf("'", i + 1);
+      if (close < 0) return null;
+      value += line.slice(i + 1, close);
+      i = close + 1;
+    } else if (c === '"') {
+      const inner = doubleQuoted(line, i + 1);
+      if (!inner) return null;
+      value += inner.value;
+      i = inner.end;
+    } else if (c === "\\") {
+      if (i + 1 >= n) return null;
+      // A backslash-newline joins the lines; any other escaped character is itself.
+      if (line[i + 1] !== "\n") value += line[i + 1];
+      i += 2;
+    } else if (c === "$") {
+      if (i + 1 < n && EXPANDS.test(line[i + 1]!)) return null;
+      value += c;
+      i++;
+    } else {
+      value += c;
+      i++;
+    }
+  }
+  if (value.includes("\0")) return null;
+  return { value, raw: line.slice(start, i), end: i };
+}
+
+/** The inside of a `"…"` from `start` (after the quote), or null for an expansion or no end. */
+function doubleQuoted(line: string, start: number): { value: string; end: number } | null {
+  let value = "";
+  for (let i = start; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '"') return { value, end: i + 1 };
+    if (c === "`" || c === "\0") return null;
+    if (c === "$" && i + 1 < line.length && EXPANDS.test(line[i + 1]!) && line[i + 1] !== '"') return null;
+    if (c === "\\" && i + 1 < line.length && '"\\$`\n'.includes(line[i + 1]!)) {
+      if (line[i + 1] !== "\n") value += line[i + 1];
+      i++;
+      continue;
+    }
+    value += c;
+  }
+  return null;
+}
+
+/** The words of one simple command, its allowed redirections taken out, or null for any other. */
+function commandWords(part: Token[]): string[] | null {
+  const words: string[] = [];
+  for (let k = 0; k < part.length; k++) {
+    const t = part[k]!;
+    if ("word" in t) {
+      words.push(t.word);
+      continue;
+    }
+    // A descriptor (`2`) is followed by its redirection; checked with it.
+    const op = t.op === "fd" ? (part[++k] && "op" in part[k]! ? (part[k] as { op: string }).op : "") : t.op;
+    const target = part[++k];
+    if (!target || !("word" in target)) return null;
+    const ok = op === ">&" ? target.word === "1" || target.word === "2" : [">", ">>", "&>", "&>>"].includes(op) && target.word === "/dev/null";
+    if (!ok) return null;
+  }
+  return words;
+}
+
+/** `words` is a listed reader with none of its options that run or write. */
+function reads(words: string[]): boolean {
+  const [name, ...args] = words;
+  if (!name || !READERS.has(name)) return false;
+  if (name === "find") return !args.some((a) => FIND_ACTIONS.has(a));
+  if (name === "rg") return !args.some((a) => a.startsWith("--pre"));
+  return true;
+}
+
+/**
+ * True when `line` only reads: every command in it is a listed reader by its bare name, joined by
+ * `|`, `&&`, `||`, `;` or a newline, with no redirection but to `/dev/null` or `2>&1`. False for
+ * anything else, and for anything this cannot split whole.
+ */
+export function readOnlyCommand(line: string): boolean {
+  const all = tokens(line);
+  if (!all || all.length === 0) return false;
+  const parts: Token[][] = [[]];
+  for (const t of all) {
+    if ("op" in t && ["|", "||", "&&", ";"].includes(t.op)) parts.push([]);
+    else parts[parts.length - 1]!.push(t);
+  }
+  // Only a `;` (or a newline) may end the line with nothing after it.
+  const last = all[all.length - 1]!;
+  if (parts[parts.length - 1]!.length === 0 && "op" in last && last.op === ";") parts.pop();
+  return parts.every((part) => {
+    const words = commandWords(part);
+    return !!words && reads(words);
+  });
+}
