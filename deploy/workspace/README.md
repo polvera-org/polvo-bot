@@ -1465,24 +1465,32 @@ takes) a backup holds the database and the user data that cannot be rebuilt, and
 (manifest `format=polvo-volume-backup/2`, `scope=data`). It leaves out the build output and
 caches that made a backup of the whole volume take many minutes and gigabytes:
 
-| In a default backup | Left out: rebuilt, fetched again, or this disk's own |
+| In a default backup | Left out, and only on the install |
 | --- | --- |
-| The database (`db.dump` or `sqlite.tar`) | Agent homes, `agent-home/`: build output (`target*/`, `node_modules/`), `.cargo`, `rustup`, `.npm`, `.cache`, downloads, the CLIs' settings and conversations |
-| Agents' memory, `memory/` | Session checkouts, `checkouts/`, and scratch folders, `scratch/` |
-| Published pages, `pages/` (not unfinished uploads, `pages/staging/`) | Workspace mirrors, `repos/` (copies of their source) |
-| The legacy permission-rules files, `policy/` | Pull requests' review caches, `untrusted-cache/`, and sandbox slots, `untrusted/` |
-| What harnesses keep across runs, `harness-state/` | Run folders, `runs/`; the server's working files, `tools/`, `harness-login/`, `ops/`, `tmp/`; `held-uids.jsonl` (the uids that still own folders on this disk, so it stays with them) |
-| The known SSH hosts, `known_hosts` | |
+| The database (`db.dump` or `sqlite.tar`) | Agent homes, `agent-home/`: build output (`target*/`, `node_modules/`), `.cargo`, `rustup`, `.npm`, `.cache`, downloads, and the CLIs' settings, sign-ins and conversations |
+| Agents' memory, `memory/` | Session checkouts, `checkouts/` (but their attachments): the agents' work, commits not pushed yet included |
+| Published pages, `pages/` (not unfinished uploads, `pages/staging/`) | Workspace mirrors, `repos/` (copies of their source, with the agents' unpushed branches) |
+| The legacy permission-rules files, `policy/` | Build output and caches in scratch folders: `node_modules`, `target`, `.cache`, `.npm`, `.venv`, `__pycache__` at any depth |
+| What harnesses keep across runs, `harness-state/` | Pull requests' review caches, `untrusted-cache/`, and sandbox slots, `untrusted/` |
+| The known SSH hosts, `known_hosts` | Run folders, `runs/`; the server's working files, `tools/`, `harness-login/`, `ops/`, `tmp/` |
+| Scratch folders of chats without a workspace, `scratch/` (agents save files for you there) | `held-uids.jsonl` (the uids that still own folders on this disk, so it stays with them) |
+| Chat attachments, `checkouts/<space>/<session>/.polvo/attachments/` | |
 
-Restoring a default backup puts the database and those folders back as they were, and leaves the
-rest of the data volume on this install as it is: the agent homes, checkouts and mirrors there
-are the one copy of them, and the next run rebuilds or fetches what it needs. That makes a default
-backup the way back on the same install. It is not a way to move: the CLIs' conversations in the
-agent homes and commits an agent has not pushed (in its checkout and the mirror) are only on the
-install. To move polvo to another machine, take
+Restoring a default backup puts the database and the left column back as they were. That clears
+`pages/staging/` and the build output in scratch folders too, which were not in the backup. It
+leaves the rest of the data volume on this install as it is: the agent homes, checkouts and
+mirrors there are the one copy of them, and the next run rebuilds or fetches what it needs. An
+attachments folder goes back into its checkout only when the checkout and its `.polvo` are there,
+and are folders, not links. The folders in `repos/`, `checkouts/` and `agent-home/` of a space
+the restored database does not have (made after the backup) would be left to whichever space gets
+their run user's uid next, so they move to `orphaned-before-restore-<time>/` at the volume's top,
+root's alone (`0700`), together with attachments that found no checkout; the restore names each
+and prints the command that removes the folder. That makes a default backup the way back on the
+same install. It is not a way to move: what the right column calls only on the install is in no
+default backup. To move polvo to another machine, take
 `polvo backup --full`: the whole data volume, as every backup was before (manifest
-`format=polvo-volume-backup/1`, `scope=full`), but `runs/`, `tmp/` and a leftover
-`db-restore-copy.*/`, the pull requests' review caches in `untrusted-cache/` (up to gigabytes; a
+`format=polvo-volume-backup/1`, `scope=full`), but `runs/`, `tmp/`, a leftover
+`db-restore-copy.*/`, `restore-stage.*/` and `orphaned-before-restore-*/`, the pull requests' review caches in `untrusted-cache/` (up to gigabytes; a
 restore has none, and the next review builds its own), and the tool homes under `agent-home/*/`:
 `.local`, `.cargo/bin`, `.cargo/registry`, `.cargo/git`, `go` and `tool-cache`, which are
 reinstallable. A restore of a full backup replaces the whole volume. A `restore.sh` from before
@@ -1535,7 +1543,8 @@ whether this install's key matches, and `agent_sign_ins=left-out|included`.
 members (`manifest`, `data.tar.gz`, `db.dump` or `sqlite.tar`, `secrets.env`), each once and each a
 plain file (a link, folder or device is refused); refuses a manifest whose `format` and `scope`
 are not 1 and `full` (or none) or 2 and `data`, and a default backup's data archive with anything
-outside the folders it holds; refuses a backup of the other database, and a
+outside the folders it holds, its top folder (`./`), a hard link, a device, or a link inside the
+attachments; refuses a backup of the other database, and a
 `sqlite.tar` holding anything but `manifest.json`, `polvo.db` and `spaces/<schema>.db` files;
 refuses a backup made by a newer polvo than the install's (upgrade first); from `secrets.env` takes exactly
 one `CREDENTIALS_MASTER_KEY` and one `BETTER_AUTH_SECRET` of 64 hex each (else it refuses the
@@ -1561,9 +1570,11 @@ saved logins will be readable; asks you to type `restore` (`--yes` skips that, f
 - **Postgres**: renames the database aside (`polvo_before_restore_<time>`, kept, the command to
   drop it is printed) and loads the dump, putting the old one back when that fails.
 
-It then, for a full backup, empties the data volume (but `db/` and `db.before-restore-*/`), or for
-a default one removes only `memory/`, `pages/`, `policy/`, `harness-state/` and `known_hosts`, and
-unpacks into it; with `secrets.env`, puts those two keys and nothing else into `polvo.env`
+It then, for a full backup, empties the data volume (but `db/` and `db.before-restore-*/`) and
+unpacks into it, or for a default one unpacks into a new folder `restore-stage.<time>.<pid>/`,
+moves the folders of spaces the restored database does not have aside (above), replaces
+`memory/`, `pages/`, `policy/`, `harness-state/`, `known_hosts` and `scratch/` with the archive's,
+puts the attachments back, and removes the new folder; with `secrets.env`, puts those two keys and nothing else into `polvo.env`
 (the old file kept as `polvo.env.before-restore-<time>`; everyone signs in again); starts the
 stack, waits for `/health` and runs `polvo verify` (a failure stops the stack, exit 5). The
 restore needs the same `POLVO_AGENT_POOL` as the backup (numeric owners).
@@ -1600,7 +1611,8 @@ and deletes the volumes only after you type `delete`,
 or with `--yes`, and only a volume whose `org.polvera.polvo.install` label is this install's id.
 A volume without it (made before labels, or by something else) is kept, and the command to delete
 it yourself is printed.
-Backup files are never touched. It never removes the install dir (it holds
+Backup files are never touched; a default one holds the database and user data only, so to keep
+the agent homes, checkouts and mirrors too, take `polvo backup --full` before. It never removes the install dir (it holds
 `CREDENTIALS_MASTER_KEY`, the only key to backups made without secrets) or the runtime; it prints
 how (`rm -rf <dir>`; for a Colima it installed, `colima delete polvo` and
 `brew uninstall colima docker docker-compose`).
@@ -1635,10 +1647,14 @@ left (the refusal, `--delete-orphan-volumes` and what it keeps), hostile `--vers
 above the current folder of a piped script, a release's `install.sh` inside a clone, a route over
 the subnet, the `POLVO_TTY` hook, release mode (built-in sums, the new version's sums,
 `SHA256SUMS`, the signature with and without `gh`, no digest), backup (the database and the user
-data by default, the build output, caches, agent homes, checkouts and mirrors left out, an install
-with none of the user data yet; `--full`, its sign-in files left out), restore of each scope (a
-default one leaves the rest of the volume as it is; the safety backup of the same scope; an entry
-outside the user data or a format and scope no backup has, refused),
+data by default, scratch folders without their build output, attachments, the build output,
+caches, agent homes, checkouts and mirrors left out, an attachments folder behind a link not
+followed, an install with none of the user data yet; `--full`, its sign-in files left out),
+restore of each scope (a default one leaves the rest of the volume as it is, puts attachments back
+in place, keeps those behind a link or without a checkout aside, moves the folders of spaces the
+database does not have aside, on SQLite and Postgres; the safety backup of the same scope; an
+entry outside the user data, the top folder, a hard link, a link in the attachments, or a format
+and scope no backup has, refused),
 restore (extra keys in `secrets.env`, a link member, a doubled member, a newer backup, a failed
 account count), SQLite backup and restore (db-backup through a running and a stopped stack, `db/`
 out of the data archive, db-user-count, db-restore and a failed one, a backup of the other
