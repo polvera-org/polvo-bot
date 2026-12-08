@@ -154,7 +154,7 @@ export function createStreamOps(
       const snap = a.estimator.snapshot();
       a.turns = Math.max(a.turns, snap.turns);
       // A subscription run's own tokens are not billed: only real money reaches its meter.
-      a.meter.setOwn(isSubscription(a.billing) ? 0 : snap.costMicrousd, snap.estimated);
+      a.meter.setOwn(isSubscription(a.billing) ? 0 : snap.costMicrousd, snap.estimated, snap.tier);
     }
     emitUsage(a, false);
   }
@@ -185,7 +185,10 @@ export function createStreamOps(
     a.log.append(body);
   }
 
-  /** Stores the cost so far and rolls what is new up to every ancestor (DEL-5). */
+  /**
+   * Stores the cost so far and rolls what changed up to every ancestor (DEL-5): down too, when a
+   * better figure replaced the engine's guess.
+   */
   async function checkpoint(a: Active): Promise<void> {
     if (!a.estimator || !a.meter) return;
     const snap = a.estimator.snapshot();
@@ -201,8 +204,8 @@ export function createStreamOps(
       inputTokens: snap.inputTokens,
       outputTokens: snap.outputTokens,
     });
-    if (delta > 0 && a.run.parentRunId) await addDelegatedCost(a.space, a.run.id, delta);
-    if (delta > 0) {
+    if (delta !== 0 && a.run.parentRunId) await addDelegatedCost(a.space, a.run.id, delta);
+    if (delta !== 0) {
       let up = a.run.parentRunId;
       while (up) {
         const ancestor = active.get(up);

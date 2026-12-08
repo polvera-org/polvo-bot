@@ -844,7 +844,7 @@ describe("crabagent", () => {
     mountApp("/plugins/crabagent");
     await screen.findByRole("heading", { level: 1, name: /crabagent/ });
     expect(screen.getByText(/An API key is always pay per use/)).toBeInTheDocument();
-    expect(screen.getByText(/The cost is exact only with Anthropic/)).toBeInTheDocument();
+    expect(screen.getByText(/With OpenRouter the cost is what OpenRouter says it billed/)).toBeInTheDocument();
     expect(screen.getByText(/always billed per use by that provider/)).toBeInTheDocument();
   });
 

@@ -39,6 +39,7 @@ import {
   crabagentClassifyError,
   crabagentCompaction,
   crabagentCost,
+  crabagentUsage,
   crabagentDescribe,
   crabagentProfile,
   crabagentStopMessage,
@@ -461,12 +462,41 @@ describe("cost", () => {
     expect(crabagentCost({ cost: { amount: 0.75, currency: "USD" } })).toBeNull();
   });
 
-  it("any other provider reports none, so the engine estimates", async () => {
-    expect(capabilitiesOf("opencode").cost).toBe("none");
-    expect(capabilitiesOf("anthropic").cost).toBe("exact");
-    const req = request({ turn: [usage({ sessionUsd: 0.75, runUsd: 0.25 }), ...FAKE_ACP_TURNS.reply] });
+  it("OpenRouter: what OpenRouter billed the run (crabagent reads its `usage.cost`)", async () => {
+    expect(capabilitiesOf("openrouter").cost).toBe("exact");
+    const req = request({ turn: [usage({ sessionUsd: 0.75, runUsd: 0.031 }), ...FAKE_ACP_TURNS.reply] });
     const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "cost")).toEqual([{ kind: "cost", microusd: 31_000, mode: "total", estimated: false }]);
+  });
+
+  it("any other provider reports none, so the engine estimates", async () => {
+    for (const provider of ["opencode", "openai", "openai-compatible"] as const) expect(capabilitiesOf(provider).cost).toBe("none");
+    expect(capabilitiesOf("anthropic").cost).toBe("exact");
+    const profile = profileOf({ provider: "opencode" });
+    const req = request({ profile, request: { model: "kimi-k3" }, turn: [usage({ sessionUsd: 0.75, runUsd: 0.25 }), ...FAKE_ACP_TURNS.reply] });
+    const { events } = await run(req, { profile });
     expect(events.filter((e) => e.kind === "cost")).toEqual([]);
+  });
+});
+
+describe("tokens", () => {
+  // What crabagent answers `session/prompt` with (`usage_json`, crates/sandcrab-agent/src/acp/map.rs):
+  // `inputTokens` are the uncached prompt tokens; cache reads and writes are counted apart.
+  const answer = { inputTokens: 8, outputTokens: 2033, cachedReadTokens: 41_500, cachedWriteTokens: 9_300, totalTokens: 52_841 };
+
+  it("input is every token the model read: uncached, cache reads and cache writes", async () => {
+    const req = request({ turn: [say("Done."), { stop: "end_turn", usage: answer }] });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "usage")).toEqual([
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, mode: "total" },
+    ]);
+  });
+
+  it("reads an answer without the cache counts, and none without the plain ones", () => {
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2 })).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: -1, cachedWriteTokens: "3" })).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(crabagentUsage({ outputTokens: 2, cachedReadTokens: 5 })).toBeNull();
+    expect(crabagentUsage({ inputTokens: 10 })).toBeNull();
   });
 });
 

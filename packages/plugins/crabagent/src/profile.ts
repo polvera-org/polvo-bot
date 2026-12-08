@@ -272,13 +272,16 @@ export interface CrabagentProfileOptions {
   contextWindow?: number | null;
 }
 
+/** The providers whose runs crabagent gives a cost for (`_meta.sandcrab.runCostUsd`). */
+const costReported = (provider: CrabagentProvider): boolean => provider === "anthropic" || provider === "openrouter";
+
 export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities {
   return {
     resume: true,
     tools: true,
-    // crabagent prices Anthropic's models only (`usage_update.cost`); any other has no cost, and
-    // the engine estimates.
-    cost: provider === "anthropic" ? "exact" : "none",
+    // crabagent prices Anthropic's models itself and passes on what OpenRouter says it billed
+    // (`usage.cost`); any other provider has no cost, and the engine estimates.
+    cost: costReported(provider) ? "exact" : "none",
     usage: true,
     textDeltas: true,
     images: false,
@@ -469,6 +472,22 @@ export function crabagentCost(update: Record<string, unknown>): number | null {
   return typeof meta.runCostUsd === "number" && Number.isFinite(meta.runCostUsd) ? meta.runCostUsd : null;
 }
 
+const tokenCount = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+
+/**
+ * The run's tokens from crabagent's `session/prompt` answer (`usage_json`): `inputTokens` are the
+ * uncached prompt tokens, and the cache reads and writes (`cachedReadTokens`,
+ * `cachedWriteTokens`) are counted apart. Input is all three: every token the model read. Null
+ * without the plain counts.
+ */
+export function crabagentUsage(usage: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
+  const input = tokenCount(usage.inputTokens);
+  const output = tokenCount(usage.outputTokens);
+  if (input === null || output === null) return null;
+  const cached = (tokenCount(usage.cachedReadTokens) ?? 0) + (tokenCount(usage.cachedWriteTokens) ?? 0);
+  return { inputTokens: input + cached, outputTokens: output };
+}
+
 /** Loopback (the model proxy, polvo's MCP server) never goes through the egress proxy. */
 const NO_PROXY = "127.0.0.1,localhost";
 
@@ -560,7 +579,6 @@ export function crabagentRunRefusal(o: CrabagentProfileOptions, req: RunRequest)
 }
 
 export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
-  const anthropic = o.provider === "anthropic";
   const routed = crabagentRouteOf(o) !== null;
   const own = isOwnSandbox(o.backend);
   return {
@@ -600,7 +618,8 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     }),
     appTool: crabagentAppTool,
     describe: crabagentDescribe,
-    ...(anthropic ? { cost: crabagentCost } : {}),
+    usage: crabagentUsage,
+    ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
     stopMessage: crabagentStopMessage,
     classifyError: crabagentClassifyError,
