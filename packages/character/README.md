@@ -44,7 +44,7 @@ const style = await getStyle(styleIdFor(agent.characterStyle)); // unknown or ab
 const stored = agent.characterLook as Look | null; // the JSON column, as saved
 // a look saved for another style (a legacy `polvo` or `dither` row) is not read
 const look =
-  stored?.style === style.id ? stored : style.defaultLook(agent.avatarSeed ?? agent.name);
+  stored?.style === style.id ? stored : style.defaultLook(agentSeed(agent));
 
 const picture = style.avatar(look, 40); // { kind: "svg", markup } or { kind: "image", url }
 
@@ -56,6 +56,10 @@ handle.attend?.([x, y]); // the pointer in the drawing's 100 x 100 space; null l
 handle.resize(); // after the element changes size
 handle.dispose(); // no timer, frame or GL context left
 ```
+
+`agentSeed` is the web app's helper (`apps/web/src/lib/agents.ts`, built on `avatarSeedOf` from
+`@polvo/shared`): the trimmed `avatarSeed`, else the slug. Draw every agent from it, never from
+`avatarSeed ?? name`, so one agent has one face on every screen.
 
 `svg` markup draws with the `--polvo-char-*` tokens, so put it into the page; it does not work as
 an `<img>` source. A heavy style registers a loader (`registerStyle({ id, name, load })`) and is
