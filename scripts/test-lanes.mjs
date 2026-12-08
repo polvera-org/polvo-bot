@@ -58,6 +58,16 @@ export function hasSerial(name, serial = SERIAL) {
 }
 
 /**
+ * Whether a package has a serial lane that matters outside the workspace container: a path other
+ * than test/isolation/, whose walls run for real only there (pnpm test:isolation) and skip elsewhere.
+ * CI's test jobs (ci-scope.mjs) run the serial lane only for these; the parallel lane still leaves
+ * every serial path out.
+ */
+export function hasNonIsolationSerial(name, serial = SERIAL) {
+  return (serial[name] ?? []).some((p) => p !== "test/isolation/");
+}
+
+/**
  * Whether a package-relative test file is in the serial lane of `name`. With `name` omitted: of any
  * package (CI passes the union of the paths to every package of a job).
  */
