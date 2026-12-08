@@ -203,9 +203,16 @@ export interface AcpProfile {
   /**
    * The run's input and output tokens from a `session/prompt` answer's `usage`, for an agent whose
    * `inputTokens` leaves out part of what the model read (cache reads and writes counted apart);
-   * null: none. Absent: `inputTokens` and `outputTokens` as they are.
+   * null: none. Absent: `inputTokens` and `outputTokens` as they are. `cacheReadTokens` and
+   * `cacheWriteTokens`: the part of the input read from and written to the prompt cache, which
+   * the engine prices apart (#359).
    */
-  usage?(usage: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null;
+  usage?(usage: Record<string, unknown>): {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  } | null;
   /**
    * The tokens of one model request from a `usage_update`, for an agent that sends one per request;
    * null for an update that is no request (a compaction). Each becomes a `usage` delta, so the run's

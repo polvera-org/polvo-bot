@@ -477,15 +477,24 @@ const tokenCount = (v: unknown): number | null => (typeof v === "number" && Numb
 /**
  * The run's tokens from crabagent's `session/prompt` answer (`usage_json`): `inputTokens` are the
  * uncached prompt tokens, and the cache reads and writes (`cachedReadTokens`,
- * `cachedWriteTokens`) are counted apart. Input is all three: every token the model read. Null
- * without the plain counts.
+ * `cachedWriteTokens`) are counted apart. Input is all three: every token the model read. The
+ * cache reads and writes go with it as such, for their own prices (#359). Null without the plain
+ * counts.
  */
-export function crabagentUsage(usage: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
+export function crabagentUsage(
+  usage: Record<string, unknown>,
+): { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } | null {
   const input = tokenCount(usage.inputTokens);
   const output = tokenCount(usage.outputTokens);
   if (input === null || output === null) return null;
-  const cached = (tokenCount(usage.cachedReadTokens) ?? 0) + (tokenCount(usage.cachedWriteTokens) ?? 0);
-  return { inputTokens: input + cached, outputTokens: output };
+  const read = tokenCount(usage.cachedReadTokens);
+  const write = tokenCount(usage.cachedWriteTokens);
+  return {
+    inputTokens: input + (read ?? 0) + (write ?? 0),
+    outputTokens: output,
+    ...(read !== null ? { cacheReadTokens: read } : {}),
+    ...(write !== null ? { cacheWriteTokens: write } : {}),
+  };
 }
 
 /**

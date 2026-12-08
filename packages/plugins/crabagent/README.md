@@ -150,7 +150,8 @@ The template (`template`, default `ts-dev`; `libkrun` and `docker` only) needs t
 | --- | --- |
 | `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
 | `apiKey` | secret: the provider's key |
-| `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-5.4-mini` (OpenAI). Empty: a short list per provider (`src/models.ts`; OpenRouter's is those two) |
+| `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
+| `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
 | `baseUrl` | required for `openai-compatible`; another address for the presets; ignored for `anthropic` |
 | `backend` | Advanced: `polvo` (default), `libkrun` or `docker` |
 | `template` | Sandcrab template, default `ts-dev` (`libkrun`, `docker`) |
@@ -368,21 +369,73 @@ without one the run has no cost event and the engine estimates it from the token
 does for every other provider (`cost: "none"`). A run that never reached the model (refused before
 it started) costs nothing and stores no tokens.
 
+Where each provider's figure comes from:
+
+| Provider | Run's cost |
+| --- | --- |
+| `openrouter` | what OpenRouter billed (`runCostUsd`); without it, the estimate at the list prices below |
+| `anthropic` | crabagent's own list-price figure (`runCostUsd`); without it, the estimate |
+| `openai`, `opencode` | the engine's estimate from the run's tokens and the model's list price |
+| `openai-compatible` | the engine's estimate at the price in `modelPrices`, else $15 in / $75 out; no list price |
+
+### Prices
+
+The models in `src/models.ts` carry the provider's list price in USD per million tokens, read
+from its public pricing page on 2026-12-08 (`CRABAGENT_PRICED_AT`, `price.pricedAt`); each list
+names its page in a comment. Cache writes are at the shortest cache's price (OpenAI 30 minutes,
+Anthropic 5 minutes).
+
+| Provider | Model | Input | Cache read | Cache write | Output | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| `openai` | `gpt-6.2-sol` | 2.00 | 0.10 | 2.50 | 10.00 | developers.openai.com/api/docs/pricing |
+| `openai` | `gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 | same |
+| `openai` | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 | same |
+| `opencode` | `kimi-k3` | 3.00 | 0.30 | 3.00 | 15.00 | opencode.ai/docs/zen |
+| `openrouter` | `openai/gpt-5.4-nano` | 0.20 | 0.02 | (input) | 1.25 | OpenAI's pricing page |
+| `openrouter` | `anthropic/claude-haiku-5.5` | 0.10 | 0.01 | 0.125 | 0.50 | platform.claude.com/docs/en/about-claude/pricing |
+| `anthropic` | `claude-sonnet-5-5` | 2.00 | 0.10 | 2.50 | 10.00 | same |
+| `anthropic` | `claude-opus-5-5` | 4.00 | 0.20 | 5.00 | 20.00 | same |
+| `anthropic` | `claude-haiku-5-5` | 0.10 | 0.01 | 0.125 | 0.50 | same |
+| `anthropic` | `claude-fable-5-2` | 8.00 | 0.20 | 10.00 | 40.00 | same |
+
+They are the base tier. Known gaps, where the estimate comes in low: OpenAI's models cost twice
+as much for input (1.5 times for output) in a request over 272K input tokens, and Haiku 5.5 five
+times in a request over 100K; the estimate sees the run's tokens, not each request's size. On
+OpenRouter some hosts charge less than the vendor's list price (there the estimate is high, and
+OpenRouter's own figure replaces it whenever it comes).
+
+The owner gives a price for any model in `modelPrices`: it replaces a listed price, and prices an
+id typed in `models` (an OpenAI-compatible server's, a fine-tune). Its `pricedAt` is
+`plugin setting`. A line that does not read as a price, or names a model not in `models`, is not
+used, and health lists it.
+
+A model with neither gets $15 in, $75 out per million tokens (the engine's `FALLBACK_PRICE`,
+packages/engine), with `pricedAt` `no price known`. It carries that price itself, so the engine's
+rule (`priceFor`: the most expensive model of the list) never estimates an unpriced id at a
+cheaper listed neighbour's price. That stays deliberately high: a budget for a model whose price
+polvo does not know stops early rather than late. A run started with no model (`model` null) is
+priced at the dearest model of the list, while crabagent runs the first one.
+
 ### Tokens
 
 crabagent answers `session/prompt` with `usage.inputTokens` (the uncached prompt tokens),
 `cachedReadTokens` and `cachedWriteTokens` counted apart, and `outputTokens`. The run stores as
-its input all three (`crabagentUsage`): every token the model read. The engine's estimate prices
-those stored tokens: crabagent's model lists carry no price, so it uses the engine's deliberately
-high fallback (`FALLBACK_PRICE`, $15 in and $75 out per million tokens), and it errs high, more so
-where the provider charges cache reads less. That total comes at the end of the turn. While the
+its input all three (`crabagentUsage`): every token the model read, with the cache reads and
+writes in it passed on as `cacheReadTokens` and `cacheWriteTokens` of the `usage` event. The
+engine's estimate prices those stored tokens at the model's price (Prices above), the cache reads
+and writes at theirs (`cacheReadMicrousdPerMTok`, `cacheWriteMicrousdPerMTok`; the input price
+where the model has none). That total comes at the end of the turn. While the
 run works, each `usage_update` (one per model answer) adds that request's `used` as a `usage`
 delta (`crabagentRequestUsage`): the provider's count of the request and its answer, all of it
 counted as read, since the update does not split the answer out; a compaction's update adds
 nothing. The first one replaces the engine's guess from the context's growth, which read the whole
 context again on every tool call: crabagent runs an answer's calls in parallel, so a research run
 was charged several reads per request, and reached its budget on that (#402). The answer's total
-then replaces the deltas, lower or not, and the run's cost is that of the total's tokens.
+then replaces the deltas, lower or not, and the run's cost is that of the total's tokens. The
+deltas carry no cache split, so while the run works its requests are priced at the full input
+price: the cost the budget sees errs high until the total comes (sandcrab#55 asks crabagent for
+the split per request). `apps/api/test/crabagent-cost.test.ts` runs one prompt on OpenAI through
+the engine and checks the stored cost against the list price.
 
 ### Checked against OpenRouter
 
@@ -581,7 +634,7 @@ seccomp profile (the image's build checks those with its own smoke test, #303), 
   `/v1/responses` and `/inference/openai/v1/chat/completions` with the key as the bearer, and the
   process's `/proc/<pid>/environ`, stderr and session files held the run's token only. The OpenRouter ids (`openai/gpt-5.4-nano`,
   `anthropic/claude-haiku-5.5`) were checked live by crabagent's gateway probe, not through this
-  plugin; `gpt-5.4-mini` for OpenAI is an example, not checked; `opencode` is built from docs only.
+  plugin; the OpenAI ids are from OpenAI's pricing page, not checked against an account; `opencode` is built from docs only.
 - The cost figures (`cost` is not read for the provider that was run).
 - Health against the real binary: `session/new` starts a sandbox in the background, which the
   check then ends with the process.

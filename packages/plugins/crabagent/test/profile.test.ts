@@ -488,14 +488,16 @@ describe("tokens", () => {
   it("input is every token the model read: uncached, cache reads and cache writes", async () => {
     const req = request({ turn: [say("Done."), { stop: "end_turn", usage: answer }] });
     const { events } = await run(req);
+    // The cache reads and writes inside it are split out, for their own prices (#359).
     expect(events.filter((e) => e.kind === "usage")).toEqual([
-      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, mode: "total" },
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, cacheReadTokens: 41_500, cacheWriteTokens: 9_300, mode: "total" },
     ]);
   });
 
   it("reads an answer without the cache counts, and none without the plain ones", () => {
     expect(crabagentUsage({ inputTokens: 10, outputTokens: 2 })).toEqual({ inputTokens: 10, outputTokens: 2 });
     expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: -1, cachedWriteTokens: "3" })).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: 5 })).toEqual({ inputTokens: 15, outputTokens: 2, cacheReadTokens: 5 });
     expect(crabagentUsage({ outputTokens: 2, cachedReadTokens: 5 })).toBeNull();
     expect(crabagentUsage({ inputTokens: 10 })).toBeNull();
   });
@@ -536,7 +538,7 @@ describe("tokens", () => {
       { kind: "usage", inputTokens: 20_000, outputTokens: 0, mode: "delta" },
       { kind: "usage", inputTokens: 30_000, outputTokens: 0, mode: "delta" },
       { kind: "usage", inputTokens: 12_000, outputTokens: 0, mode: "delta" },
-      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, mode: "total" },
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, cacheReadTokens: 41_500, cacheWriteTokens: 9_300, mode: "total" },
     ]);
   });
 

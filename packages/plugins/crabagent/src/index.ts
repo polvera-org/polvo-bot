@@ -74,6 +74,9 @@ export {
 } from "./recipe.js";
 export {
   modelsFromSetting,
+  modelPricesFromSetting,
+  modelPriceProblems,
+  CRABAGENT_PRICED_AT,
   CRABAGENT_DEFAULT_PROVIDER,
   CRABAGENT_PROVIDER_MODELS,
   CRABAGENT_PROVIDERS,
