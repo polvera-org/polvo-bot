@@ -419,6 +419,17 @@ fix still breaks a check, as anywhere else. With GitHub CI as the check
 (`checksMode: "ci"`) the fix pull request opens ready for review, so CI runs on it. Polvo never
 merges it: once you merge it, the release pull request has the fixes.
 
+The base sync treats such a head the same way. When the base of a release pull request moves on (a
+hotfix on `main`), nothing is merged onto the head: the sync creates the branch `polvo/sync-<number>`
+at the base commit and opens a pull request from it into the head, then comments once on the
+release pull request with a link to it. If that pull request is still open the next time, no second
+one opens: its branch moves forward to the new base commit, never forced (if it cannot, it is left
+as it is). Merge it with a merge commit, so the base's commits keep their history in the head;
+Polvo never merges it and does not review it. If the base conflicts with the head, no pull request
+opens: the release pull request gets one comment naming the two branches and their commits, once
+per head, and you merge and resolve it yourself. Neither is a stop: no "Base not merged" comment
+and no `needs-human` label.
+
 ## The review loop ("Review and fix issues")
 
 Under "Review and fix issues", one pull request goes round a loop until it is ready to merge or
@@ -430,7 +441,8 @@ needs you. Each step is a run you can see on the GitHub screen.
    conflict markers in a merge commit, keeping both sides' intent. A conflict in a lockfile, a
    manifest, CI settings, git hooks or agent settings is never resolved by an agent: it stops and
    comes to you. A merge that lands changes nothing under `.github/` or in dependencies except
-   what the base already had.
+   what the base already had. A head fixes are never pushed onto gets a merge pull request into it
+   instead ([release pull requests](#fixes-on-a-release-pull-request)).
 2. **Review** by Vero, one complete pass ([rounds](#review-rounds-on-one-pull-request)).
 3. **Fix** by Ayan, of every finding it can, landed according to **Fixes go onto**
    ([own pull requests](#fixes-on-pull-requests-polvo-opened) or
