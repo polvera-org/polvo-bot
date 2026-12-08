@@ -20,7 +20,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",
-    "test:affected": "TURBO_SCM_BASE=${TURBO_SCM_BASE:-origin/$(node scripts/default-branch.mjs)} turbo run test --affected --continue",
+    "test:affected": "[ -n \"${TURBO_SCM_BASE:-}\" ] || TURBO_SCM_BASE=origin/$(node scripts/default-branch.mjs) || { echo 'test:affected: set TURBO_SCM_BASE=<ref>' >&2; exit 1; }; export TURBO_SCM_BASE; turbo run test --affected --continue",
     "test:isolation": "node scripts/test-isolation.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
     "lint": "turbo run lint lint:root",
