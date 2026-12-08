@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -452,7 +453,8 @@ test("starts Vite in mock mode on the first free run port, then stops it", async
     assert.equal(r.code, 0, r.stderr);
     const v = JSON.parse(readFileSync(record, "utf8"));
     assert.deepEqual(v.argv, ["--host", "127.0.0.1", "--port", String(base + 1), "--strictPort"]);
-    assert.equal(v.cwd, path.join(root, "apps/web"));
+    // macOS: the tmpdir under /var is a symlink to /private/var, and the child reports the real path.
+    assert.equal(realpathSync(v.cwd), realpathSync(path.join(root, "apps/web")));
     assert.equal(v.VITE_MOCK, "1");
     assert.equal(v.VITE_DEV_API_TARGET, null);
     assert.equal(v.NODE_OPTIONS, "--max-old-space-size=768");
