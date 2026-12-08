@@ -39,6 +39,7 @@ export {
   parseResolvConf,
   parseSandboxNetwork,
   parseStatus,
+  sandboxNetworkBudgetMs,
   procNetAddress,
 } from "./probes.js";
 export type {

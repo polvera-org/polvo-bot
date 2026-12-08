@@ -33,6 +33,7 @@ import {
   parseResolvConf,
   parseSandboxNetwork,
   procNetAddress,
+  sandboxNetworkBudgetMs,
 } from "../../src/isolation/index.js";
 // The two halves of `isolationProof`, private to the folder and its tests.
 import { computerSelfTestPassed, isolationProven } from "../../src/isolation/self-test.js";
@@ -1165,6 +1166,12 @@ describe("the sandbox network probe's parser (#337)", () => {
     // Names only (the old report), or any field missing or of the wrong type: no verdict on state.
     for (const bad of [["lo"], [{ ...LO, flags: undefined }], [{ ...LO, state: 1 }], [{ ...LO, addresses: "x" }], [{ ...LO, name: null }], [{ ...LO, flags: [1] }]])
       expect(() => parseSandboxNetwork(line(bad)), JSON.stringify(bad)).toThrow(/interface/);
+  });
+
+  it("gives the child one allowance per timed step: the interface listing, the self-connect, each target and the relay", () => {
+    // 3 targets + listing + self-connect + relay = 6 allowances, then the start slack.
+    expect(sandboxNetworkBudgetMs(3, 1000, 4000)).toBe(6 * 1000 + 4000);
+    expect(sandboxNetworkBudgetMs(0, 500, 0)).toBe(3 * 500);
   });
 });
 

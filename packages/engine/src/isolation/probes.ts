@@ -263,6 +263,14 @@ const SANDBOX_NETWORK_SCRIPT = [
   "})();",
 ].join("");
 
+/**
+ * The sandbox network child's outer budget: each timed step gets `timeoutMs` (the interface
+ * listing, the self-connect, every target in turn, and the relay), plus `slack` to start.
+ */
+export function sandboxNetworkBudgetMs(targets: number, timeoutMs: number, slack: number): number {
+  return timeoutMs * (targets + 3) + slack;
+}
+
 /** The step's interfaces, every field checked: no state or address is assumed (fail closed). */
 function parseInterfaces(v: unknown): SandboxInterface[] {
   if (!Array.isArray(v)) throw new Error("the sandbox network probe reported no interface list");
@@ -632,9 +640,11 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
         relay: { port: q.relayPort, socket: q.socket },
         nodeBin,
       });
-      // Every target is tried in turn, each within `timeoutMs`. The namespace launcher makes the
-      // step's user namespace, so the drop lets this one child make one.
-      const res = await execAs("sandbox-network", argv, runAs, timeoutMs * (q.targets.length + 2) + slack, true);
+      // The interface listing, the self-connect, every target in turn and the relay each run
+      // within `timeoutMs`. The namespace launcher makes the step's user namespace, so the drop
+      // lets this one child make one.
+      const budget = sandboxNetworkBudgetMs(q.targets.length, timeoutMs, slack);
+      const res = await execAs("sandbox-network", argv, runAs, budget, true);
       if (!res.ok)
         return {
           kind: "failed",

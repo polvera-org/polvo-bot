@@ -1,6 +1,8 @@
 // A network of its own for each sandbox step (docs/plans/sandbox-netns.spike.md). The step runs in
-// a fresh user and network namespace: the only interface is a loopback of its own (so a test
-// server and its client meet), and nothing else is reachable: not the API or its proxies, not
+// a fresh user and network namespace: the only usable interface is a loopback of its own (so a test
+// server and its client meet; with tunnel modules loaded the kernel also adds its fallback devices,
+// tunl0, gre0, sit0 and others, down and without an address, and the boot self-test fails if any
+// is up or addressed), and nothing else is reachable: not the API or its proxies, not
 // Postgres, not the LAN, not the internet, not another slot. A step that may use the registry
 // reaches the egress proxy through a relay inside the namespace, 127.0.0.1:<proxy port> to the
 // proxy's unix socket; the mount namespace is shared, so the socket's path is the same inside.
