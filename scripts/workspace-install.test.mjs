@@ -2455,6 +2455,22 @@ test("#342: a left-out name is printed on one line without control bytes; a file
   assert.match(r.all, new RegExp(`^polvo-backup: WARN: could not read: .*memory/${LIVE}/ori/locked\\.md: (Warning: )?Cannot open`, "m"));
   assert.match(r.all, /^polvo-backup: WARN: backup INCOMPLETE: /m);
   assert.doesNotMatch(r.all, /^polvo-backup: backup ok/m);
+  // A folder find cannot read (a run user's, unreadable here) loses all it holds: it is named the
+  // same way, on its own makes the backup incomplete, and the file inside is not in the archive.
+  const sealed = path.join(vol, `memory/${LIVE}/ori/sealed`);
+  mkdirSync(sealed);
+  writeFileSync(path.join(sealed, "inside.md"), "x");
+  chmodSync(sealed, 0o000);
+  const c = path.join(w.base, "c.tar");
+  r = polvo(w, ["backup", c]);
+  chmodSync(sealed, 0o700);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, new RegExp(`^polvo-backup: WARN: could not read: .*memory/${LIVE}/ori/sealed.*Permission denied`, "m"));
+  assert.doesNotMatch(r.all, /locked\.md/);
+  assert.match(r.all, /^polvo-backup: WARN: backup INCOMPLETE: /m);
+  assert.doesNotMatch(r.all, /^polvo-backup: backup ok/m);
+  assert.ok(!r.all.split("\n").some((l) => /Permission denied/.test(l) && !l.startsWith("polvo-backup: WARN: could not read: ")), r.all);
+  assert.ok(!dataFiles(c).includes(`memory/${LIVE}/ori/sealed/inside.md`), "the unreadable folder's file is in the archive");
 });
 
 test("#342: a full backup restores the whole volume as before, and its safety backup is full too", async () => {

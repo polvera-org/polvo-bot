@@ -1481,8 +1481,8 @@ and named in a warning (`left out <path>`): a fifo, a socket, a device, a link t
 folders above itself (`scratch` pointing elsewhere), or a link in the attachments. Hard links are
 stored as the files they are. The names in those warnings are an agent's, so each is printed on
 one line, in printable ASCII only, at most 200 characters. A file that goes while the backup runs
-(an agent at work) is skipped quietly; one the backup cannot open or read is named (`could not
-read`), and the backup ends with `backup INCOMPLETE` instead of `backup ok`, still with exit code
+(an agent at work) is skipped quietly; a file or a folder the backup cannot open or read is named
+(`could not read`; a folder's whole content is then missing), and the backup ends with `backup INCOMPLETE` instead of `backup ok`, still with exit code
 0, so `polvo upgrade` goes on.
 
 Restoring a default backup puts the database and the left column back as they were. That clears

@@ -163,15 +163,18 @@ SH
   cat <<'SH'
 list() {
   [ $# -eq 0 ] && return 0
+  # Its messages go to their own file: a folder find cannot read is left out with all it holds,
+  # and tar, given only the folder's name (--no-recursion), never sees the gap (below).
   # shellcheck disable=SC2086 # prune is fixed words
   find "$@" \( -path ./pages/staging -o -path './scratch/*' \( -false $prune \) \) -prune -o \
     \( -type d -o -type f -o \( -type l -path './*/*' ! -path './checkouts/*' \) \) -print0 -o \
-    -fprint0 "$t/left"
+    -fprint0 "$t/left" 2>"$t/ferr"
 }
 # An agent chose these names: each printed on one line, printable ASCII only, at most 200 bytes.
 clean() { LC_ALL=C tr -cd '[:print:]\n' | cut -c1-200; }
 t=$(mktemp -d) || exit 2
 : >"$t/left"
+: >"$t/ferr"
 SH
   # tar's options before --files-from: an --exclude after it would not apply. Its messages go to a
   # file, read after it (below).
@@ -183,10 +186,14 @@ rc=$?
 tr '\0\n' '\n?' <"$t/left" | clean | sed 's/^/polvo-backup: WARN: left out /' >&2
 # A name that went between find and tar is the race of an agent at work (--ignore-failed-read
 # skips it); a file tar could not open or read is a real gap: named, and the backup is incomplete.
+# So is a folder find could not read (Permission denied, an I/O error): everything under it is
+# missing. A folder that went while find walked is the same race as a file, and skipped.
+clean <"$t/ferr" | grep -v 'No such file or directory' >"$t/fmsg" || true
+sed 's/^/polvo-backup: WARN: could not read: /' "$t/fmsg" >&2
 clean <"$t/err" | grep -v 'Cannot stat: No such file or directory' >"$t/msg" || true
 grep -E 'Cannot open|Read error' "$t/msg" | sed 's/^/polvo-backup: WARN: could not read: /' >&2
 grep -vE 'Cannot open|Read error' "$t/msg" | sed 's/^/polvo-backup: WARN: /' >&2
-if grep -qE 'Cannot open|Read error' "$t/msg"; then echo "polvo-backup: WARN: INCOMPLETE" >&2; fi
+if [ -s "$t/fmsg" ] || grep -qE 'Cannot open|Read error' "$t/msg"; then echo "polvo-backup: WARN: INCOMPLETE" >&2; fi
 rm -rf -- "$t"
 exit "$rc"
 SH
@@ -325,7 +332,7 @@ volume_backup() {
     # shellcheck disable=SC2086 # USER_DATA is fixed words
     "$docker" run --rm --network none --entrypoint sh "${ro[@]}" "$img" -c "$(user_data_script)" \
       sh $USER_DATA >"$work/data.tar.gz" 2>"$work/err" || rc=$?
-    # Its warnings, cleaned in the container; INCOMPLETE says a file could not be read.
+    # Its warnings, cleaned in the container; INCOMPLETE says a file or folder could not be read.
     grep -vx 'polvo-backup: WARN: INCOMPLETE' "$work/err" >&2 || true
     ! grep -qx 'polvo-backup: WARN: INCOMPLETE' "$work/err" || incomplete=1
   fi
@@ -367,7 +374,7 @@ volume_backup() {
   [[ ! -e $file ]] || die "$file appeared while the backup ran; not replacing it"
   mv -- "$work/archive.tar" "$file"
   if [[ $incomplete -eq 1 ]]; then
-    warn "backup INCOMPLETE: $file ($(du -h "$file" | cut -f1), mode 0600): the files named above could not be read and are not in it; the database and everything else is"
+    warn "backup INCOMPLETE: $file ($(du -h "$file" | cut -f1), mode 0600): the files and folders named above could not be read and are not in it; the database and everything else is"
   else
     log "backup ok: $file ($(du -h "$file" | cut -f1), mode 0600)"
   fi
