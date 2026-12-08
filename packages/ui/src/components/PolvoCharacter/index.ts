@@ -12,7 +12,7 @@ export {
   type PolvoWordmarkProps,
 } from "./PolvoLogo.js";
 // Character styles: the contract every style implements and the registry an app picks from
-// (`polvo` is the one this build ships).
+// (`polvo` and `silhouette` ship in this build).
 export {
   CHARACTER_STATES,
   DEFAULT_STYLE_ID,
@@ -30,6 +30,24 @@ export {
   type Emotion,
   type LazyCharacterStyle,
   type Look as CharacterLook,
+} from "@polvo/character";
+// The `silhouette` style's tables, for pages that show its range (the waitlist's gallery).
+export {
+  SILHOUETTE_COLORS,
+  SILHOUETTE_PRESETS,
+  SILHOUETTE_SHAPES,
+  SILHOUETTE_SHAPE_TABLE,
+  SILHOUETTE_STYLE_ID,
+  followPointer,
+  silhouetteLookOf,
+  silhouetteSpecForSeed,
+  silhouetteStyle,
+  type FollowPointerOptions,
+  type PointerFollow,
+  type PointerPoint,
+  type SilhouetteColor,
+  type SilhouetteShapeId,
+  type SilhouetteSpec,
 } from "@polvo/character";
 export {
   PolvoMotion,

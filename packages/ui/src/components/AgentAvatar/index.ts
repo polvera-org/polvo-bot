@@ -5,6 +5,7 @@ export {
   type AgentAvatarState,
   type AgentAvatarMood,
 } from "./AgentAvatar.js";
+export { AgentCharacter, type AgentCharacterProps } from "./AgentCharacter.js";
 export {
   agentAvatarSpec,
   avatarPresetOf,

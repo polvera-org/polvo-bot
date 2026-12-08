@@ -99,11 +99,37 @@ const options = agents.map((a) => ({
 }));
 ```
 
-For a hero where the character is the centre of attention (it follows the pointer, it speaks), use `PolvoCharacter` with `spec={agentAvatarSpec(seed)}`.
+For a hero where the character is the centre of attention (it follows the pointer, it speaks), use `PolvoCharacter` with `spec={agentAvatarSpec(seed)}`, or `AgentCharacter` (below) for any style.
 
 ## Character styles
 
-`polvo` is the only style this build ships, and the editor no longer offers a choice. The
-`characterStyle` and `characterLook` props stay for the style contract: a style registered with
-`registerStyle` draws its still picture, a lazy one swaps in when it loads. Any other id, such as
-`dither` saved by an older build, draws the octopus.
+This build ships `polvo` (the octopus, the default) and `silhouette` (a familiar flat shape in a
+muted colour, the same ink face on every agent: see the `@polvo/character` README). The editor
+does not offer a choice yet. With `characterStyle="silhouette"` the avatar is that style's still
+picture; any style registered with `registerStyle` works the same, a lazy one swaps in when it
+loads. Any other id, such as `dither` saved by an older build, draws the octopus.
+
+```tsx
+<AgentAvatar seed={agent.avatarSeed ?? agent.name} characterStyle="silhouette" size="sm" />
+```
+
+## AgentCharacter
+
+The same agent drawn live by its style's `mount`: it blinks and moves, shows `state` and
+`emotion`, and with `alive` it notices the pointer (in `silhouette`, the eyes come forward as the
+pointer nears). For a hero; lists use `AgentAvatar`.
+
+| Prop             | Type                                                | Default  | Notes                                                                 |
+| ---------------- | --------------------------------------------------- | -------- | --------------------------------------------------------------------- |
+| `seed`           | `string`                                            | required | the look when none is stored                                          |
+| `name`           | `string`                                            | -        | accessible name (`role="img"`); omit → decorative                     |
+| `size`           | `number`                                            | `96`     | pixels, square; page CSS may set `width`/`height` and it redraws      |
+| `characterStyle` | `string \| null`                                    | `polvo`  | the agent's style                                                     |
+| `characterLook`  | `Record<string, unknown> \| null`                   | -        | that style's stored look; else from the seed                          |
+| `state`          | `"idle" \| "listening" \| "thinking" \| "talking"` | `idle`   |                                                                       |
+| `emotion`        | `Emotion \| null`                                   | `null`   | `happy`, `hello`, `failed`, `needs`, `done`, `sleeping`, `working`    |
+| `alive`          | `boolean`                                           | `false`  | follows the pointer (`followPointer`). Off with motion off, on touch and under 48 px |
+
+```tsx
+<AgentCharacter seed={lead.avatarSeed} characterStyle="silhouette" size={96} alive emotion="hello" name={lead.name} />
+```

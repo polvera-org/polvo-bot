@@ -21,6 +21,21 @@
     height: 100%;
   }
 
+  /* AgentCharacter: a live character in a square the size of the prop */
+  .polvo-agent-character {
+    display: inline-block;
+    width: var(--polvo-agent-character-size, 96px);
+    height: var(--polvo-agent-character-size, 96px);
+    flex: none;
+    line-height: 0;
+    user-select: none;
+  }
+  .polvo-agent-character > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
   .polvo-agent-avatar--xs {
     width: 20px;
     height: 20px;

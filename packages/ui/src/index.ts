@@ -87,6 +87,8 @@ export {
 } from "./components/Avatar/index.js";
 export {
   AgentAvatar,
+  AgentCharacter,
+  type AgentCharacterProps,
   agentAvatarSpec,
   agentAvatarExpression,
   agentAvatarDetail,
