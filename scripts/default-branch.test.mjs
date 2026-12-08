@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { defaultBranch, gitIn } from "./default-branch.mjs";
+import { GIT_TIMEOUT_MS, defaultBranch, gitIn } from "./default-branch.mjs";
 
 const LS_REMOTE = "ref: refs/heads/v0.5.0\tHEAD\n3f2a9c1b7d04aaaaaaaaaaaaaaaaaaaaaaaaaaaa\tHEAD\n";
 
@@ -122,6 +122,19 @@ describe("in a repository", () => {
     const stale = run(clone, "symbolic-ref", "refs/remotes/origin/HEAD");
     assert.equal(stale, "refs/remotes/origin/v0.5.0");
     assert.equal(defaultBranch({ git: gitIn(clone), env: {} }), "v0.6.0");
+  });
+
+  test("a remote that does not answer: ls-remote gives up, the local origin/HEAD answers", () => {
+    assert.equal(GIT_TIMEOUT_MS, 15_000);
+    const clone = path.join(tmp, "clone");
+    const slow = path.join(tmp, "slow");
+    run(tmp, "clone", "-q", "--no-local", clone, slow);
+    const stall = "sleep 20 </dev/null >/dev/null 2>&1; git-upload-pack";
+    run(slow, "config", "remote.origin.uploadpack", stall);
+    const started = Date.now();
+    // The clone it was made from had v0.5.0 checked out: that is its origin/HEAD.
+    assert.equal(defaultBranch({ git: gitIn(slow, { timeout: 500 }), env: {} }), "v0.5.0");
+    assert.ok(Date.now() - started < 5_000, `took ${Date.now() - started} ms`);
   });
 
   test("the CLI prints the branch", () => {

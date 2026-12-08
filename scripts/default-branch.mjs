@@ -18,10 +18,18 @@ import { fileURLToPath } from "node:url";
 /** A plain branch name: no leading dash, no "..", no spaces or control characters. */
 const BRANCH_RE = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]+(?<![./])$/;
 
-/** `git <args>` in a folder: its stdout, or a throw on a non-zero exit. */
-export function gitIn(cwd) {
+/** How long one git call may take: a remote that does not answer must not hang a check. */
+export const GIT_TIMEOUT_MS = 15_000;
+
+/** `git <args>` in a folder: its stdout, or a throw on a non-zero exit or after `timeout` ms. */
+export function gitIn(cwd, { timeout = GIT_TIMEOUT_MS } = {}) {
   return (...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout,
+    });
 }
 
 /** The default branch's name. `git(...args)` returns stdout and throws on failure. */
