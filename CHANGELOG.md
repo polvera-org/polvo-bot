@@ -39,6 +39,10 @@
   planted in front of the agent's `git` and `gh`. pi takes a computer run only through polvo's
   model proxy: with the proxy off, the run is refused, so the provider key never reaches its
   commands (#345).
+- **crabagent and pi drive the browser on the agent's computer.** In a computer run, both run
+  `agent-browser` from their `bash` tool: a live test per harness, with no model spend, has the
+  agent open a page in one command and screenshot it in the next, and checks the picture is the
+  page. A browser the agent does not close still outlives the run for now (#371).
 - **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
   and no cost; it was charged for its prompt. crabagent's runs store every input token the model
   read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their

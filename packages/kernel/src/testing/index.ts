@@ -51,6 +51,18 @@ export {
 } from "./fake-voice.js";
 export { createFakeJobClock, type FakeJobClock } from "./fake-job-clock.js";
 export {
+  AGENT_BROWSER_SHIM,
+  BROWSER_PAGE_RGB,
+  BROWSER_PAGE_TITLE,
+  browserCommands,
+  browserMissing,
+  readPng,
+  serveTestPage,
+  shareOf,
+  type Png,
+  type TestPage,
+} from "./browser.js";
+export {
   FAKE_ACP_PATH,
   FAKE_CAPABILITIES,
   FAKE_CLI_PATH,

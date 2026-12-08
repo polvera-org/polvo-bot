@@ -468,6 +468,21 @@ run's details in the chat show a **Network** section (hosts reached, with counts
 why); **Settings › Security** lists the space's hosts of the last 1 to 30 days (7 by default), with a
 filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
 
+### The browser
+
+A computer run can drive a headless browser: `agent-browser`, first on PATH as the shim
+`/opt/polvo/agent/bin/agent-browser` ([deploy/agent/README.md](../deploy/agent/README.md)), runs
+as the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<slot>` (0700,
+refused if it is not the run user's own). Chrome's own sandbox is off (`--no-sandbox`: the
+container's seccomp profile refuses the namespaces it needs), so the run's OS user, its folders
+and its network are the wall, as for every other command. Pages outside loopback go through the
+egress proxy with the same rules and log: Chrome answers the proxy's `407` with the run's proxy
+credentials (seen against the real proxy; a public page end to end is #374). The shim is on every
+computer run's PATH, whatever the harness. crabagent (`polvo` backend) and pi are checked with a
+live test each: the agent's `bash` opens a loopback page in one call, then screenshots it and
+closes the browser in the next (#371). A browser the agent leaves open outlives the run until the
+run user's sweep (#373).
+
 ### The rules layer is guidance, not a wall
 
 Two root-owned pieces in `/opt/polvo/agent` ([deploy/agent/README.md](../deploy/agent/README.md))

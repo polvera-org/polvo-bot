@@ -27,6 +27,8 @@ export const marketAddItem = z.object({
   name: z.string(),
   /** Already in this space (so adding does not make a second one). */
   inSpace: z.boolean(),
+  /** Agents only: the seed it is drawn from, the same as once added (the space's copy's, if any). */
+  avatarSeed: z.string().nullable().default(null),
 });
 export type MarketAddItem = z.infer<typeof marketAddItem>;
 
@@ -66,7 +68,10 @@ export const marketEntrySchema = z.object({
   /** Plugin ids that must be switched on for it to work. */
   needsPlugins: z.array(z.string()).default([]),
   tags: z.array(z.string()),
-  /** Agents only: seed of the octopus. */
+  /**
+   * Agents only: the seed it is drawn from. The space's copy's once added (its own, else its slug),
+   * else the bundled one an add saves: the face every other screen shows for that agent.
+   */
   avatarSeed: z.string().nullable().default(null),
   /** Exactly what adding it puts in the space, the entry itself first. */
   adds: z.array(marketAddItem).default([]),

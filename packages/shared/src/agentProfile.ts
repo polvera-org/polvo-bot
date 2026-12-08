@@ -35,7 +35,7 @@ export const agentProfilePersonSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   job: z.string(),
-  /** Seed for its octopus; null = seed from the name. */
+  /** The seed it is drawn from (its slug when it has none of its own); draw it with the web's `agentSeed`. */
   avatarSeed: z.string().nullable(),
 });
 export type AgentProfilePerson = z.infer<typeof agentProfilePersonSchema>;

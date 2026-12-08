@@ -106,6 +106,18 @@ function installOf(ctx: MockContext, e: MarketCatalogEntry): MarketInstalledRow 
   return undefined;
 }
 
+/**
+ * As the API's `agentSeedIn`: the seed a catalog agent is drawn from. The space's copy's once added
+ * (its own, else its slug), else the catalog's, which is what an add saves.
+ */
+function agentSeedIn(ctx: MockContext, key: string): string {
+  const e = catalogEntry(key);
+  const row = e ? installOf(ctx, e) : undefined;
+  const own = e && row ? (recordOf(ctx, e, row.installedId) as AgentRow | undefined) : undefined;
+  if (own) return own.avatarSeed?.trim() || own.slug;
+  return e?.avatarSeed?.trim() || slugOf(key);
+}
+
 const graphJson = (nodes: AutomationNode[], edges: unknown[]) => JSON.stringify({ nodes, edges });
 
 function isEdited(ctx: MockContext, e: MarketCatalogEntry, row: MarketInstalledRow): boolean {
@@ -149,10 +161,19 @@ function leadAddsOf(ctx: MockContext, e: MarketCatalogEntry): MarketAddItem[] | 
   const skills = lead.skillIds.flatMap((k): MarketAddItem[] => {
     const s = catalogEntry(k);
     return s && s.kind === "skill" && !installOf(ctx, s)
-      ? [{ kind: "skill", entryId: s.id, name: s.name, inSpace: false }]
+      ? [{ kind: "skill", entryId: s.id, name: s.name, inSpace: false, avatarSeed: null }]
       : [];
   });
-  return [{ kind: "agent", entryId: lead.id, name: lead.name, inSpace: false }, ...skills];
+  return [
+    {
+      kind: "agent",
+      entryId: lead.id,
+      name: lead.name,
+      inSpace: false,
+      avatarSeed: agentSeedIn(ctx, lead.id),
+    },
+    ...skills,
+  ];
 }
 
 function toDto(ctx: MockContext, e: MarketCatalogEntry): MarketEntryDto {
@@ -163,7 +184,13 @@ function toDto(ctx: MockContext, e: MarketCatalogEntry): MarketEntryDto {
   const on = enabledPluginIds(ctx);
   const adds = installSet(e.id).map((id): MarketAddItem => {
     const x = catalogEntry(id) as MarketCatalogEntry;
-    return { kind: x.kind, entryId: x.id, name: x.name, inSpace: !!installOf(ctx, x) };
+    return {
+      kind: x.kind,
+      entryId: x.id,
+      name: x.name,
+      inSpace: !!installOf(ctx, x),
+      avatarSeed: x.kind === "agent" ? agentSeedIn(ctx, x.id) : null,
+    };
   });
   const withLead = leadAddsOf(ctx, e);
   if (withLead)
@@ -181,7 +208,7 @@ function toDto(ctx: MockContext, e: MarketCatalogEntry): MarketEntryDto {
     pluginId: e.pluginId,
     needsPlugins: e.needsPlugins,
     tags: e.tags,
-    avatarSeed: e.avatarSeed,
+    avatarSeed: e.kind === "agent" ? agentSeedIn(ctx, e.id) : null,
     adds,
     addsText: leadName
       ? `${addsText(e.id)} Your space has no main agent, so it also adds ${leadName} as your main agent.`
@@ -579,7 +606,7 @@ function contentOf(ctx: MockContext, e: MarketCatalogEntry): MarketContent {
     edges: t.automation.edges,
     agents: e.agentIds.map((k) => {
       const a = catalogEntry(k);
-      return { entryId: k, name: a?.name ?? k, avatarSeed: a?.avatarSeed ?? slugOf(k) };
+      return { entryId: k, name: a?.name ?? k, avatarSeed: agentSeedIn(ctx, k) };
     }),
   };
 }

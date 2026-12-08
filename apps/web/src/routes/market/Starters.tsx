@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import { useApplyMarketTeam, type MarketEntry, type MarketExtras } from "../../api";
+import { agentSeed } from "../../lib/agents";
 import { blockedBy, listingPath, sentence } from "./lib";
 import { momentFor, useAddEntry, type Moment } from "./useAdd";
 
@@ -114,7 +115,7 @@ export function Starters({
               <span className="mk-pick__body">
                 {/* each in its own look; the ones you picked look pleased */}
                 <AgentAvatar
-                  seed={p.entry.avatarSeed ?? p.entry.name}
+                  seed={agentSeed(p.entry)}
                   size={44}
                   mood={picked.includes(p.entryId) ? "happy" : undefined}
                 />
