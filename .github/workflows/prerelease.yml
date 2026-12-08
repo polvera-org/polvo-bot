@@ -367,14 +367,14 @@ jobs:
             done | sort -k1,1 -k2,2nr)
           doomed=()
           for xyz in $(printf '%s\n' "$list" | awk 'NF { print $1 }' | sort -u); do
-            keep=$KEEP
+            n_keep=$KEEP
             # The version is released: its builds go 14 days after the release.
             published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$xyz" --jq .published_at 2>/dev/null || true)
             if [ -n "$published" ] && [ "$published" != null ]; then
               age=$(( (now - $(date -u -d "$published" +%s)) / 86400 ))
-              [ "$age" -lt "$FINAL_DAYS" ] || keep=0
+              [ "$age" -lt "$FINAL_DAYS" ] || n_keep=0
             fi
-            while read -r v; do doomed+=("$v"); done < <(printf '%s\n' "$list" | awk -v x="$xyz" -v k="$keep" '$1 == x { if (++i > k) print $3 }')
+            while read -r v; do doomed+=("$v"); done < <(printf '%s\n' "$list" | awk -v x="$xyz" -v k="$n_keep" '$1 == x { if (++i > k) print $3 }')
           done
           if [ "${#doomed[@]}" = 0 ]; then
             echo "Nothing to prune." >> "$GITHUB_STEP_SUMMARY"
