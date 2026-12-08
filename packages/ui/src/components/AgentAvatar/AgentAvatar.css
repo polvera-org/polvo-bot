@@ -22,8 +22,9 @@
     height: 100%;
   }
 
-  /* a state's badge (needs you, done, failed) over the top right; it may reach past the edge */
-  .polvo-agent-avatar__badge {
+  /* a state's badge (needs you, done, failed) over the top right; it may reach past the edge.
+     Two classes, so it beats the picture's `> svg` rule above. */
+  .polvo-agent-avatar > .polvo-agent-avatar__badge {
     position: absolute;
     top: -4%;
     right: -4%;
