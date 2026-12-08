@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_RUN_LIMITS } from "@polvo/kernel";
-import type { HarnessModel } from "@polvo/kernel";
+import type { HarnessEvent, HarnessModel } from "@polvo/kernel";
 
 import {
   BUDGET_END,
@@ -150,10 +150,42 @@ describe("createCostEstimator: three tiers", () => {
   it("tier 3: before any turn event the context counts once; a context event resets the count", () => {
     const e = createCostEstimator({ models: [], model: null });
     e.seed("y".repeat(4_000_000)); // 1M tokens at the fallback price
+    e.observe({ kind: "text", messageId: "m1", text: "", delta: true }); // the model answers
     expect(e.snapshot().costMicrousd).toBe(FALLBACK_PRICE.inputMicrousdPerMTok);
     e.observe({ kind: "context", usedTokens: 1000, limitTokens: null });
     e.observe({ kind: "turn", n: 1 });
     expect(e.snapshot().inputTokens).toBe(1000);
+  });
+
+  it("tier 3: nothing reached the model (a run refused or failed before it started): no tokens, no cost", () => {
+    const e = createCostEstimator({ models: [], model: null });
+    e.seed("p".repeat(36_912)); // 9,228 tokens of prompt and instructions
+    e.observe({ kind: "conversation", id: "c1" });
+    e.observe({ kind: "error", message: "cannot take a computer run yet", fatal: true, retry: false });
+    expect(e.snapshot()).toEqual({
+      costMicrousd: 0,
+      estimated: true,
+      tier: "engine",
+      turns: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+  });
+
+  it("tier 3: any sign of the model at work counts the prompt once", () => {
+    const signs: HarnessEvent[] = [
+      { kind: "turn", n: 1 },
+      { kind: "text", messageId: "m", text: "", delta: true },
+      { kind: "tool", callId: "c", name: "Bash", phase: "start", origin: "harness", summary: "" },
+      { kind: "context", usedTokens: 1000, limitTokens: null },
+      { kind: "result", ok: false, text: "", stopReason: "error" },
+    ];
+    for (const sign of signs) {
+      const e = createCostEstimator({ models, model: "small" });
+      e.seed("p".repeat(4000));
+      e.observe(sign);
+      expect(e.snapshot().inputTokens, sign.kind).toBe(1000);
+    }
   });
 });
 
@@ -214,6 +246,32 @@ describe("caps and the run meter", () => {
     expect(capped).toEqual([{ spent: 1000, state: "capped", endReason: "budget" }]);
     expect(m.state()).toMatchObject({ remainingMicrousd: 0, estimated: true });
     expect(BUDGET_END).toEqual({ state: "capped", endReason: "budget" });
+  });
+
+  it("a figure from a better source replaces the engine's guess, even a lower one", () => {
+    const m = createRunMeter({ capMicrousd: 10_000_000 });
+    m.setOwn(900_000, true, "engine"); // context growth at the fallback price
+    expect(m.setOwn(800_000, true, "engine").ownMicrousd).toBe(900_000); // a guess never goes down
+    expect(m.setOwn(40_000, true, "tokens").ownMicrousd).toBe(40_000); // the harness's tokens
+    expect(m.setOwn(30_000, true, "tokens").ownMicrousd).toBe(40_000);
+    expect(m.setOwn(35_000, false, "reported").ownMicrousd).toBe(35_000); // what it was billed
+    expect(m.setOwn(50_000, true, "engine").ownMicrousd).toBe(35_000); // never back to a guess
+    expect(m.setOwn(36_000, false, "reported")).toMatchObject({ ownMicrousd: 36_000, spentMicrousd: 36_000 });
+  });
+
+  it("a cap reached on a guess stays reached when a better figure comes in lower", () => {
+    const capped: number[] = [];
+    const m = createRunMeter({ capMicrousd: 1000, onCap: (s) => capped.push(s.spentMicrousd) });
+    expect(m.setOwn(1200, true, "engine").capped).toBe(true);
+    expect(m.setOwn(300, true, "tokens")).toMatchObject({ capped: true, spentMicrousd: 300 });
+    expect(capped).toEqual([1200]);
+  });
+
+  it("a delegated figure that comes in lower is taken off again, never below 0", () => {
+    const m = createRunMeter({ capMicrousd: 10_000 });
+    m.addDelegated(900);
+    expect(m.addDelegated(-700).delegatedMicrousd).toBe(200);
+    expect(m.addDelegated(-500).delegatedMicrousd).toBe(0);
   });
 
   it("a cap of 0 fires only once real money is spent; a paid call does not fit", () => {

@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_RUN_LIMITS, defineTool } from "@polvo/kernel";
 import type { RunEvent } from "@polvo/kernel";
-import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import { FAKE_MODELS, assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import {
   agentSpendSince,
@@ -16,6 +16,7 @@ import {
 } from "@polvo/db";
 import { z } from "zod";
 
+import { priceFor, tokensCost } from "../../src/index.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { handOff, startTeam } from "../delegation/support.js";
@@ -184,6 +185,46 @@ describe.skipIf(!reachable)("subscription billing", () => {
     const last = usages(await t.events(sent.runId)).at(-1);
     expect(last).toMatchObject({ costMicrousd: run.costMicrousd });
     expect(last && "apiEquivalentMicrousd" in last).toBe(false);
+  });
+
+  it("a run refused before it started records no tokens and no cost", async () => {
+    const agent = await t.agent({ harness: "fake" });
+    const since = new Date(Date.now() - 60_000);
+    const spaceBefore = await spaceSpendSince(t.space, since);
+    // What a harness's `failedHandle(message, prepared, { retry: false })` sends (acp `noComputer`).
+    metered.script([
+      { emit: { kind: "error", message: "fake cannot take a computer run yet", fatal: true, retry: false } },
+      { exit: { code: null, signal: null, stderrTail: "" } },
+    ]);
+    // A long prompt: the engine's guess would have counted it as read.
+    const sent = await begin(t, agent.id, "x".repeat(40_000));
+    expect(await t.done(sent.runId)).toMatchObject({ state: "failed", costMicrousd: 0 });
+    const run = (await getRun(t.space, sent.runId))!;
+    expect(run).toMatchObject({ costMicrousd: 0, turns: 0 });
+    expect(run.inputTokens ?? 0).toBe(0);
+    expect(run.outputTokens ?? 0).toBe(0);
+    expect(await spaceSpendSince(t.space, since)).toBe(spaceBefore);
+  });
+
+  it("stores the cost of the tokens it stores, though the guess before them was higher", async () => {
+    const agent = await t.agent({ harness: "fake" });
+    metered.script([
+      // The context grows over turns with no figure from the harness yet: the engine guesses.
+      { emit: { kind: "context", usedTokens: 60_000, limitTokens: null } },
+      ...[1, 2, 3].map((n) => ({ emit: { kind: "turn" as const, n } })),
+      { emit: { kind: "text", messageId: "m1", text: "done", delta: false } },
+      // Then the harness's own count, far below the guess (most of the prompt was cached).
+      { emit: { kind: "usage", inputTokens: 1000, outputTokens: 2000, mode: "total" } },
+      { emit: { kind: "result", ok: true, text: "done", stopReason: "end_turn" } },
+    ]);
+    const sent = await begin(t, agent.id);
+    expect(await t.done(sent.runId)).toMatchObject({ state: "succeeded" });
+    const run = (await getRun(t.space, sent.runId))!;
+    expect(run).toMatchObject({ inputTokens: 1000, outputTokens: 2000, costEstimated: true });
+    const { price } = priceFor(FAKE_MODELS, run.model);
+    expect(run.costMicrousd).toBe(tokensCost(1000, 2000, price));
+    const last = usages(await t.events(sent.runId)).at(-1);
+    expect(last).toMatchObject({ costMicrousd: run.costMicrousd, inputTokens: 1000, outputTokens: 2000 });
   });
 });
 
