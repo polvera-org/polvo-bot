@@ -36,7 +36,8 @@ export const DATA_DIR_NAMES = [
  * Files a pool uid may read that it does not own, because they are public by design (agent-computer
  * spike, item 6): the firewall rules the entrypoint writes, the image's uid ranges, the host update
  * helper's `helper.env` and `status.json` (root 0644, bound read-only at /run/polvo-update: a
- * schema, the channel, the repository and the last update's status, no secret), and, on the
+ * schema, the channel, the repository, and the last update's state, log lines and backup file
+ * name; no secret, and the owner chose to let runs read both), and, on the
  * harness volume, anything below a harness's own folder (the CLI packages, 0755/0644, and the
  * `.retired-*` markers). A file at the top of the harness volume (the installer's manifest) is not.
  */
