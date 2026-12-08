@@ -190,7 +190,9 @@ while [ "$1" != -- ]; do
 done
 shift
 live=" $* "
-for r in repos checkouts agent-home; do
+SH
+  printf 'for r in %s; do\n' "$SPACE_FOLDERS"
+  cat <<'SH'
   for d in "$v/$r"/*; do
     h=${d##*/}
     case $h in *[!0-9a-f]*) continue ;; esac
