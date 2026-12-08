@@ -22,14 +22,14 @@ export const AVATAR_SEED_MAX = 64;
  * function (apps/web tests that they agree); the seed is the one source of how an agent looks.
  */
 export function normalizeAvatarSeed(seed: string): string {
-  return seed
+  const slug = seed
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, AVATAR_SEED_MAX)
-    .replace(/-+$/, "");
+    .replace(/^-+|-+$/g, "");
+  /* capped by whole characters, so an astral one is never cut in half */
+  return Array.from(slug).slice(0, AVATAR_SEED_MAX).join("").replace(/-+$/, "");
 }
 
 /** The seed of Polvo itself: the lagoon octopus, the main bot, the app icon. */

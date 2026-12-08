@@ -22,9 +22,21 @@ const SAMPLES = [
   "a".repeat(120),
   "Ünïcödé — Agent № 7",
   "emoji 🐙 seed",
+  // 63 letters and one astral character: cut by whole characters, never half a surrogate pair
+  "a".repeat(63) + "\u{20000}",
+  "a".repeat(64) + "\u{20000}",
 ];
 
 describe("avatar seeds", () => {
+  it("never cut a character in half at the length cap", () => {
+    for (const s of SAMPLES) {
+      const seed = normalizeAvatarSeed(s);
+      expect(seed, JSON.stringify(s)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+      expect(Array.from(seed).length).toBeLessThanOrEqual(64);
+    }
+    expect(normalizeAvatarSeed("a".repeat(63) + "\u{20000}")).toBe("a".repeat(63) + "\u{20000}");
+  });
+
   it("normalise the same way where they are saved and where they are drawn", () => {
     for (const s of [...SAMPLES, ...Array.from({ length: 20 }, () => randomAvatarSeed())]) {
       expect(normalizeAvatarSeed(s), JSON.stringify(s)).toBe(normalizeSeed(s));

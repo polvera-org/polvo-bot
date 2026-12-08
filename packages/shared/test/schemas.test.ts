@@ -72,6 +72,7 @@ describe("agents", () => {
     expect(normalizeAvatarSeed("Finance Bot!")).toBe("finance-bot");
     expect(normalizeAvatarSeed("João  Café")).toBe("joao-cafe");
     expect(normalizeAvatarSeed("a".repeat(100))).toHaveLength(AVATAR_SEED_MAX);
+    expect(normalizeAvatarSeed("a".repeat(63) + "\u{20000}")).toBe("a".repeat(63) + "\u{20000}");
     expect(agentPatchSchema.parse({ avatarSeed: "  Night Owl " })).toEqual({
       avatarSeed: "night-owl",
     });

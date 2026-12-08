@@ -125,6 +125,9 @@ describe("the silhouette style's looks", () => {
     expect(normalizeSeed("東京 ラボ")).toMatch(/^東京-ラ.$/);
     expect(normalizeSeed("!!!")).toBe("");
     expect(normalizeSeed("a".repeat(80))).toHaveLength(64);
+    // capped by whole characters: an astral character is kept whole or left out, never split
+    expect(normalizeSeed("a".repeat(63) + "\u{20000}")).toBe("a".repeat(63) + "\u{20000}");
+    expect(normalizeSeed("a".repeat(64) + "\u{20000}")).toBe("a".repeat(64));
     expect(silhouetteSpecForSeed("Finance Bot")).toEqual(silhouetteSpecForSeed("finance-bot"));
     expect(silhouetteSpecForSeed("MILA")).toEqual(silhouetteSpecForSeed("mila"));
   });

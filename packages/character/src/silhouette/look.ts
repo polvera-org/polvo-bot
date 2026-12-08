@@ -62,14 +62,14 @@ export interface SilhouetteLookData extends Pick<SilhouetteSpec, "seed" | "shape
  * most 64 characters. `@polvo/shared` normalises a saved `avatarSeed` the same way.
  */
 export function normalizeSeed(seed: string): string {
-  return seed
+  const slug = seed
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64)
-    .replace(/-+$/, "");
+    .replace(/^-+|-+$/g, "");
+  /* capped by whole characters, so an astral one is never cut in half */
+  return Array.from(slug).slice(0, 64).join("").replace(/-+$/, "");
 }
 
 /** The brand: the seed `polvo` (and an empty one) is the lagoon octopus of the app icon. */
