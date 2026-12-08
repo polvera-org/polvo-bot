@@ -12,7 +12,7 @@ import {
   StatusPill,
   useToast,
 } from "@polvo/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   errorMessage,
@@ -76,16 +76,24 @@ function ServerCommand({ command }: { command: string }) {
   );
 }
 
-function JobLog({ log }: { log: string[] }) {
+/** A failure's banner, with "Show the log" as its own action (aligned with it) and the log below. */
+function FailedBanner({ title, log, children }: { title: string; log: string[]; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  if (log.length === 0) return null;
   return (
     <>
-      <div className="set-actions">
-        <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          {open ? "Hide the log" : "Show the log"}
-        </Button>
-      </div>
+      <Banner
+        tone="danger"
+        title={title}
+        action={
+          log.length > 0 ? (
+            <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+              {open ? "Hide the log" : "Show the log"}
+            </Button>
+          ) : undefined
+        }
+      >
+        {children}
+      </Banner>
       {open ? (
         <CodeBlock label="Log" size="output" startAtEnd>
           {log.join("\n")}
@@ -95,8 +103,48 @@ function JobLog({ log }: { log: string[] }) {
   );
 }
 
+/** After this long, a request the server has not taken gets a hint about its helper. */
+export const STUCK_AFTER_MS = 2 * 60_000;
+
+/** The minutes a request has waited for the server, when that is long enough to say so. */
+export function stuckMinutes(since: string | null | undefined, now = Date.now()): number | null {
+  if (!since) return null;
+  const waited = now - Date.parse(since);
+  return Number.isNaN(waited) || waited < STUCK_AFTER_MS ? null : Math.round(waited / 60_000);
+}
+
+const HELPER_STATUS = "sudo systemctl status polvo-update.path";
+
+/** A request the server's helper has not taken for minutes: say where to look. */
+function StuckHint({ since }: { since: string | null }) {
+  const minutes = stuckMinutes(since);
+  if (minutes === null) return null;
+  return (
+    <>
+      <p className="set-lede">
+        The server has not started the update after {minutes} minute{minutes === 1 ? "" : "s"}. Check that its update
+        helper is running:
+      </p>
+      <CodeBlock label="On the server" size="command" copyText={HELPER_STATUS}>
+        {HELPER_STATUS}
+      </CodeBlock>
+    </>
+  );
+}
+
 /** The update in flight or last done, as design 7.4 shows it. Nothing for an old success. */
-export function JobState({ job, running, restarting }: { job: UpdateJob | null; running: string; restarting: boolean }) {
+export function JobState({
+  job,
+  running,
+  restarting,
+  waitingSince,
+}: {
+  job: UpdateJob | null;
+  running: string;
+  restarting: boolean;
+  /** When the request the server has not taken yet was written; null when none. */
+  waitingSince: string | null;
+}) {
   if (restarting)
     return (
       <div className="set-pad">
@@ -111,6 +159,7 @@ export function JobState({ job, running, restarting }: { job: UpdateJob | null; 
         <div className="set-pad">
           <StatusPill tone="working">Updating: {STEP_WORDS[job.step]}</StatusPill>
           {job.message ? <p className="set-lede">{job.message}</p> : null}
+          <StuckHint since={waitingSince} />
         </div>
       );
     case "succeeded":
@@ -130,21 +179,19 @@ export function JobState({ job, running, restarting }: { job: UpdateJob | null; 
     case "failed":
       return (
         <div className="set-pad">
-          <Banner tone="danger" title={`The update did not start. Still on ${shortVersion(job.from)}.`}>
+          <FailedBanner title={`The update did not start. Still on ${shortVersion(job.from)}.`} log={job.log}>
             {job.message}
-          </Banner>
-          <JobLog log={job.log} />
+          </FailedBanner>
         </div>
       );
     case "rolled_back":
       return (
         <div className="set-pad">
-          <Banner tone="danger" title={`${to} failed its checks, so Polvo went back to ${shortVersion(job.from)}.`}>
+          <FailedBanner title={`${to} failed its checks, so Polvo went back to ${shortVersion(job.from)}.`} log={job.log}>
             Database changes it made stay
             {job.backup ? `; the backup from before is ${job.backup}.` : "."}
             {job.message ? ` ${job.message}` : ""}
-          </Banner>
-          <JobLog log={job.log} />
+          </FailedBanner>
         </div>
       );
     case "refused":
@@ -203,7 +250,7 @@ function Prereleases({
               </a>
             }
           />
-          <NavRow label="Built" value={ago(Date.parse(newest.builtAt))} />
+          {newest.builtAt ? <NavRow label="Built" value={ago(Date.parse(newest.builtAt))} /> : null}
           {info.helper === "absent" ? (
             <ServerCommand command={cliFor(req)} />
           ) : (
@@ -249,7 +296,7 @@ function ReleaseRows({ info, busy, onPick }: { info: UpdateInfo; busy: boolean; 
       ) : (
         <div className="set-pad">
           <div className="set-actions">
-            <Button disabled={busy} onClick={() => onPick(newest.version)}>
+            <Button variant="primary" disabled={busy} onClick={() => onPick(newest.version)}>
               Update to {newest.version}
             </Button>
           </div>
@@ -345,7 +392,12 @@ export function UpdatesSettings() {
         {/* As descriptions, not values: a pre-release's version and channel are long for a phone. */}
         <NavRow label="Version" description={versionLine(data.running)} />
         <NavRow label="Channel" description={channelWords(data.running)} />
-        <JobState job={data.job} running={data.running.version} restarting={restarting} />
+        <JobState
+          job={data.job}
+          running={data.running.version}
+          restarting={restarting}
+          waitingSince={data.request?.since ?? null}
+        />
       </RowGroup>
 
       <RowGroup title="Official releases">

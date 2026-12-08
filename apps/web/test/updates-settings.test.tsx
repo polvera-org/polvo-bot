@@ -1,7 +1,7 @@
 // Settings › Updates on the mock (design docs/plans/prerelease-channel.design.md, section 7): each
 // state of section 7.4, the hidden pre-releases and their warning, both confirm dialogs, and the
 // command an install without the helper runs instead.
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,7 +67,9 @@ describe("Settings › Updates", () => {
 
   it("offers the newest official release and keeps pre-releases hidden", async () => {
     open();
-    expect(await screen.findByRole("button", { name: `Update to ${MOCK_NEWEST}` })).toBeEnabled();
+    const update = await screen.findByRole("button", { name: `Update to ${MOCK_NEWEST}` });
+    expect(update).toBeEnabled();
+    expect(update).toHaveClass("polvo-button--primary");
     expect(screen.getByText(MOCK_RELEASE)).toBeInTheDocument();
     expect(screen.getByText("Official releases", { selector: ".polvo-nav-row__description, .polvo-nav-row__description *" })).toBeInTheDocument();
     expect(await showPre()).not.toBeChecked();
@@ -109,10 +111,14 @@ describe("Settings › Updates", () => {
     );
     expect(screen.getByRole("button", { name: "Update to this build" })).toBeEnabled();
 
-    // Another branch, another newest build.
+    expect(screen.getByText("Built")).toBeInTheDocument();
+
+    // Another branch, another newest build; its date did not parse, so no "Built" row.
     await user.click(branch);
     await user.click(await screen.findByRole("option", { name: "v0.4.1" }));
     expect(await screen.findByText(shortVersion(MOCK_BUILDS.patch))).toBeInTheDocument();
+    expect(screen.queryByText("Built")).toBeNull();
+    expect(screen.queryByText(/NaN/)).toBeNull();
 
     // Unticked, it all goes away.
     await user.click(await showPre());
@@ -226,10 +232,31 @@ describe("Settings › Updates", () => {
     expect(screen.getByRole("button", { name: "Show the log" })).toBeInTheDocument();
   });
 
-  it("shows the server's reason for a refused update", async () => {
+  it("shows the server's reason for a refused update, one it could not even read too", async () => {
     setUpdatesMock("refused");
     open();
     expect(await screen.findByText("That build is older than the installed version. Polvo only moves forward.")).toBeInTheDocument();
+    setUpdatesMock("refused_unread");
+    cleanup();
+    open();
+    expect(
+      await screen.findByText("The update request was refused: it is not one this server accepts. Nothing was changed."),
+    ).toBeInTheDocument();
+  });
+
+  it("names the helper to check when the server has not taken the request after a while", async () => {
+    setUpdatesMock("stuck");
+    open();
+    expect(await screen.findByText("Updating: Getting ready")).toBeInTheDocument();
+    expect(screen.getByText(/The server has not started the update after 5 minutes\./)).toBeInTheDocument();
+    expect(screen.getByText("sudo systemctl status polvo-update.path")).toBeInTheDocument();
+  });
+
+  it("does not name the helper while a fresh request waits", async () => {
+    setUpdatesMock("updating");
+    open();
+    expect(await screen.findByText("Updating: Downloading")).toBeInTheDocument();
+    expect(screen.queryByText(/has not started the update/)).toBeNull();
   });
 
   it("follows a pretend update to its end and loads the new app", async () => {

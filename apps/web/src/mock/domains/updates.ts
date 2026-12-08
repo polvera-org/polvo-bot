@@ -30,6 +30,8 @@ export const UPDATES_SCENARIOS = [
   "failed",
   "rolled_back",
   "refused",
+  "refused_unread",
+  "stuck",
 ] as const;
 export type UpdatesMock = (typeof UPDATES_SCENARIOS)[number];
 
@@ -108,6 +110,35 @@ function job(s: UpdatesMock): UpdateStatusDto | null {
   switch (s) {
     case "updating":
       return { ...base, state: "running", step: "pull", backup: null, verified: null, message: "Downloading the new version." };
+    case "stuck":
+      // A request the server's helper never took: the API's waiting job, five minutes old.
+      return {
+        ...base,
+        state: "running",
+        step: "resolve",
+        backup: null,
+        verified: null,
+        message: "Waiting for the server to start the update.",
+        log: [],
+        startedAt: ago(5),
+        updatedAt: ago(5),
+      };
+    case "refused_unread":
+      // The helper's refusal of a request it could not read: no id, no kind.
+      return {
+        ...base,
+        id: null,
+        kind: null,
+        to: null,
+        state: "refused",
+        step: "done",
+        backup: null,
+        verified: null,
+        message: "The update request was refused: it is not one this server accepts. Nothing was changed.",
+        log: [],
+        exitCode: 1,
+        finishedAt: ago(1),
+      };
     case "succeeded":
     case "not_verified":
       return {
@@ -187,7 +218,8 @@ const build = (version: string, minutes: number) => {
 
 const BRANCHES = [
   { branch: "v0.5.0", builds: [build(MOCK_BUILDS.newest, 40), build(MOCK_BUILDS.older, 60 * 26), build(MOCK_BUILDS.oldest, 60 * 72)] },
-  { branch: "v0.4.1", builds: [build(MOCK_BUILDS.patch, 60 * 5)] },
+  // A build whose date GitHub gave did not parse: the page shows no "Built" row.
+  { branch: "v0.4.1", builds: [{ ...build(MOCK_BUILDS.patch, 0), builtAt: null }] },
 ];
 
 const never = () => new Promise<never>(() => undefined);
@@ -211,6 +243,7 @@ export const routes = [
               newer: versionNewer(newest, version),
             },
       job: theJob,
+      request: theJob?.state === "running" && theJob.step === "resolve" ? { since: theJob.startedAt } : null,
       checkedAt: new Date().toISOString(),
     };
   }),
@@ -244,7 +277,10 @@ export const routes = [
         const found = BRANCHES.find((b) => b.branch === input.branch)?.builds.find((b) => b.sha === input.sha);
         if (!found) throw invalid("No build of that commit was found.");
         to = found.version;
-      } else to = input.version;
+      } else {
+        if (input.version !== MOCK_NEWEST) throw invalid("That is not the newest release. Check again, then pick the one shown.");
+        to = input.version;
+      }
       if (!versionNewer(to, from))
         throw invalid(`${to} is older than the installed ${from}. Database changes cannot be undone, so polvo only moves forward.`);
       const at = ctx.now();
