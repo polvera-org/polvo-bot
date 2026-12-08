@@ -230,7 +230,9 @@ export function howAgentsGetIt(c: KeyShape): string {
     // keeps the key variable of the provider it uses itself.
     const not = provider === "openai" ? "Codex and pi runs" : "pi runs";
     const caveat = ` ${not} don't get them yet, nor crabagent runs on their own sandbox or on this provider.`;
-    return `${lead} ${apiKeyVar} holds a token for that one run, never the key: an agent never sees the key itself.${caveat}`;
+    // The loopback proxy is a way out even with the network off (owner, 2026-12-08).
+    const offline = " Runs with the network off still reach these domains through the proxy.";
+    return `${lead} ${apiKeyVar} holds a token for that one run, never the key: an agent never sees the key itself.${offline}${caveat}`;
   }
   const use = c.pluginId
     ? `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin's tools use it for the agents ticked here, from their next message.`
