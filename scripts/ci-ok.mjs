@@ -22,6 +22,8 @@ export const EXPECTED = {
   scripts: (o) => o.scripts === "true",
   "scripts-macos": (o) => o.macos === "true",
   image: (o) => o.image === "true",
+  // A scope from before the audit output (absent) does not ask for it: report only, as before.
+  audit: (o) => o.audit === "true",
 };
 
 const PASSING = new Set(["success", "skipped"]);
