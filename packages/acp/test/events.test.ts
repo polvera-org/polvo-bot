@@ -318,4 +318,18 @@ describe("closeOpenTools and usageOfPrompt", () => {
     expect(usageOfPrompt({ usage: { inputTokens: 8 } }, { ...profile, usage: () => null })).toEqual([]);
     expect(usageOfPrompt({ stopReason: "end_turn" }, profile)).toEqual([]);
   });
+
+  it("passes on the cache reads and writes a profile splits out (#359), and only well-formed ones", () => {
+    const split = (cacheReadTokens: unknown, cacheWriteTokens: unknown) => ({
+      ...TEST_PROFILE,
+      usage: () => ({ inputTokens: 1000, outputTokens: 4, cacheReadTokens, cacheWriteTokens }) as never,
+    });
+    expect(usageOfPrompt({ usage: {} }, split(900, 50))).toEqual([
+      { kind: "usage", inputTokens: 1000, outputTokens: 4, cacheReadTokens: 900, cacheWriteTokens: 50, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: {} }, split(900, undefined))).toEqual([
+      { kind: "usage", inputTokens: 1000, outputTokens: 4, cacheReadTokens: 900, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: {} }, split(-1, "3"))).toEqual([{ kind: "usage", inputTokens: 1000, outputTokens: 4, mode: "total" }]);
+  });
 });

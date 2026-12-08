@@ -248,7 +248,9 @@ type HarnessEvent =
       stepKind?: StepKind; diff?: HarnessDiff[];                           // start/update; HarnessDiff = { path, oldText?, newText }, raw
       output?: { text: string; exitCode?: number } }                       // end only; raw, the engine redacts and cuts it
   | { kind: "turn"; n: number }
-  | { kind: "usage"; inputTokens: number; outputTokens: number; mode: "delta" | "total" }
+  | { kind: "usage"; inputTokens: number; outputTokens: number;
+      cacheReadTokens?: number; cacheWriteTokens?: number;                 // part of inputTokens, priced apart (HarnessModel.price)
+      mode: "delta" | "total" }
   | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
   | { kind: "context"; usedTokens: number; limitTokens: number | null }    // tokens the conversation holds now
   | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }  // the CLI compacted itself

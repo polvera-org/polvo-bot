@@ -62,6 +62,100 @@ describe("prices", () => {
     expect(tokensCost(1_000_000, 0, models[0]!.price!, 1.5)).toBe(1_500_000);
     expect(Number.isInteger(tokensCost(333, 777, models[1]!.price!))).toBe(true);
   });
+
+  // #359: stored input counts cache reads and writes; providers charge them apart.
+  const cachedPrice = {
+    inputMicrousdPerMTok: 2_000_000,
+    outputMicrousdPerMTok: 10_000_000,
+    cacheReadMicrousdPerMTok: 100_000,
+    cacheWriteMicrousdPerMTok: 2_500_000,
+  };
+
+  it("charges the cache reads and writes inside the input at their own prices", () => {
+    // 1M input of which 600k read and 100k written: 300k × $2 + 600k × $0.10 + 100k × $2.50.
+    expect(
+      tokensCost(1_000_000, 0, cachedPrice, 1, { readTokens: 600_000, writeTokens: 100_000 }),
+    ).toBe(600_000 + 60_000 + 250_000);
+    expect(
+      tokensCost(1_000_000, 1_000_000, cachedPrice, 1, { readTokens: 1_000_000, writeTokens: 0 }),
+    ).toBe(100_000 + 10_000_000);
+  });
+
+  it("without a cache price, cached tokens cost what input does", () => {
+    const plain = models[0]!.price!;
+    expect(tokensCost(1_000_000, 0, plain, 1, { readTokens: 600_000, writeTokens: 100_000 })).toBe(
+      1_000_000,
+    );
+  });
+
+  it("never counts more cached tokens than the input holds", () => {
+    expect(
+      tokensCost(100, 0, cachedPrice, 1, { readTokens: 1_000_000, writeTokens: 1_000_000 }),
+    ).toBe(tokensCost(100, 0, cachedPrice, 1, { readTokens: 100, writeTokens: 0 }));
+  });
+});
+
+describe("createCostEstimator: cache reads (#359)", () => {
+  const priced: HarnessModel[] = [
+    {
+      id: "cached",
+      name: "Cached",
+      tier: "balanced",
+      price: {
+        inputMicrousdPerMTok: 2_000_000,
+        outputMicrousdPerMTok: 10_000_000,
+        cacheReadMicrousdPerMTok: 100_000,
+        cacheWriteMicrousdPerMTok: 2_500_000,
+        pricedAt: "2026-12-08",
+      },
+    },
+  ];
+
+  it("a total that splits out its cache reads is priced at the cache-read price", () => {
+    const e = createCostEstimator({ models: priced, model: "cached" });
+    e.observe({
+      kind: "usage",
+      inputTokens: 1_000_000,
+      outputTokens: 10_000,
+      cacheReadTokens: 900_000,
+      cacheWriteTokens: 50_000,
+      mode: "total",
+    });
+    expect(e.snapshot()).toEqual({
+      costMicrousd: 100_000 + 90_000 + 125_000 + 100_000,
+      estimated: true,
+      tier: "tokens",
+      turns: 0,
+      inputTokens: 1_000_000,
+      outputTokens: 10_000,
+    });
+  });
+
+  it("deltas without a split cost full input; the split total then replaces them", () => {
+    const e = createCostEstimator({ models: priced, model: "cached" });
+    e.observe({ kind: "usage", inputTokens: 500_000, outputTokens: 0, mode: "delta" });
+    expect(e.snapshot().costMicrousd).toBe(1_000_000);
+    e.observe({
+      kind: "usage",
+      inputTokens: 100_000,
+      outputTokens: 0,
+      cacheReadTokens: 80_000,
+      mode: "delta",
+    });
+    expect(e.snapshot().costMicrousd).toBe(1_000_000 + 40_000 + 8_000);
+    e.observe({
+      kind: "usage",
+      inputTokens: 600_000,
+      outputTokens: 0,
+      cacheReadTokens: 500_000,
+      mode: "total",
+    });
+    expect(e.snapshot()).toMatchObject({
+      costMicrousd: 200_000 + 50_000,
+      inputTokens: 600_000,
+      tier: "tokens",
+    });
+  });
 });
 
 describe("createCostEstimator: three tiers", () => {
