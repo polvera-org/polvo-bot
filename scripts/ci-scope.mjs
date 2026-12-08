@@ -18,7 +18,8 @@
 // Three modes:
 //   - skip:     every changed file is documentation (D5), or nothing changed. No code check runs.
 //   - affected: the changed packages, their test groups, their dependents' typecheck, and the
-//               side jobs whose paths changed.
+//               side jobs whose paths changed. Documentation with changelog entries (changes/,
+//               CHANGELOG.md) runs the root lint alone, which checks them.
 //   - full:     everything. Only when asked for (a manual run with "full"), or when the base
 //               cannot be found or anything fails: an error never makes a run smaller.
 //
@@ -220,6 +221,11 @@ function isDocs(file) {
   );
 }
 
+/** The changelog's entries and the changelog (scripts/changelog.mjs checks both). */
+function isChangelog(file) {
+  return file.startsWith("changes/") || file === "CHANGELOG.md";
+}
+
 /** The package that owns a file, by the longest matching package path; undefined when none. */
 export function ownerOf(file, packages) {
   let best;
@@ -298,6 +304,17 @@ export function decide({ base, files, packages }) {
   const byKind = { docs: [], package: [], cross: [], side: [] };
   for (const f of files) byKind[classify(f).kind].push(f);
   if (byKind.package.length + byKind.cross.length + byKind.side.length === 0) {
+    // Changelog entries are Markdown that a check reads (`changelog.mjs check`, in the root lint).
+    const entries = byKind.docs.filter(isChangelog);
+    if (entries.length > 0) {
+      return {
+        ...fullScope(base, []),
+        ...SKIPPED,
+        mode: "affected",
+        reasons: [`changelog entries (the root lint checks them): ${list(entries)}`],
+        lint_root: true,
+      };
+    }
     return { ...fullScope(base, ["documentation only: no code check"]), ...SKIPPED };
   }
 
