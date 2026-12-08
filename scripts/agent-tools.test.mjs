@@ -587,6 +587,41 @@ test("agent-browser shim: sets the engine, a short private socket dir, no versio
   assert.equal(seen(r0.stdout).sock, `/tmp/ab-${uid}-0`);
 });
 
+/**
+ * A run's own socket dir (#373): from POLVO_RUN_ID, which beats the slot, private like the slot's,
+ * so the engine's close at the run's end reaches this run's browser and no later run's. An id that
+ * is not one is refused: it would name another dir.
+ */
+async function assertRunSocketDir(cmd, env) {
+  const id = `r${process.pid}-0b9c`;
+  const sock = `/tmp/ab-${uid}-${id}`;
+  sockDirs.push(sock);
+  const r = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_ID: id } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(seen(r.stdout).sock, sock);
+  assert.equal(statSync(sock).mode & 0o777, 0o700);
+  // A run id's dir planted as a link is refused, as the slot's is.
+  rmSync(sock, { recursive: true });
+  symlinkSync(TMP, sock);
+  const planted = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_ID: id } });
+  assert.equal(planted.code, 1);
+  assert.match(planted.stderr, /^polvo: .*socket dir/);
+  rmSync(sock);
+  for (const bad of ["../x", "a/b", "a b", "x".repeat(65)]) {
+    const r2 = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_ID: bad } });
+    assert.equal(r2.code, 1, bad);
+    assert.equal(r2.stdout, "");
+    assert.match(r2.stderr, /^polvo: POLVO_RUN_ID is not a run id/);
+  }
+  // Empty: as unset, the slot's.
+  const empty = await run(cmd, ["get", "title"], { env: { ...env, POLVO_RUN_ID: "" } });
+  assert.equal(seen(empty.stdout).sock, `/tmp/ab-${uid}-${env.POLVO_RUN_SLOT}`);
+}
+
+test("agent-browser shim: a run's own socket dir, from POLVO_RUN_ID", async () => {
+  await assertRunSocketDir(BROWSER, browserEnv());
+});
+
 test("agent-browser shim: the caller's own values win, an empty AGENT_BROWSER_ARGS too", async () => {
   const own = path.join(TMP, "own-sock");
   const r = await run(BROWSER, ["snapshot"], {
@@ -999,6 +1034,7 @@ test(
     const s = assertDefaults(w, engine, { noSandbox: false });
     assert.equal(s.ld, "<unset>");
     assert.equal(s.fc, "<unset>");
+    await assertRunSocketDir(b.wrapper, b.env);
 
     // Again: already installed, nothing fetched.
     mirrorHits = [];
