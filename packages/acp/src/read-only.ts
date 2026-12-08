@@ -26,52 +26,44 @@ const BREAKS = new Set([" ", "\t", "\n", "|", "&", ";", "<", ">", "(", ")"]);
 /** Unquoted, the shell replaces these with file names (a glob) or several words (a brace). */
 const GLOBS = new Set(["*", "?", "[", "{", "}"]);
 
+/**
+ * The operator at `i`: `;` (a newline too), `|`, `||`, `&&`, a redirection (`>`, `>>`, `>&`, `&>`,
+ * `&>>`); "refused" for one this does not take (`;;`, `|&`, a lone `&`, `>|`, any `<`, a
+ * subshell's parentheses, a comment); null when a word starts there.
+ */
+function operatorAt(line: string, i: number): { op: string; length: number } | "refused" | null {
+  const c = line[i]!;
+  const next = line[i + 1];
+  if (c === "\n" || c === ";") return next === ";" ? "refused" : { op: ";", length: 1 };
+  if (c === "|") return next === "&" ? "refused" : next === "|" ? { op: "||", length: 2 } : { op: "|", length: 1 };
+  if (c === "&") {
+    if (next === "&") return { op: "&&", length: 2 };
+    if (next !== ">") return "refused";
+    return line[i + 2] === ">" ? { op: "&>>", length: 3 } : { op: "&>", length: 2 };
+  }
+  if (c === ">") {
+    if (next === "|") return "refused";
+    return next === ">" ? { op: ">>", length: 2 } : next === "&" ? { op: ">&", length: 2 } : { op: ">", length: 1 };
+  }
+  return "<()#".includes(c) ? "refused" : null;
+}
+
 /** The line as words (quotes removed) and operators, or null where it is not read whole. */
 function tokens(line: string): Token[] | null {
   const out: Token[] = [];
   let i = 0;
-  const n = line.length;
-  while (i < n) {
-    const c = line[i]!;
-    if (c === " " || c === "\t") {
+  while (i < line.length) {
+    if (line[i] === " " || line[i] === "\t") {
       i++;
       continue;
     }
-    if (c === "\n" || c === ";") {
-      if (line[i + 1] === ";") return null;
-      out.push({ op: ";" });
-      i++;
-      continue;
-    }
-    if (c === "|") {
-      if (line[i + 1] === "&") return null;
-      const op = line[i + 1] === "|" ? "||" : "|";
-      out.push({ op });
+    const op = operatorAt(line, i);
+    if (op === "refused") return null;
+    if (op) {
+      out.push({ op: op.op });
       i += op.length;
       continue;
     }
-    if (c === "&") {
-      if (line[i + 1] === "&") {
-        out.push({ op: "&&" });
-        i += 2;
-        continue;
-      }
-      if (line[i + 1] !== ">") return null;
-      const op = line[i + 2] === ">" ? "&>>" : "&>";
-      out.push({ op });
-      i += op.length;
-      continue;
-    }
-    if (c === ">") {
-      const next = line[i + 1];
-      if (next === "|") return null;
-      const op = next === ">" ? ">>" : next === "&" ? ">&" : ">";
-      out.push({ op });
-      i += op.length;
-      continue;
-    }
-    if (c === "<" || c === "(" || c === ")") return null;
-    if (c === "#") return null;
     const word = readWord(line, i);
     if (!word) return null;
     i = word.end;

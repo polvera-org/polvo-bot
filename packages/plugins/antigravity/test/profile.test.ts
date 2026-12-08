@@ -332,7 +332,7 @@ describe("permissions", () => {
       const call = command(`echo '{}' > ${AG}/hooks.json`, "call_write_1");
       const req = request({ turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }] });
       const { events } = await run(req, { permissions });
-      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining(`it touches ${AG}, which can start programs`) });
+      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining(`it touches ${AG}, which can start programs`) as string });
       expect(permissions.asked).toEqual([]);
     });
 
@@ -351,9 +351,7 @@ describe("permissions", () => {
       const req = request({ request: { memoryDir: MEM }, turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }] });
       const { events } = await run(req, { permissions });
       // agy's own report of the call names the path: the unasked-write guard ends the run first.
-      const error = events.find((e) => e.kind === "error");
-      expect(error).toMatchObject({ fatal: true, retry: false });
-      expect(error && "message" in error ? error.message : "").toContain(AG);
+      expect(events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false, message: expect.stringContaining(AG) as string });
       expect(result(events)).toBeUndefined();
       expect(permissions.asked).toEqual([]);
     });
