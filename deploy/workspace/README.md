@@ -1485,7 +1485,9 @@ and are folders, not links. The folders in `repos/`, `checkouts/` and `agent-hom
 the restored database does not have (made after the backup) would be left to whichever space gets
 their run user's uid next, so they move to `orphaned-before-restore-<time>/` at the volume's top,
 root's alone (`0700`), together with attachments that found no checkout; the restore names each
-and prints the command that removes the folder. That makes a default backup the way back on the
+and prints the command that removes the folder. When the restored database lists no space at all
+(none, or a list it cannot read), nothing is moved: the restore warns and names each such folder
+it left in place. A `restore-stage.*/` a killed restore left is removed by the next one. That makes a default backup the way back on the
 same install. It is not a way to move: what the right column calls only on the install is in no
 default backup. To move polvo to another machine, take
 `polvo backup --full`: the whole data volume, as every backup was before (manifest

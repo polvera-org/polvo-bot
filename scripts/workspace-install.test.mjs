@@ -250,9 +250,12 @@ case $1 in
         exit 0 ;;
       *"-C /var/lib/polvo/tmp/db-backup."*)
         # What polvo db-backup leaves in the volume's tmp/, as tar streams it out.
-        d="$S/sqlite-copy"; rm -rf "$d"; mkdir -p "$d/spaces"
+        # $S/sqlite-no-spaces: a copy without spaces/ (a database with no space, or a format change).
+        d="$S/sqlite-copy"; rm -rf "$d"; mkdir -p "$d"
         echo '{}' >"$d/manifest.json"; printf 'SQLite format 3' >"$d/polvo.db"
-        printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
+        if [ ! -f "$S/sqlite-no-spaces" ]; then
+          mkdir -p "$d/spaces"; printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
+        fi
         COPYFILE_DISABLE=1 tar -cf - -C "$d" .; exit 0 ;;
       *"--entrypoint sh"*"tar --extract --file - --no-same-owner"*)
         # restore.sh staging the SQLite copy: its own script, run for real over $S/volume with the
@@ -2365,6 +2368,28 @@ test("#342: a default restore moves the folders of spaces the restored database 
     }
     for (const f of kept) assert.ok(existsSync(path.join(vol, f)), `${postgres}: ${f} was moved`);
     assert.match(r.all, new RegExp(`folders of spaces the restored database does not have, /var/lib/polvo/${orph}`));
+  }
+});
+
+test("#342: when the restored database lists no space, a default restore moves nothing aside and names what it left; a killed restore's stage folder goes", async () => {
+  for (const postgres of [false, true]) {
+    const w = await installed({ postgres });
+    const vol = path.join(w.state, "volume");
+    // Postgres: a table of contents without SCHEMA lines. SQLite: a copy without spaces/.
+    writeFileSync(path.join(w.state, "pg-list"), ";\n; Archive created at x\n3; 2615 16386 TABLE public user polvo\n");
+    writeFileSync(path.join(w.state, "sqlite-no-spaces"), "");
+    const left = [`agent-home/${GONE}/notes.txt`, `repos/${LIVE}/w.git/HEAD`, `checkouts/${GONE}/s/a.txt`];
+    plant(w, [...left, "restore-stage.20200101T000000Z.1/memory/x"]);
+    const a = path.join(w.base, "a.tar");
+    assert.equal(polvo(w, ["backup", a]).code, 0);
+    const r = polvo(w, ["restore", a, "--yes"]);
+    assert.equal(r.code, 0, `${postgres}: ${r.all}`);
+    for (const f of left) assert.ok(existsSync(path.join(vol, f)), `${postgres}: ${f} was moved`);
+    assert.deepEqual(orphanedDirs(w), [], `${postgres}: something was moved aside`);
+    assert.match(r.all, /the restored database lists no space, so nothing was moved aside/);
+    for (const f of [`agent-home/${GONE}`, `repos/${LIVE}`, `checkouts/${GONE}`])
+      assert.ok(r.all.includes(`left in place: ${f}`), `${postgres}: ${f} not named\n${r.all}`);
+    assert.ok(!readdirSync(vol).some((f) => f.startsWith("restore-stage.")), `${postgres}: a stage folder was left`);
   }
 });
 

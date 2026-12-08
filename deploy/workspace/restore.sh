@@ -161,7 +161,10 @@ SPACE_FOLDERS="repos checkouts agent-home"
 # replaces each entry of USER_DATA with the archive's (or removes it when the archive has none);
 # 3. puts each attachments folder back into its checkout when the checkout and its .polvo are
 # folders reached through no link, else into <orphaned>/attachments/<hex>/<session>. Each folder
-# kept in <orphaned> is printed as "kept: <path in it>". <stage> is removed at the end.
+# kept in <orphaned> is printed as "kept: <path in it>". <stage> is removed at the end, and a
+# stage a killed restore left at the start. When <space hexes> is empty (the database has no
+# space, or its list could not be read), nothing is moved aside: each such folder is printed as
+# "left: <path>" for restore.sh to warn about.
 volume_script() {
   cat <<'SH'
 set -e
@@ -171,6 +174,7 @@ if [ "$scope" = full ]; then
   find /var/lib/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db.before-restore-*" -exec rm -rf -- {} +
   exec tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs --exclude=./db --exclude="./db.before-restore-*" -C "$v"
 fi
+rm -rf -- "$v"/restore-stage.*
 mkdir -m 0700 "$v/$stage"
 trap 'rm -rf -- "$v/$stage"' EXIT
 tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs -C "$v/$stage"
@@ -198,7 +202,11 @@ SH
     case $h in *[!0-9a-f]*) continue ;; esac
     [ "${#h}" -eq 32 ] || continue
     case $live in *" $h "*) continue ;; esac
-    keep "$d" "$r/$h"
+    if [ "$live" = "  " ]; then
+      echo "left: $r/$h"
+    else
+      keep "$d" "$r/$h"
+    fi
   done
 done
 for n in $data; do
@@ -550,6 +558,10 @@ volume_restore() {
     [[ -z $out ]] || printf '%s\n' "$out"
     die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
   }
+  if grep -q '^left: ' <<<"$out"; then
+    warn "the restored database lists no space, so nothing was moved aside; these folders of spaces it may not have are left in place, check them:"
+    while IFS= read -r m; do warn "  left in place: ${m#left: }"; done < <(grep '^left: ' <<<"$out")
+  fi
   if grep -q '^kept: ' <<<"$out"; then
     orphaned=/var/lib/polvo/orphaned-before-restore-$ts
     while IFS= read -r m; do log "  $m (moved into $orphaned)"; done < <(grep '^kept: ' <<<"$out")
