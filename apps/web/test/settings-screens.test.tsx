@@ -129,6 +129,20 @@ describe("settings: plain helpers", () => {
     expect(howAgentsGetIt({ ...key, allowedHosts: ["api.anthropic.com"], pluginId: "claude" })).toMatch(
       /The Claude Code plugin uses it itself; ticking agents changes nothing/,
     );
+    // Only plugins whose tools check a grant (credential slots) promise ticked agents anything.
+    expect(howAgentsGetIt({ ...key, allowedHosts: ["api.github.com"], pluginId: "github" })).toMatch(
+      /The GitHub plugin's tools use it for the agents ticked here/,
+    );
+    expect(howAgentsGetIt({ ...key, allowedHosts: ["slack.com"], pluginId: "slack" })).toMatch(
+      /The Slack plugin's tools use it for the agents ticked here/,
+    );
+    const voice = howAgentsGetIt({ ...key, allowedHosts: ["api.elevenlabs.io"], pluginId: "elevenlabs" });
+    expect(voice).toMatch(/The ElevenLabs plugin uses it itself; ticking agents changes nothing/);
+    expect(voice).not.toMatch(/ticked here/);
+    // A plugin nobody listed gets the safe text, never the promise.
+    expect(howAgentsGetIt({ ...key, allowedHosts: ["api.example.com"], pluginId: "newthing" })).toMatch(
+      /The newthing plugin uses it itself; ticking agents changes nothing/,
+    );
     // Nothing reads a key for any other website on an agent's behalf yet.
     expect(howAgentsGetIt({ ...key, allowedHosts: ["api.example.com"] })).toMatch(
       /No tool uses a key for another website yet/,
@@ -629,6 +643,26 @@ describe("keys & logins", () => {
     expect(dialog).toHaveTextContent(/Research plugin stops working/);
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.queryByText("News search API")).toBeNull());
+  });
+
+  it("removing a key for another website that agents hold promises nothing they lose (#330)", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/credentials", polvera);
+    await user.click((await screen.findAllByRole("button", { name: "Add a key" }))[0]!);
+    const sheet = await screen.findByRole("dialog");
+    await user.type(within(sheet).getByLabelText("Name"), "Weather API");
+    await user.type(within(sheet).getByLabelText("Which website or service?"), "api.weather.example.com");
+    await user.type(within(sheet).getByLabelText("The secret"), "w-secret");
+    await user.click(within(sheet).getByRole("checkbox", { name: /Researcher/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText(/Who may use it: .*Researcher/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "More for Weather API" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Remove/ }));
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
+    expect(dialog).toHaveTextContent(/No tool uses it yet, so no agent loses anything/);
+    expect(dialog).not.toHaveTextContent(/sign in/);
   });
 
   it("lets the owner choose which agents may use a key", async () => {

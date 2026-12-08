@@ -66,6 +66,9 @@ const PLUGIN_LABEL: Record<string, string> = {
   codex: "Codex",
   antigravity: "Antigravity",
   pi: "pi",
+  crabagent: "crabagent",
+  github: "GitHub",
+  elevenlabs: "ElevenLabs",
 };
 
 type Kind = "router" | "search" | "slack" | "other";
@@ -135,12 +138,15 @@ export function lastUsed(iso: string | null, now: number = Date.now()): string {
 export const KEY_NOT_IN_RUNS =
   "An agent never sees a key you tick for it: no variable in its runs holds it.";
 
-/** Plugins that run agents: their key is the plugin's own, whoever is ticked. */
-const HARNESS_PLUGINS = new Set(["claude", "cursor", "codex", "antigravity", "pi", "crabagent"]);
+/**
+ * Plugins whose tools check an agent's grant before they use the key (their tools declare
+ * `credentialSlots`). Every other plugin's key is the plugin's own, whoever is ticked.
+ */
+const GRANTED_TOOL_PLUGINS = new Set(["github", "research", "slack"]);
 
 /** What ticking agents for this key gives them, in plain words, and that their runs never see it. */
 export function howAgentsGetIt(c: Pick<Credential, "allowedHosts" | "pluginId">): string {
-  if (c.pluginId && HARNESS_PLUGINS.has(c.pluginId))
+  if (c.pluginId && !GRANTED_TOOL_PLUGINS.has(c.pluginId))
     return `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin uses it itself; ticking agents changes nothing.`;
   const use = c.pluginId
     ? `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin's tools use it for the agents ticked here, from their next message.`
@@ -347,12 +353,7 @@ export function CredentialsSettings() {
                     : removing.pluginId
                     ? `The ${PLUGIN_LABEL[removing.pluginId] ?? removing.pluginId} plugin stops working until you add a new key. `
                     : allAgents.some((a) => credsOf(a).includes(removing.id))
-                      ? `${allAgents
-                          .filter((a) => credsOf(a).includes(removing.id))
-                          .map((a) => a.name)
-                          .join(
-                            ", ",
-                          )} can no longer sign in to ${removing.allowedHosts.join(", ")}. `
+                      ? "No tool uses it yet, so no agent loses anything. "
                       : "No agent uses it right now. "
               }The secret is deleted and can't be shown again.`
             : undefined
