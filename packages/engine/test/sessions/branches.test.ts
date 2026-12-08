@@ -107,8 +107,8 @@ describe.skipIf(!reachable)("workspaceBranches", () => {
 
     const plain = await t.workspace();
     await updateWorkspace(t.space, plain.id, { baseBranch: null });
-    await expect(t.engine.sessions.checkBaseBranch(t.space, plain.id, "main")).rejects.toMatchObject(
-      { code: "workspace_unavailable", detail: { reason: "not_git" } },
-    );
+    await expect(
+      t.engine.sessions.checkBaseBranch(t.space, plain.id, "main"),
+    ).rejects.toMatchObject({ code: "workspace_unavailable", detail: { reason: "not_git" } });
   });
 });

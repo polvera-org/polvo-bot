@@ -1,6 +1,7 @@
 // What the session actions and the proposals share without importing each other (the proposals
 // service is made by the session actions): the typed form of a workspace refusal, a failure as one
 // short line, and what an approved push or pull request did.
+import { errorMessage } from "@polvo/base";
 import { isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
@@ -32,7 +33,7 @@ export function prepareCause(
     const fetchCause = remoteFailureCause(fetchError) ?? "polvo could not fetch from the remote";
     return `${fetchCause}, and its base branch "${baseBranch}" is not in polvo's copy`;
   }
-  return remoteFailureCause(err instanceof Error ? err.message : "");
+  return remoteFailureCause(errorMessage(err));
 }
 
 /** A failure's redacted text as one short line the owner can read. */

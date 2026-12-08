@@ -298,6 +298,20 @@ export function createWorkdirs(deps: WorkdirDeps) {
     return { extras, skipped };
   }
 
+  /** The default folder's refusal: its cause when one is known (#227), else git's own words. */
+  function notPrepared(
+    workspace: Workspace,
+    err: Error,
+    baseBranch: string,
+    fetchError: string | null,
+  ): EngineError {
+    const cause = prepareCause(err, baseBranch, fetchError);
+    return new EngineError(
+      "workspace_unavailable",
+      `Could not prepare a folder in "${workspace.name}": ${cause ? `${cause}.` : deps.redactor.redact(err.message)}`,
+    );
+  }
+
   /** The session's default folder (the cwd), created if this is its first run. */
   async function ensureDefault(
     space: SpaceRef,
@@ -402,13 +416,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         ...(o.from ? { from: o.from } : {}),
       });
     } catch (err) {
-      if (isWorkspaceError(err)) {
-        const cause = prepareCause(err, baseBranch, fetchError);
-        throw new EngineError(
-          "workspace_unavailable",
-          `Could not prepare a folder in "${workspace.name}": ${cause ? `${cause}.` : deps.redactor.redact(err.message)}`,
-        );
-      }
+      if (isWorkspaceError(err)) throw notPrepared(workspace, err, baseBranch, fetchError);
       throw err;
     }
     const updated = await updateSession(space, session.id, {

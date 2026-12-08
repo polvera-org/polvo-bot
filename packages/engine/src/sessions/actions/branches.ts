@@ -64,9 +64,7 @@ export async function workspaceBranches(
  * fetch is never skipped for a recent one: a branch made a moment ago must be found.
  */
 export type BaseBranchCheck =
-  | { state: "found" }
-  | { state: "missing" }
-  | { state: "unchecked"; cause: string };
+  { state: "found" } | { state: "missing" } | { state: "unchecked"; cause: string };
 
 export async function checkBaseBranch(
   c: SessionActionsCtx,
