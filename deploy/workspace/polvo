@@ -31,7 +31,10 @@
 #   polvo rollback                 back to the version before the last upgrade, then verify;
 #                                  the isolation of now is kept (with the sandbox on, that
 #                                  version's template is pinned again)
-#   polvo backup [file] [--include-secrets]
+#   polvo backup [file] [--include-secrets] [--full]
+#                                  the database and the user data (memory, pages, policy, harness
+#                                  state, known hosts), the scope `polvo upgrade` takes too; --full:
+#                                  the whole data volume (backup.sh, #342)
 #   polvo restore <file> [--force] [--yes]
 #   polvo sandbox check|on|off|repin|status
 #                                  each agent run in a Sandcrab sandbox of its own (root, Linux
@@ -647,11 +650,12 @@ run_backup_script() {
 }
 
 cmd_backup() {
-  local file="" secrets=()
+  local file="" secrets=() full=()
   while [ $# -gt 0 ]; do
     case $1 in
       --include-secrets) secrets=(--include-secrets) ;;
-      -*) die "usage: polvo backup [file] [--include-secrets]" ;;
+      --full) full=(--full) ;;
+      -*) die "usage: polvo backup [file] [--include-secrets] [--full]" ;;
       *) file=$1 ;;
     esac
     shift
@@ -660,7 +664,7 @@ cmd_backup() {
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"
   [ -n "$file" ] || file=$(unique_tar "$DIR/backups/polvo-$PROJECT-$(date -u +%Y%m%dT%H%M%SZ)")
-  run_backup_script backup.sh --volume --out "$file" ${secrets[@]+"${secrets[@]}"}
+  run_backup_script backup.sh --volume --out "$file" ${secrets[@]+"${secrets[@]}"} ${full[@]+"${full[@]}"}
 }
 
 cmd_restore() {
@@ -918,7 +922,8 @@ cmd_upgrade() {
   require_own
   take_lock
   say "upgrade $old -> $new"
-  # 1. A backup first. No secrets in it. The new version's migrations
+  # 1. A backup first: the database and the user data, no secrets, no build output or caches
+  #    (backup.sh's default scope, #342: seconds, not minutes). The new version's migrations
   #    cannot be undone, so no backup means no upgrade, unless you say so.
   mkdir -p "$DIR/backups"
   chmod 0700 "$DIR/backups"
@@ -1174,7 +1179,8 @@ Deleting the data cannot be undone. Lost for good:
                 saved login (Claude token, Cursor key, GitHub, Slack), encrypted
   $DATA_VOLUME     every space's repositories and checkouts, memory, published pages, agent homes
   $HARNESS_VOLUME  the installed Claude Code and Cursor CLIs (only these can be installed again)
-Backups made with polvo backup are files and are not touched.
+Backups made with polvo backup are files and are not touched. A default one holds the database and user data; to keep
+the agent homes, checkouts and mirrors too, take polvo backup --full first.
 EOF
     else
       cat >&2 <<EOF
@@ -1184,7 +1190,8 @@ Deleting the data cannot be undone. Lost for good:
                 and every saved login (Claude token, Cursor key, GitHub, Slack), encrypted; and
                 every space's repositories and checkouts, memory, published pages, agent homes
   $HARNESS_VOLUME  the installed Claude Code and Cursor CLIs (only these can be installed again)
-Backups made with polvo backup are files and are not touched.
+Backups made with polvo backup are files and are not touched. A default one holds the database and user data; to keep
+the agent homes, checkouts and mirrors too, take polvo backup --full first.
 EOF
     fi
     if [ "$yes" -eq 1 ]; then

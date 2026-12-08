@@ -7,6 +7,13 @@
 # Requirements: the same POLVO_AGENT_POOL as when the backup was taken (the archive stores numeric
 # uids). Never prints secrets.
 #
+# Two kinds of backup (backup.sh, #342). A default one (format 2, scope=data) holds the database
+# and the user data (USER_DATA below, and the checkouts' chat attachments): restoring it puts those
+# back and leaves the rest of the volume (agent homes, checkouts, mirrors, caches) as it is, which
+# is what going back after a failed upgrade needs; the folders of spaces the restored database
+# does not have move to orphaned-before-restore-<time>/ (volume_script). A full one (format 1, `polvo backup --full`, and every backup from before
+# #342) holds the whole volume: restoring it empties the volume first.
+#
 # Volume mode (--volume), for an install whose data is a named volume, or a host folder bound at
 # the same path (compose.sandcrab.yaml; POLVO_DATA_VOLUME is then that folder, /var/lib/polvo).
 # Runs as you, on macOS (bash 3.2) or Linux, with the settings `polvo restore` passes
@@ -15,13 +22,17 @@
 # DOCKER_CONTEXT/DOCKER_HOST. In order:
 #   1. reads the archive as untrusted input: only its known members (manifest, data.tar.gz, the
 #      database as db.dump or sqlite.tar, secrets.env), each once and each a plain file (no link,
-#      folder or device); refuses a backup of a newer polvo than this one, and one of the other
+#      folder or device); only format 1 (scope=full or none) or 2 (scope=data); in a format 2 data
+#      archive, only entries under USER_DATA or a checkout's .polvo/attachments, plain files,
+#      folders and links inside USER_DATA's entries (not an entry itself, none in the
+#      attachments), never the volume's top; refuses a backup of a newer polvo than this one, and one of the other
 #      database (a Postgres backup onto a SQLite install, or the reverse); in secrets.env takes
 #      only CREDENTIALS_MASTER_KEY and BETTER_AUTH_SECRET, each once and 64 hex (any other line
 #      is ignored and named); checks the dump (or the names and kinds in sqlite.tar) and the
 #      data archive;
 #   2. refuses when this install already has an account, unless --force; with --force it first
-#      takes a full backup of this install (polvo backup) into POLVO_BACKUP_DIR. When the
+#      takes a backup of this install of the archive's scope (polvo backup, with --full for a
+#      full one) into POLVO_BACKUP_DIR. When the
 #      accounts cannot be counted (any error but "no such table") it stops;
 #   3. prints the plan, including whether the archive's master key matches this install's, and
 #      asks you to type "restore" (--yes skips the question, for a script or a GUI);
@@ -32,8 +43,10 @@
 #      `polvo db-restore` in a one-off container of the workspace image, which checks every file,
 #      moves db/ aside to db.before-restore-<time>/ and puts the copy in its place
 #      (packages/db/src/sqlite/backup.ts); the staged copy is removed after;
-#   5. empties the data volume but db/ and db.before-restore-*/, and unpacks the archive into it,
-#      keeping numeric owners;
+#   5. a full backup: empties the data volume but db/ and db.before-restore-*/ and unpacks the
+#      archive into it; a default one: unpacks it into a fresh folder, moves the folders of spaces
+#      the restored database does not have aside, replaces only the entries of USER_DATA and the
+#      attachments (volume_script); numeric owners kept;
 #   6. with secrets.env in the archive: puts those two keys, and nothing else, into polvo.env (the
 #      old polvo.env is kept as polvo.env.before-restore-<time>);
 #   7. starts the whole stack and waits for health.
@@ -130,6 +143,92 @@ version_newer() {
 # version_ge <a> <b>: a is b or later (0.1.0 >= 0.1.0-rc.10 >= 0.1.0-rc.2).
 version_ge() { ! version_newer "$2" "$1"; }
 
+# The user data a default backup holds (backup.sh has the same list; the test checks it).
+USER_DATA="memory pages policy harness-state known_hosts scratch"
+# A chat attachments folder of a checkout, the only part of checkouts/ a default backup holds.
+ATTACHMENTS_RE='^checkouts/[0-9a-f]{32}/[^/]+/\.polvo/attachments(/.*)?$'
+# The folders that hold one sub-folder per space (named by its hex, apps/api/src/purge.ts), which
+# a default backup leaves out and so a default restore does not replace. A sub-folder of a space
+# the restored database does not have (created after the backup) would be left to whichever space
+# gets that run user's uid next: a default restore moves it out of reach.
+SPACE_FOLDERS="repos checkouts agent-home"
+
+# The container's script that puts a backup's data into the volume, as root:
+#   sh -c "$(volume_script)" sh <full|data> <stage> <orphaned> [<USER_DATA...> -- <space hexes...>]
+# full: empties the volume (but db/ and db.before-restore-*/) and unpacks the archive into it.
+# data: unpacks into the fresh folder <stage> at the volume's top, then 1. moves every sub-folder
+# of SPACE_FOLDERS whose name is a space hex not among <space hexes> (the restored database's
+# spaces) into the folder <orphaned>, root's alone (0700), where no run user can reach it; 2.
+# replaces each entry of USER_DATA with the archive's (or removes it when the archive has none);
+# 3. puts each attachments folder back into its checkout when the checkout and its .polvo are
+# folders reached through no link, else into <orphaned>/attachments/<hex>/<session>. Each folder
+# kept in <orphaned> is printed as "kept: <path in it>". <stage> is removed at the end, and a
+# stage a killed restore left at the start. When <space hexes> is empty (the database has no
+# space, or its list could not be read), nothing is moved aside: each such folder is printed as
+# "left: <path>" for restore.sh to warn about.
+volume_script() {
+  cat <<'SH'
+set -e
+v=/var/lib/polvo scope=$1 stage=$2 orph=$3
+shift 3
+if [ "$scope" = full ]; then
+  find /var/lib/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db.before-restore-*" -exec rm -rf -- {} +
+  exec tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs --exclude=./db --exclude="./db.before-restore-*" -C "$v"
+fi
+rm -rf -- "$v"/restore-stage.*
+mkdir -m 0700 "$v/$stage"
+trap 'rm -rf -- "$v/$stage"' EXIT
+tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs -C "$v/$stage"
+keep() {
+  if [ ! -d "$v/$orph" ]; then
+    mkdir -m 0700 "$v/$orph"
+    chown 0:0 "$v/$orph"
+  fi
+  mkdir -p "$v/$orph/${2%/*}"
+  mv -- "$1" "$v/$orph/$2"
+  echo "kept: $2"
+}
+data=""
+while [ "$1" != -- ]; do
+  data="$data $1"
+  shift
+done
+shift
+live=" $* "
+SH
+  printf 'for r in %s; do\n' "$SPACE_FOLDERS"
+  cat <<'SH'
+  for d in "$v/$r"/*; do
+    h=${d##*/}
+    case $h in *[!0-9a-f]*) continue ;; esac
+    [ "${#h}" -eq 32 ] || continue
+    case $live in *" $h "*) continue ;; esac
+    if [ "$live" = "  " ]; then
+      echo "left: $r/$h"
+    else
+      keep "$d" "$r/$h"
+    fi
+  done
+done
+for n in $data; do
+  rm -rf -- "${v:?}/$n"
+  if [ -e "$v/$stage/$n" ] || [ -L "$v/$stage/$n" ]; then mv -- "$v/$stage/$n" "$v/$n"; fi
+done
+for a in "$v/$stage"/checkouts/*/*/.polvo/attachments; do
+  [ -d "$a" ] || continue
+  rel=${a#"$v/$stage"/}
+  s=${rel%/.polvo/attachments}
+  c=$v/checkouts/${s#checkouts/}
+  if [ -d "$c/.polvo" ] && [ ! -L "$c/.polvo" ] && [ ! -L "$c" ] && [ ! -L "${c%/*}" ] && [ ! -L "$v/checkouts" ]; then
+    rm -rf -- "${c:?}/.polvo/attachments"
+    mv -- "$a" "$c/.polvo/attachments"
+  else
+    keep "$a" "attachments/${s#checkouts/}"
+  fi
+done
+SH
+}
+
 # ── Volume mode ───────────────────────────────────────────────────────────────────────────
 RESTORE_WORK=""
 # docker|volume|image|folder of the staged SQLite copy in the volume while it exists; removed on
@@ -157,7 +256,9 @@ volume_restore() {
   local health=${POLVO_HEALTH_URL:-http://127.0.0.1:4420/health} here=${POLVO_VERSION_LABEL:-}
   local work m names listing accounts count_out rc fp_archive fp_here key_line has_secrets=0 ts
   local old_db safety="" answer ok i made made_by ignored="" k has_dump=0 has_sqlite=0
-  local database=sqlite db_member=sqlite.tar backup_db stage restored previous=""
+  local database=sqlite db_member=sqlite.tar backup_db stage restored previous="" format scope top
+  local -a full_flag=() script_args=() spaces=()
+  local orphaned="" out
   local -a vcompose mnt=()
   read -r -a vcompose <<<"${POLVO_COMPOSE_BIN:-docker compose}"
   while IFS= read -r m; do mnt+=("$m"); done < <(data_mount "$vol")
@@ -240,7 +341,14 @@ volume_restore() {
   for m in manifest "$db_member" data.tar.gz; do
     [[ -f $work/$m && ! -L $work/$m ]] || die "$file has no plain $m; not using it"
   done
-  grep -qx 'format=polvo-volume-backup/1' "$work/manifest" || die "$file is not a polvo volume backup (manifest format)"
+  format=$(sed -n 's/^format=//p' "$work/manifest" | head -n 1)
+  [[ $format == polvo-volume-backup/1 || $format == polvo-volume-backup/2 ]] || die "$file is not a polvo volume backup (manifest format)"
+  # Format 1 is the whole volume (no scope line before #342); format 2 the database and USER_DATA.
+  m=$(sed -n 's/^scope=//p' "$work/manifest" | head -n 1)
+  scope=""
+  [[ $format/$m != polvo-volume-backup/1/ && $format/$m != polvo-volume-backup/1/full ]] || scope=full
+  [[ $format/$m != polvo-volume-backup/2/data ]] || scope=data
+  [[ -n $scope ]] || die "$file says $(printable "$format") with scope=$(printable "$m"), which no polvo backup has; not using it"
   # A manifest without the line is a backup made before SQLite: Postgres.
   m=$(sed -n 's/^database=//p' "$work/manifest" | head -n 1)
   [[ ${m:-postgres} == "$backup_db" ]] || die "$file says database=$(printable "$m") but holds $db_member; not using it"
@@ -257,8 +365,35 @@ volume_restore() {
     done <<<"$listing"
     grep -qxF './polvo.db' <<<"$names" && grep -qxF './manifest.json' <<<"$names" ||
       die "the database copy in $file has no polvo.db or manifest.json; not using it"
+    # The spaces of the restored database: its spaces/space_<hex>.db files.
+    while IFS= read -r m; do spaces+=("$m"); done < <(sed -n 's|^\./spaces/space_\([0-9a-f]\{32\}\)\.db$|\1|p' <<<"$names")
   fi
-  tar -tzf "$work/data.tar.gz" >/dev/null || die "the data archive in $file is not readable"
+  if [[ $scope == full ]]; then
+    tar -tzf "$work/data.tar.gz" >/dev/null || die "the data archive in $file is not readable"
+  else
+    # Only what a default backup holds: each entry under one of USER_DATA or a checkout's
+    # attachments folder; no "..", ".", nothing absolute, not the volume's top; plain files and
+    # folders, and links only outside the attachments (no hard link, no device).
+    names=$(tar -tzf "$work/data.tar.gz") || die "the data archive in $file is not readable"
+    listing=$(tar -tvzf "$work/data.tar.gz") || die "the data archive in $file is not readable"
+    [[ $(grep -c '' <<<"$names") -eq $(grep -c '' <<<"$listing") ]] || die "the data archive in $file cannot be listed name by name; not using it"
+    while IFS= read -r m && IFS= read -r k <&3; do
+      [[ -n $names ]] || break
+      m=${m#./}
+      m=${m%/}
+      [[ -n $m && $m != . ]] || die "the data archive in $file holds the volume's top folder, which a backup of the database and user data does not have; not using it"
+      top=${m%%/*}
+      [[ /$m/ != */../* && /$m/ != */./* ]] && { [[ " $USER_DATA " == *" $top "* ]] || [[ $m =~ $ATTACHMENTS_RE ]]; } ||
+        die "the data archive in $file holds \"$(printable "${top:-/}")\", which a backup of the database and user data does not have; not using it"
+      case ${k:0:1} in
+        - | d) ;;
+        # A link inside the user data, never one of its entries itself (./scratch -> elsewhere)
+        # nor under checkouts/: what backup.sh's user_data_script keeps.
+        l) [[ $top != checkouts && $m == */* ]] || die "the data archive in $file holds a hard link, a device or a link where none belongs; not using it" ;;
+        *) die "the data archive in $file holds a hard link, a device or a link where none belongs; not using it" ;;
+      esac
+    done <<<"$names" 3<<<"$listing"
+  fi
   made=$(printable "$(sed -n 's/^created=//p' "$work/manifest" | head -n 1)")
   made_by=$(printable "$(sed -n 's/^polvo_version=//p' "$work/manifest" | head -n 1)")
 
@@ -288,7 +423,9 @@ volume_restore() {
       log "starting the database"
       compose up -d --wait --no-build db || die "the database did not start"
     fi
-    compose exec -T db pg_restore --list <"$work/db.dump" >/dev/null || die "the dump in $file is not a readable pg_dump -Fc file"
+    out=$(compose exec -T db pg_restore --list <"$work/db.dump") || die "the dump in $file is not a readable pg_dump -Fc file"
+    # The spaces of the restored database: the dump's space_<hex> schemas.
+    while IFS= read -r m; do spaces+=("$m"); done < <(grep -oE 'SCHEMA - space_[0-9a-f]{32}' <<<"$out" | sed 's/.*space_//')
   fi
 
   # 2. An install with an account is not empty. On Postgres only "no such table" counts as none:
@@ -321,6 +458,7 @@ volume_restore() {
   old_db=polvo_before_restore_$(date -u +%Y%m%d_%H%M%S)
   echo
   echo "polvo restore will, from $file ($made, polvo $made_by):"
+  [[ $scope == data ]] || full_flag=(--full)
   if [[ $accounts -gt 0 ]]; then
     safety=$bdir/pre-restore-$ts.tar
     [[ ! -e $safety ]] || safety=$bdir/pre-restore-$ts-$$.tar
@@ -329,10 +467,18 @@ volume_restore() {
   echo "  1. stop workspace and test-db (agent runs in progress end)"
   if [[ $database == postgres ]]; then
     echo "  2. rename database polvo -> $old_db, create an empty polvo and load the backup's dump"
-    echo "  3. EMPTY the volume $vol and unpack the backup's data into it"
   else
     echo "  2. check the backup's SQLite copy, move the database folder db/ in the volume aside to"
     echo "     db.before-restore-<time>/ and put the copy in its place (polvo db-restore)"
+  fi
+  if [[ $scope == data ]]; then
+    echo "  3. replace $USER_DATA and the checkouts' chat attachments in the volume $vol with the"
+    echo "     backup's; agent homes, checkouts, mirrors and the rest of the volume stay as they are."
+    echo "     The folders in repos/, checkouts/ and agent-home/ of spaces the backup's database does not have"
+    echo "     move to orphaned-before-restore-$ts/ in the volume (kept, root's alone)"
+  elif [[ $database == postgres ]]; then
+    echo "  3. EMPTY the volume $vol and unpack the backup's data into it"
+  else
     echo "  3. EMPTY the volume $vol (but db/ and db.before-restore-*/) and unpack the backup's data into it"
   fi
   if [[ $has_secrets -eq 1 ]]; then
@@ -347,7 +493,7 @@ volume_restore() {
     echo "  4. the master key matches this install's: saved logins stay readable"
   fi
   echo "  5. start the stack and wait for $health"
-  if grep -qx 'agent_sign_ins=left-out' "$work/manifest"; then
+  if [[ $scope == full ]] && grep -qx 'agent_sign_ins=left-out' "$work/manifest"; then
     echo "  The backup leaves out the agents' sign-in files (CLI tokens, git, gh, SSH and the like)."
     echo "  Claude and Cursor sign in again from the token or key saved in the app; anything an agent"
     echo "  signed into by hand in its HOME must be signed in again."
@@ -362,7 +508,7 @@ volume_restore() {
 
   if [[ -n $safety ]]; then
     log "backing up this install first"
-    POLVO_VERSION_LABEL=${POLVO_VERSION_LABEL:-unknown} bash "$(dirname "$0")/backup.sh" --volume --out "$safety" ||
+    POLVO_VERSION_LABEL=${POLVO_VERSION_LABEL:-unknown} bash "$(dirname "$0")/backup.sh" --volume --out "$safety" ${full_flag[@]+"${full_flag[@]}"} ||
       die "the safety backup failed; nothing was changed"
   fi
 
@@ -399,12 +545,30 @@ volume_restore() {
     previous=$(printf '%s\n' "$restored" | sed -n 's/^The database as it was is in \(\/var\/lib\/polvo\/db\.before-restore-[0-9TZ]*\);.*/\1/p' | head -n 1)
   fi
 
-  log "replacing the contents of the volume $vol"
   # db/ is the database (restored above, or none on Postgres) and db.before-restore-*/ earlier ones:
-  # kept, and never taken from the archive.
-  "$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c \
-    'set -e; find /var/lib/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db.before-restore-*" -exec rm -rf -- {} +; tar --extract --gzip --file - --numeric-owner --same-permissions --acls --xattrs --exclude=./db --exclude="./db.before-restore-*" -C /var/lib/polvo' \
-    <"$work/data.tar.gz" || die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
+  # kept, and never taken from the archive. A full backup replaces everything else; a default one
+  # only the entries of USER_DATA and the attachments (the archive holds nothing else: checked in
+  # 1.), and moves the folders of spaces the restored database does not have aside (volume_script).
+  if [[ $scope == full ]]; then
+    log "replacing the contents of the volume $vol"
+  else
+    log "replacing the user data in the volume $vol ($USER_DATA, chat attachments)"
+    # shellcheck disable=SC2206 # fixed words
+    script_args=($USER_DATA -- ${spaces[@]+"${spaces[@]}"})
+  fi
+  out=$("$docker" run --rm -i --network none --entrypoint sh "${mnt[@]}" "$img" -c "$(volume_script)" \
+    sh "$scope" "restore-stage.$ts.$$" "orphaned-before-restore-$ts" ${script_args[@]+"${script_args[@]}"} <"$work/data.tar.gz") || {
+    [[ -z $out ]] || printf '%s\n' "$out"
+    die "unpacking the data failed; the volume may be partly restored. ${safety:+The install as it was: $safety. }The database is restored; polvo is stopped."
+  }
+  if grep -q '^left: ' <<<"$out"; then
+    warn "the restored database lists no space, so nothing was moved aside; these folders of spaces it may not have are left in place. A space created later may get their run user's uid and read them: move them out of the volume by hand before you create a space (or delete them):"
+    while IFS= read -r m; do warn "  left in place: ${m#left: }"; done < <(grep '^left: ' <<<"$out")
+  fi
+  if grep -q '^kept: ' <<<"$out"; then
+    orphaned=/var/lib/polvo/orphaned-before-restore-$ts
+    while IFS= read -r m; do log "  $m (moved into $orphaned)"; done < <(grep '^kept: ' <<<"$out")
+  fi
   log "data volume restored"
 
   if [[ $has_secrets -eq 1 ]]; then
@@ -443,6 +607,11 @@ volume_restore() {
   elif [[ -n $previous ]]; then
     log "  the database as it was, $previous in the volume $vol:"
     log "    $docker run --rm --network none --entrypoint rm -v $vol:/var/lib/polvo $img -rf -- $previous"
+    log "    (with the same DOCKER_CONTEXT or DOCKER_HOST as POLVO_DOCKER_CONTEXT/POLVO_DOCKER_HOST in .env)"
+  fi
+  if [[ -n $orphaned ]]; then
+    log "  folders of spaces the restored database does not have, $orphaned in the volume $vol:"
+    log "    $docker run --rm --network none --entrypoint rm -v $vol:/var/lib/polvo $img -rf -- $orphaned"
     log "    (with the same DOCKER_CONTEXT or DOCKER_HOST as POLVO_DOCKER_CONTEXT/POLVO_DOCKER_HOST in .env)"
   fi
   [[ -z $safety ]] || log "  the install as it was before: $safety"
