@@ -12,6 +12,70 @@ import { actorKind, isoDate, SLUG_RE } from "./common.js";
 
 export const AGENT_SLUG_RE = SLUG_RE;
 
+/** Longest avatar seed, after normalising. */
+export const AVATAR_SEED_MAX = 64;
+
+/**
+ * An avatar seed as it is saved and drawn: accents dropped, lowercase, every run of anything but
+ * letters and digits (any script) one dash, no dash at either end, at most 64 characters. So
+ * "Polvo", " polvo " and "POLVO" are one agent. `@polvo/character`'s `normalizeSeed` is the same
+ * function (apps/web tests that they agree); the seed is the one source of how an agent looks.
+ */
+export function normalizeAvatarSeed(seed: string): string {
+  return seed
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, AVATAR_SEED_MAX)
+    .replace(/-+$/, "");
+}
+
+/** The seed of Polvo itself: the lagoon octopus, the main bot, the app icon. */
+export const POLVO_AVATAR_SEED = "polvo";
+
+/**
+ * A fresh seed: 8 random lowercase letters and digits (Web Crypto, in the browser and in Node).
+ * Already normalised; the editor's "Randomize" and the API's default for a new agent.
+ */
+export function randomAvatarSeed(): string {
+  const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  let seed = "";
+  for (const b of bytes) seed += abc[b % abc.length];
+  return seed;
+}
+
+/**
+ * The seed an agent is drawn from: its saved one, else its slug (what the API saves on create),
+ * else its name. Normalised, so every view that holds the agent draws the same character.
+ */
+export function avatarSeedOf(agent: {
+  avatarSeed?: string | null;
+  slug?: string | null;
+  name?: string | null;
+}): string {
+  for (const s of [agent.avatarSeed, agent.slug, agent.name]) {
+    const seed = s ? normalizeAvatarSeed(s) : "";
+    if (seed) return seed;
+  }
+  return "";
+}
+
+/**
+ * A seed the owner may save: up to 100 characters typed, normalised on the way in. Blank → null
+ * (the agent's slug). One with no letter or digit at all is refused rather than silently blanked.
+ */
+export const avatarSeedInput = z
+  .string()
+  .max(100)
+  .nullable()
+  .refine((v) => v === null || v.trim() === "" || normalizeAvatarSeed(v) !== "", {
+    message: "An avatar seed needs at least one letter or digit",
+  })
+  .transform((v) => (v ? normalizeAvatarSeed(v) || null : null));
+
 // Field schemas carry no defaults: zod applies defaults inside `.partial()` too, which
 // would make a PATCH silently reset omitted fields. Defaults live on the create schemas.
 const agentFields = {
@@ -38,13 +102,12 @@ const agentFields = {
   allowedTools: z.array(z.string().trim().min(1).max(100)).max(200),
   /** Skill ids attached to the agent. */
   skills: z.array(z.uuid()).max(200),
-  /** Avatar generator seed. Null (or blank) → the UI seeds from `name`. */
-  avatarSeed: z
-    .string()
-    .trim()
-    .max(100)
-    .nullable()
-    .transform((v) => (v ? v : null)),
+  /**
+   * What the agent looks like: the seed every view draws it from (normalised, see
+   * `normalizeAvatarSeed`). None on create → `polvo` for the space's first agent, else a random
+   * seed; blank on a patch → null (drawn from the slug). Renaming never changes it.
+   */
+  avatarSeed: avatarSeedInput,
   /** Offered in the chat picker. False = delegate-only. */
   directChat: z.boolean(),
   /** Ids of the friendly traits chosen in the editor (tone, thoroughness, check-ins). Provisional. */

@@ -279,6 +279,7 @@ export interface AgentPerson {
   id: string;
   name: string;
   description: string;
+  /** Its avatar seed, else its slug (the seed it is drawn from). */
   avatarSeed: string | null;
 }
 
@@ -291,11 +292,11 @@ export async function listAgentPeople(space: SpaceRef, agentId: string): Promise
       description: string;
       avatar_seed: string | null;
     }>(sql`
-      SELECT 'to' AS dir, a.id, a.name, a.description, a.avatar_seed
+      SELECT 'to' AS dir, a.id, a.name, a.description, COALESCE(a.avatar_seed, a.slug) AS avatar_seed
         FROM delegation_edges e JOIN agents a ON a.id = e.to_agent_id AND a.deleted_at IS NULL
         WHERE e.from_agent_id = ${agentId}
       UNION ALL
-      SELECT 'from' AS dir, a.id, a.name, a.description, a.avatar_seed
+      SELECT 'from' AS dir, a.id, a.name, a.description, COALESCE(a.avatar_seed, a.slug) AS avatar_seed
         FROM delegation_edges e JOIN agents a ON a.id = e.from_agent_id AND a.deleted_at IS NULL
         WHERE e.to_agent_id = ${agentId}
       ORDER BY name`),

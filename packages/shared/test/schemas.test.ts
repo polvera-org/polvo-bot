@@ -1,6 +1,11 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
+  POLVO_AVATAR_SEED,
+  randomAvatarSeed,
+  AVATAR_SEED_MAX,
+  avatarSeedOf,
+  normalizeAvatarSeed,
   accountDeleteInput,
   deletePhrase,
   matchesDeletePhrase,
@@ -60,6 +65,44 @@ describe("agents", () => {
   it("patch does not reset omitted fields", () => {
     expect(agentPatchSchema.parse({ name: "x" })).toEqual({ name: "x" });
     expect(() => agentPatchSchema.parse({})).toThrow();
+  });
+
+  it("normalises an avatar seed, so Polvo and polvo are one agent", () => {
+    expect(normalizeAvatarSeed("  Polvo ")).toBe("polvo");
+    expect(normalizeAvatarSeed("Finance Bot!")).toBe("finance-bot");
+    expect(normalizeAvatarSeed("João  Café")).toBe("joao-cafe");
+    expect(normalizeAvatarSeed("a".repeat(100))).toHaveLength(AVATAR_SEED_MAX);
+    expect(agentPatchSchema.parse({ avatarSeed: "  Night Owl " })).toEqual({
+      avatarSeed: "night-owl",
+    });
+    expect(agentInputSchema.parse({ name: "Scout", avatarSeed: "POLVO" }).avatarSeed).toBe("polvo");
+  });
+
+  it("saves a blank avatar seed as null (the slug) and refuses one with no letter or digit", () => {
+    expect(agentPatchSchema.parse({ avatarSeed: "   " })).toEqual({ avatarSeed: null });
+    expect(agentPatchSchema.parse({ avatarSeed: null })).toEqual({ avatarSeed: null });
+    expect(() => agentPatchSchema.parse({ avatarSeed: "!!!" })).toThrow(/letter or digit/);
+    expect(() => agentPatchSchema.parse({ avatarSeed: "x".repeat(101) })).toThrow();
+    expect(() => agentPatchSchema.parse({ avatarSeed: 7 })).toThrow();
+  });
+
+  it("makes random seeds already in the normalised form", () => {
+    const seeds = Array.from({ length: 50 }, () => randomAvatarSeed());
+    for (const seed of seeds) {
+      expect(seed).toMatch(/^[a-z0-9]{8}$/);
+      expect(normalizeAvatarSeed(seed)).toBe(seed);
+    }
+    expect(new Set(seeds).size).toBe(seeds.length);
+    expect(POLVO_AVATAR_SEED).toBe("polvo");
+  });
+
+  it("draws an agent from its seed, else its slug, else its name", () => {
+    expect(avatarSeedOf({ avatarSeed: "Night Owl", slug: "scout", name: "Scout" })).toBe(
+      "night-owl",
+    );
+    expect(avatarSeedOf({ avatarSeed: null, slug: "scout", name: "Scout" })).toBe("scout");
+    expect(avatarSeedOf({ avatarSeed: " ", name: "Finance Bot" })).toBe("finance-bot");
+    expect(avatarSeedOf({})).toBe("");
   });
 });
 
