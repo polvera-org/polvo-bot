@@ -268,7 +268,8 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
           : "Your answers wait for a fix that will not start: the fix rounds of this pull request are used.",
         // The title says it did not start; the problem says why, once (no "Why" fact beside it, #386).
         details: [{ label: "Answers", value: String(i.count ?? 0) }, repo, ...pr],
-        problem: i.message ?? "The fix was refused.",
+        // `||`, not `??`: an empty reason still marks the entry as stuck (the web app tests `problem` by truthiness).
+        problem: i.message || "The fix was refused.",
       };
     }
     case "ready":

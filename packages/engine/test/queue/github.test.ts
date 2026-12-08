@@ -85,6 +85,7 @@ describe("github entries", () => {
     expect(answered!.problem).toBe("Today's 5 fix runs for this repo are used. More tomorrow.");
     expect(answered!.details.map((d) => d.label)).toEqual(["Answers", "Repository", "Pull request"]);
     expect(githubEntry(item({ kind: "answered", count: 1, reason: "rounds_used" }), null).problem).toBe("The fix was refused.");
+    expect(githubEntry(item({ kind: "answered", count: 1, reason: "rounds_used", message: "" }), null).problem).toBe("The fix was refused.");
     expect(answered!.asks).toContain("starts it again by itself");
     expect(ready!.asks).toContain("Polvo never merges");
     expect(ready!.details).toContainEqual({ label: "Checks", value: "pnpm lint passed, pnpm test passed" });
