@@ -22,6 +22,7 @@ import type { CheckoutRef } from "@polvo/workspaces";
 
 import { firstLine, raceTimeout } from "../core/util.js";
 import { WorkWatcherService } from "../work/watcher.js";
+import { closeRunBrowser } from "./browser.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
 import { MAX_ANSWER, MAX_ERROR, MAX_SUMMARY, outcomeOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
@@ -117,6 +118,17 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       // ignore: as above
       await a.handle.exit.catch(() => undefined);
     }
+    // The browser it left open goes with it (#373), before its slot is free and its folder goes
+    // (Chrome's profile is in the run's TMPDIR). A helper's is its caller's, closed at the caller's
+    // end.
+    if (a.env && !a.helper)
+      await closeRunBrowser({
+        launcher: r.launcher,
+        runAs: a.rt.runAs,
+        runId: run.id,
+        env: a.env,
+        log,
+      });
     // No more tool calls: the token is gone before anything that was waiting is cancelled. The
     // run's network (egress, model proxy, broker) closes with it.
     a.revoke?.();

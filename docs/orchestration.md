@@ -339,6 +339,10 @@ process. Each one holds a numbered **slot**.
   run owns the 100 ports from there: a test server it starts belongs on them. The workspace
   container's firewall opens exactly that range on loopback to the agents
   ([polvo.nft](../deploy/workspace/polvo.nft)).
+- Each run also gets `POLVO_RUN_ID` (a helper: its caller's). The `agent-browser` shim keys its
+  socket dir on it (`/tmp/ab-<uid>-<run id>`), and the run's end closes the browser in that dir and
+  removes it, before the slot is freed: a browser never outlives its run, and the next run in the
+  slot starts a fresh one.
 
 ## A test database per slot
 

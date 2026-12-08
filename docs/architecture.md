@@ -246,7 +246,7 @@ sequenceDiagram
    or **background** (children's runs, which never take the last slot). A waiting run writes
    `run.queue` with how many start before it. A `delegate` helper takes no slot: it runs in its
    caller's. The slot gives the run `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` and, with a test server
-   configured, `POLVO_TEST_DATABASE_URL`.
+   configured, `POLVO_TEST_DATABASE_URL`; the run also gets `POLVO_RUN_ID`.
 5. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
    address and a token) and calls the harness plugin's `start` or `resume`. The plugin turns that
    into a command line, and maps each line of the CLI's output to a `HarnessEvent`. A run that a

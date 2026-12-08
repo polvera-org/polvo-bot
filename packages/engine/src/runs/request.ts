@@ -58,6 +58,8 @@ export function createRequestOps(
     }
     const slot = a.slot!;
     const extra: Record<string, string> = {
+      // The browser's socket dir is per run (#373): the run's end closes what is in it.
+      POLVO_RUN_ID: a.run.id,
       POLVO_RUN_SLOT: String(slot),
       POLVO_PORT_BASE: String(portBaseOf(slot)),
     };
