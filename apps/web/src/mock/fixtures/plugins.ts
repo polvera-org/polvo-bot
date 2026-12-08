@@ -454,6 +454,7 @@ export const pluginManifests: PluginManifest[] = [
       "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). By default every file and command tool runs inside polvo's own isolation, like any other agent's: as the space's run user, or in the run's Sandcrab sandbox, strongest with Sandcrab isolation.",
       "Use the tools you give them.",
       "Read AGENTS.md and CLAUDE.md from the folders.",
+      "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code. With polvo's isolation only, not with libkrun or docker.",
     ],
     needs: [
       "crabagent 0.3.0, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
