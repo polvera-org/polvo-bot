@@ -456,7 +456,7 @@ export function parseTurboLs(out) {
 }
 
 /**
- * The macOS script tests are slow to get a runner and billed at 10x, so they run only on the way to
+ * The macOS script tests are billed per minute on Blacksmith (GitHub often had no macOS runner free), so they run only on the way to
  * main: pushes to a version branch and to main, pull requests into main, and manual runs. A push to
  * the version branch stays in: its release pull request into main checks nothing of its own (scope
  * mode skip: its head commit already carries the version branch's push run), so that push run is
