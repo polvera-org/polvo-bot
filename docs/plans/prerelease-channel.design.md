@@ -380,7 +380,7 @@ Root 0644, written atomically. It is seen in the container as `/run/polvo-update
 - Wire shapes: `packages/shared/src/updates.ts` (**new**, exported from the shared index). It
   holds the zod schemas below, `VERSION_BRANCH_RE`, `PRE_VERSION_RE` and `compareVersions(a,b)`.
   `compareVersions` mirrors `version_newer` exactly; a shared vector table is tested in both
-  languages (9.3).
+  languages (section 10, PR2).
 - Owner check: `requireInstanceOwner(req)` (**new**) in `apps/api/src/http/context.ts`, beside
   `requireSpaceOwner`. It throws `ApiError("forbidden", "Only the owner of this install can
   update it.")` unless `getBootstrap()?.ownerUserId === userOf(req).id`. All three routes use it.
