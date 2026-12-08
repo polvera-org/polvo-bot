@@ -50,6 +50,8 @@ export interface UsageTap {
   write(chunk: Buffer): void;
   /** The usage found, once the answer ended. */
   end(): ProviderUsage | null;
+  /** The answer was too big to read: its usage, if it had one, is unknown (#394). */
+  readonly unread: boolean;
 }
 
 function jsonTap(): UsageTap {
@@ -66,6 +68,9 @@ function jsonTap(): UsageTap {
       } else chunks.push(chunk);
     },
     end: () => (over ? null : parsed(Buffer.concat(chunks).toString("utf8"))),
+    get unread() {
+      return over;
+    },
   };
 }
 
@@ -104,6 +109,8 @@ function eventStreamTap(): UsageTap {
       line = "";
       return last;
     },
+    // An over-long line is a model's text, never the small usage event: the stream is read.
+    unread: false,
   };
 }
 

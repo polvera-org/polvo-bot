@@ -18,8 +18,14 @@
 // Every request gets one decision (`onEgressDecision`) and one metadata-only log line: never a
 // header value, a body or a token. OpenRouter answers are tapped for `usage.cost` as they stream;
 // one the run leaves after sending its whole request is still read to its end for that cost (the
-// provider bills it anyway), holding its place in the key's limits until then. Time limits: 30 s to
-// reach the provider, then only silence counts (5 min), so a long answer is never cut.
+// provider bills it anyway), holding its place in the key's limits until then. An answer whose
+// cost could not be read (compressed, too big, cut) is reported as unknown, never as free (#394).
+// Time limits: 30 s to reach the provider, then only silence counts (5 min), so a long answer is
+// never cut.
+//
+// Revoking a grant (#394) refuses its token at once and closes the run's side of what is in
+// flight; an OpenRouter answer already asked for is still read for its cost, for at most
+// `CREDENTIAL_REVOKE_GRACE_MS`, then cut. `settled()` says when nothing is left.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { ClientRequest, IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
@@ -57,7 +63,8 @@ export interface CredentialProxyAuth {
 export interface CredentialProxyUsage {
   runId: string;
   credentialId: string;
-  costMicrousd: number;
+  /** Null: the answer was billed but its cost could not be read (unknown, not free). */
+  costMicrousd: number | null;
   inputTokens: number;
   outputTokens: number;
 }
@@ -78,7 +85,10 @@ export interface CredentialProxyGrant {
   maxRunSpendMicrousd?: number | null;
   /** Live host-side decrypt callback (e.g. CredentialStore.withProxyAuth). Never returns a secret. */
   withAuth: (host: string, fn: (auth: CredentialProxyAuth) => Promise<void> | void) => Promise<void>;
-  /** Called once upstream reports usage (OpenRouter JSON or terminal SSE chunk). */
+  /**
+   * Called once upstream reports usage (OpenRouter JSON or terminal SSE chunk), and once with a
+   * null cost for an answer whose cost could not be read.
+   */
   onUsage?: (u: CredentialProxyUsage) => void;
   /** Optional live check for the run's overall budget cap (`meter.state().capped`). */
   isBudgetCapped?: () => boolean;
@@ -91,7 +101,10 @@ export interface IssuedCredentialGrant {
   token: string;
   /** `http://127.0.0.1:<port>/cred/<id>/v1` (ends in `/v1`). */
   baseUrl: string;
+  /** The token stops working now; what is in flight ends as the top of this file says. */
   revoke(): void;
+  /** Resolves once the grant has no request in flight (at once when it has none). */
+  settled(): Promise<void>;
 }
 
 /**
@@ -107,6 +120,8 @@ export const CREDENTIAL_UPSTREAM_IDLE_MS = 5 * 60_000;
  * anyway), up to this many bytes of answer in all; past it the answer is cut, its cost unknown.
  */
 export const CREDENTIAL_DRAIN_MAX_BYTES = 32 * 1024 * 1024;
+/** A revoked grant's answers in flight are read for their cost this long at most, then cut. */
+export const CREDENTIAL_REVOKE_GRACE_MS = 30_000;
 const MINUTE_MS = 60_000;
 const GRANT_ID = /^[0-9a-f]{16}$/;
 /** Client headers a credential request never forwards, beyond the hop-by-hop ones. */
@@ -171,8 +186,14 @@ interface Live {
   minute: number[];
   active: number;
   spent: number;
-  /** Requests in flight: revoking ends both sides. */
-  flights: Set<{ res: ServerResponse; up: ClientRequest | null }>;
+  /** An answer's cost could not be read: a spend cap can no longer be kept. */
+  unknown: boolean;
+  /** Requests in flight. */
+  flights: Set<Flight>;
+  /** Waiting for `flights` to empty (`settled`). */
+  waiters: (() => void)[];
+  /** Revoked: what is in flight is cut when this fires. */
+  grace: NodeJS.Timeout | null;
 }
 
 /** What the upstream check gave: pinned addresses, or null (tests' insecure upstreams). */
@@ -201,6 +222,8 @@ export interface CredentialGrantsOptions {
   idleTimeoutMs?: number;
   /** Tests only (with insecure upstreams): send every credential request here, not to https://<host>. */
   upstreamUrl?: string;
+  /** How long a revoked grant's answers are read for their cost. Default `CREDENTIAL_REVOKE_GRACE_MS`. */
+  revokeGraceMs?: number;
   onDecision?: (d: EgressDecision) => void;
 }
 
@@ -256,6 +279,10 @@ class Flight {
   private draining = false;
   /** The provider's request is over (ended, cut or failed): a drain would never end. */
   private upClosed = false;
+  /** Cut at the idle limit: the provider may have billed what it did. */
+  private idleCut = false;
+  /** The answer came compressed: its usage cannot be read. */
+  private encoded = false;
   private finished = false;
   private readonly entry: { res: ServerResponse; up: ClientRequest | null };
   private readonly live: Live;
@@ -269,6 +296,17 @@ class Flight {
     this.res = res;
     this.entry = { res, up: null };
     res.on("close", () => this.closed());
+  }
+
+  /** The grant was revoked: the run's side ends; the answer is read on for its cost or ended. */
+  retire(): void {
+    if (!this.res.destroyed) this.res.destroy();
+  }
+
+  /** The revoked grant's grace is over: whatever is still read is cut, its cost unknown. */
+  cut(): void {
+    this.entry.up?.destroy();
+    this.res.destroy();
   }
 
   private decide(allowed: boolean, reason?: EgressRefusal, address?: string): void {
@@ -308,7 +346,7 @@ class Flight {
     if (Number(this.req.headers["content-length"] ?? 0) > this.ctx.o.maxBody)
       return this.refuse(413, "request_too_large", "request body too large", "limit");
     if (!this.withinLimits()) return;
-    this.live.flights.add(this.entry);
+    this.live.flights.add(this);
     this.live.count++;
     this.live.minute.push(Date.now());
     this.live.active++;
@@ -329,6 +367,12 @@ class Flight {
     const cap = g.maxRunSpendMicrousd;
     if (g.isBudgetCapped?.() || (typeof cap === "number" && this.live.spent >= cap)) {
       this.refuse(429, "budget_exceeded", "the run's spend limit for this key is reached", "limit");
+      return false;
+    }
+    // The cap is soft (docs/security.md): an answer's cost is known only at its end. One whose cost
+    // could not be read leaves the run's spend unknown, so a capped key stops there.
+    if (typeof cap === "number" && this.live.unknown) {
+      this.refuse(429, "budget_exceeded", "the run's spend through this key could not be counted", "limit");
       return false;
     }
     if (this.live.count >= (g.maxRequestsPerRun ?? CREDENTIAL_PROXY_DEFAULTS.maxRequestsPerRun)) {
@@ -358,7 +402,8 @@ class Flight {
     const headers = this.headers();
     try {
       await this.live.g.withAuth(this.host, (auth) => {
-        if (this.res.headersSent || this.res.destroyed) return;
+        // Revoked while the key was looked up: nothing is sent.
+        if (this.res.headersSent || this.res.destroyed || !this.ctx.isLive(this.live.id)) return;
         // The key exists only here: set (never appended) on the request, which keeps its own copy.
         headers.authorization = auth.headerValue;
         this.entry.up = this.send(method, path, headers, checked);
@@ -439,10 +484,9 @@ class Flight {
     for (const [k, v] of Object.entries(upRes.headers))
       if (v !== undefined && !HOP.has(k.toLowerCase()) && k.toLowerCase() !== "set-cookie") out[k] = v;
     const encoding = String(upRes.headers["content-encoding"] ?? "identity").toLowerCase();
-    const tap =
-      CREDENTIAL_PROXY_SPECS[this.live.g.provider].parseUsage && encoding === "identity"
-        ? createUsageTap(String(upRes.headers["content-type"] ?? ""))
-        : null;
+    const metered = CREDENTIAL_PROXY_SPECS[this.live.g.provider].parseUsage;
+    this.encoded = metered && encoding !== "identity";
+    const tap = metered && !this.encoded ? createUsageTap(String(upRes.headers["content-type"] ?? "")) : null;
     this.upRes = upRes;
     this.tap = tap;
     upRes.on("data", (chunk: Buffer) => {
@@ -475,6 +519,10 @@ class Flight {
     if (!usage) return;
     this.usage = usage;
     this.live.spent += usage.costMicrousd;
+    this.report(usage);
+  }
+
+  private report(usage: Pick<CredentialProxyUsage, "costMicrousd" | "inputTokens" | "outputTokens">): void {
     const { g } = this.live;
     try {
       g.onUsage?.({ runId: g.runId, credentialId: g.credentialId, ...usage });
@@ -482,6 +530,19 @@ class Flight {
       // ignore: metering is the caller's; its failure must not break the run's answer
       this.ctx.o.log.warn({ runId: g.runId, credentialId: g.credentialId }, "credential proxy usage callback failed");
     }
+  }
+
+  /**
+   * The provider billed an answer whose cost was not read: cut at the idle limit, or a success
+   * that came compressed, too big to read, or not read to its end (#394). A refusal, or an answer
+   * read whole with no usage in it (a model list), costs nothing.
+   */
+  private costUnknown(): boolean {
+    if (!CREDENTIAL_PROXY_SPECS[this.live.g.provider].parseUsage || this.usage !== null) return false;
+    if (this.idleCut) return true;
+    const status = this.upRes?.statusCode ?? 0;
+    if (status < 200 || status > 299) return false;
+    return this.encoded || this.tap?.unread === true || !this.answerEnded;
   }
 
   /** The provider could not be reached in time (DNS, the key's lookup, the connection). */
@@ -494,6 +555,7 @@ class Flight {
 
   /** The connected provider went silent for `idleTimeoutMs`: before its headers a 504, after them cut. */
   private idle(): void {
+    this.idleCut = true;
     this.entry.up?.destroy();
     if (this.draining) return;
     if (!this.res.headersSent) return this.refuse(504, "api_error", "the provider did not answer in time", "connect");
@@ -508,13 +570,12 @@ class Flight {
   /**
    * The run left with the whole request sent, on a key whose answers carry their cost: the
    * provider bills the answer anyway, so it is read to its end for that cost (and the flight keeps
-   * its place among the key's requests until then). Not for a revoked grant, nor an answer with
-   * nothing to read.
+   * its place among the key's requests until then). Also when the grant was revoked (for its grace),
+   * but not for an answer with nothing to read.
    */
   private canDrain(up: ClientRequest): boolean {
     return (
       CREDENTIAL_PROXY_SPECS[this.live.g.provider].parseUsage === true &&
-      this.ctx.isLive(this.live.id) &&
       up.writableEnded &&
       !this.upClosed &&
       !this.answerEnded &&
@@ -544,10 +605,15 @@ class Flight {
     if (this.finished) return;
     this.finished = true;
     this.clearTimer();
-    if (this.live.flights.delete(this.entry)) this.live.active--;
+    if (this.live.flights.delete(this)) this.live.active--;
     const { g } = this.live;
-    // An answer that had a cost to read but was cut before its end: the cost is unknown, not 0.
-    const lost = this.usage === null && this.draining && !this.answerEnded;
+    // An answer that had a cost to read but was not read: the cost is unknown, not 0.
+    const lost = this.costUnknown();
+    if (lost) {
+      this.live.unknown = true;
+      this.report({ costMicrousd: null, inputTokens: 0, outputTokens: 0 });
+    }
+    if (this.live.flights.size === 0) settle(this.live);
     this.ctx.o.log.info(
       {
         runId: g.runId,
@@ -568,8 +634,16 @@ class Flight {
   }
 }
 
+/** Nothing is in flight: whoever waits is told, and a revoked grant's grace ends. */
+function settle(live: Live): void {
+  if (live.grace) clearTimeout(live.grace);
+  live.grace = null;
+  for (const w of live.waiters.splice(0)) w();
+}
+
 export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGrants {
   const grants = new Map<string, Live>();
+  const graceMs = o.revokeGraceMs ?? CREDENTIAL_REVOKE_GRACE_MS;
   const timeoutMs = o.timeoutMs ?? CREDENTIAL_UPSTREAM_TIMEOUT_MS;
   const idleTimeoutMs = o.idleTimeoutMs ?? CREDENTIAL_UPSTREAM_IDLE_MS;
   const override = o.upstreamUrl ? new URL(o.upstreamUrl) : null;
@@ -581,15 +655,18 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
     return live && timingSafeEqual(digest(token), live.hash) ? live : null;
   }
 
-  function revoke(id: string): void {
+  function revoke(id: string, now = false): void {
     const live = grants.get(id);
     if (!live) return;
     grants.delete(id);
-    for (const f of live.flights) {
-      f.up?.destroy();
-      f.res.destroy();
-    }
-    live.flights.clear();
+    for (const f of [...live.flights]) f.retire();
+    if (live.flights.size === 0) return settle(live);
+    const cut = () => {
+      for (const f of [...live.flights]) f.cut();
+    };
+    if (now) return cut();
+    live.grace = setTimeout(cut, graceMs);
+    live.grace.unref();
   }
 
   function handle(req: IncomingMessage, res: ServerResponse): void {
@@ -616,13 +693,34 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
       let id = randomBytes(8).toString("hex");
       while (grants.has(id)) id = randomBytes(8).toString("hex");
       const token = `polvo-cred-${randomBytes(32).toString("hex")}`;
-      grants.set(id, { id, hash: digest(token), g, hosts, count: 0, minute: [], active: 0, spent: 0, flights: new Set() });
-      return { id, token, baseUrl: `${base}/cred/${id}/v1`, revoke: () => revoke(id) };
+      const live: Live = {
+        id,
+        hash: digest(token),
+        g,
+        hosts,
+        count: 0,
+        minute: [],
+        active: 0,
+        spent: 0,
+        unknown: false,
+        flights: new Set(),
+        waiters: [],
+        grace: null,
+      };
+      grants.set(id, live);
+      return {
+        id,
+        token,
+        baseUrl: `${base}/cred/${id}/v1`,
+        revoke: () => revoke(id),
+        settled: () => (live.flights.size === 0 ? Promise.resolve() : new Promise<void>((r) => live.waiters.push(r))),
+      };
     },
-    revoke,
+    revoke: (id) => revoke(id),
     handle,
     clear() {
-      for (const id of [...grants.keys()]) revoke(id);
+      // The proxy is closing: nothing is read on.
+      for (const id of [...grants.keys()]) revoke(id, true);
     },
   };
 }

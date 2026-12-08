@@ -35,6 +35,7 @@ import {
 
 export { pinnedLookup, type PinnedAddress } from "./upstream.js";
 export {
+  CREDENTIAL_REVOKE_GRACE_MS,
   CREDENTIAL_UPSTREAM_TIMEOUT_MS,
   parseCredentialTarget,
   type CredentialProxyAuth,
@@ -60,7 +61,10 @@ export interface ModelProxy {
    * listening (the base URL names its port). Revoke it when the run ends.
    */
   grantCredential(grant: CredentialProxyGrant): IssuedCredentialGrant;
-  /** Ends a credential grant and the requests it has in flight, both sides. */
+  /**
+   * Ends a credential grant: its token at once, the run's side of its requests in flight too; an
+   * answer already asked for is still read for its cost, for a grace (`IssuedCredentialGrant.settled`).
+   */
   revokeCredential(id: string): void;
   /** Live root grants, for tests and diagnostics. */
   size(): number;
@@ -86,6 +90,8 @@ export interface ModelProxyOptions {
   upstreamTimeoutMs?: number;
   /** Credential requests: the connected provider's longest silence. Default 5 min. */
   credentialIdleTimeoutMs?: number;
+  /** A revoked credential grant's answers are read for their cost this long at most. Default 30 s. */
+  credentialRevokeGraceMs?: number;
   /** One decision per credential request, allowed or refused. Never receives a token. */
   onEgressDecision?: (d: EgressDecision) => void;
 }
@@ -112,6 +118,7 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
     proxyUrl: () => bound,
     ...(o.upstreamTimeoutMs !== undefined ? { timeoutMs: o.upstreamTimeoutMs } : {}),
     ...(o.credentialIdleTimeoutMs !== undefined ? { idleTimeoutMs: o.credentialIdleTimeoutMs } : {}),
+    ...(o.credentialRevokeGraceMs !== undefined ? { revokeGraceMs: o.credentialRevokeGraceMs } : {}),
     ...(o.credentialUpstreamUrl ? { upstreamUrl: o.credentialUpstreamUrl } : {}),
     ...(o.onEgressDecision ? { onDecision: o.onEgressDecision } : {}),
   });
