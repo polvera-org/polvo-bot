@@ -4087,3 +4087,91 @@ test("first switch: a 0.4.0-style server (its polvo predates pre-releases) runs 
   assert.match(log(w), new RegExp(`^bridge self=${esc(path.join(w.dir, "bin/polvo"))} home=\\S* installer=$`, "m"));
 });
 
+/** A `run: |` block of a named step in prerelease.yml, run as GitHub runs a `shell: bash` step, with a stub gh. */
+function preStep(name, { gh, env }) {
+  const yml = readFileSync(path.join(ROOT, ".github/workflows/prerelease.yml"), "utf8");
+  const m = yml.match(new RegExp(`- name: ${name}\\n[\\s\\S]*?\\n {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`));
+  assert.ok(m, `the step ${name} has no run block`);
+  const script = m[1]
+    .split("\n")
+    .map((l) => l.slice(10))
+    .join("\n");
+  const base = mkdtempSync(path.join(TMP, "pre-step-"));
+  const bin = path.join(base, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "gh"), gh(base), { mode: 0o755 });
+  const r = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    env: {
+      PATH: `${bin}:${realTools()}`,
+      RUNNER_TEMP: base,
+      GITHUB_STEP_SUMMARY: path.join(base, "summary"),
+      GITHUB_REPOSITORY: "polvera-org/polvo-bot",
+      IMAGE: "ghcr.io/polvera-org/polvo",
+      TEMPLATE: "ghcr.io/polvera-org/polvo-isolation",
+      ...env(base),
+    },
+    encoding: "utf8",
+  });
+  const logFile = path.join(base, "gh.log");
+  return { ...r, base, gh: existsSync(logFile) ? readFileSync(logFile, "utf8") : "" };
+}
+
+test("prerelease.yml creates prerelease-<version> on the commit, as a pre-release that is never latest, with the warning and both install commands", () => {
+  const version = "0.5.0-pre.1287.g3f2a9c1b7d04";
+  const sha = "3f2a9c1b7d04" + "0".repeat(28);
+  const r = preStep("Create the pre-release", {
+    gh: (base) => `#!/bin/bash\nprintf '%s\\n' "$*" >>"${base}/gh.log"\nfor a; do [ "$p" = --notes-file ] && cp "$a" "${base}/notes"; p=$a; done\n`,
+    env: (base) => {
+      mkdirSync(path.join(base, "release"));
+      writeFileSync(path.join(base, "release/SHA256SUMS"), `${"0".repeat(64)}  install.sh\n`);
+      writeFileSync(path.join(base, "release/install.sh"), "");
+      return { VERSION: version, BUILD: "3f2a9c1b7d04", BRANCH: "v0.5.0", SHA: sha, DIGEST, SANDBOX_DIGEST, BUNDLE: "" };
+    },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const call = r.gh.trim();
+  assert.match(call, new RegExp(`^release create prerelease-${version.replace(/\./g, "\\.")} --repo polvera-org/polvo-bot --target ${sha} --prerelease --latest=false `));
+  assert.doesNotMatch(call, /--draft|--verify-tag/);
+  const notes = readFileSync(path.join(r.base, "notes"), "utf8");
+  assert.match(notes, /Pre-releases contain in-flight features that are guaranteed to introduce more bugs to your experience\. Stick to the official releases if you want the most stable version of Polvo\./);
+  assert.ok(notes.includes("sudo polvo upgrade --branch v0.5.0 --sha 3f2a9c1b7d04"), notes);
+  assert.ok(notes.includes(`releases/download/prerelease-${version}/install.sh`), notes);
+  assert.ok(notes.includes("--signer-workflow polvera-org/polvo-bot/.github/workflows/prerelease.yml --source-ref refs/heads/v0.5.0"), notes);
+  assert.ok(notes.includes(DIGEST) && notes.includes(SANDBOX_DIGEST), notes);
+});
+
+test("prerelease.yml's prune keeps the newest 5 builds per branch, none 14 days after the release, and deletes their images", () => {
+  const day = 86_400_000;
+  const iso = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const pre = (xyz, n) => `prerelease-${xyz}-pre.${n}.g${n.toString(16).padStart(12, "0")}`;
+  // 0.5.0: 7 builds, not released; 0.4.0: 2 builds, released 20 days ago; 0.6.0: 1, released 3 days ago.
+  const tags = [
+    ...[11, 3, 9, 5, 7, 2, 10].map((n) => pre("0.5.0", n)),
+    pre("0.4.0", 1),
+    pre("0.4.0", 4),
+    pre("0.6.0", 1),
+    "v0.4.0",
+    "v0.4.0-rc.1",
+    "prerelease-junk",
+  ];
+  const gh = (base) => String.raw`#!/bin/bash
+printf '%s\n' "$*" >>"${base}/gh.log"
+case "$*" in
+  "api --paginate repos/polvera-org/polvo-bot/releases?per_page=100 --jq .[].tag_name") printf '%s\n' ${tags.join(" ")} ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/v0.4.0 --jq .published_at") echo "${iso(20 * day)}" ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/v0.6.0 --jq .published_at") echo "${iso(3 * day)}" ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/"*) echo '{"message":"Not Found"}' >&2; exit 1 ;;
+  "release delete "*) exit 0 ;;
+  "api --paginate orgs/polvera-org/packages/container/polvo/versions"*) echo 101 ;;
+  "api --paginate orgs/polvera-org/packages/container/polvo-isolation/versions"*) echo "denied" >&2; exit 1 ;;
+  "api -X DELETE "*) exit 0 ;;
+esac
+`;
+  const r = preStep("Prune old pre-releases", { gh, env: () => ({ GH_TOKEN: "x", OWNER: "polvera-org", KEEP: "5", FINAL_DAYS: "14" }) });
+  assert.equal(r.status, 0, r.stderr);
+  const deleted = [...r.gh.matchAll(/^release delete (\S+) --repo polvera-org\/polvo-bot --cleanup-tag --yes$/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(deleted, [pre("0.4.0", 1), pre("0.4.0", 4), pre("0.5.0", 2), pre("0.5.0", 3)].sort());
+  assert.match(r.gh, /^api -X DELETE orgs\/polvera-org\/packages\/container\/polvo\/versions\/101$/m);
+  // A package that does not grant the repository Admin: a warning, the image kept, the step green.
+  assert.match(r.stdout, /::warning::cannot list the versions of the package polvo-isolation/);
+});
