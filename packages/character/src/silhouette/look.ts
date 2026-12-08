@@ -101,7 +101,9 @@ export function silhouetteRandom(text: string): () => number {
   };
 }
 
-const round = (n: number, places: number): number => Math.round(n * 10 ** places) / 10 ** places;
+/* rounded, and never -0: a look must read back from JSON unchanged */
+const round = (n: number, places: number): number =>
+  Math.round(n * 10 ** places) / 10 ** places || 0;
 const pick = <T>(list: readonly T[], r: number): T => list[Math.floor(r * list.length)] ?? list[0]!;
 
 /** The drawing for a saved avatar seed: the same seed is the same agent, everywhere. */
