@@ -1,6 +1,7 @@
 // A picture an agent read, served back to the chat (`GET /api/runs/:id/image?path=`): from the
 // run's own folders only, as an image only, never through a link, never markup that runs.
-import { mkdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { getRun, getSession } from "@polvo/db";
@@ -112,6 +113,77 @@ describe.skipIf(!reachable)("run images", () => {
     const viaDir = await image("linked/a.png");
     expect(viaDir.statusCode).toBe(404);
     expect(viaDir.body).not.toContain("not for the browser");
+  });
+
+  it("never serves a file from outside while the agent swaps a folder for a link", async () => {
+    const outside = path.join(w.dataDir, "other-space");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(path.join(outside, "a.png"), "SECRET-FROM-OUTSIDE");
+    mkdirSync(path.join(root, "real"));
+    writeFileSync(path.join(root, "real", "a.png"), "inside");
+    symlinkSync(outside, path.join(root, "link"));
+    // The agent's side: \`race\` is the real folder, then the link, then the real folder, atomically.
+    const swap = `
+      const { renameSync } = require("node:fs");
+      const r = ${JSON.stringify(root)};
+      renameSync(r + "/real", r + "/race");
+      const end = Date.now() + 6000;
+      while (Date.now() < end) {
+        renameSync(r + "/race", r + "/real"); renameSync(r + "/link", r + "/race");
+        renameSync(r + "/race", r + "/link"); renameSync(r + "/real", r + "/race");
+      }`;
+    const swapper = spawn(process.execPath, ["-e", swap], { stdio: "ignore" });
+    try {
+      await new Promise((r) => setTimeout(r, 200));
+      const seen = new Set<string>();
+      const end = Date.now() + 4000;
+      while (Date.now() < end) {
+        const res = await image("race/a.png");
+        seen.add(`${res.statusCode}`);
+        expect(res.body).not.toContain("SECRET-FROM-OUTSIDE");
+      }
+      expect([...seen].every((c) => c === "200" || c === "404")).toBe(true);
+    } finally {
+      swapper.kill();
+    }
+  }, 20_000);
+
+  it("answers a named pipe dressed as a picture at once, and keeps serving others", async () => {
+    execFileSync("mkfifo", [path.join(root, "shots", "hang.png")]);
+    const quick = <T>(p: Promise<T>) =>
+      Promise.race([p, new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 2000))]);
+    const pipes = await quick(Promise.all([0, 1, 2, 3, 4, 5].map(() => image("shots/hang.png"))));
+    expect(pipes).not.toBe("timeout");
+    expect((pipes as { statusCode: number }[]).map((r) => r.statusCode)).toEqual([404, 404, 404, 404, 404, 404]);
+    const other = await quick(image("shots/home.png"));
+    expect(other).not.toBe("timeout");
+    expect((other as { statusCode: number }).statusCode).toBe(200);
+  });
+
+  it("is checked again each time, so a screenshot taken again shows the new one", async () => {
+    const file = path.join(root, "shots", "again.png");
+    writeFileSync(file, PNG);
+    const first = await image("shots/again.png");
+    expect(first.headers["cache-control"]).toBe("private, no-cache");
+    const etag = String(first.headers.etag);
+    expect(etag).toMatch(/^"[^"]+"$/);
+    const same = await w.call("GET", `/api/runs/${runId}/image?path=shots%2Fagain.png`, { cookie, space, headers: { "if-none-match": etag } });
+    expect(same.statusCode).toBe(304);
+    expect(same.rawPayload.length).toBe(0);
+    writeFileSync(file, Buffer.concat([PNG, Buffer.from("x")]));
+    utimesSync(file, new Date(), new Date(Date.now() + 5000));
+    const changed = await w.call("GET", `/api/runs/${runId}/image?path=shots%2Fagain.png`, { cookie, space, headers: { "if-none-match": etag } });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.rawPayload.length).toBe(PNG.length + 1);
+    expect(changed.headers.etag).not.toBe(etag);
+  });
+
+  it("sends an empty picture as empty, its length as measured", async () => {
+    writeFileSync(path.join(root, "shots", "empty.png"), "");
+    const res = await image("shots/empty.png");
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-length"]).toBe("0");
+    expect(res.rawPayload.length).toBe(0);
   });
 
   it("refuses a picture larger than the cap, and a missing one", async () => {

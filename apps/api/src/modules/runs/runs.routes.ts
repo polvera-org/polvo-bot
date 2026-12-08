@@ -97,13 +97,24 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
         await found.fh.close();
         throw new ApiError("validation_error", "That picture is too large to show.", undefined, 413);
       }
-      return reply
-        .header("content-type", found.mime)
-        .header("content-length", String(found.size))
-        .header("cache-control", "private, max-age=300")
+      // Checked again on every view (an agent may take the same screenshot again): no-cache, with
+      // an ETag of size and time so an unchanged picture is a 304.
+      reply
+        .header("cache-control", "private, no-cache")
+        .header("etag", found.etag)
         .header("x-content-type-options", "nosniff")
-        .header("content-security-policy", IMAGE_CSP)
-        .send(found.fh.createReadStream());
+        .header("content-security-policy", IMAGE_CSP);
+      if (req.headers["if-none-match"] === found.etag) {
+        await found.fh.close();
+        return reply.code(304).send();
+      }
+      reply.header("content-type", found.mime).header("content-length", String(found.size));
+      if (found.size === 0) {
+        await found.fh.close();
+        return reply.send(Buffer.alloc(0));
+      }
+      // Only the bytes measured: a file that grows meanwhile cannot pass the length or the cap.
+      return reply.send(found.fh.createReadStream({ start: 0, end: found.size - 1 }));
     },
   );
 
