@@ -505,8 +505,8 @@ Also accepted:
 3. From the compose folder, `docker compose up -d` for the whole project.
 4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
 5. In the agent's settings (Advanced), check that **Work without asking** is on (the default for
-   new agents). Its runs must be on Claude Code, Codex, Antigravity or crabagent (its default
-   `polvo` backend): pinned, or picked by polvo. pi refuses a computer run (the table above).
+   new agents). Its runs must be on Claude Code, Codex, Antigravity, crabagent (its default
+   `polvo` backend) or pi: pinned, or picked by polvo.
    Codex and Antigravity get it on the space's own sign-in or a saved key only, and their agent
    can then read that sign-in (the warning under the switch).
 6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer

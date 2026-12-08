@@ -28,8 +28,9 @@ entry.
 
 ## A run's files
 
-Never the user's `~/.pi`. HOME and pi's agent dir are per run, so two runs of one space never
-share a `models.json` or `mcp.json`; sessions and skills are per space.
+Never the user's `~/.pi`. pi's agent dir is per run, and so is HOME except in a computer run,
+which keeps the computer's; two runs of one space never share a `models.json` or `mcp.json`.
+Sessions and skills are per space.
 
 | Path                          | Mode                  | Owner           | What                                                                             |
 | ----------------------------- | --------------------- | --------------- | -------------------------------------------------------------------------------- |
