@@ -129,6 +129,26 @@ const KIND_PROVIDER: Partial<Record<Kind, CredentialProxyProvider>> = {
   openai: "openai",
 };
 
+/**
+ * The other known kinds' own domain: their key may name it or its subdomains, never another
+ * website, so a slip like api.tavly.com cannot send it elsewhere (#393).
+ */
+const KIND_DOMAIN: Partial<Record<Kind, string>> = {
+  search: "tavily.com",
+  slack: "slack.com",
+};
+
+/** A known kind's key naming a website outside its own domain, in words, or undefined. */
+function domainProblem(hosts: string[], k: Kind): string | undefined {
+  const domain = KIND_DOMAIN[k];
+  if (!domain) return undefined;
+  const inside = (h: string) => {
+    const bare = h.replace(/^\*\./, "");
+    return bare === domain || bare.endsWith(`.${domain}`);
+  };
+  return hosts.every(inside) ? undefined : `A ${KINDS[k].name} key goes only to ${domain}.`;
+}
+
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
 
 /** A key for OpenRouter (or a subdomain), the host the web tools match too. */
@@ -576,13 +596,13 @@ function AddKeySheet({
   const steps = STEPS[k];
   const nameV = name ?? preset.name;
   // A known kind starts on its own website; more may be added, and an inference key may only ever
-  // name its provider's hosts (#393).
+  // name its provider's hosts, and any other known key only its own domain (#393).
   const hostsV = hosts ?? preset.host;
   const hostList = parseHosts(hostsV);
   const typeV = type ?? preset.type;
   const problems = {
     name: nameV.trim() === "",
-    host: hostsProblem(hostList, KIND_PROVIDER[k] ?? null),
+    host: hostsProblem(hostList, KIND_PROVIDER[k] ?? null) ?? domainProblem(hostList, k),
     secret: secret === "",
   };
 

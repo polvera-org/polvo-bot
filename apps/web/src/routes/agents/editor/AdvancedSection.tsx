@@ -23,14 +23,17 @@ const AUTO = "Let polvo choose";
 
 /**
  * Where a key may go, and for an inference key the names its runs get from polvo's proxy (#330):
- * a per-run token, never the key.
+ * a per-run token, never the key. Codex brings its own OpenAI sign-in, so its runs keep their own
+ * OPENAI_* (owner, 2026-12-08): said for a Codex agent, and as a caveat while no harness is chosen.
  */
-function keyLine(c: Credential): string {
+function keyLine(c: Credential, harness: string): string {
   const where = `Only for ${c.allowedHosts.join(", ")}`;
   const provider = matchCredentialProxyProvider(c);
   if (!provider) return where;
   const { baseUrlVars, apiKeyVar } = CREDENTIAL_PROXY_SPECS[provider];
-  return `${where}. Its runs get ${baseUrlVars[0]} and ${apiKeyVar}: a token, never the key.`;
+  if (provider === "openai" && harness === "codex") return `${where}. Codex runs don't get OPENAI_* yet.`;
+  const line = `${where}. Its runs get ${baseUrlVars[0]} and ${apiKeyVar}: a token, never the key.`;
+  return provider === "openai" && harness === "" ? `${line} Codex runs don't get them yet.` : line;
 }
 
 /**
@@ -209,7 +212,7 @@ export function AdvancedSection({
               <Switch
                 key={c.id}
                 label={c.name}
-                description={keyLine(c)}
+                description={keyLine(c, form.harness)}
                 checked={form.credentialIds.includes(c.id)}
                 onCheckedChange={(on) =>
                   onChange({ credentialIds: toggle(form.credentialIds, c.id, on) })

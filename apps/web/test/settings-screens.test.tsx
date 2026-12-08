@@ -7,6 +7,7 @@ import type { MockServer } from "../src/mock";
 import { AGENT, SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
 import {
   KEY_NOT_IN_RUNS,
+  SEARCH_LABEL,
   howAgentsGetIt,
   lastUsed,
   limitsOf,
@@ -654,6 +655,33 @@ describe("keys & logins", () => {
       "openrouter.ai",
       "eu.openrouter.ai",
     ]);
+  });
+
+  it("a Tavily key goes only to tavily.com and its subdomains (#393)", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/settings/credentials", polvera);
+    await user.click((await screen.findAllByRole("button", { name: "Add a key" }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox", { name: "What is it for?" }));
+    await user.click(await screen.findByRole("option", { name: SEARCH_LABEL }));
+    await user.click(within(dialog).getByRole("button", { name: /^Advanced/ }));
+    const site = within(dialog).getByLabelText("Only on these websites");
+    expect(site).toHaveValue("api.tavily.com");
+    await user.type(site, ", evil.example.com");
+    await user.type(within(dialog).getByLabelText("The secret"), "tvly-abc123");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    expect(await within(dialog).findByText("A Tavily key goes only to tavily.com.")).toBeInTheDocument();
+    expect((await keysOf(server)).filter((k) => k.name === "Tavily")).toEqual([]);
+    await user.clear(site);
+    await user.type(site, "api.tavly.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    expect(await within(dialog).findByText("A Tavily key goes only to tavily.com.")).toBeInTheDocument();
+    await user.clear(site);
+    await user.type(site, "api.tavily.com, tavily.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const keys = await keysOf(server);
+    expect(keys.find((k) => k.name === "Tavily")?.allowedHosts).toEqual(["api.tavily.com", "tavily.com"]);
   });
 
   it("adds an OpenAI key from its preset, with the steps and the proxy's names (#393)", async () => {
