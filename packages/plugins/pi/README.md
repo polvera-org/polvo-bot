@@ -10,21 +10,21 @@ manifest in #299. #300 registered it in apps/api: it is off until the owner swit
 installed from its page (recipe `pi`, the pinned npm package), and `POLVO_PI_BIN` names another
 entry.
 
-| File                        | What                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------------------ |
-| `src/pin.ts`, `src/lock.ts` | the npm recipe pin (`NpmPin` shape): pi 1.8.0 exactly, its manifest and lockfile           |
-| `src/providers.ts`          | the v1 providers (Anthropic, OpenAI, OpenRouter): upstream, routes, proxy headers, env key |
-| `src/models.ts`             | the model list with prices and context windows; `modelsJsonFor`, pi's `models.json`        |
-| `src/auth.ts`               | the sign-in lender type; reading `pi auth check --json`                                    |
-| `src/files.ts`              | the run's folders and files, skills, sessions, `.pi` removal, cleanup                      |
-| `src/step-kind.ts`          | the row kind of each pi tool                                                               |
-| `src/stream.ts`             | pi's RPC events to polvo's harness events (pure)                                           |
-| `src/gate-extension.ts`     | `gate.mjs`, polvo's extension for pi: every call of pi's own tools goes to the host        |
-| `src/permissions.ts`        | the host's answer to each gate call (`decidePiPermission`), in the ACP bridge's order      |
-| `src/rpc.ts`                | the duplex driver of one `pi --mode rpc` run; image attachments                            |
-| `src/harness.ts`            | `createPiHarness` (contract v2): command line, env, refusals, resume and fork, probe       |
-| `src/plugin.ts`             | `piPlugin`: manifest, settings (provider, API key, approvals, binary), health              |
-| `test/fake-pi.mjs`          | a scripted pi CLI for the tests and the kernel's conformance suites; loads the real gate   |
+| File                        | What                                                                                                             |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `src/pin.ts`, `src/lock.ts` | the npm recipe pin (`NpmPin` shape): pi 1.8.0 exactly, its manifest and lockfile                                 |
+| `src/providers.ts`          | the v1 providers (Anthropic, OpenAI, OpenRouter): upstream, routes, proxy and key headers, env key               |
+| `src/models.ts`             | the model list with prices and context windows; `modelsJsonFor`, pi's `models.json`                              |
+| `src/auth.ts`               | the sign-in lender type; reading `pi auth check --json`                                                          |
+| `src/files.ts`              | the run's folders and files, skills, sessions, `.pi` removal, cleanup                                            |
+| `src/step-kind.ts`          | the row kind of each pi tool                                                                                     |
+| `src/stream.ts`             | pi's RPC events to polvo's harness events (pure)                                                                 |
+| `src/gate-extension.ts`     | `gate.mjs`, polvo's extension for pi: every call of pi's own tools goes to the host; the model credential (#367) |
+| `src/permissions.ts`        | the host's answer to each gate call (`decidePiPermission`), in the ACP bridge's order                            |
+| `src/rpc.ts`                | the duplex driver of one `pi --mode rpc` run; image attachments                                                  |
+| `src/harness.ts`            | `createPiHarness` (contract v2): command line, env, refusals, resume and fork, probe                             |
+| `src/plugin.ts`             | `piPlugin`: manifest, settings (provider, API key, approvals, binary), health                                    |
+| `test/fake-pi.mjs`          | a scripted pi CLI for the tests and the kernel's conformance suites; loads the real gate                         |
 
 ## A run's files
 
@@ -37,11 +37,13 @@ Sessions and skills are per space.
 | `<runDir>/pi-user`            | 2770                  | host, run group | HOME (pi writes nothing there when given `--agent-dir`); none for a computer run |
 | `<runDir>/pi-agent`           | 3770 (sticky)         | host, run group | `--agent-dir`; pi adds its own `auth.json` and `models-store.json`               |
 | `pi-agent/bin`                | 2750, empty           | host, run group | pi's `getBinDir()`: first on its commands' PATH, where it looks for `fd`/`rg`    |
-| `pi-agent/models.json`        | 0640                  | host, run group | only with `req.modelProxy`; no secret in it (#313)                               |
+| `pi-agent/models.json`        | 0640                  | host, run group | with `req.modelProxy` or a lent key; a placeholder key, no secret (#313, #367)   |
 | `pi-agent/mcp.json`           | 0600                  | run user        | only with `req.mcp`; holds the MCP token                                         |
 | `pi-agent/system.md`          | 0640                  | host, run group | `req.instructions`, for `--append-system-prompt`                                 |
 | `<runDir>/pi-ext`             | 2750                  | host, run group | the gate extension's folder                                                      |
 | `pi-ext/gate.mjs`             | 0640                  | host, run group | `-e <gate.mjs>`, loaded after `builtin:mcp`                                      |
+| `<runDir>/pi-key`             | 2770 (not sticky)     | host, run group | the key file's folder: the gate, as the run user, removes the file from it       |
+| `pi-key/key.json`             | 0600                  | run user        | the model credential's headers; the gate reads and removes it when pi loads it   |
 | `<stateDir>/pi/sessions`      | 2770                  | host, run group | `--session-dir`, kept across runs                                                |
 | `<stateDir>/pi/skills/<hash>` | 2750 (`skills/` 2710) | host, run group | `--skill <dir>`, placed by `@polvo/acp`'s `placeSkillFiles`                      |
 
@@ -68,8 +70,9 @@ fakes: no provider was reached and nothing was spent.
   (`bin.pi`), `pi --version` prints `1.8.0`. `engines.node` is `>=22.19.0`.
 - **`models.json`.** A built-in provider id changes that provider; `baseUrl` applies to its
   built-in models. `apiKey` takes `$NAME` or `${NAME}` from the env (`$$` and `$!` are a literal
-  `$` and `!`). Unset or empty, pi stops with "No API key found" and sends nothing, so the
-  proxy token must be in the child env. What pi sent:
+  `$` and `!`). Unset or empty, pi stops with "No API key found" and sends nothing, so models.json
+  gives it a placeholder (`PI_KEY_PLACEHOLDER`) that the gate replaces (#367, below). What pi
+  sent, the key in the place shown:
   - `anthropic`, `baseUrl: <proxy>`: `POST /v1/messages?beta=true`, `x-api-key: <token>`.
   - `openai`, `baseUrl: <proxy>/v1`: `POST /v1/responses`, `authorization: Bearer <token>`.
   - `openrouter`, `baseUrl: <proxy>/v1`: `POST /v1/chat/completions`, bearer, for models on
@@ -109,9 +112,10 @@ authType?}`, exit 0 `ready`, 1 `not_ready` (`credentials_not_configured`,
 `--no-context-files` and `--no-tools` on a summary, `--no-session` without a state folder. Tools:
 `read,grep,find,ls` for a read run, `read,bash,edit,write,grep,find,ls` for an edit run, each
 followed by `mcp__polvo__*` when polvo's tools are on (a list without it drops them). Env: the
-run's own, HOME = `pi-user` (a computer run keeps the computer's), `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, the proxy token (else the
-provider's key variable), `POLVO_ALLOWED_APP_TOOLS` and `POLVO_SESSION_CWD` for the gate. No
-secret is ever on the command line.
+run's own, HOME = `pi-user` (a computer run keeps the computer's), `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, `POLVO_ALLOWED_APP_TOOLS`,
+`POLVO_SESSION_CWD` and `POLVO_GATE_KEY_FILE` for the gate. No secret is ever on the command line
+or in pi's env (a run that would put one there is refused): the model credential goes through the
+key file (below).
 
 The gate allows `mcp__polvo__*` by the run's grant (never `permission`) and sends every other call
 to the host with `ctx.ui.confirm("polvo-gate", <call as JSON>)`; anything but a strict `true`
@@ -191,8 +195,7 @@ What made this safe to allow, read in pi 1.8.0's own code:
   see Known, below), and `--no-skills` drops `~/.agents/skills`. `test/live/computer.test.ts` plants decoys of all of them in HOME and checks
   none is loaded or run.
 
-Known: pi's commands get pi's whole environment, so a computer run's commands can read the run's
-model proxy token (`POLVO_MODEL_PROXY_TOKEN`), as a standard run's can (#367).
+pi's commands get pi's whole environment, and never the run's model credential (#367, below).
 
 Known: outside a summary, pi reads `AGENTS.md`/`CLAUDE.md` from the workdir and from every folder
 above it up to `/` (`loadProjectContextFiles`, `dist/core/resource-loader.js`), not only from the
@@ -234,6 +237,49 @@ the heading drawn on it. With `/opt/polvo/agent/bin` taken out of the run's PATH
 another `agent-browser` and the test failed. Not checked: a run user (`setpriv`) and the
 container's seccomp profile (the image's build checks those with its own smoke test, #303), a
 public page (#374), a browser left open (#373).
+
+## The model credential (#367)
+
+An agent may use a key, never read it. pi's `bash` hands every command pi's `process.env`
+(`getShellEnv`, `dist/utils/shell.js`), and a command running as pi's user can also read the env pi
+was started with from `/proc/<pi's pid>/environ`, which `delete process.env.X` does not change
+(checked). So the credential (the model proxy's per-run token, else the lent key) never enters pi's
+env:
+
+- the host writes the headers that carry it (`keyHeadersOf`: `x-api-key` for Anthropic, a bearer
+  for OpenAI, both for OpenRouter, whose Claude models pi's catalog puts on `anthropic-messages`)
+  to `<runDir>/pi-key/key.json`, the run user's, 0600, and names the file in `POLVO_GATE_KEY_FILE`;
+- `gate.mjs`, when pi loads it (before any command can run), reads the file, removes it, drops
+  `POLVO_GATE_KEY_FILE` and every model credential variable (`POLVO_MODEL_PROXY_TOKEN`,
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GATE_DROPPED_ENV`) from pi's env,
+  and sets the headers on every model request (`before_provider_headers`, which pi 1.8.0 runs for
+  each request of the session's stream function, compaction's included) over models.json's
+  placeholder key;
+- anything wrong (no file, not JSON, a file that cannot be removed) fails closed: the request goes
+  out with the placeholder and the proxy or the provider refuses it.
+
+`process.getBuiltinModule("node:fs")` (Node 22.3+, pi needs 22.19) keeps the gate free of imports.
+Checked on pi 1.8.0 against loopback fakes (2026-12-08): a header the gate sets replaces the one
+the provider's client derives from the placeholder for `anthropic-messages` (`x-api-key`),
+`openai-responses` and `openai-completions` (`authorization`).
+
+Left: the window between the host writing the key file and pi loading the gate, when another
+process of the same run user could read it; pi's own memory, which a process of the same user can
+read only if the kernel lets it attach to pi (`ptrace`; Yama's default stops a command attaching to
+its ancestor); a variable the engine's env itself carries, which stays in `/proc/<pid>/environ`
+(the gate drops it from the commands' env). The health check's `pi auth check` still takes the key
+in its variable: it runs no command.
+
+### Checked live (#367)
+
+2026-12-08, `POLVO_PI_LIVE_BIN=<pinned pi>/dist/bundle/cli.js pnpm --filter @polvo/plugin-pi exec
+vitest run test/live/credential.test.ts`: a computer run through a loopback stand-in of the model
+proxy (Anthropic's streaming API); zero spend. One `bash` call printed every credential variable and
+`POLVO_GATE_KEY_FILE` unset, and counted the token's prefix in its own env, in pi's
+`/proc/<pid>/environ` (its parent, named `pi`) and in every readable `/proc/*/environ`: 0, 0 and 0.
+Both model requests carried the token as `x-api-key`, and the key file was gone before the first.
+The same test on the code before #367: the command printed the token, and found it in its env, in
+pi's environ and in five processes' environ.
 
 ## Not checked yet
 
