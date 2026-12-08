@@ -1,12 +1,25 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ToastProvider } from "@polvo/ui";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
+import { RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH_KEY } from "../src/layout/sidebarWidth";
+import { createQueryClient } from "../src/api/queryClient";
+import { SidebarHandle } from "../src/layout/SidebarHandle";
+import {
+  SIDEBAR_MAX,
+  SIDEBAR_MIN,
+  SIDEBAR_WIDTH_KEY,
+  type SidebarWidth,
+} from "../src/layout/sidebarWidth";
 import { sidebarOf } from "../src/layout/sidebars";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { currentSetting } from "../src/routes/settings/nav";
-import { renderApp } from "./helpers";
+import { createTestRouter } from "../src/router";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { renderApp, startMockServer } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 const h1 = () => screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
@@ -280,5 +293,130 @@ describe("contextual sidebar: resizing", () => {
     expect(h).toHaveAttribute("aria-valuenow", "320");
     expect(width(h)).toBe("");
     expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
+  });
+});
+
+describe("contextual sidebar: dragging stays cheap and leaves nothing behind", () => {
+  const jsdomWidth = window.innerWidth;
+  beforeEach(() => {
+    window.innerWidth = 1440;
+    if (typeof window.PointerEvent !== "function")
+      vi.stubGlobal(
+        "PointerEvent",
+        class extends MouseEvent {
+          pointerId: number;
+          constructor(type: string, init: PointerEventInit = {}) {
+            super(type, init);
+            this.pointerId = init.pointerId ?? 0;
+          }
+        },
+      );
+  });
+  afterEach(() => {
+    window.innerWidth = jsdomWidth;
+  });
+
+  it("a drag moves the edge without re-rendering the app, and keeps the last width on release", async () => {
+    startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const queryClient = createQueryClient();
+    let commits = 0;
+    const { container } = render(
+      <Profiler id="app" onRender={() => (commits += 1)}>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <RouterProvider router={createTestRouter("/")} />
+          </ToastProvider>
+        </QueryClientProvider>
+      </Profiler>,
+    );
+    const h = await screen.findByRole("separator", { name: "Resize the sidebar" });
+    const shell = container.querySelector(".shell") as HTMLElement;
+    fireEvent.pointerDown(h, { clientX: 320, pointerId: 1, button: 0 });
+    const before = commits;
+    for (const x of [340, 360, 380, 400, 420]) fireEvent.pointerMove(h, { clientX: x, pointerId: 1 });
+    // The frame's column and the handle follow the pointer, with no React commit per move.
+    expect(commits).toBe(before);
+    expect(shell.style.getPropertyValue("--shell-side-w")).toBe("420px");
+    expect(h).toHaveAttribute("aria-valuenow", "420");
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
+    fireEvent.pointerUp(h, { clientX: 420, pointerId: 1 });
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("420");
+    expect(shell.style.getPropertyValue("--shell-side-w")).toBe("420px");
+    expect(h).toHaveAttribute("aria-valuenow", "420");
+    expect(shell).not.toHaveClass("shell--resizing");
+  });
+
+  it("a press and release with no move keeps the width it had", async () => {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, "400");
+    renderApp("/", polvera);
+    const h = await screen.findByRole("separator", { name: "Resize the sidebar" });
+    fireEvent.pointerDown(h, { clientX: 400, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(h, { clientX: 400, pointerId: 1 });
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("400");
+    expect(h).toHaveAttribute("aria-valuenow", "400");
+  });
+
+  it("a drag that comes back to the frame's width keeps it, so the frame and the handle agree", async () => {
+    renderApp("/", polvera);
+    const h = await screen.findByRole("separator", { name: "Resize the sidebar" });
+    const shell = h.closest(".shell") as HTMLElement;
+    fireEvent.pointerDown(h, { clientX: 320, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(h, { clientX: 400, pointerId: 1 });
+    fireEvent.pointerMove(h, { clientX: 320, pointerId: 1 });
+    fireEvent.pointerUp(h, { clientX: 320, pointerId: 1 });
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("320");
+    expect(shell.style.getPropertyValue("--shell-side-w")).toBe("320px");
+    expect(h).toHaveAttribute("aria-valuenow", "320");
+  });
+
+  it("losing the pointer mid-drag ends the drag", async () => {
+    renderApp("/", polvera);
+    const h = await screen.findByRole("separator", { name: "Resize the sidebar" });
+    const shell = h.closest(".shell") as HTMLElement;
+    fireEvent.pointerDown(h, { clientX: 320, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(h, { clientX: 380, pointerId: 1 });
+    expect(shell).toHaveClass("shell--resizing");
+    fireEvent(h, new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1 }));
+    expect(shell).not.toHaveClass("shell--resizing");
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("380");
+    // A move after it does nothing.
+    fireEvent.pointerMove(h, { clientX: 450, pointerId: 1 });
+    expect(h).toHaveAttribute("aria-valuenow", "380");
+  });
+
+  it("a handle that goes away mid-drag says the drag is over", () => {
+    const dragging: boolean[] = [];
+    const width: SidebarWidth = {
+      picked: null,
+      shown: 320,
+      max: SIDEBAR_MAX,
+      set: () => undefined,
+      reset: () => undefined,
+    };
+    const { unmount } = render(
+      <SidebarHandle width={width} onDragging={(d) => dragging.push(d)} onPreview={() => undefined} />,
+    );
+    const h = screen.getByRole("separator", { name: "Resize the sidebar" });
+    fireEvent.pointerDown(h, { clientX: 320, pointerId: 1, button: 0 });
+    expect(dragging).toEqual([true]);
+    unmount();
+    expect(dragging).toEqual([true, false]);
+  });
+
+  it("a handle that goes away when no drag is on says nothing", () => {
+    const dragging: boolean[] = [];
+    const width: SidebarWidth = {
+      picked: null,
+      shown: 320,
+      max: SIDEBAR_MAX,
+      set: () => undefined,
+      reset: () => undefined,
+    };
+    const { unmount } = render(
+      <SidebarHandle width={width} onDragging={(d) => dragging.push(d)} onPreview={() => undefined} />,
+    );
+    unmount();
+    expect(dragging).toEqual([]);
   });
 });

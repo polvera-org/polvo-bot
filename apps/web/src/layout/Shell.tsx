@@ -1,7 +1,7 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Fab, Icon, IconButton } from "@polvo/ui";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { useKeepThreadsFresh, usePushPresence } from "../api";
@@ -83,6 +83,12 @@ function Frame() {
   const sidebarRoot = sidebar && !(viewport === "tablet" && focus) ? sidebar.root : null;
   const width = useSidebarWidth(viewport === "tablet" ? "tablet" : "desktop");
   const [resizing, setResizing] = useState(false);
+  // A drag shows its width on the frame directly (no render per move); its end commits it.
+  const frame = useRef<HTMLDivElement>(null);
+  const previewWidth = useCallback(
+    (w: number) => frame.current?.style.setProperty("--shell-side-w", `${w}px`),
+    [],
+  );
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
@@ -114,6 +120,7 @@ function Frame() {
 
   return (
     <div
+      ref={frame}
       className={cls}
       // A picked width only; without one the frame's own widths apply (layout.css).
       style={
@@ -151,7 +158,7 @@ function Frame() {
             <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
           </div>
         ) : null}
-        {phone ? null : <SidebarHandle width={width} onDragging={setResizing} />}
+        {phone ? null : <SidebarHandle width={width} onDragging={setResizing} onPreview={previewWidth} />}
       </aside>
       {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
       {phone ? null : <TopBar contextRef={setBarSlot} />}

@@ -101,31 +101,29 @@ export interface SidebarWidth {
   shown: number;
   /** The widest it may be in this window. */
   max: number;
-  /** Show this width while dragging; `keep` stores it too. */
-  set: (width: number, keep: boolean) => void;
-  /** Keep what is shown (the end of a drag). */
-  keep: () => void;
+  /** Show this width and keep it on this device (a key, or the end of a drag). */
+  set: (width: number) => void;
   /** Back to the frame's width. */
   reset: () => void;
 }
 
 /**
- * The sidebar's width for the shell. The picked width is held in state from the first render, so a
- * drag does not write to storage on every move; it is clamped to the window as the window changes.
+ * The sidebar's width for the shell, clamped to the window as the window changes. A drag does not
+ * come through here on every move (`SidebarHandle` previews it on the frame itself); only its end
+ * does, with the width it ended at.
  */
 export function useSidebarWidth(viewport: Exclude<Viewport, "phone">): SidebarWidth {
   const [stored, setStored] = useState<number | null>(readStoredWidth);
   const win = useSyncExternalStore(subscribeToResize, windowWidth, () => 1280);
   const picked = stored === null ? null : clampWidth(stored, win);
   const set = useCallback(
-    (width: number, keep: boolean) => {
+    (width: number) => {
       const next = clampWidth(width, win);
       setStored(next);
-      if (keep) storeWidth(next);
+      storeWidth(next);
     },
     [win],
   );
-  const keep = useCallback(() => storeWidth(stored), [stored]);
   const reset = useCallback(() => {
     setStored(null);
     storeWidth(null);
@@ -135,7 +133,6 @@ export function useSidebarWidth(viewport: Exclude<Viewport, "phone">): SidebarWi
     shown: picked ?? defaultWidth(viewport),
     max: maxWidthFor(win),
     set,
-    keep,
     reset,
   };
 }
