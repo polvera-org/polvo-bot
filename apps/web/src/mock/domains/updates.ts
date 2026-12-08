@@ -165,9 +165,9 @@ function job(s: UpdatesMock): UpdateStatusDto | null {
         exitCode: 0,
         finishedAt: ago(1),
       };
-    case "failed":
     // "failed_then_upgraded": the same failure, after the owner updated another way (polvo upgrade
     // on the server), so the install no longer runs the version it started from.
+    case "failed":
     case "failed_then_upgraded":
       return {
         ...base,
