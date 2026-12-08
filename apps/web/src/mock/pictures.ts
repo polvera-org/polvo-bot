@@ -44,7 +44,7 @@ export function screenshotSvg(path: string): string {
   const rows = ROWS.map(([title, date], i) => {
     const y = 150 + i * rowH;
     const dateText = date
-      ? `<text x="${narrow ? x : x + width - 16}" y="${narrow ? y + 50 : y + 38}" font-size="16" fill="${theme.quiet}"${narrow ? "" : ' text-anchor="end"'}>${date}</text>`
+      ? `<text x="${narrow ? x + 16 : x + width - 16}" y="${narrow ? y + 50 : y + 38}" font-size="16" fill="${theme.quiet}"${narrow ? "" : ' text-anchor="end"'}>${date}</text>`
       : "";
     return `<rect x="${x}" y="${y}" width="${width}" height="${rowH - 10}" rx="10" fill="${theme.card}"/>
 <text x="${x + 16}" y="${narrow ? y + 26 : y + 38}" font-size="18" fill="${theme.ink}">${escape(title)}</text>${dateText}`;
