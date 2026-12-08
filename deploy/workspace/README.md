@@ -39,7 +39,11 @@ docker build -f deploy/workspace/Dockerfile \
 ```
 
 - `POLVO_BUILD` is the web app's build id (`version.json`) and the image's revision label. The
-  context has no `.git`, so pass it.
+  image also sets it as an environment variable, which the API reports as `/api/about`'s `build`.
+  The context has no `.git`, so pass it.
+- `POLVO_IMAGE_VERSION` (empty by default) is the version the image was built as; the image sets
+  it as an environment variable, and the API reports it from `/health` and `/api/about` in place
+  of its own version. `.github/workflows/image-build.yml` passes it; a local build can leave it out.
 - `POLVO_UID` and `POLVO_GID` (default 60999) set the `polvo` user baked into the image.
   `AGENT_UIDS` (61000-61255) and `UNTRUSTED_UIDS` (62000-62063) are the pool users baked into it;
   `POLVO_AGENT_POOL` and `POLVO_UNTRUSTED_POOL` must lie inside them.
@@ -888,7 +892,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_VERSION` | none, required | The image tag: a release's version when pulling, anything (like `dev`) when building here. |
 | `POLVO_IMAGE` | `ghcr.io/polvera-org/polvo` | The image name. |
 | `POLVO_IMAGE_DIGEST` | empty | `sha256:...` from the release's job summary: pins the pulled image, so `POLVO_VERSION` alone cannot change what runs. Leave empty when building here. |
-| `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
+| `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). The image also sets it as an environment variable, which the API reports as `/api/about`'s `build`. |
 | `POLVO_START_PERIOD` | `600s` | How long the workspace may take to start before failed health checks count (the migrations of a first start on a slow host). `polvo start`, `upgrade` and the installer wait that long, then three failed checks. |
 | `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
 | `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
@@ -1335,8 +1339,15 @@ the GitHub pre-release `prerelease-<version>`, with `<version>` `X.Y.Z-pre.<N>.g
 and picks the one with the largest `N`, or with `--sha` the one whose commit starts with it (two
 matches: refused as ambiguous); none is exit 13. Then it upgrades exactly as to a release: the
 build's own `install.sh`, read and not run, gives the digest, and checks the files against its sums
-and `prerelease.yml`'s signature on `refs/heads/vX.Y.Z` (an unsigned build says the signature is
-not verified, and goes on, as for a release). A clone is refused: it upgrades from its own checkout.
+and `prerelease.yml`'s signature on `refs/heads/vX.Y.Z`. Unlike a release, a pre-release is not
+installed when the signature cannot be checked (no `gh`, or one older than 2.49): its
+`prerelease-*` tag has no ruleset behind it, so anyone who can write to the repository could
+publish one, and only the signature tells a build of the branch from one made up. The upgrade
+fails before anything changes (`polvo upgrade` has no way around it; `install.sh` run by hand takes
+`--allow-unverified`); install `gh` 2.49 or newer and run it again. A pre-release's own
+`install.sh`, run once as below, is the exception: it is the file you checked before running it,
+so without `gh` it says the signature was not verified and goes on, as for a release. A clone is
+refused: it upgrades from its own checkout.
 
 Pre-releases contain in-flight features that are guaranteed to introduce more bugs to your
 experience. Stick to the official releases if you want the most stable version of Polvo.
@@ -1363,14 +1374,29 @@ sudo bash install.sh
 
 ### Updates from the app
 
+This release puts the server side in place for the app's update screen, which comes in a later
+change: no part of the app writes a request or reads the status yet. Until then a request can be
+written by hand (the format is below), as the owner of `/var/lib/polvo`. For the newest release:
+
+```sh
+owner=$(stat -c %u /var/lib/polvo)
+sudo -u "#$owner" mkdir -p /var/lib/polvo/ops/upgrade
+printf 'schema=1\nid=%s\nkind=release\n' "$(cat /proc/sys/kernel/random/uuid)" |
+  sudo -u "#$owner" tee /var/lib/polvo/ops/upgrade/request >/dev/null
+```
+
 On a server install with systemd, `install.sh` puts two units in `/etc/systemd/system` and
-enables both (the path unit started now, the service for boot): `polvo-update.path` watches `/var/lib/polvo/ops/upgrade/request`, a file the
-app writes (it is the container's `/var/lib/polvo/ops/upgrade/request`), and starts
-`polvo-update.service`, which runs `polvo update-request` as root (`journalctl -u polvo-update`).
-It also makes the status folder `/var/lib/polvo-update` (root's, 0755; read-only in the container
-at `/run/polvo-update`) with `helper.env`, which tells the app the helper is installed. Without
-systemd, or when the unit cannot be enabled, there is no `helper.env` and the app shows the
-command to run instead.
+enables both (the path unit started now, the service for boot): `polvo-update.path` watches
+`/var/lib/polvo/ops/upgrade/request` (the container's `/var/lib/polvo/ops/upgrade/request`), and
+starts `polvo-update.service`, which runs `polvo update-request` as root
+(`journalctl -u polvo-update`). It also makes the status folder `/var/lib/polvo-update` (root's,
+0755; read-only in the container at `/run/polvo-update`) with `helper.env`
+(`schema=1`, `channel=1`, `repo=polvera-org/polvo-bot`), which says the helper is installed.
+Without systemd, when a unit cannot be enabled, or when `/var/lib/polvo-update` is on another
+filesystem than `/var/lib/polvo` (a data disk mounted there: `polvo update-request` would refuse
+every request), there is no `helper.env`, the install says in one line that updating from the app
+is off, and an upgrade is run on the server: `sudo polvo upgrade`. In that last case it installs
+no units either (units an earlier install put there stay).
 
 `polvo update-request` takes the request (a regular file owned by the folder's owner, at most 1
 KiB) by moving it into the root-only folder `/var/lib/polvo-update/.requests` (it must be on the
@@ -1395,7 +1421,9 @@ never followed. The path unit then starts the service again until systemd stops 
 
 ```sh
 sudo systemctl reset-failed polvo-update.path && sudo systemctl start polvo-update.path
-``` The same `id` as the last request is not run twice. A `kind=release` older
+```
+
+The same `id` as the last request is not run twice. A `kind=release` older
 than the installed version is refused too (from the app, only forward; `sudo polvo upgrade <version>`
 can still go back to a release). It then runs `polvo upgrade` (with `--branch` and `--sha`, or the
 version), and writes its progress and result to `/var/lib/polvo-update/status.json`:

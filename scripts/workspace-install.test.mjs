@@ -3998,6 +3998,45 @@ test("a pre-release's install.sh fetches prerelease-<version>/ and checks its si
   assert.ok(existsSync(path.join(w.dir, "polvo-update.path")) && existsSync(path.join(w.dir, "polvo-update.service")));
 });
 
+test("a pre-release this install.sh does not anchor (an upgrade, --version) is refused when gh cannot check its signature, unless --allow-unverified", () => {
+  // Anyone who can write to the repository can publish a prerelease-* release: no tag ruleset
+  // covers it, so its signature is what tells a build of the branch from one made up.
+  const w = world();
+  const { version } = preRelease(w);
+  const args = ["--yes", "--no-open", "--no-start", "--source", "release", "--version", version, "--digest", DIGEST];
+  // No gh, then a gh with no attestation command: refused, nothing installed.
+  let r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /a pre-release is installed only with its signature checked, and this machine cannot check it: gh 2\.49 or newer is needed/);
+  assert.match(r.all, /give install\.sh --allow-unverified/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  oldGh(w);
+  r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /a pre-release is installed only with its signature checked/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  // --allow-unverified: installed on the sums of its own install.sh, saying the signature was not checked.
+  r = run(w, [...args, "--allow-unverified"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: this gh \(gh version 2\.45\.0\) has no attestation command/);
+  assert.match(r.all, /match the checksums built into the release's own install\.sh and SHA256SUMS/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+});
+
+test("a pre-release's own install.sh, the file the owner checked, installs without gh, saying the signature was not checked", async () => {
+  const w = world();
+  const { version, out } = preRelease(w);
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--no-start", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(out, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: the GitHub CLI \(gh\) is not installed/);
+  assert.match(r.all, /match the checksums built into this install\.sh and SHA256SUMS/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+});
+
 test("a server install puts the polvo-update units in place, enables the path unit, and writes helper.env; a repair changes nothing", async () => {
   const w = serverWorld();
   const pa = await portArgs();
@@ -4023,7 +4062,7 @@ test("a server install puts the polvo-update units in place, enables the path un
   assert.equal(r.code, 0, r.all);
   assert.doesNotMatch(log(w), /^systemctl daemon-reload$/m);
   assert.match(log(w), /^systemctl enable --now polvo-update\.path$/m);
-  // A unit that cannot be enabled: no helper.env (the app shows the command instead); the install goes on.
+  // A unit that cannot be enabled: no helper.env, one warning; the install goes on.
   writeFileSync(path.join(w.state, "systemctl-fail"), "enable --now polvo-update.path");
   r = srv(w, pa);
   assert.equal(r.code, 0, r.all);
@@ -4045,6 +4084,38 @@ test("a server without systemd gets no units and no helper.env, with one warning
   assert.equal(r.code, 0, r.all);
   assert.ok(!existsSync(path.join(d.root, "etc/systemd/system/polvo-update.path")));
   assert.doesNotMatch(log(d), /^systemctl /m);
+});
+
+test("a status folder on another filesystem than /var/lib/polvo gets no units and no helper.env, with one warning: update-request would refuse every request", async () => {
+  const w = serverWorld();
+  // stat -c %d: /var/lib/polvo on device 1, /var/lib/polvo-update on the device in stat-upd-dev.
+  writeFileSync(
+    path.join(w.bin, "stat"),
+    `#!/bin/bash\n[ "$1 $2 $3" = "-c %d --" ] || exit 1\ncase $4 in\n  */var/lib/polvo) echo 1 ;;\n  */var/lib/polvo-update) cat "$STUB_STATE/stat-upd-dev" ;;\n  *) exit 1 ;;\nesac\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "2\n");
+  const pa = await portArgs();
+  const helperEnv = path.join(w.root, "var/lib/polvo-update/helper.env");
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /\/var\/lib\/polvo-update is on another filesystem than \/var\/lib\/polvo, so updating from the app is off; upgrade on the server: sudo polvo upgrade/);
+  assert.ok(!existsSync(helperEnv));
+  assert.ok(!existsSync(path.join(w.root, "etc/systemd/system/polvo-update.path")));
+  assert.doesNotMatch(log(w), /^systemctl enable .*polvo-update/m);
+  // On the same filesystem: the units and helper.env, as on any server.
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "1\n");
+  clearLog(w);
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^systemctl enable --now polvo-update\.path$/m);
+  assert.ok(existsSync(helperEnv));
+  // Moved to a disk of its own later: the helper.env of before is removed.
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "2\n");
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /is on another filesystem than \/var\/lib\/polvo, so updating from the app is off/);
+  assert.ok(!existsSync(helperEnv));
 });
 
 /** The server stand-in as a polvo that knows pre-releases (release_tag), logging how it was run. */

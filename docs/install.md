@@ -608,8 +608,11 @@ contain in-flight features that are guaranteed to introduce more bugs to your ex
 the official releases if you want the most stable version of Polvo. They only go forward: from a
 pre-release, `sudo polvo upgrade` waits for the official release, and the way back before that is
 restoring the backup the upgrade took. A server on 0.4.0 needs one step first
-([deploy/workspace/README.md, "Pre-releases"](../deploy/workspace/README.md#pre-releases)). The
-`polvo-update` service the install puts in place runs the upgrades you pick in the app.
+([deploy/workspace/README.md, "Pre-releases"](../deploy/workspace/README.md#pre-releases)).
+`polvo upgrade --branch` installs a build only once its signature is checked, which needs the
+GitHub CLI (`gh`) 2.49 or newer on the server. The install also puts a `polvo-update` service in
+place, for the app's update screen in a later change; until then it runs only a request written by
+hand ([deploy/workspace/README.md, "Updates from the app"](../deploy/workspace/README.md#updates-from-the-app)).
 
 To go back to the version before the last upgrade:
 

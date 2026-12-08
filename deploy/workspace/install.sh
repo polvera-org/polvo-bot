@@ -1451,7 +1451,8 @@ check_ownership() {
 #      place;
 #   3. the signature: a GitHub artifact attestation of SHA256SUMS made by image.yml on the tag
 #      v<version> (a pre-release's: by prerelease.yml on its branch vX.Y.Z), checked with gh when
-#      it is installed. Without gh this says plainly that the signature was not checked.
+#      it is installed. Without gh this says plainly that the signature was not checked, except
+#      for a pre-release this file does not anchor: that is refused unless --allow-unverified.
 # check_stamped <stage> <sums> <whose>: every fetched file other than install.sh (the Sandcrab
 # files too, on a server) against "<sha256>:<file> ..." sums.
 check_stamped() {
@@ -1521,6 +1522,14 @@ verify_release() {
     out=""
     [ "$anchored" -ne 1 ] || out="the checksums built into this install.sh and "
     [ "$anchored" -ne 2 ] || out="the checksums built into the release's own install.sh and "
+    # A pre-release's tag (prerelease-<version>) has no ruleset behind it the way v* has: whoever
+    # can write to the repository can publish one, with an install.sh, sums and digest of their
+    # own. So a pre-release this file does not anchor (polvo upgrade --branch, --version) installs
+    # only with its signature checked. A pre-release's own install.sh (anchored 1) is that anchor
+    # itself, which the owner checked before running it: a forged one would not carry this check.
+    if [[ $VERSION =~ $PRE_VERSION_RE ]] && [ "$anchored" -ne 1 ] && [ "$ALLOW_UNVERIFIED" -ne 1 ]; then
+      fail "a pre-release is installed only with its signature checked, and this machine cannot check it: gh 2.49 or newer is needed (https://cli.github.com). Nothing was installed. Install gh and run this again; to install it with checksums only, give install.sh --allow-unverified"
+    fi
     if have gh; then
       step files warn "NOT verified: this gh ($(gh --version 2>/dev/null | awk 'NR == 1 { print $1, $2, $3 }')) has no attestation command (gh 2.49 or newer has), so the release's signature was not checked. The files match ${out}SHA256SUMS, which catches a broken download, not a changed release. To check the signature: upgrade gh (https://cli.github.com) and run this again"
     else
@@ -2541,15 +2550,17 @@ hand_to_upgrade() {
   exit "$rc"
 }
 
-# Updates from the app (a server install): the polvo-update units watch the request the app writes
+# Updates from the app (a server install): the polvo-update units watch for a request (the app's
+# update screen writes it in a later change; until then it is written by hand)
 # and run polvo update-request as root; the status folder /var/lib/polvo-update (root 0755) holds
 # its status, read-only in the container (compose.sandcrab.yaml), and helper.env, which tells the
-# app the helper is there. Without systemd, or when a unit cannot be enabled, the app is told
-# nothing (no helper.env) and shows the command instead; the install goes on.
+# app the helper is there. Without systemd, when a unit cannot be enabled, or when the status
+# folder is on another filesystem than the data, there is no helper.env and one warning says to
+# upgrade on the server; the install goes on.
 UPD_SHOWN=/var/lib/polvo-update
 UPD_UNITS="polvo-update.path polvo-update.service"
 install_update_helper() {
-  local d=$SRV_ROOT$UPD_SHOWN units=$SRV_ROOT/etc/systemd/system u changed=0 out
+  local d=$SRV_ROOT$UPD_SHOWN units=$SRV_ROOT/etc/systemd/system u changed=0 out data_dev upd_dev
   CUR_STEP=updates
   if [ ! -d "$SRV_ROOT/run/systemd/system" ] || ! have systemctl; then
     rm -f -- "$d/helper.env"
@@ -2558,6 +2569,17 @@ install_update_helper() {
   fi
   mkdir -p "$d" "$units"
   chmod 0755 "$d"
+  # polvo update-request takes a request by renaming it into $d/.requests, and refuses one when
+  # that is on another filesystem than the request (a data disk mounted at /var/lib/polvo): every
+  # request would then be refused, so the app is not told the helper is there. (A stat that cannot
+  # tell, as on a Mac, leaves it to update-request's own check.)
+  data_dev=$(stat -c %d -- "$SRV_ROOT$SHOWN_DATA" 2>/dev/null) || data_dev=""
+  upd_dev=$(stat -c %d -- "$d" 2>/dev/null) || upd_dev=""
+  if [ -n "$data_dev" ] && [ -n "$upd_dev" ] && [ "$data_dev" != "$upd_dev" ]; then
+    rm -f -- "$d/helper.env"
+    step updates warn "$UPD_SHOWN is on another filesystem than $SHOWN_DATA, so updating from the app is off; upgrade on the server: sudo polvo upgrade"
+    return 0
+  fi
   for u in $UPD_UNITS; do
     if [ -f "$units/$u" ] && cmp -s "$DIR/$u" "$units/$u"; then continue; fi
     cp "$DIR/$u" "$units/$u.polvo-new" && chmod 0644 "$units/$u.polvo-new" && mv "$units/$u.polvo-new" "$units/$u" ||

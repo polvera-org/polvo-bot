@@ -18,14 +18,18 @@
   tested and signed as a pre-release, `prerelease-<version>` on GitHub with images tagged
   `<version>` (`0.5.0-pre.<N>.g<commit>`), by the new `.github/workflows/prerelease.yml`; the newest
   5 per branch are kept. `sudo polvo upgrade --branch v0.5.0 [--sha <commit>]` installs one, with
-  the same backup, checks and rollback as a release; from a pre-release, an older version is
+  the same backup, checks and rollback as a release, except that its signature must be checked
+  (`gh` 2.49 or newer on the server); from a pre-release, an older version is
   refused (exit 14) and the way back is the backup. A server on 0.4.0 switches once by running the
   build's own `install.sh`. `polvo upgrade` now ends with its own exit codes: 12 rolled back, 13
   no such build, 14 forward only (a rollback was 1).
-- **Updates from the app, on the server.** A server install puts the `polvo-update` systemd units
-  in place: when the app asks for an upgrade, `polvo update-request` runs it as root and reports its
-  progress in `/var/lib/polvo-update/status.json`, read-only in the container. `/api/about` names
-  the build (`build`, the commit) and reports a pre-release's version.
+- **The server side of updates from the app.** A server install puts the `polvo-update` systemd
+  units in place: when a request is written to `/var/lib/polvo/ops/upgrade/request`,
+  `polvo update-request` runs the upgrade as root and reports its progress in
+  `/var/lib/polvo-update/status.json`, read-only in the container. The app's update screen that
+  writes the request comes in a later change; until then a request is written by hand. Not
+  installed when `/var/lib/polvo-update` is on another filesystem than `/var/lib/polvo`.
+  `/api/about` names the build (`build`, the commit) and reports a pre-release's version.
 
 ### Contributing
 
