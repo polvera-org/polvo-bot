@@ -31,8 +31,8 @@ describe("skills list", () => {
       "/market",
     );
     expect(screen.getByRole("button", { name: "New skill" })).toBeInTheDocument();
-    // few skills: no search box
-    expect(screen.queryByRole("searchbox")).toBeNull();
+    // few skills: no search box on the page (the settings sidebar beside it has its own)
+    expect(within(screen.getByRole("main")).queryByRole("searchbox")).toBeNull();
   });
 
   it("opens a skill and goes back to the list", async () => {

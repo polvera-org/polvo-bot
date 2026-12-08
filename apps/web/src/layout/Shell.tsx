@@ -15,6 +15,8 @@ import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
 import { Roster } from "./Roster";
 import { ScreenReport } from "./ScreenReport";
+import { SidebarRoot } from "./sidebarRoot";
+import { sidebarOf } from "./sidebars";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { TopBar } from "./TopBar";
 import { useKeepTabs } from "./useTabThreads";
@@ -39,6 +41,11 @@ const wantsFocus = (handle: unknown): boolean =>
  *
  * Which pane shows at which width is CSS only (`layout.css`): both are always rendered, so the
  * list keeps its scroll position and its live states while you are somewhere else.
+ *
+ * The sidebar belongs to the place you are in (`sidebars.tsx`): on tablet and desktop a place with
+ * a sidebar of its own (Settings) shows it under the band instead of the agents; every other
+ * place, and the phone, shows the agents. The agents stay mounted, hidden, so coming back to them
+ * finds them as they were.
  *
  * A voice call lives here too (`LiveCallProvider`), above the routes, so it goes on wherever the
  * owner goes; away from its screen the call bar shows at the top of the chat list, or at the top
@@ -68,6 +75,9 @@ function Frame() {
   const jumping = jumpAt === pathname;
   // The end of the top bar, where the screen on stage portals its controls.
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  // The place's own sidebar, where there is room for one beside the page.
+  const sidebar = phone ? null : sidebarOf(pathname);
+  const sidebarRoot = sidebar && !(viewport === "tablet" && focus) ? sidebar.root : null;
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
@@ -99,7 +109,7 @@ function Frame() {
   return (
     <div className={cls}>
       {callOnTop ? <CallBar place="top" /> : null}
-      <aside className="shell__roster" aria-label="Chats">
+      <aside className="shell__roster" aria-label={sidebar?.label ?? "Chats"}>
         <header className="roster__bar">
           <SpaceSwitcher />
           <IconButton
@@ -108,7 +118,7 @@ function Frame() {
             aria-label="Search"
             onClick={() => setJumpAt(pathname)}
           />
-          {phone ? null : (
+          {phone || sidebar ? null : (
             <IconButton
               className="on-band"
               icon={<Icon icon={PlusIcon} />}
@@ -118,7 +128,8 @@ function Frame() {
           )}
         </header>
         {calling && !callOnTop ? <CallBar place="side" /> : null}
-        <div className="roster__scroll polvo-scroll">
+        {sidebar ? <sidebar.Body /> : null}
+        <div className="roster__scroll polvo-scroll" hidden={sidebar !== null}>
           <Roster />
         </div>
         {phone ? (
@@ -132,7 +143,9 @@ function Frame() {
       {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
       <main className="shell__stage" id="shell-stage" tabIndex={-1}>
         <BarSlot.Provider value={phone ? null : barSlot}>
-          <Outlet />
+          <SidebarRoot.Provider value={sidebarRoot}>
+            <Outlet />
+          </SidebarRoot.Provider>
         </BarSlot.Provider>
       </main>
       <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />

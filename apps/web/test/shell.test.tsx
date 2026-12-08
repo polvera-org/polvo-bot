@@ -19,6 +19,9 @@ const polvera = { spaceId: SPACE.polvera };
 const h1 = () => screen.findByRole("heading", { level: 1 }, { timeout: 3000 });
 const dock = () => screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 });
 const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+/** Settings' own sidebar, which takes the chat list's place in Settings on wider screens. */
+const settingsSide = () =>
+  screen.findByRole("complementary", { name: "Settings" }, { timeout: 3000 });
 const main = () => screen.findByRole("main", {}, { timeout: 3000 });
 const path = (router: { state: { location: { pathname: string } } }) =>
   router.state.location.pathname;
@@ -290,7 +293,13 @@ describe("shell: the chat list", () => {
     await user.click(await screen.findByRole("button", { name: "Chat options" }));
     await user.click(await screen.findByRole("menuitem", { name: "View profile" }));
     expect(path(router)).toBe(`/agents/${AGENT.polZine}`);
-    expect(lit()).toHaveAttribute("aria-current", "page");
+    // The profile is in Settings (the strip lights it), so on a wide screen Settings' sidebar is
+    // beside it, with Agents lit, in place of the chat list.
+    const side = await settingsSide();
+    expect(within(side).getByRole("link", { name: "Agents" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     expect(path(router)).toBe(`/agents/${AGENT.polZine}/edit`);
     expect(await h1()).toHaveTextContent("Edit Zine Editor");
@@ -299,8 +308,7 @@ describe("shell: the chat list", () => {
   it("switching space starts from that space's chat list", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/settings", polvera);
-    await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
-    await user.click(screen.getByRole("button", { name: /Space: polvera/ }));
+    await user.click(await within(await settingsSide()).findByRole("button", { name: /Space: polvera/ }));
     await user.click(await screen.findByRole("menuitem", { name: "COBU" }));
     expect(path(router)).toBe("/");
     expect(
@@ -361,11 +369,13 @@ describe("shell: Settings leads to everything tucked away", () => {
     expect(found).toContain(to);
   });
 
+  // On a phone: on wider screens the settings sidebar is beside each of them, with no Back
+  // (contextual-sidebar.test.tsx).
   it.each(SETTINGS_GROUPS.flatMap((g) => g.items).map((d) => [d.label, d.to] as const))(
     "%s opens and Back returns to Settings",
     async (label, to) => {
       const user = userEvent.setup();
-      const { router } = renderApp("/settings", polvera);
+      const { router } = renderApp("/settings", { ...polvera, viewport: "phone" });
       const stage = await main();
       await user.click(await within(stage).findByRole("link", { name: new RegExp(`^${label}`) }));
       expect(path(router)).toBe(to);
@@ -385,10 +395,12 @@ describe("shell: back", () => {
     expect(path(router)).toBe(`/agents/${AGENT.polZine}`);
     await user.click(await screen.findByRole("button", { name: "Back" }));
     expect(path(router)).toBe("/agents");
-    await user.click(await screen.findByRole("button", { name: "Back" }));
-    expect(path(router)).toBe("/settings");
-    // A root screen has no Back.
-    await h1();
+    // Its parent is Settings, whose sidebar is beside it on a wide screen: no Back there.
+    expect(await h1()).toHaveTextContent("Agents");
+    expect(within(await settingsSide()).getByRole("link", { name: "Agents" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   });
 });
@@ -484,8 +496,8 @@ describe("shell: jump sheet", () => {
   it("opens from the search button; arrows move through results; nothing found says so", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/settings", polvera);
-    await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
-    await user.click(within(await roster()).getByRole("button", { name: "Search" }));
+    // The band (the space, Search) is the same over every place's sidebar.
+    await user.click(await within(await settingsSide()).findByRole("button", { name: "Search" }));
     const sheet = await screen.findByRole("dialog", { name: "Jump to" });
     const box = within(sheet).getByRole("textbox");
     await user.type(box, "zzzz");

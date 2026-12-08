@@ -3,6 +3,7 @@ import { Button, Fab, Icon, Screen, type ScreenProps } from "@polvo/ui";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 
+import { useSidebarRoot } from "../layout/sidebarRoot";
 import { useGoBack } from "../lib/back";
 import { useTabTitle } from "../lib/title";
 import { useIsPhone } from "../lib/viewport";
@@ -31,7 +32,8 @@ export interface PageScaffoldProps extends Omit<ScreenProps, "leading" | "fab" |
   /**
    * The parent screen's path. Give it on every screen that is not one of the four roots: it puts
    * the back arrow in the bar. Back returns to where you came from; the parent is where it goes
-   * when there is no history (a pasted link, a reload).
+   * when there is no history (a pasted link, a reload). Where the place's own sidebar is beside
+   * the screen and already lists the parent (a section of Settings on a desktop), there is none.
    */
   back?: string;
   /** `phone`: show back only on a phone (the thread, whose list is beside it on wider screens). */
@@ -97,7 +99,9 @@ export function PageScaffold({
         else primaryAction.onClick?.();
       }
     : undefined;
-  const showBack = back !== undefined && (backOn === "always" || phone);
+  // The sidebar beside the page already shows the list back would lead to.
+  const listed = useSidebarRoot();
+  const showBack = back !== undefined && back !== listed && (backOn === "always" || phone);
 
   return (
     <Screen
