@@ -536,8 +536,8 @@ jobs:
             deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push \
             deploy/checks/polvo-checks deploy/checks/setup.sh deploy/vm-lab/vm
 
-  # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
-  # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
+  # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Paid per
+  # minute on Blacksmith: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
   # other than a lockfile change alone, and only on the way to main (pull requests into main,
   # pushes to a version branch or main, manual runs; ci-scope.mjs macosAllowed). Pull requests into
   # a version branch skip it.
