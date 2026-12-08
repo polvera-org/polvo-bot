@@ -310,6 +310,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       const ref = spaceRefOf(space);
+      // Setup is the owner's own act: its agents follow the owner's default (`autonomyByDefault`).
+      const creator = { userId: owner.id, owner: true };
       // The owner and the space exist now: from here a failed step is logged and skipped, never
       // the end of setup. The owner lands in what was made and can add the rest from the app.
       const attempt = async <T>(step: string, fn: () => Promise<T>): Promise<T | null> => {
@@ -326,7 +328,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       // the chat list (newest activity first), and it is the chat the app opens.
       const teamIds: string[] = [];
       for (const key of team) {
-        const installed = await attempt(`install ${key}`, () => ctx.market.install(ref, key, { allowExisting: true }));
+        const installed = await attempt(`install ${key}`, () => ctx.market.install(ref, key, { allowExisting: true, by: creator }));
         if (!installed) continue;
         teamIds.push(installed.id);
         await attempt(`open the chat of ${key}`, () => deps.engine.threads.open(ref, installed.id));
@@ -335,7 +337,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       if (input.lead && leadPick) {
         const lead = input.lead;
         const installed = await attempt("install the main agent", () =>
-          ctx.market.install(ref, leadPick.agent, { allowExisting: true }),
+          ctx.market.install(ref, leadPick.agent, { allowExisting: true, by: creator }),
         );
         if (installed) {
           await attempt("shape the main agent", () => shapeLead(ref, installed.id, lead));

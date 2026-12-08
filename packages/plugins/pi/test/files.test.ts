@@ -55,6 +55,8 @@ const MCP = {
   tools: ["wait"],
 };
 const PROXY = { url: "http://127.0.0.1:4423", token: "proxy-token" };
+/** The headers the gate sets (#367), as the harness hands them over. */
+const KEY = { "x-api-key": "sk-ant-run-key" };
 const REVIEW = {
   name: "Review a change",
   description: "Use when asked to review a diff.",
@@ -123,8 +125,10 @@ function req(over: Partial<RunRequest> = {}, o: { state?: boolean } = {}): RunRe
   return r;
 }
 const mode = (p: string) => statSync(p).mode & 0o7777;
-const write = (r: RunRequest, o: { provider?: "anthropic" | "openai" | "openrouter" } = {}) =>
-  writePiRunFiles(r, { provider: o.provider ?? "anthropic", log, ops });
+const write = (
+  r: RunRequest,
+  o: { provider?: "anthropic" | "openai" | "openrouter"; key?: Record<string, string> } = {},
+) => writePiRunFiles(r, { provider: o.provider ?? "anthropic", log, ops, key: o.key ?? null });
 
 async function refusal(p: Promise<unknown>): Promise<PiError> {
   const err = await p.then(
@@ -202,15 +206,27 @@ describe("writePiRunFiles: the run's own folders", () => {
     expect(chowns.get(f.modelsFile!)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
     const text = readFileSync(f.modelsFile!, "utf8");
     expect(JSON.parse(text)).toEqual({
-      providers: { anthropic: { baseUrl: PROXY.url, apiKey: "$POLVO_MODEL_PROXY_TOKEN" } },
+      providers: { anthropic: { baseUrl: PROXY.url, apiKey: "polvo-gate-sets-the-key" } },
     });
     expect(text).not.toContain(PROXY.token);
   });
 
-  it("no proxy, no models.json", async () => {
+  it("no proxy and no key, no models.json", async () => {
     const f = await write(req());
     expect(f.modelsFile).toBeNull();
     expect(existsSync(join(f.agentDir, "models.json"))).toBe(false);
+  });
+
+  it("no proxy, a key: models.json gives pi's built-in provider the placeholder key, never the key", async () => {
+    const r = req();
+    const f = await write(r, { key: KEY });
+    expect(f.modelsFile).toBe(join(r.runDir, "pi-agent", "models.json"));
+    expect(mode(f.modelsFile!)).toBe(0o640);
+    const text = readFileSync(f.modelsFile!, "utf8");
+    expect(JSON.parse(text)).toEqual({
+      providers: { anthropic: { apiKey: "polvo-gate-sets-the-key" } },
+    });
+    expect(text).not.toContain("sk-ant");
   });
 
   it("a proxy run without a provider is refused before anything is written", async () => {
@@ -553,6 +569,57 @@ describe("writePiRunFiles: control files", () => {
 
   it("nothing to remove: nothing reported", async () => {
     expect((await write(req())).stripped).toEqual([]);
+  });
+});
+
+describe("writePiRunFiles: the key file (#367)", () => {
+  it("the run user's alone (0600), in a folder of the host's the run's group may write in (not sticky), so the gate can remove it", async () => {
+    const r = req({ modelProxy: PROXY });
+    const f = await write(r, { key: KEY });
+    expect(f.keyFile).toBe(join(r.runDir, "pi-key", "key.json"));
+    const dir = join(r.runDir, "pi-key");
+    expect(readdirSync(dir)).toEqual(["key.json"]);
+    expect(mode(dir)).toBe(0o2770);
+    expect(chowns.get(dir)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    expect(mode(f.keyFile!)).toBe(0o600);
+    expect(chowns.get(f.keyFile!)).toEqual(RUN_AS);
+    expect(JSON.parse(readFileSync(f.keyFile!, "utf8"))).toEqual({ headers: KEY });
+  });
+
+  it("nowhere else: not in the agent dir, the extension folder or HOME", async () => {
+    const r = req({ modelProxy: PROXY, mcp: MCP, instructions: "Be brief." });
+    const f = await write(r, { key: KEY });
+    for (const d of [f.agentDir, f.extDir, f.home!])
+      for (const name of readdirSync(d, { recursive: true }) as string[]) {
+        const p = join(d, name);
+        if (statSync(p).isFile())
+          expect({ p, key: readFileSync(p, "utf8").includes("sk-ant-run-key") }).toEqual({
+            p,
+            key: false,
+          });
+      }
+  });
+
+  it("without a key, no key file", async () => {
+    const r = req({ modelProxy: PROXY });
+    const f = await write(r);
+    expect(f.keyFile).toBeNull();
+    expect(existsSync(join(r.runDir, "pi-key"))).toBe(false);
+  });
+
+  it("removed by cleanup when the gate never took it", async () => {
+    const r = req({ modelProxy: PROXY });
+    const f = await write(r, { key: KEY });
+    await f.cleanup();
+    expect(existsSync(join(r.runDir, "pi-key"))).toBe(false);
+  });
+
+  it("one an earlier attempt left is removed first, never reused", async () => {
+    const r = req({ modelProxy: PROXY });
+    mkdirSync(join(r.runDir, "pi-key"));
+    writeFileSync(join(r.runDir, "pi-key", "key.json"), '{"headers":{"x-api-key":"old"}}');
+    const f = await write(r, { key: KEY });
+    expect(JSON.parse(readFileSync(f.keyFile!, "utf8"))).toEqual({ headers: KEY });
   });
 });
 

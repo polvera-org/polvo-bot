@@ -340,8 +340,13 @@ export const routes = [
       // heads the list (the real API opens it last, which the newest-first list puts on top).
       const inSpace: MockContext = { ...ctx, spaceId: id, space: () => id };
       pretendProgram(inSpace, "claude", CLAUDE_AFTER_SETUP[machine(ctx).machine]);
-      const leadId = v.lead && leadPick ? (installEntry(inSpace, leadPick.id)?.id ?? null) : null;
-      const teamIds = team.flatMap((key) => installEntry(inSpace, key)?.id ?? []);
+      const leadId =
+        v.lead && leadPick
+          ? (installEntry(inSpace, leadPick.id, { byOwner: true })?.id ?? null)
+          : null;
+      const teamIds = team.flatMap(
+        (key) => installEntry(inSpace, key, { byOwner: true })?.id ?? [],
+      );
       if (leadId && v.lead) shapeLead(inSpace, leadId, v.lead, teamIds);
       const agentId = leadId ?? teamIds[0] ?? null;
       setInstall(ctx, { setupDone: true, signedIn: true });

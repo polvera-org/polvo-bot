@@ -27,6 +27,12 @@
 
 ### Agents
 
+- **Agents work without asking by default, on every way one is made.** An agent the space's owner
+  adds from the Market, that setup adds, or that the owner keeps as a copy on an update now starts
+  with Work without asking on where its harness allows it, like one made in the editor, and the
+  audit log says so. A member's add starts with it off (before, a core agent with direct chat came
+  on whoever added it), and a kept copy is never on where the agent it copies is off. Agents a
+  routine or a plugin's tool adds keep the older rule. Existing agents are not changed (#372).
 - **crabagent takes the agent's computer.** On a server with `POLVO_COMPUTER=on`, an agent set to
   Work without asking now runs on crabagent's default backend (polvo's isolation) instead of being
   refused before it starts. Its commands get the computer's HOME, PATH with the agent's shims
@@ -49,6 +55,13 @@
   (`POLVO_RUN_ID`), and when a run ends polvo closes the browser in it, stops whatever would not
   close, and removes the dir, for every harness, before the slot is free for the next run. A
   computer run is also told to close the browser when done (#373).
+- **pi's commands can no longer read the model credential.** A pi run's model proxy token, or its
+  provider key when it runs without the proxy, was in pi's environment, which every command the
+  agent ran could print, and could spend through. It now reaches pi in a file that polvo's gate
+  extension reads and removes when pi starts, before any command runs, and the gate adds it to
+  each of pi's model requests itself; pi's environment, models.json and its commands never hold it.
+  A live test with no model spend has a command look for the token in its environment, in pi's and
+  in every process's it can read, and find it nowhere, while both model requests carry it (#367).
 - **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
   and no cost; it was charged for its prompt. crabagent's runs store every input token the model
   read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their
