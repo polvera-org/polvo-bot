@@ -1,7 +1,23 @@
 // Run slots and the two queues (design 8): numbered slots, the slot variables, the kept slot,
-// queue positions, and a delegated helper that runs in its caller's slot.
+// queue positions, and a delegated helper that runs in its caller's slot. Also the browser a run
+// leaves open (#373), closed by `finalize` before the slot is free, and left alone at the end of a
+// helper that shares its caller's: with a stand-in `agent-browser` first on the harness PATH.
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { RunEvent } from "@polvo/kernel";
+import type { RunEvent, RunRequest } from "@polvo/kernel";
+import { browserSocketDir } from "@polvo/kernel/harness";
 import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { z } from "zod";
@@ -59,12 +75,94 @@ describe("createSlots", () => {
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
+const UID = process.getuid!();
+const browserRoot = mkdtempSync(path.join(tmpdir(), "slots-browser-"));
+const browserBin = path.join(browserRoot, "bin");
+const browserCalls = path.join(browserRoot, "calls.log");
+mkdirSync(browserBin);
+/**
+ * The stand-in `agent-browser`, as in browser-end.test.ts. Its socket dir is the shim's: the given
+ * one, else `/tmp/ab-<uid>-$POLVO_RUN_ID`. `open` starts a daemon (argv0 `agent-browser-daemon`)
+ * detached in a session of its own and returns once its pid file is written; `close` stops it and
+ * removes the pid file. Every call is logged with its socket dir.
+ */
+writeFileSync(
+  path.join(browserBin, "agent-browser"),
+  `#!/bin/bash
+d=\${AGENT_BROWSER_SOCKET_DIR:-/tmp/ab-$(id -u)-$POLVO_RUN_ID}
+printf '%s|%s\\n' "$*" "$d" >>'${browserCalls}'
+case $1 in
+  open)
+    mkdir -p -m 0700 "$d"
+    setsid bash -c 'echo $$ >"$1/default.pid.tmp"; mv "$1/default.pid.tmp" "$1/default.pid"; exec -a agent-browser-daemon sleep 300' _ "$d" </dev/null >/dev/null 2>&1 &
+    for _ in $(seq 100); do [ -f "$d/default.pid" ] && exit 0; sleep 0.05; done
+    exit 1 ;;
+  close)
+    p=$(cat "$d/default.pid") && kill -KILL "$p"
+    rm -f "$d/default.pid"
+    exit 0 ;;
+esac
+`,
+);
+chmodSync(path.join(browserBin, "agent-browser"), 0o755);
+
+/** The daemons the stand-in started, by the run whose agent opened the browser. */
+const browsers = new Map<string, number>();
+/** The caller's browser right after its helper ended, by the caller's run. */
+const afterHelper = new Map<string, { dir: boolean; daemon: boolean }>();
+
+afterAll(() => {
+  for (const [runId, pid] of browsers) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // gone already
+    }
+    rmSync(browserSocketDir(UID, runId), { recursive: true, force: true });
+  }
+  rmSync(browserRoot, { recursive: true, force: true });
+});
+
+/** Running, not a zombie. */
+function alive(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2)[0] !== "Z";
+  } catch {
+    return false;
+  }
+}
+
+async function goneSoon(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+  return !alive(pid);
+}
+
+const browserCallLines = () =>
+  existsSync(browserCalls) ? readFileSync(browserCalls, "utf8").trim().split("\n") : [];
+
+/** `agent-browser open` by name, in the run's environment, as the run's agent would. */
+function openBrowser(req: RunRequest): void {
+  const r = spawnSync("agent-browser", ["open", "http://x"], {
+    env: { ...req.env },
+    stdio: "ignore",
+  });
+  if (r.status !== 0) throw new Error(`agent-browser open: ${r.status ?? String(r.error)}`);
+  const pidFile = path.join(browserSocketDir(UID, req.runId), "default.pid");
+  browsers.set(req.runId, Number(readFileSync(pidFile, "utf8")));
+}
+
 /** The prompt picks the script, so concurrent runs do not depend on the order they start in. */
 function harness(): FakeHarness {
   return createFakeHarness({
     defaultScript: (req) => {
       if (req.prompt.startsWith("hang")) return fakeScripts.hang();
       if (req.prompt.startsWith("crash")) return fakeScripts.crash();
+      // Opens the browser, never closes it, and hands "help" to a helper.
+      if (req.prompt.startsWith("browser-delegate:")) {
+        openBrowser(req);
+        return fakeScripts.delegation(req.prompt.slice("browser-delegate:".length), "help");
+      }
       if (req.prompt.startsWith("delegate:"))
         return fakeScripts.delegation(req.prompt.slice("delegate:".length), "help");
       return fakeScripts.reply("done");
@@ -253,7 +351,12 @@ describe.skipIf(!reachable)("one slot", () => {
   beforeAll(async () => {
     db = await openTestDb();
     fake = harness();
-    t = await startEngine({ space: await db.space(), harnesses: [fake], config: { maxRuns: 1 } });
+    t = await startEngine({
+      space: await db.space(),
+      harnesses: [fake],
+      // The stand-in agent-browser first on the run's PATH, as the image's shim is.
+      config: { maxRuns: 1, harnessPath: `${browserBin}:/usr/bin:/bin` },
+    });
     t.engine.runs.addEnvProvider((ctx) => {
       provided.push(ctx.runId);
       return { TEST_SLOT_DB: `db-${ctx.slot}-${ctx.runId}` };
@@ -285,6 +388,13 @@ describe.skipIf(!reachable)("one slot", () => {
             const outcome = await t.engine.runs.wait(scope.space, started.runId, {
               timeoutMs: 10_000,
             });
+            // The helper has ended (its `finalize` is done): the caller's browser, if it opened one.
+            const daemon = browsers.get(scope.runId);
+            if (daemon !== undefined)
+              afterHelper.set(scope.runId, {
+                dir: existsSync(browserSocketDir(UID, scope.runId)),
+                daemon: alive(daemon),
+              });
             return { ok: true, output: { state: outcome?.state, capacity, lease: lease === null } };
           },
         },
@@ -325,5 +435,46 @@ describe.skipIf(!reachable)("one slot", () => {
     expect(queueEvents(await t.events(child))).toEqual([]);
     assertRunLog(await t.events(child));
     expect(t.engine.runs.capacity()).toEqual({ max: 1, running: 0, queued: 0 });
+  });
+
+  it("closes the browser a run leaves open at its end, and not at its helper's end (#373)", async () => {
+    const lead = await t.agent({ name: "Lead browser" });
+    const helper = await t.agent({ name: "Helper browser" });
+    const before = helpers.length;
+    const parent = await send(t, lead.id, `browser-delegate:${helper.id}`);
+    expect((await t.done(parent)).state).toBe("succeeded");
+    expect(helpers).toHaveLength(before + 1);
+    const child = helpers.at(-1)!;
+    const dir = browserSocketDir(UID, parent);
+
+    // The run's own POLVO_RUN_ID, and its helper gets its caller's: one socket dir for both.
+    const penv = reqOf(fake, parent)!.env;
+    expect(penv.POLVO_RUN_ID).toBe(parent);
+    expect(penv.PATH!.split(":")[0]).toBe(browserBin);
+    expect(reqOf(fake, child)!.env.POLVO_RUN_ID).toBe(parent);
+
+    // The helper's end left its caller's browser running and its dir in place.
+    const daemon = browsers.get(parent)!;
+    expect(daemon).toBeGreaterThan(1);
+    expect(afterHelper.get(parent)).toEqual({ dir: true, daemon: true });
+
+    // The caller's end closed it, in the run's dir, and removed the dir.
+    expect(await goneSoon(daemon)).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    const calls = browserCallLines().filter((l) => l.endsWith(`|${dir}`));
+    expect(calls).toEqual([`open http://x|${dir}`, `close --all|${dir}`]);
+    assertRunLog(await t.events(parent));
+    assertRunLog(await t.events(child));
+  });
+
+  it("starts no close for a run that never opened the browser (#373)", async () => {
+    const agent = await t.agent({ name: "No browser" });
+    const run = await send(t, agent.id, "reply");
+    expect((await t.done(run)).state).toBe("succeeded");
+    expect(reqOf(fake, run)!.env.POLVO_RUN_ID).toBe(run);
+    expect(existsSync(browserSocketDir(UID, run))).toBe(false);
+    expect(browserCallLines().some((l) => l.endsWith(`|${browserSocketDir(UID, run)}`))).toBe(
+      false,
+    );
   });
 });

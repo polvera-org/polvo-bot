@@ -472,16 +472,22 @@ filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
 
 A computer run can drive a headless browser: `agent-browser`, first on PATH as the shim
 `/opt/polvo/agent/bin/agent-browser` ([deploy/agent/README.md](../deploy/agent/README.md)), runs
-as the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<slot>` (0700,
-refused if it is not the run user's own). Chrome's own sandbox is off (`--no-sandbox`: the
+as the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<run id>` (from
+`POLVO_RUN_ID`; outside a run, `/tmp/ab-<uid>-<slot>`), 0700 and refused if it is not the run
+user's own. Chrome's own sandbox is off (`--no-sandbox`: the
 container's seccomp profile refuses the namespaces it needs), so the run's OS user, its folders
 and its network are the wall, as for every other command. Pages outside loopback go through the
 egress proxy with the same rules and log: Chrome answers the proxy's `407` with the run's proxy
 credentials (seen against the real proxy; a public page end to end is #374). The shim is on every
 computer run's PATH, whatever the harness. crabagent (`polvo` backend) and pi are checked with a
 live test each: the agent's `bash` opens a loopback page in one call, then screenshots it and
-closes the browser in the next (#371). A browser the agent leaves open outlives the run until the
-run user's sweep (#373).
+closes the browser in the next (#371). A browser the agent leaves open ends with the run (#373):
+once the run token is revoked, the engine, as the run user, runs `agent-browser close --all` in
+the run's socket dir, stops the daemon's session (which holds Chrome) if anything is left, and
+removes the dir, before the slot is free for the next run (`closeRunBrowser`). A `delegate` helper
+shares its caller's browser, which is closed at the caller's end. The run user's sweep stays the
+backstop, for example when `AGENT_BROWSER_SOCKET_DIR` was pointed elsewhere or the engine stopped
+mid-run.
 
 ### The rules layer is guidance, not a wall
 

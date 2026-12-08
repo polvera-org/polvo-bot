@@ -118,9 +118,14 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
       // ignore: as above
       await a.handle.exit.catch(() => undefined);
     }
-    // The browser it left open goes with it (#373), before its slot is free and its folder goes
-    // (Chrome's profile is in the run's TMPDIR). A helper's is its caller's, closed at the caller's
-    // end.
+    // No more tool calls: the token is gone before anything that was waiting is cancelled. The
+    // run's network (egress, model proxy, broker) closes with it.
+    a.revoke?.();
+    r.broker?.revokeRun(run.id);
+    proxy.holds.dropRun(run.id);
+    // The browser it left open goes with it (#373), once the token is gone (the close needs none:
+    // a local socket, `pkill`, `rm`), and before its slot is free and its folder goes (Chrome's
+    // profile is in the run's TMPDIR). A helper's is its caller's, closed at the caller's end.
     if (a.env && !a.helper)
       await closeRunBrowser({
         launcher: r.launcher,
@@ -129,11 +134,6 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         env: a.env,
         log,
       });
-    // No more tool calls: the token is gone before anything that was waiting is cancelled. The
-    // run's network (egress, model proxy, broker) closes with it.
-    a.revoke?.();
-    r.broker?.revokeRun(run.id);
-    proxy.holds.dropRun(run.id);
     await egressLog.flushRun(run.id);
     const cancelled = await approvals.cancelForRuns(space, [run.id]).catch((err: unknown) => {
       fail("could not cancel the run's approvals")(err);

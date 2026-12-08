@@ -434,10 +434,10 @@ extra environment the harness got), `onSlot(fn)`, `capacity()` (`{ max, running,
 `queueAhead(runId)`.
 
 `finalize`, in order: abort the run's signal and revoke its lease on its copy, so no new leased
-action starts (`workspaces.revokeLease`); extensions' `onRunEnding`; kill the process group; close the
-browser the run left open and remove its socket dir, as the run user (`closeRunBrowser`, not for a
-helper: its browser is its caller's); revoke the run token;
-drop held calls; cancel the run's pending approvals (`approval.resolved cancelled`);
+action starts (`workspaces.revokeLease`); extensions' `onRunEnding`; kill the process group; revoke
+the run token; drop held calls; close the browser the run left open and remove its socket dir, as
+the run user (`closeRunBrowser`, which needs no token; not for a helper: its browser is its
+caller's); cancel the run's pending approvals (`approval.resolved cancelled`);
 **`foldAgentCommits` while still holding the lease** (`notice commits_folded`); read the diff stat
 for the report; commit agent memory; final `usage`; `report`; terminal `run.status`; `finishRun`
 (compare-and-set on an active row); release the lease; refresh presence; `run.finished`.
