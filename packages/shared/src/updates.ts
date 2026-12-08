@@ -64,10 +64,17 @@ export function versionNewer(left: string, right: string): boolean {
     if (digitsGreater(x, y)) return true;
     if (digitsGreater(y, x)) return false;
   }
-  let pa = a.includes("-") ? after(a, "-") : "";
-  let pb = b.includes("-") ? after(b, "-") : "";
+  const pa = a.includes("-") ? after(a, "-") : "";
+  const pb = b.includes("-") ? after(b, "-") : "";
   if (!pa) return pb !== "";
   if (!pb) return false;
+  return prereleaseNewer(pa, pb);
+}
+
+/** The pre-release parts, dot by dot: numbers as numbers and below words, words in ASCII order, a longer list later. */
+function prereleaseNewer(left: string, right: string): boolean {
+  let pa = left;
+  let pb = right;
   for (;;) {
     const x = before(pa, ".");
     const y = before(pb, ".");

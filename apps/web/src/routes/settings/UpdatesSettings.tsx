@@ -225,6 +225,40 @@ function Prereleases({
   );
 }
 
+/** Settings › Updates › Official releases: the newest one, and the way to it. */
+function ReleaseRows({ info, busy, onPick }: { info: UpdateInfo; busy: boolean; onPick: (version: string) => void }) {
+  const release = info.release;
+  const newest = release?.newest ?? null;
+  if (!release) return <NavRow label="Cannot reach GitHub right now" />;
+  if (!newest) return <NavRow label="No official release yet" />;
+  if (!release.newer)
+    return info.running.channel === "prerelease" ? (
+      <NavRow
+        label="Newest release"
+        value={newest.version}
+        description={`This install runs a pre-release. The official releases catch up with it at ${info.running.branch?.slice(1) ?? "its version"}.`}
+      />
+    ) : (
+      <NavRow label="You have the newest release" value={newest.version} />
+    );
+  return (
+    <>
+      <NavRow label="Newest release" value={newest.version} />
+      {info.helper === "absent" ? (
+        <ServerCommand command={cliFor({ kind: "release", version: newest.version })} />
+      ) : (
+        <div className="set-pad">
+          <div className="set-actions">
+            <Button disabled={busy} onClick={() => onPick(newest.version)}>
+              Update to {newest.version}
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 type Confirming =
   | { kind: "release"; req: UpdateRequestInput; version: string }
   | { kind: "prerelease"; req: Extract<UpdateRequestInput, { kind: "prerelease" }>; version: string };
@@ -236,8 +270,8 @@ type Confirming =
  * `polvo-update` helper; otherwise the page gives the command to run on the server.
  */
 export function UpdatesSettings() {
-  const [watching, setWatching] = useState(false);
-  const info = useUpdateInfo({ poll: watching });
+  // Polls while the job runs (api/updates.ts), through the restart that ends it.
+  const info = useUpdateInfo();
   const data = info.data;
   const running = data?.job?.state === "running";
   const [show, setShow] = useState<boolean | null>(null);
@@ -249,12 +283,6 @@ export function UpdatesSettings() {
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const { toast } = useToast();
 
-  // Poll while an update runs, and keep polling through the restart that ends it.
-  useEffect(() => {
-    if (running) setWatching(true);
-    else if (data && !info.isError) setWatching(false);
-  }, [running, data, info.isError]);
-
   // The version this page was loaded on: another one means the server was replaced by an update,
   // so the page loads the new app (lib/update.ts).
   const firstVersion = useRef<string | null>(null);
@@ -264,16 +292,13 @@ export function UpdatesSettings() {
     if (data.running.version !== firstVersion.current) void hardReload();
   }, [data]);
 
-  const restarting = watching && info.isError;
+  const restarting = running && info.isError;
   const busy = running || restarting || start.isPending;
 
   const confirm = () => {
     if (!confirming) return;
     start.mutate(confirming.req, {
-      onSuccess: () => {
-        setConfirming(null);
-        setWatching(true);
-      },
+      onSuccess: () => setConfirming(null),
       onError: (err) => {
         setConfirming(null);
         toast({ title: errorMessage(err, "Couldn't start the update. Try again."), variant: "danger" });
@@ -297,9 +322,6 @@ export function UpdatesSettings() {
     );
   }
 
-  const release = data.release;
-  const newest = release?.newest ?? null;
-
   return (
     <PageScaffold title="Updates" back="/settings">
       <RowGroup
@@ -320,45 +342,18 @@ export function UpdatesSettings() {
           </Button>
         }
       >
-        <NavRow label="Version" value={versionLine(data.running)} />
-        <NavRow label="Channel" value={channelWords(data.running)} />
+        {/* As descriptions, not values: a pre-release's version and channel are long for a phone. */}
+        <NavRow label="Version" description={versionLine(data.running)} />
+        <NavRow label="Channel" description={channelWords(data.running)} />
         <JobState job={data.job} running={data.running.version} restarting={restarting} />
       </RowGroup>
 
       <RowGroup title="Official releases">
-        {!release ? (
-          <NavRow label="Cannot reach GitHub right now" />
-        ) : !newest ? (
-          <NavRow label="No official release yet" />
-        ) : release.newer ? (
-          <>
-            <NavRow label="Newest release" value={newest.version} />
-            {data.helper === "absent" ? (
-              <ServerCommand command={cliFor({ kind: "release", version: newest.version })} />
-            ) : (
-              <div className="set-pad">
-                <div className="set-actions">
-                  <Button
-                    disabled={busy}
-                    onClick={() =>
-                      setConfirming({ kind: "release", req: { kind: "release", version: newest.version }, version: newest.version })
-                    }
-                  >
-                    Update to {newest.version}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </>
-        ) : data.running.channel === "prerelease" ? (
-          <NavRow
-            label="Newest release"
-            value={newest.version}
-            description={`This install runs a pre-release. The official releases catch up with it at ${data.running.branch?.slice(1) ?? "its version"}.`}
-          />
-        ) : (
-          <NavRow label="You have the newest release" value={newest.version} />
-        )}
+        <ReleaseRows
+          info={data}
+          busy={busy}
+          onPick={(version) => setConfirming({ kind: "release", req: { kind: "release", version }, version })}
+        />
       </RowGroup>
 
       <RowGroup title="Advanced">

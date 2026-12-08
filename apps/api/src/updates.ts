@@ -150,7 +150,8 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       });
       if (res.status === 404) return { ok: true, status: 404, body: null };
       if (!res.ok) return { ok: false };
-      return { ok: true, status: res.status, body: (await res.json()) as unknown };
+      const body: unknown = await res.json();
+      return { ok: true, status: res.status, body };
     } catch {
       // ignore: offline, timed out, or not JSON; the page says GitHub cannot be reached
       return { ok: false };
@@ -183,7 +184,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         const got = await getJson(url);
         if (!got.ok) return { reachable: false, newest: null };
         if (got.status === 404 || typeof got.body !== "object" || got.body === null) return { reachable: true, newest: null };
-        return { reachable: true, newest: newestOf(got.body as GithubRelease, repo) };
+        return { reachable: true, newest: newestOf(got.body, repo) };
       });
     },
     prereleases(repo, o = {}) {
@@ -244,6 +245,7 @@ export function readStatus(statusDir: string, onMalformed: (raw: string) => void
   try {
     json = JSON.parse(raw);
   } catch {
+    // ignore: a broken file is no job; the caller logs it once through onMalformed
     onMalformed(raw);
     return null;
   }

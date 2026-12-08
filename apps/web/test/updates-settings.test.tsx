@@ -69,7 +69,7 @@ describe("Settings › Updates", () => {
     open();
     expect(await screen.findByRole("button", { name: `Update to ${MOCK_NEWEST}` })).toBeEnabled();
     expect(screen.getByText(MOCK_RELEASE)).toBeInTheDocument();
-    expect(screen.getByText("Official releases", { selector: ".polvo-nav-row__value, .polvo-nav-row__value *" })).toBeInTheDocument();
+    expect(screen.getByText("Official releases", { selector: ".polvo-nav-row__description, .polvo-nav-row__description *" })).toBeInTheDocument();
     expect(await showPre()).not.toBeChecked();
     expect(screen.queryByText(PRERELEASE_WARNING)).toBeNull();
     expect(screen.queryByRole("button", { name: "Update to this build" })).toBeNull();

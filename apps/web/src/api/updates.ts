@@ -8,7 +8,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-import { request } from "./client";
+import { ApiError, request } from "./client";
 
 /* ---- updates: this install's version, what is out, and updating from the app (install owner only) ---- */
 
@@ -31,18 +31,26 @@ export const getPrereleases = (o: { refresh?: boolean } = {}) =>
 export const startUpdate = (body: UpdateRequestInput) =>
   request<UpdateStartResult>("/instance/update", { method: "POST", space: false, body });
 
+const runs = (d: UpdateInfo | undefined): boolean => d?.job?.state === "running";
+
 /**
- * What runs and what is out. `poll`: ask every few seconds (an update is under way); a failed ask
- * is not retried then, so "Polvo is restarting" shows at once while the server is replaced.
+ * What runs and what is out. While the job runs it asks every few seconds, and a failed ask is
+ * not retried: the last answer (still running) stays, so the page says "Polvo is restarting" while
+ * the server is replaced, and keeps asking until the new one answers.
  */
-export const useUpdateInfo = (o: { poll: boolean }) =>
-  useQuery({
+export const useUpdateInfo = () => {
+  const qc = useQueryClient();
+  return useQuery({
     queryKey: INFO_KEY,
     queryFn: () => getUpdateInfo(),
     staleTime: 30_000,
-    ...(o.poll ? { retry: false } : {}),
-    refetchInterval: o.poll ? UPDATE_POLL_MS : false,
+    retry: (count, err) =>
+      !runs(qc.getQueryData<UpdateInfo>(INFO_KEY)) &&
+      !(err instanceof ApiError && err.status >= 400 && err.status < 500) &&
+      count < 2,
+    refetchInterval: (q) => (runs(q.state.data) ? UPDATE_POLL_MS : false),
   });
+};
 
 /** The version branches' builds; only asked once the owner shows pre-releases. */
 export const usePrereleases = (enabled: boolean) =>

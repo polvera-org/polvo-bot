@@ -57,7 +57,7 @@ function stubFetch(routes: Record<string, unknown>) {
     if (typeof body === "number") return Promise.resolve(new Response("{}", { status: body }));
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
   };
-  return { fetch: fetch as typeof globalThis.fetch, calls };
+  return { fetch, calls };
 }
 
 const LIST = "/releases?per_page=100";
