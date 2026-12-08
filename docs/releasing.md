@@ -20,6 +20,10 @@ Tagging and publishing are the maintainers' to do.
   with deployments limited to branches `v*.*.*` and no reviewers. It runs every job of
   [`prerelease.yml`](../.github/workflows/prerelease.yml) that pushes or publishes (see
   [Pre-releases](#pre-releases)).
+- **A version branch changes only by pull request with `ci ok`.** Its ruleset requires a pull
+  request and the `ci ok` check, only maintainers (admins, maintainers, the owner) can create a
+  `v*.*.*` branch, and no bot bypasses it. Every push to it builds a pre-release that a server
+  installs as root, so what lands there is held to what lands in a release.
 - **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
   image is already tagged, and the tag ruleset refuses moving or deleting a `v*` tag.
 - **A version with a pre-release part** (`0.2.0-rc.1`) is published as a pre-release.

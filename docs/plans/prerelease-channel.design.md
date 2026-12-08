@@ -638,6 +638,10 @@ helper, `scripts/default-branch.mjs`:
    - "Protect main and dev": add `refs/heads/v*.*.*` (deletion + non-fast-forward; the owner
      deletes an old version branch with admin bypass).
    - Check in the ruleset UI that the pattern matches `v0.5.0` and nothing else in use.
+   - Version branches change only by pull request with `ci ok`; creating a `v*.*.*` branch is
+     restricted to admins, maintainers and the owner; no bot (polvera-bot included) bypasses the
+     ruleset. A version branch's builds are installable as root (section 4), so its gate is a
+     release's gate. (Done by the owner on 2026-12-08, after Vero's review of PR1.)
 3. **Environment** `prerelease`: deployment branches `v*.*.*`, no reviewers. Create it **before**
    PR1 merges (the same trap releasing.md describes for `release-push`).
 4. **Retarget open PRs** into `dev`: `gh pr edit <n> --base v0.5.0`, then push or close/reopen
