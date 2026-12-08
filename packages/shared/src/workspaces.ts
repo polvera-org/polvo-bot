@@ -55,6 +55,16 @@ export type WorkspaceDto = Omit<
 /** What the API serves: every field present. */
 export type WorkspaceDtoOutput = z.infer<typeof workspaceSchema>;
 
+/**
+ * `PATCH /workspaces/:id`: the folder as saved, and what the screen should warn about. A target
+ * branch the remote does not have is refused; one polvo could not check (the remote could not be
+ * read, the folder is not ready) is saved, and `warning` says so (#227). Null: nothing to say.
+ */
+export const workspaceSavedSchema = workspaceSchema.extend({
+  warning: z.string().nullable().default(null),
+});
+export type WorkspaceSavedDto = WorkspaceDto & { warning?: string | null };
+
 export const workspaceCreateInput = z.object({
   name: z.string().trim().min(1).max(80),
   source: workspaceSource,

@@ -37,6 +37,7 @@ import {
   workspaceCheckSchema,
   workspaceCreateInput,
   workspacePatchInput,
+  workspaceSavedSchema,
   workspaceSchema,
 } from "@polvo/shared";
 import type { BudgetDto, CredentialProxyConfig, CredentialUpdateInput, WorkspaceCheckDto } from "@polvo/shared";
@@ -131,6 +132,28 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   if (w.sourceKind === "path" && w.sourcePath)
     return (await folderProblem(w.sourcePath, ctx.deps.config.hostEnv)) ?? checkOk;
   return checkOk;
+}
+
+/**
+ * A new target branch is checked against the folder's remote before it is saved (#227): one the
+ * remote does not have is refused, as a chat's own target is, since every new conversation there
+ * would fail to start. One polvo cannot check (the remote cannot be read: offline, a login refused;
+ * or the folder is still being copied over) is saved with the returned warning, so a folder can
+ * still be set up without the network. A plain folder has no branches to check.
+ */
+async function targetBranchWarning(ctx: RouteContext, space: SpaceRef, w: Workspace, branch: string): Promise<string | null> {
+  if (branch === w.baseBranch) return null;
+  if (w.status === "ready" && !w.baseBranch) return null;
+  const unchecked = (cause: string) =>
+    `Saved, but polvo could not check that "${branch}" exists: ${cause}. If it does not, new conversations in "${w.name}" will not start.`;
+  if (w.status !== "ready") return unchecked("the folder is not ready yet");
+  const check = await ctx.deps.engine.sessions.checkBaseBranch(space, w.id, branch);
+  if (check.state === "found") return null;
+  if (check.state === "missing")
+    throw invalid(`"${w.name}" has no branch "${branch}" on its remote. Make the branch there first, or pick one it has.`, {
+      reason: "branch_not_found",
+    });
+  return unchecked(check.cause);
 }
 
 /**
@@ -271,7 +294,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     return reply.code(201).send(workspaceDto(row));
   });
 
-  app.patch("/api/workspaces/:id", { schema: { params: idParam, body: workspacePatchInput, response: { 200: workspaceSchema } } }, async (req) => {
+  app.patch("/api/workspaces/:id", { schema: { params: idParam, body: workspacePatchInput, response: { 200: workspaceSavedSchema } } }, async (req) => {
     try {
       const space = spaceOf(req);
       const w = await getWorkspace(space, req.params.id);
@@ -282,6 +305,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
       const unaskedChanged = unasked !== undefined && unasked !== w.openPrsUnasked;
       if (unaskedChanged)
         await requireSpaceOwner(req, "Only the space's owner can change whether pull requests open without asking.");
+      const warning =
+        req.body.defaultBranch !== undefined ? await targetBranchWarning(ctx, space, w, req.body.defaultBranch) : null;
       const row = await updateWorkspace(space, w.id, {
         ...(req.body.name !== undefined ? { name: req.body.name } : {}),
         ...(req.body.defaultBranch !== undefined ? { baseBranch: req.body.defaultBranch } : {}),
@@ -296,7 +321,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
           target: w.id,
           detail: { on: unasked },
         });
-      return workspaceDto(row!);
+      return { ...workspaceDto(row!), warning };
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A workspace with that name exists already.");
       throw err;

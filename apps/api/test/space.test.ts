@@ -1,5 +1,6 @@
 // Space-level resources: write-only credentials, plugin settings, the marketplace, automations,
 // pages, budget and team, plus contract parsing of every list and detail route.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -268,6 +269,8 @@ describe.skipIf(!reachable)("space resources", () => {
     const repo = w.gitRepo();
     const ws = workspaceSchema.parse((await call("POST", "/api/workspaces", { name: "Code", source: { kind: "path", path: repo } })).json());
     expect((await call("POST", "/api/workspaces", { name: "Code", source: { kind: "path", path: repo } })).statusCode).toBe(409);
+    // The target branch must be on the folder's remote (#227): workspace-branches.test.ts says more.
+    execFileSync("git", ["branch", "dev"], { cwd: repo, stdio: "pipe" });
     expect(workspaceSchema.parse((await call("PATCH", `/api/workspaces/${ws.id}`, { defaultBranch: "dev" })).json()).defaultBranch).toBe("dev");
     expect((await call("DELETE", `/api/workspaces/${ws.id}`)).statusCode).toBe(204);
     expect((await call("GET", "/api/workspaces")).json<{ items: { id: string }[] }>().items.map((x) => x.id)).not.toContain(ws.id);
