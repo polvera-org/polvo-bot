@@ -24,6 +24,7 @@ import {
   API_KEY,
   FAKE_PI,
   FAKE_PI_ROOT,
+  KEY_AUTH,
   asComputerRun,
   MCP,
   PROXY,
@@ -252,7 +253,8 @@ describe("pi harness: a computer run", () => {
     scenario: FakeScenario,
     o: { autonomy?: boolean; over?: Partial<RunRequest>; env?: Record<string, string> } = {},
   ) =>
-    asComputerRun(req(scenario, o.over ?? {}, o.env ?? {}), {
+    // Through the model proxy, as pi takes every computer run (below: without it, refused).
+    asComputerRun(req(scenario, { modelProxy: PROXY, ...o.over }, o.env ?? {}), {
       ...(o.autonomy !== undefined ? { autonomy: o.autonomy } : {}),
     });
   const onRoot = (over: Parameters<typeof harness>[0] = {}) =>
@@ -323,6 +325,33 @@ describe("pi harness: a computer run", () => {
     expect(gateOf(r)).toBe("allowed");
     expect(p.asked.map((a) => a.title)).toEqual(["bash git push"]);
     expect(p.allowedLog).toEqual([]);
+  });
+
+  it("refuses a computer run without the model proxy: the provider key would reach its commands", async () => {
+    const h = onRoot({ auth: fixedAuth(KEY_AUTH) });
+    const r = computerReq("reply", { over: { modelProxy: null } });
+    await refusedBeforeSpawn(r, h, "refused_run");
+    const { events } = await collectRun(await h.start(r));
+    expect(events[0]).toMatchObject({ message: expect.stringContaining("model proxy") as unknown });
+  });
+
+  it("a computer run through the proxy starts, with no provider key in pi's env", async () => {
+    const h = onRoot({ auth: fixedAuth(KEY_AUTH) });
+    const r = computerReq("reply");
+    const { events } = await collectRun(await h.start(r));
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const [first] = fakeRecord(r) as [{ env: Record<string, string> }];
+    expect(Object.values(first.env)).not.toContain(API_KEY);
+    expect(first.env.POLVO_MODEL_PROXY_TOKEN).toBe(PROXY.token);
+  });
+
+  it("a standard run without the proxy still starts, with the lent key", async () => {
+    const h = harness({ auth: fixedAuth(KEY_AUTH) });
+    const r = req("reply");
+    const { events } = await collectRun(await h.start(r));
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const [first] = fakeRecord(r) as [{ env: Record<string, string> }];
+    expect(Object.values(first.env)).toContain(API_KEY);
   });
 
   it("refuses pi's entry outside the harness root, or climbing out of it with `..`", async () => {

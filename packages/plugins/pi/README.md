@@ -167,6 +167,12 @@ the engine's env reaches pi unchanged (HOME, PATH with `/opt/polvo/agent/bin` fi
 proxy and broker variables). Anything else is refused before the spawn, `retry: false`. The gate
 is the same: with `req.autonomy` a command is allowed and noted, never asked.
 
+A computer run needs the model proxy (`req.modelProxy`). Without it (`POLVO_MODEL_PROXY=off`, the
+proxy down, or no grant) the provider key would sit in pi's env, which pi's commands get, and a
+command that runs without asking, with open https, could send it off the machine. `piRefusal`
+refuses such a run before the spawn, `retry: false`. A standard run without the proxy still gets
+the lent key.
+
 What made this safe to allow, read in pi 1.8.0's own code:
 
 - **pi's bin folder.** pi puts `<agent dir>/bin` first on PATH for every `bash` command
@@ -180,12 +186,18 @@ What made this safe to allow, read in pi 1.8.0's own code:
   host's pass removes it.
 - **HOME.** A computer run gets no `pi-user` (`PiRunFiles.home` null) and keeps the computer's
   HOME, never emptied or removed. With `--agent-dir`, pi reads its config, auth, models, MCP and
-  AGENTS.md from the agent dir only (`getAgentDir`, `dist/config.js`), and `--no-skills` drops
-  `~/.agents/skills`. `test/live/computer.test.ts` plants decoys of all of them in HOME and checks
+  global AGENTS.md from the agent dir only (`getAgentDir`, `dist/config.js`; a folder's AGENTS.md:
+  see Known, below), and `--no-skills` drops `~/.agents/skills`. `test/live/computer.test.ts` plants decoys of all of them in HOME and checks
   none is loaded or run.
 
 Known: pi's commands get pi's whole environment, so a computer run's commands can read the run's
-model proxy token (`POLVO_MODEL_PROXY_TOKEN`), as a standard run's can.
+model proxy token (`POLVO_MODEL_PROXY_TOKEN`), as a standard run's can (#367).
+
+Known: outside a summary, pi reads `AGENTS.md`/`CLAUDE.md` from the workdir and from every folder
+above it up to `/` (`loadProjectContextFiles`, `dist/core/resource-loader.js`), not only from the
+agent dir. When the workdir lies under the computer's HOME, that includes HOME itself, which a
+computer run keeps and can write: a `~/AGENTS.md` one run plants reaches the prompts of later runs.
+This is the same persistence as any file a run leaves in HOME, such as `~/.gitconfig`.
 
 ### Checked live against pi 1.8.0 (#345)
 

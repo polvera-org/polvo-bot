@@ -366,7 +366,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | Claude Code, Codex, Antigravity | yes |
    | crabagent, `polvo` backend (the default) | yes: its commands get its environment less the model key variables ([README](../packages/plugins/crabagent/README.md)) |
    | crabagent, `libkrun` or `docker` backend | refused: its commands would run in crabagent's own sandbox |
-   | pi | yes: launched with the engine's env unchanged and checked like an ACP harness (`checkComputerLaunch`); the folder pi puts first on its commands' PATH is the host's, empty and read-only to the run ([README](../packages/plugins/pi/README.md#computer-runs-345)) |
+   | pi | yes, through the model proxy only (without it the provider key would be in its commands' env, so the run is refused): launched with the engine's env unchanged and checked like an ACP harness (`checkComputerLaunch`); the folder pi puts first on its commands' PATH is the host's, empty and read-only to the run. pi reads `AGENTS.md`/`CLAUDE.md` from every folder above the workdir, so a `~/AGENTS.md` a run plants in the computer's HOME reaches later runs' prompts, like any file left in HOME such as `~/.gitconfig` ([README](../packages/plugins/pi/README.md#computer-runs-345)) |
    | Cursor | cannot work without asking, so never gets one |
 
    A refused computer run is not run as anything else: an agent that works without asking on a

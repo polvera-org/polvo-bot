@@ -126,6 +126,10 @@ export function piRefusal(req: RunRequest): string | null {
     return "pi has no sandbox for an untrusted run, so this run was not started.";
   if (req.permission !== "edit" && req.permission !== "read")
     return `pi does not know the permission "${String(req.permission)}", so this run was not started.`;
+  // Without the proxy the provider key sits in pi's env, which its commands get, and a computer
+  // run's commands have open https and run without asking.
+  if (acpComputerRun(req) && !req.modelProxy)
+    return "pi takes computer runs only through polvo's model proxy, so the provider key never reaches its commands. The proxy is off for this run, so it was not started.";
   return null;
 }
 
