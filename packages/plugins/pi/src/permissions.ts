@@ -5,7 +5,9 @@
 //   2. a summary run refuses every tool
 //   3. an untrusted run refuses (the harness refuses such runs up front too)
 //   4. a read run refuses anything but pi's read tools (read, grep, find, ls)
-//   5. anything naming a control file (`.pi`, `.claude/`) or polvo's run folder is refused
+//   5. anything naming a control file (`.pi`, `.claude/`) or polvo's run folder is refused; a
+//      command that only reads (`readOnlyCommand`) and grep's pattern may name a control file
+//      (#365), never the run folder
 //   6. a read tool whose every path is in the run's folders is allowed, without a card or notice
 //   7. an edit or write wholly inside the agent's memory or the space's shared folder is allowed
 //   8. a run working without asking (`req.autonomy`) allows, and records it on the run
@@ -16,6 +18,7 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { readOnlyCommand } from "@polvo/acp";
 import { errorMessage, isRecord } from "@polvo/base";
 import type {
   RunPermissionRequest,
@@ -108,16 +111,33 @@ function namesPath(text: string, name: string): boolean {
   return new RegExp(`(^|[\\\\/\\s"'=:(\`@])${escape(bare)}($|[\\\\/\\s"';)\`])`).test(text);
 }
 
+/**
+ * The top-level argument that may name a control file (#365), or null: bash's `command` when the
+ * command only reads (`readOnlyCommand`), grep's `pattern` (a regex matched against what files
+ * hold). Its paths (`path`, `glob`) still count.
+ */
+function freeToName(call: GateCall): string | null {
+  const args = isRecord(call.input) ? call.input : {};
+  if (call.toolName === "bash" && typeof args.command === "string" && readOnlyCommand(args.command))
+    return "command";
+  return call.toolName === "grep" ? "pattern" : null;
+}
+
 /** What the call names that is refused outright, or null. */
 function controlNamed(i: PiPermissionInput): string | null {
-  const strings: string[] = [];
+  const strings: { s: string; free: boolean }[] = [];
+  const free = freeToName(i.call);
+  const top = isRecord(i.call.input) ? i.call.input : {};
+  // Only the top-level value itself is free: the same key deeper down is checked.
   const whole = walk(i.call.input, (k, v) => {
-    if (typeof v === "string" && (k === "" || !TEXT_KEYS.has(k))) strings.push(v);
+    if (typeof v === "string" && (k === "" || !TEXT_KEYS.has(k)))
+      strings.push({ s: v, free: k === free && top[k] === v });
   });
   if (!whole) return "more than polvo can read";
   const names = [...PI_CONTROL_FILES, ...ALWAYS_CONTROL];
-  for (const s of strings) {
+  for (const { s, free: freed } of strings) {
     if (i.req.runDir && s.includes(i.req.runDir)) return "polvo's run folder";
+    if (freed) continue;
     const hit = names.find((n) => namesPath(s, n));
     if (hit) return hit;
   }

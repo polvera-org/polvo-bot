@@ -117,7 +117,8 @@ The gate allows `mcp__polvo__*` by the run's grant (never `permission`) and send
 to the host with `ctx.ui.confirm("polvo-gate", <call as JSON>)`; anything but a strict `true`
 blocks it. The host answers (`decidePiPermission`): refused when the run is not ready, a summary,
 untrusted, read-only (anything but a read tool), or the call names `.pi`, `.claude/` or the run
-folder; allowed without a card for a read inside the run's folders (workdir, extra folders,
+folder (a bash command that only reads, `readOnlyCommand` from `@polvo/acp`, and grep's
+`pattern` may name `.pi` or `.claude/`, never the run folder: #365); allowed without a card for a read inside the run's folders (workdir, extra folders,
 memory, shared folder, skills) and for an edit or write inside memory or the shared folder;
 allowed and noted with `req.autonomy`; else the owner is asked through `RunPermissions` (absent:
 refused). Any other dialog pi opens is cancelled. Untrusted runs and an unknown permission are
