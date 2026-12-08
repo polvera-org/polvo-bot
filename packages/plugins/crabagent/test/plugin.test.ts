@@ -80,7 +80,12 @@ describe("settings", () => {
       cacheReadMicrousdPerMTok: 50_000,
       pricedAt: "plugin setting",
     });
-    expect(models[1]!.price).toBeUndefined();
+    // local-b has no price: the high stand-in, never local-a's cheaper one.
+    expect(models[1]!.price).toEqual({
+      inputMicrousdPerMTok: 15_000_000,
+      outputMicrousdPerMTok: 75_000_000,
+      pricedAt: "no price known",
+    });
   });
 
   it("a base URL must be a URL, and Anthropic never takes one", () => {

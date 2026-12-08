@@ -14,6 +14,8 @@ import {
 } from "../src/models.js";
 
 const usd = (n: number) => Math.round(n * 1_000_000);
+/** A model with neither a list price nor the owner's: the engine's high fallback. */
+const UNPRICED = { inputMicrousdPerMTok: usd(15), outputMicrousdPerMTok: usd(75), pricedAt: "no price known" };
 
 describe("list prices", () => {
   it("every listed model has a dated price, cache reads below input, and is a valid harness model", () => {
@@ -45,7 +47,23 @@ describe("list prices", () => {
   it("a listed id the owner names keeps its price; one the owner typed has none", () => {
     const models = modelsFromSetting("gpt-6-luna, my-finetune", "openai");
     expect(models[0]!.price).toEqual(CRABAGENT_PROVIDER_MODELS.openai[1]!.price);
-    expect(models[1]).toEqual({ id: "my-finetune", name: "my-finetune", tier: "balanced" });
+    // No known price: the typed id carries the high stand-in, marked as such, not a listed one.
+    expect(models[1]).toEqual({ id: "my-finetune", name: "my-finetune", tier: "balanced", price: UNPRICED });
+  });
+
+  // The engine's `priceFor` prices a model by its own price first, so a model that carries one is
+  // never estimated at a neighbour's: every model the setting gives must carry one.
+  it("an unpriced id next to a cheap listed one is priced at $15 / $75, not at the cheap price", () => {
+    const models = modelsFromSetting("gpt-6-luna, unknown-x", "openai");
+    expect(models.every((m) => m.price !== undefined)).toBe(true);
+    expect(models[1]!.price).toEqual({ inputMicrousdPerMTok: usd(15), outputMicrousdPerMTok: usd(75), pricedAt: "no price known" });
+    expect(models[0]!.price).toEqual(CRABAGENT_PROVIDER_MODELS.openai[1]!.price);
+    // OpenRouter without `runCostUsd`: an Opus-class id beside nano is not priced at nano's price.
+    const routed = modelsFromSetting("openai/gpt-5.4-nano, anthropic/claude-opus-x", "openrouter");
+    expect(routed[1]!.price).toEqual(UNPRICED);
+    expect(harnessModelSchema.parse(routed[1])).toEqual(routed[1]);
+    // An OpenAI-compatible server with no prices at all: every id at the same high price.
+    expect(modelsFromSetting("local-a, local-b", "openai-compatible").map((m) => m.price)).toEqual([UNPRICED, UNPRICED]);
   });
 });
 

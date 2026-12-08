@@ -151,7 +151,7 @@ The template (`template`, default `ts-dev`; `libkrun` and `docker` only) needs t
 | `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
 | `apiKey` | secret: the provider's key |
 | `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
-| `modelPrices` | a model's price, one per line: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05`. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
+| `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
 | `baseUrl` | required for `openai-compatible`; another address for the presets; ignored for `anthropic` |
 | `backend` | Advanced: `polvo` (default), `libkrun` or `docker` |
 | `template` | Sandcrab template, default `ts-dev` (`libkrun`, `docker`) |
@@ -376,7 +376,7 @@ Where each provider's figure comes from:
 | `openrouter` | what OpenRouter billed (`runCostUsd`); without it, the estimate at the list prices below |
 | `anthropic` | crabagent's own list-price figure (`runCostUsd`); without it, the estimate |
 | `openai`, `opencode` | the engine's estimate from the run's tokens and the model's list price |
-| `openai-compatible` | the engine's estimate at the price in `modelPrices`; no list price |
+| `openai-compatible` | the engine's estimate at the price in `modelPrices`, else $15 in / $75 out; no list price |
 
 ### Prices
 
@@ -409,13 +409,12 @@ id typed in `models` (an OpenAI-compatible server's, a fine-tune). Its `pricedAt
 `plugin setting`. A line that does not read as a price, or names a model not in `models`, is not
 used, and health lists it.
 
-A model with neither is priced by the engine's rule (`priceFor`, packages/engine): the most
-expensive model of the plugin's list, else `FALLBACK_PRICE` ($15 in, $75 out per million
-tokens). So an unpriced id typed next to listed ones is estimated at the dearest of those; with
-`openai-compatible` and no prices at all, at the fallback. That stays deliberately high: a
-budget for a model whose price polvo does not know stops early rather than late. A run started
-with no model (`model` null) is priced the same way, at the dearest listed model, while crabagent
-runs the first one.
+A model with neither gets $15 in, $75 out per million tokens (the engine's `FALLBACK_PRICE`,
+packages/engine), with `pricedAt` `no price known`. It carries that price itself, so the engine's
+rule (`priceFor`: the most expensive model of the list) never estimates an unpriced id at a
+cheaper listed neighbour's price. That stays deliberately high: a budget for a model whose price
+polvo does not know stops early rather than late. A run started with no model (`model` null) is
+priced at the dearest model of the list, while crabagent runs the first one.
 
 ### Tokens
 

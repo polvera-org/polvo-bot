@@ -13,8 +13,9 @@
 // base tier. OpenAI's models cost twice as much for input past 272K tokens in one request, and
 // Haiku 5.5 five times past 100K: the estimate does not see a request's size, and comes in low
 // there. Cache writes are at the shortest cache's price (OpenAI 30 minutes, Anthropic 5).
-// A model with no price here or in the owner's `modelPrices` is priced by the engine's rule
-// (`priceFor`): the most expensive model of the list, else its high fallback.
+// A model with no price here or in the owner's `modelPrices` gets `UNPRICED`, the engine's high
+// fallback ($15 in, $75 out), so the engine's rule (`priceFor`: the most expensive model of the
+// list) never estimates it at a cheap listed neighbour's price and its budget stops early.
 import type { HarnessModel } from "@polvo/kernel";
 
 export const CRABAGENT_PROVIDERS = ["opencode", "openrouter", "openai-compatible", "openai", "anthropic"] as const;
@@ -74,6 +75,12 @@ const MODEL_ID = /^[\w.:/@+-]{1,200}$/;
 
 /** Where an owner's price came from, in `price.pricedAt`: the setting has no date. */
 const OWNER_PRICED = "plugin setting";
+/**
+ * The price of a model with neither a list price nor the owner's: the engine's `FALLBACK_PRICE`
+ * ($15 in, $75 out per million tokens), deliberately high so its budget stops early, not late.
+ */
+const UNPRICED: Price = { inputMicrousdPerMTok: 15_000_000, outputMicrousdPerMTok: 75_000_000, pricedAt: "no price known" };
+
 /** USD per million tokens, plain decimal. Above this it is a typo, not a price. */
 const USD = /^\d{1,5}(?:\.\d{1,6})?$/;
 const MAX_USD = 10_000;
@@ -131,17 +138,14 @@ export function modelPriceProblems(value: unknown, models: readonly HarnessModel
 /**
  * The `models` setting: ids separated by commas or line breaks, in the owner's order, each once.
  * An id that is not a model id's shape is dropped. Empty: the provider's own list. `prices` (the
- * `modelPrices` setting) replaces a listed model's price and prices an id the owner typed.
+ * `modelPrices` setting) replaces a listed model's price and prices an id the owner typed; an id
+ * with neither gets `UNPRICED`, never a cheaper listed model's price.
  */
 export function modelsFromSetting(value: unknown, provider: CrabagentProvider, prices?: unknown): HarnessModel[] {
   const ids = typeof value === "string" ? value.split(/[\n,]/).map((s) => s.trim()) : [];
   const own = [...new Set(ids.filter((id) => MODEL_ID.test(id)))];
   const owner = modelPricesFromSetting(prices);
-  const priced = (m: HarnessModel): HarnessModel => {
-    const price = owner.get(m.id);
-    const own = price ?? m.price;
-    return own ? { ...m, price: { ...own } } : { ...m };
-  };
+  const priced = (m: HarnessModel): HarnessModel => ({ ...m, price: { ...(owner.get(m.id) ?? m.price ?? UNPRICED) } });
   if (own.length === 0) return CRABAGENT_PROVIDER_MODELS[provider].map(priced);
   const known = new Map(CRABAGENT_PROVIDER_MODELS[provider].map((m) => [m.id, m]));
   return own.map((id) => priced(known.get(id) ?? { id, name: id, tier: "balanced" as const }));

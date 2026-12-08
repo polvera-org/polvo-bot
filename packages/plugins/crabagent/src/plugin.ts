@@ -309,7 +309,7 @@ export function createCrabagentPlugin(): Plugin {
             key: "modelPrices",
             kind: "text",
             label: "Model prices",
-            help: "What a model costs, in USD per million tokens, one per line: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at the most expensive listed model's, or $15 in / $75 out when none has one.",
+            help: "What a model costs, in USD per million tokens, separated by `;`: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at $15 in / $75 out, so its budget stops early rather than late.",
           },
           {
             key: "baseUrl",
