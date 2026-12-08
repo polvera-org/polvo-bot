@@ -2,7 +2,7 @@
 // this Node), a RunPermissions stand-in, and requests that make the fake play a scenario.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type {
@@ -23,6 +23,8 @@ import { fixedAuth, type PiAuth } from "../src/auth.js";
 import { createPiHarness, type PiHarnessOptions } from "../src/harness.js";
 
 export const FAKE_PI = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
+/** The fake's folder stands in for `/opt/polvo-harness` in a computer run. */
+export const FAKE_PI_ROOT = dirname(FAKE_PI);
 export const API_KEY = "sk-ant-api03-pi-test-key-0123456789abcdef";
 export const KEY_AUTH: PiAuth = { kind: "key", provider: "anthropic", value: API_KEY };
 
@@ -101,6 +103,32 @@ export function fakeRequest(
     FAKE_PI_SCENARIO: scenario,
     FAKE_PI_RECORD: join(req.home, "fake-pi-record.jsonl"),
     ...o.env,
+  };
+  return req;
+}
+
+/**
+ * `req` as the engine hands over a computer run: `computer.box`, working without asking unless
+ * `autonomy` says otherwise, and the computer's env (the agent's shims first on PATH, the run's
+ * HOME with its tool homes, git, the egress proxy and the broker), keeping the fake's variables.
+ */
+export function asComputerRun(req: RunRequest, o: { autonomy?: boolean } = {}): RunRequest {
+  const fake = Object.fromEntries(
+    Object.entries(req.env).filter(([k]) => k.startsWith("FAKE_PI_")),
+  );
+  req.computer = { box: true, credential: true };
+  req.autonomy = o.autonomy ?? true;
+  req.network = true;
+  req.env = {
+    ...buildHarnessEnv({
+      home: req.home,
+      proxyUrl: "http://run-token@127.0.0.1:3128",
+      computer: {
+        gitUser: { name: "Agent", email: "agent@polvo.invalid" },
+        broker: { url: "http://127.0.0.1:3129", tokenFile: join(req.runDir, "broker-token") },
+      },
+    }),
+    ...fake,
   };
   return req;
 }

@@ -15,7 +15,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
-import { collectRun, removeRunDirs } from "@polvo/kernel/testing";
+import { collectRun, createMemoryLogger, removeRunDirs } from "@polvo/kernel/testing";
 
 import { fixedAuth } from "../src/auth.js";
 import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV } from "../src/gate-extension.js";
@@ -23,6 +23,8 @@ import { PI_CAPABILITIES, PI_TOOL_CALL_HOLD_MS } from "../src/harness.js";
 import {
   API_KEY,
   FAKE_PI,
+  FAKE_PI_ROOT,
+  asComputerRun,
   MCP,
   PROXY,
   commandsOf,
@@ -229,7 +231,10 @@ describe("pi harness: the env", () => {
 describe("pi harness: runs it refuses up front", () => {
   it.each([
     ["untrusted", { profile: "untrusted" as const }],
-    ["a computer run", { computer: { box: true, credential: false }, autonomy: true }],
+    [
+      "untrusted, even as a computer run",
+      { profile: "untrusted" as const, computer: { box: true, credential: true }, autonomy: true },
+    ],
     ["an unknown permission", { permission: "admin" as unknown as "edit" }],
   ])("%s: a fatal error that is not retried, and no process", async (_l, over) => {
     const r = req("reply", over);
@@ -239,6 +244,122 @@ describe("pi harness: runs it refuses up front", () => {
     ]);
     expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
     await expect(harness().prepare(r)).rejects.toMatchObject({ code: "refused_run" });
+  });
+});
+
+describe("pi harness: a computer run", () => {
+  const computerReq = (
+    scenario: FakeScenario,
+    o: { autonomy?: boolean; over?: Partial<RunRequest>; env?: Record<string, string> } = {},
+  ) =>
+    asComputerRun(req(scenario, o.over ?? {}, o.env ?? {}), {
+      ...(o.autonomy !== undefined ? { autonomy: o.autonomy } : {}),
+    });
+  const onRoot = (over: Parameters<typeof harness>[0] = {}) =>
+    harness({ harnessRoot: FAKE_PI_ROOT, ...over });
+  const toolRun = (autonomy: boolean) =>
+    computerReq("tool", {
+      autonomy,
+      env: { FAKE_PI_TOOL: "bash", FAKE_PI_TOOL_INPUT: JSON.stringify({ command: "git push" }) },
+    });
+  const gateOf = (r: RunRequest) => fakeRecord(r).find((x) => "gate" in x)?.gate;
+  /** A refusal before anything starts: one fatal error, never retried, no process. */
+  async function refusedBeforeSpawn(r: RunRequest, h: ReturnType<typeof harness>, code: string) {
+    const { events } = await collectRun(await h.start(r));
+    expect(events).toEqual([
+      { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
+    ]);
+    expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
+    await expect(h.prepare(r)).rejects.toMatchObject({ code });
+    expect(readdirSync(r.runDir)).toEqual([]);
+  }
+
+  it("launches with the engine's env unchanged: HOME, the agent's shims first, git, proxy, broker", async () => {
+    const log = createMemoryLogger();
+    const r = computerReq("reply", { over: { mcp: MCP, modelProxy: PROXY } });
+    const { events } = await collectRun(await onRoot({ log }).start(r));
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const [first] = fakeRecord(r) as [{ env: Record<string, string> }];
+    for (const [k, v] of Object.entries(r.env)) expect({ k, v: first.env[k] }).toEqual({ k, v });
+    expect(first.env.HOME).toBe(r.home);
+    expect(first.env.PATH!.split(":")[0]).toBe("/opt/polvo/agent/bin");
+    expect(first.env.POLVO_BROKER_TOKEN_FILE).toBe(join(r.runDir, "broker-token"));
+    expect(first.env.HTTPS_PROXY).toBe("http://run-token@127.0.0.1:3128");
+    expect(first.env.POLVO_MODEL_PROXY_TOKEN).toBe(PROXY.token);
+    expect(log.entries.find((e) => e.msg === "harness run start")?.data).toEqual({
+      runId: r.runId,
+      harness: "pi",
+      transport: "rpc",
+      computer: true,
+      autonomy: true,
+    });
+  });
+
+  it("prepare: the pinned entry on the host's node, the computer's HOME, no `pi-user`", async () => {
+    const r = computerReq("reply");
+    const prepared = await onRoot().prepare(r);
+    expect(prepared.argv.slice(0, 2)).toEqual([process.execPath, FAKE_PI]);
+    expect(prepared.env.HOME).toBe(r.home);
+    for (const [k, v] of Object.entries(r.env)) expect(prepared.env[k]).toBe(v);
+    expect(existsSync(join(r.runDir, "pi-user"))).toBe(false);
+    expect(readdirSync(join(r.runDir, "pi-agent", "bin"))).toEqual([]);
+    await prepared.cleanup();
+    expect(existsSync(r.home)).toBe(true);
+  });
+
+  it("working without asking: a command is allowed and noted, never asked", async () => {
+    const p = permissions(false);
+    const r = toolRun(true);
+    await collectRun(await onRoot({ permissions: p, approvals: "ask" }).start(r));
+    expect(gateOf(r)).toBe("allowed");
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog.map((a) => a.toolName)).toEqual(["bash"]);
+  });
+
+  it("without autonomy, the owner is asked", async () => {
+    const p = permissions(true);
+    const r = toolRun(false);
+    await collectRun(await onRoot({ permissions: p, approvals: "ask" }).start(r));
+    expect(gateOf(r)).toBe("allowed");
+    expect(p.asked.map((a) => a.title)).toEqual(["bash git push"]);
+    expect(p.allowedLog).toEqual([]);
+  });
+
+  it("refuses pi's entry outside the harness root, or climbing out of it with `..`", async () => {
+    await refusedBeforeSpawn(
+      computerReq("reply"),
+      harness({ harnessRoot: join(FAKE_PI_ROOT, "elsewhere") }),
+      "bad_path",
+    );
+    // The real fake, named through a root it is not in: `..` is folded before the check.
+    const sub = join(FAKE_PI_ROOT, "sub");
+    await refusedBeforeSpawn(
+      computerReq("reply"),
+      harness({ harnessRoot: sub, bin: join(sub, "..", "fake-pi.mjs") }),
+      "bad_path",
+    );
+    // The default root is /opt/polvo-harness.
+    await refusedBeforeSpawn(computerReq("reply"), harness(), "bad_path");
+  });
+
+  it("refuses a node in a folder the run can write", async () => {
+    for (const where of ["home", "workdir", "runDir"] as const) {
+      const r = computerReq("reply");
+      await refusedBeforeSpawn(r, onRoot({ node: join(r[where], "node") }), "bad_path");
+    }
+  });
+
+  it("a standard run still gets its own HOME and any pi entry", async () => {
+    const r = req("reply");
+    const { env } = await argsOf(r, harness({ harnessRoot: join(FAKE_PI_ROOT, "elsewhere") }));
+    expect(env.HOME).toBe(join(r.runDir, "pi-user"));
+  });
+
+  it("a summary is not a computer run: its own HOME, no tools", async () => {
+    const r = computerReq("reply", { over: { purpose: "summary" } });
+    const { args, env } = await argsOf(r, onRoot());
+    expect(env.HOME).toBe(join(r.runDir, "pi-user"));
+    expect(args).toContain("--no-tools");
   });
 });
 
