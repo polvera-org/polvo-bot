@@ -125,9 +125,13 @@ function toolResults(body: Record<string, unknown>): string {
     .flatMap((m): unknown[] => (isRecord(m) && Array.isArray(m.content) ? m.content : []))
     .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === "tool_result")
     .map((b) =>
-      Array.isArray(b.content)
-        ? b.content.map((p: unknown) => (isRecord(p) ? String(p.text ?? "") : "")).join("")
-        : String(b.content ?? ""),
+      typeof b.content === "string"
+        ? b.content
+        : Array.isArray(b.content)
+          ? b.content
+              .map((p: unknown) => (isRecord(p) && typeof p.text === "string" ? p.text : ""))
+              .join("")
+          : "",
     )
     .join("\n");
 }

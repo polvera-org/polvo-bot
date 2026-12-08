@@ -211,7 +211,7 @@ describe("modelsJsonFor", () => {
   it("every request pi sends through the proxy lands on one of the provider's routes", () => {
     const route = (id: PiProviderId, api: keyof typeof PI_API_PATHS): string => {
       const p = parse(modelsJsonFor(id, PROXY, PI_MODELS[id])).providers[id]!;
-      return `POST ${new URL(p.baseUrl).pathname.replace(/\/$/, "")}${PI_API_PATHS[api]}`;
+      return `POST ${new URL(p.baseUrl!).pathname.replace(/\/$/, "")}${PI_API_PATHS[api]}`;
     };
     for (const id of PI_PROVIDER_IDS) {
       const routes = upstreamAuthOf(id, "k")!.routes;
