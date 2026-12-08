@@ -9,6 +9,7 @@ import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { CredentialProxyProvider } from "@polvo/base";
 
 import {
+  CREDENTIAL_GRANT_MAX_LIFETIME_MS,
   createModelProxy,
   parseCredentialTarget,
   type CredentialProxyGrant,
@@ -169,6 +170,28 @@ describe("credential grants: issuing", () => {
   it("refuses a primary host outside the grant's hosts or the provider's", () => {
     expect(() => grantFor({ primaryHost: "evil.example" })).toThrow();
     expect(() => grantFor({ hosts: ["evil.example"] })).toThrow();
+  });
+
+  it("a grant nobody revoked stops at its lifetime (a backstop for a missed revoke)", async () => {
+    expect(CREDENTIAL_GRANT_MAX_LIFETIME_MS).toBe(24 * 60 * 60_000);
+    const short = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialGrantLifetimeMs: 200,
+    });
+    await short.start();
+    try {
+      const { issued, base } = grantFor({ via: short });
+      expect((await call({ via: short, path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(200);
+      await expect.poll(async () => (await call({ via: short, path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(401);
+      // Revoking it later is harmless.
+      issued.revoke();
+      await issued.settled();
+    } finally {
+      await short.close();
+    }
   });
 });
 

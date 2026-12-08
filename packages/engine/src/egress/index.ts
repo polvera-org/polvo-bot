@@ -11,6 +11,7 @@ export {
 export type { EgressPolicy, PolicyVerdict } from "./policy.js";
 export { createEgressProxy } from "./proxy.js";
 export {
+  CREDENTIAL_GRANT_MAX_LIFETIME_MS,
   CREDENTIAL_REVOKE_GRACE_MS,
   CREDENTIAL_UPSTREAM_TIMEOUT_MS,
   DEFAULT_MODEL_PROXY_PORT,

@@ -35,6 +35,7 @@ import {
 
 export { pinnedLookup, type PinnedAddress } from "./upstream.js";
 export {
+  CREDENTIAL_GRANT_MAX_LIFETIME_MS,
   CREDENTIAL_REVOKE_GRACE_MS,
   CREDENTIAL_UPSTREAM_TIMEOUT_MS,
   parseCredentialTarget,
@@ -92,6 +93,8 @@ export interface ModelProxyOptions {
   credentialIdleTimeoutMs?: number;
   /** A revoked credential grant's answers are read for their cost this long at most. Default 30 s. */
   credentialRevokeGraceMs?: number;
+  /** Tests only: a credential grant nobody revoked stops after this. Default 24 h. */
+  credentialGrantLifetimeMs?: number;
   /** One decision per credential request, allowed or refused. Never receives a token. */
   onEgressDecision?: (d: EgressDecision) => void;
 }
@@ -119,6 +122,7 @@ export function createModelProxy(o: ModelProxyOptions): ModelProxy {
     ...(o.upstreamTimeoutMs !== undefined ? { timeoutMs: o.upstreamTimeoutMs } : {}),
     ...(o.credentialIdleTimeoutMs !== undefined ? { idleTimeoutMs: o.credentialIdleTimeoutMs } : {}),
     ...(o.credentialRevokeGraceMs !== undefined ? { revokeGraceMs: o.credentialRevokeGraceMs } : {}),
+    ...(o.credentialGrantLifetimeMs !== undefined ? { grantLifetimeMs: o.credentialGrantLifetimeMs } : {}),
     ...(o.credentialUpstreamUrl ? { upstreamUrl: o.credentialUpstreamUrl } : {}),
     ...(o.onEgressDecision ? { onDecision: o.onEgressDecision } : {}),
   });

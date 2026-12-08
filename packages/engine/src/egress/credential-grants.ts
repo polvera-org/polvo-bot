@@ -109,6 +109,12 @@ export const CREDENTIAL_UPSTREAM_TIMEOUT_MS = 30_000;
 export const CREDENTIAL_UPSTREAM_IDLE_MS = 5 * 60_000;
 /** A revoked grant's answers in flight are read for their cost this long at most, then cut. */
 export const CREDENTIAL_REVOKE_GRACE_MS = 30_000;
+/**
+ * A grant nobody revoked is revoked this long after it was issued: a backstop, should a run's end
+ * ever miss it. The engine has no longest run to take instead, so a generous fixed day; a run still
+ * going then gets 401 from the key, never the key.
+ */
+export const CREDENTIAL_GRANT_MAX_LIFETIME_MS = 24 * 60 * 60_000;
 const GRANT_ID = /^[0-9a-f]{16}$/;
 export type CredentialTarget =
   | { ok: true; id: string; host: string | null; path: string; query: string }
@@ -159,6 +165,8 @@ export interface CredentialGrantsOptions {
   upstreamUrl?: string;
   /** How long a revoked grant's answers are read for their cost. Default `CREDENTIAL_REVOKE_GRACE_MS`. */
   revokeGraceMs?: number;
+  /** A grant nobody revoked stops after this. Default `CREDENTIAL_GRANT_MAX_LIFETIME_MS`. */
+  grantLifetimeMs?: number;
   onDecision?: (d: EgressDecision) => void;
 }
 
@@ -190,6 +198,9 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
   /** Revoked grants whose answers are still read for their cost (in their grace). */
   const retiring = new Set<Live>();
   const graceMs = o.revokeGraceMs ?? CREDENTIAL_REVOKE_GRACE_MS;
+  const lifetimeMs = o.grantLifetimeMs ?? CREDENTIAL_GRANT_MAX_LIFETIME_MS;
+  /** Each live grant's lifetime: revoked when it fires, cleared when revoked first. */
+  const lifetimes = new Map<string, NodeJS.Timeout>();
   const timeoutMs = o.timeoutMs ?? CREDENTIAL_UPSTREAM_TIMEOUT_MS;
   const idleTimeoutMs = o.idleTimeoutMs ?? CREDENTIAL_UPSTREAM_IDLE_MS;
   const override = o.upstreamUrl ? new URL(o.upstreamUrl) : null;
@@ -209,6 +220,8 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
     const live = grants.get(id);
     if (!live) return;
     grants.delete(id);
+    clearTimeout(lifetimes.get(id));
+    lifetimes.delete(id);
     for (const f of [...live.flights]) f.retire();
     if (live.flights.size === 0) return settle(live);
     if (now) return cut(live);
@@ -258,6 +271,12 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
         grace: null,
       };
       grants.set(id, live);
+      const lifetime = setTimeout(() => {
+        o.log.warn({ runId: g.runId, credentialId: g.credentialId }, "a credential grant reached its lifetime unrevoked: revoked now");
+        revoke(id);
+      }, lifetimeMs);
+      lifetime.unref();
+      lifetimes.set(id, lifetime);
       return {
         id,
         token,

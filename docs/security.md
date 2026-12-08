@@ -265,7 +265,10 @@ tokens are refused at once and the run's side of what is in flight is closed. An
 already asked for is still read for its cost, for at most 30 seconds
 (`CREDENTIAL_REVOKE_GRACE_MS`), then cut, its cost unknown; the run's end waits for that before its
 cost is stored, so the answer's price lands on the run. Closing the proxy (the app shutting down)
-cuts those answers at once, their cost unknown. A retry gets fresh tokens.
+cuts those answers at once, their cost unknown. A retry gets fresh tokens. The grants are revoked
+from the moment they are issued, whatever then fails; as a backstop, a grant nobody revoked stops
+24 hours after it was issued (`CREDENTIAL_GRANT_MAX_LIFETIME_MS`; the engine has no longest run to
+take instead), and a run still going then gets 401 from the key, never the key.
 `POLVO_MODEL_PROXY=off` turns off only the harnesses' model proxy (S-01); the listener still starts
 and serves `/cred/…`. If the listener cannot start, a run gets no proxied key: it never falls back
 to the key itself.
