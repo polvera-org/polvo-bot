@@ -154,6 +154,11 @@ async function deleteByPath(p: string, seen: (dir: string) => Promise<void>): Pr
     return;
   }
   await seen(p);
+  // MUTATION M1: re-check after the pause
+  if ((await lstat(p).catch(() => null))?.isSymbolicLink()) {
+    await unlink(p).catch(() => undefined);
+    return;
+  }
   for (const name of await readdir(p).catch(() => [] as string[]))
     await deleteByPath(path.join(p, name), seen);
   await rmdir(p).catch(() => undefined);
@@ -323,7 +328,8 @@ describe.skipIf(!IN_CONTAINER)(
           dir: path.join(runDir, where === "tmp" ? path.basename(runTmpOf(runDir)) : where),
           canary,
           capSeconds: 90,
-          remove: () => removeRunDir(runDir, A, true, ws),
+          // MUTATION M2: protection removed
+          remove: () => rm(runDir, { recursive: true, force: true }).catch(() => undefined),
           enough: async ({ swaps }) => swaps >= SWAPS && (await entered()) >= ENTERED,
         });
         await removeRunDir(runDir, A, true, ws);
