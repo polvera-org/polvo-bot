@@ -60,11 +60,14 @@ If you work with a coding agent, [AGENTS.md](AGENTS.md) is its brief.
 
 - Name the branch `feat/<short-topic>`, for example `feat/page-preview` or `feat/plugin-slack`.
   That is the pattern the history uses, for fixes and docs too.
-- Never commit to `main` or `dev` directly. The maintainers cut feature branches from `dev` and
-  merge them back there (`merge: feat/<topic>` in the history).
+- Never commit to `main` or a version branch directly. Work for the next release collects on its
+  version branch, named for that release (`v0.5.0`), which is the repository's default branch:
+  feature branches are cut from it and merged back into it by pull request.
+  `node scripts/default-branch.mjs` prints its name. A version branch goes to `main` by one
+  release pull request, and the release is tagged on `main`
+  ([docs/releasing.md](docs/releasing.md#version-branches)). There is no `dev` branch any more.
 - As an outside contributor: fork, branch from the default branch, and open a pull request into
-  it. Which branch outside pull requests should target is not settled yet; a maintainer will
-  retarget yours if needed.
+  it.
 
 ## Commits
 
@@ -98,8 +101,8 @@ pnpm turbo run build
 pnpm lint
 pnpm typecheck
 
-# While you work: the tests of the packages you changed (vs dev, committed or not) and of the
-# packages that depend on them. Compare with another ref: TURBO_SCM_BASE=main pnpm test:affected
+# While you work: the tests of the packages you changed (vs origin/<default branch>, committed or
+# not) and of the packages that depend on them. Another ref: TURBO_SCM_BASE=main pnpm test:affected
 TEST_DATABASE_URL=postgres://polvo:polvo@127.0.0.1:5440/polvo_api pnpm test:affected
 
 # The same with the database suites on SQLite: no server needed
@@ -173,7 +176,7 @@ fsync off, a random port) and removes it, and its temp files, when it ends, fail
 interrupted. A run with no database suite on Postgres in its scope starts none.
 
 ```sh
-pnpm checks                          # what you changed (vs origin/dev) and what depends on it
+pnpm checks                          # what you changed (vs the default branch) and its dependents
 pnpm checks --base origin/main       # the same against another base
 pnpm checks --scope step             # a flow step: changed packages' tests on SQLite, narrowed
 pnpm checks --all                    # everything (by hand only)
@@ -195,8 +198,8 @@ and `@polvo/web` only the test files related to what changed since the merge bas
 `--scope full` once on the merged branch. Neither runs after each commit or fix
 ([AGENTS.md](AGENTS.md#rules) says when to check).
 
-By default it checks what changed since the merge base with `origin/dev` (committed or not),
-exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a
+By default it checks what changed since the merge base with `origin/<default branch>`, the
+current version branch (committed or not), exactly as CI scopes it (`scripts/ci-scope.mjs`). **Only the changed packages are tested**: a
 package is changed when a file under it changed. They are built and linted too, and every package
 that depends on them is typechecked (a cheap guard against a broken API) but not tested. A change
 outside the packages (`scripts/`, root configs, the lockfile, `vitest.shared.ts`) runs the script
@@ -316,9 +319,8 @@ phone width and wide, and say in the pull request what you looked at.
 
 GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install, build, lint,
 typecheck and test, with the database suites on Postgres 17 with pgvector and again on SQLite. One
-job, `isolation`, runs
-[the isolation suite](#the-isolation-suite) when a PR or a push to `dev` or `main` changes a path
-in `ISOLATION_PATHS` (`scripts/ci-scope.mjs`: the walls' code, the code that starts processes as
+job, `isolation`, runs [the isolation suite](#the-isolation-suite) when a PR or a push to a version
+branch or `main` changes a path in `ISOLATION_PATHS` (`scripts/ci-scope.mjs`: the walls' code, the code that starts processes as
 another user, and the suites themselves), and on every run that checks everything. It is not
 required yet: its time is still being measured. Another, `image (prod)`, builds the app image's
 `prod` stage (`deploy/workspace/Dockerfile`, linux/amd64) when a path in `IMAGE_PATHS`
@@ -331,13 +333,14 @@ of it; they stay manual ([deploy/workspace/README.md](deploy/workspace/README.md
 
 | Event | What runs |
 | --- | --- |
-| Pull request into `dev` or `main` | Only the packages the PR changed (a file under the package changed; `docs/design/` counts as `@polvo/ui`): their tests, build and lint; their dependents are typechecked, not tested. A change outside `apps/` and `packages/` (root configs, lockfile, `.github/`, `scripts/`, `vitest.shared.ts`) runs the script tests and the root lint, no package's tests. The job summary says which scope ran and why |
-| Push to `dev` or `main` | The same, against the commit before the push. No run checks everything unless a person asks for it (Actions, "Run workflow", "Check everything" on), or the base cannot be found |
+| Pull request into a version branch (`v0.5.0`) or `main` | Only the packages the PR changed (a file under the package changed; `docs/design/` counts as `@polvo/ui`): their tests, build and lint; their dependents are typechecked, not tested. A change outside `apps/` and `packages/` (root configs, lockfile, `.github/`, `scripts/`, `vitest.shared.ts`) runs the script tests and the root lint, no package's tests. The job summary says which scope ran and why |
+| Push to a version branch or `main` | The same, against the commit before the push. No run checks everything unless a person asks for it (Actions, "Run workflow", "Check everything" on), or the base cannot be found |
 | Docs only | Nothing. Markdown at the repository root and everything under `docs/` except `docs/design/` skip CI. Markdown under `apps/` and `packages/` (skills, agents, `USAGE.md`, `AGENT_GUIDE.md`) still runs: it ships and has tests |
 
-Also skipped: draft PRs, and the `dev` to `main` PR (its head commit already has `dev`'s push
-run). A new commit on a PR cancels that PR's earlier run; pushes to `dev` and `main` are never
-cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
+Also skipped: draft PRs, the release PR from a version branch into `main` (its head commit
+already has the version branch's push run), and PRs into any other branch (except polvo's fix
+PRs). A new commit on a PR cancels that PR's earlier run; pushes to a version branch and `main`
+are never cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
 even when one of them fails, so one round shows every failure. A test job whose packages have a
 [serial lane](#the-whole-check-on-one-machine-pnpm-checks) runs those files in a step of their
 own, `Test (serial lane)`, after the rest of its tests (in the group's first shard).
@@ -386,16 +389,28 @@ POLVO_TEST_DB=sqlite pnpm turbo run test --continue --concurrency=1   # the SQLi
 Linux jobs, `blacksmith-6vcpu-macos-15` for the macOS leg of `scripts`). The numbers below are
 older: they were measured on GitHub on 2026-11-12, on the GitHub-hosted runner it used then
 (`ubuntu-24.04`, 2 vCPU), and have not been measured again on Blacksmith. Then, the first run,
-with a cold cache, took about 15 minutes. A warm push to `dev` took 8 minutes: lint 2.5, tests
-3.7. The minutes budget was GitHub's for its hosted runners (2,000 a month on a free private
+with a cold cache, took about 15 minutes. A warm push to `dev` (the integration branch then) took
+8 minutes: lint 2.5, tests 3.7. The minutes budget was GitHub's for its hosted runners (2,000 a month on a free private
 repository, each job rounded up to a whole minute, so roughly 250 warm runs); Blacksmith runners
 are billed by Blacksmith, not from that budget. Treat these numbers as a snapshot: they move with
 the suite and the runner.
 
-**No branch protection.** This repository is private on GitHub's Free plan, which has no branch
-protection or required checks. Nothing stops the merge button on a red PR, so "do not merge red"
-is a habit. Polvo's own PR review sits beside the checks: it posts a comment review, CI posts a
-status on the same commit, and you read both.
+**Rulesets.** The repository is public, and GitHub rulesets (Settings, Rules) guard its branches
+and tags (as read on 2026-12-08):
+
+- **`ci ok` is required** on `main` and on the integration branch: a pull request into them cannot
+  merge until `ci ok` passed on its head. On the release pull request into `main`, `scope` returns
+  mode "skip" (`isReleasePr` in `scripts/ci-scope.mjs`) and `ci ok` reports success, because its
+  version branch's push run already checked that commit; that is how it merges.
+- **`main` changes only by pull request** (no approval required).
+- **`main` and the integration branch cannot be deleted or force-pushed.**
+- **`v*` tags** cannot be created, moved or deleted except by the maintainers.
+- Organisation admins, the maintainers' roles and some named accounts can bypass every rule.
+
+Until the version-branch migration (docs/plans/prerelease-channel.design.md, section 8.6) the
+integration branch in these rulesets is `dev`; after it, `v*.*.*`. Polvo's own PR review sits
+beside the checks: it posts a comment review, CI posts a status on the same commit, and you read
+both.
 
 ## Pull request checklist
 

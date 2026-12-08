@@ -2,8 +2,9 @@
 // (docs/plans/ci-speed.design.md, S5). Same scope rules (ci-scope.mjs) and the same turbo tasks and
 // filters as CI's static and test jobs, run here. Says what it skipped and why.
 //
-//   pnpm check:changed                  compare with the merge base with origin/dev (fetched first;
-//                                       a local dev when there is no origin/dev)
+//   pnpm check:changed                  compare with the merge base with origin/<default branch>,
+//                                       the current version branch (scripts/default-branch.mjs;
+//                                       fetched first; the local branch when there is no origin/…)
 //   pnpm check:changed --base main      compare with the merge base with another ref
 //   pnpm check:changed --dry-run        print the commands, run nothing
 //
@@ -21,6 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { repo, scope } from "./ci-scope.mjs";
+import { defaultBranch, gitIn } from "./default-branch.mjs";
 
 /** The shell scripts CI runs shellcheck on (ci.yml, job scripts). */
 export const SHELLCHECKED = [
@@ -140,14 +142,33 @@ export function sandboxBase(env) {
 }
 
 /**
- * The ref to compare with: --base, else the sandbox's merge base, else origin/dev (what CI
- * compares with), else dev.
+ * `git fetch` of the default branch into origin/<name>, by full ref names: after a release the tag
+ * vX.Y.Z and the branch vX.Y.Z coexist, and `git fetch origin vX.Y.Z` would take the tag.
  */
-export function defaultBase(base, refExists, env = {}) {
+export function fetchDefaultBranchArgs(name) {
+  return ["fetch", "--quiet", "origin", `+refs/heads/${name}:refs/remotes/origin/${name}`];
+}
+
+/**
+ * The ref to compare with: --base, else the sandbox's merge base, else origin/<default branch>
+ * (what CI compares a pull request with), else the local branch of that name; both by full ref
+ * name, so a tag of the same name never wins. `branch` names the default branch
+ * (scripts/default-branch.mjs), asked only when needed; it throws when it cannot tell, and the
+ * error says to pass --base.
+ */
+export function defaultBase(
+  base,
+  refExists,
+  env = {},
+  branch = () => defaultBranch({ git: gitIn(process.cwd()), env }),
+) {
   if (base) return base;
   const sandbox = sandboxBase(env);
   if (sandbox) return sandbox;
-  return refExists("origin/dev") || !refExists("dev") ? "origin/dev" : "dev";
+  const name = branch();
+  const remote = `refs/remotes/origin/${name}`;
+  const local = `refs/heads/${name}`;
+  return refExists(remote) || !refExists(local) ? remote : local;
 }
 
 /**
@@ -190,13 +211,22 @@ function main() {
   const has = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore" }).status === 0;
 
   const out = (line = "") => process.stdout.write(`${line}\n`);
-  // The default base is CI's: origin/dev, as fresh as it can be had (offline: as it is). In the
-  // sandbox it is the merge base polvo gives, and there is nothing to fetch from.
+  // The default base is CI's: origin/<the default branch>, as fresh as it can be had (offline: as
+  // it is). In the sandbox it is the merge base polvo gives, and there is nothing to fetch from.
   const known = values.base ? null : sandboxBase(process.env);
-  if (!values.base && !known && !values["dry-run"]) {
-    spawnSync("git", ["fetch", "--quiet", "origin", "dev"], { cwd: root, stdio: "ignore" });
+  let name;
+  const branch = () => (name ??= defaultBranch({ git: gitIn(root), env: process.env }));
+  let baseRef;
+  try {
+    if (!values.base && !known && !values["dry-run"]) {
+      spawnSync("git", fetchDefaultBranchArgs(branch()), { cwd: root, stdio: "ignore" });
+    }
+    baseRef = defaultBase(values.base, refExists, process.env, branch);
+  } catch (err) {
+    process.stderr.write(`check:changed: ${err instanceof Error ? err.message : err}\n`);
+    process.exitCode = 2;
+    return;
   }
-  const baseRef = defaultBase(values.base, refExists, process.env);
   const local = withKnownMergeBase(localRepo(root), known);
   let files;
   try {

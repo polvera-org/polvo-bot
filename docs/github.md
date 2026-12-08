@@ -201,12 +201,12 @@ protection.
 ### The diff a review sees
 
 A review run reads the pull request's diff against the pull request's **own base branch**, which
-may not be the repository's default (a pull request into `dev` is not diffed against `main`). If
-the base branch's name is one Polvo's checks refuse, the diff is against the folder's base branch
-and the run's `meta.json` carries a `baseNote` saying so.
+may not be the repository's default (a stacked pull request into `feat/x` is not diffed against
+the default branch, `v0.5.0`). If the base branch's name is one Polvo's checks refuse, the diff is
+against the folder's base branch and the run's `meta.json` carries a `baseNote` saying so.
 
 The diff holds only the pull request's **own commits**. When the pull request's branch has another
-branch merged in that its base does not have (a branch into `main` with `dev` merged in), that
+branch merged in that its base does not have (a branch into `main` with `v0.5.0` merged in), that
 branch's work is left out, but only when another branch of the repository holds it: a branch
 Polvo's copy of the repository has fetched (the last "update base"), other than the base, the
 pull request's own head branch (any branch holding the pull request's own commits) and Polvo's
@@ -750,7 +750,7 @@ run (and before a merge or check reads the branch), not undone into unsaved chan
 **The status line and the Changes sheet.** Under the message box, one line says the folder's
 state: the branch (a menu of the folders the agent may work in; picking another starts a new
 conversation, after a question), the branch it goes into, how far it is from there ("2 commits
-behind, 2 commits ahead of dev"), uncommitted files with their added and removed lines, and the
+behind, 2 commits ahead of v0.5.0"), uncommitted files with their added and removed lines, and the
 open pull request as a link. The middle of the line opens the **Changes** sheet: one row per
 folder with pushed or unpushed work, and its helpers' rows, with the pull request and its state,
 the checks on its head, **View changes**, **Open on GitHub**, keeping and discarding, and **Fetch
