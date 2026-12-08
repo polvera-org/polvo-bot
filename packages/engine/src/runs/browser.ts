@@ -20,20 +20,22 @@ export const BROWSER_CLOSE_TIMEOUT_MS = 20_000;
 /**
  * Run as the run user, `$1` the socket dir. The dir must be a real dir of this uid, else it is left
  * alone (`foreign`). A `*.pid` file names a session's daemon. A daemon that is gone may have left
- * its Chrome running: that Chrome is still in the daemon's session. Runs of one space share a run
- * user (#400), so the uid does not tell this run's processes from another run's: of the session's
- * processes, only those whose environment names this socket dir (`AGENT_BROWSER_SOCKET_DIR`, set by
- * the shim and inherited by the daemon and its Chrome) are stopped, with their children in the
- * session. The children are taken by parent, not environment: Chrome's zygote and renderers write
- * their process title over their environment. A pid file naming another run's daemon, or a pid
- * reused by another program, stops nothing. Prints `close=<status>`
- * (`none`: no agent-browser on PATH) and `stopped=<pid>` for each session something was stopped in.
+ * its Chrome running: that Chrome is still in the daemon's session, as is anything double-forked
+ * out of it. Runs of one space share a run user (#400), so the uid does not tell this run's
+ * session from another run's: a session is this run's when one of its processes has this socket
+ * dir in its environment (`AGENT_BROWSER_SOCKET_DIR`, set by the shim and inherited by the daemon
+ * and its Chrome; Chrome's zygote and renderers write their title over theirs), and then every
+ * process of it is stopped. Each pid's session is read again just before its `kill`, so a pid
+ * reused meanwhile is left alone; a few rounds catch what forked during the kill. A pid file
+ * naming another run's daemon, or a pid reused by another program, stops nothing. Prints
+ * `close=<status>` (`none`: no agent-browser on PATH) and `stopped=<pid>` for each session stopped.
  *
  * What this close does not reach, the run user's sweep when the space's last run ends does:
  * - a run that sets `AGENT_BROWSER_SOCKET_DIR` or `POLVO_RUN_ID` itself puts its browser in a dir
  *   this close never looks at;
- * - a Chrome whose daemon is gone and whose pid file was already removed is not found, nor a
- *   renderer whose Chrome is gone (its parent is no longer in the session).
+ * - a Chrome whose daemon is gone and whose pid file was already removed is not found;
+ * - a session none of whose processes still has this dir in its environment (the daemon and its
+ *   Chrome both gone) is left alone.
  */
 export const CLOSE_SCRIPT = `d=$1
 [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || { echo foreign; exit 0; }
@@ -49,22 +51,23 @@ for f in "$d"/*.pid; do
   p=$(head -c 16 "$f")
   case $p in ''|*[!0-9]*) continue ;; esac
   [ "$p" -gt 1 ] || continue
-  all=$(pgrep -U "$uid" -s "$p" | tr '\\n' ' ')
+  want="AGENT_BROWSER_SOCKET_DIR=$d"
   ours=
-  for q in $all; do
-    tr '\\0' '\\n' <"/proc/$q/environ" 2>/dev/null | grep -Fxq -- "AGENT_BROWSER_SOCKET_DIR=$d" && ours="$ours $q"
+  for q in $(pgrep -U "$uid" -s "$p"); do
+    if tr '\\0' '\\n' <"/proc/$q/environ" 2>/dev/null | grep -Fxq -- "$want"; then
+      ours=1
+      break
+    fi
   done
   [ -n "$ours" ] || continue
-  more=1
-  while [ -n "$more" ]; do
-    more=
-    for q in $all; do
-      case " $ours " in *" $q "*) continue ;; esac
-      pp=$(sed 's/.*) //' "/proc/$q/stat" 2>/dev/null | cut -d' ' -f2)
-      case " $ours " in *" $pp "*) ours="$ours $q"; more=1 ;; esac
+  for _ in 1 2 3; do
+    left=
+    for q in $(pgrep -U "$uid" -s "$p"); do
+      [ "$(sed 's/.*) //' "/proc/$q/stat" 2>/dev/null | cut -d' ' -f4)" = "$p" ] || continue
+      kill -KILL "$q" 2>/dev/null && left=1
     done
+    [ -n "$left" ] || break
   done
-  kill -KILL $ours 2>/dev/null
   echo "stopped=$p"
 done
 rm -rf -- "$d"
@@ -86,8 +89,8 @@ export interface RunBrowserEnd {
  * isolation (development): then the close runs as polvo's own uid, and only the environment check
  * of `CLOSE_SCRIPT` keeps it to this run's browser. A computer run always has a run user: it needs
  * users isolation (`decideComputer`), under which every space's runtime has its harness uid as
- * `runAs` (a space without one does not open). `env`: the run's environment, for its PATH (the shim first, on a computer run) and
- * HOME. Never throws: what goes wrong is in `problem`, and logged.
+ * `runAs` (a space without one does not open). `env`: the run's environment, for its PATH (the shim
+ * first, on a computer run) and HOME. Never throws: what goes wrong is in `problem`, and logged.
  */
 export async function closeRunBrowser(o: {
   launcher: Launcher;
