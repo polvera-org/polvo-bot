@@ -30,7 +30,9 @@ export function SidebarHandle({
   const drag = useRef<{ left: number; width: number; moved: boolean } | null>(null);
   // The unmount cleanup must reach the latest callback, not the first render's.
   const dragging = useRef(onDragging);
-  dragging.current = onDragging;
+  useEffect(() => {
+    dragging.current = onDragging;
+  }, [onDragging]);
   useEffect(
     () => () => {
       if (drag.current === null) return;
