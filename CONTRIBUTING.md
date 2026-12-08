@@ -385,15 +385,13 @@ POLVO_TEST_DB=sqlite pnpm turbo run test --continue --concurrency=1   # the SQLi
 
 (Port 5441 here so it does not collide with `polvo-pg` on 5440; CI uses 5440 on its own machine.)
 
-**Times and minutes.** CI now runs on Blacksmith runners (`blacksmith-4vcpu-ubuntu-2404` for the
-Linux jobs, `blacksmith-6vcpu-macos-15` for the macOS leg of `scripts`). The numbers below are
-older: they were measured on GitHub on 2026-11-12, on the GitHub-hosted runner it used then
-(`ubuntu-24.04`, 2 vCPU), and have not been measured again on Blacksmith. Then, the first run,
-with a cold cache, took about 15 minutes. A warm push to `dev` (the integration branch then) took
-8 minutes: lint 2.5, tests 3.7. The minutes budget was GitHub's for its hosted runners (2,000 a month on a free private
-repository, each job rounded up to a whole minute, so roughly 250 warm runs); Blacksmith runners
-are billed by Blacksmith, not from that budget. Treat these numbers as a snapshot: they move with
-the suite and the runner.
+**Times and minutes.** The Linux jobs run on GitHub-hosted `ubuntu-24.04` runners, which are free
+on a public repository. Only the macOS leg of `scripts` runs on `blacksmith-6vcpu-macos-15`; it is
+billed by Blacksmith, so it runs only on the way to `main` (`macosAllowed` in
+`scripts/ci-scope.mjs`). The numbers below were measured on 2026-11-12 on `ubuntu-24.04` (2 vCPU
+at the time). Then, the first run, with a cold cache, took
+about 15 minutes. A warm push to `dev` (the integration branch then) took 8 minutes: lint 2.5,
+tests 3.7. Treat these numbers as a snapshot: they move with the suite and the runner.
 
 **Rulesets.** The repository is public, and GitHub rulesets (Settings, Rules) guard its branches
 and tags (as read on 2026-12-08):

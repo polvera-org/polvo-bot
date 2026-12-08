@@ -88,7 +88,7 @@ jobs:
       github.event_name != 'pull_request' ||
       (github.event.pull_request.draft == false &&
       (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -107,7 +107,7 @@ jobs:
       sha: ${{ steps.scope.outputs.sha }}
       force: ${{ steps.scope.outputs.force }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the merge base and the push's previous commit
           persist-credentials: false # the token never sits in .git/config beside PR code
@@ -176,12 +176,12 @@ jobs:
     name: static
     needs: scope
     if: needs.scope.outputs.code == 'true' || needs.scope.outputs.lint_root == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -285,7 +285,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.groups) }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
@@ -296,7 +296,7 @@ jobs:
       # Database suites fail instead of skipping when Postgres does not answer (ci.design 4.3).
       POLVO_REQUIRE_TEST_DB: "1"
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -405,7 +405,7 @@ jobs:
     name: isolation
     needs: scope
     if: needs.scope.outputs.isolation == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
@@ -413,7 +413,7 @@ jobs:
       # The same Postgres image as the test jobs, pinned.
       POLVO_PG_IMAGE: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -484,12 +484,12 @@ jobs:
     name: image (prod)
     needs: scope
     if: needs.scope.outputs.image == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -514,12 +514,12 @@ jobs:
     name: scripts (ubuntu-24.04)
     needs: scope
     if: needs.scope.outputs.scripts == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -536,8 +536,8 @@ jobs:
             deploy/agent/bin/gh deploy/agent/libexec/git-credential-polvo deploy/agent/hooks/pre-push \
             deploy/checks/polvo-checks deploy/checks/setup.sh deploy/vm-lab/vm
 
-  # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Billed
-  # at 10x: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
+  # The same script tests on macOS, because install.sh runs there (bash 3.2 and BSD tools). Paid per
+  # minute on Blacksmith: only when the installer's files changed (ci-scope.mjs MACOS_PATHS) and on full runs
   # other than a lockfile change alone, and only on the way to main (pull requests into main,
   # pushes to a version branch or main, manual runs; ci-scope.mjs macosAllowed). Pull requests into
   # a version branch skip it.
@@ -565,12 +565,12 @@ jobs:
     name: audit
     needs: scope
     if: github.event_name == 'push' && needs.scope.outputs.mode != 'skip'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
@@ -594,12 +594,12 @@ jobs:
       (github.event_name != 'pull_request' ||
       (github.event.pull_request.draft == false &&
       (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))))
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.scope.outputs.sha }}
           persist-credentials: false
