@@ -30,6 +30,7 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 const sha = (c: string) => c.repeat(40);
 const BOT = 4242;
 const REPO = "acme/app";
+const BASE = "v1.0";
 
 describe.skipIf(!reachable)("work watcher", () => {
   let db: TestDb;
@@ -65,10 +66,15 @@ describe.skipIf(!reachable)("work watcher", () => {
   /** git's side: the adopted history, and commits not on GitHub. */
   let history = new Set<string>();
   let ahead = 0;
+  /** The checkout's upstream (only read for a chat with a checkout). */
+  let upstream: string | null = null;
+  /** Tips at their base branch's head: git counts nothing once it is told the base (#222). */
+  let atBase = new Set<string>();
   const workspaces = {
-    upstreamOf: () => Promise.resolve(null),
+    upstreamOf: () => Promise.resolve(upstream),
     remoteBranchOf: () => Promise.resolve(null),
-    aheadOf: () => Promise.resolve(ahead),
+    aheadOf: (o: { tip: string; baseBranch?: string | null }) =>
+      Promise.resolve(o.baseBranch === BASE && atBase.has(o.tip) ? 0 : ahead),
     inHistory: (o: { sha: string }) => Promise.resolve(history.has(o.sha)),
   };
   const rt = (): SpaceRuntime => ({
@@ -182,6 +188,27 @@ describe.skipIf(!reachable)("work watcher", () => {
     ahead = 2;
     await make().observe(space, id);
     expect(await row(id)).toMatchObject({ remoteBranch: null, unpushed: 2, prNumber: null, checksState: "none" });
+  });
+
+  it("counts nothing to push on a branch equal to its base, whatever stale upstream it tracks (#222)", async () => {
+    // The checkout still tracks an earlier pull request's head, merged since; the chat's branch was
+    // synced to the base, which has many commits that old head never had.
+    const id = await chat("synced", sha("5"));
+    await updateSession(space, id, { baseBranch: BASE, checkoutPath: "/c/synced" });
+    upstream = "polvo/old-pr";
+    heads.set("polvo/old-pr", sha("4"));
+    ahead = 132;
+    atBase = new Set([sha("5")]);
+    await make().observe(space, id);
+    expect(await row(id)).toMatchObject({ remoteBranch: "polvo/old-pr", unpushed: 0 });
+
+    // A real commit on top of the base still counts.
+    await updateSession(space, id, { tipSha: sha("6") });
+    ahead = 1;
+    await make().observe(space, id);
+    expect(await row(id)).toMatchObject({ remoteBranch: "polvo/old-pr", tipSha: sha("6"), unpushed: 1 });
+    upstream = null;
+    atBase = new Set();
   });
 
   it("reads nothing without the GitHub plugin, and backs off after a rate limit", async () => {

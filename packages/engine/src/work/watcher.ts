@@ -29,12 +29,13 @@ import {
   updateSessionWorkspace,
   upsertSessionWork,
 } from "@polvo/db";
-import type { SessionWorkPatch, WorkChecksState, WorkPrState } from "@polvo/db";
+import type { SessionWorkPatch, WorkChecksState, WorkPrState, Workspace } from "@polvo/db";
 import { parseGithubRemote } from "@polvo/workspaces";
 import type { CheckoutRef, Workspaces } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../core/context.js";
 import type { SecretRedactor } from "../redact/index.js";
+import { effectiveBase } from "../sessions/folders-of.js";
 import { RateLimited, createBackoff, rateLimitedUntil } from "./rate-limit.js";
 
 /** How often a round runs, and the least time between two reads of one row. */
@@ -137,11 +138,24 @@ export const isPolvoBranch = (name: string): boolean => /^(polvo|agent)\//.test(
 const notConnected = (err: unknown): boolean =>
   err instanceof Error && (err.name === "GitHubOff" || err.name === "NoToken");
 
+/** The folder's base branch (the chat's pick, else the folder's), or null when it has none. */
+function baseOf(w: Pick<Workspace, "baseBranch"> | null, f: Folder): string | null {
+  if (!w) return null;
+  try {
+    return effectiveBase(w, f.baseBranch);
+  } catch {
+    // ignore: a pick that is not a usable branch name leaves the base sha only
+    return null;
+  }
+}
+
 /** One chat folder: the default one (on `sessions`) or an extra one (`session_workspaces`). */
 interface Folder {
   workspaceId: string;
   extra: boolean;
   branch: string;
+  /** The chat's own base pick; null for the folder's. */
+  baseBranch: string | null;
   baseSha: string | null;
   tipSha: string | null;
   checkoutPath: string | null;
@@ -284,6 +298,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         workspaceId: s.workspaceId,
         extra: false,
         branch: s.branch,
+        baseBranch: s.baseBranch,
         baseSha: s.baseSha,
         tipSha: s.tipSha,
         checkoutPath: s.checkoutPath,
@@ -294,6 +309,7 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
         workspaceId: r.workspaceId,
         extra: true,
         branch: r.branch,
+        baseBranch: r.baseBranch,
         baseSha: r.baseSha,
         tipSha: r.tipSha,
         checkoutPath: r.checkoutPath,
@@ -394,15 +410,19 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     const recorded = ref ? await d.workspaces.remoteBranchOf(ref).catch(unread) : null;
     const branch = hint ?? recorded ?? `polvo/${f.branch.slice("agent/".length)}`;
 
-    // 2. The truth: what GitHub has on that branch.
+    // 2. The truth: what GitHub has on that branch. Not pushed: commits neither that branch nor
+    // the base has, so a stale upstream (an old pull request's head) never counts the base (#222).
     const remoteSha = await github.branchHead(space, fullName, branch);
     const tip = f.tipSha;
+    const base = { baseSha: f.baseSha, baseBranch: baseOf(w, f) };
     const unpushed = !tip
       ? 0
       : remoteSha
-        ? ((await d.workspaces.aheadOf({ mirrorPath, tip, remoteSha })) ?? existing?.unpushed ?? 0)
+        ? ((await d.workspaces.aheadOf({ mirrorPath, tip, remoteSha, ...base })) ??
+          existing?.unpushed ??
+          0)
         : f.baseSha
-          ? ((await d.workspaces.aheadOf({ mirrorPath, tip, remoteSha: f.baseSha })) ?? 0)
+          ? ((await d.workspaces.aheadOf({ mirrorPath, tip, remoteSha: f.baseSha, ...base })) ?? 0)
           : 0;
     if (!remoteSha && unpushed === 0 && !existing) return false;
 
