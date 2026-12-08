@@ -52,6 +52,9 @@
 # which could not be turned on (only a yes typed on a terminal accepts that; --yes does not).
 set -euo pipefail
 umask 077
+# A systemd service (polvo-update, which runs polvo upgrade, which runs this) has no HOME: take the
+# user's home from the passwd entry, which is what ~ expands to when HOME is unset.
+if [ -z "${HOME:-}" ]; then HOME=$(cd ~ 2>/dev/null && pwd) || HOME=/; export HOME; fi
 
 # ── Settings a release or the owner changes ─────────────────────────────────────────────────
 # The version a release installs, the image digest it pins and the sha256 of every other file it
