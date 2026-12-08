@@ -104,7 +104,13 @@ and no next version branch: the final release follows on the same branch.
    - `DEFAULT_VERSION` in [`deploy/workspace/install.sh`](../deploy/workspace/install.sh) (a test in
      `scripts/workspace-install.test.mjs` fails when the two differ);
    - the version named in [deploy/workspace/README.md](../deploy/workspace/README.md#published-images);
-   - [CHANGELOG.md](../CHANGELOG.md): what the release changes.
+   - [CHANGELOG.md](../CHANGELOG.md): what the release changes. Each pull request left its entry
+     in [`changes/`](../changes/README.md); `node scripts/changelog.mjs preview` shows the notes,
+     and `node scripts/changelog.mjs release <version> --date <YYYY-MM-DD>` (the day you tag)
+     writes them under `## <version> (<date>)` at the top of CHANGELOG.md, grouped by section,
+     deletes the entries, and prints the notes. Then write the release's opening paragraph and its
+     "Upgrading from" paragraph under the heading by hand, as earlier releases have them. A release
+     candidate leaves the entries in place: run `release` for the final version only.
 
    Merge it into the version branch like any change, with its checks green.
 2. **Check the whole version branch** once, and go on only when it is green. The branch's push
