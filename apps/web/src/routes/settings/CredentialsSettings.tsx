@@ -100,10 +100,10 @@ const STEPS: Partial<Record<Kind, { site: string; url: string; copy: string }>> 
 const credsOf = (a: Agent): string[] => a.credentialIds ?? [];
 
 /** A key for OpenRouter (or a subdomain), the host the web tools match too. */
-export const isRouterKey = (c: Credential) =>
+export const isRouterKey = (c: Pick<Credential, "allowedHosts">) =>
   c.allowedHosts.some((h) => /(^|\.)openrouter\.ai$/.test(h.toLowerCase().replace(/^\*\./, "")));
 /** A Tavily key not tied to a plugin: the one the web search tool uses. */
-export const isSearchKey = (c: Credential) =>
+export const isSearchKey = (c: Pick<Credential, "allowedHosts" | "pluginId">) =>
   !c.pluginId && !isRouterKey(c) && c.allowedHosts.some((h) => /(^|\.)tavily\.com$/.test(h));
 
 /** What a key is for, in plain words. */
@@ -126,6 +126,30 @@ export function lastUsed(iso: string | null, now: number = Date.now()): string {
   if (mins < 60 * 24) return `Last used ${ago(Math.round(mins / 60), "hour")}`;
   const days = Math.round(mins / 60 / 24);
   return days === 1 ? "Last used yesterday" : `Last used ${ago(days, "day")}`;
+}
+
+/**
+ * How a key reaches an agent it is granted to (AGT-5, docs/security.md "Keys granted to an agent"):
+ * polvo's own tools use it for the agent's runs. No run gets it as a variable, under any name.
+ */
+export const KEY_NOT_IN_RUNS =
+  "An agent never sees a key you tick for it: no variable in its runs holds it.";
+
+/** Plugins that run agents: their key is the plugin's own, whoever is ticked. */
+const HARNESS_PLUGINS = new Set(["claude", "cursor", "codex", "antigravity", "pi", "crabagent"]);
+
+/** What ticking agents for this key gives them, in plain words, and that their runs never see it. */
+export function howAgentsGetIt(c: Pick<Credential, "allowedHosts" | "pluginId">): string {
+  if (c.pluginId && HARNESS_PLUGINS.has(c.pluginId))
+    return `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin uses it itself; ticking agents changes nothing.`;
+  const use = c.pluginId
+    ? `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin's tools use it for the agents ticked here, from their next message.`
+    : isRouterKey(c)
+      ? "Ticked agents' web questions and calls use it, from their next message."
+      : isSearchKey(c)
+        ? "Ticked agents' web searches use it, from their next message."
+        : "No tool uses a key for another website yet, so ticking agents gives them nothing for now.";
+  return `${use} ${KEY_NOT_IN_RUNS}`;
 }
 
 /** Who may use it: the agents that hold it, or the plugin that owns it. */
@@ -168,7 +192,7 @@ export function CredentialsSettings() {
       <p className="set-lede">
         <Icon icon={LockIcon} size={14} className="set-lede__icon" />
         Kept encrypted on this machine and never shown again once you save them. Agents only use the
-        ones you allow.
+        ones you allow, through polvo&apos;s own tools. {KEY_NOT_IN_RUNS}
       </p>
       <QueryView query={credentials} label="keys" isEmpty={() => false} empty={{ title: "" }}>
         {(list) => {
@@ -289,8 +313,8 @@ export function CredentialsSettings() {
                 ) : (
                   <div className="set-pad">
                     <p className="set-lede">
-                      Nothing here yet. Add a key when an agent needs to sign in to a website or
-                      service for you.
+                      Nothing here yet. No tool uses a key for another website yet: a key saved here
+                      waits for one.
                     </p>
                     <div className="set-actions">
                       <Button variant="secondary" onClick={() => setAdding("other")}>
@@ -482,7 +506,14 @@ function AddKeySheet({
     />
   );
   const whoField = (
-    <FormField label="Who may use it?" optional description="Agents you tick can sign in with it.">
+    <FormField
+      label="Who may use it?"
+      optional
+      description={howAgentsGetIt({
+        allowedHosts: [hostV.trim().toLowerCase()],
+        pluginId: k === "slack" ? "slack" : null,
+      })}
+    >
       <AgentChecks agents={agents} chosen={who} onChange={setWho} />
     </FormField>
   );
@@ -702,7 +733,7 @@ function ShareSheet({
       title="Who may use it"
       description={
         credential
-          ? `Agents you tick can sign in to ${credential.allowedHosts.join(", ")} with ${credential.name}.` +
+          ? howAgentsGetIt(credential) +
             (isSearchKey(credential) || (isRouterKey(credential) && !credential.pluginId)
               ? " While no agent is ticked, every agent's web tools share this key; tick some and only their web tools use it."
               : "")

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { MockServer } from "../src/mock";
 import { AGENT, SPACE, WORKSPACE } from "../src/mock/fixtures/ids";
-import { lastUsed, purposeOf, whoMayUse } from "../src/routes/settings/CredentialsSettings";
+import { KEY_NOT_IN_RUNS, howAgentsGetIt, lastUsed, purposeOf, whoMayUse } from "../src/routes/settings/CredentialsSettings";
 import { monthlyOf, standing, weeklyOf } from "../src/routes/settings/BudgetSettings";
 import { safetyText } from "../src/routes/settings/AboutSettings";
 import { helpersChanged } from "../src/routes/settings/AdvancedSettings";
@@ -103,6 +103,36 @@ describe("settings: plain helpers", () => {
     expect(purposeOf({ ...key, id: "n", allowedHosts: ["notopenrouter.ai"] })).not.toMatch(/pick the best program/);
     expect(lastUsed(null)).toBe("Never used");
     expect(lastUsed(new Date(Date.now() - 3 * 3_600_000).toISOString())).toMatch(/3 hours ago/);
+  });
+
+  it("says how a granted key reaches an agent: through polvo's tools, never in its runs (#330)", () => {
+    const key = {
+      id: "k",
+      name: "OpenRouter",
+      type: "api_key" as const,
+      allowedHosts: ["openrouter.ai"],
+      pluginId: null,
+      lastUsedAt: null,
+      createdAt: "",
+      updatedAt: "",
+    };
+    // A run never gets a granted key as a variable, under any name: the screen says so.
+    expect(KEY_NOT_IN_RUNS).toMatch(/no variable in its runs holds it/);
+    expect(howAgentsGetIt(key)).toMatch(/web questions and calls use it, from their next message/);
+    expect(howAgentsGetIt(key)).toContain(KEY_NOT_IN_RUNS);
+    const search = { ...key, allowedHosts: ["api.tavily.com"] };
+    expect(howAgentsGetIt(search)).toMatch(/web searches use it/);
+    expect(howAgentsGetIt({ ...key, allowedHosts: ["news.example.com"], pluginId: "research" })).toMatch(
+      /The Research plugin's tools use it for the agents ticked here/,
+    );
+    // A harness's own key is the plugin's: ticking agents changes nothing.
+    expect(howAgentsGetIt({ ...key, allowedHosts: ["api.anthropic.com"], pluginId: "claude" })).toMatch(
+      /The Claude Code plugin uses it itself; ticking agents changes nothing/,
+    );
+    // Nothing reads a key for any other website on an agent's behalf yet.
+    expect(howAgentsGetIt({ ...key, allowedHosts: ["api.example.com"] })).toMatch(
+      /No tool uses a key for another website yet/,
+    );
   });
 
   it("says in plain words where it runs and what that means", () => {
@@ -501,6 +531,8 @@ describe("keys & logins", () => {
     const row = (await screen.findByText("News search API")).closest(".set-row") as HTMLElement;
     expect(row).toHaveTextContent(/Last used/);
     expect(row).toHaveTextContent("Who may use it: the Research plugin");
+    // How a key reaches an agent, before any is granted (#330).
+    expect(screen.getByText(/no variable in its runs holds it/)).toBeInTheDocument();
   });
 
   it("a known key is three steps and one field; the rest waits under Advanced", async () => {
@@ -605,6 +637,10 @@ describe("keys & logins", () => {
     await user.click(await screen.findByRole("button", { name: "More for News search API" }));
     await user.click(await screen.findByRole("menuitem", { name: /Who may use it/ }));
     const sheet = await screen.findByRole("dialog");
+    // The grant sheet says how the key reaches the agents ticked: no variable name, none (#330).
+    expect(sheet).toHaveTextContent(/The Research plugin's tools use it for the agents ticked here/);
+    expect(sheet).toHaveTextContent(/no variable in its runs holds it/);
+    expect(sheet).not.toHaveTextContent(/sign in to/);
     await user.click(await within(sheet).findByRole("checkbox", { name: /Researcher/ }));
     await user.click(within(sheet).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
