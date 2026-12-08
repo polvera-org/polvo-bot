@@ -1956,7 +1956,7 @@ test("update-request refuses, never echoing the request: a link, a linked folder
       },
     ],
   ];
-  const RESET = "systemctl reset-failed polvo-update.path && systemctl start polvo-update.path";
+  const RESET = "sudo systemctl reset-failed polvo-update.path && sudo systemctl start polvo-update.path";
   for (const [name, make] of cases) {
     const w = helperWorld();
     make(w);
@@ -1968,7 +1968,7 @@ test("update-request refuses, never echoing the request: a link, a linked folder
     if (/linked/.test(name)) {
       // A linked folder is never followed, so its request stays: the message says how to start
       // the path unit again once it is fixed (it stops after too many starts).
-      assert.equal(st.message, `The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: sudo ${RESET}`, name);
+      assert.equal(st.message, `The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: ${RESET}`, name);
       continue;
     }
     assert.equal(st.message, "The update request was refused: it is not one this server accepts. Nothing was changed.", name);
