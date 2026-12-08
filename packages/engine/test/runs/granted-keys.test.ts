@@ -51,7 +51,9 @@ describe.skipIf(!reachable)("a key granted to an agent", () => {
     await t.done(started.runId);
 
     // The run may use it: the app's tools find it on the run's grants.
-    expect((await getRun(t.space, started.runId))!.grants.credentials).toEqual([key.id]);
+    expect(await getRun(t.space, started.runId)).toMatchObject({
+      grants: { credentials: [key.id] },
+    });
 
     const req: RunRequest = harness.calls.find((c) => c.req.runId === started.runId)!.req;
     // No variable carries it, under any name, and its value is nowhere in what the harness got.
