@@ -84,7 +84,7 @@ const as = (state: StepEntry["state"], id: string): StepEntry => ({ ...done(id),
 
 /** What a list of rows looks like: a step's id, or the ids a fold holds in brackets. */
 const shape = (rows: RowEntry[]) =>
-  rows.map((r) => (r.kind === "fold" ? `[${r.steps.map((s) => s.step.id).join(",")}]` : r.step.id));
+  rows.map((r) => (r.kind === "step" ? r.step.id : `[${r.steps.map((s) => s.step.id).join(",")}]`));
 
 const env: ChatEnv = {
   threadId: "00000000-0000-4000-8000-0000000000f2",

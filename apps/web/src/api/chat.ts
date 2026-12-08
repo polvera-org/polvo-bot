@@ -18,9 +18,11 @@ import type {
   SessionSyncResult,
 } from "@polvo/shared";
 import { useIsMutating, useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
-import { useActiveSpaceId } from "../state/activeSpace";
-import { ApiError, request } from "./client";
+import { getActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
+import { ApiError, apiBase, request } from "./client";
+import { isMockTransport, transportFetch } from "./transport";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 import { spaceKey } from "./queryClient";
 
@@ -233,4 +235,53 @@ export function useDecideApproval() {
 export function useCancelRun() {
   const invalidate = useInvalidateSpace();
   return useMutation({ mutationFn: cancelRun, onSettled: () => invalidate("threads") });
+}
+
+/* ---- a picture an agent read ---- */
+
+/**
+ * Where a picture an agent read is served: from its run's folders (`GET /runs/:id/image`), with
+ * `?space=` because an `<img>` sends no headers.
+ */
+export function runImageUrl(runId: string, path: string): string {
+  const qs = new URLSearchParams({ path });
+  const space = getActiveSpaceId();
+  if (space) qs.set("space", space);
+  return `${apiBase()}/runs/${encodeURIComponent(runId)}/image?${qs.toString()}`;
+}
+
+/**
+ * The `src` of a picture an agent read. The API serves it at `runImageUrl`, which the `<img>` loads
+ * itself (lazily, cached). The mock answers inside the page, where an `<img>` cannot reach it: its
+ * picture comes through the transport and is handed over as an object URL, freed when it changes.
+ * `src` is null until there is one; `failed`: the mock had none (the real one says so with the
+ * `<img>`'s own error).
+ */
+export function useRunImage(runId: string, path: string): { src: string | null; failed: boolean } {
+  const url = runImageUrl(runId, path);
+  const mock = isMockTransport();
+  const [loaded, setLoaded] = useState<{ url: string; src: string | null } | null>(null);
+  useEffect(() => {
+    if (!mock) return;
+    let gone = false;
+    let made: string | null = null;
+    const space = getActiveSpaceId();
+    transportFetch(url, { headers: space ? { "x-space-id": space } : {} })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (gone) return;
+        made = blob ? URL.createObjectURL(blob) : null;
+        setLoaded({ url, src: made });
+      })
+      .catch(() => {
+        if (!gone) setLoaded({ url, src: null });
+      });
+    return () => {
+      gone = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [mock, url]);
+  if (!mock) return { src: url, failed: false };
+  const now = loaded?.url === url ? loaded : null;
+  return { src: now?.src ?? null, failed: now !== null && now.src === null };
 }

@@ -19,6 +19,7 @@ import {
   LOAD_PX,
   scrollTopAfter,
   STICK_PX,
+  stillAtEnd,
   wasPrepended,
   wasReplaced,
 } from "../src/routes/chat/scrollLogic";
@@ -287,6 +288,21 @@ describe("scroll: sticking, anchoring, loading", () => {
     const after = { scrollHeight: 3200, clientHeight: 600 };
     expect(scrollTopAfter({ before: view(2400), after, prepended: false, stuck: true })).toBe(2600);
     expect(scrollTopAfter({ before: view(900), after, prepended: false, stuck: false })).toBeNull();
+  });
+
+  it("leaves the end only when you scroll up, not when content grows under a scroll event", () => {
+    // A picture loaded (+280) between the end being kept and the scroll event of keeping it: the
+    // event finds the end further away, but nobody scrolled up.
+    expect(stillAtEnd(view(1262, 1908, 646), view(1262, 2188, 646), true)).toBe(true);
+    // Scrolling up past the margin leaves the end.
+    expect(stillAtEnd(view(2400), view(2000), true)).toBe(false);
+    // Within the margin it is still the end; at the end is the end, whatever came before.
+    expect(stillAtEnd(view(2400), view(2400 - STICK_PX), true)).toBe(true);
+    expect(stillAtEnd(view(900), view(2400), false)).toBe(true);
+    // Reading something older: content growing does not bring you back to the end.
+    expect(stillAtEnd(view(900), view(900, 3200), false)).toBe(false);
+    // Nothing measured yet: only the place itself says.
+    expect(stillAtEnd(null, view(900), true)).toBe(false);
   });
 
   it("tells rows added above from a different scroll altogether", () => {
