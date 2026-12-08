@@ -86,6 +86,7 @@ describe("settings: plain helpers", () => {
       type: "api_key" as const,
       allowedHosts: ["openrouter.ai"],
       pluginId: null,
+      proxy: null,
       lastUsedAt: null,
       createdAt: "",
       updatedAt: "",
