@@ -505,7 +505,7 @@ both digests checked through the recipe's own `fetch`; never run.
 `bash` call was allowed by polvo's bridge with no card, and it printed `HOME` = the run's HOME,
 `PATH` = the engine's PATH unchanged (`/opt/polvo/agent/bin` first), `POLVO_BROKER_URL`,
 `POLVO_BROKER_TOKEN_FILE` and `HTTPS_PROXY` as the engine set them, and no `ANTHROPIC_API_KEY`
-(the model proxy's token stays in crabagent's process). Both model requests carried the token.
+(the model proxy's token is not in its commands' environment; a command running as the same user can still read crabagent's own environment, as with every agent CLI). Both model requests carried the token.
 
 ## Not verified
 

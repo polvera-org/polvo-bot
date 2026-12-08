@@ -626,6 +626,9 @@ run user (`POLVO_ISOLATION=none`) the run is refused.
   commands less the model key variables: HOME, PATH with the agent's shims first, git, the egress
   proxy and the broker's variables, as Claude Code's commands get them. crabagent starts from the
   harness root only, and reads nothing in the computer's HOME (its state root is the run's own).
+  Its file tools stay limited to the agent's folders; a command running as the same user can
+  still read crabagent's own environment, including the run's model proxy token, as with every
+  agent CLI.
 
 ## Agent memory
 
