@@ -1,6 +1,6 @@
 // Runs and approvals. Approvals are a resource of their own: not every approval has a run (a pull
 // request, a page publish). The first decision wins; a second one answers 409.
-import { enginePaths, runTmpOf, type Engine } from "@polvo/engine";
+import type { Engine } from "@polvo/engine";
 import { getRun, getSession, listRunEgress, listSessionWorkspaces } from "@polvo/db";
 import { APPROVAL_STATUSES, MAX_RUN_IMAGE_BYTES, approvalDecisionInput, approvalSchema, runEgressListSchema, runSchema } from "@polvo/shared";
 import type { RunEvent } from "@polvo/shared";
@@ -77,8 +77,9 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
 
   // A picture the agent read, for its chat to show (#343): only a path a read call of this run
   // named and got (`picturesRead`, from the run's events), so no member can browse the run's
-  // folders by naming files. From the run's folders only (its own, the checkouts of its extra
-  // folders and its own TMPDIR), an image type only, never through a link. An SVG is served
+  // folders by naming files. From the run's folders only (its own and the checkouts of its extra
+  // folders; not its TMPDIR, which is the run user's own 0700 folder, deleted when the run ends),
+  // an image type only, never through a link. An SVG is served
   // sandboxed with no script: the chat draws it in an `<img>`, and opened on its own it still runs
   // nothing. `?space=` because an `<img>` sends no headers.
   app.get(
@@ -96,10 +97,7 @@ export function runRoutes(app: ZApp, ctx: RouteContext): void {
       const cwd = session?.checkoutPath;
       if (!session || !cwd) throw notFound("That picture");
       const extras = (await listSessionWorkspaces(space, session.id)).flatMap((w) => (w.checkoutPath ? [w.checkoutPath] : []));
-      // The run's own TMPDIR (users isolation), where a screenshot with no path lands. Its parent,
-      // the runDir, is the host's; where there is none (other isolation), `openRunImage` skips it.
-      const runTmp = runTmpOf(enginePaths(ctx.deps.config.dataDir, space.schemaName.slice("space_".length)).runDir(run.id));
-      const found = await openRunImage([cwd, ...extras, runTmp], cwd, req.query.path);
+      const found = await openRunImage([cwd, ...extras], cwd, req.query.path);
       if (!found) throw notFound("That picture");
       if (found.size > MAX_RUN_IMAGE_BYTES) {
         await found.fh.close();

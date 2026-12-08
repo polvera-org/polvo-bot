@@ -172,8 +172,10 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
   in motion, lime means something waits on the owner, flame means it failed or cannot be undone.
 - Flat: no shadows, no gradients. If something can be printed on the page without a border or a
   card, it is.
-- Polvo is a plain, minimal octopus: a sky body, dot eyes, a line mouth. Every agent is drawn by
-  the same engine (`PolvoCharacter`, `AgentAvatar`). Do not draw a new one by hand.
+- Polvo is the lagoon octopus silhouette (seed `polvo`). Every agent is a flat silhouette in one
+  muted colour with an ink face, drawn from its `avatarSeed` by the `silhouette` style through
+  `AgentAvatar` / `AgentCharacter` ([packages/character/README.md](packages/character/README.md)).
+  Do not draw a new one by hand.
 - Voice: direct, plain, specific. Short sentences. No hype, no unsupported claims, no exclamation
   marks to sound friendly.
 

@@ -408,28 +408,18 @@ describe.skipIf(!reachable)("run images", () => {
     expect(beside.rawPayload.equals(PNG)).toBe(false);
   });
 
-  it("serves a screenshot from the run's own temporary folder, and nothing else of its run folder", async () => {
+  it("serves nothing from the run's own folder, its temporary folder included", async () => {
+    // The run's TMPDIR is the run user's 0700 folder and is deleted at run end, so it is no root.
     const runDir = path.join(w.dataDir, "runs", runId);
     const tmp = path.join(runDir, "tmp");
     mkdirSync(tmp, { recursive: true });
     writeFileSync(path.join(tmp, "shot.png"), PNG);
     writeFileSync(path.join(runDir, "beside.png"), PNG);
-    const served = await image(path.join(tmp, "shot.png"));
-    expect(served.statusCode).toBe(200);
-    expect(served.headers["content-type"]).toBe("image/png");
-    expect(served.rawPayload.equals(PNG)).toBe(true);
-    for (const p of [path.join(runDir, "beside.png"), path.join(tmp, "..", "beside.png")]) {
+    for (const p of [path.join(tmp, "shot.png"), path.join(runDir, "beside.png"), path.join(tmp, "..", "beside.png")]) {
       const res = await image(p);
       expect(res.statusCode, p).toBe(404);
       expect(res.rawPayload.equals(PNG)).toBe(false);
     }
-    // Another run's temporary folder is not this run's.
-    const otherTmp = path.join(w.dataDir, "runs", "00000000-0000-4000-8000-000000000002", "tmp");
-    mkdirSync(otherTmp, { recursive: true });
-    writeFileSync(path.join(otherTmp, "shot.png"), PNG);
-    const elsewhere = await image(path.join(otherTmp, "shot.png"));
-    expect(elsewhere.statusCode).toBe(404);
-    expect(elsewhere.rawPayload.equals(PNG)).toBe(false);
   });
 
   it("never serves through a run folder the agent replaced with a link to another folder", async () => {
