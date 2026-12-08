@@ -355,7 +355,7 @@ async function prompt(ctx: Ctx): Promise<void> {
     return;
   }
   const stopReason = typeof r.value.stopReason === "string" ? r.value.stopReason : "end_turn";
-  if (ctx.profile.capabilities.usage) for (const ev of usageOfPrompt(r.value)) ctx.emit(ev);
+  if (ctx.profile.capabilities.usage) for (const ev of usageOfPrompt(r.value, ctx.profile)) ctx.emit(ev);
   const { text, deniedLast } = ctx.state;
   // An agent ends the turn itself after a refusal (Codex: `cancelled`): the session goes on.
   const ok = stopReason === "end_turn" || stopReason === "cancelled";
