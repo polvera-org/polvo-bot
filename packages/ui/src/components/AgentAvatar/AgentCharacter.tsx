@@ -23,7 +23,10 @@ import {
 import { cx } from "../../internal/cx.js";
 
 export interface AgentCharacterProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
-  /** Drives the look when none is stored. Pass `avatarSeed ?? name`. */
+  /**
+   * Drives the look when none is stored. Pass the seed the agent is drawn from on every screen:
+   * its `avatarSeed`, which the API fills with its slug (the web app's `agentSeed`).
+   */
   seed: string;
   /** Accessible name. Without it the character is decorative (`aria-hidden`). */
   name?: string;

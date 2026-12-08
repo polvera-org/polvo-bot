@@ -6,6 +6,7 @@ import {
 } from "@polvo/shared";
 
 import type { Agent } from "../../../api";
+import { agentSeed } from "../../../lib/agents";
 import { monthlyOf, weeklyOf } from "../../settings/shared";
 import { lineDiff, hasChanges } from "../../../lib/diff";
 import { TRAITS, traitById, traitLines } from "./traits";
@@ -75,7 +76,8 @@ const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
 export const formFromAgent = (a: Agent): EditorForm => ({
   name: a.name,
   job: a.job,
-  seed: a.avatarSeed?.trim() || a.slug,
+  // the seed every other view draws it from, so the editor opens on the face chat shows
+  seed: agentSeed(a),
   traits: a.traits ?? [],
   instructions: a.instructions,
   skills: a.skills,
