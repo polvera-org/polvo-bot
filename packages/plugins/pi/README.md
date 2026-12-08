@@ -154,6 +154,23 @@ spend:
 - The probe's `pi auth check` was ready with a key in its variable, and said what to do without
   one.
 
+## Computer runs: refused (#345)
+
+On a server with the agent's computer on (`POLVO_COMPUTER=on`), the runs of an agent that works
+without asking are computer runs, and pi refuses every one before it starts (`piRefusal`). Such an
+agent cannot use pi there; one that asks before acting can. What stands in the way, read in pi
+1.8.0's own code (`dist/utils/shell.js`, `dist/config.js`):
+
+- pi's `bash` runs commands with its own environment and `<agent dir>/bin` put first on PATH
+  (`getShellEnv`, `getBinDir`). The agent dir is `<runDir>/pi-agent`, which the run user can write
+  (3770), so a command could put a program there in front of the agent's shims (`git`, `gh`).
+- HOME is `pi-user`, the run's own, not the computer's (tool homes, `~/.gitconfig`). Giving pi the
+  computer's HOME needs a check that pi reads nothing there when given `--agent-dir`, as was done
+  for Antigravity.
+- The launch (`node` and pi's entry) is not checked the way `@polvo/acp` checks a computer run's
+  (`checkComputerLaunch`): the pinned entry from the harness root, `node` outside the run's folders,
+  the engine's env unchanged.
+
 ## Not checked yet
 
 A real provider (owner-gated paid run, #301), pi's real idle timeout for a held MCP call, OAuth

@@ -591,7 +591,7 @@ export const pluginManifests: PluginManifest[] = [
     icon: "terminal-window",
     summary: "Runs agents on the pi coding agent, for people who already use pi.",
     description:
-      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. Untrusted runs and the agent's own computer are not offered on pi.",
+      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. On a server with the agent's computer on (POLVO_COMPUTER=on), an agent set to Work without asking cannot run on pi: its runs there are computer runs, and pi refuses them. Untrusted runs are not offered on pi either.",
     provides: ["harness", "ui"],
     abilities: [
       "Think, write and answer using Anthropic, OpenAI or OpenRouter models, with your API key.",
