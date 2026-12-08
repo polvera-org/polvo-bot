@@ -1,0 +1,102 @@
+// The models crabagent is offered with and their prices (#359): the list prices the engine's
+// estimate uses where crabagent gives no cost, and the owner's own prices from the plugin setting.
+import { describe, expect, it } from "vitest";
+
+import { harnessModelSchema } from "@polvo/kernel";
+
+import {
+  CRABAGENT_PRICED_AT,
+  CRABAGENT_PROVIDER_MODELS,
+  CRABAGENT_PROVIDERS,
+  modelPriceProblems,
+  modelPricesFromSetting,
+  modelsFromSetting,
+} from "../src/models.js";
+
+const usd = (n: number) => Math.round(n * 1_000_000);
+
+describe("list prices", () => {
+  it("every listed model has a dated price, cache reads below input, and is a valid harness model", () => {
+    for (const provider of CRABAGENT_PROVIDERS) {
+      for (const m of CRABAGENT_PROVIDER_MODELS[provider]) {
+        expect(harnessModelSchema.parse(m)).toEqual(m);
+        expect(m.price, m.id).toBeDefined();
+        expect(m.price!.pricedAt).toBe(CRABAGENT_PRICED_AT);
+        expect(m.price!.cacheReadMicrousdPerMTok, m.id).toBeLessThan(m.price!.inputMicrousdPerMTok);
+      }
+    }
+  });
+
+  it("OpenAI has a list now, its default first, at OpenAI's list prices", () => {
+    expect(CRABAGENT_PROVIDER_MODELS.openai.map((m) => m.id)).toEqual(["gpt-6.2-sol", "gpt-6-luna", "gpt-6.2-astra"]);
+    expect(CRABAGENT_PROVIDER_MODELS.openai[0]!.price).toEqual({
+      inputMicrousdPerMTok: usd(2),
+      outputMicrousdPerMTok: usd(10),
+      cacheReadMicrousdPerMTok: usd(0.1),
+      cacheWriteMicrousdPerMTok: usd(2.5),
+      pricedAt: CRABAGENT_PRICED_AT,
+    });
+  });
+
+  it("an OpenAI-compatible server has no list, so nothing is priced for it", () => {
+    expect(CRABAGENT_PROVIDER_MODELS["openai-compatible"]).toEqual([]);
+  });
+
+  it("a listed id the owner names keeps its price; one the owner typed has none", () => {
+    const models = modelsFromSetting("gpt-6-luna, my-finetune", "openai");
+    expect(models[0]!.price).toEqual(CRABAGENT_PROVIDER_MODELS.openai[1]!.price);
+    expect(models[1]).toEqual({ id: "my-finetune", name: "my-finetune", tier: "balanced" });
+  });
+});
+
+describe("the owner's model prices", () => {
+  it("reads `id = input / output [/ cache read [/ cache write]]` in USD per million tokens", () => {
+    const prices = modelPricesFromSetting("a = 1 / 2\nb=0.5/2/0.05 ; c = 3 / 15 / 0.3 / 3.75\n\n");
+    expect(Object.fromEntries(prices)).toEqual({
+      a: { inputMicrousdPerMTok: usd(1), outputMicrousdPerMTok: usd(2), pricedAt: "plugin setting" },
+      b: { inputMicrousdPerMTok: usd(0.5), outputMicrousdPerMTok: usd(2), cacheReadMicrousdPerMTok: usd(0.05), pricedAt: "plugin setting" },
+      c: {
+        inputMicrousdPerMTok: usd(3),
+        outputMicrousdPerMTok: usd(15),
+        cacheReadMicrousdPerMTok: usd(0.3),
+        cacheWriteMicrousdPerMTok: usd(3.75),
+        pricedAt: "plugin setting",
+      },
+    });
+  });
+
+  it("takes ids as the models setting does (`:`, `/`, `@`), a free model at 0, and the last line for an id", () => {
+    const prices = modelPricesFromSetting("qwen3:8b = 0 / 0\nvendor/model@v2 = 1 / 1\nqwen3:8b = 0.1 / 0.2");
+    expect(prices.get("qwen3:8b")).toMatchObject({ inputMicrousdPerMTok: usd(0.1), outputMicrousdPerMTok: usd(0.2) });
+    expect(prices.get("vendor/model@v2")).toMatchObject({ inputMicrousdPerMTok: usd(1) });
+  });
+
+  it("drops a line it cannot read, and says which", () => {
+    const value = "a = 1\nb = one / two\nc = -1 / 2\nd = 1 / 2 / 3 / 4 / 5\nbad id = 1 / 2\ne = 1e9 / 1\nok = 1 / 2";
+    expect([...modelPricesFromSetting(value).keys()]).toEqual(["ok"]);
+    expect(modelPriceProblems(value, [{ id: "ok", name: "ok", tier: "balanced" }])).toEqual([
+      'Model prices: "a = 1" is not "model = input / output" in USD per million tokens.',
+      'Model prices: "b = one / two" is not "model = input / output" in USD per million tokens.',
+      'Model prices: "c = -1 / 2" is not "model = input / output" in USD per million tokens.',
+      'Model prices: "d = 1 / 2 / 3 / 4 / 5" is not "model = input / output" in USD per million tokens.',
+      'Model prices: "bad id = 1 / 2" is not "model = input / output" in USD per million tokens.',
+      'Model prices: "e = 1e9 / 1" is not "model = input / output" in USD per million tokens.',
+    ]);
+  });
+
+  it("says when a price names a model that is not in the list", () => {
+    const models = modelsFromSetting("local-a", "openai-compatible");
+    expect(modelPriceProblems("local-a = 1 / 2\nlocal-b = 1 / 2", models)).toEqual([
+      'Model prices: "local-b" is not one of the models, so its price is not used.',
+    ]);
+    expect(modelPriceProblems(undefined, models)).toEqual([]);
+  });
+
+  it("replaces a listed price, and prices an id the owner typed", () => {
+    const models = modelsFromSetting("gpt-6-luna, my-finetune", "openai", "gpt-6-luna = 0.05 / 0.25\nmy-finetune = 0.3 / 1.2 / 0.03");
+    expect(models[0]!.price).toEqual({ inputMicrousdPerMTok: usd(0.05), outputMicrousdPerMTok: usd(0.25), pricedAt: "plugin setting" });
+    expect(models[1]!.price).toMatchObject({ inputMicrousdPerMTok: usd(0.3), cacheReadMicrousdPerMTok: usd(0.03) });
+    // The provider's own list is priced too when the models setting is empty.
+    expect(modelsFromSetting("", "openai", "gpt-6.2-astra = 1 / 1")[2]!.price).toMatchObject({ inputMicrousdPerMTok: usd(1) });
+  });
+});

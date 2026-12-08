@@ -30,6 +30,7 @@ import {
   CRABAGENT_DEFAULT_PROVIDER,
   CRABAGENT_PROVIDER_MODELS,
   CRABAGENT_PROVIDERS,
+  modelPriceProblems,
   modelsFromSetting,
   type CrabagentProvider,
 } from "./models.js";
@@ -139,7 +140,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
     baseUrl: provider !== "anthropic" && hostOf(baseUrl) ? baseUrl : null,
     backend: unset(config.backend) ? CRABAGENT_DEFAULT_BACKEND : oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
     template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
-    models: modelsFromSetting(config.models, provider),
+    models: modelsFromSetting(config.models, provider, config.modelPrices),
     sandcrabHome: absolute(config.sandcrabHome),
     crabd: absolute(config.crabdPath),
     templatesDir: absolute(config.templatesDir),
@@ -281,7 +282,7 @@ export function createCrabagentPlugin(): Plugin {
             key: "provider",
             kind: "select",
             label: "Model provider",
-            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
+            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
             options: [
               { value: "openrouter", label: "OpenRouter" },
               { value: "openai", label: "OpenAI" },
@@ -302,7 +303,13 @@ export function createCrabagentPlugin(): Plugin {
             key: "models",
             kind: "text",
             label: "Models",
-            help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-5.4-mini` for OpenAI. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
+            help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-6.2-sol` for OpenAI. Empty: a short list for the provider, with its list prices (none for OpenAI-compatible).",
+          },
+          {
+            key: "modelPrices",
+            kind: "text",
+            label: "Model prices",
+            help: "What a model costs, in USD per million tokens, one per line: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at the most expensive listed model's, or $15 in / $75 out when none has one.",
           },
           {
             key: "baseUrl",
@@ -326,7 +333,7 @@ export function createCrabagentPlugin(): Plugin {
           ...ADVANCED_FIELDS,
           approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
-            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. With OpenRouter the cost is what OpenRouter says it billed, and with Anthropic crabagent prices it itself; with OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
+            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. With OpenRouter the cost is what OpenRouter says it billed, and with Anthropic crabagent prices it itself; with OpenAI and the others polvo estimates it from the tokens used and each model's list price, or the price under Model prices.",
           ),
         ],
       },
@@ -357,9 +364,10 @@ export function createCrabagentPlugin(): Plugin {
       await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
       const note = { polvo: POLVO_BACKEND_NOTE, docker: DOCKER_BACKEND_NOTE, libkrun: LIBKRUN_BACKEND_NOTE }[options.backend];
+      const prices = modelPriceProblems(ctx.config.modelPrices, options.models);
       return {
         status: health.status,
-        message: `${health.message} ${note}`,
+        message: [health.message, note, ...prices].join(" "),
         ...(health.version ? { detail: { version: health.version } } : {}),
       };
     },

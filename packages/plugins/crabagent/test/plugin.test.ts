@@ -19,6 +19,7 @@ import {
   hostSettings,
   profileOptions,
 } from "../src/plugin.js";
+import { CRABAGENT_PROVIDER_MODELS } from "../src/models.js";
 import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER, capabilitiesOf } from "../src/profile.js";
 import { API_KEY } from "./support.js";
 
@@ -37,10 +38,7 @@ describe("settings", () => {
       baseUrl: null,
       backend: "polvo",
       template: "ts-dev",
-      models: [
-        { id: "openai/gpt-5.4-nano", name: "GPT-5.4 nano (OpenRouter)", tier: "fast" },
-        { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5 (OpenRouter)", tier: "fast" },
-      ],
+      models: CRABAGENT_PROVIDER_MODELS.openrouter,
       sandcrabHome: null,
       crabd: null,
       templatesDir: null,
@@ -67,6 +65,22 @@ describe("settings", () => {
     const { models } = profileOptions({ provider: "openrouter", models: "x/one, anthropic/claude-haiku-5.5\nx/one, not a model" });
     expect(models.map((m) => m.id)).toEqual(["x/one", "anthropic/claude-haiku-5.5"]);
     expect(models[1]!.name).toBe("Claude Haiku 5.5 (OpenRouter)");
+  });
+
+  it("the owner's model prices reach the models, priced ones and typed ones (#359)", () => {
+    const { models } = profileOptions({
+      provider: "openai-compatible",
+      baseUrl: "https://llm.example/v1",
+      models: "local-a, local-b",
+      modelPrices: "local-a = 0.5 / 2 / 0.05",
+    });
+    expect(models[0]!.price).toEqual({
+      inputMicrousdPerMTok: 500_000,
+      outputMicrousdPerMTok: 2_000_000,
+      cacheReadMicrousdPerMTok: 50_000,
+      pricedAt: "plugin setting",
+    });
+    expect(models[1]!.price).toBeUndefined();
   });
 
   it("a base URL must be a URL, and Anthropic never takes one", () => {
@@ -270,6 +284,21 @@ describe("health", () => {
       const health = await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID);
       expect(health.status).toBe("unavailable");
       expect(health.message.endsWith(` ${DOCKER_BACKEND_NOTE}`)).toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("says which model prices it could not use (#359)", async () => {
+    const host = await hosted(
+      { binaryPath: FAKE_ACP_PATH, backend: "docker", provider: "openai", models: "gpt-6-luna", modelPrices: "gpt-6-luna = 0.1\nother = 1 / 2" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    try {
+      const health = await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID);
+      expect(health.message).toContain(` ${DOCKER_BACKEND_NOTE} `);
+      expect(health.message).toContain('Model prices: "gpt-6-luna = 0.1" is not "model = input / output" in USD per million tokens.');
+      expect(health.message).toContain('Model prices: "other" is not one of the models, so its price is not used.');
     } finally {
       await host.dispose();
     }
