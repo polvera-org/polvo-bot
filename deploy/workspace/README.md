@@ -39,7 +39,11 @@ docker build -f deploy/workspace/Dockerfile \
 ```
 
 - `POLVO_BUILD` is the web app's build id (`version.json`) and the image's revision label. The
-  context has no `.git`, so pass it.
+  image also sets it as an environment variable, which the API reports as `/api/about`'s `build`.
+  The context has no `.git`, so pass it.
+- `POLVO_IMAGE_VERSION` (empty by default) is the version the image was built as; the image sets
+  it as an environment variable, and the API reports it from `/health` and `/api/about` in place
+  of its own version. `.github/workflows/image-build.yml` passes it; a local build can leave it out.
 - `POLVO_UID` and `POLVO_GID` (default 60999) set the `polvo` user baked into the image.
   `AGENT_UIDS` (61000-61255) and `UNTRUSTED_UIDS` (62000-62063) are the pool users baked into it;
   `POLVO_AGENT_POOL` and `POLVO_UNTRUSTED_POOL` must lie inside them.
@@ -153,20 +157,21 @@ After `publish`, the `release` job makes the files `install.sh --source release`
 `release-assets.sh <version> <digest> <sandbox digest> <out dir>` from this folder, given the app
 image's digest from `publish` and the template's from `template`:
 
-- the twelve files an install holds (`install.sh`'s `SHIPPED_FILES`: `compose.yaml`,
+- the fourteen files an install holds (`install.sh`'s `SHIPPED_FILES`: `compose.yaml`,
   `compose.postgres.yaml`, `compose.sandcrab.yaml`, `compose.voice.yaml`, `seccomp.json`, the
-  three `*.example` templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`);
+  three `*.example` templates, `polvo`, `install.sh`, `backup.sh`, `restore.sh`, and the update
+  helper's units `polvo-update.path`, `polvo-update.service`);
 - the four Sandcrab files, from `deploy/sandcrab/` under flat names (`install.sh`'s
   `SANDCRAB_FILES`): `sandcrab-server.toml`, `sandcrab-server.service`, `sandcrab-polvo.conf`,
   `sandcrab-template.toml`;
 - `install.sh` stamped with `DEFAULT_VERSION`, `DEFAULT_DIGEST` (the image digest just published),
   `DEFAULT_SANDBOX_DIGEST` (the sandbox template image's digest, `DEFAULT_SANDBOX_IMAGE`),
   `SANDCRAB_VERSION`, `SANDCRAB_ARCHIVE` and `SANDCRAB_SHA256` (from
-  `deploy/sandcrab/sandcrab.pin`), and `RELEASE_SUMS` (the sha256 of the fifteen other files), so
+  `deploy/sandcrab/sandcrab.pin`), and `RELEASE_SUMS` (the sha256 of the seventeen other files), so
   the one file you fetch over TLS pins the images and anchors the rest, provided that file is the
   release's own: someone who can replace the release's files can replace it too, with sums and a
   digest to match. Check it with `gh attestation verify` (below) before you run it;
-- `SHA256SUMS` of all sixteen.
+- `SHA256SUMS` of all eighteen.
 
 It signs them with a GitHub artifact attestation (`actions/attest-build-provenance`: keyless
 Sigstore, the workflow's own identity, nothing to keep secret), and attaches the files and the
@@ -184,6 +189,17 @@ curl -fsSLO https://github.com/polvera-org/polvo-bot/releases/download/v<version
 gh attestation verify install.sh --repo polvera-org/polvo-bot \
   --signer-workflow polvera-org/polvo-bot/.github/workflows/image.yml --source-ref refs/tags/v<version>
 bash install.sh
+```
+
+A pre-release build of a version branch ([docs/releasing.md, "Pre-releases"](../../docs/releasing.md#pre-releases))
+is made the same way by `.github/workflows/prerelease.yml`, as the GitHub pre-release
+`prerelease-<version>` (`<version>` is `X.Y.Z-pre.<N>.g<commit>`; `release-assets.sh` refuses
+one whose commit is not the checkout's). Its `install.sh` fetches from `prerelease-<version>/` and
+checks the signature of `prerelease.yml` on the branch:
+
+```sh
+gh attestation verify install.sh --repo polvera-org/polvo-bot \
+  --signer-workflow polvera-org/polvo-bot/.github/workflows/prerelease.yml --source-ref refs/heads/v<X.Y.Z>
 ```
 
 ## What the entrypoint does, in order
@@ -876,7 +892,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_VERSION` | none, required | The image tag: a release's version when pulling, anything (like `dev`) when building here. |
 | `POLVO_IMAGE` | `ghcr.io/polvera-org/polvo` | The image name. |
 | `POLVO_IMAGE_DIGEST` | empty | `sha256:...` from the release's job summary: pins the pulled image, so `POLVO_VERSION` alone cannot change what runs. Leave empty when building here. |
-| `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). |
+| `POLVO_BUILD` | empty | Build id passed to `docker compose build` (`version.json`, image label). The image also sets it as an environment variable, which the API reports as `/api/about`'s `build`. |
 | `POLVO_START_PERIOD` | `600s` | How long the workspace may take to start before failed health checks count (the migrations of a first start on a slow host). `polvo start`, `upgrade` and the installer wait that long, then three failed checks. |
 | `POLVO_HOST_PORT` | `4420` | Host port of the app, on `127.0.0.1`. Change `POLVO_PUBLIC_URL` with it. |
 | `POLVO_HOST_PAGES_PORT` | `4430` | Host port of published pages, on `127.0.0.1`. Change `POLVO_PAGES_URL` with it. |
@@ -1236,6 +1252,8 @@ a warning; one with no pid in it is refused, with the `rm -r` to remove it.
 | `polvo doctor` | OS, runtime and endpoint, engine and Compose versions, image, ports, the database (SQLite or Postgres) and its volumes, free disk, the secret files' modes (never their content), health and the self-test. |
 | `polvo pull` | The pinned image (and Postgres) when missing. |
 | `polvo upgrade [version] [--digest sha256:…] [--no-backup] [--allow-unpinned]` | See [Upgrade](#upgrade). With no version: the newest published release (a release install), or the clone's version. |
+| `polvo upgrade --branch vX.Y.Z [--sha <commit>] [--no-backup]` | A pre-release build of a version branch: the newest, or the one of that commit. See [Pre-releases](#pre-releases). |
+| `polvo update-request` | Run by the `polvo-update` service, as root, on a server install: the upgrade the app asked for. See [Updates from the app](#updates-from-the-app). |
 | `polvo rollback` | Back to the version before the last upgrade, then `/health` and `polvo verify` (a failure stops the stack, exit 5). Migrations are not undone; `polvo.env` stays as it is now, and so do `POLVO_ISOLATION` and `POLVO_MAX_RUNS_AUTO` in `.env`: a sandbox turned on or off since the upgrade stays so. With the sandbox on, the previous template is pinned again; Sandcrab itself is never downgraded. |
 | `polvo sandbox check\|on [--yes]\|off\|repin\|status` | A server install only (root, Linux, host folders): each agent run in a Sandcrab sandbox of its own. `check` exits 0, or 10 with the one sentence why not; `on` installs Sandcrab at this release's pin (archive by sha256, template image by digest), starts `sandcrab-server`, switches `POLVO_ISOLATION=sandcrab`, restarts and verifies, and on a failure goes back to `users` (exit 11), restarted and verified there: when polvo does not start again on `users` it stops the stack and exits 1, and when its wall check fails there it stops the stack and exits 5; `off` goes back to `users`, restarts and verifies, and leaves the service installed; `on`, `off` and a fallback size `POLVO_MAX_RUNS` in `polvo.env` again for the isolation, by the installer's formula, only while it is the value `POLVO_MAX_RUNS_AUTO` in `.env` records (a value set by hand, or the app's default of 4 when unset, is kept, and `on` warns in one line when it is above the formula's); `repin` brings Sandcrab and the template to this release's pins (nothing when off); `status` prints `state=on\|off supported=yes\|no sandcrab=<version\|none> template=<digest\|none>`. The steps are [deploy/sandcrab](../sandcrab/README.md)'s; what is installed is recorded in `.env` (`POLVO_SANDCRAB_*`, `POLVO_SANDBOX_*`). |
 | `polvo backup [file] [--include-secrets]` | See [Backup and restore](#backup-and-restore). |
@@ -1294,6 +1312,135 @@ taken first is the way back for the database (`polvo restore --force`). `polvo r
 switch by hand and keeps today's `polvo.env`. On an install from a clone, `polvo upgrade` with no
 version takes the clone's. On a release install with a version, give the digest from the release
 notes; without one the upgrade is refused unless `--allow-unpinned`.
+
+### Exit codes
+
+| Code | `polvo upgrade` |
+| --- | --- |
+| 0 | Upgraded, or nothing to do (the version is installed, nothing newer is published). |
+| 1 | Refused or failed before anything stopped (a bad argument, a download, a pull, a lock). |
+| 5 | Rolled back, and the previous version's wall check then failed: the stack is stopped. |
+| 12 | The new version failed to start, its `/health` or its `polvo verify`, and the previous version runs again. |
+| 13 | No pre-release build of that branch (or that commit) is published. |
+| 14 | Refused: the target is older than the installed version and one of them is a pre-release (forward only). |
+| 130 | Interrupted (Ctrl-C, a closed terminal): the files and `.env` are put back. |
+
+### Pre-releases
+
+```sh
+sudo polvo upgrade --branch v0.5.0                  # the newest build of the branch v0.5.0
+sudo polvo upgrade --branch v0.5.0 --sha 3f2a9c1    # the build of that commit (7 to 40 hex)
+sudo polvo upgrade 0.5.0-pre.1287.g3f2a9c1b7d04     # a build by its full version
+```
+
+A pre-release is a build of a version branch, published by `.github/workflows/prerelease.yml` as
+the GitHub pre-release `prerelease-<version>`, with `<version>` `X.Y.Z-pre.<N>.g<commit, 12 hex>`.
+`--branch` reads GitHub's list of releases (`POLVO_RELEASE_LIST_URL`), takes that branch's builds,
+and picks the one with the largest `N`, or with `--sha` the one whose commit starts with it (two
+matches: refused as ambiguous); none is exit 13. Then it upgrades exactly as to a release: the
+build's own `install.sh`, read and not run, gives the digest, and checks the files against its sums
+and `prerelease.yml`'s signature on `refs/heads/vX.Y.Z`. Unlike a release, a pre-release is not
+installed when the signature cannot be checked (no `gh`, or one older than 2.49): its
+`prerelease-*` tag has no ruleset behind it, so anyone who can write to the repository could
+publish one, and only the signature tells a build of the branch from one made up. The upgrade
+fails before anything changes (`polvo upgrade` has no way around it; `install.sh` run by hand takes
+`--allow-unverified`); install `gh` 2.49 or newer and run it again. A pre-release's own
+`install.sh`, run once as below, is the exception: it is the file you checked before running it,
+so without `gh` it says the signature was not verified and goes on, as for a release. A clone is
+refused: it upgrades from its own checkout.
+
+Pre-releases contain in-flight features that are guaranteed to introduce more bugs to your
+experience. Stick to the official releases if you want the most stable version of Polvo.
+
+**Forward only.** When the target or the installed version is a pre-release, an older target is
+refused (exit 14): the database the newer version migrated is not undone. From a pre-release
+install, `polvo upgrade` with no version upgrades to the official release once it is newer (`0.5.0`
+after `0.5.0-pre.1287.g…`), and says until then how to go back now: restore the backup the
+upgrade took first, `sudo polvo restore --force <install dir>/backups/pre-upgrade-<old>-to-<new>-<time>.tar`.
+
+**First switch from a server on 0.4.0.** Its `polvo` predates pre-releases: it has no `--branch`,
+and its `install.sh` would fetch `v<version>/`, which a pre-release does not have. Run the build's
+own `install.sh` once instead; it finds the install, checks its own `polvo` and `install.sh`
+against the sums built into it, and runs the upgrade with them (a backup first, a rollback on a
+failure, as `polvo upgrade`), after which the installed `polvo` knows `--branch`. The release notes
+of each build give its tag; check the file first:
+
+```sh
+curl -fsSLO https://github.com/polvera-org/polvo-bot/releases/download/prerelease-<version>/install.sh
+gh attestation verify install.sh --repo polvera-org/polvo-bot \
+  --signer-workflow polvera-org/polvo-bot/.github/workflows/prerelease.yml --source-ref refs/heads/v<X.Y.Z>
+sudo bash install.sh
+```
+
+### Updates from the app
+
+This release puts the server side in place for the app's update screen, which comes in a later
+change: no part of the app writes a request or reads the status yet. Until then a request can be
+written by hand (the format is below), as the owner of `/var/lib/polvo`. For the newest release:
+
+```sh
+owner=$(stat -c %u /var/lib/polvo)
+sudo -u "#$owner" mkdir -p /var/lib/polvo/ops/upgrade
+printf 'schema=1\nid=%s\nkind=release\n' "$(cat /proc/sys/kernel/random/uuid)" |
+  sudo -u "#$owner" tee /var/lib/polvo/ops/upgrade/request >/dev/null
+```
+
+On a server install with systemd, `install.sh` puts two units in `/etc/systemd/system` and
+enables both (the path unit started now, the service for boot): `polvo-update.path` watches
+`/var/lib/polvo/ops/upgrade/request` (the container's `/var/lib/polvo/ops/upgrade/request`), and
+starts `polvo-update.service`, which runs `polvo update-request` as root
+(`journalctl -u polvo-update`). It also makes the status folder `/var/lib/polvo-update` (root's,
+0755; read-only in the container at `/run/polvo-update`) with `helper.env`
+(`schema=1`, `channel=1`, `repo=polvera-org/polvo-bot`), which says the helper is installed.
+Without systemd, when a unit cannot be enabled, or when `/var/lib/polvo-update` is on another
+filesystem than `/var/lib/polvo` (a data disk mounted there: `polvo update-request` would refuse
+every request), there is no `helper.env`, the install says in one line that updating from the app
+is off, and an upgrade is run on the server: `sudo polvo upgrade`. In that last case it installs
+no units either (units an earlier install put there stay).
+
+`polvo update-request` takes the request (a regular file owned by the folder's owner, at most 1
+KiB) by moving it into the root-only folder `/var/lib/polvo-update/.requests` (it must be on the
+same filesystem as `/var/lib/polvo`, so the move is a rename), and reads only a copy of its first
+1025 bytes, which must be 1024 at most: a file the container still holds cannot grow under it. It
+accepts only `key=value` lines:
+
+```
+schema=1
+id=<uuid>
+kind=release|prerelease
+branch=vX.Y.Z            # kind=prerelease
+sha=<12 hex>             # kind=prerelease: the build's commit
+version=X.Y.Z[-rc.N]     # kind=release, optional: the newest release when absent
+```
+
+Anything else, an unknown or repeated key included, is refused, with one sentence and nothing
+of the request echoed (the journal gets the reason, never the content), and the request is
+removed. One case leaves it: when `/var/lib/polvo/ops` or its `upgrade` folder is a link, which is
+never followed. The path unit then starts the service again until systemd stops it
+(`start-limit-hit`), and the app's updates stop working; remove the link, then start it again:
+
+```sh
+sudo systemctl reset-failed polvo-update.path && sudo systemctl start polvo-update.path
+```
+
+The same `id` as the last request is not run twice. A `kind=release` older
+than the installed version is refused too (from the app, only forward; `sudo polvo upgrade <version>`
+can still go back to a release). It then runs `polvo upgrade` (with `--branch` and `--sha`, or the
+version), and writes its progress and result to `/var/lib/polvo-update/status.json`:
+`state` `running`, then `succeeded`, `rolled_back` (exit 12), `refused` (13, 14, or a bad request)
+or `failed`; `step` (`resolve`, `backup`, `fetch`, `pull`, `start`, `verify`, `rollback`); the
+`from` and `to` versions; whether the signature was `verified`; a `message`; `exitCode`; and the
+last 40 lines of its output. While it runs, `/var/lib/polvo-update/.holder` names its pid; a
+request that arrives meanwhile waits for the next start. A run that stops half-way (killed, past
+the service's 60 minute limit, or the machine went down) would leave the status at `running`:
+`polvo update-request --recover`, the service's `ExecStopPost` and its run at boot (the service is
+enabled for that), marks it `failed` (`The update was stopped before it finished. Polvo is on
+<version> now; ...`), keeping the rest of it. A refused request that could not be read writes
+`id` and `kind` as `null` and never echoes what it held. `polvo uninstall` disables and removes
+the units and the folder. `polvo rollback`, and the automatic rollback of a failed upgrade, leave
+the units and `helper.env` as they are: the units only start `polvo update-request` (on a version
+without it, such as 0.4.0, a request only fails that start, changes nothing, and systemd stops
+retrying) and `helper.env` only tells the app they are there; run the install command of the version you are on to put them as it has them.
 
 ## Backup and restore
 

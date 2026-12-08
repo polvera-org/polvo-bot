@@ -1061,7 +1061,7 @@ test("M3: a release's own install.sh pins its digest, checks its built-in sums a
   const rel = release(w);
   const stamped = readFileSync(path.join(rel, "install.sh"), "utf8");
   assert.match(stamped, new RegExp(`^DEFAULT_DIGEST=${DIGEST}$`, "m"));
-  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){14}[0-9a-f]{64}:\S+"$/m);
+  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){16}[0-9a-f]{64}:\S+"$/m);
   const [p1, p2] = await ports();
   const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)], {
     cmd: path.join(rel, "install.sh"),
@@ -2430,7 +2430,7 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   writeFileSync(path.join(w.state, "accounts"), "1\n");
   writeFileSync(path.join(w.state, "verify-fail"), "");
   r = polvo(w, ["upgrade", "0.9.0"]);
-  assert.equal(r.code, 1, r.all);
+  assert.equal(r.code, 12, r.all); // rolled back
   assert.match(r.all, /\(polvo restore --force\)/);
   rmSync(path.join(w.state, "verify-fail"));
   const first = pre(w);
@@ -2579,7 +2579,8 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   assert.match(bad.all, /--digest is sha256:<64 hex>/);
   writeFileSync(path.join(w.state, "verify-fail"), "");
   const r = polvo(w, ["upgrade", "0.9.0"]);
-  assert.equal(r.code, 1, r.all);
+  // 12: the new version failed its checks; rolled back, and the old one runs, verified.
+  assert.equal(r.code, 12, r.all);
   assert.match(r.all, new RegExp(String.raw`rolling back to ${VERSION_RX}`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(
@@ -2850,6 +2851,8 @@ function serverWorld({
     hostname: `#!/bin/bash\n[ "$1" = -I ] && cat "$STUB_STATE/addrs"\n`,
     getent: `#!/bin/bash\nprintf 'getent %s\\n' "$*" >>"$STUB_STATE/log"\n[ -f "$STUB_STATE/dns/$2" ] || exit 2\ncat "$STUB_STATE/dns/$2"\n`,
     df: `#!/bin/bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/vda1 209715200 1 $(cat "$STUB_STATE/df-kb") 1% /"\n`,
+    // $STUB_STATE/systemctl-fail: the next systemctl call with those arguments fails.
+    systemctl: `#!/bin/bash\nprintf 'systemctl %s\\n' "$*" >>"$STUB_STATE/log"\n[ "$(cat "$STUB_STATE/systemctl-fail" 2>/dev/null)" = "$*" ] && { echo "Failed to $1" >&2; exit 1; }\nexit 0\n`,
   };
   for (const [name, body] of Object.entries(stubs))
     writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
@@ -3917,4 +3920,356 @@ test("S5: the user install is unchanged: the server flags are refused there, and
   const r = run(w, ["--yes", "--no-open"]);
   assert.equal(r.code, 2, r.all);
   assert.match(r.all, /do not run this as root or with sudo/);
+});
+
+// ── Pre-releases: prerelease-<version>, its signature, and the update helper ─────────────────
+
+/** The branch a pre-release build is of in these tests: newer than this clone's VERSION. */
+const PRE_XYZ = "9.0.0";
+/** A pre-release build of this clone at <name> (polvo optionally replaced), committed in a git repository of its own, as prerelease.yml makes it: { root, version, out }. */
+function preRelease(w, { name = "pre", polvoBody, n = 7, digest = DIGEST } = {}) {
+  const root = path.join(w.state, `${name}-clone`);
+  cpSync(path.join(ROOT, "deploy/workspace"), path.join(root, "deploy/workspace"), { recursive: true });
+  cpSync(path.join(ROOT, "deploy/sandcrab"), path.join(root, "deploy/sandcrab"), { recursive: true });
+  mkdirSync(path.join(root, "apps/api/src"), { recursive: true });
+  cpSync(path.join(ROOT, "apps/api/src/compose.ts"), path.join(root, "apps/api/src/compose.ts"));
+  if (polvoBody) writeFileSync(path.join(root, "deploy/workspace/polvo"), polvoBody, { mode: 0o755 });
+  const git = (...a) => {
+    const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "build");
+  const version = `${PRE_XYZ}-pre.${n}.g${git("rev-parse", "--short=12", "HEAD")}`;
+  const out = path.join(w.state, "release", `prerelease-${version}`);
+  mkdirSync(path.dirname(out), { recursive: true });
+  const r = releaseAssets([version, digest, SANDBOX_DIGEST, out], root);
+  assert.equal(r.status, 0, r.stderr);
+  return { root, version, out };
+}
+
+test("release-assets takes a pre-release version only when its commit is the checkout's HEAD", () => {
+  const w = world();
+  const { root, version, out } = preRelease(w);
+  assert.equal(keyValues(path.join(out, "install.sh")).DEFAULT_VERSION, version);
+  const other = version.replace(/g[0-9a-f]{12}$/, "g0123456789ab");
+  let r = releaseAssets([other, DIGEST, SANDBOX_DIGEST, path.join(w.base, "o1")], root);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /names commit 0123456789ab, but this checkout is at [0-9a-f]{12}/);
+  assert.ok(!existsSync(path.join(w.base, "o1")));
+  // Not a pre-release of the right shape, nor the API's version: refused as before.
+  for (const v of [`${PRE_XYZ}-pre.0.g${version.slice(-12)}`, `${PRE_XYZ}-rc.1`, `${PRE_XYZ}-pre.7.g${version.slice(-12).toUpperCase()}`]) {
+    r = releaseAssets([v, DIGEST, SANDBOX_DIGEST, path.join(w.base, "o2")], root);
+    assert.equal(r.status, 1, `${v}: ${r.stderr}`);
+    assert.match(r.stderr, /is not the clone's API_VERSION/);
+  }
+  // A copy that is no git checkout cannot prove its commit.
+  const copy = path.join(w.base, "nogit");
+  cpSync(root, copy, { recursive: true, filter: (p) => !p.includes(`${path.sep}.git`) });
+  r = releaseAssets([version, DIGEST, SANDBOX_DIGEST, path.join(w.base, "o3")], copy);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /not a git checkout/);
+});
+
+test("a pre-release's install.sh fetches prerelease-<version>/ and checks its signature against prerelease.yml on its branch", async () => {
+  const w = world();
+  gh(w);
+  const { version, out } = preRelease(w);
+  writeFileSync(path.join(out, "SHA256SUMS.sigstore.json"), "{}");
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--no-start", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(out, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(log(w), new RegExp(`^curl .*https://example\\.test/rel/prerelease-${esc(version)}/SHA256SUMS$`, "m"));
+  assert.match(log(w), new RegExp(`^curl .*https://example\\.test/rel/prerelease-${esc(version)}/SHA256SUMS\\.sigstore\\.json$`, "m"));
+  assert.doesNotMatch(log(w), /example\.test\/rel\/v9\.0\.0/);
+  assert.match(
+    log(w),
+    /^gh attestation verify \S+\/SHA256SUMS --repo polvera-org\/polvo-bot --bundle \S+ --signer-workflow polvera-org\/polvo-bot\/\.github\/workflows\/prerelease\.yml --source-ref refs\/heads\/v9\.0\.0 --deny-self-hosted-runners$/m,
+  );
+  assert.match(r.all, /signature verified: SHA256SUMS was signed by \.github\/workflows\/prerelease\.yml on the branch v9\.0\.0 of polvera-org\/polvo-bot/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+  // A release still checks image.yml on its tag (the M3 test covers it in full).
+  assert.ok(existsSync(path.join(w.dir, "polvo-update.path")) && existsSync(path.join(w.dir, "polvo-update.service")));
+});
+
+test("a pre-release this install.sh does not anchor (an upgrade, --version) is refused when gh cannot check its signature, unless --allow-unverified", () => {
+  // Anyone who can write to the repository can publish a prerelease-* release: no tag ruleset
+  // covers it, so its signature is what tells a build of the branch from one made up.
+  const w = world();
+  const { version } = preRelease(w);
+  const args = ["--yes", "--no-open", "--no-start", "--source", "release", "--version", version, "--digest", DIGEST];
+  // No gh, then a gh with no attestation command: refused, nothing installed.
+  let r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /a pre-release is installed only with its signature checked, and this machine cannot check it: gh 2\.49 or newer is needed/);
+  assert.match(r.all, /give install\.sh --allow-unverified/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  oldGh(w);
+  r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /a pre-release is installed only with its signature checked/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  // --allow-unverified: installed on the sums of its own install.sh, saying the signature was not checked.
+  r = run(w, [...args, "--allow-unverified"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: this gh \(gh version 2\.45\.0\) has no attestation command/);
+  assert.match(r.all, /match the checksums built into the release's own install\.sh and SHA256SUMS/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+});
+
+test("a pre-release's own install.sh, the file the owner checked, installs without gh, saying the signature was not checked", async () => {
+  const w = world();
+  const { version, out } = preRelease(w);
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--no-start", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(out, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: the GitHub CLI \(gh\) is not installed/);
+  assert.match(r.all, /match the checksums built into this install\.sh and SHA256SUMS/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+});
+
+test("a server install puts the polvo-update units in place, enables the path unit, and writes helper.env; a repair changes nothing", async () => {
+  const w = serverWorld();
+  const pa = await portArgs();
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  for (const u of ["polvo-update.path", "polvo-update.service"]) {
+    const f = path.join(w.root, "etc/systemd/system", u);
+    assert.deepEqual(readFileSync(f), readFileSync(path.join(ROOT, "deploy/workspace", u)), u);
+    assert.equal(mode(f), 0o644, u);
+  }
+  const l = log(w);
+  assert.ok(l.indexOf("systemctl daemon-reload\n") >= 0 && l.indexOf("systemctl daemon-reload\n") < l.indexOf("systemctl enable --now polvo-update.path\n"), l);
+  // The service at boot too (no --now: it runs when the path unit starts it).
+  assert.match(l, /^systemctl enable polvo-update\.service$/m);
+  const helperEnv = path.join(w.root, "var/lib/polvo-update/helper.env");
+  assert.equal(readFileSync(helperEnv, "utf8"), "schema=1\nchannel=1\nrepo=polvera-org/polvo-bot\n");
+  assert.equal(mode(helperEnv), 0o644);
+  assert.equal(mode(path.join(w.root, "var/lib/polvo-update")), 0o755);
+  // Before the start: polvo update-request would read a stack's install that exists.
+  assert.ok(l.indexOf("systemctl enable --now polvo-update.path") < l.indexOf("polvo start"), l);
+  clearLog(w);
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^systemctl daemon-reload$/m);
+  assert.match(log(w), /^systemctl enable --now polvo-update\.path$/m);
+  // A unit that cannot be enabled: no helper.env, one warning; the install goes on.
+  writeFileSync(path.join(w.state, "systemctl-fail"), "enable --now polvo-update.path");
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the polvo-update units could not be enabled .*updating from the app is off/);
+  assert.ok(!existsSync(helperEnv));
+});
+
+test("a server without systemd gets no units and no helper.env, with one warning; a dry run changes nothing", async () => {
+  const w = serverWorld({ systemd: false });
+  const pa = await portArgs();
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /no systemd here, so updating from the app is off; upgrade on the server: sudo polvo upgrade/);
+  assert.ok(!existsSync(path.join(w.root, "etc/systemd/system/polvo-update.path")));
+  assert.ok(!existsSync(path.join(w.root, "var/lib/polvo-update/helper.env")));
+  assert.doesNotMatch(log(w), /^systemctl /m);
+  const d = serverWorld();
+  r = srv(d, ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(path.join(d.root, "etc/systemd/system/polvo-update.path")));
+  assert.doesNotMatch(log(d), /^systemctl /m);
+});
+
+test("a status folder on another filesystem than /var/lib/polvo gets no units and no helper.env, with one warning: update-request would refuse every request", async () => {
+  const w = serverWorld();
+  // stat -c %d: /var/lib/polvo on device 1, /var/lib/polvo-update on the device in stat-upd-dev.
+  writeFileSync(
+    path.join(w.bin, "stat"),
+    `#!/bin/bash\n[ "$1 $2 $3" = "-c %d --" ] || exit 1\ncase $4 in\n  */var/lib/polvo) echo 1 ;;\n  */var/lib/polvo-update) cat "$STUB_STATE/stat-upd-dev" ;;\n  *) exit 1 ;;\nesac\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "2\n");
+  const pa = await portArgs();
+  const helperEnv = path.join(w.root, "var/lib/polvo-update/helper.env");
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /\/var\/lib\/polvo-update is on another filesystem than \/var\/lib\/polvo, so updating from the app is off; upgrade on the server: sudo polvo upgrade/);
+  assert.ok(!existsSync(helperEnv));
+  assert.ok(!existsSync(path.join(w.root, "etc/systemd/system/polvo-update.path")));
+  assert.doesNotMatch(log(w), /^systemctl enable .*polvo-update/m);
+  // On the same filesystem: the units and helper.env, as on any server.
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "1\n");
+  clearLog(w);
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^systemctl enable --now polvo-update\.path$/m);
+  assert.ok(existsSync(helperEnv));
+  // Moved to a disk of its own later: the helper.env of before is removed.
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "2\n");
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /is on another filesystem than \/var\/lib\/polvo, so updating from the app is off/);
+  assert.ok(!existsSync(helperEnv));
+});
+
+/** The server stand-in as a polvo that knows pre-releases (release_tag), logging how it was run. */
+const POLVO_STANDIN_PRE = POLVO_STANDIN.replace(
+  "case $1 in\n",
+  'release_tag() { :; }\n[ "$1" != upgrade ] || printf \'bridge self=%s home=%s installer=%s\\n\' "$0" "${POLVO_HOME-}" "${POLVO_UPGRADE_INSTALLER-}" >>"$S/log"\ncase $1 in\n',
+);
+
+test("first switch: a 0.4.0-style server (its polvo predates pre-releases) runs the pre-release's install.sh, which hands the upgrade to its own checked polvo and install.sh", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  assert.ok(!readFileSync(path.join(w.dir, "bin/polvo"), "utf8").includes("release_tag() {"), "the installed stand-in must look old");
+  const { version, out } = preRelease(w, { polvoBody: POLVO_STANDIN_PRE });
+  clearLog(w);
+  let r = srv(w, [], { cmd: path.join(out, "install.sh") });
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(l, new RegExp(`^polvo upgrade ${esc(version)} --digest ${DIGEST}$`, "m"));
+  const m = l.match(/^bridge self=(\S+) home=(\S+) installer=(\S+)$/m);
+  assert.ok(m, l);
+  assert.equal(m[2], w.dir);
+  assert.equal(path.dirname(m[1]), path.dirname(m[3]));
+  assert.match(path.basename(path.dirname(m[1])), /^\.bridge\./);
+  assert.equal(path.dirname(path.dirname(m[1])), w.dir);
+  assert.match(l, new RegExp(`^curl .*example\\.test/rel/prerelease-${esc(version)}/polvo$`, "m"));
+  assert.deepEqual(readdirSync(w.dir).filter((f) => f.startsWith(".bridge.")), [], "the bridge folder was left");
+  assert.match(r.all, /the installed polvo predates pre-releases/);
+  // A changed polvo on the release is refused before anything runs.
+  writeFileSync(path.join(out, "polvo"), `${POLVO_STANDIN_PRE}\n# changed\n`);
+  clearLog(w);
+  r = srv(w, [], { cmd: path.join(out, "install.sh") });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /polvo does not match the checksum built into this install\.sh/);
+  assert.doesNotMatch(log(w), /^polvo upgrade/m);
+  // An installed polvo that knows pre-releases runs the upgrade itself, as for a release.
+  writeFileSync(path.join(w.dir, "bin/polvo"), POLVO_STANDIN_PRE, { mode: 0o700 });
+  const fresh = preRelease(w, { name: "pre2", polvoBody: POLVO_STANDIN_PRE, n: 8 });
+  clearLog(w);
+  r = srv(w, [], { cmd: path.join(fresh.out, "install.sh") });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), new RegExp(`^bridge self=${esc(path.join(w.dir, "bin/polvo"))} home=\\S* installer=$`, "m"));
+});
+
+/** A `run: |` block of a named step in prerelease.yml, run as GitHub runs a `shell: bash` step, with a stub gh. */
+function preStep(name, { gh, env }) {
+  const yml = readFileSync(path.join(ROOT, ".github/workflows/prerelease.yml"), "utf8");
+  const m = yml.match(new RegExp(`- name: ${name}\\n[\\s\\S]*?\\n {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`));
+  assert.ok(m, `the step ${name} has no run block`);
+  const script = m[1]
+    .split("\n")
+    .map((l) => l.slice(10))
+    .join("\n");
+  const base = mkdtempSync(path.join(TMP, "pre-step-"));
+  const bin = path.join(base, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "gh"), gh(base), { mode: 0o755 });
+  const r = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    env: {
+      PATH: `${bin}:${realTools()}`,
+      RUNNER_TEMP: base,
+      GITHUB_STEP_SUMMARY: path.join(base, "summary"),
+      GITHUB_REPOSITORY: "polvera-org/polvo-bot",
+      IMAGE: "ghcr.io/polvera-org/polvo",
+      TEMPLATE: "ghcr.io/polvera-org/polvo-isolation",
+      ...env(base),
+    },
+    encoding: "utf8",
+  });
+  const logFile = path.join(base, "gh.log");
+  return { ...r, base, gh: existsSync(logFile) ? readFileSync(logFile, "utf8") : "" };
+}
+
+test("prerelease.yml creates prerelease-<version> on the commit, as a pre-release that is never latest, with the warning and both install commands", () => {
+  const version = "0.5.0-pre.1287.g3f2a9c1b7d04";
+  const sha = "3f2a9c1b7d04" + "0".repeat(28);
+  const r = preStep("Create the pre-release", {
+    gh: (base) => `#!/bin/bash\nprintf '%s\\n' "$*" >>"${base}/gh.log"\nfor a; do [ "$p" = --notes-file ] && cp "$a" "${base}/notes"; p=$a; done\n`,
+    env: (base) => {
+      mkdirSync(path.join(base, "release"));
+      writeFileSync(path.join(base, "release/SHA256SUMS"), `${"0".repeat(64)}  install.sh\n`);
+      writeFileSync(path.join(base, "release/install.sh"), "");
+      return { VERSION: version, BUILD: "3f2a9c1b7d04", BRANCH: "v0.5.0", SHA: sha, DIGEST, SANDBOX_DIGEST, BUNDLE: "" };
+    },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const call = r.gh.trim();
+  assert.match(call, new RegExp(`^release create prerelease-${version.replace(/\./g, "\\.")} --repo polvera-org/polvo-bot --target ${sha} --prerelease --latest=false `));
+  assert.doesNotMatch(call, /--draft|--verify-tag/);
+  const notes = readFileSync(path.join(r.base, "notes"), "utf8");
+  assert.match(notes, /Pre-releases contain in-flight features that are guaranteed to introduce more bugs to your experience\. Stick to the official releases if you want the most stable version of Polvo\./);
+  assert.ok(notes.includes("sudo polvo upgrade --branch v0.5.0 --sha 3f2a9c1b7d04"), notes);
+  assert.ok(notes.includes(`releases/download/prerelease-${version}/install.sh`), notes);
+  assert.ok(notes.includes("--signer-workflow polvera-org/polvo-bot/.github/workflows/prerelease.yml --source-ref refs/heads/v0.5.0"), notes);
+  assert.ok(notes.includes(DIGEST) && notes.includes(SANDBOX_DIGEST), notes);
+});
+
+test("prerelease.yml's prune keeps the newest 5 builds per branch, none 14 days after the release, and deletes their images", () => {
+  const day = 86_400_000;
+  const iso = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const pre = (xyz, n) => `prerelease-${xyz}-pre.${n}.g${n.toString(16).padStart(12, "0")}`;
+  // 0.5.0: 7 builds, not released; 0.4.0: 2 builds, released 20 days ago; 0.6.0: 1, released 3 days ago.
+  const tags = [
+    ...[11, 3, 9, 5, 7, 2, 10].map((n) => pre("0.5.0", n)),
+    pre("0.4.0", 1),
+    pre("0.4.0", 4),
+    pre("0.6.0", 1),
+    "v0.4.0",
+    "v0.4.0-rc.1",
+    "prerelease-junk",
+  ];
+  const gh = (base) => String.raw`#!/bin/bash
+printf '%s\n' "$*" >>"${base}/gh.log"
+case "$*" in
+  "api --paginate repos/polvera-org/polvo-bot/releases?per_page=100 --jq .[].tag_name") printf '%s\n' ${tags.join(" ")} ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/v0.4.0 --jq .published_at") echo "${iso(20 * day)}" ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/v0.6.0 --jq .published_at") echo "${iso(3 * day)}" ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/"*) echo '{"message":"Not Found"}' >&2; exit 1 ;;
+  "release delete "*) exit 0 ;;
+  "api --paginate orgs/polvera-org/packages/container/polvo/versions"*) echo 101 ;;
+  "api --paginate orgs/polvera-org/packages/container/polvo-isolation/versions"*) echo "denied" >&2; exit 1 ;;
+  "api -X DELETE "*) exit 0 ;;
+esac
+`;
+  const r = preStep("Prune old pre-releases", { gh, env: () => ({ GH_TOKEN: "x", OWNER: "polvera-org", KEEP: "5", FINAL_DAYS: "14" }) });
+  assert.equal(r.status, 0, r.stderr);
+  const deleted = [...r.gh.matchAll(/^release delete (\S+) --repo polvera-org\/polvo-bot --cleanup-tag --yes$/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(deleted, [pre("0.4.0", 1), pre("0.4.0", 4), pre("0.5.0", 2), pre("0.5.0", 3)].sort());
+  assert.match(r.gh, /^api -X DELETE orgs\/polvera-org\/packages\/container\/polvo\/versions\/101$/m);
+  // A package that does not grant the repository Admin: a warning, the image kept, the step green.
+  assert.match(r.stdout, /::warning::cannot list the versions of the package polvo-isolation/);
+});
+
+test("first switch: the bridge runs the very install.sh the owner checked and ran, never a second download; piped, it asks for the file first", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  const { version, out } = preRelease(w, { polvoBody: POLVO_STANDIN_PRE });
+  // The checked file, run from disk; the release's install.sh on the server is then changed, its
+  // stamped lines kept: the bridge never fetches it.
+  const checked = path.join(w.base, "checked-install.sh");
+  cpSync(path.join(out, "install.sh"), checked);
+  writeFileSync(path.join(out, "install.sh"), `${readFileSync(checked, "utf8")}\nprintf 'TAMPERED %s\\n' "$*" >>"$STUB_STATE/log"\n`);
+  clearLog(w);
+  let r = srv(w, [], { cmd: checked });
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  assert.doesNotMatch(l, /^TAMPERED /m);
+  assert.doesNotMatch(l, new RegExp(`^curl .*prerelease-${version.replace(/[.]/g, "\\.")}/install\\.sh$`, "m"));
+  const m = l.match(/^bridge self=\S+ home=\S+ installer=(\S+)$/m);
+  assert.ok(m, l);
+  // Piped (curl … | sudo bash): no file to hand over, so it stops and says to download it first.
+  clearLog(w);
+  r = srv(w, [], { cmd: checked, piped: true, cwd: w.base });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /download install\.sh first \(curl -fsSLO \S+\/prerelease-\S+\/install\.sh\) and run sudo bash install\.sh/);
+  assert.doesNotMatch(log(w), /^polvo upgrade|^bridge /m);
 });

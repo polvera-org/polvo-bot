@@ -12,6 +12,25 @@
   does pi: on such a server an agent that works without asking cannot use pi yet, and its plugin
   page says so (#345).
 
+### Server install
+
+- **Pre-releases of the next version.** Every change to a version branch (`v0.5.0`) is built,
+  tested and signed as a pre-release, `prerelease-<version>` on GitHub with images tagged
+  `<version>` (`0.5.0-pre.<N>.g<commit>`), by the new `.github/workflows/prerelease.yml`; the newest
+  5 per branch are kept. `sudo polvo upgrade --branch v0.5.0 [--sha <commit>]` installs one, with
+  the same backup, checks and rollback as a release, except that its signature must be checked
+  (`gh` 2.49 or newer on the server); from a pre-release, an older version is
+  refused (exit 14) and the way back is the backup. A server on 0.4.0 switches once by running the
+  build's own `install.sh`. `polvo upgrade` now ends with its own exit codes: 12 rolled back, 13
+  no such build, 14 forward only (a rollback was 1).
+- **The server side of updates from the app.** A server install puts the `polvo-update` systemd
+  units in place: when a request is written to `/var/lib/polvo/ops/upgrade/request`,
+  `polvo update-request` runs the upgrade as root and reports its progress in
+  `/var/lib/polvo-update/status.json`, read-only in the container. The app's update screen that
+  writes the request comes in a later change; until then a request is written by hand. Not
+  installed when `/var/lib/polvo-update` is on another filesystem than `/var/lib/polvo`.
+  `/api/about` names the build (`build`, the commit) and reports a pre-release's version.
+
 ### Contributing
 
 - **`dev` is retired; work goes into the version branch.** Feature branches are cut from the
