@@ -153,7 +153,12 @@ describe("isBlockedManagementPath", () => {
       "/api/v1/workspaces/w1/members",
     ])
       expect(isBlockedManagementPath("openrouter", p), p).toBe(true);
-    for (const p of ["/v1/files", "/v1/files/f1/content", "/v1/fine_tuning/jobs", "/dashboard/billing/usage"])
+    for (const p of [
+      "/v1/files",
+      "/v1/files/f1/content",
+      "/v1/fine_tuning/jobs",
+      "/dashboard/billing/usage",
+    ])
       expect(isBlockedManagementPath("openai", p), p).toBe(true);
   });
 
@@ -195,9 +200,10 @@ describe("isProxyRouteAllowed", () => {
     // `/v1/*` would cover every account path the block list does not name.
     for (const route of ["GET /v1/*", "GET /*", "POST /api/*"])
       for (const p of ["/v1/models", "/v1/chat/completions", "/v1/models/x", "/api/v1/x"])
-        expect(isProxyRouteAllowed("openai", route.split(" ")[0]!, p, [route]), `${route} ${p}`).toBe(
-          false,
-        );
+        expect(
+          isProxyRouteAllowed("openai", route.split(" ")[0]!, p, [route]),
+          `${route} ${p}`,
+        ).toBe(false);
     expect(isProxyRouteAllowed("openai", "GET", "/v1/models/x", ["GET /v1/models/*"])).toBe(true);
     expect(isProxyRouteAllowed("openrouter", "GET", "/api/v1/x", ["GET /api/v1/*"])).toBe(true);
   });

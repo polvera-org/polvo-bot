@@ -218,7 +218,8 @@ export function isProxyRouteAllowed(
     const path = route.slice(space + 1).trim();
     if (path.endsWith("/*")) {
       const prefix = path.slice(0, -1);
-      if (prefix.split("/").filter(Boolean).length < PROXY_ROUTE_WILDCARD_MIN_SEGMENTS) return false;
+      if (prefix.split("/").filter(Boolean).length < PROXY_ROUTE_WILDCARD_MIN_SEGMENTS)
+        return false;
       return pathname.startsWith(prefix) && pathname.length > prefix.length;
     }
     return path === pathname;
