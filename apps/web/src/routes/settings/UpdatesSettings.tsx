@@ -198,7 +198,7 @@ function Prereleases({
           <NavRow
             label="Commit"
             value={
-              <a href={newest.commitUrl} target="_blank" rel="noreferrer">
+              <a className="polvo-link" href={newest.commitUrl} target="_blank" rel="noreferrer">
                 {shortBuild(newest.sha)}
               </a>
             }
