@@ -47,6 +47,8 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   POLVO_ANTIGRAVITY_BIN: "plain",
   POLVO_AUTH_RATE_LIMIT: "plain",
   POLVO_AUTONOMY: "plain",
+  // The commit the image was built from (deploy/workspace/Dockerfile), reported by /api/about.
+  POLVO_BUILD: "plain",
   POLVO_BUILD_PATH: "plain",
   POLVO_CHECK_TIMEOUT_MS: "plain",
   POLVO_CLAUDE_ACP_BIN: "plain",
@@ -70,6 +72,8 @@ export const POLVO_SETTINGS: Readonly<Record<string, "plain" | "secret">> = {
   POLVO_HARNESS_CHECK_UID: "plain",
   POLVO_HARNESS_LOGIN_UID: "plain",
   POLVO_HOST: "plain",
+  // The version the image was built as (deploy/workspace/Dockerfile), reported by /health.
+  POLVO_IMAGE_VERSION: "plain",
   POLVO_ISOLATION: "plain",
   POLVO_LOG_LEVEL: "plain",
   POLVO_MAX_RUNS: "plain",

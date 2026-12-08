@@ -167,6 +167,7 @@ describe.skipIf(!reachable)("auth and setup", () => {
     // Host-level routes need no space.
     expect((await w.call("GET", "/api/about", { cookie })).json()).toEqual({
       version: "0.0.0-test",
+      build: null,
       isolation: "none",
       host: "The test runner",
       demo: false,

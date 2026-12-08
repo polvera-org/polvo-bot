@@ -16,6 +16,15 @@ Tagging and publishing are the maintainers' to do.
   check, which is no gate. `release` and the tag ruleset are in place; `release-push` is new with
   the single-approval flow and not yet confirmed to exist: create it, with its `v*` rule, before
   the next tag.
+- **`prerelease` exists before a version branch builds.** In Settings, Environments: `prerelease`
+  with deployments limited to branches `v*.*.*` and no reviewers. It runs every job of
+  [`prerelease.yml`](../.github/workflows/prerelease.yml) that pushes or publishes (see
+  [Pre-releases](#pre-releases)).
+- **A version branch changes only by pull request with `ci ok`.** Its ruleset requires a pull
+  request and the `ci ok` check, only maintainers (admins, maintainers, the owner) can create a
+  `v*.*.*` branch, and no bot bypasses it. Every push to it builds a pre-release that a server
+  installs as root, so nothing lands there without passing the checks. Unlike a release, it needs no
+  reviewer's approval: only install a pre-release you are willing to test.
 - **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
   image is already tagged, and the tag ruleset refuses moving or deleting a `v*` tag.
 - **A version with a pre-release part** (`0.2.0-rc.1`) is published as a pre-release.
@@ -49,6 +58,36 @@ then: cut v0.6.0 from main, make it the default branch, delete the branch v0.5.0
   release pull request, this repository's default branch into `main`, checks nothing of its own (scope mode skip),
   because its head already carries the version branch's push run; step 2 below is the full check.
   Any other pull request into `main`, a patch branch's included, is checked.
+
+## Pre-releases
+
+Every push to a version branch that changes more than docs builds that commit as a pre-release:
+[`.github/workflows/prerelease.yml`](../.github/workflows/prerelease.yml) builds and tests both
+images through [`image-build.yml`](../.github/workflows/image-build.yml) (the jobs `image.yml`
+uses), tags them `<version>`, signs them, and publishes the GitHub pre-release
+`prerelease-<version>` with the files `install.sh` fetches, signed by `prerelease.yml` on
+`refs/heads/v<X.Y.Z>`. No approval: the owner approves a build when they install it.
+
+- **The version** is `X.Y.Z-pre.<N>.g<commit>`: the branch's version, the number of commits on the
+  branch (it only grows: the branch refuses non-fast-forward pushes), and the commit's 12 hex. It
+  sorts after the previous release and before `X.Y.Z` and its candidates.
+- **The tag is `prerelease-<version>`**, not `v...`: outside the `v*` tag ruleset, never
+  `releases/latest`, never in the list `polvo upgrade` with no version reads.
+- **Install one** on a server: `sudo polvo upgrade --branch v0.5.0` (the newest build) or
+  `--sha <commit>` (that build); the release notes give both commands. A server whose `polvo`
+  predates pre-releases (0.4.0) runs the build's own `install.sh` once
+  ([deploy/workspace/README.md, "Pre-releases"](../deploy/workspace/README.md#pre-releases)).
+- **Forward only.** An install on a pre-release upgrades to newer builds and then to the release;
+  going back is a restore of the backup taken before the upgrade.
+- **Pruning.** The newest 5 builds per branch are kept; 14 days after `vX.Y.Z` is released none of
+  its builds is. The `prune` job runs after each build, weekly, and by hand (Actions, Pre-release,
+  Run workflow, "prune only"). It deletes the releases and their tags, and the image versions when
+  each package (`polvo`, `polvo-isolation`) grants this repository the Admin role (Package
+  settings, Manage Actions access); without that it warns and keeps the images.
+- **After the release** the version branch is deleted (step 6 below): its builds stop, and the
+  prune removes them 14 days after the release.
+- **A half-published build** (a run that broke off after publishing part of it) fails the next run
+  of that commit and names what to delete; a fully published one is a no-op.
 
 ## Steps
 
@@ -91,8 +130,8 @@ and no next version branch: the final release follows on the same branch.
    git tag v<version> refs/remotes/origin/main
    git push origin refs/tags/v<version>
    ```
-5. **Approve `publish`.** It is the run's one approval. `build` (amd64, arm64), `template` and
-   `release` run in the `release-push` environment (tags `v*` only, no reviewers); `publish` runs in
+5. **Approve `publish`.** It is the run's one approval. `build` (amd64, arm64), `template` (both
+   in `image-build.yml`, which `image.yml` calls) and `release` run in the `release-push` environment (tags `v*` only, no reviewers); `publish` runs in
    `release`, which needs a reviewer's approval. It waits until both architectures and the template
    are built and tested, and nothing is tagged before it. (For 0.1.0-rc.2, when every job was in
    `release`, the run took about 7 minutes and three approvals. The single approval with a release

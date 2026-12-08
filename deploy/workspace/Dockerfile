@@ -312,6 +312,12 @@ CMD ["serve"]
 # ── app: the runtime with the built app ───────────────────────────────────────────────────────
 FROM base AS app
 ARG POLVO_BUILD=
+# The version this image was built as: a release's equals API_VERSION, a pre-release's is
+# X.Y.Z-pre.<N>.g<commit> (.github/workflows/image-build.yml passes both). The API reports it
+# (/health, /api/about) and POLVO_BUILD as the build; empty means API_VERSION and no build.
+ARG POLVO_IMAGE_VERSION=
+ENV POLVO_IMAGE_VERSION=$POLVO_IMAGE_VERSION \
+    POLVO_BUILD=$POLVO_BUILD
 LABEL org.opencontainers.image.title="polvo" \
       org.opencontainers.image.description="Polvo workspace: the API, web app and agent harness host" \
       org.opencontainers.image.source="https://github.com/polvera-org/polvo-bot" \

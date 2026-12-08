@@ -199,6 +199,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.get("/api/about", { config: none, schema: { response: { 200: aboutSchema } } }, (): AboutDto => ({
     version: deps.version,
+    build: deps.config.build,
     isolation: deps.config.sandcrab ? "sandcrab" : deps.config.isolation === "users" ? "user" : "none",
     host: deps.hostLabel ?? "This computer",
     demo: false,

@@ -18,6 +18,9 @@
 #   (after a reboot polvo may start before sandcrab-server; the server then uses that directory).
 #   Mounted on top of the /run tmpfs of compose.yaml, like /run/polvo-tmp. No extra group: the
 #   socket's group is polvo's own gid.
+# - The update status folder /var/lib/polvo-update (deploy/workspace/README.md, "Updates from the
+#   app"): root's, written only by `polvo update-request` on the host, read-only here at
+#   /run/polvo-update, like the Sandcrab socket folder. Created by Docker when missing.
 # - POLVO_ISOLATION from .env: `users` (the default) or `sandcrab` (harness runs in Sandcrab
 #   sandboxes, apps/api/src/config/sandcrab.ts). The API refuses `none` inside the container.
 services:
@@ -38,6 +41,12 @@ services:
       - type: bind
         source: /run/sandcrab-server
         target: /run/sandcrab-server
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /var/lib/polvo-update
+        target: /run/polvo-update
         read_only: true
         bind:
           create_host_path: true

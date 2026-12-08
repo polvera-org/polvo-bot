@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # release-assets.sh: the files a release attaches for install.sh's `--source release`, built from
 # this clone (README.md in this folder, "Releases"). .github/workflows/image.yml runs it once the
-# images are published, then signs the result (a GitHub artifact attestation) and attaches it to a
-# release; the stub tests (scripts/workspace-install.test.mjs) run it too.
+# images are published (.github/workflows/prerelease.yml for a pre-release build), then signs the
+# result (a GitHub artifact attestation) and attaches it to a release; the stub tests
+# (scripts/workspace-install.test.mjs) run it too.
 #
 #   deploy/workspace/release-assets.sh <version> <sha256:digest> <sha256:sandbox digest> <out dir>
 #
@@ -42,7 +43,15 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 installer=$root/deploy/workspace/install.sh
 [ -f "$installer" ] || die "run it from a polvo clone"
 api=$(sed -n 's/^const API_VERSION = "\([^"]*\)";$/\1/p' "$root/apps/api/src/compose.ts")
-[ "$api" = "$version" ] || die "version $version is not the clone's API_VERSION ($api)"
+# A release is the clone's API_VERSION. A pre-release build (.github/workflows/prerelease.yml),
+# X.Y.Z-pre.<commits>.g<commit>, names its commit: it must be this clone's HEAD, so a pre-release
+# name is never stamped onto another commit's files.
+pre_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-pre\.([1-9][0-9]*)\.g([0-9a-f]{12})$'
+if [ "$api" != "$version" ]; then
+  [[ $version =~ $pre_re ]] || die "version $version is not the clone's API_VERSION ($api), nor a pre-release build of this commit (X.Y.Z-pre.<N>.g<12 hex of HEAD>)"
+  head=$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null) || die "version $version is a pre-release build, and $root is not a git checkout to check its commit against"
+  [ "${BASH_REMATCH[5]}" = "$head" ] || die "version $version names commit ${BASH_REMATCH[5]}, but this checkout is at $head"
+fi
 
 sha256_of() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 

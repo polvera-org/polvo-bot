@@ -38,6 +38,8 @@ export type BudgetPatch = z.input<typeof budgetPatch>;
 /** Facts about this install, for Settings › About. */
 export const aboutSchema = z.object({
   version: z.string(),
+  /** The commit the running image was built from (12 hex), or null (a build from a checkout). */
+  build: z.string().nullable(),
   /**
    * `none` = agents run as the current user of this machine (development); `user` = per-space OS
    * users; `sandcrab` = per-space OS users, each harness run in a Sandcrab sandbox of its own.

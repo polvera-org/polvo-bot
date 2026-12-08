@@ -183,6 +183,14 @@ export function sidePorts(env: Env): SidePorts {
 const API_VERSION = "0.4.0";
 
 /**
+ * The version /health and /api/about report: the one given (tests), else the one the image was
+ * built as (`POLVO_IMAGE_VERSION`: a pre-release's image is not `API_VERSION`), else `API_VERSION`.
+ */
+export function runningVersion(config: Pick<ApiConfig, "imageVersion">, given?: string): string {
+  return given ?? config.imageVersion ?? API_VERSION;
+}
+
+/**
  * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
  * then the process pool. SQLite: opening migrates the landlord; each space file on first use.
  */
@@ -512,7 +520,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     harnessInstaller,
     harnessLogin,
     harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),
-    version: opts.version ?? API_VERSION,
+    version: runningVersion(config, opts.version),
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);

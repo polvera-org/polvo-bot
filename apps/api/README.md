@@ -131,6 +131,8 @@ with code 3, "polvo could not start".
 | `POLVO_HARNESS_AUTO_INSTALL` | harness recipe ids, comma-separated: `claude`, `claude-acp`, `cursor`, `codex`, `antigravity`, `crabagent`, `pi`. Container only | not an id's shape: problem. An id no recipe has: warning at start |
 | `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
 | `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
+| `POLVO_IMAGE_VERSION` | the version the image was built as (`deploy/workspace/Dockerfile` sets it from its build argument), reported by `/health` and `/api/about` in place of the API's own version; a pre-release's is `X.Y.Z-pre.<N>.g<commit>`. Unset or empty: the API's own version | |
+| `POLVO_BUILD` | the commit the image was built from, 12 hex (`deploy/workspace/Dockerfile` sets it from its build argument), reported as `/api/about`'s `build`. Unset or empty: `null` | |
 | `POLVO_SLACK_API_BASE` | the Slack plugin's API base (tests: its fake). Unset: slack.com | |
 | `POLVO_ELEVENLABS_API_BASE` | the Voice calls plugin's ElevenLabs API base (dev and tests: its fake). Unset: api.elevenlabs.io. The plugin is also handed `POLVO_VOICE_URL` | |
 | `POLVO_GITHUB_API_BASE`, `POLVO_GITHUB_GIT_BASE` | `http(s)://` URL, trailing `/` removed. Dev and test setups only (a fake GitHub); never set them on an install. Plain http to the git base is allowed only to a loopback address outside production | not an `http(s)://` URL: problem |

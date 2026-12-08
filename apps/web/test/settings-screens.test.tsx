@@ -104,12 +104,12 @@ describe("settings: plain helpers", () => {
   });
 
   it("says in plain words where it runs and what that means", () => {
-    expect(safetyText({ version: "1", isolation: "none", host: "This Mac", demo: false })).toMatch(
+    expect(safetyText({ version: "1", build: null, isolation: "none", host: "This Mac", demo: false })).toMatch(
       /run on this machine as you.*POLVO_ISOLATION=none/,
     );
-    expect(safetyText({ version: "1", isolation: "none", host: "x", demo: true })).toMatch(/demo/i);
-    expect(safetyText({ version: "1", isolation: "user", host: "x", demo: false })).toMatch(/their own user/);
-    expect(safetyText({ version: "1", isolation: "sandcrab", host: "x", demo: false })).toMatch(
+    expect(safetyText({ version: "1", build: null, isolation: "none", host: "x", demo: true })).toMatch(/demo/i);
+    expect(safetyText({ version: "1", build: null, isolation: "user", host: "x", demo: false })).toMatch(/their own user/);
+    expect(safetyText({ version: "1", build: null, isolation: "sandcrab", host: "x", demo: false })).toMatch(
       /their own user.*a sandbox of its own/,
     );
   });

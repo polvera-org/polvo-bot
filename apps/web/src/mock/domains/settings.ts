@@ -230,6 +230,7 @@ export const routes = [
   // Host-level: the same for every space.
   route("GET", "/about", (): AboutDto => ({
     version: "0.1.0-demo",
+    build: null,
     isolation: "none",
     host: "This browser",
     demo: true,
