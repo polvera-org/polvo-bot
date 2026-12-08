@@ -19,6 +19,7 @@ import {
   tokensCost,
   wouldExceed,
 } from "../../src/index.js";
+import { afterAttempt } from "../../src/runs/ctx.js";
 
 const models: HarnessModel[] = [
   {
@@ -260,11 +261,38 @@ describe("caps and the run meter", () => {
     expect(m.setOwn(40_000, true, "tokens").ownMicrousd).toBe(40_000); // the harness's tokens
     expect(m.setOwn(30_000, true, "tokens").ownMicrousd).toBe(40_000);
     expect(m.setOwn(35_000, false, "reported").ownMicrousd).toBe(35_000); // what it was billed
-    expect(m.setOwn(50_000, true, "engine").ownMicrousd).toBe(35_000); // never back to a guess
+    expect(m.setOwn(30_000, true, "engine").ownMicrousd).toBe(35_000); // a lower guess never lowers it
     expect(m.setOwn(36_000, false, "reported")).toMatchObject({
       ownMicrousd: 36_000,
       spentMicrousd: 36_000,
+      estimated: false,
     });
+    // A worse source only raises the figure (a fresh-chat retry on top of a billed attempt).
+    expect(m.setOwn(50_000, true, "engine")).toMatchObject({
+      ownMicrousd: 50_000,
+      estimated: true,
+    });
+  });
+
+  it("after a fresh-chat retry the cap still sees the second attempt's guess", () => {
+    const capped: number[] = [];
+    const m = createRunMeter({ capMicrousd: 100_000, onCap: (s) => capped.push(s.spentMicrousd) });
+    const first = createCostEstimator({ models, model: "small" });
+    first.observe({ kind: "cost", microusd: 20_000, mode: "total", estimated: false });
+    const s1 = first.snapshot();
+    expect(m.setOwn(s1.costMicrousd, s1.estimated, s1.tier).ownMicrousd).toBe(20_000);
+
+    const retry = afterAttempt(s1, createCostEstimator({ models, model: "small" }));
+    retry.seed("p".repeat(40_000)); // 10,000 tokens a turn at 1 USD/MTok: 10,000 micro-USD
+    for (let n = 1; n <= 20 && capped.length === 0; n++) {
+      retry.observe({ kind: "turn", n });
+      const s = retry.snapshot();
+      expect(s.tier).toBe("engine");
+      m.setOwn(s.costMicrousd, s.estimated, s.tier);
+    }
+    expect(m.state()).toMatchObject({ capped: true, estimated: true });
+    expect(capped).toHaveLength(1);
+    expect(capped[0]).toBeGreaterThanOrEqual(100_000);
   });
 
   it("a cap reached on a guess stays reached when a better figure comes in lower", () => {

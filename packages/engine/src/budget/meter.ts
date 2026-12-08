@@ -5,7 +5,9 @@
 //
 // The run's own cost never goes down while it comes from the same source. A better source
 // replaces it, lower or not: the engine's guess from context growth gives way to the harness's
-// tokens, and both to what the harness says was billed. A cap reached on the guess stays reached.
+// tokens, and both to what the harness says was billed. A worse source only raises it (a retry's
+// fresh estimator on top of the first attempt's billed cost). A cap reached on the guess stays
+// reached.
 import { BUDGET_END, remaining } from "./caps.js";
 import type { CostTier } from "./estimate.js";
 
@@ -23,7 +25,7 @@ export interface MeterState {
 export interface RunMeter {
   /**
    * The run's own cost so far (absolute, as the estimator's snapshot gives it), from `tier`
-   * (default `engine`): a better tier replaces the figure, the same tier only raises it.
+   * (default `engine`): a better tier replaces the figure, the same or a worse tier only raises it.
    */
   setOwn(microusd: number, estimated: boolean, tier?: CostTier): MeterState;
   addTool(microusd: number): MeterState;
@@ -99,6 +101,12 @@ export function createRunMeter(o: RunMeterOptions): RunMeter {
         estimated = est;
       } else if (rank === ownRank) {
         own = Math.max(own, whole(microusd));
+        estimated ||= est;
+      } else if (whole(microusd) > own) {
+        // A worse source only raises the figure: a fresh-chat retry's estimator starts over at
+        // `engine` on top of the first attempt's reported cost (afterAttempt), and the cap must
+        // still see what the second attempt spends.
+        own = whole(microusd);
         estimated ||= est;
       }
       return settle();

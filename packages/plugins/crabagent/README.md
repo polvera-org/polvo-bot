@@ -354,7 +354,8 @@ must not add twice) and declares `cost: "exact"`, the only kind the base's event
 
 - `openrouter`: what OpenRouter says it billed. OpenRouter puts `usage.cost` in the last chunk of
   every streamed answer, and crabagent takes it over its own price table. polvo's model proxy
-  passes the answer through unchanged.
+  is meant to pass the answer through unchanged; that `usage.cost` arrives through it has not been
+  seen on a live run yet (below).
 - `anthropic`: crabagent's list-price figure from its own table, not a bill.
 
 crabagent sends `runCostUsd` only while every request of the session has a cost (`costKnown`);
@@ -374,8 +375,9 @@ from the context's growth, and the first figure from crabagent replaces that gue
 
 ### Checked against OpenRouter
 
-Not checked against a live run yet (#346): the run's stored tokens and cost, beside OpenRouter's
-generation stats for the same requests, go here once one is.
+Not checked against a live run yet. The fix for #346 is tested only against the fake ACP backend;
+a live OpenRouter run is still to do: its stored tokens and cost, beside OpenRouter's generation
+stats for the same requests, go here once one is.
 
 ## Tests
 

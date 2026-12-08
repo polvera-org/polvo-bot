@@ -19,7 +19,7 @@ import {
   hostSettings,
   profileOptions,
 } from "../src/plugin.js";
-import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER } from "../src/profile.js";
+import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER, capabilitiesOf } from "../src/profile.js";
 import { API_KEY } from "./support.js";
 
 const hosted = (config: Record<string, unknown> = {}, secrets: Record<string, string> = {}, env: Record<string, string> = {}) =>
@@ -131,6 +131,11 @@ describe("the manifest", () => {
     expect(manifest.settings!.fields.find((f) => f.key === "binaryPath")!.help).toBe(
       "Absolute path of `crabagent`. Empty: POLVO_CRABAGENT_BIN, else the one installed from this page.",
     );
+  });
+
+  it("says while off what it says while on: the default provider (OpenRouter) reports its cost", () => {
+    expect(capabilitiesOf("openrouter").cost).not.toBe("none");
+    expect(CRABAGENT_FACTS.contributes!().harnesses[0]).toMatchObject({ id: "crabagent", reportsCost: true });
   });
 
   it("says where the key is: the model proxy for the presets, the process only off it", () => {
