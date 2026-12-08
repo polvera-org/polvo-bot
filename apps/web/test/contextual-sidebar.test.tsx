@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH_KEY } from "../src/layout/sidebarWidth";
 import { sidebarOf } from "../src/layout/sidebars";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { currentSetting } from "../src/routes/settings/nav";
@@ -169,9 +170,104 @@ describe("contextual sidebar: on a phone nothing changes", () => {
     const { router } = renderApp("/settings", { ...polvera, viewport: "phone" });
     expect(await h1()).toHaveTextContent("Settings");
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+    expect(screen.queryByRole("separator", { name: "Resize the sidebar" })).toBeNull();
     await user.click(await screen.findByRole("link", { name: /^General/ }));
     expect(await h1()).toHaveTextContent("General");
     await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(path(router)).toBe("/settings"));
+  });
+});
+
+describe("contextual sidebar: resizing", () => {
+  // A 1440 px window, where the widest end is the fixed one (jsdom's own is 1024).
+  const jsdomWidth = window.innerWidth;
+  beforeEach(() => {
+    window.innerWidth = 1440;
+    // jsdom has no PointerEvent: without one a fired pointer event carries no button and no x.
+    if (typeof window.PointerEvent !== "function")
+      vi.stubGlobal(
+        "PointerEvent",
+        class extends MouseEvent {
+          pointerId: number;
+          constructor(type: string, init: PointerEventInit = {}) {
+            super(type, init);
+            this.pointerId = init.pointerId ?? 0;
+          }
+        },
+      );
+  });
+  afterEach(() => {
+    window.innerWidth = jsdomWidth;
+  });
+  const handle = () => screen.findByRole("separator", { name: "Resize the sidebar" });
+  const width = (el: HTMLElement) =>
+    (el.closest(".shell") as HTMLElement).style.getPropertyValue("--shell-side-w");
+
+  it("starts at the frame's width and tells assistive tech the limits", async () => {
+    renderApp("/", polvera);
+    const h = await handle();
+    expect(h).toHaveAttribute("aria-orientation", "vertical");
+    expect(h).toHaveAttribute("aria-valuemin", String(SIDEBAR_MIN));
+    expect(h).toHaveAttribute("aria-valuemax", String(SIDEBAR_MAX));
+    expect(h).toHaveAttribute("aria-valuenow", "320");
+    expect(h).toHaveAttribute("tabindex", "0");
+    expect(width(h)).toBe("");
+  });
+
+  it("the arrow keys widen and narrow it, and the width is kept on this device", async () => {
+    const user = userEvent.setup();
+    const app = renderApp("/", polvera);
+    const h = await handle();
+    h.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(h).toHaveAttribute("aria-valuenow", "352");
+    expect(width(h)).toBe("352px");
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("352");
+    await user.keyboard("{Home}");
+    expect(h).toHaveAttribute("aria-valuenow", String(SIDEBAR_MIN));
+    app.unmount();
+
+    // Next visit, the same width; and it is the same sidebar width in Settings.
+    renderApp("/settings/general", polvera);
+    expect(await handle()).toHaveAttribute("aria-valuenow", String(SIDEBAR_MIN));
+  });
+
+  it("dragging the edge sets the width inside the limits", async () => {
+    renderApp("/", polvera);
+    const h = await handle();
+    // jsdom lays nothing out: the sidebar starts at x = 0, so the pointer's x is the width.
+    fireEvent.pointerDown(h, { clientX: 320, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(h, { clientX: 400, pointerId: 1 });
+    expect(h).toHaveAttribute("aria-valuenow", "400");
+    fireEvent.pointerMove(h, { clientX: 50, pointerId: 1 });
+    expect(h).toHaveAttribute("aria-valuenow", String(SIDEBAR_MIN));
+    fireEvent.pointerMove(h, { clientX: 2000, pointerId: 1 });
+    expect(h).toHaveAttribute("aria-valuenow", String(SIDEBAR_MAX));
+    fireEvent.pointerUp(h, { clientX: 2000, pointerId: 1 });
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe(String(SIDEBAR_MAX));
+    // Moving after the release does nothing.
+    fireEvent.pointerMove(h, { clientX: 300, pointerId: 1 });
+    expect(h).toHaveAttribute("aria-valuenow", String(SIDEBAR_MAX));
+  });
+
+  it("never wider than 40% of a narrow window", async () => {
+    window.innerWidth = 1024;
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(SIDEBAR_MAX));
+    renderApp("/", polvera);
+    const h = await handle();
+    expect(h).toHaveAttribute("aria-valuemax", "409");
+    expect(h).toHaveAttribute("aria-valuenow", "409");
+    expect(width(h)).toBe("409px");
+  });
+
+  it("a double-click puts it back to the frame's width", async () => {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, "400");
+    renderApp("/", polvera);
+    const h = await handle();
+    expect(h).toHaveAttribute("aria-valuenow", "400");
+    fireEvent.doubleClick(h);
+    expect(h).toHaveAttribute("aria-valuenow", "320");
+    expect(width(h)).toBe("");
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
   });
 });

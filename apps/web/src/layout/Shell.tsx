@@ -1,7 +1,7 @@
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Fab, Icon, IconButton } from "@polvo/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { useKeepThreadsFresh, usePushPresence } from "../api";
@@ -15,8 +15,10 @@ import { MainDock, PlaceStrip } from "./MainDock";
 import { isRoot } from "./places";
 import { Roster } from "./Roster";
 import { ScreenReport } from "./ScreenReport";
+import { SidebarHandle } from "./SidebarHandle";
 import { SidebarRoot } from "./sidebarRoot";
 import { sidebarOf } from "./sidebars";
+import { useSidebarWidth } from "./sidebarWidth";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { TopBar } from "./TopBar";
 import { useKeepTabs } from "./useTabThreads";
@@ -45,7 +47,8 @@ const wantsFocus = (handle: unknown): boolean =>
  * The sidebar belongs to the place you are in (`sidebars.tsx`): on tablet and desktop a place with
  * a sidebar of its own (Settings) shows it under the band instead of the agents; every other
  * place, and the phone, shows the agents. The agents stay mounted, hidden, so coming back to them
- * finds them as they were.
+ * finds them as they were. Its right edge can be dragged to make it narrower or wider
+ * (`SidebarHandle`); the width is kept per device.
  *
  * A voice call lives here too (`LiveCallProvider`), above the routes, so it goes on wherever the
  * owner goes; away from its screen the call bar shows at the top of the chat list, or at the top
@@ -78,6 +81,8 @@ function Frame() {
   // The place's own sidebar, where there is room for one beside the page.
   const sidebar = phone ? null : sidebarOf(pathname);
   const sidebarRoot = sidebar && !(viewport === "tablet" && focus) ? sidebar.root : null;
+  const width = useSidebarWidth(viewport === "tablet" ? "tablet" : "desktop");
+  const [resizing, setResizing] = useState(false);
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
@@ -101,13 +106,22 @@ function Frame() {
     isRoot(pathname) && "shell--root",
     focus && "shell--focus",
     callOnTop && "shell--call-top",
+    resizing && "shell--resizing",
   ]
     .filter(Boolean)
     .join(" ");
   const newAgent = () => void navigate("/agents/new");
 
   return (
-    <div className={cls}>
+    <div
+      className={cls}
+      // A picked width only; without one the frame's own widths apply (layout.css).
+      style={
+        !phone && width.picked !== null
+          ? ({ "--shell-side-w": `${width.picked}px` } as CSSProperties)
+          : undefined
+      }
+    >
       {callOnTop ? <CallBar place="top" /> : null}
       <aside className="shell__roster" aria-label={sidebar?.label ?? "Chats"}>
         <header className="roster__bar">
@@ -137,6 +151,7 @@ function Frame() {
             <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
           </div>
         ) : null}
+        {phone ? null : <SidebarHandle width={width} onDragging={setResizing} />}
       </aside>
       {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
       {phone ? null : <TopBar contextRef={setBarSlot} />}
