@@ -247,9 +247,9 @@ function piArgs({ req, files, provider: p, session, from, mcpOn }: ArgsInput): s
 }
 
 /**
- * pi's env: the engine's, with pi offline, the run's credential (the proxy token, else the lent
- * key), the gate's grant and cwd, and the run's own HOME, except for a computer run, which keeps
- * the computer's (`files.home` null).
+ * pi's env: the engine's, with pi offline, the gate's grant, cwd and key file
+ * (`POLVO_GATE_KEY_FILE`; never the credential itself, #367), and the run's own HOME, except for a
+ * computer run, which keeps the computer's (`files.home` null).
  */
 function piEnv(i: { req: RunRequest; files: PiRunFiles; mcpOn: boolean }): Record<string, string> {
   const { req, files, mcpOn } = i;

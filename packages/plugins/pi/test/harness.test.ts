@@ -75,6 +75,17 @@ async function argsOf(r: RunRequest, h = harness()) {
 
 const valueOf = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 
+/** A refusal before anything starts: one fatal error, never retried, no process. */
+async function refusedBeforeSpawn(r: RunRequest, h: ReturnType<typeof harness>, code: string) {
+  const { events } = await collectRun(await h.start(r));
+  expect(events).toEqual([
+    { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
+  ]);
+  expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
+  await expect(h.prepare(r)).rejects.toMatchObject({ code });
+  expect(readdirSync(r.runDir)).toEqual([]);
+}
+
 describe("pi harness: capabilities", () => {
   it("as the spec freezes them", () => {
     expect(PI_CAPABILITIES).toEqual({
@@ -251,6 +262,22 @@ describe("pi harness: the env", () => {
     await collectRun(await harness().start(r));
     expect(loadedOf(r).commandEnv).not.toHaveProperty("OPENAI_API_KEY");
   });
+
+  it.each([
+    ["the proxy's token", { modelProxy: PROXY }, PROXY.token],
+    ["the lent key, no proxy", {}, API_KEY],
+    ["polvo's tools token", { mcp: MCP, modelProxy: PROXY }, MCP.token],
+  ])(
+    "%s in the run's env refuses the run before pi starts (#367)",
+    async (_l, over: Partial<RunRequest>, secret) => {
+      const r = req("reply", over, { LEAK: `x${secret}x` });
+      await expect(harness().prepare(r)).rejects.toMatchObject({
+        code: "refused_run",
+        message: expect.stringContaining("environment") as unknown,
+      });
+      await refusedBeforeSpawn(r, harness(), "refused_run");
+    },
+  );
 });
 
 describe("pi harness: the model credential reaches pi's requests, never its commands (#367)", () => {
@@ -321,16 +348,6 @@ describe("pi harness: a computer run", () => {
       env: { FAKE_PI_TOOL: "bash", FAKE_PI_TOOL_INPUT: JSON.stringify({ command: "git push" }) },
     });
   const gateOf = (r: RunRequest) => fakeRecord(r).find((x) => "gate" in x)?.gate;
-  /** A refusal before anything starts: one fatal error, never retried, no process. */
-  async function refusedBeforeSpawn(r: RunRequest, h: ReturnType<typeof harness>, code: string) {
-    const { events } = await collectRun(await h.start(r));
-    expect(events).toEqual([
-      { kind: "error", fatal: true, retry: false, message: expect.any(String) as unknown },
-    ]);
-    expect(existsSync(r.env.FAKE_PI_RECORD!)).toBe(false);
-    await expect(h.prepare(r)).rejects.toMatchObject({ code });
-    expect(readdirSync(r.runDir)).toEqual([]);
-  }
 
   it("launches with the engine's env unchanged: HOME, the agent's shims first, git, proxy, broker", async () => {
     const log = createMemoryLogger();

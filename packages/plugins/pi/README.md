@@ -250,8 +250,8 @@ env:
   for OpenAI, both for OpenRouter, whose Claude models pi's catalog puts on `anthropic-messages`)
   to `<runDir>/pi-key/key.json`, the run user's, 0600, and names the file in `POLVO_GATE_KEY_FILE`;
 - `gate.mjs`, when pi loads it (before any command can run), reads the file, removes it, drops
-  `POLVO_GATE_KEY_FILE` and every model credential variable (`POLVO_MODEL_PROXY_TOKEN`,
-  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GATE_DROPPED_ENV`) from pi's env,
+  `POLVO_GATE_KEY_FILE` and every model credential variable (`GATE_DROPPED_ENV`:
+  `POLVO_MODEL_PROXY_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) from pi's env,
   and sets the headers on every model request (`before_provider_headers`, which pi 1.8.0 runs for
   each request of the session's stream function, compaction's included) over models.json's
   placeholder key;
