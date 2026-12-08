@@ -4,7 +4,8 @@
 // run's broker): the branch's head, the pull request from it, the checks on its head.
 //
 // When: `observe` right after a computer run ends (the runner calls it), and about once a minute
-// for every row with pushed work and no ended pull request, of a folder its chat still has
+// for every row with pushed work and no ended pull request (or an ended one while the row still
+// counts commits not pushed, so a stale count heals, #222), of a folder its chat still has
 // (`listDueSessionWork`, least recently tried first, at most `batch` per space per round). A read
 // that writes nothing (nothing to read, an error) still stamps the row's `triedAt`, so a row that
 // keeps failing goes to the back and never fills the batch; `seenAt` stays its last good read,
