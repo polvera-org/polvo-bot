@@ -41,6 +41,7 @@ import { childrenRoutes } from "./modules/children/children.routes.js";
 import { reviewRoutes } from "./modules/review/review.routes.js";
 import { githubRoutes } from "./modules/github/github.routes.js";
 import { instanceRoutes } from "./modules/instance/instance.routes.js";
+import { updateRoutes } from "./modules/instance/update.routes.js";
 import { marketRoutes } from "./modules/market/market.routes.js";
 import { officeRoutes } from "./modules/office/office.routes.js";
 import { pagesOpenRoutes } from "./modules/pages/pages-open.routes.js";
@@ -181,6 +182,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   };
   const z = app.withTypeProvider<ZodTypeProvider>();
   instanceRoutes(z, ctx);
+  updateRoutes(z, ctx);
   spaceRoutes(z, ctx);
   accountRoutes(z, ctx);
   threadRoutes(z, ctx);

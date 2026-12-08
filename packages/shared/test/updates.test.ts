@@ -90,6 +90,9 @@ describe("update request", () => {
       { kind: "prerelease", branch: "v0.5.0", sha: "3F2A9C1B7D04" },
       { kind: "prerelease", branch: "v0.5.0", sha: "3f2a9c1b7d04\n" },
       { kind: "upgrade", version: "0.5.0" },
+      // Nothing beyond the fields: never a URL, repository or digest.
+      { kind: "prerelease", branch: "v0.5.0", sha: "3f2a9c1b7d04", url: "https://evil.test" },
+      { kind: "release", version: "0.5.0", digest: "sha256:00" },
     ])
       expect(updateRequestInput.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });

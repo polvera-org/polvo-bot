@@ -171,11 +171,11 @@ export const prereleaseListSchema = z.object({
 export type PrereleaseListDto = z.infer<typeof prereleaseListSchema>;
 
 /** `?refresh=1` asks GitHub again instead of answering from the last look. */
-export const updateQuery = z.object({ refresh: z.literal("1").optional() });
+export const updateQuery = z.object({ refresh: z.string().optional() });
 
 /** `POST /api/instance/update`. Every value fits the helper's line rule (`[A-Za-z0-9._-]{0,64}`). */
 export const updateRequestInput = z.discriminatedUnion("kind", [
-  z.object({
+  z.strictObject({
     kind: z.literal("release"),
     version: z
       .string()
@@ -183,7 +183,7 @@ export const updateRequestInput = z.discriminatedUnion("kind", [
       .regex(VERSION_RE)
       .refine((v) => !PRE_VERSION_RE.test(v), "A pre-release is installed by its branch and commit."),
   }),
-  z.object({
+  z.strictObject({
     kind: z.literal("prerelease"),
     branch: z.string().regex(VERSION_BRANCH_RE),
     sha: z.string().regex(SHA12_RE),

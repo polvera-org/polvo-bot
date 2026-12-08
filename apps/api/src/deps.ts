@@ -14,6 +14,7 @@ import type { Logger } from "pino";
 import type { ApiConfig } from "./config.js";
 import type { PushNotifier } from "./push/index.js";
 import type { SandcrabRuns } from "./sandcrab.js";
+import type { UpdateDeps } from "./updates.js";
 
 export type Assist = ReturnType<typeof createAssist>;
 
@@ -95,6 +96,11 @@ export interface ApiDeps {
    * keeps a login file in the space's state folder instead (Codex, Antigravity).
    */
   harnessLoginSlots?: Record<string, string | null>;
+  /**
+   * Where `/api/instance/update` looks (src/updates.ts). Absent (production): the global fetch, the
+   * clock, `STATUS_DIR` and `<dataDir>/ops/upgrade`. Tests point each at a stub or a temp folder.
+   */
+  updates?: Partial<UpdateDeps>;
   /** The app version, for `GET /about` and `GET /health`. */
   version: string;
   /** Where the server runs, in plain words, for Settings › About. Default "This computer". */
