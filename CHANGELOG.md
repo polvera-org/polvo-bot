@@ -73,8 +73,16 @@
   every tool call, and crabagent runs an answer's tool calls in parallel: a research run firing
   three searches at once was charged three times for one request, and one was stopped at its
   budget after seven minutes. Each model request now counts once, from crabagent's own token count,
-  while the run works. The price is still the high fallback for models polvo has no price for
-  (#359) (#402).
+  while the run works (#402).
+- **crabagent's runs are priced at the model's list price.** Where polvo estimates a crabagent
+  run's cost, it priced every model at the $15 in / $75 out per million tokens fallback, several
+  times what most cost, so a long run on a cheap model reached its budget with little spent. The
+  models crabagent lists for each provider now carry the provider's dated list price, OpenAI gets
+  a list (GPT-6.2 Sol, GPT-6 Luna, GPT-6.2 Astra), and cache reads and writes are charged at their
+  own price (a cache read is a tenth of input or less). The plugin's new **Model prices** setting
+  gives a price for a model the owner typed, or replaces a listed one; health says which lines it
+  could not use. A model with no price is still estimated at the most expensive listed model's, or
+  the fallback (#359).
 - **Keys & logins sets where an inference key goes and how much it may be used.** Add a key has an
   OpenAI choice, and a key may name more than one domain (an OpenRouter or OpenAI key only its
   provider's). Each key's menu has **Domains & limits**: its domains and, for OpenRouter and
