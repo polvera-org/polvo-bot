@@ -37,7 +37,10 @@ function useGroups(searching: boolean): DestinationGroup[] {
     ...SETTINGS_GROUPS.map((g) =>
       g.title === PLUGIN_SCREENS_GROUP ? { ...g, items: [...g.items, ...pluginScreens] } : g,
     ),
-    ...(searching ? [ADVANCED_GROUP] : []),
+    // While searching, Advanced's pages too, less the ones already listed above (Spaces).
+    ...(searching
+      ? [{ ...ADVANCED_GROUP, items: ADVANCED_GROUP.items.filter((d) => !you.includes(d)) }]
+      : []),
   ];
 }
 

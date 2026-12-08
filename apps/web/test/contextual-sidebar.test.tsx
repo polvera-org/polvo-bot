@@ -139,6 +139,17 @@ describe("contextual sidebar: Settings on a wide screen", () => {
     expect(within(aside).getByText('Nothing called "zzzz"')).toBeInTheDocument();
   });
 
+  it("lists Spaces once while searching, with more than one space", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/spaces", polvera);
+    const aside = await side("Settings");
+    await user.type(within(aside).getByRole("searchbox", { name: "Search settings" }), "spaces");
+    const nav = within(aside).getByRole("navigation", { name: "Settings sections" });
+    const spaces = within(nav).getAllByRole("link", { name: "Spaces" });
+    expect(spaces).toHaveLength(1);
+    expect(spaces[0]).toHaveAttribute("aria-current", "page");
+  });
+
   it("shows GitHub under Connections while its plugin is on", async () => {
     renderApp("/settings/github", polvera);
     const nav = within(await side("Settings")).getByRole("navigation", {
