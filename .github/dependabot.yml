@@ -1,10 +1,10 @@
 # Updates for the actions pinned in .github/workflows (by full commit SHA). Monthly and in one
-# grouped PR into dev, because each Dependabot PR costs one CI run (docs/plans/ci.design.md, 3.17).
+# grouped PR, because each Dependabot PR costs one CI run (docs/plans/ci.design.md, 3.17). No
+# target-branch: the PR goes into the repository's default branch, the current version branch.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
     schedule:
       interval: monthly
     groups:

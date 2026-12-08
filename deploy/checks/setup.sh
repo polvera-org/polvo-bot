@@ -38,7 +38,7 @@
 #   - /usr/local/sbin/polvo-checks (root 0755), a copy of the launcher; /etc/polvo-checks.conf;
 #     /opt/polvo/checks.lock (slot 1) and /opt/polvo/checks.lock.<n> (slot n);
 #   - with --tmpfs-mb, the mount unit opt-polvo-checks-tmp.mount (tmpfs on /opt/polvo/checks/tmp).
-# Until dev has scripts/checks.mjs, check a branch that has it out once:
+# Until the default branch has scripts/checks.mjs, check a branch that has it out once:
 #   sudo -u polvo-checks git -C /opt/polvo/checks/repo checkout --detach origin/<branch>
 # Remove: systemctl disable --now opt-polvo-checks-tmp.mount; rm -rf /opt/polvo/checks
 # /usr/local/sbin/polvo-checks /etc/polvo-checks.conf /opt/polvo/checks.lock*
@@ -171,8 +171,18 @@ fi
 [ "$(stat -c %U "$BASE/mirror.git")" = "$mirror_user" ] || die "$BASE/mirror.git is not $mirror_user's"
 if [ -n "$fetch_user" ]; then
   as "$fetch_user" git --git-dir="$BASE/mirror.git" fetch --quiet --prune origin
-  # A clone of the mirror checks out dev.
-  as "$fetch_user" git --git-dir="$BASE/mirror.git" symbolic-ref HEAD refs/heads/dev
+  # >>> mirror HEAD
+  # The mirror's HEAD follows origin's default branch, the current version branch (it moves with
+  # every release), so a clone of the mirror checks that out. Kept when origin cannot say.
+  head=$(as "$fetch_user" timeout 60 git --git-dir="$BASE/mirror.git" \
+    ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" { print $2; exit }') ||
+    head=""
+  if [[ $head =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]; then
+    as "$fetch_user" git --git-dir="$BASE/mirror.git" symbolic-ref HEAD "$head"
+  else
+    echo "warning: origin's default branch is unknown: the mirror's HEAD is kept"
+  fi
+  # <<< mirror HEAD
 fi
 
 # The clones, one per slot: the checks user's, from the mirror (another user's repository:

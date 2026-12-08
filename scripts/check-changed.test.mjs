@@ -11,6 +11,7 @@ import { after, describe, test } from "node:test";
 import {
   commandLine,
   defaultBase,
+  fetchDefaultBranchArgs,
   localRepo,
   plan,
   sandboxBase,
@@ -103,22 +104,27 @@ describe("plan", () => {
   });
 });
 
-test("the base: --base, else origin/dev, else dev", () => {
+test("the base: --base, else origin/<the default branch>, else the local branch", () => {
+  const branch = () => "v0.5.0";
+  const unasked = () => assert.fail("the default branch is not asked for when --base is given");
+  assert.equal(defaultBase("main", () => true, {}, unasked), "main");
+  // Full ref names: a tag of the same name (v0.5.0 is a tag once released) never wins.
+  assert.equal(defaultBase(undefined, () => true, {}, branch), "refs/remotes/origin/v0.5.0");
+  const local = (r) => r === "refs/heads/v0.5.0";
+  assert.equal(defaultBase(undefined, local, {}, branch), "refs/heads/v0.5.0");
+  assert.equal(defaultBase(undefined, () => false, {}, branch), "refs/remotes/origin/v0.5.0");
+  // The next cycle's version branch, with no change here.
+  assert.equal(defaultBase(undefined, () => true, {}, () => "v0.6.0"), "refs/remotes/origin/v0.6.0");
+  const unknown = () => {
+    throw new Error("cannot tell the default branch; pass --base");
+  };
+  assert.throws(() => defaultBase(undefined, () => true, {}, unknown), /pass --base/);
+});
+
+test("the default base follows scripts/default-branch.mjs (POLVO_BASE_BRANCH first)", () => {
   assert.equal(
-    defaultBase("main", () => true),
-    "main",
-  );
-  assert.equal(
-    defaultBase(undefined, () => true),
-    "origin/dev",
-  );
-  assert.equal(
-    defaultBase(undefined, (r) => r === "dev"),
-    "dev",
-  );
-  assert.equal(
-    defaultBase(undefined, () => false),
-    "origin/dev",
+    defaultBase(undefined, () => true, { POLVO_BASE_BRANCH: "v0.7.0" }),
+    "refs/remotes/origin/v0.7.0",
   );
 });
 
@@ -126,11 +132,11 @@ test("in polvo's check sandbox the base is POLVO_CHECK_BASE, unless --base says 
   const sha = "a".repeat(40);
   const env = { POLVO_CHECK_BASE: sha };
   assert.equal(sandboxBase(env), sha);
-  assert.equal(sandboxBase({ POLVO_CHECK_BASE: "origin/dev" }), null);
+  assert.equal(sandboxBase({ POLVO_CHECK_BASE: "origin/v0.5.0" }), null);
   assert.equal(sandboxBase({ POLVO_CHECK_BASE: "--output=x" }), null);
   assert.equal(sandboxBase({}), null);
   assert.equal(
-    defaultBase(undefined, () => false, env),
+    defaultBase(undefined, () => false, env, () => assert.fail("not asked in the sandbox")),
     sha,
   );
   assert.equal(
@@ -138,13 +144,13 @@ test("in polvo's check sandbox the base is POLVO_CHECK_BASE, unless --base says 
     "main",
   );
   assert.equal(
-    defaultBase(undefined, () => true, { POLVO_CHECK_BASE: "nope" }),
-    "origin/dev",
+    defaultBase(undefined, () => true, { POLVO_CHECK_BASE: "nope" }, () => "v0.5.0"),
+    "refs/remotes/origin/v0.5.0",
   );
   // The merge base it names is its own merge base, even where the copy's history stops at it.
   const r = withKnownMergeBase({ mergeBase: () => { throw new Error("shallow"); } }, sha);
   assert.equal(r.mergeBase(sha), sha);
-  assert.throws(() => r.mergeBase("origin/dev"), /shallow/);
+  assert.throws(() => r.mergeBase("origin/v0.5.0"), /shallow/);
   assert.equal(withKnownMergeBase(r, null), r);
 });
 
@@ -205,4 +211,35 @@ describe("in a git repository", () => {
       "packages/db/src/b.ts",
     ]);
   });
+});
+
+test("the default branch is fetched as a branch, even where a tag has its name", () => {
+  // After a release the tag v0.5.0 and the branch v0.5.0 coexist until the branch is deleted:
+  // `git fetch origin v0.5.0` takes the tag and leaves origin/v0.5.0 behind.
+  const tmp = mkdtempSync(path.join(tmpdir(), "check-changed-fetch-"));
+  try {
+    const id = ["-c", "user.email=ci@example.invalid", "-c", "user.name=ci"];
+    const signing = ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"];
+    const git = (cwd, ...args) =>
+      execFileSync("git", [...id, ...signing, ...args], { cwd, encoding: "utf8" }).trim();
+    const origin = path.join(tmp, "origin");
+    execFileSync("git", ["init", "-q", "-b", "v0.5.0", origin]);
+    const commit = (msg) => {
+      git(origin, "commit", "-q", "--allow-empty", "-m", msg);
+      return git(origin, "rev-parse", "HEAD");
+    };
+    const tagged = commit("one");
+    git(origin, "tag", "-a", "-m", "0.5.0", "v0.5.0");
+    const clone = path.join(tmp, "clone");
+    execFileSync("git", ["clone", "-q", origin, clone]);
+    const tip = commit("two");
+    assert.notEqual(tip, tagged);
+
+    execFileSync("git", fetchDefaultBranchArgs("v0.5.0"), { cwd: clone, stdio: "ignore" });
+    const base = defaultBase(undefined, () => true, {}, () => "v0.5.0");
+    assert.equal(base, "refs/remotes/origin/v0.5.0");
+    assert.equal(git(clone, "rev-parse", `${base}^{commit}`), tip);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
