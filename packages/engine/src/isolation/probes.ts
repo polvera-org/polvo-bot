@@ -12,7 +12,7 @@ import type { RunAs } from "@polvo/kernel";
 import { currentLauncher, runIdentity } from "@polvo/kernel/harness";
 import type { Launcher } from "@polvo/kernel/harness";
 
-import { netnsArgv } from "../sandbox/netns.js";
+import { IP, netnsArgv } from "../sandbox/netns.js";
 
 /**
  * How one TCP connection attempt ended. For a UDP probe (`datagramAs`), `connected` means an
@@ -126,12 +126,23 @@ export interface ReadableFiles {
 /** The most readable files the walking child reports. One is enough to fail. */
 export const READABLE_LIMIT = 200;
 
+/** One interface of a sandbox step's namespace, as `ip -j address show` reports it there. */
+export interface SandboxInterface {
+  name: string;
+  /** The link flags (`UP`, `LOOPBACK`, `NOARP`...). */
+  flags: string[];
+  /** The kernel's operational state (`DOWN`, `UP`, `UNKNOWN`...). */
+  state: string;
+  /** Each address with its prefix length (`127.0.0.1/8`). */
+  addresses: string[];
+}
+
 /** What a sandbox step saw of its network (`sandboxNetworkAs`). */
 export type SandboxNetworkOutcome =
   | {
       kind: "ran";
-      /** Interface names, from /proc/self/net/dev. */
-      interfaces: string[];
+      /** Every interface of the step's namespace, from `ip -j address show` inside it. */
+      interfaces: SandboxInterface[];
       /** A listener on 127.0.0.1 and a connection to it: `connected`, `error <CODE>` or `timeout`. */
       self: string;
       /** Each target as `host:port` and how the connection ended, as `self`. */
@@ -227,7 +238,7 @@ const WALK_SCRIPT = [
  * Prints one JSON line `{interfaces, self, targets, relay}`.
  */
 const SANDBOX_NETWORK_SCRIPT = [
-  "const net=require('node:net'),fs=require('node:fs');",
+  "const net=require('node:net'),cp=require('node:child_process');",
   "const {relayPort,targets,ms}=JSON.parse(process.argv[process.argv.length-1]);",
   "const conn=(h,p)=>new Promise((r)=>{const s=net.connect({host:h,port:p});",
   "const t=setTimeout(()=>{s.destroy();r('timeout');},ms);",
@@ -241,7 +252,10 @@ const SANDBOX_NETWORK_SCRIPT = [
   "(async()=>{",
   "const nested=require('node:child_process').spawnSync('/usr/bin/unshare',['--user','/bin/true'],{encoding:'utf8'});",
   "const userns=nested.status===0?'created':'refused '+String(nested.stderr||nested.error||'').trim().slice(0,120);",
-  "const interfaces=fs.readFileSync('/proc/self/net/dev','utf8').split('\\n').slice(2).map((l)=>l.split(':')[0].trim()).filter(Boolean);",
+  // Netlink, not /sys (the mount namespace is the container's): the namespace's own links.
+  "let interfaces;try{interfaces=JSON.parse(cp.execFileSync('" + IP + "',['-j','address','show'],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:ms}))",
+  ".map((i)=>({name:i.ifname,flags:i.flags,state:i.operstate,addresses:Array.isArray(i.addr_info)?i.addr_info.map((a)=>a.local+'/'+a.prefixlen):i.addr_info}));}",
+  "catch(e){interfaces='error '+String(e.stderr||e.message).trim().slice(0,120);}",
   "const srv=net.createServer((c)=>c.destroy());await new Promise((r)=>srv.listen(0,'127.0.0.1',r));",
   "const self=await conn('127.0.0.1',srv.address().port);srv.close();",
   "const out=[];for(const [h,p] of targets)out.push({target:h+':'+p,outcome:await conn(h,p)});",
@@ -249,14 +263,36 @@ const SANDBOX_NETWORK_SCRIPT = [
   "})();",
 ].join("");
 
+/**
+ * The sandbox network child's outer budget: each timed step gets `timeoutMs` (the interface
+ * listing, the self-connect, every target in turn, and the relay), plus `slack` to start.
+ */
+export function sandboxNetworkBudgetMs(targets: number, timeoutMs: number, slack: number): number {
+  return timeoutMs * (targets + 3) + slack;
+}
+
+/** The step's interfaces, every field checked: no state or address is assumed (fail closed). */
+function parseInterfaces(v: unknown): SandboxInterface[] {
+  if (!Array.isArray(v)) throw new Error("the sandbox network probe reported no interface list");
+  const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((e) => typeof e === "string");
+  return v.map((i: unknown) => {
+    const o = (i ?? {}) as Record<string, unknown>;
+    if (typeof o.name !== "string" || !strings(o.flags) || typeof o.state !== "string" || !strings(o.addresses))
+      throw new Error(`the sandbox network probe reported an interface it could not read: ${JSON.stringify(i).slice(0, 160)}`);
+    return { name: o.name, flags: o.flags, state: o.state, addresses: o.addresses };
+  });
+}
+
 /** The sandbox network child's JSON line. Throws on anything else. */
 export function parseSandboxNetwork(stdout: string): Extract<SandboxNetworkOutcome, { kind: "ran" }> {
   const v = JSON.parse(stdout.trim().split("\n").pop() ?? "") as Record<string, unknown>;
-  if (!Array.isArray(v.interfaces) || !Array.isArray(v.targets) || typeof v.self !== "string" || typeof v.relay !== "string" || typeof v.userns !== "string")
+  if (!Array.isArray(v.targets) || typeof v.self !== "string" || typeof v.relay !== "string" || typeof v.userns !== "string")
     throw new Error("the sandbox network probe printed no report");
+  if (typeof v.interfaces === "string")
+    throw new Error(`the sandbox step could not list its interfaces: ${v.interfaces.slice(0, 160)}`);
   return {
     kind: "ran",
-    interfaces: v.interfaces.map(String),
+    interfaces: parseInterfaces(v.interfaces),
     self: v.self,
     targets: (v.targets as { target: unknown; outcome: unknown }[]).map((t) => ({
       target: String(t.target),
@@ -604,9 +640,11 @@ export function defaultIsolationProbes(o: ProbeOptions = {}): IsolationProbes {
         relay: { port: q.relayPort, socket: q.socket },
         nodeBin,
       });
-      // Every target is tried in turn, each within `timeoutMs`. The namespace launcher makes the
-      // step's user namespace, so the drop lets this one child make one.
-      const res = await execAs("sandbox-network", argv, runAs, timeoutMs * (q.targets.length + 2) + slack, true);
+      // The interface listing, the self-connect, every target in turn and the relay each run
+      // within `timeoutMs`. The namespace launcher makes the step's user namespace, so the drop
+      // lets this one child make one.
+      const budget = sandboxNetworkBudgetMs(q.targets.length, timeoutMs, slack);
+      const res = await execAs("sandbox-network", argv, runAs, budget, true);
       if (!res.ok)
         return {
           kind: "failed",

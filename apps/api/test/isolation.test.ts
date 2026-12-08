@@ -66,7 +66,7 @@ const holding = (over: Partial<IsolationProbes> = {}): IsolationProbes => ({
   sandboxNetworkAs: (_a, q) =>
     Promise.resolve({
       kind: "ran",
-      interfaces: ["lo"],
+      interfaces: [{ name: "lo", flags: ["LOOPBACK", "UP", "LOWER_UP"], state: "UNKNOWN", addresses: ["127.0.0.1/8", "::1/128"] }],
       self: "connected",
       targets: q.targets.map(([h, p]) => ({ target: `${h}:${p}`, outcome: "error ENETUNREACH" })),
       relay: "HTTP/1.1 407 Proxy Authentication Required",

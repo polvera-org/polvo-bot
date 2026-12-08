@@ -4,8 +4,9 @@
 // is refused, that loopback addresses other than 127.0.0.1 are refused, that the name resolvers are
 // refused on every port they listen on (no DNS), that the network's gateway is refused, that a run
 // user can make no namespace but a user and a network one, that a sandbox uid and the sign-in uid
-// are refused a run slot's port, that a sandbox step runs in a network of its own (lo only, the
-// egress proxy through its relay), and that the egress proxy is reachable. It tests behaviour
+// are refused a run slot's port, that a sandbox step runs in a network of its own (lo the only
+// usable interface, any kernel fallback tunnel device down and without an address, the egress
+// proxy through its relay), and that the egress proxy is reachable. It tests behaviour
 // instead of trusting `POLVO_WORKSPACE`, which anyone can set. Several lines hold only inside the
 // workspace container (the seccomp limit on namespaces, the bounding set, the 127.0.0.1-only rules), so a host that sets the marker by hand
 // does not pass (foundation review m3).
