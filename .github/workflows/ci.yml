@@ -25,10 +25,12 @@
 #   release PR. There is no dev branch.
 # - PRs: into a version branch or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR
 #   it fixes), so a fix the review loop could not land still gets an outside signal (github-loop
-#   soak, gap 6). Not the release PR (a version branch into main): its head commit already carries
-#   the version branch's push run. Any other PR triggers the workflow but every job is skipped
-#   (here a base starting with "v" passes the `if:`; ci-scope.mjs prChecked then skips one that is
-#   not exactly `vX.Y.Z`).
+#   soak, gap 6). Not the release PR: this repository's own default branch (the current version
+#   branch) into main, whose head commit already carries that branch's push run. Only that exact
+#   head is skipped: a fork's branch of the same name, another version branch or any other head
+#   into main is checked. Any other PR triggers the workflow but every job is skipped (here a base
+#   starting with "v" passes the `if:`; ci-scope.mjs prChecked then skips one that is not exactly
+#   `vX.Y.Z`, and holds the same release-PR rule, isReleasePr).
 # - Nothing here names a secret or asks for an identity token: a PR's run holds a read-only token for
 #   this repo and nothing else. No pull_request_target, workflow_run or issue_comment.
 # - Every action is pinned by full commit SHA (Dependabot proposes updates monthly).
@@ -77,14 +79,16 @@ env:
 jobs:
   scope:
     name: scope
-    # Not drafts. Not the release PR (version branch → main): its head commit already carries the
-    # version branch's push run. Only PRs into a version branch or main, or polvo's stacked fix PRs.
+    # Not drafts. Not the release PR (this repository's default branch → main): its head commit
+    # already carries the version branch's push run. Only PRs into a version branch or main, or
+    # polvo's stacked fix PRs.
     # Expressions have no regex: a base starting with "v" passes here, and ci-scope.mjs skips one
     # that is not exactly vX.Y.Z (prChecked).
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.draft == false &&
-      !(github.base_ref == 'main' && startsWith(github.head_ref, 'v')) &&
+      !(github.base_ref == 'main' && github.head_ref == github.event.repository.default_branch &&
+      github.event.pull_request.head.repo.full_name == github.repository) &&
       (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
@@ -150,7 +154,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           FULL_INPUT: ${{ inputs.full }}
           FORCE_INPUT: ${{ inputs.force }}
+          # The release PR rule (ci-scope.mjs isReleasePr) with GITHUB_REPOSITORY.
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           args=()
           if [ "$EVENT" = workflow_dispatch ] && [ "$FULL_INPUT" = false ]; then args=(--base "origin/$DEFAULT_BRANCH"); fi
@@ -580,8 +586,8 @@ jobs:
 
   # The one status: green only when scope succeeded and every job above succeeded or was skipped
   # because the scope did not ask for it. Runs whatever happened above (always()), except where
-  # scope itself is not meant to run (drafts, the release PR from a version branch into main, PRs
-  # into another base that are not polvo's fix PRs).
+  # scope itself is not meant to run (drafts, the release PR from this repository's default branch
+  # into main, PRs into another base that are not polvo's fix PRs).
   ci-ok:
     name: ci ok
     needs: [scope, static, test, isolation, image, scripts, scripts-macos, audit]
@@ -589,7 +595,8 @@ jobs:
       always() &&
       (github.event_name != 'pull_request' ||
       (github.event.pull_request.draft == false &&
-      !(github.base_ref == 'main' && startsWith(github.head_ref, 'v')) &&
+      !(github.base_ref == 'main' && github.head_ref == github.event.repository.default_branch &&
+      github.event.pull_request.head.repo.full_name == github.repository) &&
       (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))))
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5

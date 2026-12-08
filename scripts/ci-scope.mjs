@@ -470,13 +470,30 @@ export function macosAllowed({ event, ref, baseRef }) {
 }
 
 /**
- * Whether a pull request is checked: one into a version branch or main, or polvo's stacked fix PR
- * (head `polvo/fix-*`, base the PR it fixes). Not the release pull request (a version branch into
- * main): its head's push run already checked that commit. ci.yml's `if:` can only test that the
- * base starts with "v" (expressions have no regex); this is the exact rule.
+ * The release pull request: this repository's own default branch (the current version branch)
+ * into main. Its head's push run already checked that commit, so it runs no scope. All of it must
+ * be known and match: a fork's branch of the same name, another version branch (a patch branch
+ * while the default is the next version) or any other head into main is checked. ci.yml's `if:`
+ * holds the same rule.
  */
-export function prChecked({ baseRef, headRef }) {
-  if (baseRef === "main") return !isVersionBranch(headRef);
+export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBranch }) {
+  return (
+    baseRef === "main" &&
+    Boolean(headRef && defaultBranch && headRepo && repository) &&
+    headRef === defaultBranch &&
+    headRepo === repository
+  );
+}
+
+/**
+ * Whether a pull request is checked: one into a version branch or main (but the release pull
+ * request, isReleasePr), or polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes).
+ * ci.yml's `if:` can only test that the base starts with "v" (expressions have no regex); this is
+ * the exact rule.
+ */
+export function prChecked(input) {
+  const { baseRef, headRef } = input;
+  if (baseRef === "main") return !isReleasePr(input);
   if (isVersionBranch(baseRef)) return true;
   return typeof headRef === "string" && headRef.startsWith("polvo/fix-");
 }
@@ -526,6 +543,9 @@ export function inputFrom(argv, env) {
       ref: { type: "string" },
       "base-ref": { type: "string" },
       "head-ref": { type: "string" },
+      "head-repo": { type: "string" },
+      repository: { type: "string" },
+      "default-branch": { type: "string" },
       before: { type: "string" },
     },
   });
@@ -543,6 +563,10 @@ export function inputFrom(argv, env) {
     ref: values.ref ?? env.GITHUB_REF,
     baseRef: values["base-ref"] ?? env.GITHUB_BASE_REF,
     headRef: values["head-ref"] ?? env.GITHUB_HEAD_REF,
+    // Set by ci.yml's scope step: the PR head's repository and the repository's default branch.
+    headRepo: values["head-repo"] ?? env.HEAD_REPO,
+    repository: values.repository ?? env.GITHUB_REPOSITORY,
+    defaultBranch: values["default-branch"] ?? env.DEFAULT_BRANCH,
     before,
   };
 }

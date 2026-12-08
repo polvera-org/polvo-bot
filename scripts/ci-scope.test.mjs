@@ -482,11 +482,39 @@ describe("which pull requests are checked", () => {
     }
   });
 
-  test("the release PR (version branch into main): skip, its head's push run checked it", () => {
-    assert.equal(prChecked({ baseRef: "main", headRef: "v0.5.0" }), false);
-    const s = scope({ event: "pull_request", baseRef: "main", headRef: "v0.5.0" }, ok);
+  // The release PR: the repository's own default branch (the current version branch) into main.
+  const repo = "polvera-org/polvo-bot";
+  const release = {
+    baseRef: "main",
+    headRef: "v0.6.0",
+    headRepo: repo,
+    repository: repo,
+    defaultBranch: "v0.6.0",
+  };
+
+  test("the release PR (the same repository's default branch into main): skip", () => {
+    assert.equal(prChecked(release), false);
+    const s = scope({ event: "pull_request", ...release }, ok);
     assert.equal(s.mode, "skip");
     assert.match(s.reasons[0], /release pull request/);
+  });
+
+  test("anything else into main is checked, even a head that looks like a version", () => {
+    const cases = {
+      "a v-prefixed name that is no version": { headRef: "v1.2.3-evil" },
+      "a branch starting with v": { headRef: "voice-fix" },
+      "another v branch": { headRef: "vero/x" },
+      "a fork's branch named like the default": { headRepo: "someone/polvo-bot" },
+      "a patch branch that is not the default": { headRef: "v0.5.1" },
+      "no head repository known": { headRepo: undefined },
+      "no default branch known": { defaultBranch: undefined },
+      "no repository known": { repository: undefined },
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      const pr = { ...release, ...change };
+      assert.equal(prChecked(pr), true, name);
+      assert.equal(scope({ event: "pull_request", ...pr }, ok).mode, "affected", name);
+    }
   });
 
   test("pushes and manual runs are not pull requests: not narrowed here", () => {
@@ -584,6 +612,9 @@ describe("inputs and outputs", () => {
       ref: "refs/heads/v0.5.0",
       baseRef: undefined,
       headRef: undefined,
+      headRepo: undefined,
+      repository: undefined,
+      defaultBranch: undefined,
       before: "b4",
     });
     assert.equal(inputFrom(["--base", "v0.5.0"], env).base, "v0.5.0");
@@ -594,6 +625,12 @@ describe("inputs and outputs", () => {
     };
     assert.equal(inputFrom([], pr).headRef, "v0.5.0");
     assert.equal(inputFrom(["--head-ref", "agent/x"], pr).headRef, "agent/x");
+    const ids = { GITHUB_REPOSITORY: "o/r", HEAD_REPO: "f/r", DEFAULT_BRANCH: "v0.5.0" };
+    const got = inputFrom([], ids);
+    assert.deepEqual([got.repository, got.headRepo, got.defaultBranch], ["o/r", "f/r", "v0.5.0"]);
+    const flags = ["--repository", "a/b", "--head-repo", "c/d", "--default-branch", "v0.6.0"];
+    const over = inputFrom(flags, ids);
+    assert.deepEqual([over.repository, over.headRepo, over.defaultBranch], ["a/b", "c/d", "v0.6.0"]);
   });
 
   test("an unreadable event file leaves no before (a full run)", () => {
