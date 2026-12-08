@@ -246,7 +246,8 @@ guarantees one (`src/computer.ts`), or is not started:
   `shell_environment_policy` inherit all, default excludes off, the API key excluded, so the
   broker's, proxy and git variables reach `git` and `gh`. agy passes its whole env on (spike 3,
   A4).
-- With `computer: { hostBins }` (Claude, Codex: node; Antigravity: none): every pinned artifact must resolve under
+- With `computer: { hostBins }` (Claude, Codex: node; Antigravity and crabagent's `polvo` backend: none;
+  crabagent's own sandbox backends leave `computer` unset, so they refuse one): every pinned artifact must resolve under
   `/opt/polvo-harness` (`HARNESS_ROOT`, as `computerBin` on `cli`; `..` folded), except the
   `hostBins` (node from the build path), which must lie outside every folder the run can write
   (workdir, extra folders, memory, HOME, the run's folder, the state folder, TMPDIR); the program
