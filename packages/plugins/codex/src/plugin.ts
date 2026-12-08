@@ -25,6 +25,7 @@ import {
 } from "@polvo/acp";
 import {
   definePlugin,
+  Redact,
   RunPermissions,
   type Plugin,
   type PluginFacts,
@@ -184,6 +185,7 @@ export function createCodexPlugin(): Plugin {
       ownLoginAutonomy: true,
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
+      redact: ctx.services.maybe(Redact),
       space: ctx.space,
       log: ctx.log,
     });
@@ -196,7 +198,8 @@ export function createCodexPlugin(): Plugin {
       apiVersion: 1,
       icon: "terminal-window",
       // `run-permissions`: every request Codex makes is answered through it (design §4.1).
-      uses: { services: [RunPermissions.id], secrets: [CODEX_API_KEY_SLOT], hosts: CODEX_MODEL_HOSTS },
+      // `redact`: a failed call's cause is redacted before the run's card shows it.
+      uses: { services: [RunPermissions.id, Redact.id], secrets: [CODEX_API_KEY_SLOT], hosts: CODEX_MODEL_HOSTS },
       summary: "Runs agents on Codex, OpenAI's coding agent, through its ACP adapter.",
       description:
         "Agents chat, read files, and change files or run commands through the pinned Codex ACP adapter on this machine. Codex runs read-only: every change and every command is a request polvo answers, by asking you or, with approvals set to automatic, by itself. polvo hands each run its instructions and the app's tools and reads back text, tool calls and context use. Codex reports no cost, so polvo estimates it. A `.codex` folder in the agent's folders is removed before each run.",

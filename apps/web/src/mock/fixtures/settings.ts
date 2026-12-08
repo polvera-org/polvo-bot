@@ -97,6 +97,33 @@ export const credentials = (): CredentialRow[] => [
     createdAt: ago(10),
     updatedAt: ago(10),
   },
+  // The two inference keys agents' own code can use through polvo's proxy (#330): one with a
+  // lower request cap than the default, one on the defaults. Polvera has none, so its screen
+  // still shows the ready-made OpenRouter row.
+  {
+    id: fid(K.credential, 302),
+    spaceId: SPACE.mavu,
+    name: "OpenRouter",
+    type: "api_key",
+    allowedHosts: ["openrouter.ai"],
+    pluginId: null,
+    proxy: { maxRequestsPerRun: 100 },
+    lastUsedAt: ago(1),
+    createdAt: ago(9),
+    updatedAt: ago(9),
+  },
+  {
+    id: fid(K.credential, 303),
+    spaceId: SPACE.mavu,
+    name: "OpenAI",
+    type: "api_key",
+    allowedHosts: ["api.openai.com"],
+    pluginId: null,
+    proxy: null,
+    lastUsedAt: null,
+    createdAt: ago(8),
+    updatedAt: ago(8),
+  },
 ];
 
 /**

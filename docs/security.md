@@ -156,25 +156,98 @@ Install only plugins you would run as the `polvo` user. See [Writing a plugin](w
 ## Keys granted to an agent
 
 A key saved under **Settings › Keys & logins** and ticked for an agent (AGT-5) reaches that agent's
-runs as a credential id on the run's grants, never as a value. The app's own tools use it for the
-run: a plugin tool whose credential slot holds it (`CredentialStore.checkGrant` and `toolSecrets`),
-`search_web` and `ask_web` for a Tavily or OpenRouter key ([web-tools.md](web-tools.md#keys)), and a
-voice call's talker for an OpenRouter key. A run started after the grant has it; a run already
-working keeps the grants it started with. A helper or child gets only what both it and its lead
-may use ([orchestration.md](orchestration.md)).
+runs as a credential id on the run's grants, never as a value. **An agent never reads a granted
+key**: no run holds it, in its environment or on disk, under any name, and there is no setting
+that would let one (owner's decision, 2026-12-08). A run uses a granted key in two ways only:
 
-**No run gets a granted key as an environment variable**, under any name: no `OPENROUTER_API_KEY`,
-no `POLVO_*`, nothing in the harness's request. The environment is built from nothing
-(`buildHarnessEnv`), and the agent's process can read and print its own environment, so a key
-there would reach the transcript, which no secret may
+- **polvo's own tools.** A plugin tool whose credential slot holds it (`CredentialStore.checkGrant`
+  and `toolSecrets`), `search_web` and `ask_web` for a Tavily or OpenRouter key
+  ([web-tools.md](web-tools.md#keys)), and a voice call's talker for an OpenRouter key.
+- **The credential proxy, for an inference key** (#330): an OpenRouter or OpenAI key, below.
+
+A run started after the grant has it; a run already working keeps the grants it started with. A
+helper or child gets only what both it and its lead may use ([orchestration.md](orchestration.md)).
+The environment is built from nothing (`buildHarnessEnv`), and the agent's process can read and
+print its own environment, so a key there would reach the transcript, which no secret may
 ([coding-standards.md](coding-standards.md#secrets)). `packages/engine/test/runs/granted-keys.test.ts`
-pins it. The Keys & logins screen and the agent editor say the same.
+pins that the key's value is in no part of a run's request. The Keys & logins screen and the agent
+editor say the same.
 
 Two things are not grants. A harness plugin's own key (Claude Code, Cursor and the others) is the
 plugin's, whoever is ticked; [the model proxy](#s-01-the-model-proxy) says how it reaches a run. The
 GitHub token of a computer run is lent one command at a time by
 [the broker](#the-github-token-sealed-lent-per-command). A key saved for any other website has no
-tool that uses it yet, so ticking agents for it gives them nothing.
+tool that uses it yet, so ticking agents for it gives them nothing (#383).
+
+### The credential proxy: an inference key used, never held
+
+An agent's own code (an SDK, a script, `curl`) can call OpenRouter or OpenAI with a key granted to
+it. polvo attaches the key host-side; the run holds a per-run token instead.
+
+**Which keys.** A key that belongs to no plugin, whose secret is one header value (`api_key`,
+`bearer`, `token`; never a user name and password), and whose every allowed domain lies inside one
+provider's hosts, with at least one plain name (`matchCredentialProxyProvider`, the provider table
+`CREDENTIAL_PROXY_SPECS` in `packages/base/src/credential-proxy.ts`):
+
+| Provider | Hosts a key may name | Env a run gets |
+| --- | --- | --- |
+| OpenRouter | `openrouter.ai`, `*.openrouter.ai` | `OPENROUTER_BASE_URL`, `OPENROUTER_API_BASE`, `OPENROUTER_API_KEY` |
+| OpenAI | `api.openai.com` | `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_API_KEY` |
+
+The base URL variables hold `http://127.0.0.1:4423/cred/<grantId>/v1` (a second allowed domain:
+`/cred/<grantId>/@<host>/v1`), on the model proxy's listener. `<grantId>` is 16 random hex
+characters, never the key's row id. The key variable holds a `polvo-cred-<64 hex>` token bound to
+that grant id. The agent's prompt gets one line per proxied key: its name, domains and variables.
+
+**Which runs.** Computer runs and standard runs, for keys explicitly granted to the agent, and on
+standard runs with the network off too: the loopback proxy is then the only way out, and only to
+the key's domains and routes (owner's decision, 2026-12-08). Never an untrusted run, a short ask,
+a key granted to nobody, or a plugin's key. A harness that needs a variable for itself keeps it
+(`Harness.reservedEnv`): Codex runs get no `OPENAI_*` (Codex brings its own OpenAI sign-in), and a
+crabagent run on the `polvo` backend gets none of its own active provider's key variable. The
+proxy changes nothing in `carriesRawCredential`: a proxy token is not a credential.
+
+**What the proxy checks, on every request.**
+
+1. The grant id and its token, together (SHA-256 and a constant-time compare). A path with `..`,
+   `%2e`, `%2f`, `\` or NUL, or an absolute URI, is refused. `Host` and `X-Forwarded-*` are ignored.
+2. The key, live: `CredentialStore.withProxyAuth` re-reads the row before it decrypts and refuses a
+   plugin's key, a key that is not one header value, and a host the key's `allowedHosts` no longer
+   names. A domain the owner removes on Keys & logins stops working at the next request.
+3. The route. Account and billing paths are refused with 403 whatever the key's settings list
+   (OpenRouter `/v1/keys`, `/v1/credits`, `/v1/auth`, `/v1/key`, `/v1/organization`,
+   `/v1/activity`, `/v1/guardrails`, `/v1/workspaces`, also under `/api`; OpenAI
+   `/v1/organization`, `/v1/projects`, `/v1/admin`, `/v1/api_keys`, `/v1/users`, `/v1/invites`,
+   `/v1/files`, `/v1/fine_tuning`, `/dashboard`). Then the key's own `allowedRoutes`, or the
+   provider's defaults: `METHOD /path` exactly, or `METHOD /prefix/*` below a prefix of at least
+   two segments (`/v1/*` is refused when saved).
+4. The caps, per key and run: requests per run (default 200, at most 2,000), per minute (default
+   60, at most 600), 8 at a time, bodies up to 32 MiB, and for OpenRouter an optional spend cap per
+   run (none by default: the run's own budget bounds it). The owner sets them under
+   **Domains & limits** on Keys & logins (`config.proxy` of the credential).
+5. The upstream: `https` only, the name resolved once, every answer public (`checkAddress`), the
+   connection made to the address checked. The client's credential headers are dropped and
+   `Authorization: Bearer <key>` is set. A 3xx answer is passed back, never followed, so the key is
+   never sent to a redirect's target.
+
+**Spend and audit.** For OpenRouter the proxy asks for an uncompressed answer and reads
+`usage.cost` from the JSON or the SSE stream; the cost goes to the run's meter as tool spend
+(`runs.tool_cost_microusd`), so the run's cap and the weekly space and agent budgets count it as it
+happens. OpenAI answers carry no price: requests are bounded by the caps and by the owner's budget
+on the OpenAI project. Every decision, allowed or refused, is a `run_egress` row; the first use of a
+key per run and host is one `credential.proxy_use` audit row. Logs carry metadata, never a body or
+header value. The redactor masks `polvo-cred-<64 hex>` in transcripts and logs.
+
+**At the run's end** (or on a refusal, an error, a fresh-chat retry) its grants are revoked and its
+open connections closed. `POLVO_MODEL_PROXY=off` turns off only the harnesses' model proxy (S-01);
+the listener still serves `/cred/…`. If the listener cannot start, a run gets no proxied key: it
+never falls back to the key itself.
+
+**What stays open.** While a run is active, code in it can spend through a granted key up to the
+key's caps and the run's budget, on the key's allowed routes. Another run of the same space can
+read that run's `polvo-cred-` token while both are active, like its model proxy token
+([One space, no secrets beside it](#one-space-no-secrets-beside-it)). Neither can take the key
+itself, or use it after the run.
 
 ## S-01: the model proxy
 
@@ -358,10 +431,13 @@ The engine README has the full table of which run starts beside which.
 **What stays open.** Same-user processes can still read each other's memory and files in general.
 A run that works without asking, on any harness, can read the space's own Codex and Antigravity
 sign-ins and saved keys whenever they are in a run's reach (the exception above). While another run
-of the same space is active, it can also read three of that run's tokens:
+of the same space is active, it can also read these tokens of that run:
 
 - its per-run model proxy token (`ANTHROPIC_AUTH_TOKEN`): it can call the model on the owner's
   account through that run's grant;
+- its per-run credential proxy tokens (`polvo-cred-…` in `OPENROUTER_API_KEY` or `OPENAI_API_KEY`):
+  it can call that provider through that run's grant, within the key's domains, routes and caps
+  ([the credential proxy](#the-credential-proxy-an-inference-key-used-never-held));
 - its egress token (in `HTTPS_PROXY`): it gets that run's network setting, even when its own
   folders have the network off;
 - its polvo tool token (in `claude-mcp.json` in that run's folder, mode 0600 but readable by the

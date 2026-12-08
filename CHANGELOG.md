@@ -68,6 +68,15 @@
   cost is what OpenRouter says it billed. Where polvo estimates a run's cost, the figure from the
   harness's own tokens replaces the guess made while the run went on, so the stored cost is that of
   the stored tokens; it kept the higher guess before (#346).
+- **Keys & logins sets where an inference key goes and how much it may be used.** Add a key has an
+  OpenAI choice, and a key may name more than one domain (an OpenRouter or OpenAI key only its
+  provider's). Each key's menu has **Domains & limits**: its domains and, for OpenRouter and
+  OpenAI, the most requests in a run and in a minute (200 and 60 unless set), and for OpenRouter
+  the most spend in a run. The screen names the variables ticked agents' runs get through polvo's
+  proxy (`OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_API_KEY`),
+  which hold a token for one run: an agent never sees the key itself.
+  [docs/security.md](docs/security.md#the-credential-proxy-an-inference-key-used-never-held) has
+  the proxy's rules and what stays open (#393).
 
 ### Server install
 
@@ -118,6 +127,14 @@
   file change is judged by its path: an Antigravity edit of the agent's own notes whose old or new
   text mentions `.agents` is allowed again. Writing, moving or deleting a control file stays
   refused, on the ACP agents and pi alike (#365).
+- **"Could not start a conversation (Internal error)" now says why.** When Codex, Antigravity,
+  crabagent or another ACP agent fails at start, on resume or mid-answer with a generic error, the
+  chat card now adds the agent's own reason on one short line, for example "Codex could not start
+  a conversation (Internal error: Codex did not return any models)". That line is redacted whole
+  (the run's token, stored keys, token shapes and values under keys such as `token`) before it is
+  cut to length, so no part of a secret reaches the card. The server log gets the whole error ("an
+  agent call failed": run, harness, call, code and details), with the run's token and stored keys
+  masked. Before, the reason was dropped and nothing was logged (#389).
 
 ### Work loop
 

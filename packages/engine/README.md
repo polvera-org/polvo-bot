@@ -113,6 +113,7 @@ interface CredentialStore {
 
   withSecret(space, id, fn: (s: SecretValue) => Promise<T>): Promise<T>;   // THE decrypt path
   withGitAuth(space, id, fn: (a: GitAuth) => Promise<T>): Promise<T>;      // clone, fetch, push
+  withProxyAuth(space, id, host, fn: (a: ProxyAuth) => void): Promise<void>; // credential proxy, one request
   pluginSecrets(space, pluginId): PluginSecrets;                            // createKernel({ secrets })
   toolSecrets(space, pluginId, granted: string[] | "plugin_slots"): PluginSecrets;  // ToolCallContext.secrets
   checkGrant(space, { pluginId, slots, granted }): Promise<GrantCheck>;     // pipeline step 2
@@ -128,6 +129,11 @@ interface CredentialStore {
 - `checkGrant` resolves a tool's `credentialSlots` to credential ids and answers
   `{ ok: true, credentialIds, unset }` or `{ ok: false, missing, unset }`. `missing` names slots,
   never values. An unset slot is not a refusal; the tool fails on `use` if it needs it.
+- `withProxyAuth` (#330) re-reads the row on every call and checks before it decrypts: a plugin's
+  key, or one whose secret is not one header value (`basic`, an SSH key), is `wrong_type`; a host
+  the key's `allowedHosts` does not name (or no list) is `host_not_allowed`. After the decrypt it
+  checks the host again on the row it opened. `fn` gets `authorization: Bearer <key>` for one
+  request and returns nothing.
 - `toolSecrets(..., granted)`: `has` is false and `use` throws `CredentialNotGrantedError` for a
   slot whose credential is not granted. `"plugin_slots"` grants the plugin's own slots (a tool node).
 - Every write reloads the space's values into the redactor. Call `loadSpace` when a space opens.
@@ -281,6 +287,32 @@ nftables rule of `deploy/workspace/polvo.nft` that drops the harness users' traf
 4421 and 4422. On a Mac with `POLVO_ISOLATION=none` there is no such rule and no separate user: a
 harness that ignores `HTTPS_PROXY`, or a `curl --noproxy '*'` inside it, reaches the network
 directly. Starting the proxy there only exercises the code path; it is not a boundary.
+
+### Credential proxy (`src/egress/model-proxy.ts`, #330)
+
+An inference key granted to an agent (OpenRouter, OpenAI: `matchCredentialProxyProvider` and
+`CREDENTIAL_PROXY_SPECS` in `@polvo/base`) is attached host-side by the model proxy's listener on
+`127.0.0.1:4423` (`POLVO_MODEL_PROXY_PORT`); the run never holds it. The harnesses' own model grants
+(S-01, `polvo-run-…` tokens) stay on the root paths (`/v1/messages`, `/v1/chat/completions`,
+`/v1/responses`). A key's grant is mounted under `/cred/<grantId>/…`, and a second allowed domain
+under `/cred/<grantId>/@<host>/…`; `<grantId>` is 16 random hex characters and its token is
+`polvo-cred-<64 hex>`, bound to it.
+
+| Run env | Value |
+| --- | --- |
+| `OPENROUTER_BASE_URL`, `OPENROUTER_API_BASE` / `OPENAI_BASE_URL`, `OPENAI_API_BASE` | `http://127.0.0.1:<port>/cred/<grantId>/v1` |
+| `OPENROUTER_API_KEY` / `OPENAI_API_KEY` | the grant's `polvo-cred-…` token |
+
+Per request: the grant id and token (SHA-256, `timingSafeEqual`); no `..`, `%2e`, `%2f`, `\`, NUL
+or absolute URI; `withProxyAuth` for the host; `isProxyRouteAllowed` (account paths always refused
+with 403, then the key's `config.proxy.allowedRoutes` or the provider's defaults); the caps of
+`CREDENTIAL_PROXY_DEFAULTS` unless the key's `config.proxy` sets its own (200 requests a run, 60 a
+minute, 8 at a time, 32 MiB bodies, an optional OpenRouter spend cap); then the S-01 upstream rules
+(`https`, DNS once, public addresses only, pinned lookup, client auth headers dropped). Redirects are
+never followed. OpenRouter's `usage.cost` (JSON and SSE) goes to `RunMeter.addTool`. Each decision is
+an `EgressDecision` (`run_egress`); the first use per run, key and host is a `credential.proxy_use`
+audit row. Grants are revoked at run end. `POLVO_MODEL_PROXY=off` leaves `/cred/…` served. Which
+runs get it, and the residual risks: [docs/security.md](../../docs/security.md#the-credential-proxy-an-inference-key-used-never-held).
 
 ### Decisions made in implementation
 

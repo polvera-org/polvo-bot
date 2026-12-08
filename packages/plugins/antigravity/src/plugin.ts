@@ -21,6 +21,7 @@ import {
 } from "@polvo/acp";
 import {
   definePlugin,
+  Redact,
   RunPermissions,
   type Plugin,
   type PluginFacts,
@@ -128,7 +129,7 @@ const ANTIGRAVITY_MANIFEST: PluginManifest = {
   version: "1.0.0",
   apiVersion: 1,
   icon: "planet",
-  uses: { services: [RunPermissions.id], secrets: [API_KEY_SLOT], hosts: ANTIGRAVITY_MODEL_HOSTS },
+  uses: { services: [RunPermissions.id, Redact.id], secrets: [API_KEY_SLOT], hosts: ANTIGRAVITY_MODEL_HOSTS },
   summary: "Runs agents on Google's Antigravity CLI.",
   description:
     "Agents chat, edit files and run commands through the Antigravity CLI on this machine. Each run starts with a home folder of its own. Antigravity asks before every command, every file change outside the agent's folder and every tool call, and polvo answers: from your rules, by asking you, or, with approvals set to auto, by allowing it and noting it on the run. Changes inside the folder are not asked, so read-only agents do not run on it, and a run that changes `.agents/` or `.gemini/config.json` is stopped. Its built-in web search does not ask either; the run's network rules are what stop it. Antigravity reports no cost, so polvo estimates it.",
@@ -176,6 +177,7 @@ export function createAntigravityPlugin(): Plugin {
       ownLoginAutonomy: true,
       billing: billingFromSettings({ [BILLING_KEY]: "subscription", ...ctx.config }),
       permissions: ctx.services.maybe(RunPermissions),
+      redact: ctx.services.maybe(Redact),
       space: ctx.space,
       log: ctx.log,
     });

@@ -63,6 +63,24 @@ describe("createSecretRedactor", () => {
     for (const c of cases) expect(r.redact(`before ${c} after`)).toBe(`before ${REDACTED} after`);
   });
 
+  it("masks a credential proxy run token (#392), and nothing shorter or non-hex", () => {
+    const r = createSecretRedactor();
+    const token = `polvo-cred-${"0123456789abcdef".repeat(4)}`;
+    expect(r.redact(`OPENROUTER_API_KEY=x ${token} y`)).toBe(`OPENROUTER_API_KEY=x ${REDACTED} y`);
+    expect(r.redact(`"key":"${token}"`)).toBe(`"key":"${REDACTED}"`);
+    expect(r.redact(`polvo-cred-${"0".repeat(63)}`)).toBe(`polvo-cred-${"0".repeat(63)}`);
+    expect(r.redact("polvo-cred-a1b2c3d4e5f6a7b8")).toBe("polvo-cred-a1b2c3d4e5f6a7b8");
+  });
+
+  it("masks a credential proxy run token that touches a word character", () => {
+    const r = createSecretRedactor();
+    const token = `polvo-cred-${"0123456789abcdef".repeat(4)}`;
+    expect(r.redact(`${token}_x`)).toBe(`${REDACTED}_x`);
+    expect(r.redact(`x_${token}`)).toBe(`x_${REDACTED}`);
+    expect(r.redact(`KEY=${token}Z`)).toBe(`KEY=${REDACTED}Z`);
+    expect(r.redact(`a${token}0`)).toBe(`a${REDACTED}0`);
+  });
+
   it("keeps labels and masks only the secret part of headers, URLs and key=value pairs", () => {
     const r = createSecretRedactor();
     const t = fake("", 24);
