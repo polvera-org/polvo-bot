@@ -32,6 +32,8 @@ export const UPDATES_SCENARIOS = [
   "refused",
   "refused_unread",
   "stuck",
+  "stale",
+  "failed_then_upgraded",
 ] as const;
 export type UpdatesMock = (typeof UPDATES_SCENARIOS)[number];
 
@@ -81,7 +83,7 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 function running(s: UpdatesMock): string {
   if (installed) return installed;
   if (s === "prerelease") return MOCK_BUILDS.older;
-  return s === "succeeded" || s === "not_verified" ? MOCK_NEWEST : MOCK_RELEASE;
+  return s === "succeeded" || s === "not_verified" || s === "failed_then_upgraded" ? MOCK_NEWEST : MOCK_RELEASE;
 }
 
 function job(s: UpdatesMock): UpdateStatusDto | null {
@@ -123,6 +125,19 @@ function job(s: UpdatesMock): UpdateStatusDto | null {
         startedAt: ago(5),
         updatedAt: ago(5),
       };
+    case "stale":
+      // The helper's status, left on "running" when the host rebooted mid-update: it moved last
+      // 75 minutes ago, past the hour systemd allows the helper.
+      return {
+        ...base,
+        state: "running",
+        step: "pull",
+        backup: null,
+        verified: null,
+        message: "Downloading the new version.",
+        startedAt: ago(80),
+        updatedAt: ago(75),
+      };
     case "refused_unread":
       // The helper's refusal of a request it could not read: no id, no kind.
       return {
@@ -151,6 +166,9 @@ function job(s: UpdatesMock): UpdateStatusDto | null {
         finishedAt: ago(1),
       };
     case "failed":
+    // "failed_then_upgraded": the same failure, after the owner updated another way (polvo upgrade
+    // on the server), so the install no longer runs the version it started from.
+    case "failed_then_upgraded":
       return {
         ...base,
         state: "failed",
@@ -268,7 +286,7 @@ export const routes = [
       const s = current();
       const input = parse(updateRequestInput, ctx.body);
       if (s === "no_helper")
-        throw new HttpError("not_configured", "Updates from the app need a server install. On this machine run: polvo upgrade");
+        throw new HttpError("not_configured", "Updates from the app need a server install. On this machine run: sudo polvo upgrade");
       const theJob = walked() ?? job(s);
       if (theJob?.state === "running") throw conflict("An update is already running.");
       const from = running(s);

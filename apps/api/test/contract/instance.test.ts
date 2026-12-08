@@ -275,8 +275,11 @@ describe.skipIf(!reachable)("/api/instance/update", () => {
       const res = await call("POST", "/api/instance/update", { kind: "release", version: "0.5.0" });
       expect(res.statusCode).toBe(503);
       expect(code(res).code).toBe("not_configured");
-      expect(code(res).message).toContain("polvo upgrade 0.5.0");
+      expect(code(res).message).toContain("On this machine run: sudo polvo upgrade 0.5.0");
       expect(existsSync(requestDir)).toBe(false);
+      const pre = await call("POST", "/api/instance/update", { kind: "prerelease", branch: "v0.5.0", sha: "3f2a9c1b7d04" });
+      expect(pre.statusCode).toBe(503);
+      expect(code(pre).message).toContain("On this machine run: sudo polvo upgrade --branch v0.5.0 --sha 3f2a9c1b7d04");
     });
 
     it("writes the release request exactly, and answers the job as running", async () => {

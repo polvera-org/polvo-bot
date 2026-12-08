@@ -37,9 +37,11 @@ const ALREADY_RUNNING = "An update is already running.";
 /** What the job says between the request and the helper taking it. */
 const WAITING = "Waiting for the server to start the update.";
 
-/** The command that does the same on the server, for an install without the helper. */
+/** The command that does the same on the server, for an install without the helper (as the page gives it). */
 export function cliOf(req: UpdateRequestInput): string {
-  return req.kind === "prerelease" ? `polvo upgrade --branch ${req.branch} --sha ${req.sha}` : `polvo upgrade ${req.version}`;
+  return req.kind === "prerelease"
+    ? `sudo polvo upgrade --branch ${req.branch} --sha ${req.sha}`
+    : `sudo polvo upgrade ${req.version}`;
 }
 
 /** Forward only (design 5.1): the target must be newer than what runs. */

@@ -3651,6 +3651,18 @@ test("version_newer agrees with the app's compareVersions on the shared table (s
   );
 });
 
+test("polvo has what Settings › Updates tells the owner to run: upgrade --branch/--sha and the polvo-update units", () => {
+  // apps/web's UpdatesSettings.tsx (cliFor, the stuck hints) and apps/api's update.routes.ts
+  // (cliOf) give these to an install; they must not drift from the CLI.
+  const text = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8");
+  const usage = text.match(/^#\s+polvo upgrade .*$/m)?.[0];
+  assert.ok(usage, "no `polvo upgrade` line in polvo's usage");
+  assert.match(usage, /--branch\b/);
+  assert.match(usage, /--sha\b/);
+  for (const unit of ["polvo-update.path", "polvo-update.service"])
+    assert.ok(existsSync(path.join(ROOT, "deploy/workspace", unit)), `deploy/workspace/${unit} is missing`);
+});
+
 test("restore.sh's version_ge orders release candidates and the final release as polvo does", () => {
   const text = readFileSync(path.join(ROOT, "deploy/workspace/restore.sh"), "utf8");
   const fns = ["version_newer", "version_ge"].map((n) => {

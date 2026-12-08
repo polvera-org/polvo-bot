@@ -16,6 +16,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   errorMessage,
+  staleMinutes,
   useCheckUpdatesAgain,
   usePrereleases,
   useStartUpdate,
@@ -132,18 +133,42 @@ function StuckHint({ since }: { since: string | null }) {
   );
 }
 
-/** The update in flight or last done, as design 7.4 shows it. Nothing for an old success. */
+const HELPER_RUN = "sudo systemctl status polvo-update.service";
+
+/** A running status the helper has not moved for longer than it may run: say where to look. */
+function StaleHint({ minutes }: { minutes: number | null }) {
+  if (minutes === null) return null;
+  return (
+    <>
+      <p className="set-lede">
+        The update has not moved for {minutes} minutes. The server may have restarted, or its update helper stopped. A new
+        update can start once the server says how this one ended. Check the helper and its last lines:
+      </p>
+      <CodeBlock label="On the server" size="command" copyText={HELPER_RUN}>
+        {HELPER_RUN}
+      </CodeBlock>
+    </>
+  );
+}
+
+/**
+ * The update in flight or last done, as design 7.4 shows it. Nothing for an old success, nor for
+ * a failure the install has since moved on from (updated another way).
+ */
 export function JobState({
   job,
   running,
   restarting,
   waitingSince,
+  staleFor = null,
 }: {
   job: UpdateJob | null;
   running: string;
   restarting: boolean;
   /** When the request the server has not taken yet was written; null when none. */
   waitingSince: string | null;
+  /** The minutes a running status has not moved, once the helper cannot still be on it (`staleMinutes`). */
+  staleFor?: number | null;
 }) {
   if (restarting)
     return (
@@ -152,6 +177,8 @@ export function JobState({
       </div>
     );
   if (!job) return null;
+  // A finished failure speaks of the version it started from; once another runs, it is old news.
+  if (job.state !== "running" && job.state !== "succeeded" && job.from !== running) return null;
   const to = job.to ? shortVersion(job.to) : "the new version";
   switch (job.state) {
     case "running":
@@ -160,6 +187,7 @@ export function JobState({
           <StatusPill tone="working">Updating: {STEP_WORDS[job.step]}</StatusPill>
           {job.message ? <p className="set-lede">{job.message}</p> : null}
           <StuckHint since={waitingSince} />
+          <StaleHint minutes={staleFor} />
         </div>
       );
     case "succeeded":
@@ -397,6 +425,7 @@ export function UpdatesSettings() {
           running={data.running.version}
           restarting={restarting}
           waitingSince={data.request?.since ?? null}
+          staleFor={staleMinutes(data)}
         />
       </RowGroup>
 

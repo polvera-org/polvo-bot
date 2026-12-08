@@ -34,9 +34,28 @@ export const startUpdate = (body: UpdateRequestInput) =>
 const runs = (d: UpdateInfo | undefined): boolean => d?.job?.state === "running";
 
 /**
+ * systemd stops the helper after this long (`TimeoutStartSec=60min` on `polvo-update.service`), so
+ * a status still "running" that has not moved for longer is one the helper will never finish: the
+ * host rebooted or the helper was killed mid-update.
+ */
+export const STALE_AFTER_MS = 60 * 60_000;
+
+/**
+ * The minutes the helper's running status has not moved, once past `STALE_AFTER_MS`; null
+ * otherwise. A request the helper has not taken yet is not counted: the page has its own hint
+ * for that, and keeps asking until the helper takes it.
+ */
+export function staleMinutes(d: UpdateInfo | undefined, now = Date.now()): number | null {
+  if (!d || d.request !== null || d.job?.state !== "running") return null;
+  const still = now - Date.parse(d.job.updatedAt);
+  return Number.isNaN(still) || still < STALE_AFTER_MS ? null : Math.round(still / 60_000);
+}
+
+/**
  * What runs and what is out. While the job runs it asks every few seconds, and a failed ask is
  * not retried: the last answer (still running) stays, so the page says "Polvo is restarting" while
- * the server is replaced, and keeps asking until the new one answers.
+ * the server is replaced, and keeps asking until the new one answers. A running status that has
+ * not moved past `STALE_AFTER_MS` is not asked for again ("Check again" still asks).
  */
 export const useUpdateInfo = () => {
   const qc = useQueryClient();
@@ -48,7 +67,7 @@ export const useUpdateInfo = () => {
       !runs(qc.getQueryData<UpdateInfo>(INFO_KEY)) &&
       !(err instanceof ApiError && err.status >= 400 && err.status < 500) &&
       count < 2,
-    refetchInterval: (q) => (runs(q.state.data) ? UPDATE_POLL_MS : false),
+    refetchInterval: (q) => (runs(q.state.data) && staleMinutes(q.state.data) === null ? UPDATE_POLL_MS : false),
   });
 };
 

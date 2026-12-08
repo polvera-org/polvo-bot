@@ -5,6 +5,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { staleMinutes, type UpdateInfo } from "../src/api";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { MOCK_BUILDS, MOCK_NEWEST, MOCK_RELEASE, setUpdatesMock } from "../src/mock/domains/updates";
 import { PRERELEASE_WARNING, STEP_WORDS, channelWords, shortVersion, versionLine } from "../src/routes/settings/UpdatesSettings";
@@ -250,6 +251,81 @@ describe("Settings › Updates", () => {
     expect(await screen.findByText("Updating: Getting ready")).toBeInTheDocument();
     expect(screen.getByText(/The server has not started the update after 5 minutes\./)).toBeInTheDocument();
     expect(screen.getByText("sudo systemctl status polvo-update.path")).toBeInTheDocument();
+  });
+
+  it("says when a running update has not moved past the helper's hour, and stops asking", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setUpdatesMock("stale");
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      open();
+      expect(await screen.findByText("Updating: Downloading")).toBeInTheDocument();
+      expect(screen.getByText(/The update has not moved for 75 minutes\./)).toBeInTheDocument();
+      expect(screen.getByText("sudo systemctl status polvo-update.service")).toBeInTheDocument();
+      // Not the waiting request's hint: there is no request here.
+      expect(screen.queryByText(/has not started the update/)).toBeNull();
+      // A new update would race the dead one on the host: still refused.
+      expect(screen.getByRole("button", { name: `Update to ${MOCK_NEWEST}` })).toBeDisabled();
+
+      // The server moves on (updated another way); the page does not poll for it...
+      setUpdatesMock("succeeded");
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(reloads.count).toBe(0);
+      expect(screen.getByText(/The update has not moved for 75 minutes\./)).toBeInTheDocument();
+      // ...but "Check again" still asks, and sees the new version.
+      await user.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(reloads.count).toBe(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a running status as stale only past the hour, and never a waiting request", () => {
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    const info = (updatedAt: string, request: { since: string } | null = null): UpdateInfo =>
+      ({
+        running: { version: "0.4.0", build: null, channel: "release", branch: null },
+        helper: "available",
+        release: null,
+        job: {
+          schema: 1,
+          id: null,
+          kind: "release",
+          state: "running",
+          step: "pull",
+          from: "0.4.0",
+          to: "0.4.1",
+          branch: null,
+          sha: null,
+          backup: null,
+          verified: null,
+          message: null,
+          log: [],
+          exitCode: null,
+          startedAt: updatedAt,
+          updatedAt,
+          finishedAt: null,
+        },
+        request,
+        checkedAt: "2026-12-07T12:00:00Z",
+      });
+    expect(staleMinutes(info("2026-12-07T11:01:00Z"), now)).toBeNull();
+    expect(staleMinutes(info("2026-12-07T11:00:00Z"), now)).toBe(60);
+    expect(staleMinutes(info("2026-12-07T10:00:00Z"), now)).toBe(120);
+    expect(staleMinutes(info("not a date"), now)).toBeNull();
+    expect(staleMinutes(info("2026-12-07T10:00:00Z", { since: "2026-12-07T10:00:00Z" }), now)).toBeNull();
+    const old = info("2026-12-07T10:00:00Z");
+    expect(staleMinutes({ ...old, job: { ...old.job!, state: "failed" } }, now)).toBeNull();
+    expect(staleMinutes(undefined, now)).toBeNull();
+  });
+
+  it("drops a failed update's banner once the install runs another version", async () => {
+    setUpdatesMock("failed_then_upgraded");
+    open();
+    expect(await screen.findByText("You have the newest release")).toBeInTheDocument();
+    expect(screen.queryByText(/The update did not start/)).toBeNull();
+    expect(screen.queryByText(/could not be downloaded/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show the log" })).toBeNull();
   });
 
   it("does not name the helper while a fresh request waits", async () => {
