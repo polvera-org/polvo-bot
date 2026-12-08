@@ -7,6 +7,7 @@ import type {
   HarnessDiff,
   HarnessModel,
   Logger,
+  Redactor,
   RunPermissionsService,
   RunRequest,
   SpaceRef,
@@ -288,6 +289,11 @@ export interface AcpPluginOptions {
   billing?: HarnessBilling;
   /** `ctx.services.maybe(RunPermissions)`. Absent: what would be asked is refused. */
   permissions?: RunPermissionsService | null;
+  /**
+   * `ctx.services.maybe(Redact)`. A failed call's cause is redacted with it before it is cut to
+   * one line for the owner's card. Absent: only the run's own MCP token is taken out.
+   */
+  redact?: Redactor | null;
   space?: SpaceRef;
   log: Logger;
   /** Profile-specific options (Claude: extraAllowedTools, sandbox). */

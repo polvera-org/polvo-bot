@@ -18,6 +18,7 @@ import {
 } from "@polvo/acp";
 import {
   definePlugin,
+  Redact,
   RunPermissions,
   type Plugin,
   type PluginFacts,
@@ -244,6 +245,7 @@ export function createCrabagentPlugin(): Plugin {
       ...(crabagentRouteOf(options) ? {} : { ownLoginAutonomy: true }),
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
+      redact: ctx.services.maybe(Redact),
       space: ctx.space,
       log: ctx.log,
       // Time for crabagent to destroy its own sandbox after the result, before the group is
@@ -263,7 +265,7 @@ export function createCrabagentPlugin(): Plugin {
       // OpenAI-compatible base URL are the owner's own and cannot be listed here; a run's egress
       // follows the harness's `modelHosts`, which has them.
       uses: {
-        services: [RunPermissions.id],
+        services: [RunPermissions.id, Redact.id],
         secrets: [CRABAGENT_API_KEY_SLOT],
         hosts: [...new Set(Object.values(CRABAGENT_PROVIDER_HOSTS).flat())],
       },

@@ -5,8 +5,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "@polvo/base";
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
-import { collectRun, createMemoryLogger, removeRunDirs, type MemoryLogger } from "@polvo/kernel/testing";
+import type { HarnessEvent, Redactor, RunRequest } from "@polvo/kernel";
+import { collectRun, createFakeRedactor, createMemoryLogger, removeRunDirs, type MemoryLogger } from "@polvo/kernel/testing";
 
 import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
@@ -357,6 +357,46 @@ describe("opening", () => {
         expect(last(events)).toMatchObject({ kind: "error", message: expect.stringContaining("did not accept the"), retry: false });
         expect(warned(log)).toEqual([expect.objectContaining({ data: expect.objectContaining({ method, details: { details: "unknown value" } }) })]);
       }
+    });
+
+    describe("the space's redactor sees the cause whole, before it is cut to one line", () => {
+      const SECRET = "Zq7vN2pX9wL4mR8tK1yB6cH3jF5gD0sA"; // 32 characters, no token shape
+      /** The fake redactor's stored secrets, plus the engine's rule for a value under a key like `token`. */
+      const redactor = (): Redactor => {
+        const base = createFakeRedactor([SECRET]);
+        const walk = (v: unknown): unknown =>
+          Array.isArray(v) ? v.map(walk)
+          : isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "token" && typeof x === "string" ? "[redacted]" : walk(x)]))
+          : base.redactJson(v);
+        return { ...base, redactJson: <T>(v: T) => walk(v) as T };
+      };
+      const prefixes = Array.from({ length: SECRET.length - 3 }, (_, i) => SECRET.slice(0, i + 4));
+
+      it("a stored secret across the cut shows no part of itself", async () => {
+        expect(SECRET).toHaveLength(32);
+        const details = `${"x".repeat(190)}${SECRET} and more`;
+        const { events } = await run(failing("session/new", internal({ details })), { redact: redactor() });
+        const message = (events[0] as { message: string }).message;
+        expect(message).toMatch(/^Test agent could not start a conversation \(Internal error: x{190}\[redacte…\)\.$/);
+        for (const p of prefixes) expect(message).not.toContain(p);
+      });
+
+      it("a value under a sensitive key is masked before `data` becomes text", async () => {
+        const { events } = await run(failing("session/new", internal({ token: SECRET.toLowerCase(), reason: "no" })), { redact: redactor() });
+        expect(events).toEqual([
+          { kind: "error", message: 'Test agent could not start a conversation (Internal error: {"token":"[redacted]","reason":"no"}).', fatal: true },
+        ]);
+        expect(JSON.stringify(events)).not.toContain(SECRET.toLowerCase().slice(0, 4));
+      });
+
+      it("a failed prompt's result text, message and cause, is redacted too", async () => {
+        const error = { code: -32603, message: `refused ${SECRET}`, data: { details: `${"y".repeat(195)}${SECRET}` } };
+        const { events } = await run(request({ turn: [{ error }] }), { redact: redactor() });
+        const result = last(events) as { kind: string; text: string };
+        expect(result).toMatchObject({ kind: "result", ok: false, stopReason: "error" });
+        expect(result.text.startsWith("refused [redacted]: yyyy")).toBe(true);
+        for (const p of prefixes) expect(result.text).not.toContain(p);
+      });
     });
 
     it("a run that works logs no failure", async () => {

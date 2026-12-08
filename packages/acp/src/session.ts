@@ -115,26 +115,35 @@ function scrubToken<T>(ctx: Ctx, value: T): T {
   return JSON.parse(JSON.stringify(value).replaceAll(JSON.stringify(token).slice(1, -1), REDACTED)) as T;
 }
 
+/** `text` with the run's token and the space's stored secrets and token shapes taken out. */
+function redactText(ctx: Ctx, text: string): string {
+  const scrubbed = scrubToken(ctx, text);
+  return ctx.options.redact?.redact(scrubbed) ?? scrubbed;
+}
+
 /**
  * What a JSON-RPC error's `data` says beyond its message, as one short line, or null. Agents put
  * the real error there behind a generic message: the Codex adapter answers "Internal error" with
- * `{ details: <the error's message> }`.
+ * `{ details: <the error's message> }`. `data` is redacted whole, keys included, before it becomes
+ * text, and the text again before it is cut: a cut secret no longer matches a stored key or a
+ * token shape, and a value under a key such as `token` is masked only while it is still JSON.
  */
-function causeOf(ctx: Ctx, r: { message: string; data?: unknown }): string | null {
-  const data = scrubToken(ctx, r.data);
-  const said = typeof data === "string" ? data
-    : isRecord(data) && typeof data.details === "string" ? data.details
-    : isRecord(data) && typeof data.message === "string" ? data.message
-    : data === undefined || data === null ? "" : JSON.stringify(data);
-  const line = said.replace(/\s+/g, " ").trim();
-  if (!line || line === r.message.trim()) return null;
+function causeOf(ctx: Ctx, data: unknown, message: string): string | null {
+  const scrubbed = scrubToken(ctx, data);
+  const clean = ctx.options.redact ? ctx.options.redact.redactJson(scrubbed) : scrubbed;
+  const said = typeof clean === "string" ? clean
+    : isRecord(clean) && typeof clean.details === "string" ? clean.details
+    : isRecord(clean) && typeof clean.message === "string" ? clean.message
+    : clean === undefined || clean === null ? "" : JSON.stringify(clean);
+  const line = redactText(ctx, said).replace(/\s+/g, " ").trim();
+  if (!line || line === message.trim()) return null;
   return line.length > MAX_CAUSE_CHARS ? `${line.slice(0, MAX_CAUSE_CHARS - 1)}…` : line;
 }
 
-/** The error's message, and its cause when `data` adds one: "Internal error: <cause>". */
+/** The error's message, and its cause when `data` adds one: "Internal error: <cause>". Redacted. */
 function rpcErrorText(ctx: Ctx, r: { message: string; data?: unknown }): string {
-  const message = scrubToken(ctx, r.message);
-  const cause = causeOf(ctx, r);
+  const message = redactText(ctx, r.message);
+  const cause = causeOf(ctx, r.data, message);
   return cause ? `${message}: ${cause}` : message;
 }
 
