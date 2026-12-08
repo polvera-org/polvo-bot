@@ -104,14 +104,68 @@ function fatal(ctx: Ctx, message: string, retry = true, kill = false): false {
   return false;
 }
 
+/** How much of an error's `data` the message shows; the log keeps it whole. */
+const MAX_CAUSE_CHARS = 200;
+const REDACTED = "[redacted]";
+
+/** `value` with the run's own MCP token taken out, at any depth: the agent may echo its config. */
+function scrubToken<T>(ctx: Ctx, value: T): T {
+  const token = ctx.req.mcp?.token;
+  if (!token || value === undefined) return value;
+  return JSON.parse(JSON.stringify(value).replaceAll(JSON.stringify(token).slice(1, -1), REDACTED)) as T;
+}
+
+/**
+ * What a JSON-RPC error's `data` says beyond its message, as one short line, or null. Agents put
+ * the real error there behind a generic message: the Codex adapter answers "Internal error" with
+ * `{ details: <the error's message> }`.
+ */
+function causeOf(ctx: Ctx, r: { message: string; data?: unknown }): string | null {
+  const data = scrubToken(ctx, r.data);
+  const said = typeof data === "string" ? data
+    : isRecord(data) && typeof data.details === "string" ? data.details
+    : isRecord(data) && typeof data.message === "string" ? data.message
+    : data === undefined || data === null ? "" : JSON.stringify(data);
+  const line = said.replace(/\s+/g, " ").trim();
+  if (!line || line === r.message.trim()) return null;
+  return line.length > MAX_CAUSE_CHARS ? `${line.slice(0, MAX_CAUSE_CHARS - 1)}…` : line;
+}
+
+/** The error's message, and its cause when `data` adds one: "Internal error: <cause>". */
+function rpcErrorText(ctx: Ctx, r: { message: string; data?: unknown }): string {
+  const message = scrubToken(ctx, r.message);
+  const cause = causeOf(ctx, r);
+  return cause ? `${message}: ${cause}` : message;
+}
+
+/**
+ * A failed call, whole, in the server log: what the run's card shows is one line of it. The token
+ * of this run is taken out here; the log sink's redactor takes out the stored secrets.
+ */
+function logFailure(ctx: Ctx, method: string, r: RpcResult<unknown> & { ok: false }): void {
+  if (r.kind === "closed") return;
+  ctx.options.log.warn(
+    {
+      runId: ctx.req.runId,
+      harness: ctx.profile.id,
+      method,
+      code: r.code,
+      error: scrubToken(ctx, r.message),
+      ...(r.kind === "error" && r.data !== undefined ? { details: scrubToken(ctx, r.data) } : {}),
+    },
+    "an agent call failed",
+  );
+}
+
 /** A failed call before the prompt: the agent went away (the kernel says so), or a fatal error. */
-function setupFailed(ctx: Ctx, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): false {
+function setupFailed(ctx: Ctx, method: string, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): false {
   if (r.kind === "closed") return false;
+  logFailure(ctx, method, r);
   if (r.kind === "error") {
     const known = classify(ctx.profile, r);
     if (known) return fatal(ctx, known.message, known.retry);
   }
-  return fatal(ctx, `${ctx.profile.name} ${what} (${r.message}).`, retry, r.kind === "timeout");
+  return fatal(ctx, `${ctx.profile.name} ${what} (${rpcErrorText(ctx, r)}).`, retry, r.kind === "timeout");
 }
 
 function onUpdate(ctx: Ctx, params: Record<string, unknown>): void {
@@ -175,7 +229,7 @@ async function initialize(ctx: Ctx): Promise<AgentFeatures | null> {
     clientInfo: { name: "polvo", version: "1" },
   }, SETUP_TIMEOUT_MS);
   if (!r.ok) {
-    setupFailed(ctx, "did not start", r);
+    setupFailed(ctx, "initialize", "did not start", r);
     return null;
   }
   if (r.value.protocolVersion !== ACP_PROTOCOL_VERSION) {
@@ -243,7 +297,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
   const base = { ...sessionParams(ctx), ...personaParams(ctx) };
   if (ctx.mode === "start") {
     const r = await ctx.conn.call("session/new", base, SETUP_TIMEOUT_MS);
-    if (!r.ok) return setupFailed(ctx, "could not start a conversation", r);
+    if (!r.ok) return setupFailed(ctx, "session/new", "could not start a conversation", r);
     if (typeof r.value.sessionId !== "string" || !r.value.sessionId)
       return fatal(ctx, `${profile.name} started a conversation without an id.`);
     ctx.sessionId = r.value.sessionId;
@@ -259,7 +313,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
   ctx.replaying = method === "session/load";
   const r = await ctx.conn.call(method, { sessionId, ...base }, SETUP_TIMEOUT_MS);
   ctx.replaying = false;
-  if (!r.ok) return setupFailed(ctx, "could not continue the conversation", r);
+  if (!r.ok) return setupFailed(ctx, method, "could not continue the conversation", r);
   ctx.sessionId = sessionId;
   ctx.current = currentModeOf(r.value);
   ctx.offered = offeredModesOf(r.value);
@@ -275,7 +329,10 @@ function hardeningFailed(ctx: Ctx, what: string): false {
 
 async function setOption(ctx: Ctx, configId: string, value: string): Promise<boolean> {
   const r = await ctx.conn.call("session/set_config_option", { sessionId: ctx.sessionId, configId, value }, SETUP_TIMEOUT_MS);
-  if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, `${configId} "${value}"`);
+  if (!r.ok) {
+    logFailure(ctx, "session/set_config_option", r);
+    return r.kind === "closed" ? false : hardeningFailed(ctx, `${configId} "${value}"`);
+  }
   const options: unknown[] = Array.isArray(r.value.configOptions) ? r.value.configOptions : [];
   const echoed = options.find((o) => isRecord(o) && o.id === configId);
   if (!isRecord(echoed) || !sameValue(ctx, configId, echoed.currentValue, value))
@@ -312,7 +369,10 @@ async function harden(ctx: Ctx): Promise<boolean> {
   const unchanged = profile.modeReport === "changes" && ctx.current === wanted;
   const reported = unchanged ? null : nextMode(ctx, MODE_REPORT_MS);
   const r = await ctx.conn.call("session/set_mode", { sessionId: ctx.sessionId, modeId: wanted }, SETUP_TIMEOUT_MS);
-  if (!r.ok) return r.kind === "closed" ? false : hardeningFailed(ctx, "permission mode");
+  if (!r.ok) {
+    logFailure(ctx, "session/set_mode", r);
+    return r.kind === "closed" ? false : hardeningFailed(ctx, "permission mode");
+  }
   const mode = currentModeOf(r.value) ?? (reported ? await reported : ctx.current);
   if (mode !== null) ctx.current = mode;
   if (mode !== wanted || profile.forbiddenModes.includes(mode)) return hardeningFailed(ctx, "permission mode");
@@ -346,12 +406,13 @@ async function prompt(ctx: Ctx): Promise<void> {
   if (!r || ctx.failed || ctx.cancelled) return;
   if (!r.ok) {
     if (r.kind !== "error") return; // the agent went away: the kernel reports the exit
+    logFailure(ctx, "session/prompt", r);
     const known = classify(ctx.profile, r);
     if (known) {
       fatal(ctx, known.message, known.retry);
       return;
     }
-    finish(ctx, { kind: "result", ok: false, text: r.message, stopReason: "error" });
+    finish(ctx, { kind: "result", ok: false, text: rpcErrorText(ctx, r), stopReason: "error" });
     return;
   }
   const stopReason = typeof r.value.stopReason === "string" ? r.value.stopReason : "end_turn";
