@@ -63,6 +63,17 @@ describe("mirrors", () => {
     expect(lines.some((l) => l.startsWith("Cloning into bare repository"))).toBe(true);
   });
 
+  test("an empty remote (no commits yet) is refused as such, and nothing is left behind", async () => {
+    const empty = path.join(f.tmp, "empty-remote.git");
+    sh(f.tmp, "init", "-q", "--bare", "-b", "main", empty);
+    const mirrorPath = path.join(f.data, "repos", "space2", "empty.git");
+    mkdirSync(path.dirname(mirrorPath), { recursive: true });
+    await expect(
+      f.ws.createMirror({ source: { kind: "clone", url: empty }, mirrorPath, gid: null }),
+    ).rejects.toMatchObject({ code: "base", message: "the repository has no commits yet" });
+    expect(existsSync(mirrorPath)).toBe(false);
+  });
+
   test("a non-repository path is refused with a plain reason, and nothing is left behind", async () => {
     const notRepo = path.join(f.tmp, "plain");
     mkdirSync(notRepo);
