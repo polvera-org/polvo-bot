@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-07)
+
+Two new agent harnesses, crabagent and pi, both off until switched on; crabagent installs from its
+page and runs inside polvo's own isolation with its keys kept on the server. The image now carries
+a headless browser, review and fix comments are easier to read, and each Sandcrab sandbox's memory
+is a setting.
+
+Upgrading from 0.3.0: `sudo polvo upgrade` finds this release by itself. There is one new optional
+setting, `POLVO_SANDBOX_MEMORY_MB` in the install folder's `.env` (default 2048). If polvo set your
+run limit, the upgrade sizes it again, to at most 2 runs at once under the sandbox; a limit you set
+by hand in `polvo.env` is kept. The image is about 335 MB larger.
 
 ### Server install
 
@@ -45,6 +55,13 @@
   git mirrors, what they leave running is stopped with the space's run user or the sandbox, it
   starts with a new empty state root and only a per-run token, and an install with no run user
   refuses it. `libkrun` and `docker` move under Advanced.
+- **An independent child on its own computer is told to push and open its pull request.** Its
+  task used to end with "do not push and do not open a pull request", which contradicted its lead's
+  brief. Now each of the child's runs is told what fits that run: on a computer run, push your own
+  branch, open the pull request into the base branch once your checks pass, never merge; on any
+  other run (its agent's "Work without asking" off, no egress proxy, after a restart) the old line,
+  as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
+  Stacked children keep the old line on every run.
 
 ### Review loop
 
@@ -81,16 +98,6 @@
   opened (with `gh pr create` too, after the child is closed or the review loop pushed a fix to
   it) until it is merged or closed, each once. Drafts are left out, and so are your own pull
   requests when the GitHub plugin uses your token, and those of a repository it no longer polls.
-
-### Agents
-
-- **An independent child on its own computer is told to push and open its pull request.** Its
-  task used to end with "do not push and do not open a pull request", which contradicted its lead's
-  brief. Now each of the child's runs is told what fits that run: on a computer run, push your own
-  branch, open the pull request into the base branch once your checks pass, never merge; on any
-  other run (its agent's "Work without asking" off, no egress proxy, after a restart) the old line,
-  as its lead proposes the pull request. Its task ends with its report and leaves this to the run.
-  Stacked children keep the old line on every run.
 
 ### Fixes
 
