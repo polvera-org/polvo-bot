@@ -186,7 +186,7 @@ export function AdvancedSection({
 
         <RowGroup
           title="Keys & logins it may use"
-          note="It can ask for these to be used on its behalf. It never sees the secret itself."
+          note="polvo's own tools use these for it. It never sees the secret: no variable in its runs holds it."
         >
           {credentials.length === 0 ? (
             <p className="agent-editor__muted agent-editor__pad">No keys or logins saved yet.</p>
