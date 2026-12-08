@@ -27,6 +27,12 @@
 
 ### Agents
 
+- **Agents work without asking by default, on every way one is made.** An agent the space's owner
+  adds from the Market, that setup adds, or that the owner keeps as a copy on an update now starts
+  with Work without asking on where its harness allows it, like one made in the editor, and the
+  audit log says so. A member's add starts with it off (before, a core agent with direct chat came
+  on whoever added it), and a kept copy is never on where the agent it copies is off. Agents a
+  routine or a plugin's tool adds keep the older rule. Existing agents are not changed (#372).
 - **crabagent takes the agent's computer.** On a server with `POLVO_COMPUTER=on`, an agent set to
   Work without asking now runs on crabagent's default backend (polvo's isolation) instead of being
   refused before it starts. Its commands get the computer's HOME, PATH with the agent's shims

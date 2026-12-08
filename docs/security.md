@@ -219,11 +219,29 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 ### Who has it on
 
 **Work without asking** is a per-agent switch (`agents.autonomy`); only the space's owner changes
-it, and every change is in the audit log. It is on by default for a new agent the owner makes and
-for a core catalog agent with direct chat when it is first added. A plugin's own agents are added with it off.
-GitHub's runs use the core agents Vero (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never
-work without asking. A bundle update never writes the switch, and existing agents were not changed when the
-default moved (2026-11-23). A member's new agent starts with it off.
+it, and every change is in the audit log. Agents work without asking by default: every agent the
+space's owner creates starts with it on where its harness allows it, whether made in the editor,
+added from the Market, made by setup or kept as a copy on an update (`autonomyByDefault` in
+`apps/api/src/agent-autonomy.ts`, audited as the owner's). A member's new agent starts with it off,
+as does a copy of an agent that is off. An agent added as a routine's or a plugin tool's need
+(`unattendedAutonomy`) still keeps the older rule, whoever installed or reset the routine or enabled
+the plugin: on for a core catalog agent with direct chat, off for a plugin's own agents, with no
+audit row. So a member's routine install can still add an agent that works without asking; making
+these paths follow the owner rule is #390. GitHub's runs use the core agents Vero
+(`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never work without
+asking. A bundle update never writes the switch, and existing agents were not changed when the
+default moved (2026-11-23) or widened to every creation path (#372).
+
+Why on by default is safe: the switch only asks. A run skips its harness's prompts only when every
+condition of the run's gate holds (below): the boot self-test proved the host's walls in this
+process, the run works as the space's own run user inside the workspace container, its folders
+are inside the data folder, it reaches its model through the per-run model proxy grant (Codex and
+Antigravity: or the space's own sign-in, with the warning below), and it is not an untrusted run. Anything the gate cannot prove makes the run ask as usual. What it can reach
+is this space's files on this server and what its folders' network setting lets out; a run that
+would hold a sign-in or key is not started beside it. Spending limits and polvo's own approvals
+still apply (a pull request opens without asking only where its folder allows it,
+[below](#open-pull-requests-without-asking)). Its deny rules hold only in part (a shell command
+gets past them), and the nightly backup is how files come back.
 
 It is the one switch for every harness. The switch may be on when the agent's harness is Claude
 Code, Codex, Antigravity or "polvo picks". It is refused for an agent pinned to a harness without

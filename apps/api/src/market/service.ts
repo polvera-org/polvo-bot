@@ -15,6 +15,8 @@ import type { Bundle, SpaceRef } from "@polvo/kernel";
 import type { MarketChange, MarketEntryDetail, MarketEntryDto, MarketExtras, MarketRemoval } from "@polvo/shared";
 import { checkDelegationLine } from "@polvo/shared";
 
+import { auditAutonomy, autonomyByDefault } from "../agent-autonomy.js";
+import type { AgentCreator } from "../agent-autonomy.js";
 import type { ApiDeps } from "../deps.js";
 import { ApiError, conflict, notFound } from "../http/errors.js";
 import {
@@ -31,7 +33,7 @@ import {
 } from "./entries.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, liveEdges, rehashAgent, versionNewer } from "./hashes.js";
-import { drawLeadLines, installAgent, installSkill, removeRecord } from "./install.js";
+import { drawLeadLines, installAgent, installSkill, removeRecord, unattendedAutonomy } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -54,11 +56,15 @@ export interface Market {
   list(space: SpaceRef): Promise<MarketEntryDto[]>;
   detail(space: SpaceRef, key: string): Promise<MarketEntryDetail>;
   extras(): MarketExtras;
-  /** Adds the entry and what it needs. 409 when the entry itself is in the space already. */
-  install(space: SpaceRef, key: string, o?: { allowExisting?: boolean }): Promise<{ entry: MarketEntryDto; id: string; added: MarketChange[] }>;
+  /**
+   * Adds the entry and what it needs. 409 when the entry itself is in the space already. `by`, the
+   * person adding it, decides "Work without asking" on each agent it creates (`autonomyByDefault`).
+   */
+  install(space: SpaceRef, key: string, o: { allowExisting?: boolean; by: AgentCreator }): Promise<{ entry: MarketEntryDto; id: string; added: MarketChange[] }>;
   /** Takes back records an add just created. Only ids that belong to the entry's install set. */
   undo(space: SpaceRef, key: string, ids: string[], by: { userId: string }): Promise<void>;
-  update(space: SpaceRef, key: string, o: { keepCopy: boolean; by: { userId: string } }): Promise<{ entry: MarketEntryDto; copyId: string | null }>;
+  /** `keepCopy`: the copy is a new agent of `by`'s, its "Work without asking" from `autonomyByDefault`. */
+  update(space: SpaceRef, key: string, o: { keepCopy: boolean; by: AgentCreator }): Promise<{ entry: MarketEntryDto; copyId: string | null }>;
   remove(space: SpaceRef, key: string, by: { userId: string }): Promise<{ entry: MarketEntryDto; removal: MarketRemoval }>;
   team(space: SpaceRef, entryIds: string[]): Promise<number>;
   /** The catalog's team lines between the ready-made agents this space has, as agent ids. */
@@ -89,7 +95,7 @@ export interface Market {
   updateAvailable(kind: "agent" | "skill", row: { sourcePlugin: string | null; sourceKey: string | null; sourceVersion: string | null }): boolean;
 }
 
-export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "kernel">): Market {
+export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "kernel" | "redactor">): Market {
   const { catalog } = deps;
   const core = coreSource(catalog);
   /** Plugin sources seen so far, by plugin id: a plugin's bundle is the same in every space. */
@@ -197,19 +203,22 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       };
     },
 
-    async install(space, key, o = {}) {
+    async install(space, key, o) {
       const { src, listing: l } = find(space, key);
       const before = await installed(c, space);
       const already = recordOf(before, l.kind, key);
       if (already && !o.allowExisting) throw conflict("That is in this space already.", { id: already.id });
       const set = src.installSet(key);
+      // A catalog agent names no harness ("polvo picks"): the person adding it decides.
+      const on = autonomyByDefault(deps, space, null, o.by);
       // Agents and skills first, in one transaction; then the automations, which find them.
       await inAgentsTx(space, async (tx) => {
         for (const k of set.skills) await installSkill(tx, src, k);
         for (const k of set.agents) {
           // A routine's main agent is the space's own: no second one is added beside it.
           if (k !== key && (await leadStandIn(tx, src, k))) continue;
-          await installAgent(tx, src, k);
+          const r = await installAgent(tx, src, k, () => on);
+          if (r.created && on) await auditAutonomy(tx, deps, o.by.userId, r.agent.id, true, null);
         }
       });
       for (const k of set.automations) await deps.automations.install(space, src.plugin, k);
@@ -312,6 +321,10 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         const e = src.agents.get(key)!;
         if (keepCopy) {
           const skillIds = (await tx.listAgentSkills(a.id)).map((s) => s.id);
+          // A new agent of the person keeping it: the default rule on the old one's harness, and
+          // never more than the agent it copies (one the owner turned off is copied off; a
+          // member's copy asks until the owner turns it on).
+          const autonomy = a.autonomy && autonomyByDefault(deps, space, a.harness, by);
           const copy = await tx.createAgent({
             name: `${a.name} (your copy)`,
             slug: `${agentSlugOf(a.name).slice(0, 30)}-copy-${randomUUID().slice(0, 4)}`,
@@ -325,8 +338,10 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             defaultWorkspaceId: a.defaultWorkspaceId,
             runCapMicrousd: a.runCapMicrousd,
             weekCapMicrousd: a.weekCapMicrousd,
+            ...(autonomy ? { autonomy: true } : {}),
           });
           await tx.setAgentSkills(copy.id, skillIds);
+          if (autonomy) await auditAutonomy(tx, deps, by.userId, copy.id, true, a.harness);
           copyId = copy.id;
         }
         const skills = [];
@@ -408,7 +423,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             // `core/lead` is the space's main agent: the routine asks it, and none is installed.
             result[k] = main.id;
           } else if (core.agents.has(k)) {
-            const r = await installAgent(tx, core, k);
+            const r = await installAgent(tx, core, k, unattendedAutonomy);
             result[k] = r.agent.id;
             if (r.created) created.push(r.agent.id);
           } else {
@@ -427,7 +442,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           // lead or direct chat turned off: why the space has no main agent) is never changed by
           // adding a routine: the step then fails with NO_MAIN_AGENT, and the routine says so.
           if (!main && leadKey && core.agents.has(leadKey) && !(await tx.findAgentBySource(core.plugin, leadKey))) {
-            const made = await installAgent(tx, core, leadKey);
+            const made = await installAgent(tx, core, leadKey, unattendedAutonomy);
             if (made.created) {
               await makeMainIn(tx, made.agent);
               main = made.agent;
