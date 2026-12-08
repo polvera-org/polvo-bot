@@ -90,6 +90,8 @@ export interface CredentialProxyGrant {
    * null cost for an answer whose cost could not be read.
    */
   onUsage?: (u: CredentialProxyUsage) => void;
+  /** Called with the host of each request forwarded to the provider (after every check). */
+  onUse?: (host: string) => void;
   /** Optional live check for the run's overall budget cap (`meter.state().capped`). */
   isBudgetCapped?: () => boolean;
 }
@@ -409,6 +411,7 @@ class Flight {
         this.entry.up = this.send(method, path, headers, checked);
         delete headers.authorization;
       });
+      if (this.entry.up) this.used();
     } catch (e) {
       this.entry.up?.destroy();
       this.entry.up = null;
@@ -420,6 +423,16 @@ class Flight {
     if (this.res.headersSent || this.res.destroyed) return void this.entry.up?.destroy();
     if (!this.entry.up) return this.refuse(502, "api_error", "the key could not be used", "auth");
     this.pipeBody(this.entry.up);
+  }
+
+  private used(): void {
+    const { g } = this.live;
+    try {
+      g.onUse?.(this.host);
+    } catch {
+      // ignore: the audit is the caller's; its failure must not break the run's request
+      this.ctx.o.log.warn({ runId: g.runId, credentialId: g.credentialId }, "credential proxy use callback failed");
+    }
   }
 
   private headers(): OutgoingHttpHeaders {

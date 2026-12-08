@@ -315,6 +315,46 @@ describe.skipIf(!reachable)("delegation", () => {
     expect(directReq.workdir).not.toBe(parentReq.workdir);
   });
 
+  it("a helper's proxied keys are its own narrowed grant's, never its caller's tokens (#394)", async () => {
+    const [openrouter, openai] = await Promise.all([
+      t.credentials.create(t.space, {
+        label: "Helper test OpenRouter",
+        allowedHosts: ["openrouter.ai"],
+        secret: { type: "api_key", value: "fake-openrouter-key-helper-01" },
+      }),
+      t.credentials.create(t.space, {
+        label: "Helper test OpenAI",
+        allowedHosts: ["api.openai.com"],
+        secret: { type: "api_key", value: "fake-openai-key-helper-01" },
+      }),
+    ]);
+    const lead = await t.member("Lead");
+    // Granted OpenAI only: of its caller's two keys, it may use that one.
+    const wren = await t.member("Wren");
+    await setAgentCredentials(t.space, lead.id, [openrouter!.id, openai!.id]);
+    await setAgentCredentials(t.space, wren.id, [openai!.id]);
+    await t.line(lead, wren);
+    t.script(lead, handOff(wren, "use the model"));
+    t.script(wren, fakeScripts.reply("done"));
+    const sent = await t.ask(lead);
+    expect((await t.done(sent.runId)).state).toBe("succeeded");
+    const [child] = await listChildRuns(t.space, sent.runId);
+    const parentReq = t.request(sent.runId);
+    const childReq = t.request(child!.id);
+    expect(childReq.workdir).toBe(parentReq.workdir);
+    expect(parentReq.env.OPENROUTER_API_KEY).toMatch(/^polvo-cred-/);
+    expect(parentReq.env.OPENAI_API_KEY).toMatch(/^polvo-cred-/);
+    // The caller's slot variables came along, its tokens did not: the helper has its own grant's.
+    expect(childReq.env.POLVO_RUN_SLOT).toBe(parentReq.env.POLVO_RUN_SLOT);
+    expect(childReq.env.OPENROUTER_API_KEY).toBeUndefined();
+    expect(childReq.env.OPENROUTER_BASE_URL).toBeUndefined();
+    expect(childReq.env.OPENAI_API_KEY).toMatch(/^polvo-cred-/);
+    expect(childReq.env.OPENAI_API_KEY).not.toBe(parentReq.env.OPENAI_API_KEY);
+    expect(Object.values(childReq.env)).not.toContain(parentReq.env.OPENROUTER_API_KEY);
+    expect(childReq.context).toContain("- Helper test OpenAI (api.openai.com)");
+    expect(childReq.context).not.toContain("OpenRouter");
+  });
+
   it("runs the helper with its own instructions, harness and model, in the caller's checkout", async () => {
     const ws = await t.workspace();
     const lead = await t.member("Lead", {

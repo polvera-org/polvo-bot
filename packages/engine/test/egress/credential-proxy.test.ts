@@ -216,6 +216,17 @@ describe("credential grants: forwarding", () => {
     issued.revoke();
   });
 
+  it("onUse names the host of each forwarded request, never of a refused one (#394)", async () => {
+    const used: string[] = [];
+    const { issued, base } = grantFor({ onUse: (host) => used.push(host) });
+    expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(200);
+    expect((await call({ path: `${base}/@eu.openrouter.ai/v1/chat/completions`, token: issued.token })).status).toBe(200);
+    expect((await call({ path: `${base}/v1/keys`, method: "GET", token: issued.token })).status).toBe(403);
+    expect((await call({ path: `${base}/@evil.example/v1/chat/completions`, token: issued.token })).status).toBe(403);
+    expect(used).toEqual(["openrouter.ai", "eu.openrouter.ai"]);
+    issued.revoke();
+  });
+
   it("@host form: a second allowed host, lower-cased", async () => {
     const { issued, store, base } = grantFor();
     const res = await call({ path: `${base}/@EU.OpenRouter.ai/v1/models`, method: "GET", token: issued.token });

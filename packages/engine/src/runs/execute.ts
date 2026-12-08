@@ -274,7 +274,21 @@ export function createExecuteOps(
         untrusted,
         token: issued.token,
         priorCostMicrousd: priorCostOf(prior.filter((p) => p.id !== run.id)),
+        // Granted keys through the credential proxy (#394): the run's own grant, narrowed for a
+        // helper or a child (DEL-4). Never for an untrusted run.
+        credentials: untrusted
+          ? null
+          : {
+              granted: scope.grants.credentials,
+              meter: a.meter!,
+              notice: (message) => a.log.append({ type: "notice", code: "budget_warning", message }),
+            },
       });
+    };
+    /** Each attempt's grants are waited for at the run's end, the first's too after a retry. */
+    const settledWith = (next: () => Promise<void>) => {
+      const before = a.credentialsSettled;
+      a.credentialsSettled = before ? () => Promise.all([before(), next()]).then(() => undefined) : next;
     };
     a.chat = { runs: prior.filter((p) => p.id !== run.id).length };
     // Resume is off (a restart or a CLI update in between): this run starts fresh and carries
@@ -283,6 +297,7 @@ export function createExecuteOps(
     if (!untrusted && !harness.capabilities.resume && a.session.conversationId !== null)
       await forgetConversation(a);
     const built = await requestOf();
+    settledWith(built.credentialsSettled);
     let { req, closeNetwork, autonomy, computerReason } = built;
     a.runDir = req.runDir;
     // Review N1: never started next to a run working without asking; its harness never ran.
@@ -376,6 +391,7 @@ export function createExecuteOps(
       closeNetwork();
       const first = autonomy;
       const again = await requestOf();
+      settledWith(again.credentialsSettled);
       // Review N1: the retry is claimed again; refused, it does not start, and the stored chat stays.
       if (again.refused) {
         a.holdConversation = false;

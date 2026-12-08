@@ -325,6 +325,14 @@ describe("one space at a time: credentials and work without asking (review N1)",
   const NOT_ASKED: AutonomyDecision = { on: false, reason: null };
   const YIELDED: AutonomyDecision = { on: false, reason: AUTONOMY_YIELDS };
 
+  it("credential proxy grants change nothing: a per-run polvo-cred token is not a credential (#394)", () => {
+    const credentialProxy = { url: "http://127.0.0.1:4423" };
+    const env = { OPENROUTER_API_KEY: `polvo-cred-${"a".repeat(64)}`, OPENROUTER_BASE_URL: "http://127.0.0.1:4423/cred/0123456789abcdef/v1" };
+    // With the model proxy's grant, still no raw credential; without it, still one.
+    expect(carriesRawCredential({ ...GRANT, credentialProxy, env } as Parameters<typeof carriesRawCredential>[0])).toBe(false);
+    expect(carriesRawCredential({ ...NO_GRANT, credentialProxy, env } as Parameters<typeof carriesRawCredential>[0])).toBe(true);
+  });
+
   it("a run carries a credential unless its request has a model proxy grant, whatever the harness", () => {
     expect(carriesRawCredential(GRANT)).toBe(false);
     // A harness polvo knows nothing about, a Cursor run with a stored key, a Claude run whose
