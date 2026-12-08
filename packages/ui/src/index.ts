@@ -87,6 +87,15 @@ export {
 } from "./components/Avatar/index.js";
 export {
   AgentAvatar,
+  AgentCharacter,
+  type AgentCharacterProps,
+  agentAvatarFeeling,
+  agentAvatarSeed,
+  SAY_WORD_MS,
+  expressionFeeling,
+  useCharacterCues,
+  type CharacterCues,
+  type SayOptions,
   agentAvatarSpec,
   agentAvatarExpression,
   agentAvatarDetail,

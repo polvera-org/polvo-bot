@@ -1,0 +1,60 @@
+/* The settings sidebar (SettingsSidebar.tsx), under the sidebar's band on tablet and desktop.
+   Printed on the paper like the chat list: no panel, no cards. Rows are the kit's NavRow, made
+   compact (one line, no chevron) and rounded like the chat list's rows. Selected is the row's
+   fill (NavRow's --current) and hover its overlay, so a hovered selected row still reads as
+   selected. Tokens only. */
+
+.settings-side {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.settings-side__search {
+  flex: none;
+  padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-1);
+}
+.settings-side__nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--polvo-space-1) var(--polvo-space-2) var(--polvo-space-4);
+}
+.settings-side__group {
+  display: grid;
+  gap: 2px;
+}
+.settings-side__group + .settings-side__group {
+  margin-top: var(--polvo-space-2);
+}
+/* the group's name: `polvo-label` with the rows' own indent, as in the chat list */
+.settings-side__title {
+  margin: 0;
+  padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-1);
+  font-weight: var(--polvo-weight-regular);
+}
+.settings-side__row.polvo-nav-row {
+  min-height: 40px;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-1) var(--polvo-space-3);
+  border-radius: var(--polvo-radius-lg);
+  font-size: var(--polvo-text-sm);
+}
+.settings-side__row .polvo-nav-row__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+/* a row is a place to go, not a step down: no chevron */
+.settings-side__row .polvo-nav-row__chevron {
+  display: none;
+}
+.settings-side__needs {
+  flex: none;
+}
+.settings-side__empty {
+  margin: 0;
+  padding: var(--polvo-space-4) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}

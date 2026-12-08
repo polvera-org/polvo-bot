@@ -184,6 +184,37 @@ export const STEP_KINDS = [
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /**
+ * Pictures a chat shows when an agent reads one, by extension, with the type the API serves them
+ * as (`GET /runs/:id/image`). Only types every browser draws in an `<img>`; an SVG is only ever an
+ * image there, never inlined as markup.
+ */
+export const RUN_IMAGE_TYPES = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+} as const satisfies Record<string, `image/${string}`>;
+export type RunImageType = (typeof RUN_IMAGE_TYPES)[keyof typeof RUN_IMAGE_TYPES];
+
+/** The largest picture the API serves from a run's folders. */
+export const MAX_RUN_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/**
+ * The type of the picture a path names, from its extension; null when it is not one of
+ * `RUN_IMAGE_TYPES`. A hidden file (`.png`) and a folder (`shots.png/`) are not pictures.
+ */
+export function runImageType(path: string): RunImageType | null {
+  const name = path.split(/[/\\]/).at(-1) ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(RUN_IMAGE_TYPES, ext) ? RUN_IMAGE_TYPES[ext as keyof typeof RUN_IMAGE_TYPES] : null;
+}
+
+/**
  * One file of an edit. Text: the changed region plus 3 lines of context. Or the path only, when its
  * text is not kept: `sensitive` (a sensitive file, never shown), `binary`, `too_large`.
  */

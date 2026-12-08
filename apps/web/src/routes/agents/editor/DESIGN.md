@@ -8,16 +8,25 @@ from that sentence. Primary action: _Create <Name>_ / _Save changes_, pinned in 
 
 ## What they see first
 
-A large octopus that reacts as they type (sleepy with no name, calm with a name, happy once it has a job; a
-short startle on Shuffle; busy while the helper writes or a save runs). Under it, printed on the page with no
-bubble, a line in its own voice ("I'm Scribe. Keeps the meeting notes tidy."), six looks to tap plus Shuffle,
-then **Name** and **What is it for?**. The looks are the character engine's (`AgentAvatar`): each roll gives
-five in different crayons, so the strip shows the range; the chosen one sits on a sky tint inside an ink edge
-and smiles. The look follows the name until the owner picks or shuffles; only the seed is saved with the agent.
+The agent itself, large and alive (`AgentCharacter`, 160 px, 128 on a phone): it blinks, its eyes come forward
+as the pointer nears (2.5D), it is sleepy with no name and calm with one, smiles a moment on Randomize, and looks
+busy while the helper writes or a save runs. Under it, printed on the page with no bubble, a line in its own voice
+("I'm Scribe. Keeps the meeting notes tidy."), then the look:
+
+- six looks to tap (the one it opened with, then five rolls, each a different shape in a different colour) and
+  **Randomize**, which deals five new ones and takes the first;
+- **Look seed**, a text field with the seed itself, and a Reset button beside it: **Reset to default** on a
+  saved agent (its slug, which a rename does not change), **Reset to name** on a new one (the slug of the name
+  being typed). The hint says it: the same seed is the same character on every screen, and
+  renaming keeps the look. Typing redraws live; "Polvo" or "polvo" is Polvo's lagoon octopus. A seed with no
+  letter or digit is refused next to the field.
+
+Then **Name** and **What is it for?**. Only the seed is saved with the agent, normalised (`avatarSeed`); a new
+agent starts on a random seed, so naming it never changes how it looks.
 
 ## Order of the page (one column)
 
-1. Hero: look, name, job.
+1. Hero: the agent, its look (strip, Randomize, seed, Reset), name, job.
 2. **Its style**: three groups of chips (tone, how thorough, check-ins), one choice per group, each with a
    one-line meaning. A chosen chip writes one sentence into a delimited `<!-- polvo:style -->` block in the
    instructions; unchoosing removes exactly that line. Owner edits elsewhere in the text are never touched.
@@ -27,9 +36,9 @@ and smiles. The look follows the name until the owner picks or shuffles; only th
    ElevenLabs preview straight from its public address; one at a time, and it stops when the voice changes or the
    screen goes. The default saves as no voice of its own (null), so the plugin's default keeps applying. It sits
    beside the style because it is how the agent comes across, not how it runs. The agent's ElevenLabs agent picks
-   the change up before its next call. There is no choice of how the agent is drawn: every agent is the octopus,
+   the change up before its next call. There is no choice of how the agent is drawn: every agent is a silhouette,
    drawn from the hero's seed. The editor never writes `characterStyle` or `characterLook`, so an agent saved with
-   the removed _Portrait_ style keeps those fields and is drawn as the octopus.
+   the octopus or the removed _Portrait_ style keeps those fields and is drawn from its seed.
 4. **What it should know**: instructions, _Write it for me_, _Change it_. Help arrives as a **suggestion**
    card beside the owner's text: line diff when there is text already, _Use this_ / _Edit it first_ / _Not this_,
    then an Undo toast. Mine is never replaced silently.
@@ -68,9 +77,9 @@ A full-screen "Meet <Name>" moment (pop-in, none under reduced motion), _Say hel
 
 ## States
 
-- First use / empty: blank form, sleepy octopus, "Hello. What should I be called?".
+- First use / empty: blank form, a sleepy character on a random seed, "Hello. What should I be called?".
 - Loading (edit): skeleton rows under the real header. Error: banner with _Try again_; frame stays.
-- Writing help: loading card with a working octopus and _Stop_; **off** (503 `not_configured`): quiet info banner,
+- Writing help: loading card with a working character and _Stop_; **off** (503 `not_configured`): quiet info banner,
   hand-writing untouched, _Use an outline_ builds a plain outline from name, job and style; other failure: warning
   banner with _Try again_. A new agent left with empty instructions is still drafted at Create, falling back to the outline.
 - Validation: shown only after the first try to save, next to the field, in words that say what to do. Taken name

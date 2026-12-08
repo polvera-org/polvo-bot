@@ -30,6 +30,8 @@ import type { Step } from "./player";
  *   step closed, the run ended with reason `shutdown`.
  * - `compact`: the conversation is tidied up half way and carries on.
  * - `image`: answers with a picture.
+ * - `screenshot`: takes a screenshot of its work and reads it: the chat shows the picture.
+ *   `screenshots`: reads five in a row, shown as one grid.
  * - `computer`: works without asking; an allowed command is a step.
  * - `tools`: calls as a harness over ACP reports them: a kind on each, a command that arrives after
  *   its call started, an allowed command named by its call, diffs, output and exit codes.
@@ -51,6 +53,8 @@ export const SCRIPT_KINDS = [
   "restart",
   "compact",
   "image",
+  "screenshot",
+  "screenshots",
   "computer",
   "tools",
 ] as const;
@@ -67,6 +71,8 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
   { kind: "tools", words: ["tools", "terminal"] },
+  { kind: "screenshot", words: ["screenshot"] },
+  { kind: "screenshots", words: ["screenshots"] },
   { kind: "image", words: ["image", "picture", "sketch", "chart", "draw"] },
   { kind: "computer", words: ["computer", "unattended", "shell"] },
   { kind: "approval", words: ["approve", "install", "deploy", "push", "run"] },
@@ -390,6 +396,18 @@ const SKETCH =
 <text x="90" y="46" font-family="Georgia, serif" font-size="22" fill="#0b1c3d">Readers who finish, by issue</text>
 </svg>`,
   );
+
+/**
+ * Where the scripted agent saves its screenshots (the mock draws each one: `mock/pictures.ts`).
+ * The first is the one a single screenshot reads.
+ */
+export const SCREENSHOTS = [
+  "/work/mavu-app/screenshots/history-desktop-light.png",
+  "/work/mavu-app/screenshots/history-desktop-dark.png",
+  "/work/mavu-app/screenshots/history-phone-light.png",
+  "/work/mavu-app/screenshots/history-phone-dark.png",
+  "/work/mavu-app/screenshots/history-tablet-light.png",
+];
 
 const DIFF_FILES: DiffFile[] = [
   {
@@ -825,6 +843,36 @@ export function buildScript(input: ScriptInput): Script {
       });
       b.text("The jump at issue three is where the pages got shorter. Tap it to see it larger.");
       b.finish({ summary: "Drew a chart of readers who finish.", tokens: [3_300, 420] });
+      return { steps: b.steps };
+    }
+
+    case "screenshot":
+    case "screenshots": {
+      const shots = input.kind === "screenshot" ? SCREENSHOTS.slice(0, 1) : SCREENSHOTS;
+      b.text(
+        input.kind === "screenshot"
+          ? "I'll open the history screen and take a screenshot."
+          : "I'll take a screenshot at each size, in light and dark.",
+      );
+      b.tool("Bash", "Bash agent-browser screenshot", {
+        kind: "terminal",
+        input: {
+          command: `agent-browser open http://localhost:4410/history && ${shots
+            .map((p) => `agent-browser screenshot ${p}`)
+            .join(" && ")}`,
+          description: "Take screenshots of the history screen",
+        },
+        result: shots.length === 1 ? "1 screenshot" : `${shots.length} screenshots`,
+      });
+      // Read one after another, with nothing said between them: the chat draws them as one grid.
+      for (const path of shots)
+        b.tool("Read", `Read ${path}`, { kind: "read", input: { file_path: path }, result: "1 picture" });
+      b.text(
+        input.kind === "screenshot"
+          ? "The dates read \"3 Dec\" now, and a missing date leaves the cell empty."
+          : "It holds at every size. On the phone the date sits under the title, and dark mode keeps the dates readable.",
+      );
+      b.finish({ summary: "Checked the history screen in screenshots.", tokens: [6_400, 380] });
       return { steps: b.steps };
     }
 

@@ -1,4 +1,6 @@
 /** Who you talk to: avatar seeds, and the agent a thread or session belongs to. */
+import { avatarSeedOf } from "@polvo/shared";
+
 import { useAgents, type Agent } from "../api/agents";
 import { useSpaceSettings } from "../api/settings";
 
@@ -8,12 +10,19 @@ export interface AgentLook {
   seed: string;
 }
 
-/** Avatar seed for an agent: its own seed, else its name. */
-export function agentSeed(agent: Pick<Agent, "avatarSeed" | "name"> | null | undefined): string {
-  return agent?.avatarSeed?.trim() || agent?.name.trim() || "agent";
+/** What `agentSeed` reads: the saved seed, the slug when the view has it, the name last. */
+export type SeedSource = Pick<Agent, "avatarSeed" | "name"> & { slug?: string | null };
+
+/**
+ * The seed an agent is drawn from, the same in every view: its saved `avatarSeed` (the API fills
+ * it with the slug), else its slug, else its name, normalised (`@polvo/shared` `avatarSeedOf`).
+ * Never an id or a list position: those would draw one agent as two characters.
+ */
+export function agentSeed(agent: SeedSource | null | undefined): string {
+  return (agent && avatarSeedOf(agent)) || "agent";
 }
 
-export function lookOf(agent: Pick<Agent, "avatarSeed" | "name"> | null | undefined): AgentLook {
+export function lookOf(agent: SeedSource | null | undefined): AgentLook {
   return { name: agent?.name || "an agent", seed: agentSeed(agent) };
 }
 

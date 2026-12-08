@@ -132,8 +132,8 @@ describe("the call bar", () => {
 
     await go(app, "/settings/general");
     const b = await screen.findByTestId("call-bar");
-    // At the top of the chat list on a wide screen.
-    expect(within(screen.getByRole("complementary", { name: "Chats" })).getByTestId("call-bar")).toBe(b);
+    // At the top of the sidebar on a wide screen (here Settings' own, in place of the chat list).
+    expect(within(screen.getByRole("complementary", { name: "Settings" })).getByTestId("call-bar")).toBe(b);
     expect(b.dataset.place).toBe("side");
     expect(b).toHaveTextContent("On a call with Shop Assistant");
     expect(within(b).getByTestId("call-bar-status")).toHaveTextContent("Listening");

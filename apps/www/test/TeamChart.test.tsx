@@ -37,18 +37,18 @@ describe("the chart", () => {
     }
   });
 
-  it("shows each state on the octopus and in one word under its name", () => {
+  it("shows each state on the character and in one word under its name", () => {
     const { chart } = draw("ask");
     const agent = (who: string) => chart.querySelector<HTMLElement>(`[data-agent="${who}"]`)!;
     expect(agent("polvo").querySelector(".polvo-status")).toHaveAttribute("data-tone", "needs");
     expect(agent("polvo")).toHaveTextContent(OFFICE.words.needs);
-    expect(agent("polvo").querySelector(".polvo-character")).toHaveAttribute(
+    expect(agent("polvo").querySelector(".polvo-agent-character")).toHaveAttribute(
       "data-expression",
       "needs",
     );
     expect(agent("pixel").querySelector(".polvo-status")).toHaveAttribute("data-tone", "working");
     expect(agent("pixel")).toHaveTextContent("for Ori");
-    expect(agent("pixel").querySelector(".polvo-character")).toHaveAttribute(
+    expect(agent("pixel").querySelector(".polvo-agent-character")).toHaveAttribute(
       "data-expression",
       "working",
     );

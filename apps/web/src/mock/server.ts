@@ -140,6 +140,8 @@ export function createMockServer(opts: MockServerOptions = {}): MockServer {
     try {
       const result = await match.route.handler(ctx);
       if (result === undefined) return json(204, undefined);
+      // A file (a picture a run read) goes back as it is.
+      if (result instanceof Response) return result;
       return json(match.route.status ?? 200, result);
     } catch (err) {
       if (err instanceof HttpError)

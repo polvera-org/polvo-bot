@@ -24,6 +24,17 @@ export const isAtBottom = (m: ScrollMetrics): boolean => distanceFromBottom(m) <
 export const isAway = (m: ScrollMetrics): boolean => distanceFromBottom(m) > AWAY_PX;
 export const isNearTop = (m: ScrollMetrics): boolean => m.scrollTop <= LOAD_PX;
 
+/**
+ * Still reading the end after a scroll event? At the end, yes. Away from it, only if the owner was
+ * at the end and did not scroll up: content that grew between keeping the end and the event of
+ * keeping it (a picture that loaded) moves the end away, and that is not the owner leaving.
+ * `before`: the last place measured; null when none was.
+ */
+export function stillAtEnd(before: ScrollMetrics | null, now: ScrollMetrics, wasAtEnd: boolean): boolean {
+  if (isAtBottom(now)) return true;
+  return wasAtEnd && before !== null && now.scrollTop >= before.scrollTop;
+}
+
 /** The scrollTop that shows the very end. */
 export const bottomOf = (m: Pick<ScrollMetrics, "scrollHeight" | "clientHeight">): number =>
   Math.max(0, m.scrollHeight - m.clientHeight);
