@@ -1,4 +1,4 @@
-import { CREDENTIAL_PROXY_DEFAULTS } from "@polvo/base";
+import { CREDENTIAL_PROXY_DEFAULTS, PROXY_ROUTE_WILDCARD_MIN_SEGMENTS } from "@polvo/base";
 import { z } from "zod";
 
 import { isoDate } from "./common.js";
@@ -28,12 +28,18 @@ const hostPattern = z
   .toLowerCase()
   .regex(/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/, "hostname like api.example.com");
 
-/** `/v1/x`, plain segments only (no `.`/`..`, no escapes), and at most one `*`, as the last segment. */
+/**
+ * `/v1/x`, plain segments only (no `.`/`..`, no escapes), and at most one `*`, as the last segment
+ * after two named ones or more (`/v1/models/*`, not `/v1/*`).
+ */
 const routePath = /^(\/[A-Za-z0-9._-]+)+(\/\*)?$/;
+const wildcardDeepEnough = (path: string) =>
+  !path.endsWith("/*") ||
+  path.split("/").filter(Boolean).length - 1 >= PROXY_ROUTE_WILDCARD_MIN_SEGMENTS;
 
 /**
  * A route a proxied key may be used on: `METHOD /path`, or `METHOD /prefix/*` for anything below
- * the prefix. The proxy also refuses the provider's account paths whatever a key lists (`@polvo/base`).
+ * a prefix of two segments or more. The proxy also refuses the provider's account paths whatever a key lists (`@polvo/base`).
  */
 export const proxyRoutePattern = z
   .string()
@@ -41,8 +47,13 @@ export const proxyRoutePattern = z
   .max(200)
   .refine((r) => {
     const m = /^(GET|POST|PUT|PATCH|DELETE) (\S+)$/.exec(r);
-    return !!m && routePath.test(m[2]!) && !m[2]!.split("/").some((s) => s === "." || s === "..");
-  }, "a route like POST /v1/chat/completions");
+    return (
+      !!m &&
+      routePath.test(m[2]!) &&
+      wildcardDeepEnough(m[2]!) &&
+      !m[2]!.split("/").some((s) => s === "." || s === "..")
+    );
+  }, "a route like POST /v1/chat/completions, or GET /v1/models/* (two segments before a *)");
 
 const { maxRequestsPerRunCeiling, maxRequestsPerMinuteCeiling, maxRunSpendMicrousdCeiling } =
   CREDENTIAL_PROXY_DEFAULTS;

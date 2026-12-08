@@ -35,7 +35,10 @@ export interface CredentialProxySpec {
   readonly baseUrlVars: readonly string[];
   /** Env name a run gets set to its per-run proxy token, never the key. */
   readonly apiKeyVar: string;
-  /** `METHOD /path` routes allowed when a key's settings list none; a trailing `/*` is a prefix. */
+  /**
+   * `METHOD /path` routes allowed when a key's settings list none; a trailing `/*` is a prefix, after
+   * at least `PROXY_ROUTE_WILDCARD_MIN_SEGMENTS` segments.
+   */
   readonly defaultRoutes: readonly string[];
   /** Paths that manage the account (keys, credit, members). Never forwarded, whatever a key allows. */
   readonly blockedPathPrefixes: readonly string[];
@@ -76,11 +79,17 @@ export const CREDENTIAL_PROXY_SPECS: Readonly<
       "/v1/auth",
       "/v1/key",
       "/v1/organization",
+      "/v1/activity",
+      "/v1/guardrails",
+      "/v1/workspaces",
       "/api/v1/keys",
       "/api/v1/credits",
       "/api/v1/auth",
       "/api/v1/key",
       "/api/v1/organization",
+      "/api/v1/activity",
+      "/api/v1/guardrails",
+      "/api/v1/workspaces",
     ],
     parseUsage: true,
     promptSdkNote:
@@ -109,6 +118,9 @@ export const CREDENTIAL_PROXY_SPECS: Readonly<
       "/v1/api_keys",
       "/v1/users",
       "/v1/invites",
+      "/v1/files",
+      "/v1/fine_tuning",
+      "/dashboard",
     ],
     parseUsage: false,
     promptSdkNote: "auto-read by OpenAI SDKs, `@ai-sdk/openai`, LangChain, and LiteLLM",
@@ -181,9 +193,16 @@ const isPlainPath = (path: string) =>
   PLAIN_PATH.test(path) && !path.split("/").some((s) => s === "." || s === "..");
 
 /**
+ * Segments a `/*` route must name before the `*`: `/v1/models/*` works, `/v1/*` and `/*` match
+ * nothing, since they would cover account paths the block list does not name.
+ */
+export const PROXY_ROUTE_WILDCARD_MIN_SEGMENTS = 2;
+
+/**
  * A run may send `method pathname` through a key of `provider`. Blocked management paths never
  * pass; then `allowedRoutes` (the key's own list) or the provider's defaults: `METHOD /path` exactly,
- * or `METHOD /prefix/*` for anything below the prefix. Methods ignore case; paths do not.
+ * or `METHOD /prefix/*` for anything below a prefix of two segments or more. Methods ignore case;
+ * paths do not.
  */
 export function isProxyRouteAllowed(
   provider: CredentialProxyProvider,
@@ -199,6 +218,7 @@ export function isProxyRouteAllowed(
     const path = route.slice(space + 1).trim();
     if (path.endsWith("/*")) {
       const prefix = path.slice(0, -1);
+      if (prefix.split("/").filter(Boolean).length < PROXY_ROUTE_WILDCARD_MIN_SEGMENTS) return false;
       return pathname.startsWith(prefix) && pathname.length > prefix.length;
     }
     return path === pathname;

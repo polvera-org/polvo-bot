@@ -16,6 +16,7 @@ export {
   CREDENTIAL_PROXY_PROVIDERS,
   CREDENTIAL_PROXY_SPECS,
   PROXYABLE_CREDENTIAL_TYPES,
+  PROXY_ROUTE_WILDCARD_MIN_SEGMENTS,
   isBlockedManagementPath,
   isProxyRouteAllowed,
   matchCredentialProxyProvider,

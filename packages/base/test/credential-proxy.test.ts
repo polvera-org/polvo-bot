@@ -143,6 +143,20 @@ describe("isBlockedManagementPath", () => {
       expect(isBlockedManagementPath("openai", p), p).toBe(true);
   });
 
+  it("blocks account activity, guardrails, workspaces, files, fine-tuning and the dashboard", () => {
+    for (const p of [
+      "/v1/activity",
+      "/api/v1/activity",
+      "/v1/guardrails/g1",
+      "/api/v1/guardrails",
+      "/v1/workspaces",
+      "/api/v1/workspaces/w1/members",
+    ])
+      expect(isBlockedManagementPath("openrouter", p), p).toBe(true);
+    for (const p of ["/v1/files", "/v1/files/f1/content", "/v1/fine_tuning/jobs", "/dashboard/billing/usage"])
+      expect(isBlockedManagementPath("openai", p), p).toBe(true);
+  });
+
   it("ignores case, a trailing slash and doubled slashes", () => {
     expect(isBlockedManagementPath("openrouter", "/V1/Keys")).toBe(true);
     expect(isBlockedManagementPath("openrouter", "/v1/keys/")).toBe(true);
@@ -177,6 +191,17 @@ describe("isProxyRouteAllowed", () => {
     expect(isProxyRouteAllowed("openai", "get", "/v1/models/x", ["get /v1/models/*"])).toBe(true);
   });
 
+  it("takes a /* prefix only below two segments or more", () => {
+    // `/v1/*` would cover every account path the block list does not name.
+    for (const route of ["GET /v1/*", "GET /*", "POST /api/*"])
+      for (const p of ["/v1/models", "/v1/chat/completions", "/v1/models/x", "/api/v1/x"])
+        expect(isProxyRouteAllowed("openai", route.split(" ")[0]!, p, [route]), `${route} ${p}`).toBe(
+          false,
+        );
+    expect(isProxyRouteAllowed("openai", "GET", "/v1/models/x", ["GET /v1/models/*"])).toBe(true);
+    expect(isProxyRouteAllowed("openrouter", "GET", "/api/v1/x", ["GET /api/v1/*"])).toBe(true);
+  });
+
   it("never allows a blocked path, even when the key's list names it", () => {
     expect(isProxyRouteAllowed("openrouter", "GET", "/v1/keys", ["GET /v1/keys"])).toBe(false);
     expect(isProxyRouteAllowed("openrouter", "GET", "/v1/keys/abc", ["GET /v1/*"])).toBe(false);
@@ -191,15 +216,15 @@ describe("isProxyRouteAllowed", () => {
   });
 
   it("refuses a path that is not plainly written", () => {
-    const all = ["GET /v1/*"];
+    const all = ["GET /v1/models/*"];
     for (const p of [
-      "/v1//keys",
-      "/v1/./keys",
-      "/v1/x/../keys",
-      "/v1/%6Beys",
-      "/v1\\keys",
-      "v1/models",
-      "/v1/a?b",
+      "/v1/models//keys",
+      "/v1/models/./keys",
+      "/v1/models/x/../keys",
+      "/v1/models/%6Beys",
+      "/v1/models\\keys",
+      "v1/models/x",
+      "/v1/models/a?b",
       "",
     ])
       expect(isProxyRouteAllowed("openai", "GET", p, all), p).toBe(false);

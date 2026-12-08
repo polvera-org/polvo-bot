@@ -24,7 +24,7 @@ const dto = {
 };
 
 describe("proxyRoutePattern", () => {
-  it("takes METHOD /path with a known method and a trailing /* at most", () => {
+  it("takes METHOD /path with a known method and a trailing /* below two segments at most", () => {
     for (const r of [
       "POST /v1/chat/completions",
       "GET /v1/models",
@@ -46,6 +46,8 @@ describe("proxyRoutePattern", () => {
       "POST /v1/%6Beys",
       "POST /v1/*/keys",
       "POST /v1*",
+      "POST /v1/*",
+      "GET /*",
       "POST /",
       "POST /v1/chat?x=1",
     ])

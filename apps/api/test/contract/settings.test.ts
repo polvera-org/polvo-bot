@@ -311,10 +311,12 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
     );
     await blocked(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /api/v1/keys/*", "GET /v1/keys"] } }));
     expect((await refusal(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/Credits"] } }))).status).toBe(400);
-    // A wildcard is fine: the proxy itself never forwards a blocked path.
-    expect(credentialSchema.parse(await web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/*"] } })).proxy).toEqual({
-      allowedRoutes: ["GET /v1/*"],
+    // A wildcard below two segments is fine: the proxy itself never forwards a blocked path.
+    expect(credentialSchema.parse(await web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/models/*"] } })).proxy).toEqual({
+      allowedRoutes: ["GET /v1/models/*"],
     });
+    // A wildcard over a whole API version would reach account paths no list names.
+    expect((await refusal(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/*"] } }))).status).toBe(400);
     // OpenAI's account paths, on an OpenAI key; a key for no provider keeps whatever it lists.
     const openai = credentialSchema.parse(
       await web.createCredential({ name: "OpenAI ok", type: "bearer", allowedHosts: ["api.openai.com"], secret: "sk-NEVER-ECHOED-5" }),
