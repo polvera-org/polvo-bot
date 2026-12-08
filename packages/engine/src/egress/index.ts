@@ -11,11 +11,21 @@ export {
 export type { EgressPolicy, PolicyVerdict } from "./policy.js";
 export { createEgressProxy } from "./proxy.js";
 export {
+  CREDENTIAL_UPSTREAM_TIMEOUT_MS,
   DEFAULT_MODEL_PROXY_PORT,
   MODEL_PROXY_MAX_BODY,
   createModelProxy,
+  parseCredentialTarget,
 } from "./model-proxy.js";
-export type { ModelProxy, ModelProxyOptions } from "./model-proxy.js";
+export type {
+  CredentialProxyAuth,
+  CredentialProxyGrant,
+  CredentialProxyUsage,
+  CredentialTarget,
+  IssuedCredentialGrant,
+  ModelProxy,
+  ModelProxyOptions,
+} from "./model-proxy.js";
 export type {
   EgressDecision,
   EgressProxy,
