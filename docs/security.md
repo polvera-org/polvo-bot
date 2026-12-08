@@ -228,29 +228,33 @@ The proxy changes nothing in `carriesRawCredential`: a proxy token is not a cred
    two segments (`/v1/*` is refused when saved).
 4. The caps, per key and run: requests per run (default 200, at most 2,000), per minute (default
    60, at most 600), 8 at a time, bodies up to 32 MiB, and for OpenRouter an optional spend cap per
-   run (none by default: the run's own budget bounds it, and once an answer's cost could not be
-   read the key stops for that run, since its spend can no longer be counted). The owner sets them
+   run (none by default: the run's own budget bounds it; see below for an answer whose cost could
+   not be read). The owner sets them
    under **Domains & limits** on Keys & logins (`config.proxy` of the credential). A key whose saved
    settings are not of that shape is not offered to the run at all.
 
    **The spend cap is soft.** An answer's price is known only when it ends, and the cap is checked
    when a request comes in, so the requests already in flight (up to 8) can each take the run past
    it by one answer's cost. Once spend reaches the cap, or once an answer's cost could not be read
-   (below), the key refuses further requests for that run (429 `budget_exceeded`). For a hard
-   limit, set one on the key at the provider as well.
+   while the run or the key has a cap (below), the key refuses further requests for that run (429
+   `budget_exceeded`). For a hard limit, set one on the key at the provider as well.
 5. The upstream: `https` only, the name resolved once, every answer public (`checkAddress`), the
    connection made to the address checked. The client's credential headers are dropped and
    `Authorization: Bearer <key>` is set. A 3xx answer is passed back, never followed, so the key is
    never sent to a redirect's target.
 
 **Spend and audit.** For OpenRouter the proxy asks for an uncompressed answer and reads
-`usage.cost` from the JSON or the SSE stream; the cost goes to the run's meter as tool spend
+`usage.cost` from the JSON or the SSE stream (`Accept-Encoding: identity` upstream, whatever the
+run's client asks for); the cost goes to the run's meter as tool spend
 (`runs.tool_cost_microusd`), so the run's cap and the weekly space and agent budgets count it as it
 happens. A successful answer whose cost could not be read (sent compressed anyway, JSON over
 4 MiB, cut at the 5-minute silence limit or before its end) is logged with `costMicrousd: null`,
-never 0, and the run's chat says once per key that its spend may be higher than shown. The run's
-cap and the weekly budgets cannot count such an answer, so the key then refuses further requests
-for the rest of that run (429 `budget_exceeded`), with or without a spend cap of its own. A refusal,
+never 0, and the run's chat says once per key that its spend may be higher than shown. A cap can
+no longer be kept through that key, so when the run has a finite cap (a pay-per-use harness) or the
+key has its own spend cap, the key then refuses further requests for the rest of that run (429
+`budget_exceeded`), and the chat line says it stopped. With no cap at all (a subscription harness's
+run and a key without one) there is nothing to keep: the key goes on, bounded by its request caps
+(200 a run, 60 a minute by default), and the chat line says so. A refusal,
 or an answer read whole with no usage in it (a model list), costs nothing. OpenAI answers carry no
 price: requests are bounded by the caps and by the owner's budget on the OpenAI project. Every decision, allowed or refused, is a `run_egress` row; the first use of a
 key per run and host is one `credential.proxy_use` audit row. Logs carry metadata, never a body or

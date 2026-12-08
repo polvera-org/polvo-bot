@@ -10,9 +10,10 @@
 //
 // Spend goes to the run's meter and the run's row as tool cost (`addTool`, `addRunToolCost`); an
 // answer whose cost could not be read is said in the chat once per key, and stops that key for the
-// rest of the run (the run's cap can no longer be kept through it). The first use of a key per
-// host is one `credential.proxy_use` audit row. `revoke` stops the tokens at once; `settled` waits
-// for the answers still read for their cost (at most the proxy's grace).
+// rest of the run when the run or the key has a finite cap (it can no longer be kept through it).
+// With no cap at all there is nothing to keep: the key goes on, within its request caps. The first
+// use of a key per host is one `credential.proxy_use` audit row. `revoke` stops the tokens at once;
+// `settled` waits for the answers still read for their cost (at most the proxy's grace).
 import { addRunToolCost } from "@polvo/db";
 import {
   CREDENTIAL_PROXY_DEFAULTS,
@@ -187,6 +188,10 @@ export async function grantRunCredentials(o: RunCredentialsInput): Promise<RunCr
     const label = labelOf(meta.label, o.redact);
     const audited = new Set<string>();
     let unknownSaid = false;
+    // A cap the run's spend must be kept under: the run's own (infinite on a subscription
+    // harness) or the key's. Without one an unknown cost has nothing to break.
+    const keyCapped = typeof limits.maxRunSpendMicrousd === "number";
+    const capKept = () => keyCapped || Number.isFinite(o.meter.state().capMicrousd);
     let grant: IssuedCredentialGrant;
     try {
       grant = proxy.grantCredential({
@@ -213,7 +218,9 @@ export async function grantRunCredentials(o: RunCredentialsInput): Promise<RunCr
             unknownSaid = true;
             o.notice(
               `The cost of an answer through ${label} could not be read, so this run's spend may be higher than shown. ` +
-                `${label} is stopped for the rest of this run.`,
+                (capKept()
+                  ? `${label} is stopped for the rest of this run.`
+                  : `This run and ${label} have no spend cap, so ${label} goes on, within its request limits.`),
             );
             return;
           }
@@ -223,12 +230,9 @@ export async function grantRunCredentials(o: RunCredentialsInput): Promise<RunCr
             log.error({ runId, err }, "could not record a proxied key's cost"),
           );
         },
-        // Once a cost is unknown the run's cap can no longer be kept through this key: it stops,
-        // as a key with its own spend cap does in the proxy.
-        isBudgetCapped: () => {
-          const s = o.meter.state();
-          return s.capped || (unknownSaid && Number.isFinite(s.capMicrousd));
-        },
+        // Once a cost is unknown a finite cap can no longer be kept through this key: it stops (the
+        // proxy also stops a key with its own cap by itself). With no cap, only the request caps.
+        isBudgetCapped: () => o.meter.state().capped || (unknownSaid && capKept()),
       });
     } catch (err) {
       log.warn({ runId, credentialId: meta.id, err }, "a granted key could not be offered through the proxy");

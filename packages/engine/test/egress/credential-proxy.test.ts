@@ -831,7 +831,7 @@ describe("credential grants: OpenRouter spend", () => {
     issued.revoke();
   });
 
-  it("event stream: chunks reach the run as they come, the last usage counts once at the end", async () => {
+  it("event stream: asked uncompressed whatever the run accepts; chunks reach the run as they come, the last usage counts once at the end", async () => {
     let finish: () => void = () => undefined;
     behave = (_s, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -843,7 +843,7 @@ describe("credential grants: OpenRouter spend", () => {
     };
     const { issued, usage, base } = grantFor({ maxRunSpendMicrousd: 42 });
     const firstChunk = new Promise<string>((resolve, reject) => {
-      const req = request(`${proxy.url()}${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${issued.token}` } }, (res) => {
+      const req = request(`${proxy.url()}${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${issued.token}`, "accept-encoding": "gzip, br" } }, (res) => {
         let body = "";
         res.on("data", (c: Buffer) => {
           body += c.toString();
@@ -859,6 +859,8 @@ describe("credential grants: OpenRouter spend", () => {
     });
     const body = await firstChunk;
     expect(body).toContain("[DONE]");
+    // The run's SDK asked for compression; the provider is asked for none, so the cost is read.
+    expect(seen.at(-1)!.headers["accept-encoding"]).toBe("identity");
     await expect.poll(() => usage.length).toBe(1);
     expect(usage[0]).toMatchObject({ costMicrousd: 42, inputTokens: 3, outputTokens: 4 });
     expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(429);

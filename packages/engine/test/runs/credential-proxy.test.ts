@@ -257,6 +257,34 @@ describe("spend, use and revocation", () => {
     expect(oa!.isBudgetCapped!()).toBe(true);
   });
 
+  it("with no cap at all (subscription run, key without one) an unknown cost is said, and the key goes on", async () => {
+    // A subscription harness's run has an infinite cap (budget/billing.ts harnessCostCap).
+    const meter = createRunMeter({ capMicrousd: Number.POSITIVE_INFINITY });
+    const t = input({ keys: [key({ label: "Team OpenRouter" })], meter });
+    await grantRunCredentials(t.base);
+    const g = t.grants[0]!;
+    g.onUsage!({ runId: "run-1", credentialId: g.credentialId, costMicrousd: null, inputTokens: 0, outputTokens: 0 });
+    expect(t.notices).toEqual([
+      "The cost of an answer through Team OpenRouter could not be read, so this run's spend may be higher than shown. " +
+        "This run and Team OpenRouter have no spend cap, so Team OpenRouter goes on, within its request limits.",
+    ]);
+    expect(g.isBudgetCapped!()).toBe(false);
+  });
+
+  it("on an uncapped run, a key with its own spend cap stops at an unknown cost", async () => {
+    const meter = createRunMeter({ capMicrousd: Number.POSITIVE_INFINITY });
+    const t = input({ keys: [key({ label: "Capped", config: { proxy: { maxRunSpendMicrousd: 5000 } } })], meter });
+    await grantRunCredentials(t.base);
+    const g = t.grants[0]!;
+    expect(g.isBudgetCapped!()).toBe(false);
+    g.onUsage!({ runId: "run-1", credentialId: g.credentialId, costMicrousd: null, inputTokens: 0, outputTokens: 0 });
+    expect(t.notices).toEqual([
+      "The cost of an answer through Capped could not be read, so this run's spend may be higher than shown. " +
+        "Capped is stopped for the rest of this run.",
+    ]);
+    expect(g.isBudgetCapped!()).toBe(true);
+  });
+
   it("the first use per host is one audit row, by the agent, naming the key and the run", async () => {
     const k = key({ allowedHosts: ["openrouter.ai", "eu.openrouter.ai"] });
     const t = input({ keys: [k] });
