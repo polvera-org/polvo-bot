@@ -199,6 +199,10 @@ agent dir. When the workdir lies under the computer's HOME, that includes HOME i
 computer run keeps and can write: a `~/AGENTS.md` one run plants reaches the prompts of later runs.
 This is the same persistence as any file a run leaves in HOME, such as `~/.gitconfig`.
 
+A computer run can use the browser: `agent-browser` is the shim in `/opt/polvo/agent/bin`, the
+first entry after pi's empty bin folder on its commands' PATH
+([docs/security.md](../../../docs/security.md#the-browser)). Checked live below (#371).
+
 ### Checked live against pi 1.8.0 (#345)
 
 2026-12-08, `POLVO_PI_LIVE_BIN=<pinned pi>/dist/bundle/cli.js pnpm --filter @polvo/plugin-pi exec
@@ -212,6 +216,23 @@ of Anthropic's streaming API (as the model proxy) and of polvo's MCP endpoint; z
 `--no-extensions` and `--no-skills` taken out of pi's command line, the same test saw the decoy
 models.json take the model traffic and the decoy extension and MCP server run. The run user was
 the test's own (no `setpriv`), so the bin folder's owner was that user too.
+
+### The browser in a computer run, checked live (#371)
+
+2026-12-08, the same pinned pi, Linux x86_64 with the agent-browser shim installed in
+`/opt/polvo/agent/bin` (agent-browser 0.45.0, chrome-headless-shell 158, as
+`deploy/agent/browser.pin` pins): `POLVO_PI_LIVE_BIN=<pinned pi>/dist/bundle/cli.js pnpm --filter
+@polvo/plugin-pi exec vitest run test/live/browser.test.ts`. The loopback model asked for two
+`bash` calls, both allowed and noted with nobody asked. The first printed `command -v
+agent-browser` = `/opt/polvo/agent/bin/agent-browser` and opened a page the test served on
+127.0.0.1, then returned while the browser kept running; the second read the page's title, wrote
+`browser-shot.png` in the run's working directory and closed the browser. The page was fetched by
+`HeadlessChrome`, the shim's socket dir was `/tmp/ab-<uid>-<slot>` with the run's
+`POLVO_RUN_SLOT`, mode 0700, and the PNG was the page: over 80% of its pixels the page's colour,
+the heading drawn on it. With `/opt/polvo/agent/bin` taken out of the run's PATH the command found
+another `agent-browser` and the test failed. Not checked: a run user (`setpriv`) and the
+container's seccomp profile (the image's build checks those with its own smoke test, #303), a
+public page (#374), a browser left open (#373).
 
 ## Not checked yet
 

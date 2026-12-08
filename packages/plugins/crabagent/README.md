@@ -73,6 +73,11 @@ every request is allowed and noted (`auto_approved`), never asked. Checked again
 v0.3.0 binary: `test/live/computer.test.ts` (set `CRABAGENT_HOST_SANDBOX_BIN`) runs a real
 `bash` call through a loopback model and reads what the command saw.
 
+A computer run can use the browser: `agent-browser` is the shim in `/opt/polvo/agent/bin`, first on
+the PATH crabagent's commands get ([docs/security.md](../../../docs/security.md#the-browser)).
+`test/live/browser.test.ts` (the same variable, plus the shim installed) has the agent's `bash` open
+a loopback page in one call and screenshot it in the next, and reads the PNG.
+
 ## crabagent's own sandbox (`libkrun`, `docker`)
 
 For a computer one person owns, where polvo runs agents as its own user (`POLVO_ISOLATION=none`).
@@ -528,6 +533,21 @@ both digests checked through the recipe's own `fetch`; never run.
 `PATH` = the engine's PATH unchanged (`/opt/polvo/agent/bin` first), `POLVO_BROKER_URL`,
 `POLVO_BROKER_TOKEN_FILE` and `HTTPS_PROXY` as the engine set them, and no `ANTHROPIC_API_KEY`
 (the model proxy's token is not in its commands' environment; a command running as the same user can still read crabagent's own environment, as with every agent CLI). Both model requests carried the token.
+
+### The browser in a computer run (#371)
+
+8 December 2026, the same binary, Linux x86_64 with the agent-browser shim installed in
+`/opt/polvo/agent/bin` (agent-browser 0.45.0, chrome-headless-shell 158, as `deploy/agent/browser.pin`
+pins), `test/live/browser.test.ts`: the loopback model asked for two `bash` calls, both allowed with
+no card. The first printed `command -v agent-browser` = `/opt/polvo/agent/bin/agent-browser` and
+opened a page the test served on 127.0.0.1, then returned while the browser kept running; the
+second read the page's title, wrote `browser-shot.png` in the run's working directory and closed
+the browser. The page was fetched by `HeadlessChrome`, the shim's socket dir was
+`/tmp/ab-<uid>-<slot>` with the run's `POLVO_RUN_SLOT`, mode 0700, and the PNG was the page: over
+80% of its pixels the page's colour, the heading drawn on it. With the browser engine's path
+broken, the shim's refusal came back as the command's error and the test failed. Not checked: a run user (`setpriv`) and the container's
+seccomp profile (the image's build checks those with its own smoke test, #303), a public page
+(#374), a browser left open (#373).
 
 ## Not verified
 
