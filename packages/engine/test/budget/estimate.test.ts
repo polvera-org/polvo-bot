@@ -161,7 +161,12 @@ describe("createCostEstimator: three tiers", () => {
     const e = createCostEstimator({ models: [], model: null });
     e.seed("p".repeat(36_912)); // 9,228 tokens of prompt and instructions
     e.observe({ kind: "conversation", id: "c1" });
-    e.observe({ kind: "error", message: "cannot take a computer run yet", fatal: true, retry: false });
+    e.observe({
+      kind: "error",
+      message: "cannot take a computer run yet",
+      fatal: true,
+      retry: false,
+    });
     expect(e.snapshot()).toEqual({
       costMicrousd: 0,
       estimated: true,
@@ -256,7 +261,10 @@ describe("caps and the run meter", () => {
     expect(m.setOwn(30_000, true, "tokens").ownMicrousd).toBe(40_000);
     expect(m.setOwn(35_000, false, "reported").ownMicrousd).toBe(35_000); // what it was billed
     expect(m.setOwn(50_000, true, "engine").ownMicrousd).toBe(35_000); // never back to a guess
-    expect(m.setOwn(36_000, false, "reported")).toMatchObject({ ownMicrousd: 36_000, spentMicrousd: 36_000 });
+    expect(m.setOwn(36_000, false, "reported")).toMatchObject({
+      ownMicrousd: 36_000,
+      spentMicrousd: 36_000,
+    });
   });
 
   it("a cap reached on a guess stays reached when a better figure comes in lower", () => {

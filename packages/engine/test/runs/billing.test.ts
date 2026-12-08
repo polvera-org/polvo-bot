@@ -193,7 +193,14 @@ describe.skipIf(!reachable)("subscription billing", () => {
     const spaceBefore = await spaceSpendSince(t.space, since);
     // What a harness's `failedHandle(message, prepared, { retry: false })` sends (acp `noComputer`).
     metered.script([
-      { emit: { kind: "error", message: "fake cannot take a computer run yet", fatal: true, retry: false } },
+      {
+        emit: {
+          kind: "error",
+          message: "fake cannot take a computer run yet",
+          fatal: true,
+          retry: false,
+        },
+      },
       { exit: { code: null, signal: null, stderrTail: "" } },
     ]);
     // A long prompt: the engine's guess would have counted it as read.
@@ -224,7 +231,11 @@ describe.skipIf(!reachable)("subscription billing", () => {
     const { price } = priceFor(FAKE_MODELS, run.model);
     expect(run.costMicrousd).toBe(tokensCost(1000, 2000, price));
     const last = usages(await t.events(sent.runId)).at(-1);
-    expect(last).toMatchObject({ costMicrousd: run.costMicrousd, inputTokens: 1000, outputTokens: 2000 });
+    expect(last).toMatchObject({
+      costMicrousd: run.costMicrousd,
+      inputTokens: 1000,
+      outputTokens: 2000,
+    });
   });
 });
 
