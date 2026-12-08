@@ -105,8 +105,9 @@ describe("form", () => {
     expect(blankForm().seed).not.toBe(f.seed);
     expect(toCreateInput(f).avatarSeed).toBe(f.seed);
     expect(toCreateInput({ ...f, seed: "K3J9 Moth" }).avatarSeed).toBe("k3j9-moth");
-    // an emptied field falls back to the name
+    // a new agent's emptied field is the slug of its name; an edit's saves none (the slug)
     expect(toCreateInput({ ...f, seed: "" }).avatarSeed).toBe("ada-bot");
+    expect(toPatch({ ...f, seed: "mila" }, { ...f, seed: "  " })).toEqual({ avatarSeed: null });
   });
 
   it("refuses a seed with no letter or digit, and counts a seed differing only in case as no change", () => {

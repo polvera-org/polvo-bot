@@ -14,17 +14,22 @@ import {
 import { useEffect, useRef, useState, type Ref } from "react";
 
 import { lookName } from "../../auth/lead";
-import { seedOf, type EditorForm, type FormErrors } from "./form";
+import { blankSeedOf, seedOf, type EditorForm, type FormErrors } from "./form";
 
 /**
  * Fresh looks to choose from, as the character engine draws them. A look is only a seed (that is
  * what gets saved); these are rolled until each is a different shape in a different colour, so the
  * strip shows the range instead of five near-twins.
  */
-export function rollMany(n: number, roll: () => string = randomAvatarSeed): string[] {
+export function rollMany(
+  n: number,
+  roll: () => string = randomAvatarSeed,
+  besides: readonly string[] = [],
+): string[] {
   const out: string[] = [];
-  const shapes = new Set<string>();
-  const colors = new Set<string>();
+  /* never a twin of a look already on offer (the one the strip opened with) */
+  const shapes = new Set(besides.map((s) => silhouetteSpecForSeed(s).shape));
+  const colors = new Set(besides.map((s) => silhouetteSpecForSeed(s).color));
   for (let tries = 0; out.length < n && tries < n * 12; tries++) {
     const seed = roll();
     const { shape, color } = silhouetteSpecForSeed(seed);
@@ -73,10 +78,10 @@ export function Hero({
   /** The saved agent's slug: what "Reset" goes back to. A new agent's comes from its name. */
   slug?: string;
 }) {
-  const seed = seedOf(form);
-  const [candidates, setCandidates] = useState(() => rollMany(5));
+  const seed = seedOf(form, slug);
   // The look the form opened with, kept in the strip so picking another never loses it.
   const [home] = useState<string>(seed);
+  const [candidates, setCandidates] = useState(() => rollMany(5, randomAvatarSeed, [home]));
   const [startled, setStartled] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -87,10 +92,10 @@ export function Hero({
   const named = form.name.trim() !== "";
   const mood: AgentAvatarMood = startled ? "happy" : !named ? "sleepy" : "calm";
   const feeling = agentAvatarFeeling(busy ? "working" : "idle", mood);
-  const resetTo = slug || normalizeAvatarSeed(form.name) || home;
+  const resetTo = blankSeedOf(form, slug);
 
   const randomize = () => {
-    const next = rollMany(5);
+    const next = rollMany(5, randomAvatarSeed, [home]);
     setCandidates(next);
     choose(next[0]!);
     setStartled(true);
@@ -143,7 +148,7 @@ export function Hero({
       <div className="agent-editor__seed">
         <Input
           label="Look seed"
-          hint="The same seed is the same character on every screen. Renaming keeps the look."
+          hint={`The same seed is the same character on every screen. Renaming keeps the look. Empty: “${resetTo}”.`}
           value={form.seed ?? ""}
           maxLength={100}
           autoComplete="off"

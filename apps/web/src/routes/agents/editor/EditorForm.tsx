@@ -460,6 +460,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           onPending={setTyping}
           onBusy={setHelperBusy}
           textRef={textRef}
+          slug={agent?.slug}
         />
 
         <SkillsSection

@@ -93,9 +93,22 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   voiceId: a.voiceId ?? "",
 });
 
-/** The seed the avatar is drawn from, and the one saved (normalised by the API). */
-export const seedOf = (f: Pick<EditorForm, "seed" | "name">): string =>
-  f.seed?.trim() || f.name.trim() || "new-agent";
+/**
+ * What an empty seed field stands for: the saved agent's slug (an edit saves no seed, and every
+ * view draws it from the slug), or for a new agent the slug of its name (what Create saves).
+ */
+export const blankSeedOf = (f: Pick<EditorForm, "name">, slug?: string | null): string =>
+  slug || normalizeAvatarSeed(f.name) || "new-agent";
+
+/** The seed the avatar is drawn from: the field, or what an empty field stands for. */
+export const seedOf = (f: Pick<EditorForm, "seed" | "name">, slug?: string | null): string =>
+  f.seed?.trim() || blankSeedOf(f, slug);
+
+/** The seed as the form saves it: normalised, or null for an empty field. */
+const savedSeed = (f: Pick<EditorForm, "seed">): string | null => {
+  const typed = f.seed?.trim();
+  return typed ? normalizeAvatarSeed(typed) || typed : null;
+};
 
 const sameList = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
@@ -104,7 +117,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
   return (
     a.name.trim() === b.name.trim() &&
     a.job.trim() === b.job.trim() &&
-    normalizeAvatarSeed(seedOf(a)) === normalizeAvatarSeed(seedOf(b)) &&
+    savedSeed(a) === savedSeed(b) &&
     sameList(a.traits, b.traits) &&
     a.instructions === b.instructions &&
     sameList(a.skills, b.skills) &&
@@ -208,7 +221,7 @@ function fields(f: EditorForm) {
     ],
     allowedTools: f.tools,
     skills: f.skills,
-    avatarSeed: normalizeAvatarSeed(seedOf(f)) || seedOf(f),
+    avatarSeed: savedSeed(f),
     directChat: f.directChat,
     canLead: f.canLead,
     autonomy: f.autonomy,
@@ -225,7 +238,9 @@ function fields(f: EditorForm) {
  * owner creates the agent, so a member's save is not refused for a toggle they never touched.
  */
 export function toCreateInput(f: EditorForm): AgentCreateInput {
-  const { autonomy, ...rest } = fields(f);
+  const { autonomy, ...all } = fields(f);
+  // a new agent's empty seed field is the slug of its name, as the hero shows it
+  const rest = { ...all, avatarSeed: all.avatarSeed ?? blankSeedOf(f) };
   return autonomy ? rest : { ...rest, autonomy };
 }
 
@@ -302,7 +317,7 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   };
   add("name", "Name", base.name.trim(), f.name.trim());
   add("job", "What it is for", base.job.trim(), f.job.trim());
-  if (normalizeAvatarSeed(seedOf(base)) !== normalizeAvatarSeed(seedOf(f)))
+  if (savedSeed(base) !== savedSeed(f))
     out.push({ key: "look", label: "Look", before: "Old look", after: "New look" });
   add(
     "traits",

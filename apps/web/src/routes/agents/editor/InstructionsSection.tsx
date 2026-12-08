@@ -44,8 +44,11 @@ export function InstructionsSection({
   onPending,
   onBusy,
   textRef,
+  slug,
 }: {
   form: EditorForm;
+  /** The saved agent's slug: what an empty seed field draws. */
+  slug?: string | undefined;
   error?: string | undefined;
   onChange: (instructions: string) => void;
   /** Typed text not yet in `onChange` (long instructions only): see `MarkdownEditor`. */
@@ -220,7 +223,7 @@ export function InstructionsSection({
 
       {proposal?.status === "loading" ? (
         <SuggestionWorking
-          seed={seedOf(form)}
+          seed={seedOf(form, slug)}
           label={proposal.kind === "draft" ? "Writing a first version" : "Working on your change"}
           onStop={stop}
         />

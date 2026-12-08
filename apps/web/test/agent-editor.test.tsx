@@ -336,6 +336,29 @@ describe("agent editor: editing", () => {
     expect(await res.json()).toMatchObject({ name: "Zine Maker", avatarSeed: after });
   });
 
+  it("an emptied seed field draws and saves the slug, not the new name", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    const read = async () =>
+      (await (
+        await server.fetch(`/api/agents/${AGENT.polZine}`, { headers: { "x-space-id": SPACE.polvera } })
+      ).json()) as { slug: string; avatarSeed: string | null };
+    const { slug } = await read();
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Night Owl");
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    await user.clear(seedField);
+    expect(seedField).toHaveAttribute("placeholder", slug);
+    expect(screen.getByTestId("agent-character")).toHaveAttribute("data-seed", slug);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    // saved as no seed of its own, so every view draws it from the slug
+    expect((await read()).avatarSeed ?? slug).toBe(slug);
+  });
+
   it("opens on the instructions, shows what changed, saves", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
