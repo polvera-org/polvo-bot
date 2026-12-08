@@ -143,11 +143,12 @@ describe("the manifest", () => {
     expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
   });
 
-  it("says a key is always pay per use, and the cost is exact only for Anthropic", () => {
+  it("says a key is always pay per use, and where the cost is billed, priced or estimated", () => {
     const help = (key: string) => crabagentPlugin.manifest.settings!.fields.find((f) => f.key === key)?.help ?? "";
     expect(help("billing")).toMatch(/An API key is always pay per use/);
     expect(help("billing")).toMatch(/Subscription changes nothing/);
-    expect(help("billing")).toMatch(/exact only with Anthropic/);
+    expect(help("billing")).toMatch(/With OpenRouter the cost is what OpenRouter says it billed/);
+    expect(help("billing")).toMatch(/with Anthropic crabagent prices it itself/);
     expect(help("billing")).toMatch(/polvo estimates it/);
     expect(help("billing")).not.toMatch(/runs count \$0/);
     expect(help(CRABAGENT_API_KEY_SLOT)).toMatch(/always billed per use/);

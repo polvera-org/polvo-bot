@@ -348,21 +348,41 @@ it.
 
 ## Cost
 
-With `anthropic` crabagent prices the model from its own table: the profile reads the run's cost
-from `usage_update._meta.sandcrab.runCostUsd` (`cost.amount` is the whole session's, which the
-engine must not add twice) and declares `cost: "exact"`, the only kind the base's events can carry;
-it is crabagent's list-price figure, not a bill. For any other provider the profile declares
-`cost: "none"` and the engine estimates. crabagent does price some of their models
-(`openai/gpt-5.4-nano` came with a cost in a live run) and not others, and a harness that declares
-a cost and then reports none for an unpriced model would count as free; so the figure is not read
-for them yet.
+crabagent gives the cost of a run itself for two providers, and the profile reads it from
+`usage_update._meta.sandcrab.runCostUsd` (`cost.amount` is the whole session's, which the engine
+must not add twice) and declares `cost: "exact"`, the only kind the base's events can carry:
+
+- `openrouter`: what OpenRouter says it billed. OpenRouter puts `usage.cost` in the last chunk of
+  every streamed answer, and crabagent takes it over its own price table. polvo's model proxy
+  passes the answer through unchanged.
+- `anthropic`: crabagent's list-price figure from its own table, not a bill.
+
+crabagent sends `runCostUsd` only while every request of the session has a cost (`costKnown`);
+without one the run has no cost event and the engine estimates it from the tokens below, as it
+does for every other provider (`cost: "none"`). A run that never reached the model (refused before
+it started) costs nothing and stores no tokens.
+
+### Tokens
+
+crabagent answers `session/prompt` with `usage.inputTokens` (the uncached prompt tokens),
+`cachedReadTokens` and `cachedWriteTokens` counted apart, and `outputTokens`. The run stores as
+its input all three (`crabagentUsage`): every token the model read. The engine's estimate prices
+those stored tokens: crabagent's model lists carry no price, so it uses the engine's deliberately
+high fallback (`FALLBACK_PRICE`, $15 in and $75 out per million tokens), and it errs high, more so
+where the provider charges cache reads less. The figures come at the end of the turn; until then the engine guesses
+from the context's growth, and the first figure from crabagent replaces that guess.
+
+### Checked against OpenRouter
+
+Not checked against a live run yet (#346): the run's stored tokens and cost, beside OpenRouter's
+generation stats for the same requests, go here once one is.
 
 ## Tests
 
 `pnpm --filter @polvo/plugin-crabagent test`: the harness conformance suite for the default
-provider and for Anthropic, the plugin conformance suite, the launch's exact argv and environment,
+provider (OpenRouter), for Anthropic and for OpenCode (no cost), the plugin conformance suite, the launch's exact argv and environment,
 the refusals, the session's folders and allowed roots, hardening, permissions, how a turn ends
-(limits, a full context, model failures by class), compaction, cost, the model-proxy route of
+(limits, a full context, model failures by class), compaction, cost and tokens, the model-proxy route of
 each routed provider (the key absent from argv, the environment and every run file), the refusals
 where the tools would share the process with a key, and that a launcher bound for harness runs
 never sees the process of crabagent's own sandbox. `test/host-sandbox.test.ts`: the `polvo`
