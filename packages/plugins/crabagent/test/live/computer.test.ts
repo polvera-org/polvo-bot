@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { createAcpHarness } from "@polvo/acp";
+import { isRecord } from "@polvo/base";
 import { asComputerRun } from "@polvo/acp/testing";
 import type { RunAs, RunRequest } from "@polvo/kernel";
 import { bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
@@ -74,15 +75,20 @@ async function model(): Promise<{ url: string; bodies: Record<string, unknown>[]
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, bodies };
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** The text of a `tool_result` block: a string, or its text parts joined. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((c: unknown) => (isRecord(c) && typeof c.text === "string" ? c.text : "")).join("");
+}
 
 /** The text of every `tool_result` block of a Messages request, joined. */
 function toolResults(body: Record<string, unknown>): string {
-  const blocks = (Array.isArray(body.messages) ? body.messages : []).flatMap((m) =>
-    isRecord(m) && Array.isArray(m.content) ? m.content.filter((b) => isRecord(b) && b.type === "tool_result") : [],
-  ) as Record<string, unknown>[];
+  const messages: unknown[] = Array.isArray(body.messages) ? body.messages : [];
+  const blocks = messages.flatMap((m): unknown[] => (isRecord(m) && Array.isArray(m.content) ? m.content : []));
   return blocks
-    .map((b) => (typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((c) => (isRecord(c) ? String(c.text ?? "") : "")).join("") : ""))
+    .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === "tool_result")
+    .map((b) => resultText(b.content))
     .join("\n");
 }
 
