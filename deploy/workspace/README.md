@@ -1364,7 +1364,7 @@ sudo bash install.sh
 ### Updates from the app
 
 On a server install with systemd, `install.sh` puts two units in `/etc/systemd/system` and
-enables the first: `polvo-update.path` watches `/var/lib/polvo/ops/upgrade/request`, a file the
+enables both (the path unit started now, the service for boot): `polvo-update.path` watches `/var/lib/polvo/ops/upgrade/request`, a file the
 app writes (it is the container's `/var/lib/polvo/ops/upgrade/request`), and starts
 `polvo-update.service`, which runs `polvo update-request` as root (`journalctl -u polvo-update`).
 It also makes the status folder `/var/lib/polvo-update` (root's, 0755; read-only in the container
@@ -1392,7 +1392,14 @@ version), and writes its progress and result to `/var/lib/polvo-update/status.js
 `state` `running`, then `succeeded`, `rolled_back` (exit 12), `refused` (13, 14, or a bad request)
 or `failed`; `step` (`resolve`, `backup`, `fetch`, `pull`, `start`, `verify`, `rollback`); the
 `from` and `to` versions; whether the signature was `verified`; a `message`; `exitCode`; and the
-last 40 lines of its output. `polvo uninstall` disables and removes the units and the folder.
+last 40 lines of its output. While it runs, `/var/lib/polvo-update/.holder` names its pid; a
+request that arrives meanwhile waits for the next start. A run that stops half-way (killed, past
+the service's 60 minute limit, or the machine went down) would leave the status at `running`:
+`polvo update-request --recover`, the service's `ExecStopPost` and its run at boot (the service is
+enabled for that), marks it `failed` (`The update was stopped before it finished. Polvo is on
+<version> now; ...`), keeping the rest of it. A refused request that could not be read writes
+`id` and `kind` as `null` and never echoes what it held. `polvo uninstall` disables and removes
+the units and the folder.
 
 ## Backup and restore
 

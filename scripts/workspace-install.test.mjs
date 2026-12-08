@@ -4010,6 +4010,8 @@ test("a server install puts the polvo-update units in place, enables the path un
   }
   const l = log(w);
   assert.ok(l.indexOf("systemctl daemon-reload\n") >= 0 && l.indexOf("systemctl daemon-reload\n") < l.indexOf("systemctl enable --now polvo-update.path\n"), l);
+  // The service at boot too (no --now: it runs when the path unit starts it).
+  assert.match(l, /^systemctl enable polvo-update\.service$/m);
   const helperEnv = path.join(w.root, "var/lib/polvo-update/helper.env");
   assert.equal(readFileSync(helperEnv, "utf8"), "schema=1\nchannel=1\nrepo=polvera-org/polvo-bot\n");
   assert.equal(mode(helperEnv), 0o644);
@@ -4025,7 +4027,7 @@ test("a server install puts the polvo-update units in place, enables the path un
   writeFileSync(path.join(w.state, "systemctl-fail"), "enable --now polvo-update.path");
   r = srv(w, pa);
   assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /polvo-update\.path could not be enabled .*updating from the app is off/);
+  assert.match(r.all, /the polvo-update units could not be enabled .*updating from the app is off/);
   assert.ok(!existsSync(helperEnv));
 });
 

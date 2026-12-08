@@ -2567,9 +2567,10 @@ install_update_helper() {
     step updates warn "systemctl daemon-reload failed ($out), so updating from the app is off; upgrade on the server: sudo polvo upgrade"
     return 0
   fi
-  if ! out=$(systemctl enable --now polvo-update.path 2>&1); then
+  # The service is enabled too (no --now): at boot it marks failed a run a crash cut short.
+  if ! out=$(systemctl enable polvo-update.service 2>&1) || ! out=$(systemctl enable --now polvo-update.path 2>&1); then
     rm -f -- "$d/helper.env"
-    step updates warn "polvo-update.path could not be enabled ($out), so updating from the app is off; upgrade on the server: sudo polvo upgrade"
+    step updates warn "the polvo-update units could not be enabled ($out), so updating from the app is off; upgrade on the server: sudo polvo upgrade"
     return 0
   fi
   printf 'schema=1\nchannel=1\nrepo=%s\n' "$RELEASE_REPO" >"$d/helper.env.new"

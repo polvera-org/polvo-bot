@@ -41,7 +41,8 @@
 #                                  check too, the stack stopped; 1: polvo did not start again),
 #                                  off, repin (this release's pins), status
 #   polvo update-request           used by the polvo-update service: runs the upgrade the app
-#                                  asked for (a server install, as root)
+#                                  asked for (a server install, as root); --recover only marks
+#                                  failed a run that stopped half-way
 #   polvo uninstall [--delete-data] [--yes]
 #
 # Every call addresses the runtime install.sh recorded in .env (POLVO_DOCKER_CONTEXT or
@@ -1895,6 +1896,7 @@ UPD_DATA=$HOST_ROOT$SAME_PATH_DATA
 UPD_REQ_DIR=$UPD_DATA/ops/upgrade
 UPD_DIR=$HOST_ROOT/var/lib/polvo-update
 UPD_STATUS=$UPD_DIR/status.json
+UPD_HOLDER=$UPD_DIR/.holder
 UPD_UNITS="polvo-update.path polvo-update.service"
 UPD_UNIT_DIR=$HOST_ROOT/etc/systemd/system
 UPD_REFUSED="The update request was refused: it is not one this server accepts. Nothing was changed."
@@ -1907,7 +1909,7 @@ uid_of() { ls -nd -- "$1" 2>/dev/null | awk 'NR == 1 { print $3 }'; }
 # U_VERIFIED (JSON values).
 U_FROM="" U_STARTED="" U_TO=null U_BACKUP=null U_VERIFIED=null
 status_write() {
-  local tmp opt
+  local tmp
   opt() { if [ -n "$1" ]; then json_string "$1"; else printf null; fi; }
   mkdir -p "$UPD_DIR"
   chmod 0755 "$UPD_DIR"
@@ -1995,12 +1997,47 @@ parse_request() {
   esac
 }
 
+# The run that holds the status: $UPD_HOLDER is "<pid> <start time>" while a helper runs an upgrade
+# (the start time, from /proc, tells a reused pid apart). A status left at running whose holder is
+# gone (the helper was killed, timed out, or the machine went down) would keep the app waiting
+# forever: upd_recover marks it failed, keeping the rest of it. It runs from the service's
+# ExecStopPost (after every run), at boot (the service is wanted by multi-user.target), and before
+# each request.
+proc_start() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+holder_alive() {
+  local pid start
+  read -r pid start <"$UPD_HOLDER" 2>/dev/null || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  [ ! -d /proc/self ] || [ "$(proc_start "$pid")" = "$start" ]
+}
+upd_recover() {
+  local id now
+  [ "$(status_get "$UPD_STATUS" state)" = '"running"' ] || { rm -f -- "$UPD_HOLDER"; return 0; }
+  ! holder_alive || return 1
+  id=$(status_get "$UPD_STATUS" id)
+  now=$(json_string "$(now_utc)")
+  status_set "$UPD_STATUS" state '"failed"' \
+    message "$(json_string "The update was stopped before it finished. Polvo is on $VERSION now; journalctl -u polvo-update has its output.")" \
+    updatedAt "$now" finishedAt "$now" || die "cannot write $UPD_STATUS"
+  rm -f -- "$UPD_HOLDER"
+  say "the update ${id//\"/} was stopped before it finished; marked failed"
+}
+
 cmd_update_request() {
-  local owner tmp out rc=0 state msg cur log_json now_v
-  [ $# -eq 0 ] || die "usage: polvo update-request (the polvo-update service runs it)"
+  local owner tmp out rc=0 state msg cur log_json now_v recover=0
+  [ "${1:-}" != --recover ] || { recover=1; shift; }
+  [ $# -eq 0 ] || die "usage: polvo update-request [--recover] (the polvo-update service runs it)"
   [ "$(kv_get "$ENV_FILE" POLVO_LAYOUT)" = host-folders ] ||
     die "polvo update-request is for a server install (POLVO_LAYOUT=host-folders in $ENV_FILE); this one is not"
   [ "$(id -u)" = 0 ] || die "polvo update-request runs as root (the polvo-update service): sudo polvo update-request"
+  if ! upd_recover; then
+    [ "$recover" -eq 0 ] || return 0
+    if [ -e "$UPD_REQ_DIR/request" ]; then
+      say "an update is running (pid $(cut -d' ' -f1 "$UPD_HOLDER")); this request waits for it"
+    fi
+    return 0
+  fi
+  [ "$recover" -eq 0 ] || return 0
   [ -d "$UPD_DATA" ] && [ ! -L "$UPD_DATA" ] || die "$SAME_PATH_DATA is not a folder; nothing to do"
   if [ ! -e "$UPD_REQ_DIR/request" ] && [ ! -L "$UPD_REQ_DIR/request" ] && [ ! -L "$UPD_REQ_DIR" ] && [ ! -L "$UPD_DATA/ops" ]; then
     say "no update request"
@@ -2015,7 +2052,7 @@ cmd_update_request() {
   if ! take_request "$owner" "$tmp" || ! parse_request "$tmp"; then
     rm -f -- "$tmp"
     R_schema="" R_id="" R_kind="" R_branch="" R_sha="" R_version=""
-    status_write refused done "$UPD_REFUSED" 1 "$(json_string "$(now_utc)")"
+    status_write refused "done" "$UPD_REFUSED" 1 "$(json_string "$(now_utc)")"
     die "$UPD_REFUSED"
   fi
   rm -f -- "$tmp"
@@ -2030,11 +2067,12 @@ cmd_update_request() {
   if [ -n "$R_version" ] && [ "$R_version" != "$VERSION" ] && ! version_newer "$R_version" "$VERSION"; then
     U_TO=$(json_string "$R_version")
     msg=$(forward_sentence "$R_version" "$VERSION")
-    status_write refused done "$msg" 1 "$(json_string "$(now_utc)")"
+    status_write refused "done" "$msg" 1 "$(json_string "$(now_utc)")"
     die "$msg"
   fi
   [ -z "$R_version" ] || U_TO=$(json_string "$R_version")
   status_write running resolve "Updating." null null
+  printf '%s %s\n' "$$" "$(proc_start $$)" >"$UPD_HOLDER"
   local args=(upgrade)
   if [ "$R_kind" = prerelease ]; then args+=(--branch "$R_branch" --sha "$R_sha"); elif [ -n "$R_version" ]; then args+=("$R_version"); fi
   say "update request $R_id: polvo ${args[*]}"
@@ -2075,7 +2113,8 @@ cmd_update_request() {
       ;;
   esac
   [ -n "$msg" ] || msg="polvo upgrade exited $rc."
-  status_write "$state" done "$msg" "$rc" "$(json_string "$(now_utc)")" "$log_json"
+  status_write "$state" "done" "$msg" "$rc" "$(json_string "$(now_utc)")" "$log_json"
+  rm -f -- "$UPD_HOLDER"
   say "update request $R_id: $state (exit $rc)"
   return "$rc"
 }
@@ -2090,6 +2129,7 @@ upd_uninstall() {
     return 0
   fi
   systemctl disable --now polvo-update.path >/dev/null 2>&1 || warn "polvo-update.path could not be stopped (systemctl disable --now polvo-update.path)"
+  systemctl disable polvo-update.service >/dev/null 2>&1 || warn "polvo-update.service could not be disabled (systemctl disable polvo-update.service)"
   for u in $UPD_UNITS; do rm -f -- "$UPD_UNIT_DIR/$u"; done
   systemctl daemon-reload >/dev/null 2>&1 || warn "systemctl daemon-reload failed"
   rm -rf -- "$UPD_DIR"

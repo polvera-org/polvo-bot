@@ -124,6 +124,7 @@ case "$*" in
   "restart sandcrab-server") start; exit ;;
   "disable --now sandcrab-server") rm -f "$S/svc-active" "$S/svc-enabled"; exit 0 ;;
   "disable --now polvo-update.path") exit 0 ;;
+  "disable polvo-update.service") exit 0 ;;
 esac
 echo "stub systemctl: $* not expected" >&2
 exit 99
@@ -2132,4 +2133,80 @@ test("upgrade uses POLVO_UPGRADE_INSTALLER only when it is an install.sh in a .b
   assert.equal(env(w2).POLVO_VERSION, "0.3.0");
   // The snapshot holds the installed install.sh, not the bridged one: a rollback goes back to it.
   assert.doesNotMatch(readFileSync(path.join(w2.dir, "rollback/install.sh"), "utf8"), /bridged/);
+});
+
+/** A status a helper left at `running` (killed mid-run), with the holder file naming <pid> <start>. */
+function staleRunning(w, holder) {
+  mkdirSync(at(w, "var/lib/polvo-update"), { recursive: true });
+  const st = {
+    schema: 1, id: REQ_ID, kind: "prerelease", state: "running", step: "pull", from: "0.2.0", to: preV("0.3.0", 12, SHA_B),
+    branch: "v0.3.0", sha: SHA_B, backup: null, verified: null, message: "Updating.", log: [], exitCode: null,
+    startedAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:01Z", finishedAt: null,
+  };
+  const keys = Object.keys(st);
+  writeFileSync(statusPath(w), `{\n${keys.map((k, i) => `  "${k}": ${JSON.stringify(st[k])}${i < keys.length - 1 ? "," : ""}`).join("\n")}\n}\n`);
+  if (holder !== undefined) writeFileSync(at(w, "var/lib/polvo-update/.holder"), holder);
+}
+
+test("update-request --recover: a status left running by a helper that is gone becomes failed, the rest of it kept; a live holder is left alone", () => {
+  // Gone: a pid that no longer runs (or no holder file at all).
+  for (const holder of ["999999999 1\n", undefined]) {
+    const w = helperWorld();
+    staleRunning(w, holder);
+    const r = polvo(w, ["update-request", "--recover"]);
+    assert.equal(r.code, 0, r.all);
+    const st = statusOf(w);
+    assert.equal(st.state, "failed");
+    assert.match(st.message, /^The update was stopped before it finished\. Polvo is on 0\.2\.0 now; journalctl -u polvo-update has its output\.$/);
+    assert.deepEqual([st.id, st.kind, st.step, st.from, st.branch, st.sha, st.startedAt], [REQ_ID, "prerelease", "pull", "0.2.0", "v0.3.0", SHA_B, "2026-12-01T00:00:00Z"]);
+    assert.equal(st.exitCode, null);
+    assert.match(st.finishedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.notEqual(st.updatedAt, "2026-12-01T00:00:01Z");
+    assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")));
+  }
+  // A pid reused by another process (its start time differs) counts as gone too.
+  let w = helperWorld();
+  staleRunning(w, `${process.pid} 1\n`);
+  assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
+  assert.equal(statusOf(w).state, "failed");
+  // Alive (this test's own process, with its real start time): untouched.
+  w = helperWorld();
+  const start = readFileSync(`/proc/${process.pid}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[19];
+  staleRunning(w, `${process.pid} ${start}\n`);
+  let r = polvo(w, ["update-request", "--recover"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(statusOf(w).state, "running");
+  // A request while that run is alive waits: it stays for the next start of the service.
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_C}`], { id: "0b8f6d0e-1111-4222-8333-777777777777" });
+  r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /an update is running \(pid \d+\); this request waits for it/);
+  assert.ok(existsSync(path.join(reqDir(w), "request")));
+  assert.equal(statusOf(w).id, REQ_ID);
+  // A finished status is never touched by --recover.
+  w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  assert.equal(helper(w).code, 0);
+  const before = readFileSync(statusPath(w), "utf8");
+  assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
+  assert.equal(readFileSync(statusPath(w), "utf8"), before);
+  assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")), "a finished run leaves no holder");
+});
+
+test("update-request: a new request after a helper died mid-run fails the stale status first, then runs", () => {
+  const w = helperWorld();
+  staleRunning(w, "999999999 1\n");
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`], { id: "0b8f6d0e-1111-4222-8333-888888888888" });
+  const r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the update 0b8f6d0e-1111-4222-8333-444455556666 was stopped before it finished; marked failed/);
+  const st = statusOf(w);
+  assert.equal(st.id, "0b8f6d0e-1111-4222-8333-888888888888");
+  assert.equal(st.state, "succeeded");
+});
+
+test("the polvo-update service fails a run it did not finish (ExecStopPost) and checks at boot", () => {
+  const unit = readFileSync(path.join(ROOT, "deploy/workspace/polvo-update.service"), "utf8");
+  assert.match(unit, /^ExecStopPost=\/usr\/local\/bin\/polvo update-request --recover$/m);
+  assert.match(unit, /^WantedBy=multi-user\.target$/m);
 });
