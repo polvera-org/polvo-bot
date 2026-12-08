@@ -197,6 +197,14 @@ export interface ApiConfig {
     /** `POLVO_SANDBOX_DOMAINS`, passed to the plugins as written (the Claude plugin parses it). */
     sandboxDomains: string | null;
   };
+  /**
+   * `POLVO_IMAGE_VERSION`: the version the image was built as (its Dockerfile sets it from the
+   * build), which a pre-release's image carries (`0.5.0-pre.1287.g3f2a9c1b7d04`). Null: unset or
+   * empty, and `API_VERSION` is reported.
+   */
+  imageVersion: string | null;
+  /** `POLVO_BUILD`: the commit the image was built from, 12 hex (the Dockerfile sets it). Null: unset. */
+  build: string | null;
   /** `POLVO_SLACK_API_BASE`: the Slack plugin's API base (tests: its fake). Null: slack.com. */
   slackApiBase: string | null;
   /** `POLVO_ELEVENLABS_API_BASE`: the Voice calls plugin's API base (dev and tests: its fake). Null: api.elevenlabs.io. */
@@ -387,6 +395,8 @@ export function loadConfig(env: Env): ApiConfig {
       buildPath: buildPath.length ? buildPath : null,
       sandboxDomains: str("POLVO_SANDBOX_DOMAINS"),
     },
+    imageVersion: str("POLVO_IMAGE_VERSION"),
+    build: str("POLVO_BUILD"),
     slackApiBase: str("POLVO_SLACK_API_BASE"),
     elevenlabsApiBase: str("POLVO_ELEVENLABS_API_BASE"),
     pluginStrict,

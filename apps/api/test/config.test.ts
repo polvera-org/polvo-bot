@@ -325,6 +325,13 @@ const ROWS: Row[] = [
     empty: value(null),
   },
   { name: "POLVO_SANDBOX_DOMAINS", pick: (c) => c.harness.sandboxDomains, valid: ["a.com b.com", "a.com b.com"], empty: value(null) },
+  {
+    name: "POLVO_IMAGE_VERSION",
+    pick: (c) => c.imageVersion,
+    valid: ["0.5.0-pre.1287.g3f2a9c1b7d04", "0.5.0-pre.1287.g3f2a9c1b7d04"],
+    empty: value(null),
+  },
+  { name: "POLVO_BUILD", pick: (c) => c.build, valid: ["3f2a9c1b7d04", "3f2a9c1b7d04"], empty: value(null) },
   { name: "POLVO_SLACK_API_BASE", pick: (c) => c.slackApiBase, valid: ["http://127.0.0.1:9/api", "http://127.0.0.1:9/api"], empty: value(null) },
   { name: "POLVO_ELEVENLABS_API_BASE", pick: (c) => c.elevenlabsApiBase, valid: ["http://127.0.0.1:9", "http://127.0.0.1:9"], empty: value(null) },
   {
