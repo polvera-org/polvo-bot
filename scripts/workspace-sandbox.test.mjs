@@ -2107,3 +2107,29 @@ test("uninstall removes the polvo-update units and the status folder install.sh 
   assert.equal(r.code, 0, r.all);
   assert.doesNotMatch(log(n), /polvo-update/);
 });
+
+test("upgrade uses POLVO_UPGRADE_INSTALLER only when it is an install.sh in a .bridge folder of the install dir", () => {
+  const w = world();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  const bridged = path.join(w.dir, ".bridge.abc123", "install.sh");
+  mkdirSync(path.dirname(bridged), { recursive: true });
+  const body = installSh({ version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 }).replace("printf 'install.sh %s", "printf 'bridged install.sh %s");
+  writeFileSync(bridged, body, { mode: 0o700 });
+  const outside = path.join(w.base, "install.sh");
+  writeFileSync(outside, body, { mode: 0o700 });
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv: { POLVO_UPGRADE_INSTALLER: outside } });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^bridged install\.sh /m);
+  assert.match(log(w), /^install\.sh --dir /m);
+  const w2 = world();
+  release(w2, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w2.scSha });
+  const b2 = path.join(w2.dir, ".bridge.abc123", "install.sh");
+  mkdirSync(path.dirname(b2), { recursive: true });
+  writeFileSync(b2, body, { mode: 0o700 });
+  r = polvo(w2, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv: { POLVO_UPGRADE_INSTALLER: b2 } });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w2), /^bridged install\.sh --dir /m);
+  assert.equal(env(w2).POLVO_VERSION, "0.3.0");
+  // The snapshot holds the installed install.sh, not the bridged one: a rollback goes back to it.
+  assert.doesNotMatch(readFileSync(path.join(w2.dir, "rollback/install.sh"), "utf8"), /bridged/);
+});

@@ -1,0 +1,12 @@
+# polvo-update.path: starts polvo-update.service when the app asks for an upgrade, by writing
+# /var/lib/polvo/ops/upgrade/request (deploy/workspace/README.md, "Updates from the app").
+# Installed by install.sh on a server install; removed by polvo uninstall.
+[Unit]
+Description=Polvo: an upgrade asked for from the app
+
+[Path]
+PathExists=/var/lib/polvo/ops/upgrade/request
+Unit=polvo-update.service
+
+[Install]
+WantedBy=multi-user.target

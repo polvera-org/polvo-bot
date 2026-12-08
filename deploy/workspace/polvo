@@ -669,7 +669,7 @@ cmd_restore() {
 # may change its addresses. It holds secrets; rollback/ is inside the 0700 install dir, 0600. The
 # release's Sandcrab files (sandcrab/, a server install's) too: a rollback pins their template.
 SANDCRAB_ASSETS="sandcrab-server.toml sandcrab-server.service sandcrab-polvo.conf sandcrab-template.toml"
-SNAPSHOT_FILES=".env polvo.env compose.yaml compose.postgres.yaml compose.sandcrab.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo"
+SNAPSHOT_FILES=".env polvo.env compose.yaml compose.postgres.yaml compose.sandcrab.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example install.sh backup.sh restore.sh bin/polvo polvo-update.path polvo-update.service"
 for f in $SANDCRAB_ASSETS; do SNAPSHOT_FILES="$SNAPSHOT_FILES sandcrab/$f"; done
 # Keys of .env that say what is installed on the host, not what this release is: a restored
 # snapshot keeps them as they are now (the Sandcrab binary is never rolled back).
@@ -788,7 +788,7 @@ pre_note() {
 
 UPGRADE_USAGE="usage: polvo upgrade [version] [--digest sha256:...] [--no-backup] [--allow-unpinned], or polvo upgrade --branch vX.Y.Z [--sha <commit>] [--no-backup]"
 cmd_upgrade() {
-  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 from_release=0 extra=() branch="" sha="" by_branch=0
+  local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 from_release=0 extra=() branch="" sha="" by_branch=0 installer
   progress resolve
   while [ $# -gt 0 ]; do
     case $1 in
@@ -918,9 +918,16 @@ cmd_upgrade() {
   take_snapshot
   UPGRADE_FROM=$old
   trap upgrade_interrupted INT TERM HUP
-  # 3. The new version's files and .env, through the installer (secrets are never rewritten).
+  # 3. The new version's files and .env, through the installer (secrets are never rewritten): the
+  #    installed one, or the new release's own when install.sh hands an upgrade over from an
+  #    installed polvo that predates pre-releases (POLVO_UPGRADE_INSTALLER, only a file in a
+  #    .bridge folder of this install dir, which that install.sh made and checked).
   progress fetch
-  if ! bash "$DIR/install.sh" --dir "$DIR" --version "$new" ${digest:+--digest "$digest"} \
+  installer=$DIR/install.sh
+  case ${POLVO_UPGRADE_INSTALLER:-} in
+    "$DIR"/.bridge.*/install.sh) [ ! -f "$POLVO_UPGRADE_INSTALLER" ] || installer=$POLVO_UPGRADE_INSTALLER ;;
+  esac
+  if ! bash "$installer" --dir "$DIR" --version "$new" ${digest:+--digest "$digest"} \
     ${extra[@]+"${extra[@]}"} --yes --no-open --no-start --from-upgrade; then
     trap - INT TERM HUP
     restore_snapshot

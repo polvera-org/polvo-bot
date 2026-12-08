@@ -84,6 +84,12 @@ SANDCRAB_FILES="sandcrab-server.toml=server.toml sandcrab-server.service=sandcra
 RELEASE_BASE_URL=${POLVO_RELEASE_BASE_URL:-https://github.com/polvera-org/polvo-bot/releases/download}
 RELEASE_REPO=polvera-org/polvo-bot
 RELEASE_WORKFLOW=.github/workflows/image.yml
+# A pre-release build of a version branch vX.Y.Z (X.Y.Z-pre.<commits>.g<commit, 12 hex>) is
+# published by its own workflow on that branch, as the GitHub release prerelease-<version>, with
+# the same files and signature a release has (docs/releasing.md, "Pre-releases"). The same regular
+# expression is in polvo and prerelease.yml.
+PRE_WORKFLOW=.github/workflows/prerelease.yml
+PRE_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-pre\.([1-9][0-9]*)\.g([0-9a-f]{12})$'
 # Owner decision D4, still open: what to install on a Mac with no container runtime.
 #   auto            Colima when Homebrew is there (free, no GUI, no password), else Docker Desktop
 #   colima          always Colima (needs Homebrew)
@@ -107,7 +113,7 @@ INSTALL_LABEL=org.polvera.polvo.install
 # gone (--delete-orphan-volumes).
 DIR_LABEL=org.polvera.polvo.dir
 # What an install dir holds, and where each comes from in a clone.
-SHIPPED_FILES="compose.yaml compose.postgres.yaml compose.sandcrab.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh"
+SHIPPED_FILES="compose.yaml compose.postgres.yaml compose.sandcrab.yaml compose.voice.yaml seccomp.json env.example postgres.env.example test-postgres.env.example polvo install.sh backup.sh restore.sh polvo-update.path polvo-update.service"
 
 # ── Output ──────────────────────────────────────────────────────────────────────────────────
 JSON=0
@@ -117,6 +123,12 @@ DRY=0
 exec 3>&1
 human() { printf '%s\n' "$*"; }
 json_str() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\t\n' '  '; }
+# release_tag <version>: the GitHub tag a version's files are published under; release_url
+# <version>: their folder. signer_of and source_ref_of: what its signature must name.
+release_tag() { if [[ $1 =~ $PRE_VERSION_RE ]]; then printf 'prerelease-%s' "$1"; else printf 'v%s' "$1"; fi; }
+release_url() { printf '%s/%s' "$RELEASE_BASE_URL" "$(release_tag "$1")"; }
+signer_of() { if [[ $1 =~ $PRE_VERSION_RE ]]; then printf '%s' "$PRE_WORKFLOW"; else printf '%s' "$RELEASE_WORKFLOW"; fi; }
+source_ref_of() { if [[ $1 =~ $PRE_VERSION_RE ]]; then printf 'refs/heads/v%s' "${1%%-*}"; else printf 'refs/tags/v%s' "$1"; fi; }
 # step <name> <start|ok|skip|warn|ask|fail|finished> <message>
 step() {
   case "$DRY:$2" in 1:ok | 1:finished) set -- "$1" "$2" "(dry run, not done) $3" ;; esac
@@ -1252,13 +1264,13 @@ fetch_files() {
   local stage f url
   CUR_STEP=files
   if [ "$SOURCE" = release ]; then
-    step files start "Fetching the files of polvo $VERSION from $RELEASE_BASE_URL/v$VERSION/ (source: $SOURCE_WHY)"
+    step files start "Fetching the files of polvo $VERSION from $(release_url "$VERSION")/ (source: $SOURCE_WHY)"
   else
     step files start "Copying the files of polvo $VERSION from the clone at $SOURCE (source: $SOURCE_WHY; no release checks apply to a clone)"
   fi
   if [ "$DRY" -eq 1 ]; then
     for f in $FETCH_FILES; do
-      if [ "$SOURCE" = release ]; then note "[dry-run] would download $RELEASE_BASE_URL/v$VERSION/$f -> $(dest_path "$f")"; else note "[dry-run] would copy $(src_path "$f") -> $(dest_path "$f")"; fi
+      if [ "$SOURCE" = release ]; then note "[dry-run] would download $(release_url "$VERSION")/$f -> $(dest_path "$f")"; else note "[dry-run] would copy $(src_path "$f") -> $(dest_path "$f")"; fi
     done
     return 0
   fi
@@ -1266,9 +1278,9 @@ fetch_files() {
   STAGE=$stage
   if [ "$SOURCE" = release ]; then
     for f in SHA256SUMS $FETCH_FILES; do
-      url=$RELEASE_BASE_URL/v$VERSION/$f
+      url=$(release_url "$VERSION")/$f
       curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/$f" "$url" ||
-        fail "cannot download $url. Either release v$VERSION does not exist (or is still a draft), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
+        fail "cannot download $url. Either release $(release_tag "$VERSION") does not exist (or is still a draft), or this machine is offline. From a clone, run deploy/workspace/install.sh there; or set POLVO_RELEASE_BASE_URL."
     done
     verify_release "$stage"
     check_release_digest "$stage"
@@ -1438,8 +1450,8 @@ check_ownership() {
 #   2. SHA256SUMS, fetched beside them: catches a broken download only, as it comes from the same
 #      place;
 #   3. the signature: a GitHub artifact attestation of SHA256SUMS made by image.yml on the tag
-#      v<version>, checked with gh when it is installed. Without gh this says plainly that the
-#      signature was not checked.
+#      v<version> (a pre-release's: by prerelease.yml on its branch vX.Y.Z), checked with gh when
+#      it is installed. Without gh this says plainly that the signature was not checked.
 # check_stamped <stage> <sums> <whose>: every fetched file other than install.sh (the Sandcrab
 # files too, on a server) against "<sha256>:<file> ..." sums.
 check_stamped() {
@@ -1464,7 +1476,9 @@ gh_attests() {
 }
 
 verify_release() {
-  local stage=$1 f want sum anchored=0 out new_sums new_version
+  local stage=$1 f want sum anchored=0 out new_sums new_version signer ref
+  signer=$(signer_of "$VERSION")
+  ref=$(source_ref_of "$VERSION")
   if [ -n "$RELEASE_SUMS" ] && [ "$VERSION" = "$DEFAULT_VERSION" ]; then
     check_stamped "$stage" "$RELEASE_SUMS" "this install.sh"
     anchored=1
@@ -1488,11 +1502,15 @@ verify_release() {
   # gh before 2.49 (Ubuntu 24.04's own package is 2.45) has no `attestation` command: that is a
   # gh that cannot check, like no gh, not a signature that failed.
   if gh_attests; then
-    curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/SHA256SUMS.sigstore.json" "$RELEASE_BASE_URL/v$VERSION/SHA256SUMS.sigstore.json" 2>/dev/null || rm -f "$stage/SHA256SUMS.sigstore.json"
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$stage/SHA256SUMS.sigstore.json" "$(release_url "$VERSION")/SHA256SUMS.sigstore.json" 2>/dev/null || rm -f "$stage/SHA256SUMS.sigstore.json"
     if [ -f "$stage/SHA256SUMS.sigstore.json" ] && out=$(gh attestation verify "$stage/SHA256SUMS" --repo "$RELEASE_REPO" \
-      --bundle "$stage/SHA256SUMS.sigstore.json" --signer-workflow "$RELEASE_REPO/$RELEASE_WORKFLOW" \
-      --source-ref "refs/tags/v$VERSION" --deny-self-hosted-runners 2>&1); then
-      step files ok "signature verified: SHA256SUMS was signed by $RELEASE_WORKFLOW on the tag v$VERSION of $RELEASE_REPO"
+      --bundle "$stage/SHA256SUMS.sigstore.json" --signer-workflow "$RELEASE_REPO/$signer" \
+      --source-ref "$ref" --deny-self-hosted-runners 2>&1); then
+      if [ "${ref#refs/tags/}" != "$ref" ]; then
+        step files ok "signature verified: SHA256SUMS was signed by $signer on the tag ${ref#refs/tags/} of $RELEASE_REPO"
+      else
+        step files ok "signature verified: SHA256SUMS was signed by $signer on the branch ${ref#refs/heads/} of $RELEASE_REPO"
+      fi
     else
       printf '%s\n' "${out:-the release has no SHA256SUMS.sigstore.json}" | sed 's/^/      /'
       [ "$ALLOW_UNVERIFIED" -eq 1 ] || fail "the release's signature did not verify with gh (above), so nothing was installed: the release's files may have been changed after it was made, or gh could not reach GitHub to check. To install with checksums only: --allow-unverified"
@@ -1521,7 +1539,7 @@ check_release_digest() {
   [ "$DIGEST_FROM_RELEASE" -eq 1 ] || return 0
   staged=$(sed -n 's/^DEFAULT_DIGEST=//p' "$1/install.sh" | head -n 1)
   [ "$staged" = "$DIGEST" ] ||
-    fail "the image digest read from release v$VERSION's install.sh before the upgrade ($DIGEST) is not the one in its install.sh downloaded and checked now (${staged:-none}): the release served two different install.sh. Nothing was installed. Report it; to pin a digest yourself, from the release notes: polvo upgrade $VERSION --digest sha256:..."
+    fail "the image digest read from release $(release_tag "$VERSION")'s install.sh before the upgrade ($DIGEST) is not the one in its install.sh downloaded and checked now (${staged:-none}): the release served two different install.sh. Nothing was installed. Report it; to pin a digest yourself, from the release notes: polvo upgrade $VERSION --digest sha256:..."
 }
 
 # ── 5. Ports and network ────────────────────────────────────────────────────────────────────
@@ -2275,8 +2293,8 @@ sandbox_support() {
     SB_CHECK_TMP=$home
     want=""
     for entry in $RELEASE_SUMS; do [ "${entry#*:}" != polvo ] || want=${entry%%:*}; done
-    curl -fsSL --proto '=https' --tlsv1.2 -o "$home/polvo" "$RELEASE_BASE_URL/v$VERSION/polvo" ||
-      fail "cannot download $RELEASE_BASE_URL/v$VERSION/polvo to check the sandbox. Either release v$VERSION does not exist (or is still a draft), or this machine is offline."
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$home/polvo" "$(release_url "$VERSION")/polvo" ||
+      fail "cannot download $(release_url "$VERSION")/polvo to check the sandbox. Either release $(release_tag "$VERSION") does not exist (or is still a draft), or this machine is offline."
     [[ $want =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256_of "$home/polvo")" = "$want" ] ||
       fail "polvo does not match the checksum built into this install.sh; the release's files were changed after it was made. Nothing was installed."
     cmd=$home/polvo
@@ -2486,6 +2504,80 @@ link_command() {
   run ln -s "$target" "$SERVER_LINK"
   step polvo-link ok "polvo is on the PATH (/usr/local/bin/polvo -> $SHOWN_DIR/bin/polvo)"
 }
+# hand_to_upgrade: the upgrade to this version goes through polvo upgrade (a backup first, and
+# back to the installed version when the new one fails). The installed polvo runs it, except for
+# a pre-release when that polvo predates pre-releases (0.4.0's and older: no release_tag): it and
+# its install.sh would fetch v<version>/, which does not exist. This release's own polvo and
+# install.sh then run it instead, from a root-private folder in the install dir: polvo is checked
+# against the sums built into this file, install.sh against this file's own stamped lines, and
+# install.sh checks every file again (sums, signature) as it installs them. The snapshot polvo
+# takes first still holds the installed files, so a failed upgrade goes back to them.
+hand_to_upgrade() {
+  local bridge f want rc=0
+  if [[ ! $VERSION =~ $PRE_VERSION_RE ]] || [ "$SOURCE" != release ] || grep -q '^release_tag() {' "$DIR/bin/polvo" 2>/dev/null; then
+    exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
+  fi
+  [ "$VERSION" = "$DEFAULT_VERSION" ] && [ -n "$RELEASE_SUMS" ] && [ -n "$DEFAULT_DIGEST" ] ||
+    fail "the polvo installed here predates pre-releases and cannot fetch $VERSION. Run the install.sh of that pre-release itself (it carries what the upgrade needs): curl -fsSLO $(release_url "$VERSION")/install.sh && sudo bash install.sh"
+  note "the installed polvo predates pre-releases: this upgrade runs with polvo $VERSION's own polvo and install.sh"
+  bridge=$(mktemp -d "$DIR/.bridge.XXXXXX")
+  STAGE=$bridge
+  for f in polvo install.sh; do
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$bridge/$f" "$(release_url "$VERSION")/$f" ||
+      fail "cannot download $(release_url "$VERSION")/$f. Either release $(release_tag "$VERSION") does not exist, or this machine is offline. Nothing was changed."
+  done
+  want=""
+  for f in $RELEASE_SUMS; do [ "${f#*:}" != polvo ] || want=${f%%:*}; done
+  [[ $want =~ ^[0-9a-f]{64}$ ]] && [ "$(sha256_of "$bridge/polvo")" = "$want" ] ||
+    fail "polvo does not match the checksum built into this install.sh; the release's files were changed after it was made. Nothing was changed."
+  [ "$(sed -n 's/^DEFAULT_VERSION=//p' "$bridge/install.sh" | head -n 1)" = "$VERSION" ] &&
+    [ "$(sed -n 's/^DEFAULT_DIGEST=//p' "$bridge/install.sh" | head -n 1)" = "$DEFAULT_DIGEST" ] &&
+    [ "$(sed -n 's/^RELEASE_SUMS="\(.*\)"$/\1/p' "$bridge/install.sh" | head -n 1)" = "$RELEASE_SUMS" ] ||
+    fail "the release's install.sh is not this one (its stamped version, digest or sums differ); the release's files were changed after it was made. Nothing was changed."
+  chmod 0700 "$bridge/polvo" "$bridge/install.sh"
+  POLVO_HOME=$DIR POLVO_UPGRADE_INSTALLER=$bridge/install.sh bash "$bridge/polvo" upgrade "$VERSION" --digest "$DEFAULT_DIGEST" || rc=$?
+  exit "$rc"
+}
+
+# Updates from the app (a server install): the polvo-update units watch the request the app writes
+# and run polvo update-request as root; the status folder /var/lib/polvo-update (root 0755) holds
+# its status, read-only in the container (compose.sandcrab.yaml), and helper.env, which tells the
+# app the helper is there. Without systemd, or when a unit cannot be enabled, the app is told
+# nothing (no helper.env) and shows the command instead; the install goes on.
+UPD_SHOWN=/var/lib/polvo-update
+UPD_UNITS="polvo-update.path polvo-update.service"
+install_update_helper() {
+  local d=$SRV_ROOT$UPD_SHOWN units=$SRV_ROOT/etc/systemd/system u changed=0 out
+  CUR_STEP=updates
+  if [ ! -d "$SRV_ROOT/run/systemd/system" ] || ! have systemctl; then
+    rm -f -- "$d/helper.env"
+    step updates warn "no systemd here, so updating from the app is off; upgrade on the server: sudo polvo upgrade"
+    return 0
+  fi
+  mkdir -p "$d" "$units"
+  chmod 0755 "$d"
+  for u in $UPD_UNITS; do
+    if [ -f "$units/$u" ] && cmp -s "$DIR/$u" "$units/$u"; then continue; fi
+    cp "$DIR/$u" "$units/$u.polvo-new" && chmod 0644 "$units/$u.polvo-new" && mv "$units/$u.polvo-new" "$units/$u" ||
+      fail "could not write $units/$u"
+    changed=1
+  done
+  if [ "$changed" -eq 1 ] && ! out=$(systemctl daemon-reload 2>&1); then
+    rm -f -- "$d/helper.env"
+    step updates warn "systemctl daemon-reload failed ($out), so updating from the app is off; upgrade on the server: sudo polvo upgrade"
+    return 0
+  fi
+  if ! out=$(systemctl enable --now polvo-update.path 2>&1); then
+    rm -f -- "$d/helper.env"
+    step updates warn "polvo-update.path could not be enabled ($out), so updating from the app is off; upgrade on the server: sudo polvo upgrade"
+    return 0
+  fi
+  printf 'schema=1\nchannel=1\nrepo=%s\n' "$RELEASE_REPO" >"$d/helper.env.new"
+  chmod 0644 "$d/helper.env.new"
+  mv "$d/helper.env.new" "$d/helper.env"
+  step updates ok "updates from the app: polvo-update.path runs polvo update-request when the app asks (journalctl -u polvo-update)"
+}
+
 unlink_command() {
   if [ -L "$SERVER_LINK" ] && [ "$(readlink "$SERVER_LINK")" = "$DIR/bin/polvo" ]; then
     rm -f -- "$SERVER_LINK"
@@ -2592,7 +2684,7 @@ server_rerun() {
       note "[dry-run] would run: $DIR/bin/polvo upgrade $VERSION${DIGEST:+ --digest $DIGEST}"
       exit 0
     fi
-    exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
+    hand_to_upgrade
   fi
   fail "$installed is installed; this installer is $VERSION. To go back to the version before the last upgrade: polvo rollback."
 }
@@ -2726,7 +2818,7 @@ server_sandbox() {
 
 # ── The end, word for word (the design's section 7) ──
 final_block() {
-  local pub=$PUBLIC_URL pages=$PAGES_URL st claimed=0 lh=0 iso upub upages token claim
+  local pub=$PUBLIC_URL pages=$PAGES_URL st claimed=0 lh=0 iso upub upages token claim docs_ref
   [ "$DRY" -eq 0 ] || return 0
   pub=${pub:-$(kv_get "$DIR/polvo.env" POLVO_PUBLIC_URL)}
   pages=${pages:-$(kv_get "$DIR/polvo.env" POLVO_PAGES_URL)}
@@ -2784,14 +2876,17 @@ final_block() {
   fi
   human ""
   human "Next:"
+  # A pre-release's docs are its branch's (vX.Y.Z), later that version's tag.
+  docs_ref=v$VERSION
+  [[ ! $VERSION =~ $PRE_VERSION_RE ]] || docs_ref=v${VERSION%%-*}
   if [ "$lh" -eq 1 ]; then
     human "  1. From your computer: ssh -L $upub:127.0.0.1:$PORT -L ${upages:-$PAGES_PORT}:127.0.0.1:$PAGES_PORT <you>@<this server>"
     human "  2. $claim"
   else
     human "  1. Put a reverse proxy with TLS in front of the two ports above:"
-    human "     https://github.com/$RELEASE_REPO/blob/v$VERSION/docs/install.md#reverse-proxy-and-tls"
+    human "     https://github.com/$RELEASE_REPO/blob/$docs_ref/docs/install.md#reverse-proxy-and-tls"
     human "     To keep Polvo private instead, use Tailscale:"
-    human "     https://github.com/$RELEASE_REPO/blob/v$VERSION/docs/install.md#private-with-tailscale"
+    human "     https://github.com/$RELEASE_REPO/blob/$docs_ref/docs/install.md#private-with-tailscale"
     human "  2. $claim"
     human "  3. On your phone, open $pub and add it to the Home Screen"
     human "     (iPhone: Share, Add to Home Screen; Android: Install app)."
@@ -2900,6 +2995,7 @@ main_server() {
   write_settings
   write_secrets
   link_command
+  install_update_helper
   if [ "$NO_START" -eq 1 ]; then
     CUR_STEP=finish
     step finish finished "files and settings written (--no-start)"
@@ -2941,7 +3037,7 @@ main() {
       note "[dry-run] would run: $DIR/bin/polvo upgrade $VERSION${DIGEST:+ --digest $DIGEST}"
       exit 0
     fi
-    exec "$DIR/bin/polvo" upgrade "$VERSION" ${DIGEST:+--digest "$DIGEST"}
+    hand_to_upgrade
   fi
   # Before anything changes: --postgres on a SQLite install is refused here.
   choose_database

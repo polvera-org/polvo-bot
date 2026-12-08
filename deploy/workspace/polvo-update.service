@@ -1,0 +1,13 @@
+# polvo-update.service: runs the upgrade the app asked for, once, as root: `polvo update-request`
+# takes the request, checks it, runs `polvo upgrade` (backup first, back to the old version when
+# the new one fails) and writes /var/lib/polvo-update/status.json, which the container reads.
+# Started by polvo-update.path; never restarted by systemd. Its log: journalctl -u polvo-update.
+[Unit]
+Description=Polvo: run the upgrade asked for from the app
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/polvo update-request
+TimeoutStartSec=60min
