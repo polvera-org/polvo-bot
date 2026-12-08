@@ -3636,6 +3636,21 @@ test("version_newer: install.sh's, polvo's and restore.sh's copies are the same,
   }
 });
 
+test("version_newer agrees with the app's compareVersions on the shared table (scripts/fixtures/version-order.json)", () => {
+  const ours = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8").match(/^version_newer\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
+  assert.ok(ours, "no version_newer in polvo");
+  const { cases } = JSON.parse(readFileSync(path.join(ROOT, "scripts/fixtures/version-order.json"), "utf8"));
+  assert.ok(cases.length > 20);
+  // One bash for the whole table: a line of 1 (newer) or 0 per case.
+  const script = `${ours}\n${cases.map((c) => `if version_newer ${JSON.stringify(c.a)} ${JSON.stringify(c.b)}; then echo 1; else echo 0; fi`).join("\n")}`;
+  const r = spawnSync("/bin/bash", ["-c", script], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    r.stdout.trim().split("\n").map((l, i) => `${cases[i].a} ${cases[i].b} ${l === "1"}`),
+    cases.map((c) => `${c.a} ${c.b} ${c.newer}`),
+  );
+});
+
 test("restore.sh's version_ge orders release candidates and the final release as polvo does", () => {
   const text = readFileSync(path.join(ROOT, "deploy/workspace/restore.sh"), "utf8");
   const fns = ["version_newer", "version_ge"].map((n) => {
