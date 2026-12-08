@@ -322,7 +322,14 @@ refuse() {
   exit 1
 }
 
-default_sock=/tmp/ab-$(id -u)-${POLVO_RUN_SLOT:-0}
+# One socket dir per run (#373): the engine closes the browser in it and removes it when the run
+# ends, so a later run never finds this run's page, cookies or storage. Outside a run: per slot.
+if [[ -n ${POLVO_RUN_ID:-} ]]; then
+  [[ $POLVO_RUN_ID =~ ^[A-Za-z0-9_-]{1,64}$ ]] || refuse "POLVO_RUN_ID is not a run id."
+  default_sock=/tmp/ab-$(id -u)-$POLVO_RUN_ID
+else
+  default_sock=/tmp/ab-$(id -u)-${POLVO_RUN_SLOT:-0}
+fi
 export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-$PREFIX/chrome-headless-shell/chrome-headless-shell}"
 export AGENT_BROWSER_SOCKET_DIR="${AGENT_BROWSER_SOCKET_DIR:-$default_sock}"
 export AGENT_BROWSER_NO_VERSION_CHECK="${AGENT_BROWSER_NO_VERSION_CHECK:-1}"

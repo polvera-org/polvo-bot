@@ -15,6 +15,14 @@ const GIT_CONFIG: [string, string][] = [
 
 /** Root-owned, in the image (agent's computer design 3.3, 4.2, 6). */
 export const AGENT_BIN_DIR = "/opt/polvo/agent/bin";
+
+/**
+ * The `agent-browser` socket dir of one run (#373): what the shim (deploy/agent/bin/agent-browser)
+ * and the installer's wrapper make from the run user's uid and `POLVO_RUN_ID`. Short, on the
+ * shared /tmp: the socket inside it must stay under the 103-byte Unix socket limit. The engine
+ * closes the browser in it and removes it when the run ends (`closeRunBrowser`).
+ */
+export const browserSocketDir = (uid: number, runId: string): string => `/tmp/ab-${uid}-${runId}`;
 const AGENT_HOOKS_DIR = "/opt/polvo/agent/hooks";
 const AGENT_CREDENTIAL_HELPER = "/opt/polvo/agent/libexec/git-credential-polvo";
 /** pnpm's release-age delay, in minutes (spike 4, G6). Hygiene, not a boundary. */

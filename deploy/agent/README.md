@@ -8,7 +8,7 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 | `bin/gh` | The `gh` shim, first on PATH. Asks the credential broker for a token, runs the real gh with it. |
 | `libexec/gh` | The real gh, pinned by version and sha256 in `deploy/workspace/Dockerfile`. |
 | `libexec/git-credential-polvo` | git's credential helper. Asks the broker on `get`; `store` and `erase` do nothing. |
-| `bin/agent-browser` | The `agent-browser` shim, also on PATH as `/usr/local/bin/agent-browser`. Sets the engine, a short `0700` socket dir per uid and run slot (`/tmp/ab-<uid>-<slot>`), no version check, `--disable-dev-shm-usage` and `--no-sandbox` (the workspace's seccomp profile refuses the namespaces Chromium's own sandbox needs; a value you set wins), then runs the real CLI. |
+| `bin/agent-browser` | The `agent-browser` shim, also on PATH as `/usr/local/bin/agent-browser`. Sets the engine, a short `0700` socket dir per uid and run (`/tmp/ab-<uid>-<run id>` from `POLVO_RUN_ID`; outside a run, per run slot: `/tmp/ab-<uid>-<slot>`; the run's end closes the browser in it and removes it), no version check, `--disable-dev-shm-usage` and `--no-sandbox` (the workspace's seccomp profile refuses the namespaces Chromium's own sandbox needs; a value you set wins), then runs the real CLI. |
 | `libexec/agent-browser` | The real `agent-browser` CLI, pinned in `browser.pin`. |
 | `libexec/chrome-headless-shell/` | Chrome for Testing's `chrome-headless-shell`, the browser engine, pinned in `browser.pin`. Its libraries and fonts come from the image's Debian packages. |
 | `browser.pin` | Versions and sha256s of `agent-browser`, `chrome-headless-shell` and `micromamba`, for amd64 and arm64. In the repository only. |

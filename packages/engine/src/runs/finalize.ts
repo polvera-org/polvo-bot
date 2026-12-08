@@ -22,6 +22,7 @@ import type { CheckoutRef } from "@polvo/workspaces";
 
 import { firstLine, raceTimeout } from "../core/util.js";
 import { WorkWatcherService } from "../work/watcher.js";
+import { closeRunBrowser } from "./browser.js";
 import { adoptAtRunEnd, commitsAtRunEnd } from "./computer.js";
 import { MAX_ANSWER, MAX_ERROR, MAX_SUMMARY, outcomeOf } from "./ctx.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
@@ -122,6 +123,17 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
     a.revoke?.();
     r.broker?.revokeRun(run.id);
     proxy.holds.dropRun(run.id);
+    // The browser it left open goes with it (#373), once the token is gone (the close needs none:
+    // a local socket, `pkill`, `rm`), and before its slot is free and its folder goes (Chrome's
+    // profile is in the run's TMPDIR). A helper's is its caller's, closed at the caller's end.
+    if (a.env && !a.helper)
+      await closeRunBrowser({
+        launcher: r.launcher,
+        runAs: a.rt.runAs,
+        runId: run.id,
+        env: a.env,
+        log,
+      });
     await egressLog.flushRun(run.id);
     const cancelled = await approvals.cancelForRuns(space, [run.id]).catch((err: unknown) => {
       fail("could not cancel the run's approvals")(err);

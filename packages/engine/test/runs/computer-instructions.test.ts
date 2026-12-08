@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { COMPUTER_HIDDEN_TOOLS } from "../../src/computer/tools.js";
 import { leadGuide } from "../../src/orchestration/guide.js";
 import {
+  BROWSER_LINE,
   COMPUTER_LINES,
   COMPUTER_RUN_LINE,
   RUN_ENDS_LINE,
@@ -41,6 +42,15 @@ describe("a computer run's instructions", () => {
     expect(RUN_ENDS_LINE).toContain("Every shell command you start is stopped when your turn ends");
     expect(RUN_ENDS_LINE).toContain("in the foreground and wait for them");
     expect(text.split(RUN_ENDS_LINE)).toHaveLength(2); // once
+  });
+
+  it("say to close the browser when done, and that the run's end closes it anyway (#373)", () => {
+    const text = runInstructions({ ...base, computer: true });
+    expect(COMPUTER_LINES).toContain(`\n- ${BROWSER_LINE}\n`);
+    expect(BROWSER_LINE).toContain("agent-browser close");
+    expect(BROWSER_LINE).toContain("when this run ends");
+    expect(text.split(BROWSER_LINE)).toHaveLength(2); // once
+    expect(runInstructions({ ...base })).not.toContain("agent-browser");
   });
 
   // A lead's run gets the lead guide after its instructions (request.ts joins them): the line is

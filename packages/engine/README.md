@@ -406,8 +406,8 @@ session outside any thread. Either way:
    of it changes. A delegated helper (`parent` + `shareParentWorkdir`) takes no slot and starts at
    once in its parent's slot, with exactly the parent's extra environment; if the parent has ended
    it ends `cancelled` / `parent`. The slot is freed in the `finally` of the run's task.
-   The harness gets `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and what each env
-   provider returns (`addEnvProvider`; a provider that throws adds nothing).
+   The harness gets `POLVO_RUN_ID`, `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and
+   what each env provider returns (`addEnvProvider`; a provider that throws adds nothing).
 5. `execute`: `budget.planRun` (a refusal ends the run `capped` / `budget` with the plain
    sentence), working folder (below), the run lease on the folder, meter, estimator, watchdog, a
    64-hex run token for the MCP proxy and the egress proxy, then `harness.start` or
@@ -435,8 +435,9 @@ extra environment the harness got), `onSlot(fn)`, `capacity()` (`{ max, running,
 
 `finalize`, in order: abort the run's signal and revoke its lease on its copy, so no new leased
 action starts (`workspaces.revokeLease`); extensions' `onRunEnding`; kill the process group; revoke
-the run token;
-drop held calls; cancel the run's pending approvals (`approval.resolved cancelled`);
+the run token; drop held calls; close the browser the run left open and remove its socket dir, as
+the run user (`closeRunBrowser`, which needs no token; not for a helper: its browser is its
+caller's); cancel the run's pending approvals (`approval.resolved cancelled`);
 **`foldAgentCommits` while still holding the lease** (`notice commits_folded`); read the diff stat
 for the report; commit agent memory; final `usage`; `report`; terminal `run.status`; `finishRun`
 (compare-and-set on an active row); release the lease; refresh presence; `run.finished`.
