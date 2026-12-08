@@ -4749,3 +4749,13 @@ test("first switch: the bridge runs the very install.sh the owner checked and ra
   assert.match(r.all, /download install\.sh first \(curl -fsSLO \S+\/prerelease-\S+\/install\.sh\) and run sudo bash install\.sh/);
   assert.doesNotMatch(log(w), /^polvo upgrade|^bridge /m);
 });
+
+test("install.sh runs with no HOME, as under the polvo-update service: it takes the user's home", () => {
+  const r = spawnSync("/bin/bash", [INSTALL, "--help"], {
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LANG: "C" },
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.doesNotMatch(r.stderr, /HOME: unbound variable/);
+  assert.equal(r.status, 0, r.stderr);
+});
