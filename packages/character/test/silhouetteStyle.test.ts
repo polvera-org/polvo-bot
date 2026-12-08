@@ -22,7 +22,13 @@ import {
   type SilhouetteInput,
 } from "../src/index.js";
 
-const SEEDS = ["", "otto-lead", "Planner", "Finance Bot", ...Array.from({ length: 400 }, (_, i) => `agent-${i}`)];
+const SEEDS = [
+  "",
+  "otto-lead",
+  "Planner",
+  "Finance Bot",
+  ...Array.from({ length: 400 }, (_, i) => `agent-${i}`),
+];
 
 /** The bundled team, by the avatar seed each is saved with. */
 const ROSTER = {
@@ -65,9 +71,14 @@ describe("the silhouette style's looks", () => {
     });
   });
 
-  it("uses every shape and every colour across seeds", () => {
-    const specs = SEEDS.map((s) => silhouetteSpecForSeed(s));
-    expect(new Set(specs.map((s) => s.shape))).toEqual(new Set(SILHOUETTE_SHAPES));
+  it("uses every shape but Polvo's octopus, and every colour, across seeds", () => {
+    /* hashed seeds only: "" and otto-lead are Polvo's octopus by preset */
+    const specs = SEEDS.filter((s) => s !== "" && s !== "otto-lead").map((s) =>
+      silhouetteSpecForSeed(s),
+    );
+    expect(new Set(specs.map((s) => s.shape))).toEqual(
+      new Set(SILHOUETTE_SHAPES.filter((shape) => shape !== "octopus")),
+    );
     expect(new Set(specs.map((s) => s.color))).toEqual(new Set(SILHOUETTE_COLORS));
     for (const s of specs) {
       expect(Math.abs(s.tilt)).toBeLessThanOrEqual(4);
@@ -99,8 +110,10 @@ describe("the silhouette style's looks", () => {
         tilt: 0,
       });
     }
-    /* the octopus means Polvo: no team member wears it */
-    for (const seed of Object.values(ROSTER)) expect(silhouetteSpecForSeed(seed).shape).not.toBe("octopus");
+    /* the octopus means Polvo's main bot: of the team only Ori, the main agent, wears it */
+    expect(silhouetteSpecForSeed("otto-lead")).toMatchObject({ shape: "octopus", color: "lagoon" });
+    for (const seed of Object.values(ROSTER).filter((s) => s !== "otto-lead"))
+      expect(silhouetteSpecForSeed(seed).shape).not.toBe("octopus");
   });
 
   it("normalises a seed, so one agent is one drawing however its seed is typed", () => {
@@ -174,7 +187,9 @@ describe("the silhouette style's picture", () => {
   it("draws the avatar of the seed's look", () => {
     const a = silhouetteStyle.avatar(silhouetteStyle.defaultLook("Pixel"), 40);
     expect(a).toMatchObject({ kind: "svg", width: 40, height: 40 });
-    expect(a.kind === "svg" && a.markup).toContain(`data-shape="${silhouetteSpecForSeed("Pixel").shape}"`);
+    expect(a.kind === "svg" && a.markup).toContain(
+      `data-shape="${silhouetteSpecForSeed("Pixel").shape}"`,
+    );
   });
 
   it("is registered and ready at once", async () => {
@@ -195,7 +210,11 @@ describe("the silhouette style's depth", () => {
     ...over,
   });
   /** Run a mover for `seconds` with this input and return the last frame. */
-  const settle = (shape: (typeof SILHOUETTE_SHAPES)[number], over: Partial<SilhouetteInput>, seconds = 2) => {
+  const settle = (
+    shape: (typeof SILHOUETTE_SHAPES)[number],
+    over: Partial<SilhouetteInput>,
+    seconds = 2,
+  ) => {
     const mover = createSilhouetteMover({ ...silhouetteSpecForSeed("depth"), shape }, 256);
     let last = mover.step(1 / 60, input(over));
     for (let t = 0; t < seconds; t += 1 / 60) last = mover.step(1 / 60, input(over));
@@ -226,7 +245,10 @@ describe("the silhouette style's depth", () => {
       ] as const) {
         const f = settle(shape, { pointer }, 1.5);
         const rel = [f.gaze![0] - f.body!.dx, f.gaze![1] - f.body!.dy];
-        expect(Math.hypot(rel[0]! / sx, rel[1]! / sy), `${shape} at ${pointer.join(",")}`).toBeLessThanOrEqual(1.001);
+        expect(
+          Math.hypot(rel[0]! / sx, rel[1]! / sy),
+          `${shape} at ${pointer.join(",")}`,
+        ).toBeLessThanOrEqual(1.001);
       }
     }
   });

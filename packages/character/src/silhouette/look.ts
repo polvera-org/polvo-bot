@@ -76,16 +76,18 @@ export function normalizeSeed(seed: string): string {
 export const POLVO_SEED = "polvo";
 
 /**
- * The few seeds with a fixed look. `polvo` is the brand octopus; the bundled team is pinned by its
- * names and by the seeds older builds saved for it (`packages/bundles/content/agents`), so each
- * team member is the same drawing whichever seed its row holds. Every other seed is hashed.
+ * The few seeds with a fixed look. `polvo` is the brand octopus, and so is the main agent the
+ * bundles ship (Ori, saved as `otto-lead`): the main bot is Polvo's octopus, as on the landing
+ * page and the app icon. The rest of the bundled team is pinned by its names and by the seeds
+ * older builds saved for it (`packages/bundles/content/agents`), so each is the same drawing
+ * whichever seed its row holds. Every other seed is hashed, and never draws the octopus.
  */
 export const SILHOUETTE_PRESETS: Readonly<
   Record<string, Pick<SilhouetteSpec, "shape" | "color"> & { tilt?: number }>
 > = {
   polvo: { shape: "octopus", color: "lagoon", tilt: 0 },
-  ori: { shape: "egg", color: "apricot" },
-  "otto-lead": { shape: "egg", color: "apricot" },
+  ori: { shape: "octopus", color: "lagoon", tilt: 0 },
+  "otto-lead": { shape: "octopus", color: "lagoon", tilt: 0 },
   mila: { shape: "bunny", color: "sage" },
   "scout-researcher": { shape: "bunny", color: "sage" },
   vero: { shape: "cat", color: "slate" },
@@ -103,6 +105,9 @@ export const SILHOUETTE_PRESETS: Readonly<
   sweep: { shape: "cloud", color: "oat" },
   "sweep-operator": { shape: "cloud", color: "oat" },
 };
+
+/** The shapes a hashed seed draws from: every one but the octopus, which is Polvo's alone. */
+const HASHED_SHAPES = SILHOUETTE_SHAPES.filter((s) => s !== "octopus");
 
 /* the ranges the seeded generator draws from; a stored look is held to them */
 const RANGES = { tilt: [-4, 4], wobble: [0, 1], eyes: [0.92, 1.08] } as const;
@@ -142,7 +147,7 @@ export function silhouetteSpecForSeed(seed: string): SilhouetteSpec {
   const r = silhouetteRandom(`silhouette:${key}`);
   const spec: SilhouetteSpec = {
     seed: key,
-    shape: pick(SILHOUETTE_SHAPES, r()),
+    shape: pick(HASHED_SHAPES, r()),
     color: pick(SILHOUETTE_COLORS, r()),
     tilt: round((r() * 2 - 1) * 4, 1),
     wobble: round(r(), 3),

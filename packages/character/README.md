@@ -4,9 +4,18 @@ The Polvo character engine: one grammar that draws Polvo and every agent (a flat
 body, sometimes two-toned, with small nubs for tentacles in the same colour, an ink face of two
 dots and a line inside a face-safe zone, now and then a quirk, at most one accessory). It also
 holds the contract every character style implements (`CharacterStyle`), and a registry of styles
-with two in it: `polvo`, which started as a port of the moodboard A prototype
-(`docs/design/moodboard-a/polvo-engine.js`), and `silhouette`, each agent as a familiar flat shape
-in one muted colour with the same ink face.
+with two in it: `silhouette`, the default, each agent as a familiar flat shape in one muted colour
+with the same ink face, and `polvo`, which started as a port of the moodboard A prototype
+(`docs/design/moodboard-a/polvo-engine.js`) and still draws the kit's `PolvoCharacter`.
+
+**One seed, one character.** An agent's `avatarSeed` is the one source of how it looks: every view
+(avatars, chat, call screen, editor, landing page) draws it with `silhouetteSpecForSeed(seed)`.
+Seeds are normalised first (`normalizeSeed`: accents dropped, lowercase, runs of anything but
+letters and digits one dash), so "Polvo" and "polvo" are one character; `@polvo/shared`'s
+`normalizeAvatarSeed` is the same function for what the API saves. The seed `polvo` (and an empty
+one) is Polvo itself, the lagoon octopus of the app icon, and so is Ori, the main agent the
+bundles ship (`otto-lead`); a hashed seed never draws the octopus. A new agent saved without a
+seed gets `polvo` when it is the space's first, else a random one; renaming never changes it.
 
 It depends on no workspace package. React is a peer dependency, as in `@polvo/ui`. Its main
 consumer is `@polvo/ui`, which wraps it in `PolvoCharacter`, `PolvoIcon`, `PolvoWordmark` and
@@ -18,8 +27,8 @@ agent's style and drive its states and mouth (`apps/web/src/routes/call/CallChar
 
 | Import | What is in it |
 | --- | --- |
-| `@polvo/character` | The contract (`CharacterStyle`, `CharacterHandle`, `Look`, `AvatarSource`, `CharacterState`, `Emotion`), the registry (`getStyle`, `listStyles`, `registerStyle`, `loadedStyle`, `DEFAULT_STYLE_ID`), the `polvo` style (`polvoStyle`, `polvoSpecOfLook`, `polvoLookOf`), seed to look (`polvoSpecForSeed`, `POLVO_PRESETS`, `avatarPresetOf`), the engine (`polvoStillFrame`, `polvoFrame`, `generatePolvoTeam`, `POLVO_*` tables, ...), the runtime (`createPolvoState`, `advancePolvo`, `levelPolvo`, `createPolvoLive`, ...), the idle scheduler (`createPolvoIdle`), the SVG parts (`PolvoParts`, `collectPolvoNodes`, `paintPolvoParts`, and `polvoSvgMarkup` without React) and the motion switch (`PolvoMotion`, `usePolvoMotion`) |
-| `@polvo/character` (silhouette) | The `silhouette` style (`silhouetteStyle`), its shapes (`SILHOUETTE_SHAPES`, `SILHOUETTE_SHAPE_TABLE`), colours (`SILHOUETTE_COLORS`) and team presets (`SILHOUETTE_PRESETS`), seed to look (`silhouetteSpecForSeed`, `silhouetteLookOf`, `silhouetteSpecOfLook`), a frame (`silhouetteParts`, `silhouetteSvgMarkup`) and the mover without a DOM (`createSilhouetteMover`) |
+| `@polvo/character` | The contract (`CharacterStyle`, `CharacterHandle`, `Look`, `AvatarSource`, `CharacterState`, `Emotion`), the registry (`getStyle`, `listStyles`, `registerStyle`, `loadedStyle`, `DEFAULT_STYLE_ID`, `styleIdFor`, `LEGACY_STYLE_IDS`), the `polvo` style (`polvoStyle`, `polvoSpecOfLook`, `polvoLookOf`), seed to look (`polvoSpecForSeed`, `POLVO_PRESETS`, `avatarPresetOf`), the engine (`polvoStillFrame`, `polvoFrame`, `generatePolvoTeam`, `POLVO_*` tables, ...), the runtime (`createPolvoState`, `advancePolvo`, `levelPolvo`, `createPolvoLive`, ...), the idle scheduler (`createPolvoIdle`), the SVG parts (`PolvoParts`, `collectPolvoNodes`, `paintPolvoParts`, and `polvoSvgMarkup` without React) and the motion switch (`PolvoMotion`, `usePolvoMotion`) |
+| `@polvo/character` (silhouette) | The `silhouette` style (`silhouetteStyle`), its shapes (`SILHOUETTE_SHAPES`, `SILHOUETTE_SHAPE_TABLE`), colours (`SILHOUETTE_COLORS`) and team presets (`SILHOUETTE_PRESETS`), seeds (`normalizeSeed`, `POLVO_SEED`), seed to look (`silhouetteSpecForSeed`, `silhouetteLookOf`, `silhouetteSpecOfLook`), a frame (`silhouetteParts`, `silhouetteSvgMarkup`, `silhouettePartsMarkup`, `silhouetteStill`) and the mover without a DOM (`createSilhouetteMover`) |
 | `@polvo/character` (pointer) | `followPointer(el, attend)`: the pointer as a point in a drawing's 100 x 100 space, for `CharacterHandle.attend` and `PolvoLive.attend` |
 | `@polvo/character/testing` | `styleConformance(style)`: the checks every style must pass. For tests only |
 
@@ -71,10 +80,17 @@ The `silhouette` style:
 - Twelve muted colours (`SILHOUETTE_COLORS`), drawn through the `--polvo-char-sil-*` tokens, the
   same in both themes. The face is always ink: two upright pills, no mouth at rest.
 - `defaultLook(seed)` picks shape, colour, a tilt of at most 4 degrees, the wobble and the eye size
-  from the seed. The bundled team's saved seeds have fixed shapes and colours
-  (`SILHOUETTE_PRESETS`): Ori an octopus, Mila a bunny, Vero a cat, Pixel a star, Pena a speech
-  bubble, Iza an acorn, Ayan a mug. A stored look is read field by field like `polvo`'s.
-- `avatar` draws chunkier eyes when small, so a 24 px avatar keeps its face.
+  from the normalised seed. A few seeds are fixed (`SILHOUETTE_PRESETS`): `polvo` and Ori (by
+  name and by its saved `otto-lead`) the lagoon octopus, Mila a sage bunny, Vero a slate cat,
+  Pixel an ochre star, Pena a mauve speech bubble, Iza a clay acorn, Ayan a moss mug, Noor a lilac
+  ghost, Sweep an oat cloud (each by name and by the seed older builds saved). A stored look is
+  read field by field like `polvo`'s, but the app never reads one for `silhouette`: the seed decides.
+- The mapping is part of the product: changing the generator (the shape or colour lists, their
+  order, the hash, `HASHED_SHAPES`) redraws every saved agent, since a row saves only the seed.
+  `SILHOUETTE_LOOK_VERSION` versions a stored look's data, not the seed's mapping; to change the
+  mapping, add a new version and keep the old one drawing the seeds saved before it.
+- `avatar(look, size, { state, emotion })` draws a still picture of a state or feeling, with
+  chunkier eyes when small, so a 24 px avatar keeps its face.
 - `mount` blinks, bobs and glances; `thinking` looks up to one side and the other, `listening`
   widens the eyes, `talking` opens a small mouth with `setLevel`, and each emotion has its eyes
   (`happy`, `hello` and `done` are `^ ^` with a small hop). `attend` adds depth: the eyes are a
@@ -86,10 +102,10 @@ The `silhouette` style:
 Every style passes `styleConformance` (`test/styleConformance.test.ts` runs it on `polvo`,
 `test/silhouetteConformance.test.ts` on `silhouette`).
 
-An agent saved with a style this build does not have is drawn as `polvo`: `getStyle` falls back,
-and a stored look of another style is not read, so the seed's look draws. Agents saved with the
-`dither` style (_Portrait_, a 3D bust, since removed) keep that id in
-`agents.character_style` and are drawn this way.
+`styleIdFor(agent.characterStyle)` is the style an agent is drawn in: none, `polvo`, the removed
+`dither` (_Portrait_, a 3D bust) or a style this build does not have are all `silhouette`
+(`LEGACY_STYLE_IDS`); their rows keep the stored id and look, unread. `getStyle` falls back to the
+default the same way.
 
 ## Layout
 

@@ -49,6 +49,7 @@ export {
   styleIdFor,
   silhouetteLookOf,
   silhouetteSpecForSeed,
+  silhouetteColor,
   silhouetteStyle,
   type FollowPointerOptions,
   type PointerFollow,
