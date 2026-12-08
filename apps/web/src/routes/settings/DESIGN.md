@@ -36,7 +36,7 @@ sections instead of the agents, a split of list and page like a desktop app's se
   list → section page → back flow is unchanged.
 - **Width:** the sidebar's right edge can be dragged between 264 px and 480 px (at most 40% of the
   window), or moved with the arrow keys once focused (Shift for bigger steps, Home and End for the
-  ends); a double-click goes back to the frame's width. Kept on this device. Rows keep one line
+  ends); a double-click, or Enter on the focused edge, goes back to the frame's width. Kept on this device. Rows keep one line
   and end in an ellipsis at the narrow end.
 
 ## Screens

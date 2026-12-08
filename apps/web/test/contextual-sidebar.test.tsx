@@ -294,6 +294,22 @@ describe("contextual sidebar: resizing", () => {
     expect(width(h)).toBe("");
     expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
   });
+
+  it("Enter puts it back to the frame's width from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderApp("/", polvera);
+    const h = await handle();
+    h.focus();
+    // From Home, the arrow steps never land on the frame's 320 again.
+    await user.keyboard("{Home}");
+    expect(h).toHaveAttribute("aria-valuenow", String(SIDEBAR_MIN));
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe(String(SIDEBAR_MIN));
+    await user.keyboard("{Enter}");
+    expect(h).toHaveAttribute("aria-valuenow", "320");
+    expect(width(h)).toBe("");
+    expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
+    expect(h).toHaveAttribute("title", "Drag to resize. Double-click or Enter to reset.");
+  });
 });
 
 describe("contextual sidebar: dragging stays cheap and leaves nothing behind", () => {

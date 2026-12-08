@@ -5,8 +5,8 @@ import { clampWidth, SIDEBAR_MIN, widthAfterKey, type SidebarWidth } from "./sid
 /**
  * The sidebar's right edge, which the owner drags to make it narrower or wider (tablet and
  * desktop only; the shell leaves it out on a phone). It is a focusable separator, so the keyboard
- * does the same: arrows step, Shift steps further, Home and End go to the ends. A double-click
- * puts the frame's width back.
+ * does the same: arrows step, Shift steps further, Home and End go to the ends. A double-click,
+ * or Enter, puts the frame's width back.
  *
  * A drag does not go through React on every move: the width it is at lives in a ref, the frame
  * shows it through `onPreview` (which sets the frame's CSS variable) and the handle updates its
@@ -82,6 +82,13 @@ export function SidebarHandle({
     if (done.moved) width.set(done.width);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // The keyboard's double-click: the arrow steps from Home or End never land on the frame's
+    // width again, and landing on its number would still keep it as a picked width.
+    if (e.key === "Enter") {
+      e.preventDefault();
+      width.reset();
+      return;
+    }
     const next = widthAfterKey(width.shown, e.key, e.shiftKey, window.innerWidth);
     if (next === null) return;
     e.preventDefault();
@@ -97,7 +104,7 @@ export function SidebarHandle({
       aria-valuemax={width.max}
       aria-valuenow={width.shown}
       tabIndex={0}
-      title="Drag to resize. Double-click to reset."
+      title="Drag to resize. Double-click or Enter to reset."
       className="shell__resize"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
