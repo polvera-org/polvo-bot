@@ -68,7 +68,8 @@ export function spaceDto(s: Space, role: "owner" | "member" = "owner"): SpaceDto
   };
 }
 
-export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
+/** `problem`: why its last prepare failed, in the screen's words (settings `problemOf`); null when fine. */
+export function workspaceDto(w: Workspace, problem: WorkspaceDtoOutput["problem"] = null): WorkspaceDtoOutput {
   return {
     id: w.id,
     name: w.name,
@@ -78,6 +79,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
         : { kind: "path", path: w.sourcePath ?? "" },
     defaultBranch: w.baseBranch ?? "main",
     status: w.status === "ready" || w.status === "cloning" || w.status === "error" ? w.status : "error",
+    problem,
     managedBy: w.managedByPlugin ?? null,
     signedIn: w.cloneCredentialId !== null,
     checkCommand: w.checkCommand ?? null,
