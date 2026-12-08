@@ -186,7 +186,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
             key: TOKEN_SLOT,
             kind: "secret",
             label: "Bot account token",
-            help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one at ${TOKEN_PAGE_URL}`,
+            help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one on GitHub's token page: ${TOKEN_PAGE_URL}`,
             required: true,
             credentialType: "bearer",
           },

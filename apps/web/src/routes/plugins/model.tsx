@@ -12,6 +12,8 @@ import { Fragment, type ReactNode } from "react";
 
 import type { Agent, Automation, Plugin } from "../../api";
 
+import "./plugins.css";
+
 /** What the owner sees about a plugin in this space: working, needs attention, or off. */
 export type Mark = "working" | "attention" | "off";
 
@@ -97,16 +99,60 @@ export function PluginIcon({ id, icon, size = 28 }: { id: string; icon?: string;
   );
 }
 
-/** Text with `code` spans: the server writes commands between backticks. */
+/** A web address in server text; punctuation that ends a sentence is left out. */
+const URL_RE = /https?:\/\/[^\s`<>"]*[^\s`<>".,;:!?)\]'"]/g;
+
+/** What a link shows: the host and the first path segment, never the query. */
+export function linkLabel(url: string): string {
+  try {
+    const u = new URL(url);
+    const first = u.pathname.split("/").find(Boolean);
+    return first ? `${u.host}/${first}` : u.host;
+  } catch {
+    return url;
+  }
+}
+
+function linked(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    out.push(text.slice(at, m.index));
+    out.push(
+      <a
+        key={m.index}
+        className="polvo-link"
+        href={m[0]}
+        title={m[0]}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {linkLabel(m[0])}
+      </a>,
+    );
+    at = m.index + m[0].length;
+  }
+  out.push(text.slice(at));
+  return out;
+}
+
+/**
+ * Text with `code` spans (the server writes commands between backticks) and links: a web address
+ * shows as a short link, so a long one never pushes the page sideways.
+ */
 export function Rich({ text }: { text: string }): ReactNode {
-  return text.split(/(`[^`]+`)/g).map((part, i) =>
-    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
-      <code key={i} className="plugin__code">
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      <Fragment key={i}>{part}</Fragment>
-    ),
+  return (
+    <span className="plugin__rich">
+      {text.split(/(`[^`]+`)/g).map((part, i) =>
+        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+          <code key={i} className="plugin__code">
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <Fragment key={i}>{linked(part)}</Fragment>
+        ),
+      )}
+    </span>
   );
 }
 
