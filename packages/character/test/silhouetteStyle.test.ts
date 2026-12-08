@@ -212,16 +212,22 @@ describe("the silhouette style live", () => {
 
   /** Animation frames run by hand. */
   const stubFrames = () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
-    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.set(++id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (n: number) => frames.delete(n));
     let now = 1000;
     return {
-      count: () => frames.length,
+      count: () => frames.size,
       step(n: number) {
         for (let i = 0; i < n; i++) {
           now += 16;
-          frames.shift()?.(now);
+          const due = [...frames.values()];
+          frames.clear();
+          for (const cb of due) cb(now);
         }
       },
     };
@@ -243,6 +249,74 @@ describe("the silhouette style live", () => {
     expect(face()).toBe(before);
     handle.dispose();
     el.remove();
+  });
+
+  it("draws nothing while off screen or in a hidden tab, and starts again when seen", () => {
+    const frames = stubFrames();
+    let report: ((changes: { isIntersecting: boolean }[]) => void) | null = null;
+    const watched: Element[] = [];
+    let disconnected = false;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (changes: { isIntersecting: boolean }[]) => void) {
+          report = cb;
+        }
+        observe(el: Element) {
+          watched.push(el);
+        }
+        disconnect() {
+          disconnected = true;
+        }
+      },
+    );
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const handle = silhouetteStyle.mount(el, silhouetteStyle.defaultLook("away"));
+    expect(watched).toEqual([el]);
+    report!([{ isIntersecting: false }]);
+    frames.step(3);
+    handle.setState("thinking");
+    handle.attend!([10, 10]);
+    expect(frames.count()).toBe(0);
+    report!([{ isIntersecting: true }]);
+    expect(frames.count()).toBe(1);
+    frames.step(1);
+    let hidden = true;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+    frames.step(3);
+    expect(frames.count()).toBe(0);
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(frames.count()).toBe(1);
+    handle.dispose();
+    expect(disconnected).toBe(true);
+    Reflect.deleteProperty(document, "hidden");
+    el.remove();
+  });
+
+  it("drops to the idle rate when nothing but the bob moves", () => {
+    const mover = createSilhouetteMover(silhouetteSpecForSeed("calm"), 160);
+    const calm = {
+      state: "listening" as const,
+      emotion: null,
+      emotionAge: 9,
+      level: 0,
+      pointer: null,
+      depth: true,
+      still: false,
+    };
+    for (let i = 0; i < 120; i++) mover.step(1 / 60, calm);
+    /* between blinks nothing needs every frame */
+    let idle = false;
+    for (let i = 0; i < 600 && !idle; i++) {
+      mover.step(1 / 60, calm);
+      idle = !mover.busy;
+    }
+    expect(idle).toBe(true);
+    mover.step(1 / 60, { ...calm, pointer: [80, 20] });
+    expect(mover.busy).toBe(true);
   });
 
   it("holds a still pose under reduce motion and ignores the voice and the pointer", () => {

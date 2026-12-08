@@ -72,6 +72,7 @@ export const AgentCharacter = forwardRef<HTMLSpanElement, AgentCharacterProps>(f
 ) {
   const box = useRef<HTMLSpanElement | null>(null);
   const [handle, setHandle] = useState<CharacterHandle | null>(null);
+  const [drawnWith, setDrawnWith] = useState<string | null>(null);
   const motion = usePolvoMotion();
   const lookKey = characterLook ? JSON.stringify(characterLook) : "";
   const latest = useRef({ characterLook, state, emotion });
@@ -91,6 +92,7 @@ export const AgentCharacter = forwardRef<HTMLSpanElement, AgentCharacterProps>(f
         mounted.setState(now.state);
         if (now.emotion) mounted.express(now.emotion, 1);
         setHandle(mounted);
+        setDrawnWith(found.id);
       },
       () => {
         /* the style could not load: nothing is drawn, the name still stands */
@@ -100,6 +102,7 @@ export const AgentCharacter = forwardRef<HTMLSpanElement, AgentCharacterProps>(f
       gone = true;
       mounted?.dispose();
       setHandle(null);
+      setDrawnWith(null);
     };
   }, [characterStyle, lookKey, seed]);
 
@@ -149,7 +152,7 @@ export const AgentCharacter = forwardRef<HTMLSpanElement, AgentCharacterProps>(f
       role={name ? "img" : undefined}
       aria-label={name}
       aria-hidden={name ? undefined : true}
-      data-style={handle ? (characterStyle ?? "polvo") : undefined}
+      data-style={drawnWith ?? undefined}
     />
   );
 });

@@ -40,6 +40,9 @@ import {
   type SilhouetteSpec,
 } from "./look.js";
 
+/** Frames a second while it only bobs: enough for a slow bob, cheap for a page of them. */
+export const SILHOUETTE_IDLE_FPS = 15;
+
 /** Below this rendered size a live character keeps still eyes: no pointer, no depth. */
 export const SILHOUETTE_DEPTH_FROM = 48;
 
@@ -92,6 +95,12 @@ export interface SilhouetteInput {
 export interface SilhouetteMover {
   /** Advance by `dt` seconds and return what to draw. */
   step(dt: number, input: SilhouetteInput): SilhouetteMotion;
+  /**
+   * Something is moving that needs every frame (a blink, a glance, a pointer, a voice, a feeling
+   * arriving, a blend or a spring not yet at rest). False: only the slow bob, which can be drawn
+   * at `SILHOUETTE_IDLE_FPS`.
+   */
+  readonly busy: boolean;
   /** The rendered size changed. */
   resize(px: number): void;
 }
@@ -118,6 +127,7 @@ export function createSilhouetteMover(spec: SilhouetteSpec, px: number): Silhoue
   let glance: XY = [0, 0];
   let thinkSide = 1;
   let thinkAt = 0;
+  let busy = true;
   const gaze: Spring = { p: [0, 0], v: [0, 0] };
   const body: Spring = { p: [0, 0], v: [0, 0] };
   const near: Spring = { p: [0, 0], v: [0, 0] };
@@ -128,7 +138,15 @@ export function createSilhouetteMover(spec: SilhouetteSpec, px: number): Silhoue
     return k > 1 ? [x / k, y / k] : [x, y];
   };
 
+  const moving = (s: Spring, to: readonly [number, number]): boolean =>
+    Math.abs(s.v[0]) + Math.abs(s.v[1]) > 0.02 || Math.abs(s.p[0] - to[0]) + Math.abs(s.p[1] - to[1]) > 0.02;
+  const apart = (a: SilhouetteEye, b: SilhouetteEye): boolean =>
+    Math.abs(a.p0[0] - b.p0[0]) + Math.abs(a.p0[1] - b.p0[1]) + Math.abs(a.p1[1] - b.p1[1]) + Math.abs(a.sw - b.sw) > 0.02;
+
   return {
+    get busy() {
+      return busy;
+    },
     resize(next) {
       size = silhouetteEyeSize(next, face.k * spec.eyes);
       eyes = pose("open");
@@ -190,9 +208,11 @@ export function createSilhouetteMover(spec: SilhouetteSpec, px: number): Silhoue
         }
         if (t < glanceUntil) look = glance;
       }
-      spring(gaze, safe(look), dt, 160, 0.7);
+      const gazeTo = safe(look);
+      const bodyTo: XY = [away[0] * depth * 2.6, away[1] * depth * 1.8];
+      spring(gaze, gazeTo, dt, 160, 0.7);
       spring(near, [depth, 0], dt, 90, 0.75);
-      spring(body, [away[0] * depth * 2.6, away[1] * depth * 1.8], dt, 110, 0.55);
+      spring(body, bodyTo, dt, 110, 0.55);
 
       /* the mouth opens fast with the voice and closes more slowly */
       const open = state === "talking" && !emotion ? input.level : 0;
@@ -224,6 +244,19 @@ export function createSilhouetteMover(spec: SilhouetteSpec, px: number): Silhoue
       if (!emotion && state === "thinking") tilt += 3.5;
       if (!emotion && state === "listening") tilt -= 2;
       if (!emotion && state === "talking") bob -= mouth * 1.2;
+
+      busy =
+        !input.still &&
+        (pointer !== null ||
+          open > 0 ||
+          mouth > 0 ||
+          blinkT >= 0 ||
+          t < glanceUntil + 0.4 ||
+          (emotion !== null && input.emotionAge < 1.6) ||
+          moving(gaze, gazeTo) ||
+          moving(body, bodyTo) ||
+          moving(near, [depth, 0]) ||
+          apart(eyes[0], want[0]));
 
       /* the eyes, relative to the body, stay in the safe zone; the body carries them along */
       const rel = safe([gaze.p[0] - body.p[0] * 0.4, gaze.p[1] - body.p[1] * 0.4]);
@@ -296,26 +329,77 @@ function mountSilhouette(el: HTMLElement, look: Look): CharacterHandle {
   const settle = () => {
     for (const dt of SETTLE) draw(dt);
   };
+  /*
+   * The loop draws only while it can be seen: not off screen (an IntersectionObserver, 80 px of
+   * margin) and not in a hidden tab. While it only bobs it draws at SILHOUETTE_IDLE_FPS.
+   */
+  let visible = true;
+  let timer: ReturnType<typeof setTimeout> | 0 = 0;
+  const doc = el.ownerDocument;
+  const hidden = () => doc.hidden === true;
+  const halt = () => {
+    if (frame) cancelAnimationFrame(frame);
+    if (timer) clearTimeout(timer);
+    frame = 0;
+    timer = 0;
+    last = null;
+  };
   const tick = (now: number) => {
-    frame = requestAnimationFrame(tick);
-    const dt = last === null ? 1 / 60 : clamp((now - last) / 1000, 0, 1 / 20);
+    frame = 0;
+    if (disposed || still || !visible || hidden()) {
+      last = null;
+      return;
+    }
+    const dt = last === null ? 1 / 60 : clamp((now - last) / 1000, 0, 0.1);
     last = now;
     draw(dt);
+    if (mover.busy) frame = requestAnimationFrame(tick);
+    else
+      timer = setTimeout(() => {
+        timer = 0;
+        frame = requestAnimationFrame(tick);
+      }, 1000 / SILHOUETTE_IDLE_FPS);
+  };
+  /* something changed: draw at once, at full rate until it settles */
+  const wake = () => {
+    if (disposed || still || !visible || hidden()) return;
+    if (timer) {
+      clearTimeout(timer);
+      timer = 0;
+    }
+    if (!frame) frame = requestAnimationFrame(tick);
   };
   const run = () => {
     if (disposed) return;
     if (still) {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      last = null;
+      halt();
       settle();
-    } else if (!frame) frame = requestAnimationFrame(tick);
+    } else wake();
   };
   const onMotion = () => {
     still = Boolean(query?.matches);
     run();
   };
+  const onTab = () => {
+    if (hidden()) halt();
+    else wake();
+  };
   query?.addEventListener("change", onMotion);
+  doc.addEventListener("visibilitychange", onTab);
+  const seen =
+    typeof IntersectionObserver === "undefined"
+      ? null
+      : new IntersectionObserver(
+          (changes) => {
+            const latest = changes[changes.length - 1];
+            if (!latest) return;
+            visible = latest.isIntersecting;
+            if (visible) wake();
+            else halt();
+          },
+          { rootMargin: "80px" },
+        );
+  seen?.observe(el);
   run();
 
   return {
@@ -323,21 +407,25 @@ function mountSilhouette(el: HTMLElement, look: Look): CharacterHandle {
       if (disposed || !isCharacterState(next)) return;
       state = next;
       if (still) settle();
+      else wake();
     },
     express(next, strength) {
       if (disposed || !isEmotion(next)) return;
       emotion = Number.isFinite(strength) && strength > 0 ? next : null;
       emotionAt = clock;
       if (still) settle();
+      else wake();
     },
     setLevel(next) {
       if (disposed) return;
       level = next > 1 ? 1 : next > 0 ? next : 0;
+      if (level > 0) wake();
     },
     attend(point) {
       if (disposed) return;
       pointer =
         point && Number.isFinite(point[0]) && Number.isFinite(point[1]) ? [point[0], point[1]] : null;
+      wake();
     },
     resize() {
       if (disposed) return;
@@ -346,13 +434,15 @@ function mountSilhouette(el: HTMLElement, look: Look): CharacterHandle {
       px = next;
       mover.resize(px);
       if (still) settle();
+      else wake();
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       query?.removeEventListener("change", onMotion);
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
+      doc.removeEventListener("visibilitychange", onTab);
+      seen?.disconnect();
+      halt();
       svg.remove();
     },
   };

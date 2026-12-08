@@ -1200,7 +1200,7 @@ export const WAITLIST = {
     "One chat with your main agent, and a team behind it that asks before anything goes out.",
     "A minute of questions, so we invite the right people first.",
   ],
-  polvo: "Polvo, saying hello",
+  polvo: "Ori, Polvo's main agent",
   team: "Ori and the team: Mila, Pixel, Pena and Iza",
   progress: (step: number, total: number) => `${step} of ${total}`,
   continue: "Continue",
