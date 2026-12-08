@@ -366,7 +366,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | Claude Code, Codex, Antigravity | yes |
    | crabagent, `polvo` backend (the default) | yes: its commands get its environment less the model key variables ([README](../packages/plugins/crabagent/README.md)) |
    | crabagent, `libkrun` or `docker` backend | refused: its commands would run in crabagent's own sandbox |
-   | pi | refused before it starts: pi puts a folder of its agent dir in front of PATH for its commands, and its HOME is not the computer's (#345) |
+   | pi | yes, through the model proxy only (without it the provider key would be in its commands' env, so the run is refused): launched with the engine's env unchanged and checked like an ACP harness (`checkComputerLaunch`); the folder pi puts first on its commands' PATH is the host's, empty and read-only to the run. pi reads `AGENTS.md`/`CLAUDE.md` from every folder above the workdir, so a `~/AGENTS.md` a run plants in the computer's HOME reaches later runs' prompts, like any file left in HOME such as `~/.gitconfig` ([README](../packages/plugins/pi/README.md#computer-runs-345)) |
    | Cursor | cannot work without asking, so never gets one |
 
    A refused computer run is not run as anything else: an agent that works without asking on a
@@ -505,8 +505,8 @@ Also accepted:
 3. From the compose folder, `docker compose up -d` for the whole project.
 4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
 5. In the agent's settings (Advanced), check that **Work without asking** is on (the default for
-   new agents). Its runs must be on Claude Code, Codex, Antigravity or crabagent (its default
-   `polvo` backend): pinned, or picked by polvo. pi refuses a computer run (the table above).
+   new agents). Its runs must be on Claude Code, Codex, Antigravity, crabagent (its default
+   `polvo` backend) or pi: pinned, or picked by polvo.
    Codex and Antigravity get it on the space's own sign-in or a saved key only, and their agent
    can then read that sign-in (the warning under the switch).
 6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer

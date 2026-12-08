@@ -31,9 +31,14 @@
   Work without asking now runs on crabagent's default backend (polvo's isolation) instead of being
   refused before it starts. Its commands get the computer's HOME, PATH with the agent's shims
   first, git and the broker's variables, as on Claude Code, and its requests are allowed and noted
-  without a card. crabagent's own sandbox (`libkrun`, `docker`) still refuses a computer run, and so
-  does pi: on such a server an agent that works without asking cannot use pi yet, and its plugin
-  page says so (#345).
+  without a card. crabagent's own sandbox (`libkrun`, `docker`) still refuses a computer run.
+- **pi takes the agent's computer.** The same agent now runs on pi too, instead of being refused:
+  pi starts with the computer's HOME and environment unchanged, is checked as an ACP computer run
+  is (the pinned entry from the harness root, `node` outside the run's folders), and the folder pi
+  puts first on its commands' PATH is polvo's, empty and read-only to the run, so no program can be
+  planted in front of the agent's `git` and `gh`. pi takes a computer run only through polvo's
+  model proxy: with the proxy off, the run is refused, so the provider key never reaches its
+  commands (#345).
 - **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
   and no cost; it was charged for its prompt. crabagent's runs store every input token the model
   read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their

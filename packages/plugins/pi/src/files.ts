@@ -1,7 +1,8 @@
 // The folders and files a pi run reads, all polvo's: pi never sees the user's `~/.pi`. Per run, in
-// `req.runDir`, so two runs of one space never share one: HOME (`pi-user`), pi's agent dir
-// (`pi-agent`: models.json, mcp.json, system.md; pi writes its own auth.json, models-store.json and
-// mcp.log there too) and the host's extension folder (`pi-ext`). Per space, in `req.stateDir`:
+// `req.runDir`, so two runs of one space never share one: HOME (`pi-user`; none for a computer run,
+// which keeps the computer's HOME), pi's agent dir (`pi-agent`: models.json, mcp.json, system.md;
+// pi writes its own auth.json, models-store.json and mcp.log there too) and the host's extension
+// folder (`pi-ext`). Per space, in `req.stateDir`:
 // the sessions pi resumes (`pi/sessions`) and the agents' skills (`pi/skills/<hash>`). Before
 // the run, `.pi` is removed from the run's folders: a project's `.pi` can name extensions,
 // settings and MCP servers that start programs.
@@ -10,6 +11,10 @@
 //   pi-user, pi/sessions            2770  the run user writes in them
 //   pi-agent                        3770  the same, sticky: pi writes its own files there, but the
 //                                         run user cannot remove or replace the host's
+//   pi-agent/bin                    2750  empty, the run user reads only: pi puts it first on its
+//                                         commands' PATH and looks for `fd`/`rg` there (#345), so
+//                                         nothing may ever be put in it; made before pi-agent
+//                                         opens, and the sticky bit keeps it from being replaced
 //   pi-ext, pi/                     2750  the run user reads only
 //   pi/skills/                      2710  passed through, never listed; `<hash>` 2750, files 0640
 //   mcp.json                        0600  the run user's alone (the MCP token)
@@ -19,6 +24,7 @@ import { chmod, chown, lstat, mkdir, realpath, writeFile } from "node:fs/promise
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
+  acpComputerRun,
   placeSkillFiles,
   removePerRunFolder,
   skillFiles,
@@ -43,6 +49,8 @@ export const PI_CONTROL_FILES: readonly string[] = [".pi"];
 
 const HOME_DIR = "pi-user";
 const AGENT_DIR = "pi-agent";
+/** pi's `getBinDir()` in the agent dir (1.8.0, `dist/config.js`). */
+const AGENT_BIN_DIR = "bin";
 const EXT_DIR = "pi-ext";
 const RUN_SKILLS_DIR = "pi-skills";
 const RUN_SESSIONS_DIR = "pi-sessions";
@@ -55,8 +63,11 @@ const PRIVATE_FILE = 0o600;
 const READ_FILE = 0o640;
 
 export interface PiRunFiles {
-  /** HOME for the run. */
-  home: string;
+  /**
+   * HOME for the run, made and removed with it; null for a computer run (`acpComputerRun`), which
+   * keeps the computer's HOME (`req.home`), never made, emptied or removed here.
+   */
+  home: string | null;
   /** `--agent-dir`. */
   agentDir: string;
   /** The host's extension folder. */
@@ -267,6 +278,24 @@ async function writeAgentFiles(
   }
 }
 
+/**
+ * The agent dir, the host's alone (0700) while its empty `bin` and the host's files go in, then
+ * opened to the run's group, sticky. pi 1.8.0 reads `<agent dir>/bin` first on every `bash`
+ * command's PATH (`getShellEnv`) and for `find`/`grep`'s `fd`/`rg` (`getToolPath`): the host's
+ * empty 2750 folder, which the run user can neither write in nor (sticky) remove or rename, so no
+ * program the run plants there is ever started in front of the agent's shims (#345).
+ */
+async function makeAgentDir(
+  files: PiRunFiles,
+  req: RunRequest,
+  provider: PiProviderId | null,
+): Promise<void> {
+  await mkdir(files.agentDir, { mode: 0o700 });
+  await makeDir(join(files.agentDir, AGENT_BIN_DIR), req, READ_DIR_MODE);
+  await writeAgentFiles(files, req, provider);
+  await own(files.agentDir, req, AGENT_DIR_MODE, "host");
+}
+
 /** Where pi keeps what outlives a run in this space (`<stateDir>/pi`); null without a state dir. */
 function piStateDirOf(req: RunRequest): string | null {
   return req.stateDir ? join(resolve(req.stateDir), PI_HARNESS_ID) : null;
@@ -275,7 +304,7 @@ function piStateDirOf(req: RunRequest): string | null {
 /** The run's paths, before anything is made; `cleanup` is filled in by `writePiRunFiles`. */
 function runFilesOf(req: RunRequest, state: string | null, stripped: string[]): PiRunFiles {
   return {
-    home: join(req.runDir, HOME_DIR),
+    home: acpComputerRun(req) ? null : join(req.runDir, HOME_DIR),
     agentDir: join(req.runDir, AGENT_DIR),
     extDir: join(req.runDir, EXT_DIR),
     gateFile: join(req.runDir, EXT_DIR, GATE_FILE),
@@ -293,7 +322,7 @@ function runFilesOf(req: RunRequest, state: string | null, stripped: string[]): 
 
 /** The folders that belong to this run alone: made fresh, removed after it. */
 function perRunFoldersOf(files: PiRunFiles, req: RunRequest, state: string | null): string[] {
-  const perRun = [files.home, files.agentDir, files.extDir];
+  const perRun = [...(files.home ? [files.home] : []), files.agentDir, files.extDir];
   if (!state) perRun.push(files.sessionsDir, join(req.runDir, RUN_SKILLS_DIR));
   if (files.forkSessionsDir) perRun.push(files.forkSessionsDir);
   return perRun;
@@ -364,11 +393,10 @@ export async function writePiRunFiles(
     }
   }
   try {
-    await makeDir(files.home, req, SHARED_MODE);
-    await makeDir(files.agentDir, req, AGENT_DIR_MODE);
+    if (files.home) await makeDir(files.home, req, SHARED_MODE);
+    await makeAgentDir(files, req, o.provider ?? null);
     await makeDir(files.extDir, req, READ_DIR_MODE);
     await writeOwned(files.gateFile, gateExtensionSource(), req, READ_FILE, "host");
-    await writeAgentFiles(files, req, o.provider ?? null);
     if (state) await keptDir(state, req, READ_DIR_MODE, false);
     await keptDir(files.sessionsDir, req, SHARED_MODE, true);
     if (files.forkSessionsDir) await makeDir(files.forkSessionsDir, req, SHARED_MODE);

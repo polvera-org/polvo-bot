@@ -591,13 +591,14 @@ export const pluginManifests: PluginManifest[] = [
     icon: "terminal-window",
     summary: "Runs agents on the pi coding agent, for people who already use pi.",
     description:
-      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. On a server with the agent's computer on (POLVO_COMPUTER=on), an agent set to Work without asking cannot run on pi: its runs there are computer runs, and pi refuses them. Untrusted runs are not offered on pi either.",
+      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. On a server with the agent's computer on (POLVO_COMPUTER=on), an agent set to Work without asking runs on pi in its own computer: its commands get the computer's HOME, PATH with the agent's tools first and its git settings, and are allowed and noted without a card. Untrusted runs are not offered on pi.",
     provides: ["harness", "ui"],
     abilities: [
       "Think, write and answer using Anthropic, OpenAI or OpenRouter models, with your API key.",
       "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does).",
       "Use the skills and tools you give them.",
       "Read AGENTS.md from the folder. polvo removes a `.pi` folder from it before each run: it can start programs.",
+      "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code.",
     ],
     needs: [
       "The pi coding agent 1.8.0, installed from this page.",
