@@ -58,8 +58,20 @@ What crabagent cannot enforce in this mode, polvo does:
   needs a key to be there.
 
 After the result the base waits its own default (2 s) before the group is killed: there is no
-sandbox of crabagent's to take down. A computer run is refused, as with the other backends: not
-checked with crabagent yet.
+sandbox of crabagent's to take down.
+
+A computer run (an agent that works without asking, on a server with `POLVO_COMPUTER=on`) is
+taken here, as on Claude Code and Codex (#345). crabagent hands its `bash` and `process_start`
+commands its own environment less the model key variables (Sandcrab v0.3.0,
+`crates/sandcrab-agent/src/acp/host.rs` `model_key_vars`, `crates/sandcrab-guest/src/tools/exec.rs`),
+and changes neither HOME nor PATH. The process gets the engine's env unchanged (`@polvo/acp`'s
+`checkComputerLaunch`: HOME, PATH with the agent's shims first, git, the egress proxy and the
+broker's variables), and starts from the harness root only (`/opt/polvo-harness`, where the recipe
+installs it; a `binaryPath` or `POLVO_CRABAGENT_BIN` elsewhere refuses a computer run). crabagent
+reads nothing in HOME: its state root is `SANDCRAB_HOME`, the run's own. Under the engine's gate
+every request is allowed and noted (`auto_approved`), never asked. Checked against the pinned
+v0.3.0 binary: `test/live/computer.test.ts` (set `CRABAGENT_HOST_SANDBOX_BIN`) runs a real
+`bash` call through a loopback model and reads what the command saw.
 
 ## crabagent's own sandbox (`libkrun`, `docker`)
 
@@ -268,7 +280,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
   The class is read from `data`, never from words in the message.
 - A computer run is refused: its tools would run in crabagent's sandbox, not in the agent's
-  computer.
+  computer. Use the `polvo` backend for one.
 - The agent's skills are not delivered: crabagent has no skill loader.
 
 ## The key
@@ -355,7 +367,9 @@ each routed provider (the key absent from argv, the environment and every run fi
 where the tools would share the process with a key, and that a launcher bound for harness runs
 never sees the process of crabagent's own sandbox. `test/host-sandbox.test.ts`: the `polvo`
 backend on the run launcher, its argv, environment and per-run state root, the mirrors `ro` in the
-launch spec, the key never in an environment, and the refusals (no run user, no proxy grant).
+launch spec, the key never in an environment, and the refusals (no run user, no proxy grant); a
+computer run: the engine's env unchanged, crabagent from the harness root only, under the gate a
+command allowed and noted without a card, and still refused on `libkrun` and `docker`.
 `test/recipe.test.ts`: the install recipe against archives made in the release's layout (both
 platforms' URLs and folders, an archive or a binary off its pin refused with nothing installed,
 `versionMatches`).
@@ -370,6 +384,12 @@ kit; in the API's tests, the only package that may list a plugin) and `test/live
 also skipped when no test database answers (Postgres through `TEST_DATABASE_URL`, or SQLite with
 `POLVO_TEST_DB=sqlite`). They start real
 sandboxes and spend about ten model requests each.
+
+`test/live/computer.test.ts` is skipped unless `CRABAGENT_HOST_SANDBOX_BIN` names a crabagent
+binary. It spends nothing and starts no sandbox: a loopback stand-in for Anthropic's streaming
+API, given as the model proxy, asks for one `bash` call that prints HOME, PATH, the broker's
+variables, the egress proxy and the key's variable; the test reads the output from the next
+model request.
 
 ## Checked against
 
@@ -477,10 +497,21 @@ same results (health `crabagent 0.3.0, signed in.`; the run ended `ok`). Not che
 `--version` check as the check user (no second uid on that computer: it ran as the caller). aarch64:
 both digests checked through the recipe's own `fetch`; never run.
 
+### A computer run (`polvo` backend, #345)
+
+8 December 2026, the pinned release binary (`crabagent 0.3.0`, x86_64 musl, both digests equal to
+`src/pin.ts`), Linux x86_64, `test/live/computer.test.ts`: a computer run as the engine builds one
+(`asComputerRun`), the run launcher starting crabagent as the caller (no second uid there). The
+`bash` call was allowed by polvo's bridge with no card, and it printed `HOME` = the run's HOME,
+`PATH` = the engine's PATH unchanged (`/opt/polvo/agent/bin` first), `POLVO_BROKER_URL`,
+`POLVO_BROKER_TOKEN_FILE` and `HTTPS_PROXY` as the engine set them, and no `ANTHROPIC_API_KEY`
+(the model proxy's token is not in its commands' environment; a command running as the same user can still read crabagent's own environment, as with every agent CLI). Both model requests carried the token.
+
 ## Not verified
 
 - The `polvo` backend under a real run user and under `POLVO_ISOLATION=sandcrab`, end to end
-  (#297). The two isolation suites above run in CI's workspace container, not on the computer
+  (#297), computer runs included: `git` and `gh` through the agent's shims and the broker were
+  not run from a crabagent command. The two isolation suites above run in CI's workspace container, not on the computer
   this was written on.
 - The `libkrun` backend, and macOS.
 - A run with a run user (`runAs`): that it can reach Docker or start a libkrun microVM, and who
