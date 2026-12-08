@@ -27,9 +27,10 @@ import {
   readStatus,
   requestDirOf,
   requestPending,
+  requestSince,
   writeRequest,
 } from "../../updates.js";
-import type { PendingRequest, UpdateDeps } from "../../updates.js";
+import type { UpdateDeps } from "../../updates.js";
 
 const OWNER_ONLY = "Only the owner of this install can update it.";
 const ALREADY_RUNNING = "An update is already running.";
@@ -53,7 +54,7 @@ function forwardOnly(to: string, installed: string): void {
 
 /** A job as running, from what was asked: the answer to the POST, and the job until the helper takes it. */
 function waitingJob(
-  o: { id: string; kind: UpdateStatusDto["kind"]; from: string; to: string | null; branch: string | null; sha: string | null },
+  o: { id: string | null; kind: UpdateStatusDto["kind"]; from: string; to: string | null; branch: string | null; sha: string | null },
   at: string,
 ): UpdateStatusDto {
   return {
@@ -104,14 +105,26 @@ export function updateRoutes(app: ZApp, ctx: RouteContext): void {
       req.log.warn({ bytes: raw.length }, "update: the helper's status.json is malformed; shown as no update");
     });
 
-  /** The helper's status, or the request it has not taken yet (a newer job than any status). */
-  const jobOf = (req: FastifyRequest, e: UpdateDeps, from: string): UpdateStatusDto | null => {
+  /**
+   * The helper's status, or the request it has not taken yet (a newer job than any status). Any
+   * request file counts, one it cannot read too (no id, no kind), so GET and POST agree that an
+   * update waits.
+   */
+  const jobOf = (req: FastifyRequest, e: UpdateDeps, from: string, since: string | null): UpdateStatusDto | null => {
     const current = status(req, e.statusDir);
-    const pending: PendingRequest | null = readPendingRequest(e.requestDir);
-    if (!pending || pending.id === current?.id) return current;
+    if (since === null) return current;
+    const pending = readPendingRequest(e.requestDir);
+    if (pending && pending.id === current?.id) return current;
     return waitingJob(
-      { id: pending.id, kind: pending.kind, from, to: pending.version, branch: pending.branch, sha: pending.sha },
-      new Date().toISOString(),
+      {
+        id: pending?.id ?? null,
+        kind: pending?.kind ?? null,
+        from,
+        to: pending?.version ?? null,
+        branch: pending?.branch ?? null,
+        sha: pending?.sha ?? null,
+      },
+      since,
     );
   };
 
@@ -124,13 +137,15 @@ export function updateRoutes(app: ZApp, ctx: RouteContext): void {
       const helper = readHelper(e.statusDir);
       const now = running();
       const look = await discovery.latest(helper?.repo ?? DEFAULT_REPO, { refresh: req.query.refresh === "1" });
+      const since = requestSince(e.requestDir);
       return {
         running: now,
         helper: helper ? "available" : "absent",
         release: look.reachable
           ? { newest: look.newest, newer: look.newest !== null && versionNewer(look.newest.version, now.version) }
           : null,
-        job: jobOf(req, e, now.version),
+        job: jobOf(req, e, now.version, since),
+        request: since === null ? null : { since },
         checkedAt: new Date().toISOString(),
       };
     },
@@ -177,7 +192,16 @@ export function updateRoutes(app: ZApp, ctx: RouteContext): void {
         const build = look.branches.find((b) => b.branch === input.branch)?.builds.find((b) => b.sha === input.sha);
         if (!build) throw new ApiError("validation_error", "No build of that commit was found.");
         to = build.version;
-      } else to = input.version;
+      } else {
+        // Only the release the page offers: the newest. Any other version would fail later, on
+        // the server, where the owner sees less of why.
+        const look = await discovery.latest(helper.repo);
+        if (!look.reachable)
+          throw new ApiError("upstream_error", "GitHub cannot be reached right now, so that release cannot be checked. Try again in a minute.");
+        if (look.newest?.version !== input.version)
+          throw new ApiError("validation_error", "That is not the newest release. Check again, then pick the one shown.");
+        to = input.version;
+      }
       const installed = deps.version;
       forwardOnly(to, installed);
 

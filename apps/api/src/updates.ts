@@ -20,6 +20,8 @@ export const requestDirOf = (dataDir: string): string => path.join(dataDir, "ops
 
 /** A look at GitHub is kept this long. */
 export const CACHE_MS = 5 * 60_000;
+/** An unreachable look is kept only this long, so GitHub coming back is seen soon. */
+export const UNREACHABLE_MS = 30_000;
 /** `?refresh=1` asks GitHub again at most this often (it allows 60 unauthenticated calls an hour). */
 export const REFRESH_MIN_MS = 60_000;
 /** Builds kept per branch: the same number the pre-release workflow keeps. */
@@ -36,7 +38,7 @@ const REQUEST_LINE_RE = /^(schema|id|kind|branch|sha|version)=([A-Za-z0-9._-]{0,
 
 export interface NewestRelease {
   version: string;
-  publishedAt: string;
+  publishedAt: string | null;
   url: string;
 }
 
@@ -49,7 +51,7 @@ export interface LatestLook {
 export interface PrereleaseBuild {
   version: string;
   sha: string;
-  builtAt: string;
+  builtAt: string | null;
   commitUrl: string;
 }
 
@@ -65,11 +67,17 @@ interface GithubRelease {
   draft?: unknown;
   published_at?: unknown;
   created_at?: unknown;
-  html_url?: unknown;
   target_commitish?: unknown;
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+
+/** The date GitHub gave (published, else created), or null when neither is one. */
+function dateOf(r: GithubRelease): string | null {
+  for (const v of [r.published_at, r.created_at])
+    if (typeof v === "string" && !Number.isNaN(Date.parse(v))) return v;
+  return null;
+}
 
 /** The newest official release from `releases/latest`: a `v<version>` tag that is not a pre-release build. */
 export function newestOf(body: GithubRelease, repo: string): NewestRelease | null {
@@ -78,15 +86,18 @@ export function newestOf(body: GithubRelease, repo: string): NewestRelease | nul
   if (!version || PRE_VERSION_RE.test(version) || body.draft === true) return null;
   return {
     version,
-    publishedAt: str(body.published_at) ?? str(body.created_at) ?? "",
-    url: str(body.html_url) ?? `https://github.com/${repo}/releases/tag/${tag}`,
+    publishedAt: dateOf(body),
+    // Built here from the checked tag, never GitHub's html_url: the page links to it.
+    url: `https://github.com/${repo}/releases/tag/${tag}`,
   };
 }
 
 /** The pre-release builds in a release list: tags `prerelease-<version>`, grouped by branch. */
-export function buildsOf(list: GithubRelease[], repo: string): PrereleaseLook["branches"] {
+export function buildsOf(list: unknown[], repo: string): PrereleaseLook["branches"] {
   const byBranch = new Map<string, (PrereleaseBuild & { n: number })[]>();
-  for (const r of list) {
+  for (const entry of list) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const r = entry as GithubRelease;
     const tag = str(r.tag_name);
     if (!tag?.startsWith("prerelease-") || r.draft === true) continue;
     const version = tag.slice("prerelease-".length);
@@ -99,7 +110,7 @@ export function buildsOf(list: GithubRelease[], repo: string): PrereleaseLook["b
       version,
       sha: pre.sha,
       n: pre.n,
-      builtAt: str(r.published_at) ?? str(r.created_at) ?? "",
+      builtAt: dateOf(r),
       commitUrl: `https://github.com/${repo}/commit/${commit}`,
     });
     byBranch.set(pre.branch, builds);
@@ -134,12 +145,13 @@ export interface Discovery {
 }
 
 /**
- * Asks GitHub's public API, unauthenticated, and keeps each answer (unreachable ones too) for
- * `CACHE_MS`, so a page that polls every few seconds asks GitHub once. Calls made at the same time
- * share one request. `refresh` asks again, at most once every `REFRESH_MIN_MS` per address.
+ * Asks GitHub's public API, unauthenticated, and keeps each answer for `CACHE_MS` (an unreachable
+ * one for `UNREACHABLE_MS`), so a page that polls every few seconds asks GitHub once. Calls made at
+ * the same time share one request; a look that threw is dropped at once. `refresh` asks again, at
+ * most once every `REFRESH_MIN_MS` per address.
  */
 export function createDiscovery(deps: DiscoveryDeps): Discovery {
-  const cache = new Map<string, { at: number; value: Promise<unknown> }>();
+  const cache = new Map<string, { at: number; ttl: number; value: Promise<unknown> }>();
   const refreshed = new Map<string, number>();
 
   async function getJson(url: string): Promise<{ ok: true; status: number; body: unknown } | { ok: false }> {
@@ -161,7 +173,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
   function cached<T>(url: string, refresh: boolean, look: () => Promise<T>): Promise<T> {
     const now = deps.now();
     const hit = cache.get(url);
-    let fresh = hit !== undefined && now - hit.at < CACHE_MS;
+    let fresh = hit !== undefined && now - hit.at < hit.ttl;
     if (fresh && refresh) {
       const last = refreshed.get(url);
       if (last === undefined || now - last >= REFRESH_MIN_MS) {
@@ -171,7 +183,16 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     }
     if (fresh) return hit!.value as Promise<T>;
     const value = look();
-    cache.set(url, { at: now, value });
+    const entry: { at: number; ttl: number; value: Promise<unknown> } = { at: now, ttl: CACHE_MS, value };
+    cache.set(url, entry);
+    void value.then(
+      (v) => {
+        if ((v as { reachable?: boolean }).reachable === false) entry.ttl = UNREACHABLE_MS;
+      },
+      () => {
+        if (cache.get(url) === entry) cache.delete(url);
+      },
+    );
     return value;
   }
 
@@ -192,7 +213,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       return cached(url, o.refresh === true, async (): Promise<PrereleaseLook> => {
         const got = await getJson(url);
         if (!got.ok || !Array.isArray(got.body)) return { reachable: false, branches: [] };
-        return { reachable: true, branches: buildsOf(got.body as GithubRelease[], repo) };
+        return { reachable: true, branches: buildsOf(got.body as unknown[], repo) };
       });
     },
   };
@@ -265,6 +286,16 @@ export function requestPending(requestDir: string): boolean {
   } catch {
     // ignore: no request file
     return false;
+  }
+}
+
+/** When the waiting request file was written (its mtime, ISO); null when there is none. */
+export function requestSince(requestDir: string): string | null {
+  try {
+    return lstatSync(path.join(requestDir, "request")).mtime.toISOString();
+  } catch {
+    // ignore: no request file
+    return null;
   }
 }
 

@@ -123,6 +123,27 @@ describe("update status", () => {
     expect(updateStatusSchema.parse(status)).toEqual(status);
   });
 
+  it("reads the helper's refusal of a request it could not parse: no id, no kind", () => {
+    // deploy/workspace/polvo status_write, after parse_request fails (R_id and R_kind empty).
+    const refused = {
+      ...status,
+      id: null,
+      kind: null,
+      state: "refused",
+      step: "done",
+      to: null,
+      branch: null,
+      sha: null,
+      backup: null,
+      verified: null,
+      message: "The update request was refused: it is not one this server accepts. Nothing was changed.",
+      log: [],
+      exitCode: 1,
+      finishedAt: "2026-12-07T10:15:01Z",
+    };
+    expect(updateStatusSchema.parse(refused)).toEqual(refused);
+  });
+
   it("refuses a state, step or schema it does not know", () => {
     expect(updateStatusSchema.safeParse({ ...status, state: "exploded" }).success).toBe(false);
     expect(updateStatusSchema.safeParse({ ...status, step: "dance" }).success).toBe(false);
@@ -135,6 +156,7 @@ describe("update status", () => {
       helper: "available",
       release: { newest: { version: "0.5.0", publishedAt: "2026-12-07T10:15:00Z", url: "https://example.test/r" }, newer: true },
       job: status,
+      request: null,
       checkedAt: "2026-12-07T10:16:10Z",
     };
     expect(updateInfoSchema.parse(info)).toEqual(info);

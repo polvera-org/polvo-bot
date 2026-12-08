@@ -114,8 +114,9 @@ export type UpdateStep = z.infer<typeof updateStepSchema>;
  */
 export const updateStatusSchema = z.object({
   schema: z.literal(1),
-  id: z.string(),
-  kind: z.enum(["release", "prerelease"]),
+  /** Null when the helper refused a request it could not read (nor the API's waiting job for one). */
+  id: z.string().nullable(),
+  kind: z.enum(["release", "prerelease"]).nullable(),
   state: updateStateSchema,
   step: updateStepSchema,
   from: z.string(),
@@ -151,11 +152,13 @@ export const updateInfoSchema = z.object({
   /** The newest official release; null when GitHub could not be reached. */
   release: z
     .object({
-      newest: z.object({ version: z.string(), publishedAt: z.string(), url: z.string() }).nullable(),
+      newest: z.object({ version: z.string(), publishedAt: z.string().nullable(), url: z.string() }).nullable(),
       newer: z.boolean(),
     })
     .nullable(),
   job: updateStatusSchema.nullable(),
+  /** A request file the helper has not taken yet, and since when (its mtime); null when none. */
+  request: z.object({ since: z.string() }).nullable(),
   checkedAt: z.string(),
 });
 export type UpdateInfoDto = z.infer<typeof updateInfoSchema>;
@@ -163,7 +166,8 @@ export type UpdateInfoDto = z.infer<typeof updateInfoSchema>;
 export const prereleaseBuildSchema = z.object({
   version: z.string(),
   sha: z.string(),
-  builtAt: z.string(),
+  /** Null when GitHub's date did not parse. */
+  builtAt: z.string().nullable(),
   commitUrl: z.string(),
   /** Newer than the running version: only then can it be installed (forward only). */
   newer: z.boolean(),

@@ -11,11 +11,13 @@ import {
   CACHE_MS,
   DEFAULT_REPO,
   REFRESH_MIN_MS,
+  UNREACHABLE_MS,
   createDiscovery,
   readHelper,
   readPendingRequest,
   readStatus,
   requestPending,
+  requestSince,
   writeRequest,
 } from "../src/updates.js";
 
@@ -71,6 +73,17 @@ describe("discovery: the newest official release", () => {
       reachable: true,
       newest: { version: "0.5.0", publishedAt: "2026-12-01T00:00:00Z", url: `https://github.com/${DEFAULT_REPO}/releases/tag/v0.5.0` },
     });
+  });
+
+  it("builds the release's address itself, never GitHub's html_url", async () => {
+    const { fetch } = stubFetch({ [LATEST]: rel("v0.6.0", { html_url: "javascript:alert(1)" }) });
+    const got = await createDiscovery({ fetch, now: () => 0 }).latest(DEFAULT_REPO);
+    expect(got.newest?.url).toBe(`https://github.com/${DEFAULT_REPO}/releases/tag/v0.6.0`);
+  });
+
+  it("gives no publish date rather than one that is not a date", async () => {
+    const { fetch } = stubFetch({ [LATEST]: rel("v0.6.0", { published_at: "<b>x</b>", created_at: "soon" }) });
+    expect((await createDiscovery({ fetch, now: () => 0 }).latest(DEFAULT_REPO)).newest?.publishedAt).toBeNull();
   });
 
   it("says no release when there is none, and ignores a tag that is not a release's", async () => {
@@ -145,6 +158,19 @@ describe("discovery: pre-release builds", () => {
     expect(got.branches[0]!.builds[0]!.builtAt).toBe("2026-12-07T10:00:00Z");
   });
 
+  it("skips entries that are not releases instead of failing the list", async () => {
+    const { fetch } = stubFetch({ [LIST]: [null, 7, "x", [], rel(`prerelease-0.5.0-pre.1.g${SHA_A}`)] });
+    const got = await createDiscovery({ fetch, now: () => 0 }).prereleases(DEFAULT_REPO);
+    expect(got.reachable).toBe(true);
+    expect(got.branches[0]!.builds.map((b) => b.sha)).toEqual([SHA_A]);
+  });
+
+  it("gives no build date rather than one that is not a date", async () => {
+    const { fetch } = stubFetch({ [LIST]: [rel(`prerelease-0.5.0-pre.1.g${SHA_A}`, { published_at: "<b>x</b>", created_at: "soon" })] });
+    const got = await createDiscovery({ fetch, now: () => 0 }).prereleases(DEFAULT_REPO);
+    expect(got.branches[0]!.builds[0]!.builtAt).toBeNull();
+  });
+
   it("is unreachable when GitHub fails or answers something that is not a list", async () => {
     for (const answer of [new Error("offline"), 502, { message: "nope" }]) {
       const { fetch } = stubFetch({ [LIST]: answer });
@@ -169,12 +195,31 @@ describe("discovery: cache", () => {
     expect(calls).toHaveLength(3);
   });
 
-  it("keeps an unreachable answer too, so a page polling every few seconds does not hammer GitHub", async () => {
+  it("keeps an unreachable answer for a short while only, so a page polling every few seconds does not hammer GitHub", async () => {
+    let now = 0;
     const { fetch, calls } = stubFetch({ [LATEST]: 500 });
-    const d = createDiscovery({ fetch, now: () => 0 });
+    const d = createDiscovery({ fetch, now: () => now });
     await d.latest(DEFAULT_REPO);
+    now = UNREACHABLE_MS - 1;
     await d.latest(DEFAULT_REPO);
     expect(calls).toHaveLength(1);
+    now = UNREACHABLE_MS;
+    await d.latest(DEFAULT_REPO);
+    expect(calls).toHaveLength(2);
+    expect(UNREACHABLE_MS).toBeLessThan(CACHE_MS);
+  });
+
+  it("never keeps a look that threw", async () => {
+    let calls = 0;
+    const fetch = (() => {
+      calls += 1;
+      // A body whose json() throws past the parse: a bug, not GitHub being down.
+      return Promise.resolve({ status: 200, ok: true, json: () => Promise.resolve([{ get tag_name(): never { throw new Error("boom"); } }]) } as unknown as Response);
+    }) as typeof globalThis.fetch;
+    const d = createDiscovery({ fetch, now: () => 0 });
+    await expect(d.prereleases(DEFAULT_REPO)).rejects.toThrow("boom");
+    await expect(d.prereleases(DEFAULT_REPO)).rejects.toThrow("boom");
+    expect(calls).toBe(2);
   });
 
   it("shares one look between calls made at the same time", async () => {
@@ -311,6 +356,15 @@ describe("the helper's files", () => {
     expect(() => writeRequest(reqDir, { kind: "release", version: "0.6.0" }, "22222222-2222-4333-8444-555555555555")).toThrow();
     expect(readPendingRequest(reqDir)?.version).toBe("0.5.0");
     expect(readdirSync(reqDir)).toEqual(["request"]);
+  });
+
+  it("says since when a request has been waiting", () => {
+    const reqDir = path.join(dir, "up");
+    expect(requestSince(reqDir)).toBeNull();
+    writeRequest(reqDir, { kind: "release", version: "0.5.0" }, "11111111-2222-4333-8444-555555555555");
+    const since = requestSince(reqDir);
+    expect(since).not.toBeNull();
+    expect(Math.abs(Date.parse(since!) - Date.now())).toBeLessThan(60_000);
   });
 
   it("counts any request file as pending, even one it cannot read", () => {

@@ -10,7 +10,7 @@ import { updateRows } from "@polvo/db/testing";
 import { prereleaseListSchema, updateInfoSchema, updateStartResult } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { CACHE_MS, DEFAULT_REPO } from "../../src/updates.js";
+import { CACHE_MS, DEFAULT_REPO, UNREACHABLE_MS } from "../../src/updates.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "../support/world.js";
 import type { World } from "../support/world.js";
 
@@ -94,7 +94,7 @@ describe.skipIf(!reachable)("/api/instance/update", () => {
     mkdirSync(statusDir);
     githubCalls = [];
     githubSays({
-      "/releases/latest": release("v0.4.0"),
+      "/releases/latest": release("v0.5.0"),
       "/releases?per_page=100": [release(`prerelease-${NEW}`), release(`prerelease-${OLD}`), release("v0.4.0")],
     });
     w.deps.updates = { fetch, now: () => clock, statusDir, requestDir };
@@ -159,6 +159,7 @@ describe.skipIf(!reachable)("/api/instance/update", () => {
     });
 
     it("reads a pre-release install's branch and commit from its version", async () => {
+      githubSays({ "/releases/latest": release("v0.4.0") });
       w.deps.version = NEW;
       const info = updateInfoSchema.parse((await call("GET", "/api/instance/update")).json());
       expect(info.running).toEqual({ version: NEW, build: "3f2a9c1b7d04", channel: "prerelease", branch: "v0.5.0" });
@@ -167,6 +168,7 @@ describe.skipIf(!reachable)("/api/instance/update", () => {
     });
 
     it("says nothing newer when the newest release is the one running", async () => {
+      githubSays({ "/releases/latest": release("v0.4.0") });
       expect(updateInfoSchema.parse((await call("GET", "/api/instance/update")).json()).release).toMatchObject({ newer: false });
     });
 
@@ -189,6 +191,44 @@ describe.skipIf(!reachable)("/api/instance/update", () => {
       writeFileSync(path.join(statusDir, "status.json"), JSON.stringify(status()));
       const info = updateInfoSchema.parse((await call("GET", "/api/instance/update")).json());
       expect(info.job).toEqual(status());
+    });
+
+    it("shows the helper's refusal of a request it could not read (no id, no kind)", async () => {
+      // Word for word what deploy/workspace/polvo's status_write writes after parse_request fails.
+      const refused = `{
+  "schema": 1,
+  "id": null,
+  "kind": null,
+  "state": "refused",
+  "step": "done",
+  "from": "0.4.0",
+  "to": null,
+  "branch": null,
+  "sha": null,
+  "backup": null,
+  "verified": null,
+  "message": "The update request was refused: it is not one this server accepts. Nothing was changed.",
+  "log": [],
+  "exitCode": 1,
+  "startedAt": "2026-12-07T10:15:00Z",
+  "updatedAt": "2026-12-07T10:15:01Z",
+  "finishedAt": "2026-12-07T10:15:01Z"
+}
+`;
+      writeFileSync(path.join(statusDir, "status.json"), refused);
+      const info = updateInfoSchema.parse((await call("GET", "/api/instance/update")).json());
+      expect(info.job).toEqual(JSON.parse(refused));
+      expect(info.request).toBeNull();
+    });
+
+    it("shows any request file as a job waiting for the server, with its age, as POST sees it", async () => {
+      withHelper();
+      mkdirSync(requestDir, { recursive: true });
+      writeFileSync(path.join(requestDir, "request"), "garbage\n");
+      const info = updateInfoSchema.parse((await call("GET", "/api/instance/update")).json());
+      expect(info.job).toMatchObject({ id: null, kind: null, state: "running", step: "resolve" });
+      expect(Math.abs(Date.parse(info.request!.since) - Date.now())).toBeLessThan(60_000);
+      expect((await call("POST", "/api/instance/update", { kind: "release", version: "0.5.0" })).statusCode).toBe(409);
     });
 
     it("answers job null for a malformed status.json", async () => {
@@ -314,6 +354,29 @@ describe.skipIf(!reachable)("/api/instance/update", () => {
       expect(res.statusCode).toBe(400);
       expect(code(res).message).toBe(`${NEW} is already installed.`);
       expect(existsSync(requestDir)).toBe(false);
+    });
+
+    it("updates to the newest release only", async () => {
+      withHelper();
+      for (const version of ["99.0.0", "0.4.1", "0.5.0-rc.1"]) {
+        const res = await call("POST", "/api/instance/update", { kind: "release", version });
+        expect(res.statusCode, version).toBe(400);
+        expect(code(res).message).toBe("That is not the newest release. Check again, then pick the one shown.");
+      }
+      githubSays({ "/releases/latest": new Error("offline") });
+      const res = await call("POST", "/api/instance/update", { kind: "release", version: "0.5.0" });
+      expect(res.statusCode).toBe(502);
+      expect(existsSync(requestDir)).toBe(false);
+    });
+
+    it("asks GitHub again soon after it could not be reached", async () => {
+      withHelper();
+      githubSays({ "/releases?per_page=100": new Error("offline") });
+      const body = { kind: "prerelease", branch: "v0.5.0", sha: "3f2a9c1b7d04" };
+      expect((await call("POST", "/api/instance/update", body)).statusCode).toBe(502);
+      github = { "/releases?per_page=100": [release(`prerelease-${NEW}`)] };
+      clock += UNREACHABLE_MS;
+      expect((await call("POST", "/api/instance/update", body)).statusCode).toBe(202);
     });
 
     it("refuses a commit that has no build", async () => {
