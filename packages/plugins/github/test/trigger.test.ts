@@ -153,6 +153,8 @@ describe.skipIf(!available)("github.pull_request", () => {
     // The fix branch: polvo's own by name, under the old prefix (#4) and the new one (#9).
     w.gh.pull(REPO, { number: 4, sha: sha("4"), head: { ref: "agent/fix-1-abcdef123456", sha: sha("4"), repo: { full_name: REPO } } });
     w.gh.pull(REPO, { number: 9, sha: sha("9"), head: { ref: "polvo/fix-1-abcdef123456", sha: sha("9"), repo: { full_name: REPO } } });
+    // A base sync's merge PR into a held head (#414): the base's commits, polvo's own by name.
+    w.gh.pull(REPO, { number: 11, sha: sha("b"), head: { ref: "polvo/sync-1", sha: sha("b"), repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
     // A fork, on a trigger that reviews forks: reviewed.
     w.gh.pull(REPO, { number: 5, sha: sha("5"), head: { ref: "patch-1", sha: sha("5"), repo: { full_name: "stranger/app" } } });
     // The bot's account AND a valid mark on its parent: polvo's own, under the trailer's name
@@ -174,7 +176,7 @@ describe.skipIf(!available)("github.pull_request", () => {
     await t.poll();
     // The commit itself, not its CI (check runs and statuses, read by the CI watch).
     const commitReads = w.gh.state.requests.filter((r) => /\/commits\/[^/]+$/.test(r.path));
-    expect(commitReads).toHaveLength(7); // every PR but #4 and #9, known by their branch names
+    expect(commitReads).toHaveLength(7); // every PR but #4, #9 and #11, known by their branch names
   });
 
   it("skips pull requests from forks by default, quietly and for good; `forks: review` fires them (#116)", async () => {
@@ -1071,6 +1073,23 @@ describe.skipIf(!available)("github.pull_request: the base watch (github-loop §
     await t.poll();
     expect(t.fired.map((f) => f.key)).toEqual([`${REPO}#1@${HEAD}:base:${BASE}`, `${REPO}#1@${HEAD}`]);
     expect(t.fired[1]!.payload.event).not.toBe("base_sync");
+  });
+
+  // #414: a merge PR into a held head leaves the head as it is: nothing to wait for. A sync that
+  // updated the head still waits for it to move.
+  it("a sync that opened a merge PR into the head gives way to the review at once; one that updated the head waits", async () => {
+    for (const [i, delivered] of (["stacked", "landed"] as const).entries()) {
+      if (i) await w.close();
+      const t = await setup("behind");
+      await t.poll();
+      const row = await syncRow("running");
+      await updateGhRun(w.space, row.id, { state: "fixed", delivered, finishedAt: w.clock.now });
+      await t.poll();
+      expect({ delivered, keys: t.fired.map((f) => f.key) }).toEqual({
+        delivered,
+        keys: delivered === "stacked" ? [`${REPO}#1@${HEAD}:base:${BASE}`, `${REPO}#1@${HEAD}`] : [`${REPO}#1@${HEAD}:base:${BASE}`],
+      });
+    }
   });
 
   it("a fix still running on the head holds its base_sync back until it ends (github-loop review #4)", async () => {

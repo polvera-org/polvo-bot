@@ -38,12 +38,13 @@ describe.skipIf(!available)("github.sync", () => {
     await w?.close();
   });
 
-  async function setup(o: { state: string; fork?: boolean }) {
+  async function setup(o: { state: string; fork?: boolean; ref?: string }) {
+    const ref = o.ref ?? "feature-1";
     w = await world(db);
     w.gh.pull(REPO, {
       number: 1,
       sha: HEAD,
-      head: { ref: "feature-1", sha: HEAD, repo: { full_name: o.fork ? "stranger/app" : REPO } },
+      head: { ref, sha: HEAD, repo: { full_name: o.fork ? "stranger/app" : REPO } },
       base: { ref: "main", sha: BASE },
       mergeable: o.state === "dirty" ? false : true,
       mergeable_state: o.state,
@@ -52,7 +53,7 @@ describe.skipIf(!available)("github.sync", () => {
       await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
       await seeGhPr(
         w.space,
-        { fullName: REPO, number: 1, headSha: HEAD, headRef: "feature-1", baseRef: "main", fromFork: !!o.fork, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
+        { fullName: REPO, number: 1, headSha: HEAD, headRef: ref, baseRef: "main", fromFork: !!o.fork, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
         w.clock.now,
       );
     })();
@@ -230,6 +231,143 @@ describe.skipIf(!available)("github.sync", () => {
     expect((await row(out))?.message).toBe(FIX_ON_HEAD);
     expect(w.fakes.runs.started).toHaveLength(0);
     expect(comments()).toHaveLength(0);
+  });
+
+  // ── a held head (#414): the default, a protected or a version branch is never pushed to ─────────
+
+  const refWrites = () => w.gh.state.writes.filter((x) => x.path.startsWith(`/repos/${REPO}/git/refs`));
+  const opened = () => w.gh.openedPulls(REPO);
+  const syncId = (o: Out) => (o as { output: GithubSyncNodeOutput }).output.syncId;
+  const noStop = () => {
+    expect(comments().filter((k) => k.body.includes("### Base not merged"))).toEqual([]);
+    expect(w.gh.state.repos[REPO]!.labels[1] ?? []).not.toContain("needs-human");
+  };
+
+  it("a held head behind its base gets a merge pull request into it, linked from the PR, and no stop", async () => {
+    const cases: [string, string, () => void, Record<string, unknown>][] = [
+      ["version", "v0.5.0", () => {}, {}],
+      ["default", "release", () => void (w.gh.state.repos[REPO]!.default_branch = "release"), {}],
+      ["protected", "release-x", () => void (w.gh.state.repos[REPO]!.protectedBranches = ["release-x"]), {}],
+      ["version, own_prs", "v0.5.0", () => {}, { landFixes: "own_prs" }],
+      ["version, never", "v1.2", () => {}, { landFixes: "never" }],
+    ];
+    for (const [i, [name, ref, hold, config]] of cases.entries()) {
+      if (i) await w.close();
+      await setup({ state: "behind", ref });
+      hold();
+      const out = await sync(ctx(config));
+      expect({ name, out }).toMatchObject({ name, out: { status: "succeeded", output: { state: "fixed", reason: null } } });
+      // A branch at the base commit the sync was given, and one PR from it into the head.
+      expect({ name, refs: refWrites().map((x) => [x.method, x.body]) }).toEqual({ name, refs: [["POST", { ref: "refs/heads/polvo/sync-1", sha: BASE }]] });
+      expect(opened()).toHaveLength(1);
+      const pr = opened()[0]!.body as { head: string; base: string; title: string; body: string; draft?: boolean };
+      expect({ name, head: pr.head, base: pr.base, draft: pr.draft ?? false }).toEqual({ name, head: "polvo/sync-1", base: ref, draft: false });
+      expect(pr.title).toBe(`Merge main into ${ref}`);
+      expect(pr.body).toContain("#1");
+      expect(pr.body).toContain("never merges");
+      // The PR itself: one comment linking the merge PR, and no stop.
+      const merge = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === "polvo/sync-1")!;
+      expect(comments()).toHaveLength(1);
+      expect(comments()[0]!.body).toContain(`#${merge.number}`);
+      expect(comments()[0]!.body).toContain(`\`${ref}\``);
+      expect(comments()[0]!.body).toContain(syncMarker(syncId(out)));
+      noStop();
+      // Nothing touched the head: no update-branch, no run, no push.
+      expect(updates()).toEqual([]);
+      expect(w.fakes.runs.started).toHaveLength(0);
+      expect(w.workspaces.published).toHaveLength(0);
+      const r = (await row(out))!;
+      expect({ name, delivered: r.delivered, needsHuman: r.needsHuman, link: r.fixPrUrl?.endsWith(`/pull/${merge.number}`) }).toEqual({ name, delivered: "stacked", needsHuman: 0, link: true });
+      expect(r.message).toContain(`#${merge.number}`);
+    }
+  });
+
+  it("an open merge pull request for the same head and base: no second one; its branch moves up to the base", async () => {
+    const OLD = sha("c");
+    const seed = () => {
+      const repo = w.gh.state.repos[REPO]!;
+      repo.branches = { "polvo/sync-1": { sha: OLD, message: "Older base" } };
+      repo.commits.push({ sha: OLD, message: "Older base" }, { sha: BASE, message: "Hotfix", parents: [OLD] });
+      w.gh.pull(REPO, { number: 7, sha: OLD, head: { ref: "polvo/sync-1", sha: OLD, repo: { full_name: REPO } }, base: { ref: "v0.5.0" }, user: { login: BOT.login, id: BOT.id } });
+    };
+    await setup({ state: "behind", ref: "v0.5.0" });
+    seed();
+    const out = await sync(ctx());
+    expect(out).toMatchObject({ output: { state: "fixed" } });
+    expect(opened()).toEqual([]);
+    expect(refWrites().map((x) => [x.method, x.path, x.body])).toEqual([["PATCH", `/repos/${REPO}/git/refs/heads/polvo/sync-1`, { sha: BASE, force: false }]]);
+    expect(w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 7)!.head.sha).toBe(BASE);
+    expect((await row(out))!.fixPrUrl).toMatch(/\/pull\/7$/);
+    expect((await row(out))!.message).toContain("#7");
+    // Linked when it was opened: no second comment.
+    expect(comments()).toEqual([]);
+    noStop();
+    await w.close();
+
+    // Already at the base: nothing written at all.
+    await setup({ state: "behind", ref: "v0.5.0" });
+    seed();
+    w.gh.state.repos[REPO]!.branches!["polvo/sync-1"] = { sha: BASE, message: "Hotfix" };
+    w.gh.pull(REPO, { number: 7, sha: BASE, head: { ref: "polvo/sync-1", sha: BASE, repo: { full_name: REPO } }, base: { ref: "v0.5.0" } });
+    expect(await sync(ctx())).toMatchObject({ output: { state: "fixed" } });
+    expect(refWrites()).toEqual([]);
+    expect(opened()).toEqual([]);
+    expect(comments()).toEqual([]);
+    await w.close();
+
+    // Its branch went elsewhere (no fast-forward): left as it is, never forced, no second PR.
+    await setup({ state: "behind", ref: "v0.5.0" });
+    seed();
+    w.gh.state.repos[REPO]!.commits = w.gh.state.repos[REPO]!.commits.map((c) => (c.sha === BASE ? { ...c, parents: [sha("d")] } : c));
+    const left = await sync(ctx());
+    expect(left).toMatchObject({ output: { state: "fixed" } });
+    expect(refWrites().map((x) => (x.body as { force?: unknown }).force)).toEqual([false]);
+    expect(w.gh.state.repos[REPO]!.branches?.["polvo/sync-1"]?.sha).toBe(OLD);
+    expect(opened()).toEqual([]);
+    expect((await row(left))!.message).toContain("#7");
+    noStop();
+  });
+
+  it("a held head in conflict with its base: one comment naming the conflict, no pull request, no stop", async () => {
+    await setup({ state: "dirty", ref: "v0.5.0" });
+    const out = await sync(ctx());
+    expect(out).toMatchObject({ port: "not_synced", output: { state: "skipped", reason: null } });
+    expect(refWrites()).toEqual([]);
+    expect(opened()).toEqual([]);
+    expect(w.fakes.runs.started).toHaveLength(0);
+    expect(comments()).toHaveLength(1);
+    const body = comments()[0]!.body;
+    for (const words of ["`main`", "`v0.5.0`", HEAD.slice(0, 12), BASE.slice(0, 12), "conflict"]) expect(body).toContain(words);
+    expect(body).toContain(syncMarker(syncId(out)));
+    noStop();
+    const r = (await row(out))!;
+    expect({ needsHuman: r.needsHuman, link: r.fixPrUrl }).toEqual({ needsHuman: 0, link: null });
+    // The same head again (a retry, or the base moved on): the conflict is not said twice.
+    expect(await sync(ctx())).toMatchObject({ output: { state: "skipped" } });
+    expect(comments()).toHaveLength(1);
+  });
+
+  it("a head that became held while the conflict run ran: the merge is not pushed, the conflict comment, no stop", async () => {
+    for (const [i, become] of [
+      () => void (w.gh.state.repos[REPO]!.protectedBranches = ["feature-1"]),
+      () => w.workspaces.refuseNext(Object.assign(new Error("git push failed (exit 1): GH006: Protected branch update failed for refs/heads/feature-1."), { code: "refused", detail: { reason: "git" } })),
+    ].entries()) {
+      if (i) await w.close();
+      await setup({ state: "dirty" });
+      const commitFix = w.workspaces.commitFix.bind(w.workspaces);
+      w.workspaces.commitFix = (...args) => {
+        become();
+        return commitFix(...args);
+      };
+      const out = await sync(ctx());
+      expect(out).toMatchObject({ port: "not_synced", output: { state: "skipped", reason: null } });
+      expect(w.fakes.runs.started).toHaveLength(1);
+      expect(opened()).toEqual([]);
+      expect(comments()).toHaveLength(1);
+      expect(comments()[0]!.body).toContain("`feature-1`");
+      noStop();
+      expect(w.workspaces.discarded).toHaveLength(1);
+    }
   });
 
   it("the gate: never on a branch it may not change, a fork, a PR in step, or past its cap", async () => {

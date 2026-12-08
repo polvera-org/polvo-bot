@@ -15,6 +15,7 @@ import {
   githubFixBranch,
   githubFixCheckoutBranch,
   githubFixNodeConfig,
+  githubSyncBranch,
   GITHUB_FIX_BRANCH_RE,
   githubFullName,
   githubPullRequestPayload,
@@ -87,7 +88,9 @@ describe("github names", () => {
     expect(/^agent\/[a-z0-9]+(-[a-z0-9]+)*$/.test(local)).toBe(true);
     // Fix PRs opened before the rename (`agent/fix-…`) are still recognised as polvo's own.
     for (const name of [b, local]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
-    for (const name of ["polvo/fix-all-chats-new-chat-button-name", "polvo/fix-42-0123", "feature/fix-42-0123456789ab"])
+    // A base sync's merge branch into a held head (#414) is polvo's own too.
+    expect(GITHUB_FIX_BRANCH_RE.test(githubSyncBranch(414))).toBe(true);
+    for (const name of ["polvo/fix-all-chats-new-chat-button-name", "polvo/fix-42-0123", "feature/fix-42-0123456789ab", "polvo/sync-0", "polvo/sync-4x", "agent/sync-4"])
       expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(false);
   });
 });

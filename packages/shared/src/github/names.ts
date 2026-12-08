@@ -15,9 +15,16 @@ export const GIT_SHA_RE = /^[0-9a-f]{40}$/;
 /**
  * A stacked fix branch on GitHub: `polvo/fix-<pr>-<first 12 of the head sha>`, the prefix chat
  * proposals use too. `agent/fix-…`, the name before, is still recognised as polvo's own, so the
- * fix pull requests already open are never reviewed or fixed again.
+ * fix pull requests already open are never reviewed or fixed again. So is a base sync's merge
+ * branch, `polvo/sync-<pr>` (`githubSyncBranch`, #414): its pull request holds the base's commits.
  */
-export const GITHUB_FIX_BRANCH_RE = /^(?:polvo|agent)\/fix-[1-9][0-9]*-[0-9a-f]{12}$/;
+export const GITHUB_FIX_BRANCH_RE = /^(?:(?:polvo|agent)\/fix-[1-9][0-9]*-[0-9a-f]{12}|polvo\/sync-[1-9][0-9]*)$/;
+
+/**
+ * The branch of a base sync's merge pull request into a head the loop may not push to (#414): one
+ * per pull request, at the base commit, moved forward (never forced) when the base moves on.
+ */
+export const githubSyncBranch = (prNumber: number): string => `polvo/sync-${prNumber}`;
 
 export const githubFullName = z
   .string()
