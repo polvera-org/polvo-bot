@@ -45,8 +45,10 @@ on:
 permissions: {}
 
 concurrency:
-  # One run per branch at a time, never cancelled half-way; GitHub keeps only the newest waiting.
-  group: prerelease-${{ github.ref }}
+  # One build per branch at a time, never cancelled half-way; GitHub keeps only the newest waiting.
+  # A prune-only run (weekly, or by hand) has a group of its own, so it never replaces a waiting
+  # build.
+  group: prerelease-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.prune_only) && 'prune' || 'build' }}
   cancel-in-progress: false
 
 env:
