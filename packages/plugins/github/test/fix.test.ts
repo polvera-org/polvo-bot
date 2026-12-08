@@ -355,22 +355,29 @@ describe.skipIf(!available)("github.fix", () => {
     expect(await fix(ctx({ reviewId: review.id, fixesPerDay: 0 }))).toMatchObject({ output: { reason: "daily_cap" } });
   });
 
-  it("needs Contents write, and refuses Cursor and the default branch", async () => {
-    let review = await setup({ token: { permissions: { contents: "read" } } });
+  it("needs Contents write, and refuses Cursor", async () => {
+    const review = await setup({ token: { permissions: { contents: "read" } } });
     expect(await fix(ctx({ reviewId: review.id }))).toMatchObject({
       port: "not_fixed",
       output: { state: "failed", reason: "token_problem" },
     });
     expect(await fix(ctx({ reviewId: review.id, harness: "cursor" }))).toMatchObject({ output: { state: "failed", reason: "harness_error" } });
-    await w.close();
+  });
 
-    review = await setup();
-    w.gh.pull(REPO, { number: 1, sha: sha("a"), head: { ref: "main", sha: sha("a"), repo: { full_name: REPO } }, base: { ref: "release" } });
-    expect(await fix(ctx({ reviewId: review.id }))).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
-    w.gh.pull(REPO, { number: 1, sha: sha("a"), head: { ref: "feature-1", sha: sha("a"), repo: { full_name: REPO } } });
-    w.gh.state.repos[REPO]!.protectedBranches = ["feature-1"];
-    expect(await fix(ctx({ reviewId: review.id }))).toMatchObject({ output: { state: "escalated", reason: "fix_refused" } });
-    expect(w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit")).toHaveLength(0);
+  // #226: the default or a protected head is no refusal at the gate; the fix goes out as a PR into
+  // that head (land.test.ts has the delivery).
+  it("starts the fix on a pull request whose head is the default or a protected branch", async () => {
+    for (const [i, head] of [
+      () => w.gh.pull(REPO, { number: 1, sha: sha("a"), head: { ref: "main", sha: sha("a"), repo: { full_name: REPO } }, base: { ref: "release" } }),
+      () => void (w.gh.state.repos[REPO]!.protectedBranches = ["feature-1"]),
+    ].entries()) {
+      if (i) await w.close();
+      const review = await setup();
+      head();
+      const node = nodes.get("github.fix")!;
+      expect(await node.run!(ctx({ reviewId: review.id }))).toMatchObject({ status: "waiting" });
+      expect(w.fakes.runs.started.filter((r) => r.input.checkout?.mode === "edit")).toHaveLength(1);
+    }
   });
 
   it("escalates when the checks cannot run, a publish is refused or nothing changed, and pushes nothing", async () => {
