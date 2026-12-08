@@ -902,6 +902,36 @@ describe("crabagent", () => {
     await patch({ config: { provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1/" } });
     expect((await health()).status).toBe("ok");
   });
+
+  it("installs the pinned crabagent from Sandcrab's release, like the other harness CLIs", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
+    await server.fetch("/api/plugins/crabagent/demo", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ scenario: "not_installed" }),
+    });
+    await server.fetch("/api/plugins/crabagent", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ secrets: { apiKey: "sk-or-v1-test" } }),
+    });
+    mountApp("/plugins/crabagent");
+    expect(
+      await screen.findByText(/crabagent is not installed on this server\. polvo installs version 0\.3\.0/),
+    ).toBeInTheDocument();
+    const missing = (await (
+      await server.fetch("/api/plugins/crabagent", { headers })
+    ).json()) as { status: { health: { status: string; message: string } } };
+    expect(missing.status.health.status).toBe("unavailable");
+    expect(missing.status.health.message).toMatch(/Install it on the plugin page/);
+    await user.click(screen.getByRole("button", { name: "Install crabagent" }));
+    expect(
+      await screen.findByText("crabagent 0.3.0 is installed on this server.", {}, { timeout: 6000 }),
+    ).toBeInTheDocument();
+  }, 15_000);
 });
 
 describe("pi: an API key of the provider you choose, no sign-in (the mock plays the workspace container)", () => {

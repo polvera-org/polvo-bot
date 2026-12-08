@@ -57,6 +57,7 @@ describe("plugin registry (H-06)", () => {
       ["cursor", "cursor"],
       ["codex", "codex"],
       ["antigravity", "antigravity"],
+      ["crabagent", "crabagent"],
       ["pi", "pi"],
     ]);
     const plugins = new Set(firstPartyPlugins().map((p) => p.manifest.id));
@@ -71,6 +72,14 @@ describe("plugin registry (H-06)", () => {
     expect(cli.versionMatches("2.1.322 (Claude Code)\n")).toBe(false);
     expect(recipes.filter((r) => r.bin === "claude").map((r) => r.id)).toEqual(["claude"]);
     expect(harnessBinVar(cli.id)).toBe("POLVO_CLAUDE_BIN");
+  });
+
+  it("crabagent: Sandcrab's pinned static build, its binary named by POLVO_CRABAGENT_BIN; no sign-in", () => {
+    const crab = harnessRecipes().find((r) => r.id === "crabagent")!;
+    expect(crab).toMatchObject({ plugin: "crabagent", name: "crabagent", version: "0.3.0", bin: "crabagent" });
+    expect(crab.versionMatches("crabagent 0.3.0\n")).toBe(true);
+    expect(harnessBinVar(crab.id)).toBe("POLVO_CRABAGENT_BIN");
+    expect(harnessLoginRecipes({ node: "/usr/bin/node" }).map((l) => l.recipe.id)).not.toContain("crabagent");
   });
 
   it("pi: the pinned npm package, its entry named by POLVO_PI_BIN; no sign-in (API keys only)", () => {

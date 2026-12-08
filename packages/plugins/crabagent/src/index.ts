@@ -63,6 +63,15 @@ export {
   type CrabagentBackend,
   type CrabagentProfileOptions,
 } from "./profile.js";
+export { CRABAGENT_CLI_PIN, type CrabagentPin } from "./pin.js";
+export {
+  CRABAGENT_DOWNLOADS,
+  crabagentRecipe,
+  crabagentUrl,
+  type CrabagentRecipe,
+  type CrabagentRecipeStep,
+  type InstallFailureOf,
+} from "./recipe.js";
 export {
   modelsFromSetting,
   CRABAGENT_DEFAULT_PROVIDER,
