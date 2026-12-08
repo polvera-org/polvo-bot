@@ -257,6 +257,8 @@ describe("check: CHANGELOG.md edits against the base", () => {
     const r = check({ root });
     assert.deepEqual(r.errors, []);
     assert.match(r.note, /CHANGELOG\.md not compared: a shallow clone has no base/);
+    // CI does not enforce the rule (#415 accepted local-only): the note says where it is enforced.
+    assert.match(r.note, /pnpm lint:root/);
   });
 
   test("a line added to CHANGELOG.md outside a release: refused", () => {

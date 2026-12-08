@@ -11,6 +11,14 @@ At release, `node scripts/changelog.mjs release <version>` puts every entry unde
 by file name), and deletes the files. `node scripts/changelog.mjs preview` prints what that would
 write; `node scripts/changelog.mjs check` (part of `pnpm lint:root`) checks every file here.
 
+`check` also refuses a pull request that adds lines to CHANGELOG.md outside a release, but only
+where it can compare with the base: run `pnpm lint:root` or `pnpm check:changed` in a full clone.
+CI does not enforce that part. Its static job checks out a single commit, so there `check` tests
+the entries and refuses an `## Unreleased` heading, and says "CHANGELOG.md not compared" for the
+rest. A reviewer refuses a pull request that adds lines to CHANGELOG.md outside a release. The
+pull request template in `.github/` still asks for a line under "Unreleased"; ignore that line and
+add a file here.
+
 ## An entry
 
 ```markdown

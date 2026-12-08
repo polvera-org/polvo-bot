@@ -16,7 +16,9 @@
 // (the release pull request, which may then also fix older entries), or with --release. A diff
 // that only removes lines passes (the move of an "Unreleased" block into changes/). With no base
 // to compare with (a shallow clone: CI's static job checks out one commit, and turbo passes it no
-// GITHUB_* variable), it checks the entries only and says so.
+// GITHUB_* variable), it checks the entries only and says so. So CI enforces only the entries and
+// a re-added "## Unreleased" heading; the CHANGELOG.md comparison is a local check (`pnpm
+// lint:root`, `pnpm check:changed`), as the owner chose on #422.
 //
 // One line per problem and exit 1; one summary line when all is well. CHANGELOG_ROOT replaces the
 // repository root (tests).
@@ -291,7 +293,9 @@ function baseOf(root, base, git) {
   // under /var, which is /private/var) is still this checkout.
   if (realPath(top) !== realPath(root)) return { why: "not a git checkout" };
   if (git("rev-parse", "--is-shallow-repository").trim() === "true") {
-    return { why: "a shallow clone has no base (CI's static job)" };
+    return {
+      why: "a shallow clone has no base (CI's static job; run `pnpm lint:root` in a full clone)",
+    };
   }
   if (base) return { ref: base, label: base };
   let name;
