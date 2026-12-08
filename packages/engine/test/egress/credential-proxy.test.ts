@@ -188,6 +188,8 @@ describe("credential grants: forwarding", () => {
         forwarded: "host=evil.example",
         "accept-encoding": "gzip",
         "http-referer": "https://my.app",
+        "openai-organization": "org-planted",
+        "openai-project": "proj_planted",
       },
     });
     expect(res.status).toBe(200);
@@ -197,7 +199,7 @@ describe("credential grants: forwarding", () => {
     expect(got.url).toBe("/api/v1/chat/completions?stream=false&x=a/../b");
     expect(got.headers.host).toBe("openrouter.ai");
     expect(got.headers.authorization).toBe(`Bearer ${FAKE_KEY}`);
-    for (const h of ["x-api-key", "cookie", "anthropic-api-key", "proxy-authorization", "x-forwarded-host", "x-forwarded-for", "forwarded"])
+    for (const h of ["x-api-key", "cookie", "anthropic-api-key", "proxy-authorization", "x-forwarded-host", "x-forwarded-for", "forwarded", "openai-organization", "openai-project"])
       expect(got.headers[h], h).toBeUndefined();
     expect(got.headers["accept-encoding"]).toBe("identity");
     expect(got.headers["http-referer"]).toBe("https://my.app");
@@ -236,6 +238,31 @@ describe("credential grants: forwarding", () => {
     expect(seen.at(-1)!.headers.host).toBe("api.openai.com");
     expect(seen.at(-1)!.headers["accept-encoding"]).toBe("gzip");
     expect(usage).toEqual([]);
+    issued.revoke();
+  });
+
+  it("a provider's 401 or 403 comes back with a fixed message, never the provider's body", async () => {
+    const { issued, base } = grantFor({ provider: "openai", hosts: ["api.openai.com"] });
+    for (const status of [401, 403]) {
+      behave = (_s, res) => {
+        res.writeHead(status, { "content-type": "application/json", "x-request-id": "req-1" });
+        res.end('{"error":{"message":"Incorrect API key provided: sk-proj-****AKE1.","type":"invalid_request_error"}}');
+      };
+      const res = await call({ path: `${base}/v1/responses`, token: issued.token });
+      expect(res.status, String(status)).toBe(status);
+      expect(res.body, String(status)).not.toContain("AKE1");
+      expect(res.body, String(status)).not.toContain("Incorrect API key");
+      expect(errorType(res), String(status)).toBe(status === 401 ? "authentication_error" : "permission_error");
+      expect(res.headers["content-type"]).toBe("application/json");
+    }
+    // Other errors still come back as the provider sent them.
+    behave = (_s, res) => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end('{"error":{"message":"bad model"}}');
+    };
+    const bad = await call({ path: `${base}/v1/responses`, token: issued.token });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toBe('{"error":{"message":"bad model"}}');
     issued.revoke();
   });
 

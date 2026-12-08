@@ -119,7 +119,15 @@ const DROPPED = new Set([
   "x-forwarded-proto",
   "x-forwarded-port",
   "x-real-ip",
+  // The key's org and project are the key's own: a run does not pick another the key can reach.
+  "openai-organization",
+  "openai-project",
 ]);
+/** A provider's refusal of the key: its own body can name the key (OpenAI quotes the last 4). */
+const KEY_REFUSED: Record<number, [type: string, message: string]> = {
+  401: ["authentication_error", "the provider refused the saved key"],
+  403: ["permission_error", "the provider refused the saved key for this request"],
+};
 
 export type CredentialTarget =
   | { ok: true; id: string; host: string | null; path: string; query: string }
@@ -452,6 +460,12 @@ class Flight {
       // The run left before the headers came: read on for the cost, or stop when there is none.
       if (!tap) return void this.entry.up?.destroy();
       return void upRes.resume();
+    }
+    const refused = KEY_REFUSED[upRes.statusCode ?? 0];
+    if (refused) {
+      // The provider's body is read and dropped; the run gets a fixed message.
+      upRes.resume();
+      return reply(this.res, upRes.statusCode!, ...refused);
     }
     this.res.writeHead(upRes.statusCode ?? 502, out);
     upRes.pipe(this.res);
