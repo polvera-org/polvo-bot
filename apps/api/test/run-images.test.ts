@@ -1,7 +1,7 @@
 // A picture an agent read, served back to the chat (`GET /api/runs/:id/image?path=`): from the
 // run's own folders only, as an image only, never through a link, never markup that runs.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { getRun, getSession } from "@polvo/db";
@@ -9,6 +9,7 @@ import { fakeScripts } from "@polvo/kernel/testing";
 import { MAX_RUN_IMAGE_BYTES, isTerminalRunState, messageCreateResult, runSchema, threadSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { openRunImage } from "../src/modules/runs/run-image.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
 
@@ -204,5 +205,35 @@ describe.skipIf(!reachable)("run images", () => {
     expect(viaQuery.statusCode).toBe(200);
     const signedOut = await w.call("GET", `/api/runs/${runId}/image?path=shots%2Fhome.png&space=${space}`);
     expect(signedOut.statusCode).toBe(401);
+  });
+
+  it("never serves through a run folder the agent replaced with a link to another folder", async () => {
+    // The agent renames its own folder away and puts a link to someone else's in its place.
+    const other = path.join(w.dataDir, "another-space-checkout");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(path.join(other, "a.png"), "OTHER-SPACE");
+    const moved = `${root}-moved`;
+    renameSync(root, moved);
+    symlinkSync(other, root);
+    try {
+      for (const p of ["a.png", path.join(root, "a.png")]) {
+        const res = await image(p);
+        expect(res.statusCode, p).toBe(404);
+        expect(res.body).not.toContain("OTHER-SPACE");
+      }
+    } finally {
+      rmSync(root);
+      renameSync(moved, root);
+    }
+    // Back as a real folder, it serves again.
+    expect((await image("shots/home.png")).statusCode).toBe(200);
+  });
+
+  it("refuses to say where an open file is when the system cannot tell (fails closed)", async () => {
+    const seen = await openRunImage([root], root, "shots/home.png");
+    expect(seen).not.toBeNull();
+    await seen?.fh.close();
+    const blind = await openRunImage([root], root, "shots/home.png", { fdPath: () => path.join(w.dataDir, "no-such-proc") });
+    expect(blind).toBeNull();
   });
 });
