@@ -265,9 +265,23 @@ describe("AgentAvatar", () => {
     expect(avatar(asked.container)).toHaveClass("polvo-agent-avatar--animated");
   });
 
-  it("moves by default when large, and never when motion is off", () => {
-    const large = render(<AgentAvatar seed="a" size="xl" />);
+  it("stays still by default at any size: a list of idle agents mounts no live character", () => {
+    const { container } = render(
+      <div>
+        {Array.from({ length: 12 }, (_, i) => (
+          <AgentAvatar key={i} seed={`agent-${i}`} size={i % 2 ? 56 : "xl"} />
+        ))}
+      </div>,
+    );
+    expect(container.querySelectorAll(".polvo-agent-avatar")).toHaveLength(12);
+    expect(container.querySelectorAll(".polvo-agent-character")).toHaveLength(0);
+    expect(container.querySelectorAll(".polvo-agent-avatar--animated")).toHaveLength(0);
+  });
+
+  it("moves only when asked, and never when motion is off", () => {
+    const large = render(<AgentAvatar seed="a" size="xl" animated />);
     expect(avatar(large.container)).toHaveClass("polvo-agent-avatar--animated");
+    expect(large.container.querySelectorAll(".polvo-agent-character")).toHaveLength(1);
     const off = render(<AgentAvatar seed="a" size="xl" animated={false} />);
     expect(avatar(off.container)).not.toHaveClass("polvo-agent-avatar--animated");
     const reduced = render(

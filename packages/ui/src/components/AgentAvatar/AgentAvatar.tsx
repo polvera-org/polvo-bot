@@ -39,9 +39,10 @@ export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 
   /** Named size, or a pixel size (square). */
   size?: AgentAvatarSize | number;
   /**
-   * Live: it blinks, bobs and shows its state moving. Default: on from 45px up, off below, so a
-   * list of small avatars stays still. Always off under "reduce motion"; the face of the state
-   * stays.
+   * Live (`AgentCharacter`): it blinks, bobs and shows its state moving. Off unless passed, since
+   * each live character runs its own animation loop: pass it where one character is the focus
+   * (an editor or profile hero), and in a list only while that agent is busy (not idle or
+   * sleeping). Always off under "reduce motion"; the face of the state stays.
    */
   animated?: boolean;
   /**
@@ -78,8 +79,6 @@ const SIZE_PX: Record<AgentAvatarSize, number> = {
   "2xl": 128,
 };
 
-/** Up to this size an avatar is a list item, and stays still unless asked to move. */
-const STILL_UP_TO = 44;
 /** Up to this size no badge: the face carries the state. */
 const BADGE_FROM = 29;
 
@@ -173,7 +172,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
   const drawSeed = agentAvatarSeed(seed, look);
   const feeling = agentAvatarFeeling(state, mood);
   const motion = usePolvoMotion();
-  const moving = (animated ?? px > STILL_UP_TO) && motion;
+  const moving = animated === true && motion;
 
   const styleId = styleIdFor(characterStyle);
   const loaded = useCharacterStyle(styleId);
