@@ -4,9 +4,17 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { getRun, getSession } from "@polvo/db";
+import { getRun, getSession, upsertSessionWorkspace } from "@polvo/db";
 import { fakeScripts } from "@polvo/kernel/testing";
-import { MAX_RUN_IMAGE_BYTES, isTerminalRunState, messageCreateResult, runSchema, threadSchema } from "@polvo/shared";
+import {
+  MAX_RUN_IMAGE_BYTES,
+  isTerminalRunState,
+  messageCreateResult,
+  runSchema,
+  spaceSchema,
+  threadSchema,
+  workspaceSchema,
+} from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { openRunImage } from "../src/modules/runs/run-image.js";
@@ -205,6 +213,74 @@ describe.skipIf(!reachable)("run images", () => {
     expect(viaQuery.statusCode).toBe(200);
     const signedOut = await w.call("GET", `/api/runs/${runId}/image?path=shots%2Fhome.png&space=${space}`);
     expect(signedOut.statusCode).toBe(401);
+  });
+
+  it("never serves a run of one space to a request in another space of the same person", async () => {
+    const created = await w.call("POST", "/api/spaces", { cookie, body: { name: "Second" } });
+    expect(created.statusCode).toBe(201);
+    const other = spaceSchema.parse(created.json()).id;
+    expect(other).not.toBe(space);
+    const res = await w.call("GET", `/api/runs/${runId}/image?path=shots%2Fhome.png&space=${other}`, { cookie });
+    expect(res.statusCode).toBe(404);
+    expect(res.rawPayload.equals(PNG)).toBe(false);
+  });
+
+  it("serves a picture from the checkout of the chat's extra folder, and not from a folder beside it", async () => {
+    const made = await w.call("POST", "/api/workspaces", {
+      cookie,
+      space,
+      body: { name: "Extra", source: { kind: "path", path: w.gitRepo() } },
+    });
+    expect(made.statusCode).toBe(201);
+    const ws = workspaceSchema.parse(made.json());
+    const ref = await w.spaceRef(space);
+    const run = await getRun(ref, runId);
+    const parent = path.join(w.dataDir, "checkouts", "extras");
+    const extra = path.join(parent, "extra-one");
+    const sibling = path.join(parent, "extra-other-session");
+    for (const d of [extra, sibling]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, "shot.png"), PNG);
+    }
+    await upsertSessionWorkspace(ref, {
+      sessionId: run!.sessionId,
+      workspaceId: ws.id,
+      slug: "extra-one",
+      branch: "polvo/extra-one",
+      baseSha: "0".repeat(40),
+      checkoutPath: extra,
+    });
+    const served = await image(path.join(extra, "shot.png"));
+    expect(served.statusCode).toBe(200);
+    expect(served.headers["content-type"]).toBe("image/png");
+    expect(served.rawPayload.equals(PNG)).toBe(true);
+    const beside = await image(path.join(sibling, "shot.png"));
+    expect(beside.statusCode).toBe(404);
+    expect(beside.rawPayload.equals(PNG)).toBe(false);
+  });
+
+  it("serves a screenshot from the run's own temporary folder, and nothing else of its run folder", async () => {
+    const runDir = path.join(w.dataDir, "runs", runId);
+    const tmp = path.join(runDir, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    writeFileSync(path.join(tmp, "shot.png"), PNG);
+    writeFileSync(path.join(runDir, "beside.png"), PNG);
+    const served = await image(path.join(tmp, "shot.png"));
+    expect(served.statusCode).toBe(200);
+    expect(served.headers["content-type"]).toBe("image/png");
+    expect(served.rawPayload.equals(PNG)).toBe(true);
+    for (const p of [path.join(runDir, "beside.png"), path.join(tmp, "..", "beside.png")]) {
+      const res = await image(p);
+      expect(res.statusCode, p).toBe(404);
+      expect(res.rawPayload.equals(PNG)).toBe(false);
+    }
+    // Another run's temporary folder is not this run's.
+    const otherTmp = path.join(w.dataDir, "runs", "00000000-0000-4000-8000-000000000002", "tmp");
+    mkdirSync(otherTmp, { recursive: true });
+    writeFileSync(path.join(otherTmp, "shot.png"), PNG);
+    const elsewhere = await image(path.join(otherTmp, "shot.png"));
+    expect(elsewhere.statusCode).toBe(404);
+    expect(elsewhere.rawPayload.equals(PNG)).toBe(false);
   });
 
   it("never serves through a run folder the agent replaced with a link to another folder", async () => {
