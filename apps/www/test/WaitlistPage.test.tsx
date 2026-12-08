@@ -47,6 +47,25 @@ function joinWith(email: string) {
 }
 
 describe("waitlist page", () => {
+  it("draws Ori and the team in the silhouette style, and the gallery only with ?characters", () => {
+    const { save } = server();
+    const { unmount } = render(<WaitlistPage save={save} />);
+    const team = screen.getByRole("img", { name: WAITLIST.team });
+    for (const mate of team.querySelectorAll(".wl-intro__mate")) {
+      expect(mate.querySelector("svg.polvo-silhouette")).not.toBeNull();
+    }
+    expect(screen.queryByRole("heading", { name: WAITLIST.gallery.heading })).toBeNull();
+    unmount();
+    window.history.pushState({}, "", "/waitlist?characters");
+    try {
+      render(<WaitlistPage save={save} />);
+      expect(screen.getByRole("heading", { level: 2, name: WAITLIST.gallery.heading })).toBeInTheDocument();
+      expect(document.querySelectorAll(".wl-gallery__matrix .polvo-agent-avatar")).toHaveLength(16 * 12);
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
+
   it("opens with Polvo, the team, two lines and the first question", () => {
     const { save } = server();
     render(<WaitlistPage save={save} />);

@@ -1222,6 +1222,15 @@ export const WAITLIST = {
   doneHeading: "Thanks. We'll write when your spot opens.",
   doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
   home: "Back to the home page",
+  /** `/waitlist?characters`: every shape and colour of the character style, for review. */
+  gallery: {
+    heading: "Every character",
+    lede: "Each agent is a familiar shape in one muted colour, with the same face. Its name picks both. Move the pointer close to the large ones.",
+    team: "The team",
+    shapes: "The shapes",
+    colours: "Every shape in every colour",
+    seeded: "Picked by name",
+  },
   /** Names everything capture.ts sends without asking, as well as the answers. */
   privacy:
     "What you type here goes to the polvo forms server, and only there. With it go a few things the page notes without asking: the page that sent you here, any campaign tags in the link, which button brought you, and your browser's language.",
