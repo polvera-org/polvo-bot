@@ -121,7 +121,7 @@ export function proxyLimitsOf(config: unknown): Limits | null {
   for (const [k, v] of Object.entries(raw)) {
     if (k === "allowedRoutes") {
       if (!Array.isArray(v) || v.length === 0 || !v.every((r) => typeof r === "string")) return null;
-      out.allowedRoutes = [...(v as string[])];
+      out.allowedRoutes = [...v];
     } else if (k === "maxRequestsPerRun") {
       if (!intWithin(v, d.maxRequestsPerRunCeiling)) return null;
       out.maxRequestsPerRun = v;

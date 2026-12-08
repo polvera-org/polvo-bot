@@ -525,30 +525,20 @@ export function createRequestOps(
       // a helper gets the keys of its own (narrowed) grant, from its own call here. Network off
       // or on: the loopback proxy is the only way to the key's domains then (owner's decision).
       const creds =
-        !untrusted && !x.summary && x.credentials
-          ? await grantRunCredentials({
-              proxy: r.modelProxy,
-              credentials: deps.credentials,
-              audit: r.audit,
-              redact: (text) => redactor.redact(text),
-              log,
-              space,
-              runId: x.runId,
-              agentId: a.agent.id,
-              granted: x.credentials.granted,
+        untrusted || x.summary || !x.credentials
+          ? NO_CREDENTIAL_PROXY
+          : await grantRunCredentials({
+              ...x.credentials,
+              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log, space,
+              runId: x.runId, agentId: a.agent.id, redact: (text) => redactor.redact(text),
               reserved: [...(x.harness.reservedEnv ?? []), ...Object.keys(x.extraEnv ?? {})],
-              meter: x.credentials.meter,
-              notice: x.credentials.notice,
-            })
-          : NO_CREDENTIAL_PROXY;
-      if (creds.url) {
-        req.credentialProxy = { url: creds.url };
-        const before = closeNetwork;
-        closeNetwork = () => {
-          creds.revoke();
-          before();
-        };
-      }
+            });
+      if (creds.url) req.credentialProxy = { url: creds.url };
+      const closeBefore = closeNetwork;
+      closeNetwork = () => {
+        creds.revoke();
+        closeBefore();
+      };
       const extra = { ...x.extraEnv, ...creds.env };
 
       req.network = network === "on";
@@ -606,7 +596,7 @@ export function createRequestOps(
             ...(computer?.box ? { computer: true } : {}),
             proxiedKeys: creds.keys,
           });
-      return { req, closeNetwork, autonomy, refused: null, computerReason, credentialsSettled: creds.settled };
+      return { req, closeNetwork, autonomy, refused: null, computerReason, credentialsSettled: () => creds.settled() };
     } catch (err) {
       closeNetwork();
       throw err;

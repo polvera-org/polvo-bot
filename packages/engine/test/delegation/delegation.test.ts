@@ -331,8 +331,8 @@ describe.skipIf(!reachable)("delegation", () => {
     const lead = await t.member("Lead");
     // Granted OpenAI only: of its caller's two keys, it may use that one.
     const wren = await t.member("Wren");
-    await setAgentCredentials(t.space, lead.id, [openrouter!.id, openai!.id]);
-    await setAgentCredentials(t.space, wren.id, [openai!.id]);
+    await setAgentCredentials(t.space, lead.id, [openrouter.id, openai.id]);
+    await setAgentCredentials(t.space, wren.id, [openai.id]);
     await t.line(lead, wren);
     t.script(lead, handOff(wren, "use the model"));
     t.script(wren, fakeScripts.reply("done"));
