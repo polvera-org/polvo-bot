@@ -90,8 +90,10 @@ describe.skipIf(!IN_CONTAINER)("isolation: the boot self-test against the real w
     expect(dns).toMatch(/UDP 127\.0\.0\.11:(?!53 )\d+ \(EPERM\)/);
     expect(lineOf(r, "userns-refused").reason).toMatch(/unshare failed: Operation not permitted/);
     expect(lineOf(r, "sandbox-refused").reason).toMatch(/Sandbox uid \d+ was refused/);
+    // A runner with tunnel modules loaded adds the kernel's fallback devices to every namespace
+    // (#337): down and address-less, they pass, and the line names them.
     expect(lineOf(r, "sandbox-refused").reason).toMatch(
-      /sees lo only, reaches itself, is refused 127\.0\.0\.1:4420, .*1\.1\.1\.1:443, reaches the egress proxy through its relay, and cannot create a user namespace/,
+      /sees lo only(?: \(and the kernel's fallback devices [\w, ]+, down and without an address\))?, reaches itself, is refused 127\.0\.0\.1:4420, .*1\.1\.1\.1:443, reaches the egress proxy through its relay, and cannot create a user namespace/,
     );
     expect(r.status).toBe("passed");
     expect(isolationProven(CONFIG, t)).toBe(true);
