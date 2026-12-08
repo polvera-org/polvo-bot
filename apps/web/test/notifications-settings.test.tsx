@@ -70,7 +70,9 @@ describe("notification words", () => {
 describe("Settings › Notifications", () => {
   it("is reached from the settings home", async () => {
     renderApp("/settings", polvera);
-    const link = await within(screen.getByRole("main")).findByRole("link", { name: /Notifications/ });
+    // The row on the page: on a wide screen the settings sidebar beside it has one too.
+    const stage = await screen.findByRole("main", {}, { timeout: 3000 });
+    const link = await within(stage).findByRole("link", { name: /Notifications/ });
     expect(link).toHaveAttribute("href", "/settings/notifications");
   });
 
