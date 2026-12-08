@@ -126,6 +126,17 @@ a.link {
 .shell--resizing .shell__resize::after {
   background-color: var(--polvo-border-strong);
 }
+/* a finger needs more than 9px: a 25px hit area on touch screens, the line still centred on the
+   hairline */
+@media (pointer: coarse) {
+  .shell__resize {
+    right: -13px;
+    width: 25px;
+  }
+  .shell__resize::after {
+    left: 11px;
+  }
+}
 .shell__resize:focus-visible {
   outline: none;
 }
