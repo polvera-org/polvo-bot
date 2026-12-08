@@ -564,6 +564,16 @@ describe("folders (the engineers' workspaces)", () => {
     expect(msg).toHaveTextContent(/remove this workspace/);
   });
 
+  it("a folder that failed says why before any check, not that polvo couldn't reach it (#125)", async () => {
+    renderApp("/settings/workspaces", polvera);
+    const row = (await screen.findByText("zine-notes")).closest(".set-row") as HTMLElement;
+    const status = within(row).getByRole("status");
+    expect(status).toHaveTextContent(
+      "There is no folder at ~/work/zine-notes. Check the folder is still there, or remove this workspace.",
+    );
+    expect(status).not.toHaveTextContent(/couldn't reach/);
+  });
+
   it("adds an empty folder from a name alone", async () => {
     const user = userEvent.setup();
     renderApp("/settings/workspaces", polvera);

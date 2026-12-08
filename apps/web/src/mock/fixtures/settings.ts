@@ -31,6 +31,10 @@ export const workspaces = (): WorkspaceRow[] => [
     source: { kind: "path", path: "~/work/zine-notes" },
     defaultBranch: "main",
     status: "missing",
+    problem: {
+      message: "There is no folder at ~/work/zine-notes.",
+      fix: "Check the folder is still there, or remove this workspace.",
+    },
     createdAt: ago(12),
     updatedAt: ago(3),
   },
