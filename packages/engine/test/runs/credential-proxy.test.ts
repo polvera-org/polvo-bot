@@ -230,15 +230,31 @@ describe("spend, use and revocation", () => {
     const g = t.grants[0]!;
     g.onUsage!({ runId: "run-1", credentialId: g.credentialId, costMicrousd: 1234, inputTokens: 1, outputTokens: 2 });
     expect(t.meter.state().toolMicrousd).toBe(1234);
+    expect(g.isBudgetCapped!()).toBe(false);
     g.onUsage!({ runId: "run-1", credentialId: g.credentialId, costMicrousd: null, inputTokens: 0, outputTokens: 0 });
     g.onUsage!({ runId: "run-1", credentialId: g.credentialId, costMicrousd: null, inputTokens: 0, outputTokens: 0 });
     expect(t.meter.state().toolMicrousd).toBe(1234);
     expect(t.notices).toEqual([
-      "The cost of an answer through Team OpenRouter could not be read, so this run's spend may be higher than shown.",
+      "The cost of an answer through Team OpenRouter could not be read, so this run's spend may be higher than shown. " +
+        "Team OpenRouter is stopped for the rest of this run.",
     ]);
-    expect(g.isBudgetCapped!()).toBe(false);
+    // The run's cap can no longer be kept through this key, so it stops (429 budget_exceeded).
+    expect(g.isBudgetCapped!()).toBe(true);
     t.meter.addTool(1_000_000);
     expect(g.isBudgetCapped!()).toBe(true);
+  });
+
+  it("the run's cap reached stops every key; an unknown cost stops only its own key", async () => {
+    const t = input({ keys: [key(), key({ allowedHosts: ["api.openai.com"] })] });
+    await grantRunCredentials(t.base);
+    const [or, oa] = t.grants;
+    expect(or!.isBudgetCapped!()).toBe(false);
+    expect(oa!.isBudgetCapped!()).toBe(false);
+    or!.onUsage!({ runId: "run-1", credentialId: or!.credentialId, costMicrousd: null, inputTokens: 0, outputTokens: 0 });
+    expect(or!.isBudgetCapped!()).toBe(true);
+    expect(oa!.isBudgetCapped!()).toBe(false);
+    t.meter.addTool(1_000_000);
+    expect(oa!.isBudgetCapped!()).toBe(true);
   });
 
   it("the first use per host is one audit row, by the agent, naming the key and the run", async () => {

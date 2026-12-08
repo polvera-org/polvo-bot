@@ -25,7 +25,8 @@
 //
 // Revoking a grant (#394) refuses its token at once and closes the run's side of what is in
 // flight; an OpenRouter answer already asked for is still read for its cost, for at most
-// `CREDENTIAL_REVOKE_GRACE_MS`, then cut. `settled()` says when nothing is left.
+// `CREDENTIAL_REVOKE_GRACE_MS`, then cut. `settled()` says when nothing is left. Closing the proxy
+// (`clear()`) cuts everything at once, the answers of grants revoked before it included.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
@@ -186,6 +187,8 @@ function checkGrant(g: CredentialProxyGrant): string[] {
 
 export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGrants {
   const grants = new Map<string, Live>();
+  /** Revoked grants whose answers are still read for their cost (in their grace). */
+  const retiring = new Set<Live>();
   const graceMs = o.revokeGraceMs ?? CREDENTIAL_REVOKE_GRACE_MS;
   const timeoutMs = o.timeoutMs ?? CREDENTIAL_UPSTREAM_TIMEOUT_MS;
   const idleTimeoutMs = o.idleTimeoutMs ?? CREDENTIAL_UPSTREAM_IDLE_MS;
@@ -198,17 +201,21 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
     return live && timingSafeEqual(digest(token), live.hash) ? live : null;
   }
 
+  function cut(live: Live): void {
+    for (const f of [...live.flights]) f.cut();
+  }
+
   function revoke(id: string, now = false): void {
     const live = grants.get(id);
     if (!live) return;
     grants.delete(id);
     for (const f of [...live.flights]) f.retire();
     if (live.flights.size === 0) return settle(live);
-    const cut = () => {
-      for (const f of [...live.flights]) f.cut();
-    };
-    if (now) return cut();
-    live.grace = setTimeout(cut, graceMs);
+    if (now) return cut(live);
+    // Still read for its cost: `clear()` must reach it too, though it is no longer a grant.
+    retiring.add(live);
+    live.waiters.push(() => retiring.delete(live));
+    live.grace = setTimeout(() => cut(live), graceMs);
     live.grace.unref();
   }
 
@@ -262,8 +269,13 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
     revoke: (id) => revoke(id),
     handle,
     clear() {
-      // The proxy is closing: nothing is read on.
+      // The proxy is closing: nothing is read on, a revoked grant's answers in their grace included.
       for (const id of [...grants.keys()]) revoke(id, true);
+      for (const live of [...retiring]) {
+        if (live.grace) clearTimeout(live.grace);
+        live.grace = null;
+        cut(live);
+      }
     },
   };
 }

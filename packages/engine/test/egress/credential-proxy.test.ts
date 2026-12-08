@@ -683,6 +683,42 @@ describe("credential grants: limits", () => {
     }
   });
 
+  it("closing the proxy cuts a revoked grant's answer still in its grace, at once (#394)", async () => {
+    const quick = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialRevokeGraceMs: 10_000,
+    });
+    await quick.start();
+    let closed = false;
+    try {
+      behave = (_s, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      };
+      const or = grantFor({ via: quick });
+      await leaveAfter({ via: quick, path: `${or.base}/v1/chat/completions`, token: or.issued.token, marker: "hi" });
+      or.issued.revoke();
+      let settled = false;
+      const done = or.issued.settled().then(() => (settled = true));
+      // In its grace: the answer is still read.
+      await new Promise((r) => setTimeout(r, 100));
+      expect(settled).toBe(false);
+      expect(open.size).toBe(1);
+      const at = Date.now();
+      await quick.close();
+      closed = true;
+      await done;
+      expect(Date.now() - at).toBeLessThan(2_000);
+      await expect.poll(() => open.size).toBe(0);
+      expect(or.usage).toEqual([{ runId: "run-1", credentialId: "cred-uuid-1", costMicrousd: null, inputTokens: 0, outputTokens: 0 }]);
+    } finally {
+      if (!closed) await quick.close();
+    }
+  });
+
   it("settled() of a grant with nothing in flight resolves at once, revoked or not", async () => {
     const { issued } = grantFor();
     await issued.settled();

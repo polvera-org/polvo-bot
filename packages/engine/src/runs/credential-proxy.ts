@@ -9,7 +9,8 @@
 // never the key instead.
 //
 // Spend goes to the run's meter and the run's row as tool cost (`addTool`, `addRunToolCost`); an
-// answer whose cost could not be read is said in the chat once per key. The first use of a key per
+// answer whose cost could not be read is said in the chat once per key, and stops that key for the
+// rest of the run (the run's cap can no longer be kept through it). The first use of a key per
 // host is one `credential.proxy_use` audit row. `revoke` stops the tokens at once; `settled` waits
 // for the answers still read for their cost (at most the proxy's grace).
 import { addRunToolCost } from "@polvo/db";
@@ -211,7 +212,8 @@ export async function grantRunCredentials(o: RunCredentialsInput): Promise<RunCr
             if (unknownSaid) return;
             unknownSaid = true;
             o.notice(
-              `The cost of an answer through ${label} could not be read, so this run's spend may be higher than shown.`,
+              `The cost of an answer through ${label} could not be read, so this run's spend may be higher than shown. ` +
+                `${label} is stopped for the rest of this run.`,
             );
             return;
           }
@@ -221,7 +223,12 @@ export async function grantRunCredentials(o: RunCredentialsInput): Promise<RunCr
             log.error({ runId, err }, "could not record a proxied key's cost"),
           );
         },
-        isBudgetCapped: () => o.meter.state().capped,
+        // Once a cost is unknown the run's cap can no longer be kept through this key: it stops,
+        // as a key with its own spend cap does in the proxy.
+        isBudgetCapped: () => {
+          const s = o.meter.state();
+          return s.capped || (unknownSaid && Number.isFinite(s.capMicrousd));
+        },
       });
     } catch (err) {
       log.warn({ runId, credentialId: meta.id, err }, "a granted key could not be offered through the proxy");

@@ -84,7 +84,7 @@
   for the key's domains, and the agent's prompt gets one line per key. What a run spends through
   OpenRouter counts toward its budget, each request shows in the run's network details, and the
   first use of a key per run is in the audit log. An answer whose cost could not be read is said so
-  in the chat, and a key's spend cap is soft. Codex runs get no `OPENAI_` variables, and pi runs
+  in the chat and stops that key for the rest of the run, and a key's spend cap is soft. Codex runs get no `OPENAI_` variables, and pi runs
   none, as both keep those for themselves. Untrusted runs and short asks get none (#394).
 
 ### Server install

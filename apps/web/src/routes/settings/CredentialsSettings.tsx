@@ -224,9 +224,13 @@ export function howAgentsGetIt(c: KeyShape): string {
     const lead = isRouterKey(c)
       ? `Ticked agents' web questions and calls use it, and their ${runs}`
       : `Ticked agents' ${runs}`;
-    // Codex brings its own OpenAI sign-in, so its runs keep their own OPENAI_* (owner, 2026-12-08).
-    const codex = provider === "openai" ? " Codex runs don't get them yet." : "";
-    return `${lead} ${apiKeyVar} holds a token for that one run, never the key: an agent never sees the key itself.${codex}`;
+    // The harnesses that keep these names to themselves (`Harness.reservedEnv`, #394): Codex its
+    // own OpenAI sign-in (owner, 2026-12-08); pi's gate drops every provider key from its
+    // commands; crabagent on its own sandbox runs commands away from the proxy, and on polvo's
+    // keeps the key variable of the provider it uses itself.
+    const not = provider === "openai" ? "Codex and pi runs" : "pi runs";
+    const caveat = ` ${not} don't get them yet, nor crabagent runs on their own sandbox or on this provider.`;
+    return `${lead} ${apiKeyVar} holds a token for that one run, never the key: an agent never sees the key itself.${caveat}`;
   }
   const use = c.pluginId
     ? `The ${PLUGIN_LABEL[c.pluginId] ?? c.pluginId} plugin's tools use it for the agents ticked here, from their next message.`

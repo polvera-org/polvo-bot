@@ -124,7 +124,7 @@ above are kept by review.
 | 4420 | the API (`POLVO_PORT`) | `POLVO_HOST`, default `127.0.0.1` |
 | 4421 | the MCP tool proxy (`POLVO_MCP_PORT`) | loopback only |
 | 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` or `sandcrab` | loopback only |
-| 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; off with `POLVO_MODEL_PROXY=off`) | loopback only |
+| 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; `POLVO_MODEL_PROXY=off` turns off only the harnesses' route, the listener still serves granted keys' `/cred/…`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
 | 4440 | the voice listener (`POLVO_VOICE_PORT`), ElevenLabs' one route, only when `POLVO_VOICE_URL` is set | `POLVO_HOST`; in the container published on `127.0.0.1` for a Funnel or proxy |
 
@@ -648,7 +648,8 @@ streams the answer. The grant is revoked when the run ends. A harness says what 
 Codex and Antigravity have no model-proxy route: their sign-in (the space's own, stored by
 polvo's sign-in from the plugin page, or an API key) is in the run's reach, which is why
 "Work without asking" warns about it ([security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)).
-`POLVO_MODEL_PROXY=off` turns it off. Detail: [security.md](security.md#s-01-the-model-proxy).
+`POLVO_MODEL_PROXY=off` turns off only the harnesses' model route (S-01): the listener on 4423
+still starts and serves granted keys' `/cred/…` routes. Detail: [security.md](security.md#s-01-the-model-proxy).
 
 ## Notifications (Web Push)
 

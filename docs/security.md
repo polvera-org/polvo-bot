@@ -228,8 +228,9 @@ The proxy changes nothing in `carriesRawCredential`: a proxy token is not a cred
    two segments (`/v1/*` is refused when saved).
 4. The caps, per key and run: requests per run (default 200, at most 2,000), per minute (default
    60, at most 600), 8 at a time, bodies up to 32 MiB, and for OpenRouter an optional spend cap per
-   run (none by default: the run's own budget bounds it). The owner sets them under
-   **Domains & limits** on Keys & logins (`config.proxy` of the credential). A key whose saved
+   run (none by default: the run's own budget bounds it, and once an answer's cost could not be
+   read the key stops for that run, since its spend can no longer be counted). The owner sets them
+   under **Domains & limits** on Keys & logins (`config.proxy` of the credential). A key whose saved
    settings are not of that shape is not offered to the run at all.
 
    **The spend cap is soft.** An answer's price is known only when it ends, and the cap is checked
@@ -247,7 +248,9 @@ The proxy changes nothing in `carriesRawCredential`: a proxy token is not a cred
 (`runs.tool_cost_microusd`), so the run's cap and the weekly space and agent budgets count it as it
 happens. A successful answer whose cost could not be read (sent compressed anyway, JSON over
 4 MiB, cut at the 5-minute silence limit or before its end) is logged with `costMicrousd: null`,
-never 0, and the run's chat says once per key that its spend may be higher than shown. A refusal,
+never 0, and the run's chat says once per key that its spend may be higher than shown. The run's
+cap and the weekly budgets cannot count such an answer, so the key then refuses further requests
+for the rest of that run (429 `budget_exceeded`), with or without a spend cap of its own. A refusal,
 or an answer read whole with no usage in it (a model list), costs nothing. OpenAI answers carry no
 price: requests are bounded by the caps and by the owner's budget on the OpenAI project. Every decision, allowed or refused, is a `run_egress` row; the first use of a
 key per run and host is one `credential.proxy_use` audit row. Logs carry metadata, never a body or
@@ -257,7 +260,8 @@ header value. The redactor masks `polvo-cred-<64 hex>` in transcripts and logs.
 tokens are refused at once and the run's side of what is in flight is closed. An OpenRouter answer
 already asked for is still read for its cost, for at most 30 seconds
 (`CREDENTIAL_REVOKE_GRACE_MS`), then cut, its cost unknown; the run's end waits for that before its
-cost is stored, so the answer's price lands on the run. A retry gets fresh tokens.
+cost is stored, so the answer's price lands on the run. Closing the proxy (the app shutting down)
+cuts those answers at once, their cost unknown. A retry gets fresh tokens.
 `POLVO_MODEL_PROXY=off` turns off only the harnesses' model proxy (S-01); the listener still starts
 and serves `/cred/…`. If the listener cannot start, a run gets no proxied key: it never falls back
 to the key itself.
