@@ -488,7 +488,11 @@ function ReadPicture({
         Couldn't show this picture.
       </p>
     );
-  if (!src) return <span className={`tool-image__wait${className ? ` ${className}` : ""}`} aria-hidden="true" />;
+  // While it comes (the mock fetches it first), a thumbnail keeps its cell's shape. A single
+  // picture takes no room yet: a stand-in of another height would shrink the chat when the picture
+  // replaces it, and the scroll would lose the end it was keeping.
+  if (!src)
+    return className ? <span className={`tool-image__wait ${className}`} aria-hidden="true" /> : null;
   return (
     <Picture
       url={src}

@@ -135,17 +135,11 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* the space a picture takes while it comes (the mock fetches it first) */
+/* a thumbnail's cell while its picture comes (the mock fetches it first): the same shape */
 .tool-image__wait {
   display: block;
-  width: min(100%, 16rem);
   aspect-ratio: 4 / 3;
   background-color: var(--polvo-surface-2);
-  border-radius: var(--polvo-radius-lg);
-}
-.tool-image__wait.tool-images__thumb {
-  width: 100%;
-  border-radius: var(--polvo-radius-md);
 }
 .tool-image__missing {
   margin: 0;
