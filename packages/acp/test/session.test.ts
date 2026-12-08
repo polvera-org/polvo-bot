@@ -377,7 +377,8 @@ describe("opening", () => {
         const details = `${"x".repeat(190)}${SECRET} and more`;
         const { events } = await run(failing("session/new", internal({ details })), { redact: redactor() });
         const message = (events[0] as { message: string }).message;
-        expect(message).toMatch(/^Test agent could not start a conversation \(Internal error: x{190}\[redacte…\)\.$/);
+        // The cause is cut to 200 characters, "…" included: 190 x's, then "[redacted" (9) and "…".
+        expect(message).toMatch(/^Test agent could not start a conversation \(Internal error: x{190}\[redacted…\)\.$/);
         for (const p of prefixes) expect(message).not.toContain(p);
       });
 
