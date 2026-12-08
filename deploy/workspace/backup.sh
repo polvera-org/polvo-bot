@@ -6,20 +6,23 @@
 #
 # What a backup holds (#342). By default: the database and the user data that cannot be rebuilt,
 # USER_DATA below (agents' memory, published pages, the legacy permission-rules files, what
-# harnesses keep across runs, the known SSH hosts). A failed migration is the likeliest reason to
-# need a restore, and it is the database that has to go back; without the build output and
-# caches, the backup is small and quick, not the minutes and gigabytes of the whole volume.
-# Everything else in the volume is left out, and `polvo restore` of such a backup leaves it on the
-# install as it is: the agent homes (agent-home/: build output such as target*/ and
-# node_modules/, .cargo, rustup, .npm, .cache, downloads, the CLIs' settings and conversations),
-# the session checkouts (checkouts/), the workspace mirrors (repos/), the scratch
-# folders (scratch/), the review caches (untrusted-cache/), the sandbox slots (untrusted/), the run
-# folders (runs/), unfinished page uploads (pages/staging/), the server's working files (tools/,
-# harness-login/, ops/, tmp/) and held-uids.jsonl (which uids still own folders on this disk: it
-# stays with them). A default backup is the way back on the same install, not a move: the CLIs'
-# conversations and unpushed agent commits stay only on the install. Manifest format
-# polvo-volume-backup/2, scope=data, which a restore.sh from before #342 refuses (it would empty
-# the volume).
+# harnesses keep across runs, the known SSH hosts, the scratch folders of chats without a
+# workspace but the build output and caches in them, SCRATCH_BUILD) and the chat attachments of
+# every checkout. A failed migration is the likeliest reason to need a restore, and it is the
+# database that has to go back; without the build output and caches, the backup is small and
+# quick, not the minutes and gigabytes of the whole volume. `polvo restore` of such a backup puts
+# the database and those back, clears unfinished page uploads (pages/staging/) and the scratch
+# folders' build output with them, and leaves the rest of the volume on the install as it is:
+# the agent homes (agent-home/: build output such as target*/ and node_modules/, .cargo, rustup,
+# .npm, .cache, downloads, the CLIs' settings, sign-ins and conversations), the session checkouts
+# but their attachments (checkouts/: the agents' work, unpushed commits included), the workspace
+# mirrors (repos/), the review caches (untrusted-cache/), the sandbox slots (untrusted/), the run
+# folders (runs/), the server's working files (tools/, harness-login/, ops/, tmp/) and
+# held-uids.jsonl (which uids still own folders on this disk: it stays with them). Those are only
+# on the install: a default backup is the way back on the same install, not a move (--full is).
+# The restore moves the folders of spaces its database does not have out of the run users' reach
+# (restore.sh). Manifest format polvo-volume-backup/2, scope=data, which a restore.sh from before
+# #342 refuses (it would empty the volume).
 #
 # --full keeps the whole data volume, as every backup did before #342 (format 1, scope=full): for
 # a move to another machine. The tool homes under each agent-home/<hex>/ (TOOL_HOMES below: npm
@@ -43,11 +46,13 @@
 #                   stopped, into the volume's tmp/ (never archived), streamed out, then removed
 #   data.tar.gz     by GNU tar in a throwaway container of POLVO_PG_IMAGE (it has GNU tar and is
 #                   always present: test-db runs it), streamed out on stdout, with numeric owners,
-#                   ACLs and xattrs. By default the entries of USER_DATA that exist, and nothing
-#                   else. With --full the data volume, but not runs/ and tmp/, nor untrusted-cache/
+#                   ACLs and xattrs. By default the entries of USER_DATA that exist and the
+#                   checkouts' attachments folders, hard links stored as files, and nothing else.
+#                   With --full the data volume, but not runs/ and tmp/, nor untrusted-cache/
 #                   (pull requests' review caches, up to gigabytes, built again by the next review:
 #                   packages/engine/src/sandbox/slot-cache.ts), nor db/ and db.before-restore-*/
-#                   (SQLite's live files: sqlite.tar has the database, copied consistently). The
+#                   (SQLite's live files: sqlite.tar has the database, copied consistently), nor
+#                   a restore's orphaned-before-restore-*/ and restore-stage.*/. The
 #                   harness volume is never in it (the CLIs are installed again from the plugin's
 #                   page). Without --include-secrets a full backup also leaves out the sign-in
 #                   files the CLIs and agents write in their HOMEs (SIGN_IN_FILES below, under
@@ -113,10 +118,40 @@ master_key_fingerprint() {
 
 # The user data a default backup holds, at the top of the data volume (#342): agents' memory
 # (memory/<hex>/), published pages (pages/, but pages/staging/), the legacy permission-rules files
-# (policy/<hex>/), what harnesses keep across runs (harness-state/<hex>/) and the known SSH hosts.
-# The database, alongside, is the rest of what a restore puts back. restore.sh has the same list
+# (policy/<hex>/), what harnesses keep across runs (harness-state/<hex>/), the known SSH hosts and
+# the scratch folders of chats without a workspace (scratch/<hex>/: agents save files for you
+# there; but SCRATCH_BUILD below). Besides these, the chat attachments of every checkout
+# (checkouts/<hex>/<session>/.polvo/attachments/), and nothing else of checkouts/. The database,
+# alongside, is the rest of what a restore puts back. restore.sh has the same list
 # (scripts/workspace-install.test.mjs checks it); apps/api/src/purge.ts names every folder.
-USER_DATA="memory pages policy harness-state known_hosts"
+USER_DATA="memory pages policy harness-state known_hosts scratch"
+# Build output and caches inside a scratch folder, at any depth: left out of a default backup.
+SCRATCH_BUILD="node_modules target .cache .npm .venv __pycache__"
+# The container's script for a default backup, run as root in the volume, read-only:
+#   sh -c "$(user_data_script)" sh <USER_DATA...>
+# Each entry of USER_DATA that exists (a new install has none of them), and each attachments
+# folder of a checkout reached through no link, by name: tar refuses a name that is missing, and
+# an empty list is an empty archive. Hard links are stored as the files they are.
+user_data_script() {
+  cat <<'SH'
+cd /var/lib/polvo || exit 2
+n=$#
+while [ "$n" -gt 0 ]; do
+  f=$1
+  shift
+  n=$((n - 1))
+  if [ -e "$f" ] || [ -L "$f" ]; then set -- "$@" "./$f"; fi
+done
+for a in checkouts/*/*/.polvo/attachments; do
+  s=${a%/.polvo/attachments}
+  if [ -d "$a" ] && [ ! -L "$a" ] && [ ! -L "$s/.polvo" ] && [ ! -L "$s" ] && [ ! -L "${s%/*}" ]; then set -- "$@" "./$a"; fi
+done
+SH
+  printf 'exec tar --create --gzip --file - --numeric-owner --acls --xattrs --hard-dereference --exclude=./pages/staging'
+  local b
+  for b in $SCRATCH_BUILD; do printf ' "--exclude=./scratch/*/%s"' "$b"; done
+  printf ' --warning=no-file-changed --warning=no-file-removed --files-from /dev/null "$@"\n'
+}
 # The tool homes of a computer run's HOME (agent's computer design 3.2), left out of every backup:
 # what an agent installed, reinstallable. `.local` holds `.local/share/mise` and `.local/bin`. Of
 # `.cargo` only what cargo downloads and builds: its config and credentials.toml (a sign-in file,
@@ -241,16 +276,15 @@ volume_backup() {
       --exclude='./db-restore-copy.*' \
       --exclude=./db \
       --exclude='./db.before-restore-*' \
+      --exclude='./orphaned-before-restore-*' \
+      --exclude='./restore-stage.*' \
       ${excl[@]+"${excl[@]}"} \
       --warning=no-file-changed --warning=no-file-removed \
       -C /var/lib/polvo . >"$work/data.tar.gz" || rc=$?
   else
-    # The entries of USER_DATA that exist (a new install has none of them), each by name: tar
-    # refuses a name that is missing, and an empty list is an empty archive.
-    log "archiving the user data in the volume $vol ($USER_DATA)"
-    # shellcheck disable=SC2016,SC2086 # the script is the container's; USER_DATA is fixed words
-    "$docker" run --rm --network none --entrypoint sh "${ro[@]}" "$img" -c \
-      'cd /var/lib/polvo || exit 2; n=$#; while [ "$n" -gt 0 ]; do f=$1; shift; n=$((n - 1)); if [ -e "$f" ] || [ -L "$f" ]; then set -- "$@" "./$f"; fi; done; exec tar --create --gzip --file - --numeric-owner --acls --xattrs --exclude=./pages/staging --warning=no-file-changed --warning=no-file-removed --files-from /dev/null "$@"' \
+    log "archiving the user data in the volume $vol ($USER_DATA, chat attachments)"
+    # shellcheck disable=SC2086 # USER_DATA is fixed words
+    "$docker" run --rm --network none --entrypoint sh "${ro[@]}" "$img" -c "$(user_data_script)" \
       sh $USER_DATA >"$work/data.tar.gz" || rc=$?
   fi
   case $rc in

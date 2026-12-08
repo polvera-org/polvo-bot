@@ -158,6 +158,8 @@ case $1 in
         case "$*" in
           *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.9.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
           *pg_dump*) printf 'PGDMP-stub'; exit 0 ;;
+          # The dump's table of contents: $S/pg-list, when a test writes one (its space schemas).
+          *"pg_restore --list"*) cat >/dev/null; cat "$S/pg-list" 2>/dev/null; exit 0 ;;
           *db-backup*) exit 0 ;;
           *"select count"* | *db-user-count*)
             if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
@@ -272,7 +274,8 @@ case $1 in
           prev=$a
         done
         mkdir -p "$S/volume"
-        script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g")
+        # Only root may give a folder to root: here it stays this user's.
+        script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g" -e 's|chown 0:0 |: chown 0:0 |g')
         sh -c "$script" "${"${args[@]}"}"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
@@ -2039,8 +2042,9 @@ test("backup: one 0600 archive, no secrets by default; --include-secrets adds ex
   // #342: the user data only, named one by one, read-only.
   assert.match(
     log(w),
-    /^docker run --rm --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 -c .* sh memory pages policy harness-state known_hosts$/m,
+    /^docker run --rm --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 -c /m,
   );
+  assert.match(log(w), / sh memory pages policy harness-state known_hosts scratch$/m);
   assert.doesNotMatch(log(w), /--entrypoint tar .*--create/);
   // --full: the whole volume, as before #342.
   clearLog(w);
@@ -2199,27 +2203,41 @@ function plant(w, files) {
     writeFileSync(p, f);
   }
 }
+/** The space the stub's SQLite copy holds (spaces/space_<LIVE>.db), and one it does not. */
+const LIVE = "0123456789abcdef0123456789abcdef";
+const GONE = "fedcba9876543210fedcba9876543210";
 /** #342: what a default backup keeps (the user data that cannot be rebuilt)... */
 const USER_DATA_FILES = [
-  "memory/0a1b/ori/notes.md",
-  "memory/0a1b/shared/team.md",
-  "pages/spaces/0a1b/site/v1/index.html",
-  "policy/0a1b/permission-rules.json",
-  "harness-state/0a1b/cursor/chats.json",
+  `memory/${LIVE}/ori/notes.md`,
+  `memory/${LIVE}/shared/team.md`,
+  `pages/spaces/${LIVE}/site/v1/index.html`,
+  `policy/${LIVE}/permission-rules.json`,
+  `harness-state/${LIVE}/cursor/chats.json`,
   "known_hosts",
+  `scratch/${LIVE}/s2/report.md`,
+  `scratch/${LIVE}/s2/app/src/main.rs`,
+  `checkouts/${LIVE}/s1/.polvo/attachments/m1/a.png`,
 ];
-/** ...and what it leaves out: rebuilt, fetched again, or about this disk only. */
+/** ...the build output and caches in scratch folders it leaves out... */
+const SCRATCH_BUILD_FILES = [
+  `scratch/${LIVE}/s2/app/node_modules/x/index.js`,
+  `scratch/${LIVE}/s2/app/target/debug/app`,
+  `scratch/${LIVE}/s2/.cache/pip/x`,
+  `scratch/${LIVE}/s2/.npm/_cacache/x`,
+  `scratch/${LIVE}/s2/.venv/bin/python`,
+  `scratch/${LIVE}/s2/py/__pycache__/m.pyc`,
+];
+/** ...and the rest it leaves out: rebuilt, fetched again, or about this disk only. */
 const LEFT_OUT_FILES = [
-  "agent-home/0a1b/agents/ori/app/target/debug/app",
-  "agent-home/0a1b/agents/ori/app/node_modules/x/index.js",
-  "agent-home/0a1b/agents/ori/download.zip",
-  "agent-home/0a1b/.cache/pip/x",
-  "agent-home/0a1b/.npm/_cacache/x",
-  "agent-home/0a1b/.rustup/toolchains/x",
-  "agent-home/0a1b/.claude/projects/x.jsonl",
-  "checkouts/0a1b/s1/README.md",
-  "repos/0a1b/w.git/HEAD",
-  "scratch/0a1b/s2/x",
+  `agent-home/${LIVE}/agents/ori/app/target/debug/app`,
+  `agent-home/${LIVE}/agents/ori/app/node_modules/x/index.js`,
+  `agent-home/${LIVE}/agents/ori/download.zip`,
+  `agent-home/${LIVE}/.cache/pip/x`,
+  `agent-home/${LIVE}/.npm/_cacache/x`,
+  `agent-home/${LIVE}/.rustup/toolchains/x`,
+  `agent-home/${LIVE}/.claude/projects/x.jsonl`,
+  `checkouts/${LIVE}/s1/README.md`,
+  `repos/${LIVE}/w.git/HEAD`,
   "untrusted-cache/0a1b2c/turbo/x",
   "untrusted/r1/home/x",
   "runs/r1/x",
@@ -2229,10 +2247,11 @@ const LEFT_OUT_FILES = [
   "pages/staging/u1/x",
   "held-uids.jsonl",
 ];
+const orphanedDirs = (w) => readdirSync(path.join(w.state, "volume")).filter((f) => f.startsWith("orphaned-before-restore-"));
 
 test("#342: a default backup holds the database and the user data only; build output, caches, agent homes, checkouts and mirrors are left out", async () => {
   const w = await installed();
-  plant(w, [...USER_DATA_FILES, ...LEFT_OUT_FILES]);
+  plant(w, [...USER_DATA_FILES, ...SCRATCH_BUILD_FILES, ...LEFT_OUT_FILES]);
   const a = path.join(w.base, "a.tar");
   let r = polvo(w, ["backup", a]);
   assert.equal(r.code, 0, r.all);
@@ -2241,15 +2260,28 @@ test("#342: a default backup holds the database and the user data only; build ou
   const manifest = manifestOf(a);
   assert.match(manifest, /^format=polvo-volume-backup\/2$/m);
   assert.match(manifest, /^scope=data$/m);
-  // --full keeps the rest, as before #342.
+  // Hard links are stored as the files they are (a restore refuses a link entry).
+  assert.match(log(w), /--hard-dereference/);
+  // An attachments folder reached through a link is not followed.
+  const vol = path.join(w.state, "volume");
+  mkdirSync(path.join(vol, "elsewhere/attachments"), { recursive: true });
+  writeFileSync(path.join(vol, "elsewhere/attachments/secret"), "x");
+  mkdirSync(path.join(vol, `checkouts/${LIVE}/s4`), { recursive: true });
+  symlinkSync(path.join(vol, "elsewhere"), path.join(vol, `checkouts/${LIVE}/s4/.polvo`));
+  const linked = path.join(w.base, "linked.tar");
+  assert.equal(polvo(w, ["backup", linked]).code, 0);
+  assert.deepEqual(dataFiles(linked), [...USER_DATA_FILES].sort());
+  // --full keeps the rest, as before #342, but never a restore's leftovers.
+  plant(w, [`orphaned-before-restore-20260101T000000Z/agent-home/${GONE}/x`, "restore-stage.20260101T000000Z.1/memory/x"]);
   const full = path.join(w.base, "full.tar");
   assert.equal(polvo(w, ["backup", full, "--full"]).code, 0);
   const inFull = dataFiles(full);
-  for (const f of [...USER_DATA_FILES, "agent-home/0a1b/agents/ori/app/target/debug/app", "checkouts/0a1b/s1/README.md", "repos/0a1b/w.git/HEAD", "held-uids.jsonl"])
+  for (const f of [...USER_DATA_FILES, `agent-home/${LIVE}/agents/ori/app/target/debug/app`, `checkouts/${LIVE}/s1/README.md`, `repos/${LIVE}/w.git/HEAD`, "held-uids.jsonl"])
     assert.ok(inFull.includes(f), `${f} is missing from a full backup`);
+  assert.deepEqual(inFull.filter((f) => /^(orphaned-before-restore-|restore-stage\.)/.test(f)), []);
   // A new install has none of the user data yet: the backup works, its data archive empty.
-  for (const top of ["memory", "pages", "policy", "harness-state", "known_hosts"])
-    rmSync(path.join(w.state, "volume", top), { recursive: true });
+  for (const top of ["memory", "pages", "policy", "harness-state", "known_hosts", "scratch", "checkouts"])
+    rmSync(path.join(vol, top), { recursive: true });
   const empty = path.join(w.base, "empty.tar");
   r = polvo(w, ["backup", empty]);
   assert.equal(r.code, 0, r.all);
@@ -2259,81 +2291,160 @@ test("#342: a default backup holds the database and the user data only; build ou
 test("#342: restoring a default backup puts the database and the user data back and leaves agent homes, checkouts and mirrors as they are", async () => {
   const w = await installed({ postgres: false });
   const vol = path.join(w.state, "volume");
-  plant(w, [...USER_DATA_FILES, ...LEFT_OUT_FILES]);
+  const extra = [`checkouts/${LIVE}/s3/.polvo/attachments/m/c.png`, `checkouts/${LIVE}/s9/.polvo/attachments/m/d.png`];
+  plant(w, [...USER_DATA_FILES, ...SCRATCH_BUILD_FILES, ...LEFT_OUT_FILES, ...extra]);
   const a = path.join(w.base, "a.tar");
   assert.equal(polvo(w, ["backup", a]).code, 0);
-  // After the backup: memory changed and added to, a new page version, new build output, a new
-  // checkout, known_hosts gone.
-  writeFileSync(path.join(vol, "memory/0a1b/ori/notes.md"), "changed");
-  const laterData = ["memory/0a1b/ori/later.md", "pages/spaces/0a1b/site/v2/index.html"];
-  const laterRest = ["agent-home/0a1b/agents/ori/app/target/debug/app2", "checkouts/0a1b/s3/x"];
+  // After the backup: memory changed and added to, a new page version, a new attachment, new
+  // build output, a new checkout, known_hosts gone, the checkout s9 removed, and in s3 an agent
+  // swapped .polvo for a link to a folder outside it.
+  writeFileSync(path.join(vol, `memory/${LIVE}/ori/notes.md`), "changed");
+  writeFileSync(path.join(vol, `checkouts/${LIVE}/s1/README.md`), "changed");
+  const laterData = [`memory/${LIVE}/ori/later.md`, `pages/spaces/${LIVE}/site/v2/index.html`, `checkouts/${LIVE}/s1/.polvo/attachments/m2/b.png`];
+  const laterRest = [`agent-home/${LIVE}/agents/ori/app/target/debug/app2`, `checkouts/${LIVE}/s5/x`];
   plant(w, [...laterData, ...laterRest]);
   rmSync(path.join(vol, "known_hosts"));
+  rmSync(path.join(vol, `checkouts/${LIVE}/s9`), { recursive: true });
+  rmSync(path.join(vol, `checkouts/${LIVE}/s3/.polvo`), { recursive: true });
+  mkdirSync(path.join(vol, "elsewhere"));
+  symlinkSync(path.join(vol, "elsewhere"), path.join(vol, `checkouts/${LIVE}/s3/.polvo`));
   writeFileSync(path.join(w.state, "accounts"), "1\n");
   const r = polvo(w, ["restore", a, "--force", "--yes"]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /Restored 2 database files/);
   assert.match(r.all, /agent homes, checkouts, mirrors and the rest of the volume stay as they are/);
   assert.doesNotMatch(r.all, /must be signed in again/);
-  // The user data is as it was at the backup.
+  // The user data is as it was at the backup, the attachments in their checkout included.
   for (const f of USER_DATA_FILES)
     assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} is not as it was at the backup`);
   for (const f of laterData) assert.ok(!existsSync(path.join(vol, f)), `${f} outlived the restore`);
+  // Scratch folders are replaced like the rest of the user data: their build output goes.
+  for (const f of SCRATCH_BUILD_FILES) assert.ok(!existsSync(path.join(vol, f)), `${f} outlived the restore`);
   // The rest of the volume is as it was before the restore, what came after the backup included
   // (unfinished page uploads go with pages/).
   for (const f of [...LEFT_OUT_FILES.filter((f) => !f.startsWith("pages/")), ...laterRest])
     assert.ok(existsSync(path.join(vol, f)), `${f} was removed by the restore`);
+  assert.equal(readFileSync(path.join(vol, `checkouts/${LIVE}/s1/README.md`), "utf8"), "changed");
+  // Attachments whose checkout is gone, or reached through a link, are not written there: they
+  // are kept in the orphaned folder, root's alone.
+  assert.deepEqual(readdirSync(path.join(vol, "elsewhere")), []);
+  assert.ok(!existsSync(path.join(vol, `checkouts/${LIVE}/s9`)), "a removed checkout came back");
+  const [orph] = orphanedDirs(w);
+  assert.ok(orph, "no orphaned folder");
+  assert.equal(mode(path.join(vol, orph)), 0o700);
+  assert.ok(existsSync(path.join(vol, orph, `attachments/${LIVE}/s3/m/c.png`)));
+  assert.ok(existsSync(path.join(vol, orph, `attachments/${LIVE}/s9/m/d.png`)));
+  assert.match(r.all, new RegExp(`kept: attachments/${LIVE}/s9`));
+  assert.ok(!readdirSync(vol).some((f) => f.startsWith("restore-stage.")), "the staging folder was left");
   // The safety backup taken first is of the same scope: it holds what the restore replaces.
   const safety = spawnSync("/bin/sh", ["-c", `ls "$1"/backups/pre-restore-*.tar`, "sh", w.dir], { encoding: "utf8" }).stdout.trim();
   assert.ok(safety, "no safety backup");
   assert.match(manifestOf(safety), /^scope=data$/m);
 });
 
+test("#342: a default restore moves the folders of spaces the restored database does not have out of reach", async () => {
+  for (const postgres of [false, true]) {
+    const w = await installed({ postgres });
+    const vol = path.join(w.state, "volume");
+    // On Postgres the spaces are the dump's schemas (pg_restore --list).
+    writeFileSync(path.join(w.state, "pg-list"), `;\n; Archive created at x\n212; 2615 16386 SCHEMA - space_${LIVE} polvo\n`);
+    const gone = [`agent-home/${GONE}/.ssh/id_ed25519`, `repos/${GONE}/w.git/HEAD`, `checkouts/${GONE}/s/a.txt`];
+    const kept = [`agent-home/${LIVE}/notes.txt`, `repos/${LIVE}/w.git/HEAD`, `checkouts/${LIVE}/s/a.txt`, "agent-home/not-a-space/x"];
+    plant(w, [...gone, ...kept]);
+    const a = path.join(w.base, "a.tar");
+    assert.equal(polvo(w, ["backup", a]).code, 0);
+    const r = polvo(w, ["restore", a, "--yes"]);
+    assert.equal(r.code, 0, `${postgres}: ${r.all}`);
+    assert.match(r.all, /folders in repos\/, checkouts\/ and agent-home\/ of spaces the backup's database does not have/);
+    const [orph] = orphanedDirs(w);
+    assert.ok(orph, `${postgres}: no orphaned folder`);
+    assert.equal(mode(path.join(vol, orph)), 0o700);
+    for (const f of gone) {
+      assert.ok(!existsSync(path.join(vol, f)), `${postgres}: ${f} stayed in place`);
+      assert.ok(existsSync(path.join(vol, orph, f)), `${postgres}: ${f} is not in ${orph}`);
+    }
+    for (const f of kept) assert.ok(existsSync(path.join(vol, f)), `${postgres}: ${f} was moved`);
+    assert.match(r.all, new RegExp(`folders of spaces the restored database does not have, /var/lib/polvo/${orph}`));
+  }
+});
+
 test("#342: a full backup restores the whole volume as before, and its safety backup is full too", async () => {
   const w = await installed({ postgres: false });
   const vol = path.join(w.state, "volume");
-  plant(w, [...USER_DATA_FILES, "agent-home/0a1b/agents/ori/notes.txt", "checkouts/0a1b/s1/README.md"]);
+  plant(w, [...USER_DATA_FILES, `agent-home/${LIVE}/agents/ori/notes.txt`, `checkouts/${LIVE}/s1/README.md`]);
   const a = path.join(w.base, "a.tar");
   assert.equal(polvo(w, ["backup", a, "--full"]).code, 0);
-  plant(w, ["agent-home/0a1b/agents/ori/later.txt"]);
+  plant(w, [`agent-home/${LIVE}/agents/ori/later.txt`]);
   rmSync(path.join(vol, "checkouts"), { recursive: true });
   writeFileSync(path.join(w.state, "accounts"), "1\n");
   const r = polvo(w, ["restore", a, "--force", "--yes"]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.all, /EMPTY the volume/);
-  for (const f of [...USER_DATA_FILES, "agent-home/0a1b/agents/ori/notes.txt", "checkouts/0a1b/s1/README.md"])
+  for (const f of [...USER_DATA_FILES, `agent-home/${LIVE}/agents/ori/notes.txt`, `checkouts/${LIVE}/s1/README.md`])
     assert.ok(existsSync(path.join(vol, f)), `${f} was not restored`);
-  assert.ok(!existsSync(path.join(vol, "agent-home/0a1b/agents/ori/later.txt")), "a full restore kept a file the backup does not have");
+  assert.ok(!existsSync(path.join(vol, `agent-home/${LIVE}/agents/ori/later.txt`)), "a full restore kept a file the backup does not have");
   const safety = spawnSync("/bin/sh", ["-c", `ls "$1"/backups/pre-restore-*.tar`, "sh", w.dir], { encoding: "utf8" }).stdout.trim();
   assert.ok(safety, "no safety backup");
   assert.match(manifestOf(safety), /^scope=full$/m);
-  assert.ok(dataFiles(safety).includes("agent-home/0a1b/agents/ori/later.txt"), "the safety backup of a full restore is not full");
+  assert.ok(dataFiles(safety).includes(`agent-home/${LIVE}/agents/ori/later.txt`), "the safety backup of a full restore is not full");
 });
 
-test("#342: restore refuses a default backup whose data archive holds more than the user data, and a scope its format never has", async () => {
+test("#342: restore refuses a default backup whose data archive holds more than the user data, a link, the volume's top, or a scope its format never has", async () => {
   const w = await installed({ postgres: false });
   plant(w, USER_DATA_FILES);
   const a = path.join(w.base, "a.tar");
   assert.equal(polvo(w, ["backup", a]).code, 0);
   const list = ["manifest", "sqlite.tar", "data.tar.gz"];
-  const evil = repack(
-    w,
-    a,
-    "evil",
-    (d) => {
-      const inner = path.join(d, "inner");
-      mkdirSync(path.join(inner, "agent-home/0a1b"), { recursive: true });
-      spawnSync("tar", ["-xzf", path.join(d, "data.tar.gz"), "-C", inner]);
-      writeFileSync(path.join(inner, "agent-home/0a1b/.bashrc"), "x");
-      spawnSync("tar", ["-czf", path.join(d, "data.tar.gz"), "-C", inner, "."], {
-        env: { ...process.env, COPYFILE_DISABLE: "1" },
-      });
-    },
-    list,
-  );
-  let r = polvo(w, ["restore", evil, "--yes"]);
-  assert.equal(r.code, 1, r.all);
-  assert.match(r.all, /holds "agent-home", which a backup of the database and user data does not have; not using it/);
+  /** The backup with its data archive packed from `build(inner)`, which returns tar's paths. */
+  const craft = (name, build) =>
+    repack(
+      w,
+      a,
+      name,
+      (d) => {
+        const inner = path.join(d, "inner");
+        mkdirSync(inner);
+        spawnSync("tar", ["-xzf", path.join(d, "data.tar.gz"), "-C", inner]);
+        const paths = build(inner);
+        const t = spawnSync("tar", ["-czf", path.join(d, "data.tar.gz"), "-C", inner, ...paths], {
+          env: { ...process.env, COPYFILE_DISABLE: "1" },
+        });
+        assert.equal(t.status, 0, t.stderr?.toString());
+      },
+      list,
+    );
+  const put = (inner, f, body = "x") => {
+    mkdirSync(path.dirname(path.join(inner, f)), { recursive: true });
+    writeFileSync(path.join(inner, f), body);
+  };
+  const cases = [
+    ["home", (i) => (put(i, `agent-home/${LIVE}/.bashrc`), ["./memory", "./agent-home"]), /holds "agent-home", which a backup of the database and user data does not have/],
+    ["checkout", (i) => (put(i, `checkouts/${LIVE}/s1/README.md`), ["./memory", `./checkouts/${LIVE}/s1/README.md`]), /holds "checkouts", which a backup of the database and user data does not have/],
+    ["top", () => ["."], /holds the volume's top folder/],
+    [
+      "hardlink",
+      (i) => {
+        put(i, "memory/h1");
+        spawnSync("ln", [path.join(i, "memory/h1"), path.join(i, "memory/h2")]);
+        return ["./memory"];
+      },
+      /holds a hard link, a device or a link where none belongs/,
+    ],
+    [
+      "attachment-link",
+      (i) => {
+        const d = path.join(i, `checkouts/${LIVE}/s1/.polvo/attachments`);
+        symlinkSync("/etc/passwd", path.join(d, "l"));
+        return ["./memory", `./checkouts/${LIVE}/s1/.polvo/attachments`];
+      },
+      /holds a hard link, a device or a link where none belongs/,
+    ],
+  ];
+  for (const [name, build, re] of cases) {
+    const r = polvo(w, ["restore", craft(name, build), "--yes"]);
+    assert.equal(r.code, 1, `${name}: ${r.all}`);
+    assert.match(r.all, re, name);
+  }
   assert.doesNotMatch(log(w), /stop workspace test-db/);
   const scope = (name, from, to) =>
     repack(
@@ -2351,7 +2462,7 @@ test("#342: restore refuses a default backup whose data archive holds more than 
     ["none2", /^scope=data\n/m, ""],
     ["data1", /^format=polvo-volume-backup\/2$/m, "format=polvo-volume-backup/1"],
   ]) {
-    r = polvo(w, ["restore", scope(name, from, to), "--yes"]);
+    const r = polvo(w, ["restore", scope(name, from, to), "--yes"]);
     assert.equal(r.code, 1, `${name}: ${r.all}`);
     assert.match(r.all, /which no polvo backup has; not using it/, name);
   }
@@ -2360,8 +2471,15 @@ test("#342: restore refuses a default backup whose data archive holds more than 
 
 test("#342: backup.sh and restore.sh name the same user data", () => {
   const list = (f) => readFileSync(path.join(ROOT, "deploy/workspace", f), "utf8").match(/^USER_DATA="([^"]*)"$/m)?.[1];
-  assert.equal(list("backup.sh"), "memory pages policy harness-state known_hosts");
+  assert.equal(list("backup.sh"), "memory pages policy harness-state known_hosts scratch");
   assert.equal(list("restore.sh"), list("backup.sh"));
+});
+
+test("#342: the warnings before data is deleted point at polvo backup --full, which keeps all of it", () => {
+  const text = (f) => readFileSync(path.join(ROOT, "deploy/workspace", f), "utf8");
+  assert.match(text("install.sh"), /cannot be used again; a backup file made with polvo backup --full/);
+  assert.doesNotMatch(text("install.sh"), /made with polvo backup is the way to keep the data/);
+  assert.equal((text("polvo").match(/^Backups made with polvo backup are files and are not touched\. A default one holds the database and user data; to keep\nthe agent homes, checkouts and mirrors too, take polvo backup --full first\.$/gm) ?? []).length, 2);
 });
 
 test("restore: refuses onto an install with an account without --force; with --force backs it up first", async () => {
@@ -2591,7 +2709,8 @@ test("SQLite restore: db-user-count guards an install in use; db-restore loads t
     /compose .* run --rm --no-deps -T workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-restore \/var\/lib\/polvo\/db-restore-copy\.\S+$/m,
   );
   // #342: a default backup replaces the user data it holds, nothing else of the volume.
-  assert.match(l, /^docker run --rm -i --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo \S+ -c .* sh data memory pages policy harness-state known_hosts$/m);
+  assert.match(l, /^docker run --rm -i --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo \S+ -c /m);
+  assert.match(l, / sh data restore-stage\.\S+ orphaned-before-restore-\S+ memory pages policy harness-state known_hosts scratch -- 0123456789abcdef0123456789abcdef$/m);
   assert.match(r.all, /the database as it was, \/var\/lib\/polvo\/db\.before-restore-20261125T000000Z in the volume polvo-ws_data/);
   assert.ok(
     spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-restore-*.tar`]).status === 0,

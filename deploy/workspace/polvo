@@ -1179,7 +1179,8 @@ Deleting the data cannot be undone. Lost for good:
                 saved login (Claude token, Cursor key, GitHub, Slack), encrypted
   $DATA_VOLUME     every space's repositories and checkouts, memory, published pages, agent homes
   $HARNESS_VOLUME  the installed Claude Code and Cursor CLIs (only these can be installed again)
-Backups made with polvo backup are files and are not touched.
+Backups made with polvo backup are files and are not touched. A default one holds the database and user data; to keep
+the agent homes, checkouts and mirrors too, take polvo backup --full first.
 EOF
     else
       cat >&2 <<EOF
@@ -1189,7 +1190,8 @@ Deleting the data cannot be undone. Lost for good:
                 and every saved login (Claude token, Cursor key, GitHub, Slack), encrypted; and
                 every space's repositories and checkouts, memory, published pages, agent homes
   $HARNESS_VOLUME  the installed Claude Code and Cursor CLIs (only these can be installed again)
-Backups made with polvo backup are files and are not touched.
+Backups made with polvo backup are files and are not touched. A default one holds the database and user data; to keep
+the agent homes, checkouts and mirrors too, take polvo backup --full first.
 EOF
     fi
     if [ "$yes" -eq 1 ]; then
