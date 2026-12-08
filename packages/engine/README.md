@@ -309,10 +309,23 @@ with 403, then the key's `config.proxy.allowedRoutes` or the provider's defaults
 `CREDENTIAL_PROXY_DEFAULTS` unless the key's `config.proxy` sets its own (200 requests a run, 60 a
 minute, 8 at a time, 32 MiB bodies, an optional OpenRouter spend cap); then the S-01 upstream rules
 (`https`, DNS once, public addresses only, pinned lookup, client auth headers dropped). Redirects are
-never followed. OpenRouter's `usage.cost` (JSON and SSE) goes to `RunMeter.addTool`. Each decision is
-an `EgressDecision` (`run_egress`); the first use per run, key and host is a `credential.proxy_use`
-audit row. Grants are revoked at run end. `POLVO_MODEL_PROXY=off` leaves `/cred/…` served. Which
-runs get it, and the residual risks: [docs/security.md](../../docs/security.md#the-credential-proxy-an-inference-key-used-never-held).
+never followed. OpenRouter's `usage.cost` (JSON and SSE) goes to `RunMeter.addTool` and the run's
+`tool_cost_microusd`; a billed answer whose cost was not read reaches `onUsage` with a null cost
+(the chat says so once per key; a key with a spend cap then refuses). Each decision is an
+`EgressDecision` (`run_egress`); the first use per run, key and host is a `credential.proxy_use`
+audit row.
+
+`src/runs/credential-proxy.ts` issues a run's grants in `buildRequest` (`grantRunCredentials`):
+the keys of `scope.grants.credentials`, newest per provider, minus providers whose variables the
+harness keeps (`Harness.reservedEnv`) or the run's env already sets; never for an untrusted run or
+a short ask; nothing when the proxy is down. The variables go into the run's env but not its
+`extraEnv`, so a helper gets its own grant's, not its caller's. `req.credentialProxy` names the
+proxy for a sandbox's port forward; `runContext` gets one line per key (`proxiedKeysBlock`).
+`closeNetwork` revokes them (before a fresh-chat retry too): tokens refused at once, an OpenRouter
+answer in flight still read for its cost for at most `CREDENTIAL_REVOKE_GRACE_MS`, which the run's
+end waits for (`Active.credentialsSettled`) before its last checkpoint. `POLVO_MODEL_PROXY=off`
+still starts the listener for `/cred/…`. Which runs get it, and the residual risks:
+[docs/security.md](../../docs/security.md#the-credential-proxy-an-inference-key-used-never-held).
 
 ### Decisions made in implementation
 

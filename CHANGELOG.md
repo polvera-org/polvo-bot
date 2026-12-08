@@ -77,6 +77,15 @@
   which hold a token for one run: an agent never sees the key itself.
   [docs/security.md](docs/security.md#the-credential-proxy-an-inference-key-used-never-held) has
   the proxy's rules and what stays open (#393).
+- **Agents use their granted OpenRouter and OpenAI keys without ever holding them.** An agent's
+  runs (standard and computer, network on or off) now get `OPENROUTER_BASE_URL`,
+  `OPENROUTER_API_BASE` and `OPENROUTER_API_KEY`, or the `OPENAI_` three, for a key ticked for it:
+  a base URL on polvo's loopback proxy and a token for that run only. The proxy adds the real key
+  for the key's domains, and the agent's prompt gets one line per key. What a run spends through
+  OpenRouter counts toward its budget, each request shows in the run's network details, and the
+  first use of a key per run is in the audit log. An answer whose cost could not be read is said so
+  in the chat, and a key's spend cap is soft. Codex runs get no `OPENAI_` variables, and pi runs
+  none, as both keep those for themselves. Untrusted runs and short asks get none (#394).
 
 ### Server install
 

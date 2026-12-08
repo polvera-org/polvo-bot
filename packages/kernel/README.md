@@ -175,13 +175,14 @@ interface Harness {
   billing?: HarnessBilling;                         // the owner's declaration, read every run
   approvals?: "ask" | "auto";                       // the same: who answers the agent's permission requests
   ownLoginAutonomy?: boolean;                       // the same: no model-proxy route, and the sign-in in use is the space's own or a stored key
+  reservedEnv?: readonly string[];                  // env names it keeps for its own sign-in or removes from its commands
   permissionToolFor?(req: RunRequest): boolean;     // per run: offered the MCP `permission` tool (default: capabilities.permissionPrompt)
   withUpstreamAuth?<T>(fn: (auth: UpstreamAuth) => T | Promise<T>): Promise<T | null>;  // lends model-proxy upstream auth
   contractVersion?: number;                         // checked against HARNESS_CONTRACT_VERSION when set
 }
 ```
 
-`billing` and `approvals` come from the plugin's settings (often getters) and are read at the start of every run; `checkHarness` refuses a value outside `BILLING_MODES` or `APPROVAL_MODES`. `approvals` absent means `ask`: every permission request goes to the owner or a stored rule. `auto`: the adapter may allow what the run's own walls already confine, and records each one (`RunPermissions.allowed`, notice `auto_approved`). `ownLoginAutonomy`, for a harness with no model-proxy route (Codex, Antigravity): `true` (the sign-in in use is the space's own or a stored key) lets the engine's "Work without asking" gate pass its runs without a proxy grant, its agent then holding (and able to copy) that sign-in; `false` means another sign-in is in use and its runs ask as usual; absent, the harness never runs this way. `checkHarness` refuses a non-boolean.
+`billing` and `approvals` come from the plugin's settings (often getters) and are read at the start of every run; `checkHarness` refuses a value outside `BILLING_MODES` or `APPROVAL_MODES`. `approvals` absent means `ask`: every permission request goes to the owner or a stored rule. `auto`: the adapter may allow what the run's own walls already confine, and records each one (`RunPermissions.allowed`, notice `auto_approved`). `ownLoginAutonomy`, for a harness with no model-proxy route (Codex, Antigravity): `true` (the sign-in in use is the space's own or a stored key) lets the engine's "Work without asking" gate pass its runs without a proxy grant, its agent then holding (and able to copy) that sign-in; `false` means another sign-in is in use and its runs ask as usual; absent, the harness never runs this way. `checkHarness` refuses a non-boolean. `reservedEnv` names the variables the harness reads for its own sign-in or removes from its agent's commands (Codex: `OPENAI_API_KEY`); the engine then offers no granted key through the credential proxy whose variables it names (#394). `checkHarness` refuses anything but a list of variable names.
 
 **Capabilities.** The router, the composer and the budget code branch on these, so they must be true.
 
@@ -231,6 +232,7 @@ interface Harness {
 | `fork?` | Resume only, for a harness with `capabilities.fork`: continue a copy of the conversation without changing the original |
 | `profile?` | `standard` (default) or `untrusted` (requires `capabilities.untrusted`) |
 | `modelProxy?` | `{ url, token }` or null: when set, the adapter points the CLI at the engine's model proxy |
+| `credentialProxy?` | `{ url }` or null: set when `env` holds credential proxy variables for granted keys (#394); a sandbox launcher forwards its port even without `modelProxy` |
 | `autonomy?` | Set only by the engine's fail-closed gate (requires `capabilities.autonomy`): skips the harness's own permission prompts |
 | `computer?` | `{ box, credential }` or null: set only by the engine's gate on top of `autonomy` for a computer run |
 | `processLimits?` | Per-process limits (`processes`, `dataBytes`, `fileBytes`, `openFiles`), applied by the local launcher for run users on Linux |
