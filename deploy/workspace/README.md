@@ -1430,7 +1430,8 @@ version), and writes its progress and result to `/var/lib/polvo-update/status.js
 `state` `running`, then `succeeded`, `rolled_back` (exit 12), `refused` (13, 14, or a bad request)
 or `failed`; `step` (`resolve`, `backup`, `fetch`, `pull`, `start`, `verify`, `rollback`); the
 `from` and `to` versions; whether the signature was `verified`; a `message`; `exitCode`; and the
-last 40 lines of its output. While it runs, `/var/lib/polvo-update/.holder` names its pid; a
+last 40 lines of its output. Each write is made in `/var/lib/polvo-update/.requests` and renamed
+in, so the container, which reads the folder, never sees a temporary file there. While it runs, `/var/lib/polvo-update/.holder` names its pid; a
 request that arrives meanwhile waits for the next start. A run that stops half-way (killed, past
 the service's 60 minute limit, or the machine went down) would leave the status at `running`:
 `polvo update-request --recover`, the service's `ExecStopPost` and its run at boot (the service is
