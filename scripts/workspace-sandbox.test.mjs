@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -217,7 +218,7 @@ const REAL_TOOLS = [
   "bash", "sh", "env", "cat", "sed", "awk", "grep", "tr", "cut", "head", "tail", "mkdir",
   "mktemp", "chmod", "mv", "cp", "rm", "ls", "date", "sleep", "shasum", "sha256sum", "tar",
   "gzip", "dirname", "basename", "wc", "sort", "readlink", "cmp", "find", "touch", "printf",
-  "kill", "tee",
+  "kill", "tee", "stat", "iconv",
 ];
 let toolsDir;
 function realTools() {
@@ -286,6 +287,7 @@ SANDCRAB_ARCHIVE=${scVersion ? `sandcrab-${scVersion}-x86_64-unknown-linux-gnu.t
 SANDCRAB_SHA256=${scSha ?? ""}
 }
 printf 'install.sh %s\\n' "$*" >>"$STUB_STATE/log"
+[ ! -f "$STUB_STATE/install-says" ] || cat "$STUB_STATE/install-says"
 [ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\\n' "$(sed -n 's/^  "step": "\\(.*\\)",$/\\1/p' "$POLVO_STATUS_FILE")" >>"$STUB_STATE/log"
 dir="" v="" d="" fr=0
 while [ $# -gt 0 ]; do
@@ -1954,6 +1956,7 @@ test("update-request refuses, never echoing the request: a link, a linked folder
       },
     ],
   ];
+  const RESET = "systemctl reset-failed polvo-update.path && systemctl start polvo-update.path";
   for (const [name, make] of cases) {
     const w = helperWorld();
     make(w);
@@ -1961,7 +1964,16 @@ test("update-request refuses, never echoing the request: a link, a linked folder
     assert.equal(r.code, 1, `${name}: ${r.all}`);
     const st = statusOf(w);
     assert.equal(st.state, "refused", name);
+    assert.deepEqual([st.id, st.kind], [null, null], name);
+    if (/linked/.test(name)) {
+      // A linked folder is never followed, so its request stays: the message says how to start
+      // the path unit again once it is fixed (it stops after too many starts).
+      assert.equal(st.message, `The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: sudo ${RESET}`, name);
+      continue;
+    }
     assert.equal(st.message, "The update request was refused: it is not one this server accepts. Nothing was changed.", name);
+    // Consumed: the path unit does not start the service again and again.
+    assert.ok(!existsSync(path.join(reqDir(w), "request")), `${name}: the request stayed`);
     assert.ok(!readFileSync(statusPath(w), "utf8").includes(CANARY), `${name}: the status echoes the request`);
     assert.ok(!r.all.includes(CANARY), `${name}: the output echoes the request`);
     assert.doesNotMatch(log(w), /^install\.sh |^backup\.sh /m, name);
@@ -1973,6 +1985,8 @@ test("update-request refuses, never echoing the request: a link, a linked folder
   const r = helper(w, { POLVO_UPDATE_OWNER_UID: "12345" });
   assert.equal(r.code, 1, r.all);
   assert.equal(statusOf(w).state, "refused");
+  assert.ok(!existsSync(path.join(reqDir(w), "request")), "a request in a folder of the wrong owner stayed");
+  assert.match(r.all, /update request refused: the folder or the file is not owned by uid 12345/);
   assert.doesNotMatch(log(w), /^install\.sh /m);
   // A link is consumed without its target being touched.
   const l = helperWorld();
@@ -2209,4 +2223,88 @@ test("the polvo-update service fails a run it did not finish (ExecStopPost) and 
   const unit = readFileSync(path.join(ROOT, "deploy/workspace/polvo-update.service"), "utf8");
   assert.match(unit, /^ExecStopPost=\/usr\/local\/bin\/polvo update-request --recover$/m);
   assert.match(unit, /^WantedBy=multi-user\.target$/m);
+});
+
+test("update-request reads at most 1 KiB of the request, even when a link kept to it grows it after it was taken", () => {
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  const kept = path.join(at(w, "var/lib/polvo"), "kept");
+  linkSync(path.join(reqDir(w), "request"), kept);
+  const big = path.join(w.base, "big");
+  writeFileSync(big, "x".repeat(3 * 1024 * 1024));
+  // Right after the move, before the read: the container still holds the file by its other name.
+  const r = helper(w, { POLVO_UPDATE_TEST_AFTER_TAKE: `cat ${big} >>${kept}` });
+  assert.equal(r.code, 1, r.all);
+  assert.equal(statusOf(w).state, "refused");
+  assert.match(r.all, /update request refused: larger than 1024 bytes/);
+  assert.doesNotMatch(log(w), /^install\.sh |^backup\.sh /m);
+  // Taken into a root-private folder of the status folder, and nothing left there.
+  const taken = at(w, "var/lib/polvo-update/.requests");
+  assert.equal(mode(taken), 0o700);
+  assert.deepEqual(readdirSync(taken), []);
+});
+
+test("update-request refuses when its private folder is on another filesystem than the request, so the move is never a copy", () => {
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  const real = spawnSync("/bin/sh", ["-c", "command -v stat"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(
+    path.join(w.bin, "stat"),
+    `#!/bin/bash\nfor a; do case $a in *.requests*) echo 4242; exit 0 ;; esac; done\nexec ${real} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const r = helper(w);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /update request refused: \S+\.requests is not on the filesystem of \S+/);
+  assert.equal(statusOf(w).state, "refused");
+  assert.ok(!existsSync(path.join(reqDir(w), "request")), "the request stayed");
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+});
+
+test("update-request: verified only from install.sh's own signature line; status.json stays valid UTF-8 whatever the output holds", () => {
+  const run = (says) => {
+    const w = helperWorld();
+    writeFileSync(path.join(w.state, "install-says"), says);
+    request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+    const r = helper(w);
+    assert.equal(r.code, 0, r.all);
+    return w;
+  };
+  let w = run("    signature verified: SHA256SUMS was signed by .github/workflows/prerelease.yml on the branch v0.3.0 of polvera-org/polvo-bot\n");
+  assert.equal(statusOf(w).verified, true);
+  w = run("some tool: the signature verified: nothing at all\n");
+  assert.equal(statusOf(w).verified, null);
+  w = run("    WARN: NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked.\n");
+  assert.equal(statusOf(w).verified, false);
+  w = run(Buffer.concat([Buffer.from("bad bytes: "), Buffer.from([0xff, 0xfe, 0xc3]), Buffer.from(" end\n")]));
+  const raw = readFileSync(statusPath(w));
+  assert.doesNotThrow(() => new TextDecoder("utf-8", { fatal: true }).decode(raw));
+  assert.ok(statusOf(w).log.some((l) => /^bad bytes: +end$/.test(l)), statusOf(w).log);
+});
+
+test("upgrade takes POLVO_UPGRADE_INSTALLER only by the exact shape $DIR/.bridge.<6+ alnum>/install.sh, in a real folder: no .., no link", () => {
+  const evilBody = (w) => `#!/bin/bash\nprintf 'EVIL install.sh %s\\n' "$*" >>"${w.state}/log"\nexit 1\n`;
+  for (const shape of ["dotdot", "link", "short"]) {
+    const w = world();
+    release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+    const evil = path.join(w.base, "evil", "install.sh");
+    mkdirSync(path.dirname(evil), { recursive: true });
+    writeFileSync(evil, evilBody(w), { mode: 0o700 });
+    let x;
+    if (shape === "dotdot") {
+      mkdirSync(path.join(w.dir, ".bridge.abcdef"), { recursive: true });
+      x = path.join(w.dir, ".bridge.abcdef") + "/../../evil/install.sh";
+    } else if (shape === "link") {
+      symlinkSync(path.dirname(evil), path.join(w.dir, ".bridge.abcdef"));
+      x = path.join(w.dir, ".bridge.abcdef", "install.sh");
+    } else {
+      mkdirSync(path.join(w.dir, ".bridge.ab"), { recursive: true });
+      writeFileSync(path.join(w.dir, ".bridge.ab", "install.sh"), evilBody(w), { mode: 0o700 });
+      x = path.join(w.dir, ".bridge.ab", "install.sh");
+    }
+    const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv: { POLVO_UPGRADE_INSTALLER: x } });
+    assert.equal(r.code, 0, `${shape}: ${r.all}`);
+    assert.doesNotMatch(log(w), /^EVIL /m, shape);
+    assert.match(log(w), /^install\.sh --dir /m, shape);
+  }
 });

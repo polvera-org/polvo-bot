@@ -110,7 +110,16 @@ sha256_of() {
 # (status_set) without a JSON parser. Root 0644, written by rename in its own folder. Values are
 # validated tokens and polvo's own sentences, escaped here.
 json_string() {
-  printf '"%s"' "$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\t\n\r' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  printf '"%s"' "$(printf '%s' "$1" | utf8_only | LC_ALL=C tr -d '\000-\010\013-\037\177' | tr '\t\n\r' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+# utf8_only: stdin with every byte that is not valid UTF-8 dropped (a JSON reader would refuse it);
+# without iconv, every byte that is not ASCII.
+utf8_only() {
+  if command -v iconv >/dev/null 2>&1; then
+    iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true
+  else
+    LC_ALL=C tr -d '\200-\377'
+  fi
 }
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # status_set <file> <key> <JSON value> [<key> <JSON value>]...
@@ -788,6 +797,18 @@ pre_note() {
 }
 
 UPGRADE_USAGE="usage: polvo upgrade [version] [--digest sha256:...] [--no-backup] [--allow-unpinned], or polvo upgrade --branch vX.Y.Z [--sha <commit>] [--no-backup]"
+# bridge_installer <path>: the path is exactly $DIR/.bridge.<6 or more letters and digits>/install.sh
+# (compared as a literal prefix: no .., no other folder), its folder a real one (not a link) owned
+# by this install's owner, and the file a regular one.
+bridge_installer() {
+  local x=$1 rest
+  [ -n "$x" ] || return 1
+  rest=${x#"$DIR/.bridge."}
+  [ "$rest" != "$x" ] && [[ $rest =~ ^[A-Za-z0-9]{6,}/install\.sh$ ]] || return 1
+  [ -d "${x%/install.sh}" ] && [ ! -L "${x%/install.sh}" ] && [ "$(uid_of "${x%/install.sh}")" = "$(uid_of "$DIR")" ] || return 1
+  [ -f "$x" ] && [ ! -L "$x" ]
+}
+
 cmd_upgrade() {
   local new="" digest="" old=$VERSION old_digest=$DIGEST backup_file why="" no_backup=0 unpinned=0 from_release=0 extra=() branch="" sha="" by_branch=0 installer
   progress resolve
@@ -925,9 +946,7 @@ cmd_upgrade() {
   #    .bridge folder of this install dir, which that install.sh made and checked).
   progress fetch
   installer=$DIR/install.sh
-  case ${POLVO_UPGRADE_INSTALLER:-} in
-    "$DIR"/.bridge.*/install.sh) [ ! -f "$POLVO_UPGRADE_INSTALLER" ] || installer=$POLVO_UPGRADE_INSTALLER ;;
-  esac
+  if bridge_installer "${POLVO_UPGRADE_INSTALLER:-}"; then installer=$POLVO_UPGRADE_INSTALLER; fi
   if ! bash "$installer" --dir "$DIR" --version "$new" ${digest:+--digest "$digest"} \
     ${extra[@]+"${extra[@]}"} --yes --no-open --no-start --from-upgrade; then
     trap - INT TERM HUP
@@ -1897,9 +1916,12 @@ UPD_REQ_DIR=$UPD_DATA/ops/upgrade
 UPD_DIR=$HOST_ROOT/var/lib/polvo-update
 UPD_STATUS=$UPD_DIR/status.json
 UPD_HOLDER=$UPD_DIR/.holder
+UPD_TAKE=$UPD_DIR/.requests
 UPD_UNITS="polvo-update.path polvo-update.service"
 UPD_UNIT_DIR=$HOST_ROOT/etc/systemd/system
 UPD_REFUSED="The update request was refused: it is not one this server accepts. Nothing was changed."
+UPD_RESET="systemctl reset-failed polvo-update.path && systemctl start polvo-update.path"
+UPD_REFUSED_LINK="The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: sudo $UPD_RESET"
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 uid_of() { ls -nd -- "$1" 2>/dev/null | awk 'NR == 1 { print $3 }'; }
@@ -1939,31 +1961,68 @@ status_write() {
   mv "$tmp" "$UPD_STATUS"
 }
 
-# take_request <owner uid> <private copy>: moves the request out of the container's folder into a
-# root-private path, or fails. The folder is entered by its physical path and checked to be the
-# one expected (no link in the way), so the move cannot be pointed elsewhere while it runs.
+# take_request <owner uid> <private copy>: moves the request out of the container's folder into
+# the root-private folder $UPD_TAKE and keeps a copy of at most 1025 bytes of it, or fails with
+# TAKE_WHY: 1, refused and removed (so the path unit does not start the service again and again);
+# 2, refused and left where it is, because its folder is a link, which is never followed.
+# - The folder is entered by its physical path and checked to be the one expected, so the move
+#   cannot be pointed elsewhere while it runs; $UPD_TAKE must be on the same filesystem, so the
+#   move is a rename, never a copy of a file the container could make endless.
+# - The container may keep another link to the file, or hold it open, and grow it after any check:
+#   only a bounded copy (head -c) is read, and it must be 1024 bytes at most.
+# - A request that arrives while an upgrade runs is never taken here (cmd_update_request).
+TAKE_WHY=""
 take_request() {
-  local owner=$1 dest=$2 want p
-  want=$(cd -P "$UPD_DATA" && pwd -P)/ops/upgrade
+  local owner=$1 dest=$2 want p rc=0 size
+  TAKE_WHY=""
   for p in "$UPD_DATA/ops" "$UPD_REQ_DIR"; do
-    [ -d "$p" ] && [ ! -L "$p" ] || return 1
+    [ ! -L "$p" ] || { TAKE_WHY="$p is a link"; return 2; }
+    [ -d "$p" ] || { TAKE_WHY="$p is not a folder"; return 1; }
   done
+  mkdir -p "$UPD_TAKE"
+  [ -d "$UPD_TAKE" ] && [ ! -L "$UPD_TAKE" ] || die "$UPD_TAKE is not a folder"
+  chmod 0700 "$UPD_TAKE"
+  want=$(cd -P "$UPD_DATA" && pwd -P)/ops/upgrade
   (
-    cd -P "$UPD_REQ_DIR" || exit 1
-    [ "$(pwd -P)" = "$want" ] || exit 1
-    [ "$(uid_of .)" = "$owner" ] || exit 1
-    # One stat, no open: a regular file (not a link, a FIFO or a folder), its owner, at most 1024 bytes.
-    [ -n "$(find request -prune -type f -user "$owner" -size -1025c 2>/dev/null)" ] || {
-      # Refused, and still consumed, so the path unit does not start the service again and again.
-      mv -f -- request "$dest.refused" 2>/dev/null
-      exit 1
-    }
-    mv -f -- request "$dest"
-  ) || {
-    rm -rf -- "$dest.refused"
+    cd -P "$UPD_REQ_DIR" || exit 13
+    [ "$(pwd -P)" = "$want" ] || exit 13
+    # From here the folder is the real one: refusing removes the request by its name in it (a
+    # link is removed, never followed).
+    if [ "$(uid_of .)" != "$owner" ]; then rm -f -- request; exit 10; fi
+    # One stat, no open: a regular file (not a link, a FIFO or a folder), its owner, its size.
+    if [ -z "$(find request -prune -type f 2>/dev/null)" ]; then rm -f -- request; exit 11; fi
+    if [ -z "$(find request -prune -user "$owner" 2>/dev/null)" ]; then rm -f -- request; exit 10; fi
+    if [ -z "$(find request -prune -size -1025c 2>/dev/null)" ]; then rm -f -- request; exit 12; fi
+    if [ "$(stat -c %d -- "$UPD_TAKE" 2>/dev/null)" != "$(stat -c %d -- . 2>/dev/null)" ]; then rm -f -- request; exit 14; fi
+    mv -f -- request "$dest" || exit 11
+  ) || rc=$?
+  case $rc in
+    0) ;;
+    10) TAKE_WHY="the folder or the file is not owned by uid $owner"; return 1 ;;
+    11) TAKE_WHY="not a regular file"; return 1 ;;
+    12) TAKE_WHY="larger than 1024 bytes"; return 1 ;;
+    13) TAKE_WHY="the folder is not $want (a link in its path)"; return 2 ;;
+    14) TAKE_WHY="$UPD_TAKE is not on the filesystem of $UPD_REQ_DIR"; return 1 ;;
+    *) TAKE_WHY="cannot be taken"; return 1 ;;
+  esac
+  if [ "${POLVO_INSTALL_TEST:-}" = 1 ] && [ -n "${POLVO_UPDATE_TEST_AFTER_TAKE:-}" ]; then
+    bash -c "$POLVO_UPDATE_TEST_AFTER_TAKE"
+  fi
+  # The moved name is root's now; its inode is still the container's file.
+  if [ -L "$dest" ] || [ ! -f "$dest" ]; then
+    rm -f -- "$dest"
+    TAKE_WHY="not a regular file"
     return 1
-  }
-  [ -n "$(find "$dest" -prune -type f -user "$owner" -size -1025c 2>/dev/null)" ]
+  fi
+  head -c 1025 -- "$dest" >"$dest.copy"
+  rm -f -- "$dest"
+  size=$(wc -c <"$dest.copy" | tr -d ' ')
+  if [ "$size" -gt 1024 ]; then
+    rm -f -- "$dest.copy"
+    TAKE_WHY="larger than 1024 bytes"
+    return 1
+  fi
+  mv -f -- "$dest.copy" "$dest"
 }
 
 # parse_request <file>: R_schema, R_id, R_kind, R_branch, R_sha, R_version, or fails. Each line
@@ -2047,15 +2106,21 @@ cmd_update_request() {
   [ "${POLVO_INSTALL_TEST:-}" != 1 ] || owner=${POLVO_UPDATE_OWNER_UID:-$owner}
   U_FROM=$VERSION
   U_STARTED=$(now_utc)
-  tmp=$DIR/.update-request.$$
-  rm -rf -- "$tmp" "$tmp.refused" "$tmp.log"
-  if ! take_request "$owner" "$tmp" || ! parse_request "$tmp"; then
-    rm -f -- "$tmp"
+  tmp=$UPD_TAKE/request.$$
+  rm -f -- "$tmp" "$tmp.copy"
+  local taken=0
+  take_request "$owner" "$tmp" || taken=$?
+  if [ "$taken" -eq 0 ] && ! parse_request "$tmp"; then taken=1 TAKE_WHY="not a valid request"; fi
+  rm -f -- "$tmp" "$tmp.copy"
+  if [ "$taken" -ne 0 ]; then
     R_schema="" R_id="" R_kind="" R_branch="" R_sha="" R_version=""
-    status_write refused "done" "$UPD_REFUSED" 1 "$(json_string "$(now_utc)")"
-    die "$UPD_REFUSED"
+    # The reason, for the journal; never the request's content.
+    say "update request refused: $TAKE_WHY"
+    msg=$UPD_REFUSED
+    [ "$taken" -ne 2 ] || msg=$UPD_REFUSED_LINK
+    status_write refused "done" "$msg" 1 "$(json_string "$(now_utc)")"
+    die "$msg"
   fi
-  rm -f -- "$tmp"
   # The same request twice (a replay, or the path unit started again) runs once.
   cur=$(status_get "$UPD_STATUS" id)
   if [ "$cur" = "\"$R_id\"" ]; then
@@ -2087,9 +2152,10 @@ cmd_update_request() {
   U_BACKUP=$(status_get "$UPD_STATUS" backup)
   [ -n "$U_TO" ] || U_TO=null
   [ -n "$U_BACKUP" ] || U_BACKUP=null
-  if grep -q 'signature verified: ' "$tmp.log" 2>/dev/null; then
+  # install.sh's own step lines (its `step files ok|warn`), nothing else in the output.
+  if grep -Eq '^    signature verified: SHA256SUMS was signed by [^ ]+ on the (tag|branch) [^ ]+ of [^ ]+$' "$tmp.log" 2>/dev/null; then
     U_VERIFIED=true
-  elif grep -q 'NOT verified' "$tmp.log" 2>/dev/null; then U_VERIFIED=false; fi
+  elif grep -Eq "^    WARN: (NOT verified: |--allow-unverified: the release's signature was NOT verified$)" "$tmp.log" 2>/dev/null; then U_VERIFIED=false; fi
   msg=$(sed -n 's/^polvo: ERROR: //p' "$tmp.log" 2>/dev/null | tail -n 1)
   rm -f -- "$tmp.log"
   log_json=$(printf '%s\n' "$out" | sed '/^$/d' | while IFS= read -r line; do json_string "$line"; printf ','; done)

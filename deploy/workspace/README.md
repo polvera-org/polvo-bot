@@ -1373,7 +1373,10 @@ systemd, or when the unit cannot be enabled, there is no `helper.env` and the ap
 command to run instead.
 
 `polvo update-request` takes the request (a regular file owned by the folder's owner, at most 1
-KiB, moved aside so the next one cannot race it) and accepts only `key=value` lines:
+KiB) by moving it into the root-only folder `/var/lib/polvo-update/.requests` (it must be on the
+same filesystem as `/var/lib/polvo`, so the move is a rename), and reads only a copy of its first
+1025 bytes, which must be 1024 at most: a file the container still holds cannot grow under it. It
+accepts only `key=value` lines:
 
 ```
 schema=1
@@ -1385,7 +1388,14 @@ version=X.Y.Z[-rc.N]     # kind=release, optional: the newest release when absen
 ```
 
 Anything else, an unknown or repeated key included, is refused, with one sentence and nothing
-of the request echoed. The same `id` as the last request is not run twice. A `kind=release` older
+of the request echoed (the journal gets the reason, never the content), and the request is
+removed. One case leaves it: when `/var/lib/polvo/ops` or its `upgrade` folder is a link, which is
+never followed. The path unit then starts the service again until systemd stops it
+(`start-limit-hit`), and the app's updates stop working; remove the link, then start it again:
+
+```sh
+sudo systemctl reset-failed polvo-update.path && sudo systemctl start polvo-update.path
+``` The same `id` as the last request is not run twice. A `kind=release` older
 than the installed version is refused too (from the app, only forward; `sudo polvo upgrade <version>`
 can still go back to a release). It then runs `polvo upgrade` (with `--branch` and `--sha`, or the
 version), and writes its progress and result to `/var/lib/polvo-update/status.json`:
@@ -1399,7 +1409,10 @@ the service's 60 minute limit, or the machine went down) would leave the status 
 enabled for that), marks it `failed` (`The update was stopped before it finished. Polvo is on
 <version> now; ...`), keeping the rest of it. A refused request that could not be read writes
 `id` and `kind` as `null` and never echoes what it held. `polvo uninstall` disables and removes
-the units and the folder.
+the units and the folder. `polvo rollback`, and the automatic rollback of a failed upgrade, leave
+the units and `helper.env` as they are: the units only start `polvo update-request` (on a version
+without it, such as 0.4.0, a request only fails that start, changes nothing, and systemd stops
+retrying) and `helper.env` only tells the app they are there; run the install command of the version you are on to put them as it has them.
 
 ## Backup and restore
 
