@@ -42,7 +42,10 @@ const review = defineNode({
 });
 
 const briefGraph = () =>
-  chain([manual(), node("ask", "core.prompt_agent", { agentId: "sample/editor", prompt: "Brief" })]);
+  chain([
+    manual(),
+    node("ask", "core.prompt_agent", { agentId: "sample/editor", prompt: "Brief" }),
+  ]);
 
 const briefBundle = (): Bundle => ({
   automations: [
@@ -61,7 +64,10 @@ const briefBundle = (): Bundle => ({
 describe("the agents a bundled graph names", () => {
   it("are the keys among the given ones that a step's agent field holds", () => {
     expect(agentKeysIn(briefGraph(), ["sample/editor", "sample/spare"])).toEqual(["sample/editor"]);
-    const prefixed = chain([manual(), node("ask", "core.prompt_agent", { agentId: "agent:sample/spare", prompt: "sample/editor" })]);
+    const prefixed = chain([
+      manual(),
+      node("ask", "core.prompt_agent", { agentId: "agent:sample/spare", prompt: "sample/editor" }),
+    ]);
     expect(agentKeysIn(prefixed, ["sample/editor", "sample/spare"])).toEqual(["sample/spare"]);
   });
 
@@ -69,14 +75,17 @@ describe("the agents a bundled graph names", () => {
     expect(deletedAgentsMessage(["Vero"])).toBe(
       "Vero was deleted from this space. Add it again from the Market first: polvo does not bring back an agent you deleted.",
     );
-    expect(deletedAgentsMessage(["Vero", "Ayan", "Max"])).toMatch(/^Vero, Ayan and Max were deleted from this space\. Add them again/);
+    expect(deletedAgentsMessage(["Vero", "Ayan", "Max"])).toMatch(
+      /^Vero, Ayan and Max were deleted from this space\. Add them again/,
+    );
   });
 });
 
 describe("a plugin's step that names an agent", () => {
   const alive = randomUUID();
   const env = lookupOf({ nodes: [review], agents: [alive] });
-  const graphAsking = (agentId: string) => chain([manual(), node("review", "sample.review", { agentId })]);
+  const graphAsking = (agentId: string) =>
+    chain([manual(), node("review", "sample.review", { agentId })]);
 
   it("is fine while the agent is there", () => {
     expect(validateGraph(graphAsking(alive), env)).toEqual([]);
@@ -100,7 +109,10 @@ describe("a plugin's step that names an agent", () => {
   });
 
   it("the core step keeps its own check, said once", () => {
-    const g = chain([manual(), node("ask", "core.prompt_agent", { agentId: randomUUID(), prompt: "hi" })]);
+    const g = chain([
+      manual(),
+      node("ask", "core.prompt_agent", { agentId: randomUUID(), prompt: "hi" }),
+    ]);
     expect(validateGraph(g, env).filter((i) => /no longer exists/.test(i.message))).toHaveLength(1);
   });
 });
@@ -146,7 +158,9 @@ describe.skipIf(!available)("a bundled automation that needs an agent the owner 
     await world();
     answer = { agents: { "sample/editor": w.agentId }, deleted: { "sample/spare": "Spare" } };
     const v = await w.automations.install(w.space, "sample", "sample/brief");
-    expect(readGraph(v.automation.graph).nodes.find((n) => n.id === "ask")!.config.agentId).toBe(w.agentId);
+    expect(readGraph(v.automation.graph).nodes.find((n) => n.id === "ask")!.config.agentId).toBe(
+      w.agentId,
+    );
   });
 
   it("the update preview only looks; updating says so and leaves the copy as it was", async () => {
@@ -157,11 +171,15 @@ describe.skipIf(!available)("a bundled automation that needs an agent the owner 
     asked = [];
     const preview = await w.automations.previewUpdate(w.space, id);
     expect(asked.map((r) => r.install)).toEqual([false]);
-    expect(preview.incoming.graph.nodes.find((n) => n.id === "ask")!.config.agentId).toBe("sample/editor");
+    expect(preview.incoming.graph.nodes.find((n) => n.id === "ask")!.config.agentId).toBe(
+      "sample/editor",
+    );
     const err = await caught(w.automations.updateFromSource(w.space, id, { force: true }));
     expect(err).toMatchObject({ code: "agent_deleted" });
     const after = (await w.automations.list(w.space)).find((v) => v.automation.id === id)!;
-    expect(readGraph(after.automation.graph).nodes.find((n) => n.id === "ask")!.config.agentId).toBe(w.agentId);
+    expect(
+      readGraph(after.automation.graph).nodes.find((n) => n.id === "ask")!.config.agentId,
+    ).toBe(w.agentId);
   });
 
   it("switching the plugin on brings the copy without the agent, switched off and saying why", async () => {

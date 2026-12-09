@@ -146,10 +146,7 @@ export async function sourceOf(
     (k) => !Object.hasOwn(agents, k),
   );
   if (install && !o.leaveDeleted && gone.length > 0)
-    throw new AutomationError(
-      "agent_deleted",
-      deletedAgentsMessage(gone.map((k) => deleted[k]!)),
-    );
+    throw new AutomationError("agent_deleted", deletedAgentsMessage(gone.map((k) => deleted[k]!)));
   const graph = withAgentIds(rendered.graph, agents);
   const name = inst ? instanceName(found.entry.name, inst.instance) : found.entry.name;
   const description = found.entry.summary;
