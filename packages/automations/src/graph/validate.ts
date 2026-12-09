@@ -129,6 +129,19 @@ function configProblem(issue: z.core.$ZodIssue): ConfigProblem {
   return { kind: "value", path, message: issue.message };
 }
 
+const AGENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * For a node type with no check of its own (a plugin's step, such as GitHub's review): its
+ * `agentId` names an agent the space no longer has (deleted, #100). The same problem as the core
+ * "Ask an agent" step reports, so switching such an automation on says so first.
+ */
+function agentGone(config: Record<string, unknown>, env: ValidationEnv) {
+  const id = config.agentId;
+  if (typeof id !== "string" || !AGENT_ID_RE.test(id) || env.agentExists?.(id) !== false) return [];
+  return [{ field: "agentId", message: "The agent it should ask no longer exists. Pick another agent." }];
+}
+
 /** The space's registry as the shared graph rules read it (the zod `FieldFacts` adapter). */
 function registryFacts(env: ValidationEnv): FieldFacts<NodeType> {
   return {
@@ -150,7 +163,7 @@ function registryFacts(env: ValidationEnv): FieldFacts<NodeType> {
         ? []
         : parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
     },
-    extraChecks: (node, type) => extrasOf(type).check?.(node.config, env) ?? [],
+    extraChecks: (node, type) => extrasOf(type).check?.(node.config, env) ?? agentGone(node.config, env),
     triggerOutput: (type) => nodeSchemas(type).output as SharedJsonSchema,
     resultSchema: (node, type) => outputSchemaOf(node, type, env) as SharedJsonSchema,
   };

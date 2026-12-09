@@ -72,6 +72,12 @@ export interface AgentOps {
   findAgentBySource(plugin: string, key: string): Promise<Agent | null>;
   /** A live agent added under `key` from any bundle. */
   findAgentByKey(key: string): Promise<Agent | null>;
+  /**
+   * The agent from `plugin`'s bundle under `key` the owner deleted, when no live agent has that
+   * source: the latest deleted. Null when one is live, or none was ever deleted. An install that
+   * is not the owner's own add leaves such an agent deleted (#100).
+   */
+  findDeletedAgentBySource(plugin: string, key: string): Promise<Agent | null>;
   /** Runs of the agent that have not ended (queued or running). */
   countActiveRuns(agentId: string): Promise<number>;
   getSkill(id: string): Promise<Skill | null>;
@@ -129,6 +135,14 @@ function agentOps(db: Db): AgentOps {
         SELECT id FROM agents
         WHERE source_plugin = ${plugin} AND source_key = ${key} AND deleted_at IS NULL
         ORDER BY created_at, id LIMIT 1`);
+      return row ? getAgent(db, row.id) : null;
+    },
+    async findDeletedAgentBySource(plugin, key) {
+      const row = await db.one<{ id: string }>(sql`
+        SELECT id FROM agents d
+        WHERE d.source_plugin = ${plugin} AND d.source_key = ${key} AND d.deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.source_plugin = ${plugin} AND a.source_key = ${key} AND a.deleted_at IS NULL)
+        ORDER BY d.deleted_at DESC, d.id LIMIT 1`);
       return row ? getAgent(db, row.id) : null;
     },
     async findAgentByKey(key) {

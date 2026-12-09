@@ -59,6 +59,7 @@ export type {
   Automations,
   AutomationsDeps,
   BundleDepsRequest,
+  BundleDepsResult,
   BundledView,
   InstanceInput,
   InstanceView,

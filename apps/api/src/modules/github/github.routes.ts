@@ -290,19 +290,22 @@ async function audit(deps: ApiDeps, req: FastifyRequest, action: string, target:
   await deps.kernel.services.maybe(Audit)?.write(spaceOf(req), { actor: { kind: "owner", userId: userOf(req).id }, action, target, detail });
 }
 
-/** Switches a repo's managed automations to `next` (contract §1.2). */
+/**
+ * Switches a repo's managed automations to `next` (contract §1.2). The one to switch on is
+ * installed or re-rendered first: when that refuses (its agents were deleted, #100), the repo is
+ * left as it was.
+ */
 async function applySwitches(deps: ApiDeps, space: SpaceRef, fullName: string, next: GithubRepoSettings): Promise<void> {
   const a = deps.automations;
   const params = paramsOf(fullName, next);
   const want = KEY_OF[presetOf(next)];
   const list = (await managedByRepo(a, space)).get(fullName) ?? [];
+  let target = want ? (list.find((v) => v.automation.sourceKey === want) ?? null) : null;
+  if (want && !target) target = await a.installInstance(space, { pluginId: PLUGIN, key: want, instance: fullName, params });
+  else if (target && JSON.stringify(target.params) !== JSON.stringify(params)) target = await a.updateInstanceParams(space, target.automation.id, params);
   for (const v of list.filter((x) => x.automation.enabled && x.automation.sourceKey !== want))
     await a.setEnabled(space, v.automation.id, false);
-  if (!want) return;
-  let target = list.find((v) => v.automation.sourceKey === want) ?? null;
-  if (!target) target = await a.installInstance(space, { pluginId: PLUGIN, key: want, instance: fullName, params });
-  else if (JSON.stringify(target.params) !== JSON.stringify(params)) target = await a.updateInstanceParams(space, target.automation.id, params);
-  if (!target.automation.enabled) await a.setEnabled(space, target.automation.id, true);
+  if (target && !target.automation.enabled) await a.setEnabled(space, target.automation.id, true);
 }
 
 async function oneRepo(deps: ApiDeps, space: SpaceRef, fullName: string): Promise<GithubRepoDto> {

@@ -20,9 +20,26 @@ export type AutomationErrorCode =
   | "plugin_disabled"
   /** The copy was edited; replacing it needs `force` after the owner saw the difference (PLG-7). */
   | "edited"
+  /**
+   * A step needs an agent the owner deleted. Only the owner adds it back (from the Market): no
+   * install, update, reset or setting change does (#100).
+   */
+  | "agent_deleted"
   /** The space is not open in this process. */
   | "space_closed"
   | "invalid_input";
+
+/**
+ * What the owner reads when something needs agents they deleted (`agent_deleted`, and the API's
+ * `BundledAgents` for a plugin's tool): who, and that only adding them again from the Market brings
+ * them back.
+ */
+export function deletedAgentsMessage(names: readonly string[]): string {
+  const who =
+    names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  const one = names.length === 1;
+  return `${who} ${one ? "was" : "were"} deleted from this space. Add ${one ? "it" : "them"} again from the Market first: polvo does not bring back an agent you deleted.`;
+}
 
 export class AutomationError extends CodedError<AutomationErrorCode> {
   readonly issues: GraphIssue[];
