@@ -2189,27 +2189,33 @@ test("update-request --recover: a status left running by a helper that is gone b
 });
 
 // The holder's start time comes from /proc, which a server install (Linux, the only one with
-// update-request) always has; without it, polvo goes by the pid alone.
-test("update-request --recover: a pid reused by another process counts as gone; a live holder is left alone, and a request waits for it", { skip: !existsSync("/proc/self/stat") && "the holder's start time is read from /proc (Linux, where update-request runs)" }, () => {
-  // A pid reused by another process (its start time differs) counts as gone too.
-  let w = helperWorld();
-  staleRunning(w, `${process.pid} 1\n`);
-  assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
-  assert.equal(statusOf(w).state, "failed");
-  // Alive (this test's own process, with its real start time): untouched.
-  w = helperWorld();
-  const start = readFileSync(`/proc/${process.pid}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[19];
-  staleRunning(w, `${process.pid} ${start}\n`);
-  let r = polvo(w, ["update-request", "--recover"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(statusOf(w).state, "running");
-  // A request while that run is alive waits: it stays for the next start of the service.
-  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_C}`], { id: "0b8f6d0e-1111-4222-8333-777777777777" });
-  r = helper(w);
-  assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /an update is running \(pid \d+\); this request waits for it/);
-  assert.ok(existsSync(path.join(reqDir(w), "request")));
-  assert.equal(statusOf(w).id, REQ_ID);
+// update-request) always has; without it, polvo goes by the pid alone. Only the pid-reuse check
+// needs /proc: the live-holder one runs everywhere, so a Mac covers the pid-only path.
+test("update-request --recover: a pid reused by another process counts as gone; a live holder is left alone, and a request waits for it", async (t) => {
+  await t.test("a pid reused by another process (its start time differs) counts as gone", { skip: !existsSync("/proc/self/stat") && "the holder's start time is read from /proc (Linux, where update-request runs)" }, () => {
+    const w = helperWorld();
+    staleRunning(w, `${process.pid} 1\n`);
+    assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
+    assert.equal(statusOf(w).state, "failed");
+  });
+  await t.test("a live holder is left alone, and a request waits for it", () => {
+    // Alive (this test's own process, with its real start time where /proc has it): untouched.
+    const w = helperWorld();
+    const start = existsSync("/proc/self/stat")
+      ? readFileSync(`/proc/${process.pid}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[19]
+      : "1"; // without /proc, polvo goes by the pid alone
+    staleRunning(w, `${process.pid} ${start}\n`);
+    let r = polvo(w, ["update-request", "--recover"]);
+    assert.equal(r.code, 0, r.all);
+    assert.equal(statusOf(w).state, "running");
+    // A request while that run is alive waits: it stays for the next start of the service.
+    request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_C}`], { id: "0b8f6d0e-1111-4222-8333-777777777777" });
+    r = helper(w);
+    assert.equal(r.code, 0, r.all);
+    assert.match(r.all, /an update is running \(pid \d+\); this request waits for it/);
+    assert.ok(existsSync(path.join(reqDir(w), "request")));
+    assert.equal(statusOf(w).id, REQ_ID);
+  });
 });
 
 test("update-request: a new request after a helper died mid-run fails the stale status first, then runs", () => {
