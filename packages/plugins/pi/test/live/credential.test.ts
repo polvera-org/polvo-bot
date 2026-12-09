@@ -9,7 +9,10 @@
 //
 // #417: with a granted OpenRouter key, the engine's three `OPENROUTER_*` variables (a base URL on the
 // proxy and a `polvo-cred-` token) reach the command as they were set; a key variable holding
-// anything but such a token does not, and pi's own token is still nowhere.
+// anything but such a token does not, and pi's own token is still nowhere. On pi's OpenAI provider
+// (a stand-in for OpenAI's streaming Responses API), a granted OpenAI key's `OPENAI_BASE_URL` and
+// `OPENAI_API_BASE`, pointing at a loopback port nothing listens on, reach the command and leave
+// pi's own model requests on the stand-in, with pi's own token.
 //
 // The run user is the test's own, so the run launcher here starts pi without `setpriv`, as in
 // computer.test.ts: the command runs as the same user as pi, which is the case the gate defends.
@@ -84,6 +87,87 @@ function sse(block: { text: string } | { command: string }): string {
   ].join("");
 }
 
+/**
+ * One streamed Responses answer (OpenAI, `openai-responses`): a message or one `bash` function
+ * call, then `response.completed`. Each event carries the whole item, as OpenAI sends it.
+ */
+function responsesSse(block: { text: string } | { command: string }): string {
+  const tool = "command" in block;
+  let seq = 0;
+  const ev = (v: Record<string, unknown>) => event({ ...v, sequence_number: seq++ });
+  const item = tool
+    ? {
+        type: "function_call",
+        id: "fc_1",
+        call_id: "call_1",
+        name: "bash",
+        arguments: JSON.stringify({ command: block.command }),
+        status: "completed",
+      }
+    : {
+        type: "message",
+        id: "msg_1",
+        role: "assistant",
+        status: "completed",
+        content: [{ type: "output_text", text: block.text, annotations: [] }],
+      };
+  const response = {
+    id: "resp_1",
+    object: "response",
+    created_at: 0,
+    model: "gpt-6.2-sol",
+    output: [] as unknown[],
+  };
+  const events = [
+    ev({ type: "response.created", response: { ...response, status: "in_progress" } }),
+    ev({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: tool
+        ? { ...item, arguments: "", status: "in_progress" }
+        : { ...item, content: [], status: "in_progress" },
+    }),
+  ];
+  if ("command" in block) {
+    const args = JSON.stringify({ command: block.command });
+    const where = { output_index: 0, item_id: "fc_1" };
+    events.push(
+      ev({ type: "response.function_call_arguments.delta", ...where, delta: args }),
+      ev({ type: "response.function_call_arguments.done", ...where, arguments: args }),
+    );
+  } else {
+    const part = { type: "output_text", text: "", annotations: [] };
+    const where = { output_index: 0, item_id: "msg_1", content_index: 0 };
+    events.push(
+      ev({ type: "response.content_part.added", ...where, part }),
+      ev({ type: "response.output_text.delta", ...where, delta: block.text }),
+      ev({ type: "response.output_text.done", ...where, text: block.text }),
+      ev({ type: "response.content_part.done", ...where, part: { ...part, text: block.text } }),
+    );
+  }
+  events.push(
+    ev({ type: "response.output_item.done", output_index: 0, item }),
+    ev({
+      type: "response.completed",
+      response: {
+        ...response,
+        status: "completed",
+        output: [item],
+        usage: {
+          input_tokens: 10,
+          input_tokens_details: { cached_tokens: 0 },
+          output_tokens: 7,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 17,
+        },
+      },
+    }),
+  );
+  return events.join("");
+}
+
+type StandIn = "anthropic" | "openai";
+
 interface Request {
   path: string;
   apiKey: string | undefined;
@@ -93,8 +177,12 @@ interface Request {
   body: Record<string, unknown>;
 }
 
-/** The stand-in model: `bash` first, then "Done." once a tool result comes back. */
+/**
+ * The stand-in model, on Anthropic's Messages or OpenAI's Responses API: `bash` first, then
+ * "Done." once a tool result comes back.
+ */
 async function fakeModel(
+  api: StandIn,
   command: string,
   keyFile: string,
 ): Promise<{ url: string; seen: Request[] }> {
@@ -112,8 +200,13 @@ async function fakeModel(
         keyFileThere: existsSync(keyFile),
         body,
       });
-      const answered = JSON.stringify(body.messages ?? []).includes("tool_result");
       res.writeHead(200, { "content-type": "text/event-stream" });
+      if (api === "openai") {
+        const answered = JSON.stringify(body.input ?? []).includes("function_call_output");
+        res.end(answered ? responsesSse({ text: "Done." }) : responsesSse({ command }));
+        return;
+      }
+      const answered = JSON.stringify(body.messages ?? []).includes("tool_result");
       res.end(answered ? sse({ text: "Done." }) : sse({ command }));
     });
   });
@@ -122,22 +215,31 @@ async function fakeModel(
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
 }
 
-/** The text of every `tool_result` block of a Messages request, joined. */
+/** A tool result's text: a string, or the text of its parts. */
+const partsText = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+          .map((p: unknown) => (isRecord(p) && typeof p.text === "string" ? p.text : ""))
+          .join("")
+      : "";
+
+/**
+ * The text of every tool result of a request, joined: `tool_result` blocks of a Messages request,
+ * `function_call_output` items of a Responses one.
+ */
 function toolResults(body: Record<string, unknown>): string {
+  const input: unknown[] = Array.isArray(body.input) ? body.input : [];
+  const outputs = input
+    .filter((i): i is Record<string, unknown> => isRecord(i) && i.type === "function_call_output")
+    .map((i) => partsText(i.output));
   const messages: unknown[] = Array.isArray(body.messages) ? body.messages : [];
-  return messages
+  const blocks = messages
     .flatMap((m): unknown[] => (isRecord(m) && Array.isArray(m.content) ? m.content : []))
     .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === "tool_result")
-    .map((b) =>
-      typeof b.content === "string"
-        ? b.content
-        : Array.isArray(b.content)
-          ? b.content
-              .map((p: unknown) => (isRecord(p) && typeof p.text === "string" ? p.text : ""))
-              .join("")
-          : "",
-    )
-    .join("\n");
+    .map((b) => partsText(b.content));
+  return [...blocks, ...outputs].join("\n");
 }
 
 /** What the command prints: `NAME=value` lines, `-` for a variable that is not set. */
@@ -148,6 +250,8 @@ const VARS = [
   "OPENROUTER_API_KEY",
   "OPENROUTER_BASE_URL",
   "OPENROUTER_API_BASE",
+  "OPENAI_BASE_URL",
+  "OPENAI_API_BASE",
   "POLVO_GATE_KEY_FILE",
 ];
 const COMMAND = [
@@ -167,8 +271,20 @@ function printed(result: string): Record<string, string> {
   );
 }
 
-/** One run of the pinned pi with `env` added to the engine's: the command's output, as printed. */
-async function liveRun(env: Record<string, string>) {
+/**
+ * Each stand-in's route, and pi's token as the gate sets it (`keyHeaders`):
+ * `[path, x-api-key, authorization]`.
+ */
+const OWN_REQUEST: Record<StandIn, [string, string | undefined, string | undefined]> = {
+  anthropic: ["/v1/messages", TOKEN, undefined],
+  openai: ["/v1/responses", undefined, `Bearer ${TOKEN}`],
+};
+
+/**
+ * One run of the pinned pi on `provider` with `env` added to the engine's: the command's output,
+ * as printed.
+ */
+async function liveRun(env: Record<string, string>, provider: StandIn = "anthropic") {
   const req = tempRunRequest({ runAs: RUN_AS, instructions: "" });
   made.push(req);
   asComputerRun(req);
@@ -176,13 +292,13 @@ async function liveRun(env: Record<string, string>) {
   req.workdir = join(req.home, "agent");
   mkdirSync(req.workdir);
   const keyFile = join(req.runDir, "pi-key", "key.json");
-  const model = await fakeModel(COMMAND, keyFile);
+  const model = await fakeModel(provider, COMMAND, keyFile);
   req.modelProxy = { url: model.url, token: TOKEN };
   const asked = permissions(false);
   const harness = createPiHarness({
     bin: BIN,
     node: process.execPath,
-    provider: "anthropic",
+    provider,
     harnessRoot: dirname(BIN),
     approvals: "ask",
     permissions: asked,
@@ -208,11 +324,11 @@ async function liveRun(env: Record<string, string>) {
   });
   expect(asked.allowedLog.map((r) => r.toolName)).toEqual(["bash"]);
 
-  // pi's own model calls work: both carried the token, set by the gate over the placeholder;
-  // the key file was gone before the first one.
+  // pi's own model calls work: both reached the stand-in and carried the token, set by the gate
+  // over the placeholder; the key file was gone before the first one.
   expect(model.seen.map((s) => [s.path, s.apiKey, s.authorization, s.keyFileThere])).toEqual([
-    ["/v1/messages", TOKEN, undefined, false],
-    ["/v1/messages", TOKEN, undefined, false],
+    [...OWN_REQUEST[provider], false],
+    [...OWN_REQUEST[provider], false],
   ]);
   const result = toolResults(model.seen[1]!.body);
   // The run's folders went with it, the key file's too.
@@ -259,6 +375,32 @@ describe.skipIf(!BIN)(
       });
       expect(result).not.toContain(PREFIX);
       expect(result).not.toContain("sk-not-a-proxy-token-417");
+    }, 90_000);
+
+    it("on pi's OpenAI provider, a granted OpenAI key's OPENAI_* variables reach the command and do not move pi's own calls", async () => {
+      // A loopback port nothing listens on: had pi taken its base URL from these, both of its
+      // requests would fail there instead of reaching the stand-in.
+      const dead = await new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, "127.0.0.1", () => {
+          const { port } = probe.address() as AddressInfo;
+          probe.close(() => resolve(port));
+        });
+      });
+      const base = `http://127.0.0.1:${dead}/cred/0123456789abcdef/v1`;
+      const granted = {
+        OPENAI_BASE_URL: base,
+        OPENAI_API_BASE: base,
+        OPENAI_API_KEY: `polvo-cred-${"a7".repeat(32)}`,
+      };
+      // liveRun asserts both model requests reached the stand-in at /v1/responses with pi's own
+      // token as the bearer, not the granted key's token.
+      const { result, out } = await liveRun(granted, "openai");
+      expect(out, result).toEqual({
+        ...Object.fromEntries(VARS.map((v) => [v, "-"])),
+        ...granted,
+        ...NOWHERE,
+      });
+      expect(result).not.toContain(PREFIX);
     }, 90_000);
   },
 );

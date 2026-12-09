@@ -19,7 +19,9 @@
 // agent, next to the base URLs on the proxy. That token is the run's to use and no key; pi's own
 // credential never is one (it is the model proxy's run token or a provider key, and comes through
 // the key file), and pi never sends a token it finds there: models.json names pi's key and base
-// URL, and the gate's headers replace the key on every request. Any other value is dropped.
+// URL, and the gate's headers replace the key on every request (that the base URL variables do not
+// move pi's own calls is read from pi 1.8.0's source; test/live/credential.test.ts checks it on the
+// OpenAI provider). Any other value is dropped.
 //
 // Plain JavaScript with no imports, so it runs as written on pi's own Node and does not depend on
 // pi's extension types, which change in minor releases (`node:fs` comes from Node itself, through
