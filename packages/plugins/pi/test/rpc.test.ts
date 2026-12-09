@@ -102,6 +102,9 @@ function fakeTransport() {
 }
 const taken = new Set<unknown>();
 
+/** pi's HOME as the gate sees it: never read by these tests, which name no `~` path. */
+const PI_HOME = "/nonexistent/pi-home";
+
 interface Perms extends RunPermissionsService {
   asked: RunPermissionRequest[];
 }
@@ -131,7 +134,7 @@ function setup(over: Partial<PiDriverOptions> = {}, reqOver: Partial<RunRequest>
     message: "Say hello.",
     images: [],
     mcpOn: false,
-    permissions: { skillsDir: null, permissions: perms(true), space: testSpace() },
+    permissions: { home: PI_HOME, skillsDir: null, permissions: perms(true), space: testSpace() },
     log,
     statsTimeoutMs: 300,
     setupTimeoutMs: 2_000,
@@ -419,7 +422,9 @@ describe("pi RPC driver: the gate's requests", () => {
   it("answers the owner's yes and no through RunPermissions", async () => {
     for (const allow of [true, false]) {
       const p = perms(allow);
-      const s = setup({ permissions: { skillsDir: null, permissions: p, space: testSpace() } });
+      const s = setup({
+        permissions: { home: PI_HOME, skillsDir: null, permissions: p, space: testSpace() },
+      });
       await start(s);
       s.pi.send(gate("ui-1", "bash", { command: "npm test" }));
       const answer = await s.pi.next("extension_ui_response");
@@ -432,7 +437,9 @@ describe("pi RPC driver: the gate's requests", () => {
 
   it("a confined read is allowed without asking", async () => {
     const p = perms(false);
-    const s = setup({ permissions: { skillsDir: null, permissions: p, space: testSpace() } });
+    const s = setup({
+      permissions: { home: PI_HOME, skillsDir: null, permissions: p, space: testSpace() },
+    });
     await start(s);
     s.pi.send(gate("ui-2", "read", { path: "README.md" }));
     expect(await s.pi.next("extension_ui_response")).toMatchObject({ id: "ui-2", confirmed: true });
@@ -443,7 +450,9 @@ describe("pi RPC driver: the gate's requests", () => {
 
   it("a gate request before the run is set up is refused", async () => {
     const p = perms(true);
-    const s = setup({ permissions: { skillsDir: null, permissions: p, space: testSpace() } });
+    const s = setup({
+      permissions: { home: PI_HOME, skillsDir: null, permissions: p, space: testSpace() },
+    });
     s.pi.send(gate("ui-0", "read", { path: "README.md" }));
     expect(await s.pi.next("extension_ui_response")).toMatchObject({
       id: "ui-0",
@@ -558,7 +567,7 @@ describe("pi RPC driver: polvo's tools failing to load", () => {
     const p = perms(true);
     const s = setup({
       mcpOn: true,
-      permissions: { skillsDir: null, permissions: p, space: testSpace() },
+      permissions: { home: PI_HOME, skillsDir: null, permissions: p, space: testSpace() },
     });
     const gs = await s.pi.next("get_state");
     // All in pi's stdout already, as when the notice and the answer are buffered together.
@@ -668,7 +677,9 @@ describe("pi RPC driver: polvo's tools failing to load", () => {
 describe("pi RPC driver: cancel", () => {
   it("writes clear_queue then abort at once, answers an open gate request, and reports no result", async () => {
     const p: Perms = { asked: [], ask: () => new Promise(() => {}), allowed() {} };
-    const s = setup({ permissions: { skillsDir: null, permissions: p, space: testSpace() } });
+    const s = setup({
+      permissions: { home: PI_HOME, skillsDir: null, permissions: p, space: testSpace() },
+    });
     await start(s);
     s.pi.send({
       type: "extension_ui_request",

@@ -18,6 +18,8 @@ const MEMORY = "/srv/memory/agents/ayan";
 const KNOWLEDGE = "/srv/memory/_shared";
 const EXTRA = "/srv/checkouts/s1/docs";
 const SKILLS = "/srv/state/s1/pi/skills/abc123";
+/** pi's HOME: a computer run's, outside the run folder (a run's own is in it, see below). */
+const HOME = "/srv/home/agent";
 
 interface Asked extends RunPermissionsService {
   asked: RunPermissionRequest[];
@@ -64,12 +66,14 @@ function input(
     perms?: Asked | null;
     ready?: boolean;
     skillsDir?: string | null;
+    home?: string;
   } = {},
 ): PiPermissionInput & { perms: Asked | null } {
   const perms = o.perms === undefined ? permissions() : o.perms;
   return {
     call: { toolCallId: "call-1", toolName, input: args },
     req: baseReq(o.req),
+    home: o.home ?? HOME,
     skillsDir: o.skillsDir === undefined ? SKILLS : o.skillsDir,
     permissions: perms,
     space: testSpace(),
@@ -274,6 +278,27 @@ describe("decidePiPermission: 6, reads inside the run's folders need no card", (
     const r = await decide(input(tool, args));
     expect(r.asked).toBe(1);
   });
+
+  // Outside a computer run pi's HOME is the run's own, in polvo's run folder (`PiRunFiles.home`):
+  // a `~` path lands there, refused like the same path written out (#450).
+  it.each([
+    ["read", { path: "~/.ssh/id_ed25519" }],
+    ["write", { path: "~/notes.md", content: "x" }],
+  ])(
+    "refuses %s %j when pi's HOME is in the run folder, even with autonomy",
+    async (tool, args) => {
+      const r = await decide(
+        input(tool, args, { home: `${RUN}/pi-user`, req: { autonomy: true } }),
+      );
+      expect(r.d).toEqual({
+        allow: false,
+        message: expect.stringMatching(/run folder/) as unknown,
+      });
+      expect(r.asked + r.recorded).toBe(0);
+      const spelt = await decide(input(tool, { ...args, path: `${RUN}/pi-user/x` }));
+      expect(spelt.d).toMatchObject({ allow: false });
+    },
+  );
 
   it("a read of the skills folder is asked when the run has none", async () => {
     const r = await decide(

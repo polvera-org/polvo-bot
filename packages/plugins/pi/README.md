@@ -122,7 +122,10 @@ to the host with `ctx.ui.confirm("polvo-gate", <call as JSON>)`; anything but a 
 blocks it. The host answers (`decidePiPermission`): refused when the run is not ready, a summary,
 untrusted, read-only (anything but a read tool), or the call names `.pi`, `.claude/` or the run
 folder (a bash command that only reads, `readOnlyCommand` from `@polvo/acp`, and grep's
-`pattern` may name `.pi` or `.claude/`, never the run folder: #365); allowed without a card for a read inside the run's folders (workdir, extra folders,
+`pattern` may name `.pi` or `.claude/`, never the run folder: #365); refused too when a path of pi's own tools (not a command) lands in
+one of those once resolved with the ACP bridge's resolver (`landedIn` from `@polvo/acp`: links
+followed, before a `..` too, `~` against pi's HOME, which outside a computer run is in the run
+folder), or goes through a path polvo cannot follow (#450); allowed without a card for a read inside the run's folders (workdir, extra folders,
 memory, shared folder, skills) and for an edit or write inside memory or the shared folder;
 allowed and noted with `req.autonomy`; else the owner is asked through `RunPermissions` (absent:
 refused). Any other dialog pi opens is cancelled. Untrusted runs and an unknown permission are

@@ -7,18 +7,23 @@
 //   4. a read run refuses anything but pi's read tools (read, grep, find, ls)
 //   5. anything naming a control file (`.pi`, `.claude/`) or polvo's run folder is refused; a
 //      command that only reads (`readOnlyCommand`) and grep's pattern may name a control file
-//      (#365), never the run folder
+//      (#365), never the run folder; and so is a path of pi's own tools that lands in one once
+//      resolved (links followed, #450), or one polvo cannot follow
 //   6. a read tool whose every path is in the run's folders is allowed, without a card or notice
 //   7. an edit or write wholly inside the agent's memory or the space's shared folder is allowed
 //   8. a run working without asking (`req.autonomy`) allows, and records it on the run
 //   9. otherwise the owner is asked (`RunPermissions`); without the service the answer is no
-// It never throws and fails closed: an error anywhere is a refusal. The checks are lexical, like
-// the bridge's: paths are resolved against the run's cwd as pi resolves them, nothing is read from
-// the disk. A link inside a folder is not followed; the run user's own walls still hold.
+// It never throws and fails closed: an error anywhere is a refusal. Like the bridge's, the control
+// file check is the only one that reads the disk: it follows each path of pi's own tools with the
+// bridge's resolver (`landedIn`, #446/#450), as the kernel walks it and with `..` folded first as pi
+// does, `~` against pi's HOME. The other checks (6, 7) are lexical: paths are resolved against the
+// run's cwd as pi resolves them, a link inside a folder is not followed there; the run user's own
+// walls still hold. This module runs on the host, in the RPC driver (`rpc.ts`), never inside pi's
+// process, so it imports `@polvo/acp` like any host code; only `gate.mjs` must import nothing.
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { readOnlyCommand } from "@polvo/acp";
+import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
 import { errorMessage, isRecord } from "@polvo/base";
 import type {
   RunPermissionRequest,
@@ -48,6 +53,8 @@ export interface PiPermissionInput {
     | "profile"
     | "autonomy"
   >;
+  /** pi's HOME, where its tools expand `~`: the run's own (`PiRunFiles.home`), or the computer's. */
+  home: string;
   /** The run's skills folder (`--skill`), read like the run's own folders. */
   skillsDir: string | null;
   permissions: RunPermissionsService | null | undefined;
@@ -62,8 +69,12 @@ const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const WRITE_TOOLS = new Set(["edit", "write"]);
 /** Never approved whatever the run: Claude's settings folder, as in the ACP bridge. */
 const ALWAYS_CONTROL = [".claude/"];
+const CONTROL_NAMES = [...PI_CONTROL_FILES, ...ALWAYS_CONTROL];
 /** polvo's tools: the gate answers those itself, by the run's grant; the host never allows one. */
 const APP_PREFIX = "mcp__";
+
+/** pi 1.8.0's tools that run a command: read by their words (`freeToName`), their paths not followed. */
+const COMMAND_TOOLS = new Set(["bash", "powershell"]);
 
 const KINDS: Readonly<Record<string, string>> = {
   bash: "execute",
@@ -105,10 +116,13 @@ function walk(root: unknown, visit: (key: string, value: unknown) => void): bool
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** True when `text` names `name` as a path segment: `.pi`, `a/.pi/x`, `"rm -rf .pi"`. */
+/**
+ * True when `text` names `name` as a path segment: `.pi`, `a/.pi/x`, `"rm -rf .pi"`. In any case,
+ * as in the bridge: macOS's default file system ignores it, so `.PI` is the same folder.
+ */
 function namesPath(text: string, name: string): boolean {
   const bare = name.replace(/\/+$/, "");
-  return new RegExp(`(^|[\\\\/\\s"'=:(\`@])${escape(bare)}($|[\\\\/\\s"';)\`])`).test(text);
+  return new RegExp(`(^|[\\\\/\\s"'=:(\`@])${escape(bare)}($|[\\\\/\\s"';)\`])`, "i").test(text);
 }
 
 /**
@@ -134,11 +148,10 @@ function controlNamed(i: PiPermissionInput): string | null {
       strings.push({ s: v, free: k === free && top[k] === v });
   });
   if (!whole) return "more than polvo can read";
-  const names = [...PI_CONTROL_FILES, ...ALWAYS_CONTROL];
   for (const { s, free: freed } of strings) {
     if (i.req.runDir && s.includes(i.req.runDir)) return "polvo's run folder";
     if (freed) continue;
-    const hit = names.find((n) => namesPath(s, n));
+    const hit = CONTROL_NAMES.find((n) => namesPath(s, n));
     if (hit) return hit;
   }
   return null;
@@ -165,6 +178,51 @@ function piPath(v: unknown, cwd: string): string | null {
     }
   }
   return isAbsolute(p) ? resolve(p) : resolve(cwd, p);
+}
+
+/** A spelling (`piSpelling`) that reads as a path wherever it sits: absolute or home-relative. */
+const LOOKS_PATH = /^[/~]/;
+/** Keys whose value is a pattern matched against names or text, never a path (grep, find). */
+const PATTERN_KEYS = new Set(["pattern", "glob"]);
+
+/**
+ * `v` spelt as pi 1.8.0 opens it (`normalizePath`), for the bridge's resolver: `~` and `~/` kept
+ * (`landedIn` expands them against pi's HOME), a `file://` URI as its path, an absolute path as
+ * is, and anything else marked relative to the cwd, as pi takes it (`~x`, `c:/x` and `http://x`
+ * are folders under the cwd to pi). Null for a NUL or a `file://` URI that does not parse: pi
+ * fails such a call itself, and the lexical check has read it as written.
+ */
+function piSpelling(v: string): string | null {
+  if (v.includes("\0")) return null;
+  let p = v.replace(UNICODE_SPACES, " ");
+  if (p.startsWith("@")) p = p.slice(1);
+  if (p === "~" || p.startsWith("~/") || isAbsolute(p)) return p;
+  if (/^file:\/\//.test(p)) {
+    try {
+      return fileURLToPath(p);
+    } catch {
+      // ignore: pi fails on such a URI before it opens anything
+      return null;
+    }
+  }
+  return `./${p}`;
+}
+
+/**
+ * The paths a call of one of pi's own tools names, as pi opens them (`piSpelling`): every string
+ * under a `path` key, at any depth, and any other one that reads as a path, outside a change's
+ * text and a search's pattern. None for a command: it is read by its words (`freeToName`), as in
+ * the bridge, never followed.
+ */
+function pathsNamed(call: GateCall): string[] {
+  if (COMMAND_TOOLS.has(call.toolName)) return [];
+  const out: string[] = [];
+  walk(call.input, (k, v) => {
+    if (typeof v !== "string" || TEXT_KEYS.has(k) || PATTERN_KEYS.has(k)) return;
+    const p = piSpelling(v);
+    if (p !== null && (k === "path" || LOOKS_PATH.test(p))) out.push(p);
+  });
+  return out;
 }
 
 /** `path` is `root` or inside it (`strict`: inside only). */
@@ -232,6 +290,10 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
     };
   const control = controlNamed(i);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  // Where the paths land once links are followed (#450), with the bridge's own resolver.
+  const landed = landedIn(CONTROL_NAMES, pathsNamed(call), { ...req, home: i.home });
+  if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
+  if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   const args = isRecord(call.input) ? call.input : {};
   if (confinedRead(i, args) || ownFoldersOnly(i, args)) return { allow: true, notice: false };
   return null;
