@@ -328,4 +328,10 @@ export interface AcpPluginOptions {
   settleMs?: number;
   /** Where a computer run's pinned artifacts must lie. Default `/opt/polvo-harness`; tests only. */
   harnessRoot?: string;
+  /**
+   * Told whether the agent took the sign-in a run was lent: `accepted` once it opened (or
+   * continued) the conversation, false when it answered "not signed in" before the prompt. Lets a
+   * plugin remember a stored login the agent refused, for its health check (#389). Must not throw.
+   */
+  onSignIn?: (o: { req: RunRequest; auth: AcpAuth["kind"]; accepted: boolean }) => void;
 }
