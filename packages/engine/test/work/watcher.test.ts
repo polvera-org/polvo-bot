@@ -397,4 +397,59 @@ describe.skipIf(!reachable)("work watcher", () => {
     ]);
     expect(await row(id)).toMatchObject({ prNumber: 21, prState: "merged" });
   });
+
+  it("settles a tracked pull request as merged when GitHub deleted its head branch on merge (#427)", async () => {
+    const id = await chat("deleted", sha("9"));
+    const before = { history, ahead, pulls };
+    history = new Set([sha("9")]);
+    ahead = 0;
+    pulls = [pull({ number: 41, branch: "polvo/deleted", headSha: sha("9") })];
+    const told: unknown[] = [];
+    const w = make({
+      onPull: (_space, _sessionId, change) => {
+        told.push(change.was);
+        return Promise.resolve();
+      },
+    });
+    try {
+      // Open, its branch on GitHub.
+      heads.set("polvo/deleted", sha("9"));
+      await w.observe(space, id);
+      expect(await row(id)).toMatchObject({ prNumber: 41, prState: "open", remoteSha: sha("9") });
+      expect(told).toEqual([null]);
+
+      // Merged, and the branch deleted with it (auto-delete, or the merge queue).
+      heads.delete("polvo/deleted");
+      pulls = [pull({ number: 41, branch: "polvo/deleted", headSha: sha("9"), state: "merged" })];
+      calls = [];
+      expect(await w.observe(space, id)).toMatchObject({ read: 1, failed: 0 });
+      expect(await row(id)).toMatchObject({
+        remoteBranch: null,
+        remoteSha: null,
+        prNumber: 41,
+        prState: "merged",
+        checksState: "none",
+      });
+      expect(told).toEqual([null, "open"]);
+      // No branch head to read checks on: none asked for.
+      expect(calls.filter((c) => c.startsWith("checks"))).toEqual([]);
+    } finally {
+      heads.delete("polvo/deleted");
+      ({ history, ahead, pulls } = before);
+    }
+  });
+
+  it("does not look for a pull request on a branch never pushed, with no pull request tracked (#427)", async () => {
+    const id = await chat("never-pushed", sha("a"));
+    const before = { history, ahead, pulls };
+    ahead = 1;
+    pulls = [pull({ number: 42, branch: "polvo/never-pushed", headSha: sha("a") })];
+    history = new Set([sha("a")]);
+    try {
+      await make().observe(space, id);
+      expect(await row(id)).toMatchObject({ remoteSha: null, unpushed: 1, prNumber: null, prState: null });
+    } finally {
+      ({ history, ahead, pulls } = before);
+    }
+  });
 });
