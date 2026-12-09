@@ -10,7 +10,7 @@ import {
   updateAutomation,
   type Automation,
 } from "@polvo/db";
-import type { Bundle, Registered, SpaceRef } from "@polvo/kernel";
+import type { ActingPerson, Bundle, Registered, SpaceRef } from "@polvo/kernel";
 
 import {
   agentKeysIn,
@@ -58,17 +58,19 @@ export async function pluginDisabled(
   }
 }
 
+/** `by`: who switched the plugin on. Its routines, and the agents they bring, are their act. */
 export async function pluginEnabled(
   c: AutomationsCtx,
   space: SpaceRef,
   pluginId: string,
+  by?: ActingPerson,
 ): Promise<void> {
   const entries = bundledAutomations(c.kernel().registry(space.id).bundles()).filter(
     (b) => b.pluginId === pluginId && b.entry.installOnEnable,
   );
   // Switching a plugin on is not adding an agent the owner deleted: the copy comes without it,
   // switched off, its step saying the agent is gone (#100).
-  for (const b of entries) await install(c, space, pluginId, b.entry.key, { leaveDeleted: true });
+  for (const b of entries) await install(c, space, pluginId, b.entry.key, { leaveDeleted: true, ...(by ? { by } : {}) });
 }
 
 const defaultBundleDeps: NonNullable<AutomationsDeps["bundleDeps"]> = async (space, req) => {
@@ -112,7 +114,7 @@ export async function sourceOf(
   pluginId: string,
   key: string,
   inst: InstanceParams | null = null,
-  o: { install?: boolean; leaveDeleted?: boolean } = {},
+  o: { install?: boolean; leaveDeleted?: boolean; by?: ActingPerson } = {},
 ): Promise<BundleSource> {
   const found = bundledAutomations(bundlesOf(c, space)).find(
     (b) => b.pluginId === pluginId && b.entry.key === key,
@@ -137,6 +139,7 @@ export async function sourceOf(
   const { agents, deleted = {} } = await (c.deps.bundleDeps ?? defaultBundleDeps)(space, {
     pluginId,
     key,
+    ...(o.by ? { by: { userId: o.by.userId, owner: o.by.owner } } : {}),
     agents: found.entry.agents ?? [],
     skills: found.entry.skills ?? [],
     mainAgent: asksMainAgent(rendered.graph),
@@ -167,7 +170,7 @@ export async function install(
   space: SpaceRef,
   pluginId: string,
   key: string,
-  o: { leaveDeleted?: boolean } = {},
+  o: { leaveDeleted?: boolean; by?: ActingPerson } = {},
 ): Promise<AutomationView> {
   const existing = await findInstalled(space, pluginId, key);
   if (existing) return viewOf(c, space, existing, await fullLookup(c, space));
@@ -234,7 +237,7 @@ export async function updateFromSource(
   c: AutomationsCtx,
   space: SpaceRef,
   automationId: string,
-  o: { force?: boolean; by?: { userId: string } } = {},
+  o: { force?: boolean; by?: ActingPerson } = {},
 ): Promise<AutomationView> {
   const automation = await mustGet(space, automationId);
   const preview = await previewUpdate(c, space, automationId);
@@ -243,7 +246,7 @@ export async function updateFromSource(
       "edited",
       `"${automation.name}" was changed after it was installed. Updating replaces those changes with the plugin's version. Look at the difference first, then update on purpose.`,
     );
-  const { saved, env } = await replaceWithSource(c, space, automation, undefined, o.by);
+  const { saved, env } = await replaceWithSource(c, space, automation, undefined, o.by, o.by);
   return viewOf(c, space, saved, env);
 }
 
@@ -252,6 +255,8 @@ export async function updateFromSource(
  * instance's slots filled from `params` (default: its stored params). The caller has decided
  * the owner's edits may go. It is a save: recorded as `by`, else null (the system), so a copy
  * replaced by anyone but the owner loses the agent's computer until the owner saves it.
+ * `agentsBy`: the person whose act installs the agents it needs (`bundleDeps`); an instance's
+ * reset hands it without `by`, as its copy stays the plugin's.
  */
 export async function replaceWithSource(
   c: AutomationsCtx,
@@ -259,6 +264,7 @@ export async function replaceWithSource(
   automation: Automation,
   params?: Record<string, unknown>,
   by?: { userId: string },
+  agentsBy?: ActingPerson,
 ): Promise<{ saved: Automation; env: SpaceLookup }> {
   if (!automation.sourcePlugin || !automation.sourceKey)
     throw new AutomationError(
@@ -266,7 +272,14 @@ export async function replaceWithSource(
       "This automation was made by hand; it has no source to update from.",
     );
   const inst = instanceOf(automation, params);
-  const source = await sourceOf(c, space, automation.sourcePlugin, automation.sourceKey, inst);
+  const source = await sourceOf(
+    c,
+    space,
+    automation.sourcePlugin,
+    automation.sourceKey,
+    inst,
+    agentsBy ? { by: agentsBy } : {},
+  );
   const env = await fullLookup(c, space);
   const facts = graphFacts(source.graph, env);
   const runnable = isRunnable(validateGraph(source.graph, env));

@@ -53,12 +53,22 @@ export interface EventBus {
 }
 
 /**
+ * A person whose act something else follows from: who they are, and whether they own the space.
+ * Agents such an act brings in work without asking only when the space's owner acted (#390).
+ */
+export interface ActingPerson {
+  userId: string;
+  owner: boolean;
+}
+
+/**
  * Kernel events are notifications, never the source of truth: write the row first, then emit.
  * Plugins may add keys by declaration merging (`declare module "@polvo/kernel"`). Every payload
  * carries `spaceId`.
  */
 export interface KernelEvents {
-  "plugin.enabled": { spaceId: string; pluginId: string };
+  /** `by`: the person who switched it on, when a person did (#390). */
+  "plugin.enabled": { spaceId: string; pluginId: string; by?: ActingPerson };
   "plugin.disabled": { spaceId: string; pluginId: string };
   /** Settings were saved. If the plugin is enabled its scope was disposed and rebuilt. */
   "plugin.reconfigured": { spaceId: string; pluginId: string };
@@ -105,8 +115,12 @@ export interface Kernel {
   openSpace(space: SpaceRef): Promise<void>;
   /** Disposes every scope of the space. Stored state is untouched. */
   closeSpace(spaceId: string): Promise<void>;
-  /** Persists `enabled`, then runs the plugin's `enable`. A throwing `enable` is recorded in `status`, not thrown. */
-  enable(spaceId: string, pluginId: string): Promise<void>;
+  /**
+   * Persists `enabled`, then runs the plugin's `enable`. A throwing `enable` is recorded in `status`, not thrown.
+   * `by`, the person switching it on, rides on `plugin.enabled`: what that brings in (a routine and
+   * its agents) is their act.
+   */
+  enable(spaceId: string, pluginId: string, o?: { by?: ActingPerson }): Promise<void>;
   /** Disposes the scope and persists. Enabled plugins that `require` this one are disabled first. */
   disable(spaceId: string, pluginId: string): Promise<void>;
   /** Validates against the manifest's settings (throws `PluginConfigError`), persists, then restarts the scope. */

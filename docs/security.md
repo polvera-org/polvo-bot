@@ -331,14 +331,28 @@ it, and every change is in the audit log. Agents work without asking by default:
 space's owner creates starts with it on where its harness allows it, whether made in the editor,
 added from the Market, made by setup or kept as a copy on an update (`autonomyByDefault` in
 `apps/api/src/agent-autonomy.ts`, audited as the owner's). A member's new agent starts with it off,
-as does a copy of an agent that is off. An agent added as a routine's or a plugin tool's need
-(`unattendedAutonomy`) still keeps the older rule, whoever installed or reset the routine or enabled
-the plugin: on for a core catalog agent with direct chat, off for a plugin's own agents, with no
-audit row. So a member's routine install can still add an agent that works without asking; making
-these paths follow the owner rule is #390. GitHub's runs use the core agents Vero
-(`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never work without
-asking. A bundle update never writes the switch, and existing agents were not changed when the
-default moved (2026-11-23) or widened to every creation path (#372).
+as does a copy of an agent that is off.
+
+A core catalog agent that comes in as something else's need follows the same rule, with the person
+whose act brought it (`by` on `bundleDeps` in `apps/api/src/market/service.ts`, #390). The audit
+row is written in the transaction that creates the agent.
+
+| What brings the agent | Whose act | Work without asking |
+| --- | --- | --- |
+| Installing a routine (Routines, or the Market adding one) | the person installing it | on for the owner, off for a member |
+| A routine that asks the main agent, in a space with none: the catalog lead | the person installing it | on for the owner, off for a member |
+| Updating or resetting a routine that needs an agent the space lacks | the person updating | on for the owner, off for a member |
+| Switching a plugin on that installs its routines (`installOnEnable`) | the person switching it | on for the owner, off for a member |
+| GitHub's per-repository switches and their reset (owner only) | the owner | on |
+| GitHub's review tool asking for Vero (`BundledAgents.ensure`) | none: the owner switched GitHub on | on, no audit row (`unattendedAutonomy`) |
+| Any of these with no person behind it | none | off |
+
+A plugin's own agent (the Research plugin's editor) that a routine's install, update or a plugin
+switch brings starts off, whoever acted; added from the Market, it follows the Market's rule.
+GitHub's runs use the core agents Vero (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and
+those untrusted runs never work without asking, whatever the switch says. A bundle update never
+writes the switch, and existing agents were not changed when the default moved (2026-11-23) or
+widened to every creation path (#372, #390).
 
 Why on by default is safe: the switch only asks. A run skips its harness's prompts only when every
 condition of the run's gate holds (below): the boot self-test proved the host's walls in this

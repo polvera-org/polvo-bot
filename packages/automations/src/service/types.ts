@@ -2,6 +2,7 @@
 // object itself. `../automations.ts` re-exports them.
 import type { Automation, AutomationNodeRun, AutomationRun } from "@polvo/db";
 import type {
+  ActingPerson,
   AutomationGraph,
   Bundle,
   EventBus,
@@ -43,6 +44,12 @@ export interface BundleDepsRequest {
   /** Agent and skill keys the automation needs installed along with it. */
   agents: string[];
   skills: string[];
+  /**
+   * The person whose act brings the agents in (an install, an update or reset, switching the
+   * plugin on): whoever installs them decides "Work without asking" on each new one from it
+   * (#390). None when no person acted.
+   */
+  by?: ActingPerson;
   /**
    * A prompt step of the graph asks the main agent (`MAIN_AGENT_REF`): the space needs one, and
    * it gets `skills`. Nothing in the graph is swapped for it.
@@ -155,6 +162,8 @@ export interface InstanceInput {
   instance: string;
   /** Values for the entry's `{ "$param": name }` slots. Stored with the copy. */
   params: Record<string, unknown>;
+  /** The person whose act installs it: handed to `bundleDeps` only, never recorded as a save. */
+  by?: ActingPerson;
 }
 
 /** An installed instance of a bundled automation (G10). */
@@ -228,19 +237,27 @@ export interface Automations {
 
   /** Bundled automations the space's enabled plugins offer, and which are installed. */
   bundled(space: SpaceRef): Promise<BundledView[]>;
-  /** Installs a bundled automation, switched off. Returns the existing copy if there is one. */
-  install(space: SpaceRef, pluginId: string, key: string): Promise<AutomationView>;
+  /**
+   * Installs a bundled automation, switched off. Returns the existing copy if there is one. `by`:
+   * the person installing it, handed to `bundleDeps` with the agents it needs.
+   */
+  install(
+    space: SpaceRef,
+    pluginId: string,
+    key: string,
+    o?: { by?: ActingPerson },
+  ): Promise<AutomationView>;
   /** What replacing an installed copy with its source would change. */
   previewUpdate(space: SpaceRef, automationId: string): Promise<UpdatePreview>;
   /**
    * Replaces an installed copy with its source. An edited copy needs `force` (PLG-7). An
    * instance is re-rendered with its stored params. `by`: the person updating, recorded as
-   * `updatedBy` (none: null), as for any save.
+   * `updatedBy` (none: null), as for any save, and handed to `bundleDeps`.
    */
   updateFromSource(
     space: SpaceRef,
     automationId: string,
-    o?: { force?: boolean; by?: { userId: string } },
+    o?: { force?: boolean; by?: ActingPerson },
   ): Promise<AutomationView>;
 
   /**
@@ -259,6 +276,7 @@ export interface Automations {
     space: SpaceRef,
     automationId: string,
     params: Record<string, unknown>,
+    o?: { by?: ActingPerson },
   ): Promise<InstanceView>;
   /** Installed instances of a plugin, on and off, filtered by key and instance. */
   listInstances(
@@ -273,7 +291,7 @@ export interface Automations {
   resetInstance(
     space: SpaceRef,
     automationId: string,
-    o?: { params?: Record<string, unknown> },
+    o?: { params?: Record<string, unknown>; by?: ActingPerson },
   ): Promise<InstanceView>;
   /**
    * Switches an automation on (it must be runnable) or off, and re-arms its trigger. Nothing is

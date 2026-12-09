@@ -33,7 +33,7 @@ import {
 } from "./entries.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, liveEdges, rehashAgent, versionNewer } from "./hashes.js";
-import { drawLeadLines, installAgent, installSkill, removeRecord, unattendedAutonomy } from "./install.js";
+import { bundledAgentInstaller, drawLeadLines, installAgent, installSkill, removeRecord } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -83,7 +83,7 @@ export interface Market {
    */
   bundleDeps(
     space: SpaceRef,
-    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean; install?: boolean },
+    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean; install?: boolean; by?: AgentCreator },
     o?: { forPlugin?: boolean },
   ): Promise<{ agents: Record<string, string>; deleted: Record<string, string> }>;
   /**
@@ -223,7 +223,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           if (r.created && on) await auditAutonomy(tx, deps, o.by.userId, r.agent.id, true, null);
         }
       });
-      for (const k of set.automations) await deps.automations.install(space, src.plugin, k);
+      // The person adding it: a lead a routine needs comes in as their act too (`bundleDeps`).
+      for (const k of set.automations) await deps.automations.install(space, src.plugin, k, { by: o.by });
       const after = await installed(c, space);
       const added: MarketChange[] = [];
       const push = (kind: "agent" | "skill" | "automation", k: string) => {
@@ -414,6 +415,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
 
     async bundleDeps(space, req, o = {}) {
+      // "Work without asking" on each agent it creates: `req.by`'s act, or GitHub's tools (#390).
+      const add = bundledAgentInstaller(deps, space, core, o.forPlugin ? "plugin tool" : req.by);
       const result: Record<string, string> = {};
       const deleted: Record<string, string> = {};
       const write = req.install !== false;
@@ -432,7 +435,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             if (live) result[k] = live.id;
             else if (gone) deleted[k] = gone.name;
             else if (write) {
-              const r = await installAgent(tx, core, k, unattendedAutonomy);
+              const r = await add(tx, k);
               result[k] = r.agent.id;
               if (r.created) created.push(r.agent.id);
             }
@@ -459,7 +462,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             !(await tx.findAgentBySource(core.plugin, leadKey)) &&
             !(await tx.findDeletedAgentBySource(core.plugin, leadKey))
           ) {
-            const made = await installAgent(tx, core, leadKey, unattendedAutonomy);
+            const made = await add(tx, leadKey);
             if (made.created) {
               await makeMainIn(tx, made.agent);
               main = made.agent;

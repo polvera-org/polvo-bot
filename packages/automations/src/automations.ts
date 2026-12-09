@@ -137,9 +137,10 @@ export function createAutomations(deps: AutomationsDeps): Automations {
     hub,
     ops: {
       bundlesOf: (space) => bundlesOf(c, space),
-      sourceOf: (space, pluginId, key, inst) => sourceOf(c, space, pluginId, key, inst),
-      replaceWithSource: (space, automation, params) =>
-        replaceWithSource(c, space, automation, params),
+      sourceOf: (space, pluginId, key, inst, by) =>
+        sourceOf(c, space, pluginId, key, inst, by ? { by } : {}),
+      replaceWithSource: (space, automation, params, agentsBy) =>
+        replaceWithSource(c, space, automation, params, undefined, agentsBy),
     },
   };
 
@@ -178,7 +179,7 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       events.on(
         "plugin.enabled",
         inSpace("installing a plugin's automations", (space, e) =>
-          pluginEnabled(c, space, e.pluginId),
+          pluginEnabled(c, space, e.pluginId, e.by),
         ),
       ),
       events.on(
@@ -299,12 +300,12 @@ export function createAutomations(deps: AutomationsDeps): Automations {
           )?.id ?? null,
       }));
     },
-    install: (space, pluginId, key) => install(c, space, pluginId, key),
+    install: (space, pluginId, key, o) => install(c, space, pluginId, key, o),
     previewUpdate: (space, automationId) => previewUpdate(c, space, automationId),
     updateFromSource: (space, automationId, o) => updateFromSource(c, space, automationId, o),
     installInstance: (space, q) => installInstance(c, space, q),
-    updateInstanceParams: (space, automationId, params) =>
-      updateInstanceParams(c, space, automationId, params),
+    updateInstanceParams: (space, automationId, params, o) =>
+      updateInstanceParams(c, space, automationId, params, o),
     listInstances: (space, q) => listInstances(c, space, q),
     resetInstance: (space, automationId, o) => resetInstance(c, space, automationId, o),
     setEnabled: (space, automationId, enabled) => update(c, space, automationId, { enabled }),

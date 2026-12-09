@@ -32,7 +32,7 @@ import {
 } from "@polvo/engine";
 import type { CredentialStore, Engine } from "@polvo/engine";
 import { Budget, DEFAULT_RUN_LIMITS, createKernel, defineTool, definePlugin } from "@polvo/kernel";
-import type { Kernel, PluginStateStore, SpaceRef } from "@polvo/kernel";
+import type { Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
 import { createLocalLauncher } from "@polvo/kernel/harness";
 import { createFakeHarness, createMemoryLogger } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
@@ -174,6 +174,8 @@ const dbPluginStore: PluginStateStore = {
 
 export interface WorldOptions {
   env?: Record<string, string>;
+  /** More plugins, loaded after the test kit, echo and the starter catalog. */
+  plugins?: Plugin[];
 }
 
 export interface World {
@@ -274,6 +276,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     }),
     echoPlugin,
     bundles,
+    ...(o.plugins ?? []),
   ]);
 
   const budget = createBudgetService();
