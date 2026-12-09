@@ -832,9 +832,12 @@ run that read outside content from writing memory.
 **Codex and Antigravity write memory without asking.** An edit or delete whose every path is inside
 the agent's folder or `_shared/` is allowed with no card (`packages/acp/src/bridge.ts`). The rule
 fails closed: it reads every path the request names, at any depth, and asks for a move, a rename or
-a path it cannot resolve. It is lexical: a link inside a memory folder is not followed, so a link
-`_shared/x` pointing elsewhere would let a write to `_shared/x/file` through unasked. Planting such
-a link needs a shell as the space's user, which can write the target itself. Accepted.
+a path it cannot resolve. Each path must be inside the folder both as written and where it lands
+once its links are followed (#449), so a link `_shared/x` pointing into the checkout makes a write
+to `_shared/x/file` a change like any other, and it is asked. The links are read when the request
+comes: a link the agent swaps after the answer is not seen, and a hard link or a mount cannot be
+seen by walking a path. Planting either needs a shell as the space's user, which can write the
+target itself. Accepted.
 
 **Not covered.** The changes of a run that touched only `_shared/` show no line under the turn
 (they are in the history). Inside a space, the separation between agents' folders holds for the
