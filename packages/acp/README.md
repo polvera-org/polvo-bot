@@ -144,10 +144,13 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    write to a link that points into the folder counts; a link before a `..` first), and what does
    not exist yet kept as written until a `..` steps back to a folder that does. The path is also
    read with its `..` folded first, as a tool that cleans the string before it opens the file
-   would, and its links followed: either reading landing there refuses. A path polvo cannot follow (a loop, more than 40 links, a folder
-   it may not read) is refused too. Only paths are resolved, never the text of a change; a path it
-   cannot resolve (another URI scheme) is left to the string check above. It reads the disk when
-   the request comes, so a link the agent changes after the answer is not seen;
+   would, and its links followed: either reading landing there refuses. A path polvo cannot
+   follow (a loop, more than 40 links, a folder it may not read) is refused too. Only paths are
+   resolved, never the text of a change; a path it cannot resolve (another URI scheme) is left to
+   the string check above. It reads the disk when the request comes, so a link the agent changes
+   after the answer is not seen. A hard link to a control file, and a bind mount or any other
+   mount of one, cannot be seen by walking a path: the run user and the sandbox are the wall, this
+   check is not;
 6. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,

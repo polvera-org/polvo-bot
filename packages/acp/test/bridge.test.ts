@@ -864,6 +864,25 @@ describe("a file change's target, resolved", () => {
     expect(permissions!.allowedLog).toHaveLength(1);
   });
 
+  // Antigravity's edit: the file in `Path`, its text in `Content`, `Target` and `Replacement`.
+  const AGY_LIKE: AcpProfile = { ...TEST_PROFILE, textKeys: ["Target", "Replacement"] };
+  const agyEdit = (path: string) => {
+    const input = { Path: path, Content: `Claude reads ${CL}/settings.json`, Target: `${CL}/`, Replacement: `${CT}/hooks.json` };
+    return { toolCallId: "g1", kind: "edit", title: `File ${path}`, locations: [{ path }], rawInput: input, args: input };
+  };
+
+  it("an Antigravity edit whose text names the folder is allowed", async () => {
+    const { answer, permissions } = await ask({ toolCall: agyEdit("docs/agents.md"), request: at, profile: AGY_LIKE });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it("an Antigravity edit whose target lands in the folder is refused", async () => {
+    const { answer, permissions, state } = await ask({ toolCall: agyEdit("docs/cfg/settings.json"), request: at, profile: AGY_LIKE });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
 
   it("an agent that writes without asking is stopped for a reported write into Claude's folder", () => {
     const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
