@@ -281,6 +281,12 @@
   border-radius: 4px;
 }
 
+/* ---- pull requests held back by today's review limit: one plain line ---- */
+.review-capped {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}
+
 /* ---- what is under way: after the queue, under its own plain heading ---- */
 .review-underway {
   display: grid;

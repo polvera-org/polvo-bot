@@ -168,6 +168,11 @@ export const queueEntrySchema = z.object({
       automationId: z.uuid().optional(),
     })
     .optional(),
+  /**
+   * A `github` entry whose review today's cap for its repo held back (#451): tried again from
+   * `until`, the next midnight in the space's time zone. Absent otherwise.
+   */
+  dailyCap: z.object({ until: isoDate }).optional(),
   /** A run or an automation step is held until the owner answers. Listed first. */
   blocking: z.boolean(),
   /** Something went wrong with it: its run failed, or its copy could not be read. */
