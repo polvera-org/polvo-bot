@@ -237,6 +237,13 @@ A fix that ends in an escalation counts as a fix. The counts start again at midn
 space's time zone. Under the switches the row says, for example, "Today: 6 of 20 reviews, 2 of
 5 fixes", or that today's reviews are used.
 
+When a limit holds back an automation's review or fix, the pull request gets one short comment
+that names the limit and when it is tried again (midnight in your space's time zone). The same
+day adds nothing more; another day edits that comment instead of adding one. A review you or an
+agent asked for, which nothing tries again, and a fork's pull request get no comment. The Review
+page says how many pull requests wait on today's review limit, for example "2 pull requests wait
+on today's review limit for their repo".
+
 There are also limits per pull request, set inside the automation (see
 [Automations](#it-is-all-automations)): at most 10 reviews of one pull request, over all its
 commits, and at most 3 fix pull requests into one pull request.
@@ -263,6 +270,9 @@ Switching a repository on is your consent for these posts. Polvo does not ask ag
   needs a person.
 - **One fix pull request** (Auto fix only), from a branch named `polvo/fix-<pr number>-<commit>`
   into the pull request's own branch, and a short comment on the pull request that links to it.
+- **One daily-limit comment per pull request** when the day's reviews or fixes for the repository
+  hold back an automation's review or fix of it ([Daily limits](#daily-limits)). It is edited on
+  a later day, never repeated, and never posted on a pull request from a fork.
 
 Anything else needs your approval each time, in the app: a comment of another kind, another
 label, or a review an agent asks for in a chat.
@@ -293,6 +303,8 @@ waiting on CI starts with `[auto-fix]`. A question's recommended option ends in 
 | A fix pull request, or a fix added to a pull request | `### [auto-fix]` |
 | A fix that stopped | `### [auto-fix] stopped`, then `[auto-fix] stopped: <why>` |
 | A fix that waits for CI | `### [auto-fix] waiting for CI` |
+| A review held back by the day's reviews | `### Review waits for tomorrow`, then `[auto-review] waits for tomorrow: today's <n> reviews for this repo are used. …` |
+| A fix held back by the day's fixes | `### Fix waits for tomorrow`, then `[auto-fix] waits for tomorrow: …` when it is tried again; `### Fix did not run`, then `[auto-fix] did not run: …` when a new commit starts it again |
 | The fix pull request's title, and its commit's first line | `[auto-fix] findings in #<pr>` |
 | The last line of a fix commit, and of a base merge | `Auto-Run: <run id> <mark>` |
 | An answer given on the Review page | `Answer from the owner: <answer>` |
@@ -697,7 +709,9 @@ with its history. A question is answered instead, here or on GitHub.
 **Skips that pass by themselves.** A review skipped because the day's reviews or the budget were
 used is tried again on the same commit after the next midnight (in the space's time zone), once a
 day until it runs. One skipped while the repository was paused is tried again on the next poll
-after you resume it. You do not need to push a new commit.
+after you resume it. You do not need to push a new commit. A review held back by the day's reviews
+says so on the pull request, once a day ([Daily limits](#daily-limits)), and the Review page counts it:
+"N pull requests wait on today's review limit for their repo".
 
 ## It is all automations
 

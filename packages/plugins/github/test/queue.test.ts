@@ -411,8 +411,12 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     const midnight = nextMidnight(w.clock.now, "UTC");
     expect((await questions())[0]).toMatchObject({ state: "answered", answeredAt: midnight });
     // Said on the PR (#451): the answers fire again after midnight.
-    expect(comments().filter((k) => k.body.includes("polvo:cap-day")).map((k) => k.body.split("\n")[0])).toEqual([
-      "Fix waits for tomorrow: today's 1 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (UTC). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
+    expect(comments().filter((k) => k.body.includes("polvo:cap-day")).map((k) => k.body.split("\n").slice(0, 3))).toEqual([
+      [
+        "### Fix waits for tomorrow",
+        "",
+        "[auto-fix] waits for tomorrow: today's 1 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (UTC). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
+      ],
     ]);
     expect(await queue()).toEqual([
       expect.objectContaining({ kind: "answered", count: 1, message: "Today's 1 fix runs for this repo are used. More tomorrow.", url: expect.stringMatching(/\/pull\/1$/) }),

@@ -4,12 +4,12 @@
 // comment. Against the fake GitHub, a real tenant schema and the real trigger.
 import { randomUUID } from "node:crypto";
 
-import { getGhDaily, takeGhQuota } from "@polvo/db/github";
+import { getGhDaily, takeGhQuota, type GhRun } from "@polvo/db/github";
 import type { TriggerContext } from "@polvo/kernel";
 import { githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { capText, CAP_DAY_MARKER_RE } from "../src/daily-cap.js";
+import { buildCapComment, capDayMarker, capText, CAP_DAY_MARKER_RE, sayDailyCap } from "../src/daily-cap.js";
 import { githubQueue } from "../src/queue.js";
 import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { pollOnce } from "../src/trigger.js";
@@ -100,8 +100,14 @@ describe.skipIf(!available)("the daily review cap on the pull request", () => {
     for (let n = 1; n <= 21; n++) if (n !== n21) expect(comments(n)).toEqual([]);
     expect(comments(n21)).toHaveLength(1);
     const said = comments(n21)[0]!;
+    // A heading and `[auto-review]`, like every other post about reviewing.
+    expect(said.body.split("\n").slice(0, 3)).toEqual([
+      "### Review waits for tomorrow",
+      "",
+      expect.stringMatching(/^\[auto-review\] waits for tomorrow: /),
+    ]);
     expect(said.body).toContain(
-      "Review waits for tomorrow: today's 20 reviews for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (America/Maceio).",
+      "[auto-review] waits for tomorrow: today's 20 reviews for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (America/Maceio).",
     );
     expect(said.body).toContain("raise Reviews a day in the review bot's settings for this repo.");
     expect(said.body).toContain(`<!-- polvo:cap run=${capped.id} -->`);
@@ -195,16 +201,78 @@ describe.skipIf(!available)("the daily review cap on the pull request", () => {
     expect(tool.row).toMatchObject({ state: "skipped", reason: "daily_cap" });
     expect(comments(2)).toEqual([]);
   });
+
+  it("a capped review the owner or a tool asked for is not shown as waiting on midnight, and does not silence the automation's comment that day", async () => {
+    w = await world(db, { timezone: ZONE });
+    w.fakes.runs.respond(() => null);
+    pull(1, "a");
+    const t = trigger();
+    await t.poll(); // the pull request is known, as the Review page reads it
+    const head = { key: `${REPO}#1@${sha("a")}`, payload: { prNumber: 1, headSha: sha("a") } };
+    // The owner's review, capped: nothing tries it again, so nothing is said and the queue shows no cap.
+    at("2026-11-10T10:00:00Z");
+    expect(await review(head, { reviewsPerDay: 0, origin: { kind: "owner", userId: randomUUID() }, idempotencyKey: randomUUID() })).toMatchObject({
+      reason: "daily_cap",
+      automationId: null,
+    });
+    expect(comments(1)).toEqual([]);
+    const owners = (await githubQueue(w.scope)).find((i) => i.prNumber === 1);
+    expect(owners).toMatchObject({ kind: "loop" });
+    expect(owners?.dailyCap).toBeUndefined();
+    // The automation's review of the same head, capped the same day: the owner's row never said
+    // anything, so this one does, once; and the queue now says it waits on midnight.
+    at("2026-11-10T11:00:00Z");
+    expect(await review(head, { reviewsPerDay: 0 })).toMatchObject({ reason: "daily_cap", automationId: AUTOMATION });
+    expect(comments(1)).toHaveLength(1);
+    expect(comments(1)[0]!.body).toContain("[auto-review] waits for tomorrow: today's 0 reviews for this repo are used.");
+    expect((await githubQueue(w.scope)).find((i) => i.prNumber === 1)).toMatchObject({ dailyCap: { until: new Date("2026-11-11T03:00:00Z") } });
+  });
+
+  it("a capped fix of findings, then a capped fix of answers the same day, rewrite the one comment with what each says", async () => {
+    w = await world(db, { timezone: ZONE });
+    pull(1, "a");
+    const row = (id: string) =>
+      ({ id, kind: "fix", state: "skipped", reason: "daily_cap", automationId: AUTOMATION, fromFork: false, headSha: sha("a"), createdAt: w.clock.now, finishedAt: w.clock.now }) as GhRun;
+    await sayDailyCap(w.scope, { repo: REPO, prNumber: 1, row: row(randomUUID()), kind: "fix", perDay: 1 });
+    expect(comments(1)).toHaveLength(1);
+    const id = comments(1)[0]!.id;
+    expect(comments(1)[0]!.body).toContain("[auto-fix] did not run:");
+    expect(comments(1)[0]!.body).toContain("<!-- polvo:cap-day kind=fix day=2026-11-10 -->");
+    // The fix of answers is tried again after midnight: the comment says so now.
+    at("2026-11-10T12:00:00Z");
+    await sayDailyCap(w.scope, { repo: REPO, prNumber: 1, row: row(randomUUID()), kind: "fix_again", perDay: 1 });
+    expect(comments(1)).toHaveLength(1);
+    expect(comments(1)[0]!.id).toBe(id);
+    expect(comments(1)[0]!.body).toContain("[auto-fix] waits for tomorrow:");
+    expect(comments(1)[0]!.body).toContain("<!-- polvo:cap-day kind=fix_again day=2026-11-10 -->");
+    // Once more the same day, the same kind: nothing changes.
+    const body = comments(1)[0]!.body;
+    await sayDailyCap(w.scope, { repo: REPO, prNumber: 1, row: row(randomUUID()), kind: "fix_again", perDay: 1 });
+    expect(comments(1)).toEqual([expect.objectContaining({ id, body })]);
+  });
 });
 
 describe("the daily cap comment", () => {
   it("says what each kind waits for", () => {
     const o = { perDay: 5, at: new Date("2026-11-10T09:00:00Z"), timezone: ZONE };
     expect(capText({ ...o, kind: "fix_again" })).toBe(
-      "Fix waits for tomorrow: today's 5 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (America/Maceio). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
+      "[auto-fix] waits for tomorrow: today's 5 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (America/Maceio). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
     );
-    expect(capText({ ...o, kind: "fix" })).toContain("Fix did not run: today's 5 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (America/Maceio), is reviewed and fixed again.");
+    expect(capText({ ...o, kind: "fix" })).toContain("[auto-fix] did not run: today's 5 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (America/Maceio), is reviewed and fixed again.");
+    expect(capText({ ...o, kind: "review" })).toMatch(/^\[auto-review\] waits for tomorrow: today's 5 reviews for this repo are used\./);
     // A zone Intl does not know counts in UTC, and says so.
     expect(capText({ ...o, kind: "review", timezone: "Nowhere/Else" })).toContain("after midnight, 2026-11-11 00:00 (UTC).");
+  });
+
+  it("has a heading, and its day marker names the kind, so a fix of findings and one of answers each rewrite it", () => {
+    const o = { perDay: 5, at: new Date("2026-11-10T09:00:00Z"), timezone: ZONE, ledgerId: "00000000-0000-4000-8000-000000000001", day: "2026-11-10" };
+    expect(buildCapComment({ ...o, kind: "review" }).split("\n")[0]).toBe("### Review waits for tomorrow");
+    expect(buildCapComment({ ...o, kind: "fix_again" }).split("\n")[0]).toBe("### Fix waits for tomorrow");
+    expect(buildCapComment({ ...o, kind: "fix" }).split("\n")[0]).toBe("### Fix did not run");
+    const fix = buildCapComment({ ...o, kind: "fix" });
+    expect(fix).toContain(capDayMarker("fix", o.day));
+    expect(fix).not.toContain(capDayMarker("fix_again", o.day));
+    expect(buildCapComment({ ...o, kind: "fix_again" })).not.toContain(capDayMarker("fix", o.day));
+    for (const kind of ["review", "fix", "fix_again"] as const) expect(buildCapComment({ ...o, kind })).toMatch(CAP_DAY_MARKER_RE);
   });
 });

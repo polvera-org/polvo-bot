@@ -357,7 +357,7 @@ describe.skipIf(!available)("github.fix", () => {
     const capped = (w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => k.body.includes("polvo:cap-day"));
     expect(capped).toHaveLength(1);
     expect(capped[0]!.body).toContain(
-      "Fix did not run: today's 1 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (UTC), is reviewed and fixed again.",
+      "[auto-fix] did not run: today's 1 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (UTC), is reviewed and fixed again.",
     );
   });
 

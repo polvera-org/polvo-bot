@@ -155,12 +155,19 @@ const live = (r: GhRun) => r.state === "queued" || r.state === "running";
 
 /**
  * Today's review cap held the head back, and nothing has run on the PR since: the trigger tries
- * the review again after the next local midnight (`REVIEW_RETRIES`). Null otherwise.
+ * the review again after the next local midnight (`REVIEW_RETRIES`). Null otherwise, and for a
+ * review no automation asked for (a tool's, the owner's): the trigger retries only its own rows
+ * (`retryDue`), so nothing tries it again. A fork's pull request never gets here (`githubQueue`).
  */
 function cappedReview(f: PrFacts, timezone: string): { until: Date } | null {
   if (f.runs.some(live)) return null;
   const done = f.runs.find((r) => r.reason !== "duplicate");
-  const capped = done?.kind === "review" && done.state === "skipped" && done.reason === "daily_cap" && done.headSha === f.pr.headSha;
+  const capped =
+    done?.kind === "review" &&
+    done.state === "skipped" &&
+    done.reason === "daily_cap" &&
+    done.headSha === f.pr.headSha &&
+    done.automationId !== null;
   return capped ? { until: nextMidnight(skippedAt(done), timezone) } : null;
 }
 /** The later of two times, either possibly unset. */
