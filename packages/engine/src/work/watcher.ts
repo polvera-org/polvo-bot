@@ -428,8 +428,9 @@ export function createWorkWatcher(d: WorkWatcherDeps): WorkWatcher {
     if (!remoteSha && unpushed === 0 && !existing) return false;
 
     // 3. The pull request: from that branch, the bot's, its head in the chat's adopted history.
+    // A tracked one is read even with the branch gone: GitHub may delete it on merge (#427).
     let pr: WorkPull | null = null;
-    if (remoteSha && tip) {
+    if ((remoteSha || existing?.prNumber) && tip) {
       const bot = await github.botId(space);
       const pulls = bot === null ? [] : await github.pullsByHead(space, fullName, branch);
       const ours: WorkPull[] = [];
