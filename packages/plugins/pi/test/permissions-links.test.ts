@@ -54,6 +54,7 @@ symlinkSync(CL, join(work, "my cfg"));
 symlinkSync(CL, join(work, "cafe\u0301's"));
 symlinkSync(CL, join(work, "\u00e9\u2019x"));
 symlinkSync(CL, join(work, "shot 3\u202FPM.d"));
+symlinkSync(CL, join(work, "shot 4\u202Fpm.d"));
 symlinkSync(CL, join(work, "e\u0301\u2019y"));
 chmodSync(join(work, "shut"), 0o000);
 
@@ -164,6 +165,11 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
       "a read of a link named with a narrow space before PM",
       ["read", { path: "shot 3 PM.d/settings.json" }] as const,
     ],
+    // pi matches `AM.`/`PM.` in any case (`/ (AM|PM)\./gi`).
+    [
+      "a read of a link named with a narrow space before a lower-case pm",
+      ["read", { path: "shot 4 pm.d/settings.json" }] as const,
+    ],
     [
       "a read of a link named in NFD with a curly quote",
       ["read", { path: "\u00e9'y/settings.json" }] as const,
@@ -225,6 +231,10 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a write to a file whose name only starts like one", write(`docs/${CL}-notes.md`)],
     ["a write by .. from a missing folder to an ordinary file", write("nope/../docs/agents.md")],
     ["a read through a link to an ordinary folder", ["read", { path: "plain/agents.md" }] as const],
+    [
+      "a read of a missing file with an apostrophe",
+      ["read", { path: "docs/it's new.md" }] as const,
+    ],
     // pi's `write` takes the name as given (`resolveToCwd`, no variants): a new folder.
     ["a write spelt in NFC beside a link named in NFD", write("caf\u00e9's/settings.json")],
   ])("%s is allowed", async (_name, [tool, args]) => {

@@ -126,12 +126,12 @@ folder (a bash command that only reads, `readOnlyCommand` from `@polvo/acp`, and
 one of those once resolved with the ACP bridge's resolver (`landedIn` from `@polvo/acp`: links
 followed, before a `..` too, `~` against pi's HOME, which outside a computer run is in the run
 folder; a relative value is a path under `path`, `file_path` or `filePath`; for `read`, every
-other spelling pi 1.8.0's `read` opens when the given one is missing, from
+other spelling pi 1.8.0's `read` opens when the given one is missing (`piReadVariants`, from
 `resolveReadPathAsync` in its `dist/core/tools/path-utils.js`: NFD, `'` as `’`, a narrow
-no-break space before `AM.`/`PM.`), or goes through a path polvo cannot follow (#450). Limit, as
+no-break space before `AM.`/`PM.`)), or goes through a path polvo cannot follow (#450). Limit, as
 in the bridge: a command is read by its words and never followed, so a `bash` write through a
 link that does not name the folder (`echo x > link/settings.json`) is still allowed. The Cursor
-gap (an upper-case spelling on macOS's case-insensitive file system) is tracked in #455; allowed without a card for a read inside the run's folders (workdir, extra folders,
+gap (an upper-case spelling on macOS's case-insensitive file system) is tracked in #455. Past those refusals the host answers: allowed without a card for a read inside the run's folders (workdir, extra folders,
 memory, shared folder, skills) and for an edit or write inside memory or the shared folder;
 allowed and noted with `req.autonomy`; else the owner is asked through `RunPermissions` (absent:
 refused). Any other dialog pi opens is cancelled. Untrusted runs and an unknown permission are

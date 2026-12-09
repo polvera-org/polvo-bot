@@ -8,7 +8,8 @@
 //   5. anything naming a control file (`.pi`, `.claude/`) or polvo's run folder is refused; a
 //      command that only reads (`readOnlyCommand`) and grep's pattern may name a control file
 //      (#365), never the run folder; and so is a path of pi's own tools that lands in one once
-//      resolved (links followed, #450), or one polvo cannot follow
+//      resolved (links followed, #450; for `read`, each spelling it opens when the path is missing,
+//      `piReadVariants`), or one polvo cannot follow
 //   6. a read tool whose every path is in the run's folders is allowed, without a card or notice
 //   7. an edit or write wholly inside the agent's memory or the space's shared folder is allowed
 //   8. a run working without asking (`req.autonomy`) allows, and records it on the run
@@ -20,7 +21,7 @@
 // run's cwd as pi resolves them, a link inside a folder is not followed there; the run user's own
 // walls still hold. This module runs on the host, in the RPC driver (`rpc.ts`), never inside pi's
 // process, so it imports `@polvo/acp` like any host code; only `gate.mjs` must import nothing.
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
@@ -208,25 +209,30 @@ function piSpelling(v: string): string | null {
   return `./${p}`;
 }
 
+/** U+202F and U+2019, by code point so the source holds no invisible or look-alike character. */
+const NARROW_NBSP = String.fromCharCode(0x202f);
+const CURLY_APOSTROPHE = String.fromCharCode(0x2019);
+
 /**
- * The other spellings pi 1.8.0's `read` opens when the path it resolved is missing
- * (`resolveReadPathAsync` in `dist/core/tools/path-utils.js`, called by `dist/core/tools/read.js`),
- * in its order: a narrow no-break space before `AM.`/`PM.`, the NFD form, `'` as `’`, and NFD with
- * `’`. pi varies the whole resolved path (`resolveToCwd`: `~` and `~/` against HOME, else against
- * the cwd, `..` folded), so this does too. The other tools open the path as given.
+ * The other spellings pi 1.8.0's `read` opens when `p` (resolved, as pi resolves it) is missing,
+ * mirrored from `resolveReadPathAsync` in its `dist/core/tools/path-utils.js` (called by
+ * `dist/core/tools/read.js`), in its order: a narrow no-break space before `AM.`/`PM.` in any case
+ * (macOS screenshot names), the NFD form, `'` as a curly apostrophe, and NFD with the curly
+ * apostrophe. Without `p` itself and without repeats. pi tries them on the whole path, cwd
+ * included, so they are built on the resolved path too. pi's other tools open the path as given.
  */
-function readVariants(spelling: string, cwd: string, home: string): string[] {
-  const resolved =
-    spelling === "~"
-      ? home
-      : spelling.startsWith("~/")
-        ? join(home, spelling.slice(2))
-        : resolve(cwd, spelling);
-  const curly = (p: string): string => p.replace(/'/g, "\u2019");
-  const nfd = resolved.normalize("NFD");
-  return [resolved.replace(/ (AM|PM)\./gi, "\u202F$1."), nfd, curly(resolved), curly(nfd)].filter(
-    (v) => v !== resolved,
-  );
+export function piReadVariants(p: string): string[] {
+  const nfd = p.normalize("NFD");
+  const curly = (s: string) => s.replace(/'/g, CURLY_APOSTROPHE);
+  const variants = [p.replace(/ (AM|PM)\./gi, `${NARROW_NBSP}$1.`), nfd, curly(p), curly(nfd)];
+  return [...new Set(variants)].filter((v) => v !== p);
+}
+
+/** A spelling (`piSpelling`) resolved as pi's `resolveToCwd` does: `~` against HOME, `..` folded. */
+function piResolved(spelling: string, cwd: string, home: string): string {
+  if (spelling === "~") return resolve(home);
+  if (spelling.startsWith("~/")) return resolve(home, spelling.slice(2));
+  return resolve(cwd, spelling);
 }
 
 /**
@@ -239,7 +245,7 @@ const PATH_KEYS = new Set(["path", "file_path", "filePath"]);
  * The paths a call of one of pi's own tools names, as pi opens them (`piSpelling`): every string
  * under a path key (`PATH_KEYS`), at any depth, and any other one that reads as a path, outside a
  * change's text and a search's pattern; for `read`, every spelling it may open instead
- * (`readVariants`). None for a command: it is read by its words (`freeToName`), as in the bridge,
+ * (`piReadVariants`). None for a command: it is read by its words (`freeToName`), as in the bridge,
  * never followed.
  */
 function pathsNamed(call: GateCall, cwd: string, home: string): string[] {
@@ -250,7 +256,7 @@ function pathsNamed(call: GateCall, cwd: string, home: string): string[] {
     const p = piSpelling(v);
     if (p === null || !(PATH_KEYS.has(k) || LOOKS_PATH.test(p))) return;
     out.push(p);
-    if (call.toolName === "read") out.push(...readVariants(p, cwd, home));
+    if (call.toolName === "read") out.push(...piReadVariants(piResolved(p, cwd, home)));
   });
   return out;
 }
@@ -269,8 +275,9 @@ const globLeaves = (g: unknown): boolean =>
 /** The paths a read tool reads, or null when one cannot be placed. */
 function readPaths(name: string, args: Record<string, unknown>, cwd: string): string[] | null {
   if (name === "read") {
+    // Every file it may open: a variant built on the cwd's own name can lie outside it.
     const p = piPath(args.path, cwd);
-    return p ? [p] : null;
+    return p ? [p, ...piReadVariants(p)] : null;
   }
   // grep, find, ls: a folder, the cwd by default; find's pattern and grep's glob are globs under it.
   if ((name === "find" && globLeaves(args.pattern)) || (name === "grep" && globLeaves(args.glob)))
