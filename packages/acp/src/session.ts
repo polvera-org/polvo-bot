@@ -166,13 +166,32 @@ function logFailure(ctx: Ctx, method: string, r: RpcResult<unknown> & { ok: fals
   );
 }
 
+/**
+ * Why the agent said "not signed in", from what its launch wrote on stderr (`auth.signInProblem`),
+ * or null. The agent is stopped first: its stderr is whole only once it has ended. Logged whole
+ * (the log sink redacts), shown redacted.
+ */
+async function signInProblem(ctx: Ctx): Promise<string | null> {
+  const read = ctx.profile.auth.signInProblem;
+  if (!read) return null;
+  await ctx.transport.kill();
+  const { stderrTail } = await ctx.transport.closed;
+  const problem = read(scrubToken(ctx, stderrTail));
+  if (!problem) return null;
+  ctx.options.log.warn({ runId: ctx.req.runId, harness: ctx.profile.id, problem }, "the run could not read its sign-in");
+  return redactText(ctx, problem);
+}
+
 /** A failed call before the prompt: the agent went away (the kernel says so), or a fatal error. */
-function setupFailed(ctx: Ctx, method: string, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): false {
+async function setupFailed(ctx: Ctx, method: string, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): Promise<false> {
   if (r.kind === "closed") return false;
   logFailure(ctx, method, r);
   if (r.kind === "error") {
     const known = classify(ctx.profile, r);
-    if (known) return fatal(ctx, known.message, known.retry);
+    if (known) {
+      const why = known.message === ctx.profile.auth.notSignedIn ? await signInProblem(ctx) : null;
+      return fatal(ctx, why ?? known.message, known.retry);
+    }
   }
   return fatal(ctx, `${ctx.profile.name} ${what} (${rpcErrorText(ctx, r)}).`, retry, r.kind === "timeout");
 }
@@ -238,7 +257,7 @@ async function initialize(ctx: Ctx): Promise<AgentFeatures | null> {
     clientInfo: { name: "polvo", version: "1" },
   }, SETUP_TIMEOUT_MS);
   if (!r.ok) {
-    setupFailed(ctx, "initialize", "did not start", r);
+    await setupFailed(ctx, "initialize", "did not start", r);
     return null;
   }
   if (r.value.protocolVersion !== ACP_PROTOCOL_VERSION) {

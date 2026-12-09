@@ -78,7 +78,7 @@ result follows. Before the prompt, a request unanswered for 60 s ends the run.
 
 | Error | Event |
 | --- | --- |
-| `-32000` (sign-in) on a session call or the prompt | fatal, `retry: false`, `profile.auth.notSignedIn` (or `profile.classifyError`) |
+| `-32000` (sign-in) on a session call or the prompt | fatal, `retry: false`, `profile.auth.notSignedIn` (or `profile.classifyError`); before the prompt, a profile with `auth.signInProblem` stops the agent and may replace the sentence from what its launch wrote on stderr (#389) |
 | resume or load refused | fatal, retry allowed: the engine starts a fresh chat |
 | protocol, hardening, a missing artifact, a control file that would not go | fatal, `retry: false` |
 | another JSON-RPC error on the prompt | `result { ok: false, stopReason: "error" }` |
