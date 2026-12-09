@@ -600,23 +600,26 @@ filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
 ### The browser
 
 A computer run can drive a headless browser: `agent-browser`, first on PATH as the shim
-`/opt/polvo/agent/bin/agent-browser` ([deploy/agent/README.md](../deploy/agent/README.md)), runs
-as the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<run id>` (from
-`POLVO_RUN_ID`; outside a run, `/tmp/ab-<uid>-<slot>`), 0700 and refused if it is not the run
-user's own. Chrome's own sandbox is off (`--no-sandbox`: the
-container's seccomp profile refuses the namespaces it needs), so the run's OS user, its folders
-and its network are the wall, as for every other command. Pages outside loopback go through the
-egress proxy with the same rules and log: Chrome answers the proxy's `407` with the run's proxy
-credentials (seen against the real proxy; a public page end to end is #374). The shim is on every
-computer run's PATH, whatever the harness. crabagent (`polvo` backend) and pi are checked with a
-live test each: the agent's `bash` opens a loopback page in one call, then screenshots it and
+`/opt/polvo/agent/bin/agent-browser` ([deploy/agent/README.md](../deploy/agent/README.md)), runs as
+the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<run id>` (from
+`POLVO_RUN_ID`; outside a run, `/tmp/ab-<uid>-<slot>`), refused unless it is a real dir (no symlink)
+of the run user with mode exactly 0700; it is never tightened. Chrome's own sandbox is off
+(`--no-sandbox`: the container's seccomp profile refuses the namespaces it needs), so the run's OS
+user, its folders and its network are the wall, as for every other command. Pages outside loopback
+go through the egress proxy with the same rules and log: Chrome answers the proxy's `407` with the
+run's proxy credentials (seen against the real proxy; a public page end to end is #374). The shim is
+on every computer run's PATH, whatever the harness. crabagent (`polvo` backend) and pi are checked
+with a live test each: the agent's `bash` opens a loopback page in one call, then screenshots it and
 closes the browser in the next (#371). A browser the agent leaves open ends with the run (#373):
-once the run token is revoked, the engine, as the run user, runs `agent-browser close --all` in
-the run's socket dir, stops the daemon's session (which holds Chrome) if anything is left, and
-removes the dir, before the slot is free for the next run (`closeRunBrowser`). A `delegate` helper
-shares its caller's browser, which is closed at the caller's end. The run user's sweep stays the
-backstop, for example when `AGENT_BROWSER_SOCKET_DIR` was pointed elsewhere or the engine stopped
-mid-run.
+once the run token is revoked, the engine, as the run user, runs `agent-browser close --all` in the
+run's socket dir, stops what is left of this run's daemon session (the whole session, once one of
+its processes has the run's socket dir in its environment), and removes the dir, before the slot is
+free for the next run (`closeRunBrowser`). Runs of one space share a run user, so a pid file naming
+another run's daemon stops nothing (#400). A `delegate` helper shares its caller's browser, which is
+closed at the caller's end. The run user's sweep stays the backstop, for example when a run set
+`AGENT_BROWSER_SOCKET_DIR` or `POLVO_RUN_ID` itself, when a Chrome's daemon and pid file are both
+gone, when no process of the session still has the run's socket dir in its environment, or when the
+engine stopped mid-run.
 
 ### The rules layer is guidance, not a wall
 
