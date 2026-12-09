@@ -21,30 +21,27 @@ import type { EditorForm, FormErrors } from "./form";
 
 const AUTO = "Let polvo choose";
 
-/** A provider's names as a family: `OPENAI_*`, `OPENROUTER_*`. */
-const familyOf = (apiKeyVar: string) => `${apiKeyVar.slice(0, apiKeyVar.indexOf("_"))}_*`;
-
 /**
  * Where a key may go, and for an inference key the names its runs get from polvo's proxy (#330):
  * a per-run token, never the key. Some harnesses keep those names to themselves
- * (`Harness.reservedEnv`, #394): Codex its own OpenAI sign-in (owner, 2026-12-08), pi both
- * providers (its gate drops their keys from its commands), crabagent on its own sandbox both, and
- * on polvo's the provider it uses itself. Said for that harness, and as a caveat while none is
- * chosen.
+ * (`Harness.reservedEnv`, #394): Codex its own OpenAI sign-in (owner, 2026-12-08), crabagent on
+ * its own sandbox both, and on polvo's the provider it uses itself; pi keeps none (its gate lets
+ * the proxy's token through, #417). Said for that harness, and as a caveat while none is chosen.
  */
 function keyLine(c: Credential, harness: string): string {
   const where = `Only for ${c.allowedHosts.join(", ")}`;
   const provider = matchCredentialProxyProvider(c);
   if (!provider) return where;
   const { baseUrlVars, apiKeyVar } = CREDENTIAL_PROXY_SPECS[provider];
-  if (harness === "pi") return `${where}. pi runs don't get ${familyOf(apiKeyVar)} yet.`;
   if (provider === "openai" && harness === "codex") return `${where}. Codex runs don't get OPENAI_* yet.`;
   const line = `${where}. Its runs get ${baseUrlVars[0]} and ${apiKeyVar}: a token, never the key.`;
   if (harness === "crabagent")
     return `${line} Not on crabagent's own sandbox, or when crabagent uses this provider itself.`;
   if (harness !== "") return line;
-  const not = provider === "openai" ? "Codex and pi runs" : "pi runs";
-  return `${line} ${not} don't get them yet, nor crabagent runs on their own sandbox or on this provider.`;
+  const crabagent = "crabagent runs on their own sandbox or on this provider";
+  return provider === "openai"
+    ? `${line} Codex runs don't get them yet, nor ${crabagent}.`
+    : `${line} ${crabagent} don't get them yet.`;
 }
 
 /**
