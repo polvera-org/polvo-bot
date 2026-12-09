@@ -213,8 +213,10 @@ use), with tokens of its own, never its caller's. A harness that needs a variabl
 it (`Harness.reservedEnv`), and the provider is then left out of that run, env and prompt: Codex
 runs get no `OPENAI_*` (Codex brings its own OpenAI sign-in); a crabagent run on the `polvo`
 backend gets none of its own active provider's key variable, and on its own sandbox (`libkrun`,
-`docker`) none at all, as its commands run where the host's loopback is not; pi runs get neither
-provider, as pi's gate removes `OPENAI_API_KEY` and `OPENROUTER_API_KEY` from its commands' env.
+`docker`) none at all, as its commands run where the host's loopback is not. pi runs get both
+(#417): pi's gate removes every model key variable from its commands' env, but keeps
+`OPENROUTER_API_KEY` and `OPENAI_API_KEY` when one holds exactly a `polvo-cred-<64 hex>` token
+(`isCredentialProxyToken`); pi's own credential is never such a token and never in its env (#367).
 The proxy changes nothing in `carriesRawCredential`: a proxy token is not a credential.
 
 **What the proxy checks, on every request.**

@@ -10,6 +10,6 @@ for the key's domains, and the agent's prompt gets one line per key. What a run 
 OpenRouter counts toward its budget, each request shows in the run's network details, and the
 first use of a key per run is in the audit log. An answer whose cost could not be read is said so
 in the chat and, when the run or the key has a spend cap, stops that key for the rest of the run;
-a key's spend cap is soft. Codex runs get no `OPENAI_` variables, and pi runs and crabagent runs
-on their own sandbox none, as they keep those for themselves. Untrusted runs and short asks get
+a key's spend cap is soft. Codex runs get no `OPENAI_` variables, and crabagent runs on their
+own sandbox none, as they keep those for themselves. Untrusted runs and short asks get
 none.
