@@ -266,8 +266,10 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
         asks: passes
           ? "Your answers wait for a fix that could not start yet. Polvo starts it again by itself once that passes."
           : "Your answers wait for a fix that will not start: the fix rounds of this pull request are used.",
-        details: [{ label: "Answers", value: String(i.count ?? 0) }, ...detail("Why", i.message), repo, ...pr],
-        problem: `Answered, not started: ${i.message ?? "the fix was refused"}`,
+        // The title says it did not start; the problem says why, once (no "Why" fact beside it, #386).
+        details: [{ label: "Answers", value: String(i.count ?? 0) }, repo, ...pr],
+        // `||`, not `??`: an empty reason still marks the entry as stuck (the web app tests `problem` by truthiness).
+        problem: i.message || "The fix was refused.",
       };
     }
     case "ready":
