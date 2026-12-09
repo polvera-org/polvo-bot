@@ -566,18 +566,23 @@ function realOr(path: string): string {
  * delete, not a polvo tool, whose every path is inside `req.memoryDir` or the space's shared
  * folder `req.knowledgeDir` (design 3.1). Fails closed (review S1): every path the request names,
  * at any depth, must be inside, a move or rename anywhere is asked, and so is anything path-like
- * that cannot be resolved. A lexical check: paths are resolved against the session's cwd
- * (`req.workdir`) with `..` folded, nothing read from the disk, so a link inside the folder is not
- * followed (only the control-file rule before it follows links, `landedIn`). The memory link in the checkout
- * (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's slug, so such a
- * path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted run): never.
+ * that cannot be resolved. Two checks, both needed: each path as written, resolved against the
+ * session's cwd (`req.workdir`) with `..` folded, is inside a folder as written; and where it
+ * lands (`readingsOf`, both readings, links followed) is inside where one of the folders lands
+ * (#449), so a link in the folder to a file of the checkout is asked, and a folder under a linked
+ * path still holds its own files. A path polvo cannot follow is asked. The memory link in the
+ * checkout (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's slug,
+ * so such a path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted run): never.
  */
 function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
   if (!ROOTED_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
+  const { workdir, home } = i.req;
   const roots = [i.req.memoryDir, i.req.knowledgeDir].filter((d): d is string => !!d);
   if (roots.length === 0) return false;
   const paths = rootedPaths(i, view, request);
-  return paths !== null && insideAny(paths, roots, i.req.workdir);
+  if (paths === null || !insideAny(paths, roots, workdir)) return false;
+  const landed = roots.map((r) => landsAt(r, workdir, home)).filter((r): r is string => r !== null);
+  return paths.every((p) => readingsOf(p, workdir, home).every((at) => at !== null && landed.some((r) => insideRoot(r, at))));
 }
 
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {
