@@ -17,6 +17,16 @@ export const CREDENTIAL_PROXY_DEFAULTS = Object.freeze({
   maxRunSpendMicrousdCeiling: 1_000_000_000,
 });
 
+/** What starts the per-run token a run's `apiKeyVar` holds: `polvo-cred-<64 hex>`, never a key. */
+export const CREDENTIAL_PROXY_TOKEN_PREFIX = "polvo-cred-";
+/** The whole token, nothing before or after it. A harness that keeps it and nothing else uses it. */
+export const CREDENTIAL_PROXY_TOKEN_PATTERN = /^polvo-cred-[0-9a-f]{64}$/;
+
+/** Whether `value` is exactly a credential proxy token (lower-case hex, no space, nothing more). */
+export function isCredentialProxyToken(value: unknown): boolean {
+  return typeof value === "string" && CREDENTIAL_PROXY_TOKEN_PATTERN.test(value);
+}
+
 /**
  * Stored credential types whose secret is one header value. A user name and password (`basic`), an
  * SSH key and any other shape are never proxied.

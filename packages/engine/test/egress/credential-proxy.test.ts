@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createMemoryLogger } from "@polvo/kernel/testing";
-import type { CredentialProxyProvider } from "@polvo/base";
+import { isCredentialProxyToken, type CredentialProxyProvider } from "@polvo/base";
 
 import {
   CREDENTIAL_GRANT_MAX_LIFETIME_MS,
@@ -163,6 +163,8 @@ describe("credential grants: issuing", () => {
     expect(issued.id).toMatch(/^[0-9a-f]{16}$/);
     expect(issued.id).not.toContain("cred-uuid");
     expect(issued.token).toMatch(/^polvo-cred-[0-9a-f]{64}$/);
+    // The shape a harness that keeps only proxy tokens checks for (pi's gate, #417).
+    expect(isCredentialProxyToken(issued.token)).toBe(true);
     expect(issued.baseUrl).toBe(`${proxy.url()}/cred/${issued.id}/v1`);
     issued.revoke();
   });
