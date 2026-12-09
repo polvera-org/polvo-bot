@@ -353,6 +353,8 @@ export interface ThreadFacts {
   workspaces: Map<string, Workspace>;
   /** Time of the newest owner message, to tell who wrote the preview line. */
   lastOwnerMessageAt: Date | null;
+  /** When `/clear` last hid earlier messages (its segment's start); null if never. */
+  clearedAt: Date | null;
   /** A child chat: its `children` row. */
   child?: { id: string; kind: NonNullable<ThreadDtoOutput["child"]>["kind"]; state: NonNullable<ThreadDtoOutput["child"]>["state"] } | null;
   /** A default chat: how many other chats the agent has (not archived, not children). */
@@ -405,7 +407,7 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     state: f.agentDeleted ? "idle" : (THREAD_STATE[t.state] ?? "idle"),
     ...(f.agentDeleted ? { agentDeleted: true } : {}),
     segment,
-    clearedAt: t.clearedBefore !== null ? iso(t.updatedAt) : null,
+    clearedAt: t.clearedBefore !== null && f.clearedAt ? iso(f.clearedAt) : null,
     createdAt: iso(t.createdAt),
     updatedAt: iso(t.lastActivityAt),
     isDefault: t.isDefault,
