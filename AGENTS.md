@@ -70,7 +70,7 @@ for background; do not treat them as current instructions, and do not edit them.
     from the builder's summary, and confirms it ran on the commit under review. It runs the checks
     again only on a mismatch, when it suspects a weakened gate, or to prove a specific finding.
   - **A release** gets one full check of its version branch before the release pull request is
-    opened, because the branch's own CI runs check only what each push changed: CI by hand with
+    opened, because merge groups check only what each group changed: CI by hand with
     "Check everything" (`gh workflow run ci.yml --ref v<version> -f full=true`), or
     `node scripts/checks-remote.mjs --all --ref origin/v<version>` on a check host. The release
     pull request opens only when it is green
