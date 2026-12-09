@@ -4,6 +4,7 @@
 import { isCodedError } from "@polvo/base";
 import { getAutomation, listAgents, listWorkspaces, type Automation } from "@polvo/db";
 import type {
+  ActingPerson,
   AutomationGraph,
   Bundle,
   Disposable,
@@ -44,11 +45,14 @@ export interface AutomationsOps {
     pluginId: string,
     key: string,
     inst?: InstanceParams | null,
+    by?: ActingPerson,
   ): Promise<BundleSource>;
+  /** `agentsBy`: the person whose act installs the agents it needs; never recorded as the saver. */
   replaceWithSource(
     space: SpaceRef,
     automation: Automation,
     params?: Record<string, unknown>,
+    agentsBy?: ActingPerson,
   ): Promise<{ saved: Automation; env: SpaceLookup }>;
 }
 
