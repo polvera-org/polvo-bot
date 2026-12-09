@@ -9,12 +9,14 @@ export {
   CODEX_API_KEY_SLOT,
   CODEX_FACTS,
   CODEX_PLUGIN_ID,
+  SIGN_IN_REFUSED_HEALTH,
 } from "./plugin.js";
 export {
   codexAppTool,
   codexDescribe,
   codexHomes,
   codexProfile,
+  codexSignInProblem,
   signInFile,
   API_KEY_AUTH_REQUEST,
   CODEX_ADAPTER_BIN,
@@ -29,6 +31,9 @@ export {
   LAUNCH_SCRIPT,
   NODE_BIN,
   NOT_SIGNED_IN,
+  SIGN_IN_READABLE,
+  SIGN_IN_REFUSED,
+  SIGN_IN_UNREADABLE,
   type CodexProfileOptions,
 } from "./profile.js";
 export { CODEX_DEFAULT_MODEL, CODEX_MODELS } from "./models.js";
@@ -39,6 +44,7 @@ export {
   CODEX_LOGIN_FAILED,
   CODEX_LOGIN_HOSTS,
   CODEX_HOME_STATE,
+  CODEX_LOGIN_DIR,
   CODEX_LOGIN_STORE,
 } from "./login.js";
 export { CODEX_CLI_VERSION, CODEX_PIN, CODEX_RECIPE_ID } from "./pin.js";

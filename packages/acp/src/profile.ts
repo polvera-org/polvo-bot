@@ -45,6 +45,13 @@ export interface AcpAuthProfile {
   metered(auth: AcpAuth): boolean;
   /** The sentence for health and for a sign-in refusal (-32000) on session/new. */
   notSignedIn: string;
+  /**
+   * What the launch said on stderr about the sign-in it was lent, read when the agent then
+   * answered "not signed in": a sentence that replaces `notSignedIn`, or null. For a sign-in the
+   * agent reads from a file, a file that is stored but cannot be read where the run is (#389).
+   * The base stops the agent first, so the whole of stderr is there; it redacts the sentence.
+   */
+  signInProblem?: (stderr: string) => string | null;
 }
 
 /**
@@ -321,4 +328,10 @@ export interface AcpPluginOptions {
   settleMs?: number;
   /** Where a computer run's pinned artifacts must lie. Default `/opt/polvo-harness`; tests only. */
   harnessRoot?: string;
+  /**
+   * Told whether the agent took the sign-in a run was lent: `accepted` once it opened (or
+   * continued) the conversation, false when it answered "not signed in" before the prompt. Lets a
+   * plugin remember a stored login the agent refused, for its health check (#389). Must not throw.
+   */
+  onSignIn?: (o: { req: RunRequest; auth: AcpAuth["kind"]; accepted: boolean }) => void;
 }

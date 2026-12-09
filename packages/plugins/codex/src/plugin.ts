@@ -12,7 +12,7 @@
 //   POLVO_CODEX_BIN   the pinned adapter's entry (`.../@agentclientprotocol/codex-acp/dist/index.js`),
 //                     overridden by the plugin setting
 import { accessSync, constants } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -20,6 +20,7 @@ import {
   approvalsFromSettings,
   approvalsSettingsField,
   createAcpHarness,
+  type AcpAuth,
   type AcpAuthLender,
   type AcpHarness,
 } from "@polvo/acp";
@@ -29,10 +30,12 @@ import {
   RunPermissions,
   type Plugin,
   type PluginFacts,
+  type RunRequest,
   type SpaceContext,
 } from "@polvo/kernel";
 import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
+import { CODEX_LOGIN_STORE } from "./login.js";
 import { CODEX_MODELS } from "./models.js";
 import { CODEX_ADAPTER_BIN, CODEX_HARNESS_ID, CODEX_MODEL_HOSTS, codexProfile, NODE_BIN } from "./profile.js";
 
@@ -51,6 +54,41 @@ export const CANCEL_WITHOUT_RUN_USER =
 /** The same with a run user (review L4): said on the health line in production too. */
 export const CANCEL_WITH_RUN_USER =
   "A stopped Codex run can leave a shell command it started running until the space's last run ends; in a busy space that can be a long time.";
+
+/**
+ * Health, while the last run on the space's stored ChatGPT sign-in found Codex refusing it and no
+ * sign-in has replaced the file since (#389): expired, revoked, or its refresh token used up.
+ */
+export const SIGN_IN_REFUSED_HEALTH =
+  "Codex could not use this space's ChatGPT sign-in on its last run: it has expired, was refused, or the run could not read it (the run's card says which). Sign in again with ChatGPT on this page.";
+
+/** `ctx.data` key: the stored sign-in file Codex refused, as it was then. */
+const REFUSED_KEY = "refusedSignIn";
+
+interface RefusedSignIn {
+  file: string;
+  /** Inode and change time: a new sign-in renames a new file over it, a refresh too. */
+  id: string;
+  at: string;
+}
+
+/** The stored file's identity, or null when there is none (never signed in, or signed out). */
+async function fileId(file: string): Promise<string | null> {
+  try {
+    const st = await lstat(file, { bigint: true });
+    return st.isFile() ? `${st.ino}:${st.ctimeNs}` : null;
+  } catch {
+    // ignore: no file here means no stored sign-in to remember
+    return null;
+  }
+}
+
+/** The refusal `ctx.data` holds, while it is still about the file stored now; else null. */
+async function refusedNow(ctx: SpaceContext): Promise<RefusedSignIn | null> {
+  const r = ctx.data.get(REFUSED_KEY) as RefusedSignIn | undefined;
+  if (!r || typeof r.file !== "string") return null;
+  return (await fileId(r.file)) === r.id ? r : null;
+}
 
 /** What the plugins page says about Codex, also while it is off. */
 export const CODEX_FACTS: PluginFacts = {
@@ -171,6 +209,32 @@ const APPROVALS_HELP =
 
 export function createCodexPlugin(): Plugin {
   let host: HostSettings = hostSettings({});
+  // The last write of each space's sign-in record, so a health check reads it once it is stored.
+  const recording = new Map<string, Promise<void>>();
+
+  /**
+   * A run on the space's stored sign-in tells whether Codex took it (`onSignIn`): a refusal is
+   * kept against the file as it is now, an accepted run clears it. Other sign-ins are not kept.
+   */
+  const signInSeen = (ctx: SpaceContext) => (o: { req: RunRequest; auth: AcpAuth["kind"]; accepted: boolean }): void => {
+    const stateDir = o.req.stateDir;
+    if (o.auth !== "space" || !stateDir) return;
+    const write = async () => {
+      if (o.accepted) {
+        if (ctx.data.get(REFUSED_KEY) !== undefined) await ctx.data.set(REFUSED_KEY, undefined);
+        return;
+      }
+      const file = join(stateDir, CODEX_LOGIN_STORE);
+      const id = await fileId(file);
+      const record: RefusedSignIn | undefined = id ? { file, id, at: new Date().toISOString() } : undefined;
+      await ctx.data.set(REFUSED_KEY, record);
+    };
+    const before = recording.get(ctx.space.id) ?? Promise.resolve();
+    recording.set(
+      ctx.space.id,
+      before.then(write).catch((err: unknown) => ctx.log.warn({ err, runId: o.req.runId }, "the codex sign-in record was not kept")),
+    );
+  };
   // One harness per space while the plugin is on, so what enable and health learn about the
   // sign-in (an API key forces metered billing) is what the registered harness bills by.
   const live = new Map<string, AcpHarness>();
@@ -188,6 +252,7 @@ export function createCodexPlugin(): Plugin {
       redact: ctx.services.maybe(Redact),
       space: ctx.space,
       log: ctx.log,
+      onSignIn: signInSeen(ctx),
     });
 
   return definePlugin({
@@ -248,10 +313,21 @@ export function createCodexPlugin(): Plugin {
       const harness = live.get(ctx.space.id) ?? harnessFor(ctx);
       await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
-      const message = `${health.message} ${host.development ? CANCEL_WITHOUT_RUN_USER : CANCEL_WITH_RUN_USER}`;
+      const cancel = host.development ? CANCEL_WITHOUT_RUN_USER : CANCEL_WITH_RUN_USER;
+      // The probe cannot open the space's stored sign-in (it has no run user and no state folder):
+      // what the last run found is what tells a refused sign-in from a good one (#389).
+      await recording.get(ctx.space.id);
+      const kind = await authLender(ctx, host)((a) => Promise.resolve(a.kind));
+      const refused = kind === "space" ? await refusedNow(ctx) : null;
+      if (refused)
+        return {
+          status: "unavailable",
+          message: [SIGN_IN_REFUSED_HEALTH, health.status === "ok" ? null : health.message, cancel].filter(Boolean).join(" "),
+          ...(health.version ? { detail: { version: health.version } } : {}),
+        };
       return {
         status: health.status,
-        message,
+        message: `${health.message} ${cancel}`,
         ...(health.version ? { detail: { version: health.version } } : {}),
       };
     },

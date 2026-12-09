@@ -22,7 +22,7 @@ import {
   usageOfPrompt,
   type EventState,
 } from "./events.js";
-import type { AcpFailure, AcpPluginOptions, AcpProfile } from "./profile.js";
+import type { AcpAuth, AcpFailure, AcpPluginOptions, AcpProfile } from "./profile.js";
 import { acpSkillsRoot } from "./skills.js";
 
 export const ACP_PROTOCOL_VERSION = 1;
@@ -37,6 +37,8 @@ export interface DriveInput {
   profile: AcpProfile;
   options: AcpPluginOptions;
   mode: "start" | "resume";
+  /** The kind of sign-in the run was lent, for `options.onSignIn`. Absent: not reported. */
+  auth?: AcpAuth["kind"];
 }
 
 export interface AcpDriver {
@@ -166,13 +168,45 @@ function logFailure(ctx: Ctx, method: string, r: RpcResult<unknown> & { ok: fals
   );
 }
 
+/**
+ * Why the agent said "not signed in", from what its launch wrote on stderr (`auth.signInProblem`),
+ * or null. The agent is stopped first: its stderr is whole only once it has ended. Logged whole
+ * (the log sink redacts), shown redacted.
+ */
+async function signInProblem(ctx: Ctx): Promise<string | null> {
+  const read = ctx.profile.auth.signInProblem;
+  if (!read) return null;
+  await ctx.transport.kill();
+  const { stderrTail } = await ctx.transport.closed;
+  const problem = read(scrubToken(ctx, stderrTail));
+  if (!problem) return null;
+  ctx.options.log.warn({ runId: ctx.req.runId, harness: ctx.profile.id, problem }, "the run could not read its sign-in");
+  return redactText(ctx, problem);
+}
+
+/** `options.onSignIn`, when the run's sign-in kind is known. A throw is logged, never the run's. */
+function signInSeen(ctx: Ctx, accepted: boolean): void {
+  const tell = ctx.options.onSignIn;
+  if (!tell || ctx.auth === undefined) return;
+  try {
+    tell({ req: ctx.req, auth: ctx.auth, accepted });
+  } catch (err) {
+    ctx.options.log.warn({ err, runId: ctx.req.runId, harness: ctx.profile.id }, "the sign-in report failed");
+  }
+}
+
 /** A failed call before the prompt: the agent went away (the kernel says so), or a fatal error. */
-function setupFailed(ctx: Ctx, method: string, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): false {
+async function setupFailed(ctx: Ctx, method: string, what: string, r: RpcResult<unknown> & { ok: false }, retry = true): Promise<false> {
   if (r.kind === "closed") return false;
   logFailure(ctx, method, r);
   if (r.kind === "error") {
     const known = classify(ctx.profile, r);
-    if (known) return fatal(ctx, known.message, known.retry);
+    if (known) {
+      const refused = known.message === ctx.profile.auth.notSignedIn;
+      if (refused) signInSeen(ctx, false);
+      const why = refused ? await signInProblem(ctx) : null;
+      return fatal(ctx, why ?? known.message, known.retry);
+    }
   }
   return fatal(ctx, `${ctx.profile.name} ${what} (${rpcErrorText(ctx, r)}).`, retry, r.kind === "timeout");
 }
@@ -238,7 +272,7 @@ async function initialize(ctx: Ctx): Promise<AgentFeatures | null> {
     clientInfo: { name: "polvo", version: "1" },
   }, SETUP_TIMEOUT_MS);
   if (!r.ok) {
-    setupFailed(ctx, "initialize", "did not start", r);
+    await setupFailed(ctx, "initialize", "did not start", r);
     return null;
   }
   if (r.value.protocolVersion !== ACP_PROTOCOL_VERSION) {
@@ -307,6 +341,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
   if (ctx.mode === "start") {
     const r = await ctx.conn.call("session/new", base, SETUP_TIMEOUT_MS);
     if (!r.ok) return setupFailed(ctx, "session/new", "could not start a conversation", r);
+    signInSeen(ctx, true);
     if (typeof r.value.sessionId !== "string" || !r.value.sessionId)
       return fatal(ctx, `${profile.name} started a conversation without an id.`);
     ctx.sessionId = r.value.sessionId;
@@ -323,6 +358,7 @@ async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> 
   const r = await ctx.conn.call(method, { sessionId, ...base }, SETUP_TIMEOUT_MS);
   ctx.replaying = false;
   if (!r.ok) return setupFailed(ctx, method, "could not continue the conversation", r);
+  signInSeen(ctx, true);
   ctx.sessionId = sessionId;
   ctx.current = currentModeOf(r.value);
   ctx.offered = offeredModesOf(r.value);

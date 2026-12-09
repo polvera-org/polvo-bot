@@ -6,14 +6,18 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -268,25 +272,63 @@ describe("file sign-ins", () => {
     writeFileSync(src, CONTENT, { mode: 0o600 });
     const chowned: [string, number, number][] = [];
     const dir = stateDir("space-u");
+    // The test's own uid and gid: the file is given away through its open handle, which only a
+    // privileged process may do to another uid.
+    const runAs = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
     await storeLoginFile({
       src,
-      state: { dir, runAs: { uid: 4242, gid: 4343 } },
+      state: { dir, runAs },
       store: STORE,
       loginAs: null,
       chown: (p, uid, gid) => Promise.resolve(void chowned.push([p, uid, gid])),
     });
-    const self = process.getuid?.() ?? 0;
+    // Folders by path (each one's parent is polvo's 2750); the file never by path (#389 review).
     expect(chowned).toEqual([
-      [dir, self, 4343],
-      [path.join(dir, "filecli"), self, 4343],
-      [path.join(dir, "filecli", "login"), self, 4343],
-      [path.join(dir, STORE) + ".new", 4242, 4343],
+      [dir, runAs.uid, runAs.gid],
+      [path.join(dir, "filecli"), runAs.uid, runAs.gid],
+      [path.join(dir, "filecli", "login"), runAs.uid, runAs.gid],
     ]);
+    expect(statSync(path.join(dir, STORE))).toMatchObject({ uid: runAs.uid, gid: runAs.gid });
     expect(readFileSync(path.join(dir, STORE), "utf8")).toBe(CONTENT);
     // A second sign-in replaces it.
     writeFileSync(src, "SECOND", { mode: 0o600 });
     await storeLoginFile({ src, state: { dir, runAs: null }, store: STORE, loginAs: null });
     expect(readFileSync(path.join(dir, STORE), "utf8")).toBe("SECOND");
+  });
+
+  it("a run that swaps the new file for a link mid-copy gets nothing: no chown follows it, nothing is stored", async () => {
+    // Codex runs may write in `login/` (2770, #389). While polvo copies, a process of the space's
+    // group unlinks `<store>.new` and plants a link to a file polvo can reach.
+    const dir = stateDir("space-swap");
+    const target = path.join(scratch, "host-file");
+    writeFileSync(target, "HOST", { mode: 0o600 });
+    const targetIno = statSync(target).ino;
+    const tmp = path.join(dir, STORE) + ".new";
+    const launcher = createFakeLauncher({
+      exec: async (spec) => {
+        await new Promise<void>((resolve) => spec.output!.write(CONTENT, () => resolve()));
+        unlinkSync(tmp);
+        symlinkSync(target, tmp);
+        return { code: 0 };
+      },
+    });
+    const reached: number[] = [];
+    const self = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+    const err = await storeLoginFile({
+      src: path.join(scratch, "nope"),
+      state: { dir, runAs: self },
+      store: STORE,
+      loginAs: null,
+      launcher,
+      // Records what a chown by path lands on, following links as `fs.chown` does.
+      chown: async (p) => void reached.push((await stat(p)).ino),
+    }).catch((e: unknown) => e);
+    expect(reached).not.toContain(targetIno);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/replaced while it was written/);
+    expect(readFileSync(target, "utf8")).toBe("HOST");
+    expect(existsSync(path.join(dir, STORE))).toBe(false);
+    expect(() => lstatSync(tmp)).toThrow(/ENOENT/);
   });
 
   it("the copy is one launcher exec of cat as the sign-in user, its output into the new file", async () => {
