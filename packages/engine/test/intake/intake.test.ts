@@ -4,6 +4,7 @@ import type { Channel, InboundMessage, OutboundMessage } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import {
+  archiveAgentThreads,
   deleteAgent,
   getChannelBinding,
   getDefaultThread,
@@ -13,6 +14,7 @@ import {
   listAgentThreads,
   listAgents,
   listAudit,
+  listSessionMessages,
   listThreadSegments,
   updateAgent,
   updateSpaceSettings,
@@ -526,6 +528,82 @@ describe.skipIf(!reachable)("channel intake: who answers", () => {
     await updateAgent(t.space, main.id, { directChat: false });
     const polvo = (await listAgents(t.space)).find((a) => a.name === "Polvo")!;
     expect(await send(dm({ place: { id: "D10", kind: "dm" } }))).toBe(polvo.id);
+  });
+
+  // #102: the chat a conversation talks to belongs to an agent that was deleted since.
+  it("a message for a deleted agent's chat starts a new chat with the default agent; the old one stays as it was", async () => {
+    const gone = await t.agent({ name: "Gone" });
+    const kai = await t.agent({ name: "Kai" });
+    configured = gone.id;
+    await updateSpaceSettings(t.space, { defaultAgentId: null });
+    const top = { id: "D11", kind: "dm" } as const;
+    const room = { id: "C11", kind: "channel" } as const;
+    expect(await send(dm({ place: top }))).toBe(gone.id);
+    expect(await send(dm({ place: room, conversationKey: "C11:1" }))).toBe(gone.id);
+    const oldDm = (await getThreadByOriginKey(t.space, "slack:dm:D11"))!;
+    const oldRoom = (await getThreadByOriginKey(t.space, "slack:C11:1"))!;
+    const historyOf = async (threadId: string) => {
+      const out: string[] = [];
+      for (const s of await listThreadSegments(t.space, threadId))
+        for (const m of await listSessionMessages(t.space, s.id))
+          out.push(`${m.authorKind}:${m.text}`);
+      return out;
+    };
+    const oldHistory = [await historyOf(oldDm.id), await historyOf(oldRoom.id)];
+    expect(oldHistory[0]).not.toHaveLength(0);
+
+    // What the API's delete does: the agent is soft-deleted and its chats archived.
+    await deleteAgent(t.space, gone.id);
+    await archiveAgentThreads(t.space, gone.id);
+    await updateSpaceSettings(t.space, { defaultAgentId: kai.id });
+
+    // The channel still names the deleted agent: it is skipped like any agent that is gone.
+    expect(await send(dm({ place: top }))).toBe(kai.id);
+    expect(await send(dm({ place: room, conversationKey: "C11:1", isThreadReply: true }))).toBe(
+      kai.id,
+    );
+    const newDm = (await getThreadByOriginKey(t.space, "slack:dm:D11"))!;
+    const newRoom = (await getThreadByOriginKey(t.space, "slack:C11:1"))!;
+    expect(newDm).toMatchObject({ agentId: kai.id, origin: "channel" });
+    expect(newRoom).toMatchObject({ agentId: kai.id, origin: "channel" });
+    expect([newDm.id, newRoom.id]).not.toContain(oldDm.id);
+    expect([newDm.id, newRoom.id]).not.toContain(oldRoom.id);
+
+    // The old chats keep their agent, their history and stay archived (the "Agent deleted" row).
+    for (const [i, old] of [oldDm, oldRoom].entries()) {
+      const now = (await getThread(t.space, old.id))!;
+      expect(now).toMatchObject({ agentId: gone.id, origin: "channel" });
+      expect(now.archivedAt).not.toBeNull();
+      expect(await historyOf(old.id)).toEqual(oldHistory[i]);
+    }
+
+    // The next message stays in the new chat.
+    expect(await send(dm({ place: top }))).toBe(kai.id);
+    expect((await getThreadByOriginKey(t.space, "slack:dm:D11"))!.id).toBe(newDm.id);
+    expect(await listAgentThreads(t.space, kai.id)).toHaveLength(2);
+  });
+
+  it("with no live agent to take over, a deleted agent's chat is left alone and the channel is told", async () => {
+    // A space of its own would need a fresh engine; here every other agent loses direct chat.
+    const others = await listAgents(t.space, { directChatOnly: true });
+    const solo = await t.agent({ name: "Solo" });
+    configured = solo.id;
+    expect(await send(dm({ place: { id: "D12", kind: "dm" } }))).toBe(solo.id);
+    const old = (await getThreadByOriginKey(t.space, "slack:dm:D12"))!;
+    await deleteAgent(t.space, solo.id);
+    await archiveAgentThreads(t.space, solo.id);
+    for (const a of others) await updateAgent(t.space, a.id, { directChat: false });
+    try {
+      const runsBefore = fake.calls.length;
+      await t.engine.intake.receive(t.space, dm({ place: { id: "D12", kind: "dm" } }));
+      await t.engine.idle();
+      expect(fake.calls.length).toBe(runsBefore);
+      expect(slack.sent.at(-1)?.text).toBe("No agent is set up to answer here yet.");
+      expect((await getThreadByOriginKey(t.space, "slack:dm:D12"))?.id).toBe(old.id);
+      expect((await getThread(t.space, old.id))?.archivedAt).not.toBeNull();
+    } finally {
+      for (const a of others) await updateAgent(t.space, a.id, { directChat: true });
+    }
   });
 });
 

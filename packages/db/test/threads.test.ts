@@ -19,16 +19,19 @@ import { createRun, finishRun } from "../src/repos/runs.js";
 import { listThreadSegments } from "../src/repos/sessions.js";
 import {
   clearThread,
+  createThread,
   ensureCurrentSegment,
   getCurrentSegment,
   getOrCreateAgentThread,
   getOrCreateRoutineThread,
   getThread,
+  getThreadByOriginKey,
   listThreads,
   markThreadRead,
   newSegment,
   pageThread,
   recordThreadActivity,
+  releaseThreadOriginKey,
   setThreadState,
   startSegment,
 } from "../src/repos/threads.js";
@@ -361,6 +364,27 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
       items: [],
       nextBefore: null,
       segments: [],
+    });
+  });
+
+  it("releasing a channel chat's key keeps the chat and lets a new chat take the key", async () => {
+    const key = "slack:dm:D102";
+    await withSpaceDb(S, async (db) => {
+      const old = await createThread(db, { agentId: ada.id, origin: "channel", originKey: key });
+      expect(await releaseThreadOriginKey(db, old.id, key)).toBe(true);
+      // Already released: nothing more to do.
+      expect(await releaseThreadOriginKey(db, old.id, key)).toBe(false);
+      expect(await getThreadByOriginKey(db, key)).toBeNull();
+      expect(await getThread(db, old.id)).toMatchObject({
+        agentId: ada.id,
+        origin: "channel",
+        originKey: `${key}#released:${old.id}`,
+      });
+      const next = await createThread(db, { agentId: bob.id, origin: "channel", originKey: key });
+      expect((await getThreadByOriginKey(db, key))?.id).toBe(next.id);
+      // Only the chat holding the key releases it.
+      expect(await releaseThreadOriginKey(db, old.id, key)).toBe(false);
+      expect((await getThreadByOriginKey(db, key))?.id).toBe(next.id);
     });
   });
 });
