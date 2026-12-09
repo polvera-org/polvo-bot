@@ -411,7 +411,7 @@ export const {
 export type { Page, PageDeployment, DeploymentCreate } from "./repos/pages.js";
 
 export const { writeAudit, listAudit } = spaceFns(audit);
-export type { AuditRow } from "./repos/audit.js";
+export type { AuditInput, AuditRow } from "./repos/audit.js";
 
 export const { listPermissionRules, addPermissionRule, removePermissionRule } =
   spaceFns(permissionRules);
