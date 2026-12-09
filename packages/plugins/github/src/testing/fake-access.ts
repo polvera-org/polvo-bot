@@ -13,6 +13,7 @@ export const NEEDS: { re: RegExp; method?: string; perm: "contents" | "pull_requ
   { re: /\/pulls\/\d+\/update-branch$/, method: "PUT", perm: "contents", access: "write" },
   { re: /\/git\/refs(\/|$)/, perm: "contents", access: "write" },
   { re: /\/issues\/\d+\/(comments|labels)/, method: "POST", perm: "issues", access: "write" },
+  { re: /\/issues\/comments\/\d+$/, method: "PATCH", perm: "issues", access: "write" },
   { re: /\/issues\/\d+\/labels\//, method: "DELETE", perm: "issues", access: "write" },
   { re: /\/pulls/, perm: "pull_requests", access: "read" },
   { re: /\/commits\//, perm: "contents", access: "read" },
@@ -75,4 +76,20 @@ export function updateBranchAnswer(p: { head: { sha: string } } | undefined, bod
   const want = (body as { expected_head_sha?: unknown } | null)?.expected_head_sha;
   if (want !== undefined && want !== p.head.sha) return { status: 422, body: { message: "expected head sha didn't match current head ref." } };
   return { status: 202, body: { message: "Updating pull request branch." } };
+}
+
+/**
+ * `PATCH /issues/comments/:id`: rewrites the body of a comment the token's account wrote (403 for
+ * someone else's, 404 when there is none), wherever it is. Null: not this route.
+ */
+export function editCommentAnswer(repo: FakeRepo, method: string, rest: string, body: unknown, userId: number): { status: number; body: unknown } | null {
+  const m = /^\/issues\/comments\/(\d+)$/.exec(rest);
+  if (!m || method !== "PATCH") return null;
+  const c = Object.values(repo.comments).flat().find((x) => x.id === Number(m[1]));
+  if (!c) return { status: 404, body: { message: "Not Found" } };
+  if (c.user.id !== userId) return { status: 403, body: { message: "Must have admin rights to Repository." } };
+  const text = (body as { body?: unknown } | null)?.body;
+  if (typeof text !== "string") return { status: 422, body: { message: "Invalid request." } };
+  c.body = text;
+  return { status: 200, body: c };
 }

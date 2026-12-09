@@ -508,6 +508,14 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `a comment on ${fullName}#${n}`,
         })
       ).data,
+    /** Rewrites one of the token's own issue comments (`id` from `comments`). */
+    editComment: async (fullName: string, id: number, body: string) =>
+      (
+        await json("PATCH", `${repoPath(fullName)}/issues/comments/${id}`, comment, {
+          body: { body },
+          what: `a comment on ${fullName}`,
+        })
+      ).data,
     addLabels: async (fullName: string, n: number, labels: string[]) =>
       (
         await json("POST", `${repoPath(fullName)}/issues/${n}/labels`, z.array(label), {
