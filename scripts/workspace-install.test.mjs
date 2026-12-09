@@ -280,6 +280,14 @@ case $1 in
         mkdir -p "$S/volume"
         # Only root may give a folder to root: here it stays this user's.
         script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g" -e 's|chown 0:0 |: chown 0:0 |g')
+        # The container's tar is GNU tar, and the archive step uses its options. Where this
+        # machine's tar is another (bsdtar on a Mac), its GNU tar (gtar) runs that step (#475).
+        case $script in *"tar --create"*)
+          if ! tar --version 2>/dev/null | grep -q 'GNU tar'; then
+            command -v gtar >/dev/null || { echo "stub: the archive step needs GNU tar, as in the container; this machine has neither GNU tar nor gtar" >&2; exit 99; }
+            PATH=$S/gnu-tar:$PATH
+          fi ;;
+        esac
         sh -c "$script" "${"${args[@]}"}"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
@@ -364,6 +372,19 @@ case $2 in hw.memsize) echo 17179869184 ;; hw.ncpu) echo 8 ;; esac
 `,
 };
 
+/**
+ * `tar` for the archive step where this machine's tar is not GNU tar (#475): gtar, Homebrew's GNU
+ * tar on a Mac. That build has no xattr support (it needs Linux's lgetxattr; the container's has
+ * it) and says so once: that notice is about this machine, so it is dropped. Its other messages
+ * and its exit code are the script's to read.
+ */
+const GNU_TAR = String.raw`#!/bin/bash
+exec 3>&1
+gtar "$@" 2>&1 >&3 3>&- | grep -vE '^[^ :]*tar: (XATTR|POSIX ACL) support is not available$' >&2
+s=("${"${PIPESTATUS[@]}"}")
+exit "${"${s[0]}"}"
+`;
+
 const REAL_TOOLS = [
   "bash",
   "sh",
@@ -389,6 +410,8 @@ const REAL_TOOLS = [
   "shasum",
   "sha256sum",
   "tar",
+  // GNU tar on a Mac (Homebrew), for the archive step (#475).
+  "gtar",
   "df",
   "id",
   "dirname",
@@ -455,6 +478,8 @@ function world({
   if (compose || runtime === "podman")
     symlinkSync(path.join(brewable, "docker-compose"), path.join(bin, "docker-compose"));
   if (!brew) rmSync(path.join(bin, "brew"));
+  mkdirSync(path.join(state, "gnu-tar"));
+  writeFileSync(path.join(state, "gnu-tar", "tar"), GNU_TAR, { mode: 0o755 });
   writeFileSync(path.join(state, "mode"), mode);
   writeFileSync(path.join(state, "os"), os);
   writeFileSync(path.join(state, "log"), "");
@@ -2471,6 +2496,79 @@ test("#342: a left-out name is printed on one line without control bytes; a file
   assert.doesNotMatch(r.all, /^polvo-backup: backup ok/m);
   assert.ok(!r.all.split("\n").some((l) => /Permission denied/.test(l) && !l.startsWith("polvo-backup: WARN: could not read: ")), r.all);
   assert.ok(!dataFiles(c).includes(`memory/${LIVE}/ori/sealed/inside.md`), "the unreadable folder's file is in the archive");
+});
+
+/** This machine's GNU tar: `tar` on Linux, Homebrew's `gtar` on a Mac. */
+function gnuTar() {
+  for (const t of ["tar", "gtar"]) {
+    const p = path.join(realTools(), t);
+    if (/GNU tar/.test(spawnSync(p, ["--version"], { encoding: "utf8" }).stdout ?? "")) return p;
+  }
+  throw new Error("no GNU tar on this machine (tar or gtar)");
+}
+
+/**
+ * #475: a Mac's tools in the world's bin, ahead of the real ones. `tar` answers as bsdtar does and
+ * refuses the long options bsdtar 3.5 lacks (GNU tar's own); `find` refuses GNU find's own
+ * primaries; `gtar` is GNU tar as Homebrew builds it for macOS, without xattr support (it needs
+ * Linux's lgetxattr), which it says once. Anything else reaches this machine's tools.
+ */
+function asMac(w) {
+  const real = realTools();
+  const bin = (name, body) => writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
+  bin(
+    "tar",
+    String.raw`#!/bin/bash
+for a; do
+  case $a in
+    --version) echo "bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8"; exit 0 ;;
+    --acls | --create | --exclude=* | --extract | --file | --files-from | --gzip | --list | --no-recursion | --no-same-owner | --no-same-permissions | --null | --numeric-owner | --same-permissions | --to-stdout | --verbose | --xattrs) ;;
+    --*) echo "tar: Option $a is not supported" >&2; exit 1 ;;
+  esac
+done
+exec "${real}/tar" "$@"
+`,
+  );
+  bin(
+    "find",
+    String.raw`#!/bin/bash
+for a; do
+  case $a in
+    -fprint | -fprint0 | -fprintf | -fls | -printf | -readable | -writable | -executable | -regextype | -ignore_readdir_race | -noignore_readdir_race | -warn | -nowarn | -files0-from | -wholename | -iwholename | -context)
+      echo "find: $a: unknown primary or operator" >&2; exit 1 ;;
+  esac
+done
+exec "${real}/find" "$@"
+`,
+  );
+  bin(
+    "gtar",
+    String.raw`#!/bin/bash
+for a; do [ "$a" = --xattrs ] && { echo "gtar: XATTR support is not available" >&2; break; }; done
+exec "${gnuTar()}" "$@"
+`,
+  );
+}
+
+test("#475: on a Mac (bsdtar and BSD find on the host) the default backup's archive step runs with GNU tar, as in the container, and holds what it holds on Linux", async () => {
+  const w = await installed({ postgres: false });
+  asMac(w);
+  const vol = path.join(w.state, "volume");
+  plant(w, [...USER_DATA_FILES, ...SCRATCH_BUILD_FILES, ...LEFT_OUT_FILES]);
+  assert.equal(spawnSync("mkfifo", [path.join(vol, `memory/${LIVE}/ori/pipe`)]).status, 0);
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /not supported|unknown primary|XATTR support/);
+  assert.match(r.all, new RegExp(`^polvo-backup: WARN: left out \\./memory/${LIVE}/ori/pipe$`, "m"));
+  assert.match(r.all, /^polvo-backup: backup ok: /m);
+  assert.deepEqual(members(a), ["data.tar.gz", "manifest", "sqlite.tar"]);
+  assert.deepEqual(dataFiles(a), [...USER_DATA_FILES].sort());
+  // The host's own tar reads it back.
+  writeFileSync(path.join(vol, `memory/${LIVE}/ori/notes.md`), "changed");
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  for (const f of USER_DATA_FILES) assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} not restored`);
 });
 
 test("#342: a full backup restores the whole volume as before, and its safety backup is full too", async () => {
