@@ -164,15 +164,38 @@ export const CODEX_COMPUTER_CONFIG = {
   },
 };
 
-/** `/bin/sh -c LAUNCH_SCRIPT codex-launch <sign-in file> <node> <adapter>`, as the run user. */
+/** The start of the launch's stderr line when the space's sign-in cannot be read in the run. */
+export const SIGN_IN_UNREADABLE = "codex-launch: sign-in not readable:";
+
+/**
+ * `/bin/sh -c LAUNCH_SCRIPT codex-launch <sign-in file> <kind> <node> <adapter>`, as the run user.
+ * `kind` `space`: the file is the space's stored login, which must be there. When the run's user
+ * cannot read it where the run is (a sandbox sees its own mounts, as its own uid and gid only),
+ * Codex would answer "not signed in" and log nothing (real Codex 0.171.0, #389). So the launch
+ * says on stderr, in one line, what it saw: the file, the uid and gid it runs as, and the numeric
+ * owner and mode of the file and the two folders above it (no content). The run goes on as before.
+ */
 export const LAUNCH_SCRIPT = [
   "set -e",
   'h="${CODEX_HOME:?}"',
   `rm -rf -- ${CODEX_HOME_CONTROL.map((f) => `"$h/${f}"`).join(" ")}`,
+  'if [ "$2" = space ] && [ ! -r "$1" ]; then',
+  '  d=$(dirname -- "$1")',
+  `  printf '%s %s as %s:%s (groups %s); %s\\n' '${SIGN_IN_UNREADABLE}' "$1" "$(id -u)" "$(id -g)" "$(id -G)" "$(ls -lnd -- "$(dirname -- "$d")" "$d" "$1" 2>&1 | tr '\\n' ';')" >&2`,
+  "fi",
   'ln -sfn -- "$1" "$h/auth.json"',
-  "shift",
+  "shift 2",
   'exec "$@"',
 ].join("\n");
+
+/** The run's sentence for the launch's line (`SIGN_IN_UNREADABLE`), or null when it wrote none. */
+export function codexSignInProblem(stderr: string): string | null {
+  const line = stderr.split("\n").findLast((l) => l.startsWith(SIGN_IN_UNREADABLE));
+  if (!line) return null;
+  const seen = line.slice(SIGN_IN_UNREADABLE.length).trim().replace(/;$/, "");
+  // The advice first: the run's card is cut to a length, the server log keeps the whole line.
+  return `Codex could not read this space's ChatGPT sign-in in the run, so it reported not signed in. Sign in again on the Codex plugin page; if this comes back, the sign-in file's owner or mode does not match the space's run user. The run saw: ${seen}.`;
+}
 
 export interface CodexProfileOptions {
   /** Directories of node, npm/pnpm and git, put first on the run's PATH. */
@@ -288,6 +311,7 @@ function launch(o: CodexProfileOptions, i: LaunchInput): { argv: string[]; env: 
       LAUNCH_SCRIPT,
       "codex-launch",
       signInFile(req, i.auth),
+      i.auth.kind === "space" && req.stateDir ? "space" : "-",
       bins[NODE_BIN] ?? NODE_BIN,
       bins[CODEX_ADAPTER_BIN] ?? CODEX_ADAPTER_BIN,
     ],
@@ -351,6 +375,7 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
         a.kind === "secret" ? { [CODEX_API_KEY_ENV]: a.value, DEFAULT_AUTH_REQUEST: API_KEY_AUTH_REQUEST } : {},
       metered: (a) => a.kind === "secret",
       notSignedIn: NOT_SIGNED_IN,
+      signInProblem: codexSignInProblem,
     },
     // No model-proxy route (README, "Model proxy"): a run carries its sign-in.
   };

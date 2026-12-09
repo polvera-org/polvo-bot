@@ -1,7 +1,7 @@
 // The Codex harness on the scripted ACP agent: the launch (env, argv, the per-run layout and the
 // sign-in link), what is removed before a run, the mode it is held in, and how its requests are
 // answered. No real adapter, no Codex CLI, no network.
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -18,6 +18,7 @@ import {
   CODEX_BASE_CONFIG,
   CODEX_HOME_CONTROL,
   CODEX_SANDBOX_NOTE,
+  NOT_SIGNED_IN,
 } from "../src/profile.js";
 import {
   API_KEY,
@@ -311,6 +312,65 @@ describe("the codex harness", () => {
       }),
     ]);
     expect(log.text()).not.toContain(MCP.token);
+  });
+});
+
+// #389: the plugin page said signed in (the stored file is there) while the run's Codex could not
+// open it through the link (real Codex 0.171.0 answers a missing or unreadable `auth.json` with
+// -32000, like no login at all). The launch step checks it as the run's own user, where the run
+// is, and the card and the log say what it saw.
+describe("a space sign-in the run cannot read (#389)", () => {
+  const NOT_SIGNED_IN_ANSWER = { "session/new": { code: -32000, message: "Authentication required" } };
+  const spaceRun = (over: Partial<RunRequest>) => request({ request: over, script: { errors: NOT_SIGNED_IN_ANSWER } });
+  const uid = process.getuid?.() ?? -1;
+  const gid = process.getgid?.() ?? -1;
+
+  it("missing in the run: the card says Codex could not read the space's sign-in, as which user, and where", async () => {
+    const { stateDir, over } = withState();
+    const log = createMemoryLogger();
+    const req = spaceRun(over);
+    const { events } = await run(harness({ auth: { kind: "space" }, over: { log } }), req);
+    const stored = join(stateDir, "codex", "login", "auth.json");
+    const error = events.find((e) => e.kind === "error");
+    expect(error).toMatchObject({ kind: "error", fatal: true, retry: false });
+    const message = (error as { message: string }).message;
+    expect(message).toMatch(/^Codex could not read this space's ChatGPT sign-in in the run/);
+    expect(message).toContain(`${stored} as ${uid}:${gid}`);
+    expect(message).toContain("Sign in again on the Codex plugin page");
+    expect(message).not.toBe(NOT_SIGNED_IN);
+    const said = log.entries.filter((e) => e.msg === "the run could not read its sign-in");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ level: "warn", data: { runId: req.runId, harness: "codex" } });
+    expect(JSON.stringify(said[0]!.data)).toContain(stored);
+  });
+
+  it.skipIf(uid === 0)("unreadable in the run: the card shows the owner and mode of each step of the path", async () => {
+    const { stateDir, over } = withState();
+    const login = join(stateDir, "codex", "login");
+    mkdirSync(login, { recursive: true });
+    writeFileSync(join(login, "auth.json"), "{}", { mode: 0o600 });
+    chmodSync(login, 0o000);
+    try {
+      const { events } = await run(harness({ auth: { kind: "space" } }), spaceRun(over));
+      const message = (events.find((e) => e.kind === "error") as { message: string }).message;
+      expect(message).toMatch(/^Codex could not read this space's ChatGPT sign-in in the run/);
+      // `ls -lnd` of the login folder: its numeric owner, group and mode, as the run saw them.
+      expect(message).toMatch(new RegExp(`d---------[@+.]? +\\d+ +${uid} +${gid} .*${login.replaceAll("/", "\\/")}`));
+    } finally {
+      chmodSync(login, 0o700);
+    }
+  });
+
+  it("a readable sign-in, an API key or a developer login: no check, the plain not-signed-in sentence", async () => {
+    const space = withState();
+    mkdirSync(join(space.stateDir, "codex", "login"), { recursive: true });
+    writeFileSync(join(space.stateDir, "codex", "login", "auth.json"), "{}", { mode: 0o600 });
+    const readable = await run(harness({ auth: { kind: "space" } }), spaceRun(space.over));
+    expect(readable.events.find((e) => e.kind === "error")).toMatchObject({ message: NOT_SIGNED_IN });
+    const keyed = await run(harness(), spaceRun(withState().over));
+    expect(keyed.events.find((e) => e.kind === "error")).toMatchObject({ message: NOT_SIGNED_IN });
+    const dev = await run(harness({ auth: { kind: "login", home: "/nonexistent-home", user: "dev" } }), spaceRun(withState().over));
+    expect(dev.events.find((e) => e.kind === "error")).toMatchObject({ message: NOT_SIGNED_IN });
   });
 });
 

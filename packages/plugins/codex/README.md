@@ -15,12 +15,23 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
 
 ## A run
 
-- **Launch.** `/bin/sh -c <constant script> codex-launch <sign-in file> <node> <adapter entry>`.
+- **Launch.** `/bin/sh -c <constant script> codex-launch <sign-in file> <kind> <node> <adapter entry>`.
   The script runs as the run user: it removes what in `CODEX_HOME` can start programs or steer the
   agent (`CODEX_HOME_CONTROL`: `config.toml`, `managed_config.toml`, `.env`, `AGENTS.md`,
   `AGENTS.override.md`, `instructions.md`, `hooks.json`, `hooks`, `rules`, `plugins`, `skills`,
   `prompts`, `auth.json`), links the sign-in, then execs `node <entry>`. A run's shell command can
   write in `CODEX_HOME`, and the next run would otherwise load it without asking.
+- **A stored sign-in the run cannot read (#389).** `kind` is `space` for the space's stored login
+  (with a `stateDir`), else `-`. Codex answers an `auth.json` that is missing or that the run's
+  user cannot open exactly like no login (`-32000`, nothing on stderr; seen on Codex 0.171.0),
+  while the plugin page, which looks at the stored file from the host, says signed in. So for
+  `space` the script tests the file as the run's own user, where the run is (in a Sandcrab
+  sandbox: its mounts, its uid and gid, no other groups), and when it cannot read it writes one
+  stderr line (`SIGN_IN_UNREADABLE`): the file, `id -u`:`id -g`, `id -G`, and `ls -lnd` of the file
+  and the two folders above it (owners and modes, never content). The run goes on; when Codex then
+  says not signed in, the base reads that line (`auth.signInProblem`) and the card says Codex could
+  not read the space's sign-in in the run, with what the run saw; the server log has it whole
+  ("the run could not read its sign-in").
 - **Folders.** HOME is `<runDir>/codex-user`, empty and removed with the run. `CODEX_HOME` is
   `<stateDir>/codex/home`, kept for resume (sessions, sqlite state, logs). Treat it as secret: its
   log database holds token-shaped strings (spike 3, finding 5). Without a `stateDir`, `CODEX_HOME`

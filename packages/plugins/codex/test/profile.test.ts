@@ -2,7 +2,7 @@
 // sign-in env, the launch script and the pin.
 import { describe, expect, it } from "vitest";
 
-import type { ToolCallView } from "@polvo/acp";
+import type { AcpAuth, ToolCallView } from "@polvo/acp";
 import { tempRunRequest } from "@polvo/kernel/testing";
 
 import {
@@ -11,9 +11,11 @@ import {
   CODEX_FORBIDDEN_MODES,
   CODEX_MODES,
   LAUNCH_SCRIPT,
+  SIGN_IN_UNREADABLE,
   codexAppTool,
   codexDescribe,
   codexHomes,
+  codexSignInProblem,
   signInFile,
 } from "../src/profile.js";
 import { CODEX_CLI_VERSION, CODEX_PIN } from "../src/pin.js";
@@ -110,10 +112,32 @@ describe("the codex profile", () => {
     const auth = { kind: "login" as const, home: "/home/dev", user: "dev" };
     const { argv, env } = PROFILE.launch({ req, bins: BINS, homes: codexHomes(req), auth });
     expect(argv.slice(0, 4)).toEqual(["/bin/sh", "-c", LAUNCH_SCRIPT, "codex-launch"]);
-    expect(argv.slice(4)).toEqual([signInFile(req, auth), process.execPath, BINS.codex]);
+    expect(argv.slice(4)).toEqual([signInFile(req, auth), "-", process.execPath, BINS.codex]);
     expect(signInFile(req, auth)).toBe("/home/dev/.codex/auth.json");
     expect(LAUNCH_SCRIPT).toContain('h="${CODEX_HOME:?}"');
     expect(env).toEqual({ INITIAL_AGENT_MODE: "read-only", CODEX_CONFIG: JSON.stringify(CODEX_BASE_CONFIG) });
+  });
+
+  it("asks the launch to check the sign-in only for the space's stored login (#389)", () => {
+    const kindOf = (req: ReturnType<typeof tempRunRequest>, auth: AcpAuth) =>
+      PROFILE.launch({ req, bins: BINS, homes: codexHomes(req), auth }).argv[5];
+    const stored = tempRunRequest({ stateDir: "/data/harness-state/abc" });
+    expect(kindOf(stored, { kind: "space" })).toBe("space");
+    // No state folder (the probe): the file it would link is the run folder's, absent by design.
+    expect(kindOf(tempRunRequest(), { kind: "space" })).toBe("-");
+    expect(kindOf(stored, { kind: "secret", value: API_KEY })).toBe("-");
+    expect(kindOf(stored, { kind: "login", home: "/home/dev", user: "dev" })).toBe("-");
+    expect(kindOf(stored, { kind: "none" })).toBe("-");
+  });
+
+  it("reads the launch's line into the run's sentence, and nothing from any other stderr", () => {
+    const line = `${SIGN_IN_UNREADABLE} /s/codex/login/auth.json as 61003:61003 (groups 61003); drwxr-s--- 2 60999 61004 /s/codex/login;`;
+    const said = codexSignInProblem(`some adapter log\n${line}\nmore\n`)!;
+    expect(said).toMatch(/^Codex could not read this space's ChatGPT sign-in in the run, so it reported not signed in\. Sign in again on the Codex plugin page/);
+    expect(said).toContain("The run saw: /s/codex/login/auth.json as 61003:61003 (groups 61003); drwxr-s--- 2 60999 61004 /s/codex/login.");
+    expect(PROFILE.auth.signInProblem).toBe(codexSignInProblem);
+    expect(codexSignInProblem("")).toBeNull();
+    expect(codexSignInProblem("Error: something else\nsign-in not readable: elsewhere\n")).toBeNull();
   });
 });
 
