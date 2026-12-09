@@ -272,7 +272,6 @@ export function createExecuteOps(
             ? { name: "polvo", url: proxy.url(), token: issued.token, tools: toolNames }
             : null,
         untrusted,
-        token: issued.token,
         priorCostMicrousd: priorCostOf(prior.filter((p) => p.id !== run.id)),
         // Granted keys through the credential proxy (#394): the run's own grant, narrowed for a
         // helper or a child (DEL-4). Never for an untrusted run.

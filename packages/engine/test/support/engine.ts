@@ -37,6 +37,7 @@ import {
 } from "../../src/index.js";
 import type {
   CredentialStore,
+  EgressProxy,
   Engine,
   EngineConfig,
   EngineOptions,
@@ -103,6 +104,8 @@ export interface TestEngineOptions {
   workspaces?: (w: Workspaces) => Workspaces;
   /** The credential proxy sends every request here, a loopback fake (EngineOptions.credentialUpstreamUrl). */
   credentialUpstreamUrl?: string;
+  /** The egress proxy (EngineDeps.egress): with isolation on, each run's network goes through it. */
+  egress?: EgressProxy;
 }
 
 /** A local launcher that proves what `config` and no self-test prove: nothing, with the config's reason. */
@@ -184,6 +187,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
     ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
     ...(o.credentialUpstreamUrl ? { credentialUpstreamUrl: o.credentialUpstreamUrl } : {}),
+    ...(o.egress ? { egress: o.egress } : {}),
     launcher: o.launcher ?? configProven(config),
   });
   engine.provide();

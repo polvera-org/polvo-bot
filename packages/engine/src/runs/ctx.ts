@@ -253,7 +253,6 @@ export interface RequestInput {
   model: string | null;
   capMicrousd: number;
   mcp: RunRequest["mcp"];
-  token: string;
   priorCostMicrousd: number;
   /** The run's limits (`runLimitsFor`). Default: the engine's. */
   limits?: EngineLimits;
