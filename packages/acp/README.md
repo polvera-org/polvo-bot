@@ -141,7 +141,9 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    resolved → reject (#446, `landsAt`): each path is resolved against `req.workdir` (`~` against
    `req.home`) part by part as the kernel opens it, every link followed (the last one too, so a
    write to a link that points into the folder counts; a link before a `..` first), and what does
-   not exist yet kept as written. A path polvo cannot follow (a loop, more than 40 links, a folder
+   not exist yet kept as written until a `..` steps back to a folder that does. The path is also
+   read with its `..` folded first, as a tool that cleans the string before it opens the file
+   would, and its links followed: either reading landing there refuses. A path polvo cannot follow (a loop, more than 40 links, a folder
    it may not read) is refused too. Only paths are resolved, never the text of a change; a path it
    cannot resolve (another URI scheme) is left to the string check above. It reads the disk when
    the request comes, so a link the agent changes after the answer is not seen;

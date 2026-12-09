@@ -1,7 +1,7 @@
 // The permission bridge, in its decision order (design §4.3), without a process: options picked by
 // kind only, never "always"; polvo's granted tools pass; summary, untrusted and read runs refuse;
 // control files refuse; `unasked` runs allow and record; the rest asks the owner.
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { answerPermission, unaskedCallProblem } from "../src/bridge.js";
+import { answerPermission, landsAt, unaskedCallProblem } from "../src/bridge.js";
 import { createEventState } from "../src/events.js";
 import { answerFor, unasked, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, fakePermissions, testOptions, type FakePermissions } from "./support.js";
@@ -754,6 +754,10 @@ describe("a file change's target, resolved", () => {
   symlinkSync(join(work, "docs"), join(work, "plain"));
   symlinkSync(join("..", CL, "hooks"), join(work, "docs", "hooks"));
   symlinkSync(join(CL, "settings.json"), join(work, "shut", "x.md"));
+  // A link into the folder at the top, and one to an ordinary folder that has no such link.
+  symlinkSync(CL, join(work, "lnk"));
+  mkdirSync(join(work, "docs", "sub"));
+  symlinkSync(join(work, "docs", "sub"), join(work, "deep"));
   chmodSync(join(work, "shut"), 0o000);
   const at = { workdir: work, home, autonomy: true };
   const write = (path: string, content = "{}") => ({
@@ -775,6 +779,12 @@ describe("a file change's target, resolved", () => {
     // The link is followed before the `..`, as on open: lexically this is docs/settings.json.
     ["a write by .. after a link into it", write("docs/hooks/../settings.json")],
     ["a write through a link in the home folder", write("~/cfg/settings.json")],
+    // A missing part, then `..`, then a link (review of #446): the link is still followed.
+    ["a write by .. from a missing folder through a link", write("nope/../lnk/settings.json")],
+    ["a write by .. from a missing folder inside a folder through a link", write("docs/nope/../cfg/settings.json")],
+    ["a write by .. from two missing folders through a link", write("nope/more/../../lnk/settings.json")],
+    // The kernel lands in docs/lnk (absent); a tool that folds `..` first writes through lnk.
+    ["a write by .. after a link elsewhere, folded first", write("deep/../lnk/settings.json")],
     ["a delete through a linked folder", { toolCallId: "d1", kind: "delete", title: "Delete", locations: [{ path: "docs/cfg" }] }],
     ["a move into a linked folder", { toolCallId: "m1", kind: "move", title: "Move", locations: [{ path: "a.md" }], rawInput: { source: "a.md", destination: "docs/cfg/a.md" } }],
   ])("%s is refused without asking", async (_name, toolCall) => {
@@ -800,6 +810,30 @@ describe("a file change's target, resolved", () => {
     expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
   });
 
+  it("a folder polvo may not read stops the walk, whoever runs the tests", () => {
+    const shut = (code: string, at = join(work, "docs")) => ({
+      lstat: (p: string) => {
+        if (p === at) throw Object.assign(new Error(code), { code });
+        return lstatSync(p);
+      },
+      readlink: (p: string) => readlinkSync(p),
+    });
+    expect(landsAt("docs/x.md", work, home, shut("EACCES"))).toBeNull();
+    expect(landsAt("docs/x.md", work, home, shut("ELOOP"))).toBeNull();
+    expect(landsAt("docs/x.md", work, home, shut("ENOENT"))).toBe(join(work, "docs", "x.md"));
+    // A `..` back out of a missing folder into one polvo may no longer read: its second look fails.
+    let looks = 0;
+    const later = { ...shut("EACCES", ""), lstat: (p: string) => (p === work && ++looks === 2 ? shut("EACCES", p).lstat(p) : lstatSync(p)) };
+    expect(landsAt("nope/../x.md", work, home, later)).toBeNull();
+    expect(looks).toBe(2);
+  });
+
+  it("a .. back out of a missing folder follows links again", () => {
+    expect(landsAt("docs/nope/../cfg/settings.json", work, home)).toBe(join(work, CL, "settings.json"));
+    expect(landsAt("nope/../lnk/settings.json", work, home)).toBe(join(work, CL, "settings.json"));
+    expect(landsAt("nope/../../x.md", work, home)).toBe(join(root, "x.md"));
+  });
+
   it("a write through a link into the run folder is refused", async () => {
     const r = req({ ...at });
     symlinkSync(r.runDir, join(work, "run-link"));
@@ -820,11 +854,13 @@ describe("a file change's target, resolved", () => {
     ["a relative edit whose old and new text name them", { ...write("docs/agents.md"), rawInput: { file_path: "docs/agents.md", old_string: `${CL}/`, new_string: `${CT}/` } }],
     ["a write through a link to an ordinary folder", write("plain/agents.md", `see ${CL}/`)],
     ["a write to a file whose name only starts like one", write(`docs/${CL}-notes.md`)],
+    ["a write by .. from a missing folder to an ordinary file", write("nope/../docs/agents.md")],
   ])("%s is allowed", async (_name, toolCall) => {
     const { answer, permissions } = await ask({ toolCall, request: at });
     expect(answer).toEqual(ALLOW);
     expect(permissions!.allowedLog).toHaveLength(1);
   });
+
 
   it("an agent that writes without asking is stopped for a reported write through a link", () => {
     const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };

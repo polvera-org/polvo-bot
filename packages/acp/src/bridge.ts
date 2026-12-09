@@ -436,33 +436,58 @@ function changesKeys(source: unknown): string[] {
 /** Links followed in one path before polvo gives up, as Linux does (`ELOOP`). */
 const LINK_MAX_HOPS = 40;
 
+/** What `landsAt` reads of the disk: `lstat` and `readlink`, so a test can stand in a folder it may not read. */
+export interface LinkReader {
+  lstat(path: string): { isSymbolicLink(): boolean };
+  readlink(path: string): string;
+}
+
+const DISK: LinkReader = { lstat: lstatSync, readlink: (p) => readlinkSync(p) };
+
 /**
  * Where `path` lands once resolved (#446): against `cwd` (`~` against `home`), each part in turn
  * as the kernel walks it on open, so a link is followed before a `..` after it, and the last part
- * too, so a write to a link writes where it points. What does not exist yet is kept as written.
+ * too, so a write to a link writes where it points. What does not exist yet is kept as written,
+ * until a `..` pops back to a folder that exists: links are followed again from there, so
+ * `nope/../link` counts as `link` (the kernel would fail; a tool that folds `..` first would not).
  * Null when polvo cannot follow it: a loop or too many links, a folder it may not read.
  */
-export function landsAt(path: string, cwd: string, home: string): string | null {
+export function landsAt(path: string, cwd: string, home: string, disk: LinkReader = DISK): string | null {
   const whole = path === "~" || path.startsWith("~/") ? `${home}/${path.slice(1)}` : isAbsolute(path) ? path : `${cwd}/${path}`;
   const todo = whole.split("/");
   let at = "/";
   let hops = 0;
   let missing = false;
+  // Whether `p` is there to walk through: false where it is missing, null where polvo cannot tell.
+  const exists = (p: string): boolean | null => {
+    try {
+      disk.lstat(p);
+      return true;
+    } catch (err) {
+      const code = isRecord(err) ? err.code : undefined;
+      // ENOTDIR: a file in the way, so the write fails there; nothing past it exists either.
+      return code === "ENOENT" || code === "ENOTDIR" ? false : null;
+    }
+  };
   while (todo.length > 0) {
     const part = todo.shift()!;
     if (part === "" || part === ".") continue;
     if (part === "..") {
       at = dirname(at);
+      if (missing) {
+        const back = exists(at);
+        if (back === null) return null;
+        missing = !back;
+      }
       continue;
     }
     const next = join(at, part);
     let link: string | null = null;
     if (!missing)
       try {
-        if (lstatSync(next).isSymbolicLink()) link = readlinkSync(next);
+        if (disk.lstat(next).isSymbolicLink()) link = disk.readlink(next);
       } catch (err) {
         const code = isRecord(err) ? err.code : undefined;
-        // ENOTDIR: a file in the way, so the write fails there; nothing past it exists either.
         if (code !== "ENOENT" && code !== "ENOTDIR") return null;
         missing = true;
       }
@@ -475,6 +500,16 @@ export function landsAt(path: string, cwd: string, home: string): string | null 
     if (isAbsolute(link)) at = "/";
   }
   return at;
+}
+
+/**
+ * The two places `path` may land (review of #446): as the kernel walks it (`landsAt`), and as a
+ * tool that folds `..` in the string before it opens the file (Node's `path.resolve`) would, its
+ * links then followed. Null for either when polvo cannot follow it.
+ */
+function readingsOf(path: string, cwd: string, home: string): (string | null)[] {
+  const folded = path === "~" || path.startsWith("~/") ? resolve(home, `.${path.slice(1)}`) : resolve(cwd, path);
+  return [landsAt(path, cwd, home), landsAt(folded, cwd, home)];
 }
 
 /** `s` as a path `landsAt` can follow: a `~` or `~/` path as is, a `file:` URI's path; else null. */
@@ -491,7 +526,7 @@ const UNFOLLOWABLE = "a path polvo cannot follow";
 const atOrInside = (root: string, path: string): boolean => path === root || insideRoot(root, path);
 
 /**
- * The control file one of `paths` lands in once resolved (`landsAt`): through a link, a `..` or a
+ * The control file one of `paths` lands in once resolved (`readingsOf`, both readings): through a link, a `..` or a
  * `~`; "polvo's run folder"; `UNFOLLOWABLE` for one it cannot follow; or null. Paths only, never a
  * change's text (#446). The lexical check (`controlFileNamed`) has read the paths as written
  * already, so one this cannot resolve (another URI scheme, a Windows drive) is left to it.
@@ -501,11 +536,12 @@ function landedIn(names: string[], paths: string[], req: RunRequest): string | n
   for (const s of new Set(paths)) {
     const p = followable(s);
     if (p === null) continue;
-    const real = landsAt(p, req.workdir, req.home);
-    if (real === null) return UNFOLLOWABLE;
-    if (runDirs.some((d) => atOrInside(d, real))) return "polvo's run folder";
-    const hit = names.find((n) => namesPath(real, n));
-    if (hit) return hit;
+    for (const real of readingsOf(p, req.workdir, req.home)) {
+      if (real === null) return UNFOLLOWABLE;
+      if (runDirs.some((d) => atOrInside(d, real))) return "polvo's run folder";
+      const hit = names.find((n) => namesPath(real, n));
+      if (hit) return hit;
+    }
   }
   return null;
 }
