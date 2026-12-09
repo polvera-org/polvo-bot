@@ -103,7 +103,7 @@ describe("makeEmptyProject and folderProblem", async () => {
 });
 
 describe("problemOf and folderProblemOf", async () => {
-  const { folderProblemOf, problemOf } = await import("../src/modules/settings/folders.js");
+  const { CLONE_FIX, folderProblemOf, problemOf } = await import("../src/modules/settings/folders.js");
   const clone = { sourceKind: "clone", sourcePath: null, cloneUrl: "https://github.com/acme/fresh.git", baseBranch: "trunk" };
 
   it("a clone with no commits yet says so and names the branch to start, whatever comes before git's words (#125)", () => {
@@ -115,6 +115,22 @@ describe("problemOf and folderProblemOf", async () => {
       });
     // A repository with refs but no branch is not "no commits": git's failure stays generic.
     expect(problemOf({ ...clone, statusDetail: "EngineError: the repository has no branches" }).message).toBe(
+      "Couldn't copy it from https://github.com/acme/fresh.git.",
+    );
+  });
+
+  it("a failed clone names the cause git gave, never git's own words (#227)", () => {
+    const detail = (line: string) => `git clone failed (exit 128): remote: Not here. ${line}`;
+    expect(problemOf({ ...clone, statusDetail: detail("fatal: repository 'https://github.com/acme/fresh.git/' not found") })).toEqual({
+      ok: false,
+      message: "Couldn't copy it from https://github.com/acme/fresh.git: the repository was not found.",
+      fix: CLONE_FIX,
+    });
+    expect(problemOf({ ...clone, statusDetail: detail("fatal: Could not resolve host: github.com") }).message).toBe(
+      "Couldn't copy it from https://github.com/acme/fresh.git: polvo could not reach the remote.",
+    );
+    // Words polvo does not know: the cause stays out, nothing of git's output is quoted.
+    expect(problemOf({ ...clone, statusDetail: "git clone failed (exit 1): something odd" }).message).toBe(
       "Couldn't copy it from https://github.com/acme/fresh.git.",
     );
   });

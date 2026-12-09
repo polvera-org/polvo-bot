@@ -50,6 +50,7 @@ export {
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
+  remoteFailureCause,
   stripUserInfo,
   updatePr,
 } from "./remote.js";

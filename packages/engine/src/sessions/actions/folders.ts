@@ -106,6 +106,20 @@ export async function fetchBase(
 ): Promise<string | null> {
   const last = c.state.fetchedAt.get(workspace.id) ?? 0;
   if (!force && Date.now() - last < FETCH_TTL_MS) return null;
+  const detail = await fetchBaseError(c, space, rt, workspace);
+  return detail === null ? null : shortReason(detail);
+}
+
+/**
+ * Fetches a folder's base now, whenever it last did. A failure is logged and returned whole and
+ * redacted, for a caller that reads its cause (`remoteFailureCause`); null means fetched.
+ */
+export async function fetchBaseError(
+  c: SessionActionsCtx,
+  space: SpaceRef,
+  rt: SpaceRuntime,
+  workspace: Workspace,
+): Promise<string | null> {
   const mirrorPath = c.spaces.paths(rt).mirror(workspace.id);
   try {
     if (workspace.cloneCredentialId)
@@ -116,9 +130,8 @@ export async function fetchBase(
     c.state.fetchedAt.set(workspace.id, Date.now());
     return null;
   } catch (err) {
-    const detail = plainReason(asEngineError(err, c.redactor), c.redactor);
     c.d.log.warn({ workspaceId: workspace.id, err }, "could not fetch the folder's base");
-    return shortReason(detail);
+    return plainReason(asEngineError(err, c.redactor), c.redactor);
   }
 }
 

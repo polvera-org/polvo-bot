@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { WorkspaceCheckDto } from "@polvo/shared";
-import { EMPTY_REPOSITORY, hostGit, isWorkspaceError } from "@polvo/workspaces";
+import { EMPTY_REPOSITORY, hostGit, isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 
 /**
  * The host's HOME and PATH (`ApiConfig.hostEnv`). Unset: the user's home directory, and git looked
@@ -105,9 +105,11 @@ export function problemOf(w: ProblemSource): WorkspaceCheckDto {
   if (w.sourceKind === "clone") {
     // Ends with: the engine may put the error's class name first (#232).
     if (detail.endsWith(EMPTY_REPOSITORY)) return emptyRepository(w.baseBranch ?? "main");
+    // The cause git gave, in plain words when polvo knows them (#227); git's own output stays in the log.
+    const cause = remoteFailureCause(detail);
     return {
       ok: false,
-      message: `Couldn't copy it from ${w.cloneUrl ?? "that address"}.`,
+      message: `Couldn't copy it from ${w.cloneUrl ?? "that address"}${cause ? `: ${cause}` : ""}.`,
       // GitHub's refusals were put in the owner's words when the clone failed (engine `cloneProblem`).
       fix: /^(Your GitHub token can't read|polvo can't read)/.test(detail) ? detail : CLONE_FIX,
     };

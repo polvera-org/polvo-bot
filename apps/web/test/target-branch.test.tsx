@@ -49,4 +49,57 @@ describe("a folder's target branch", () => {
     dialog = await open();
     expect(within(dialog).getByLabelText("Target branch")).toHaveValue("dev");
   });
+
+  it("says in the dialog when the remote has no such branch, and warns when it could not tell (#227)", async () => {
+    const u = user();
+    const app = renderApp("/settings/workspaces", { spaceId: SPACE.cobu });
+    const row = () =>
+      app.server.db.table<{ id: string; name: string; defaultBranch: string }>(T.workspaces).get(WORKSPACE.cobuSite)!;
+    const name = row().name;
+    const open = async () => {
+      await u.click(await screen.findByRole("button", { name: `More for ${name}` }));
+      await u.click(await screen.findByRole("menuitem", { name: "Target branch…" }));
+      return screen.findByRole("dialog", { name: `Target branch for ${name}` });
+    };
+
+    // Refused: said under the field, the dialog stays open, nothing saved.
+    let dialog = await open();
+    const field = within(dialog).getByLabelText("Target branch");
+    await u.clear(field);
+    await u.type(field, "nope");
+    await u.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByText(
+        `"${name}" has no branch "nope" on its remote. Make the branch there first, or pick one it has.`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: `Target branch for ${name}` })).toBeInTheDocument();
+    expect(row().defaultBranch).toBe("main");
+    // Typing again clears the refusal.
+    await u.type(field, "x");
+    expect(within(dialog).queryByText(/has no branch "nope"/)).toBeNull();
+
+    // Could not be checked (the remote could not be read): saved, and the warning says why.
+    const warning =
+      `Saved, but polvo could not check that "staging" exists: polvo could not reach the remote. If it does not, new conversations in "${name}" will not start.`;
+    const real = app.server.fetch;
+    app.server.fetch = async (url, init) => {
+      const res = await real(url, init);
+      if (init?.method !== "PATCH" || !/\/workspaces\//.test(String(url))) return res;
+      return new Response(JSON.stringify({ ...(await res.json()), warning }), {
+        status: res.status,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    await u.clear(field);
+    await u.type(field, "staging");
+    await u.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(screen.getByRole("status", { name: "Notifications" })).findByText(warning),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: `Target branch for ${name}` })).toBeNull());
+    expect(row().defaultBranch).toBe("staging");
+    dialog = await open();
+    expect(within(dialog).getByLabelText("Target branch")).toHaveValue("staging");
+  });
 });

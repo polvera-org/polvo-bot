@@ -16,17 +16,20 @@ import type {
   WorkspaceCheckDto,
   WorkspaceCreateInput,
   WorkspaceDto,
+  WorkspaceSavedDto,
   WorkspacePatchInput,
 } from "@polvo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getActiveSpaceId, setActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
-import { request } from "./client";
+import { ApiError, request } from "./client";
 import { spaceKey } from "./queryClient";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 import { isMockTransport } from "./transport";
 
 export type Workspace = WorkspaceDto;
+/** A folder as saved, with what the screen should warn about (#227). */
+export type WorkspaceSaved = WorkspaceSavedDto;
 export type Credential = CredentialDto;
 export type Budget = BudgetDto;
 export type About = AboutDto;
@@ -154,7 +157,15 @@ export const listWorkspaces = async () =>
 export const createWorkspace = (body: WorkspaceCreateInput) =>
   request<Workspace>("/workspaces", { method: "POST", body });
 export const updateWorkspace = (id: string, body: WorkspacePatchInput) =>
-  request<Workspace>(ws(id), { method: "PATCH", body });
+  request<WorkspaceSaved>(ws(id), { method: "PATCH", body });
+/** The server's sentence when it refused a target branch the folder's remote does not have. */
+export function branchRefusalOf(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const d = err.details;
+  return typeof d === "object" && d !== null && (d as { reason?: unknown }).reason === "branch_not_found"
+    ? err.message
+    : null;
+}
 export const deleteWorkspace = (id: string) => request<void>(ws(id), { method: "DELETE" });
 /** "Can polvo reach it?" Never throws for an unreachable folder: that is `ok: false`. */
 export const checkWorkspace = (id: string) =>

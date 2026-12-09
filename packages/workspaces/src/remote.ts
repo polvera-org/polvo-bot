@@ -314,6 +314,36 @@ export function pushFailureHint(output: string): string | null {
   return null;
 }
 
+/**
+ * Why a fetch, clone or `ls-remote` failed, in a few plain words for a notice, or null when the
+ * output says nothing we recognise (#227). Never quotes the output: the caller's own message keeps
+ * the detail for the log. GitHub answers a private repository and a missing one alike, so a login
+ * it asks for names both.
+ */
+export function remoteFailureCause(output: string): string | null {
+  if (/could not read (Username|Password)|terminal prompts disabled/i.test(output))
+    return "the remote asked for a login polvo does not have (the repository is private or does not exist)";
+  if (
+    /Authentication failed|Invalid username or password|HTTP Basic: Access denied|returned error: 40[13]\b|Permission denied \(publickey/i.test(
+      output,
+    )
+  )
+    return "the remote refused polvo's login";
+  if (
+    /Repository not found|repository '[^']*' not found|does not appear to be a git repository|returned error: 404\b/i.test(
+      output,
+    )
+  )
+    return "the repository was not found";
+  if (
+    /Could not resolve host|unable to access|Connection (refused|reset|timed out)|Failed to connect|Network is unreachable|No route to host|timed out after/i.test(
+      output,
+    )
+  )
+    return "polvo could not reach the remote";
+  return null;
+}
+
 // ---- GitHub ----------------------------------------------------------------------------------------
 
 /** `owner/repo` for a github.com remote, or null for any other host. */

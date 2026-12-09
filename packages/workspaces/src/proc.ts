@@ -330,6 +330,21 @@ export function hostGit(
   return git(args, { cwd, extraEnv, timeoutMs: o.timeoutMs, ok: o.ok, bin });
 }
 
+/**
+ * The last three lines git wrote, as one line of at most 400 characters. Blank lines and the hint
+ * git adds to every remote failure ("Please make sure you have the correct access rights and the
+ * repository exists.") are left out: kept, they pushed out the line that says why (#227).
+ */
+export function gitFailureDetail(output: string): string {
+  return output
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(Please make sure you have the correct access rights|and the repository exists\.)$/.test(l))
+    .slice(-3)
+    .join(" ")
+    .slice(0, 400);
+}
+
 /** Run git with the hardened env. A non-zero exit not in `ok` throws WorkspaceError('git'). */
 export async function git(args: string[], c: GitCall = {}): Promise<ExecResult> {
   const pre: string[] = [];
@@ -349,7 +364,7 @@ export async function git(args: string[], c: GitCall = {}): Promise<ExecResult> 
     maxOutputBytes: c.maxOutputBytes,
   });
   if (!(c.ok ?? [0]).includes(res.code)) {
-    const detail = (res.stderr || res.stdout).trim().split("\n").slice(-3).join(" ").slice(0, 400);
+    const detail = gitFailureDetail(res.stderr || res.stdout);
     throw new WorkspaceError("git", `git ${args[0]} failed (exit ${res.code}): ${detail}`);
   }
   return res;

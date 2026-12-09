@@ -488,6 +488,54 @@ describe.skipIf(!reachable)("extra folders", () => {
     expect(await listSessionWorkspaces(t.space, ref.sessionId)).toEqual([]);
   });
 
+  it("says why an extra folder could not be prepared: a base branch the remote lacks (#227)", async () => {
+    const api = await t.workspace("why-api");
+    const web = await t.workspace("why-web");
+    const gone = await t.workspace("why-gone");
+    // Set to `dev` on a repository that only has `main`, as the lead's folder was.
+    await updateWorkspace(t.space, web.id, { baseBranch: "dev" });
+    await updateWorkspace(t.space, gone.id, { baseBranch: "dev" });
+    const agent = await t.agent({ name: "Why", defaultWorkspaceId: api.id });
+    await setAgentWorkspaces(t.space, agent.id, [api.id, web.id, gone.id], api.id);
+    // This one's source is gone too, so the fetch fails before the branch is looked for.
+    const away = `${gone.sourcePath!}-away`;
+    renameSync(gone.sourcePath!, away);
+    try {
+      const ref = await t.engine.threads.open(t.space, agent.id);
+      const { req, runId } = await say(fake, ref.threadId, "look", fakeScripts.reply("ok"));
+      expect(req.extraDirs ?? []).toEqual([]);
+      const notices = (await t.events(runId))
+        .filter((e) => e.type === "notice" && (e as { code?: string }).code === "workspace")
+        .map((n) => (n as { message: string }).message);
+      expect(notices).toEqual(
+        expect.arrayContaining([
+          'The folder "why-web" could not be prepared: its base branch "dev" does not exist on the remote. It is not available in this run.',
+          `The folder "why-gone" could not be prepared: the repository was not found, and its base branch "dev" is not in polvo's copy. It is not available in this run.`,
+        ]),
+      );
+    } finally {
+      renameSync(away, gone.sourcePath!);
+    }
+  });
+
+  it("fails a run whose folder's base branch the remote lacks, and names the branch (#227)", async () => {
+    const api = await t.workspace("why-default");
+    await updateWorkspace(t.space, api.id, { baseBranch: "dev" });
+    const agent = await t.agent({ name: "WhyDefault", defaultWorkspaceId: api.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    fake.script(fakeScripts.reply("never"));
+    const sent = await t.engine.threads.send(t.space, ref.threadId, {
+      text: "look",
+      origin: owner(t.ownerId),
+    });
+    if (sent.kind !== "started") throw new Error("not started");
+    expect(await t.done(sent.runId)).toMatchObject({ state: "failed" });
+    const status = (await t.events(sent.runId)).at(-1);
+    expect(status?.type === "run.status" && status.error).toContain(
+      'Could not prepare a folder in "why-default": its base branch "dev" does not exist on the remote.',
+    );
+  });
+
   it("keeps the network off when any folder the run gets has it off", async () => {
     const api = await t.workspace();
     const web = await t.workspace();
