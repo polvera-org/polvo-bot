@@ -14,6 +14,13 @@
 // file (missing, unreadable, not removable) fails closed: the request goes out with the placeholder
 // and the provider or the model proxy refuses it.
 //
+// One exception (#417): `OPENROUTER_API_KEY` and `OPENAI_API_KEY` stay when they hold exactly a
+// credential proxy token (`polvo-cred-<64 hex>`), which the engine sets for a key granted to the
+// agent, next to the base URLs on the proxy. That token is the run's to use and no key; pi's own
+// credential never is one (it is the model proxy's run token or a provider key, and comes through
+// the key file), and pi never sends a token it finds there: models.json names pi's key and base
+// URL, and the gate's headers replace the key on every request. Any other value is dropped.
+//
 // Plain JavaScript with no imports, so it runs as written on pi's own Node and does not depend on
 // pi's extension types, which change in minor releases (`node:fs` comes from Node itself, through
 // `process.getBuiltinModule`, Node 22.3+; pi 1.8.0 needs 22.19). The file is the host's (0640), in
@@ -22,6 +29,8 @@
 //   POLVO_SESSION_CWD        pinned as the cwd in pi's system prompt, so the prompt (and the
 //                            model's prompt cache) does not change with the run's folder path
 //   POLVO_GATE_KEY_FILE      the key file: `{"headers": {"<name>": "<value>", ...}}`
+
+import { CREDENTIAL_PROXY_SPECS, CREDENTIAL_PROXY_TOKEN_PATTERN } from "@polvo/base";
 
 import { PI_PROVIDERS, PI_PROXY_TOKEN_ENV } from "./providers.js";
 
@@ -32,10 +41,19 @@ export const GATE_FILE = "gate.mjs";
 export const GATE_ALLOWED_TOOLS_ENV = "POLVO_ALLOWED_APP_TOOLS";
 export const GATE_CWD_ENV = "POLVO_SESSION_CWD";
 export const GATE_KEY_FILE_ENV = "POLVO_GATE_KEY_FILE";
-/** The variables that can carry a model credential: the gate drops each from pi's env. */
+const CREDENTIAL_KEY_VARS = new Set(Object.values(CREDENTIAL_PROXY_SPECS).map((s) => s.apiKeyVar));
+const PROVIDER_KEY_VARS = Object.values(PI_PROVIDERS).map((p) => p.envKey);
+/**
+ * Key variables a granted key's credential proxy token may be in (#417): the gate keeps each that
+ * holds exactly such a token, and drops it otherwise.
+ */
+export const GATE_PROXIED_ENV: readonly string[] = PROVIDER_KEY_VARS.filter((v) =>
+  CREDENTIAL_KEY_VARS.has(v),
+);
+/** The variables that can carry a model credential and never a proxy token: always dropped. */
 export const GATE_DROPPED_ENV: readonly string[] = [
   PI_PROXY_TOKEN_ENV,
-  ...Object.values(PI_PROVIDERS).map((p) => p.envKey),
+  ...PROVIDER_KEY_VARS.filter((v) => !CREDENTIAL_KEY_VARS.has(v)),
 ];
 
 /** What the gate sends the host for one call (the confirm's message, as JSON). */
@@ -57,12 +75,17 @@ const allowed = new Set(
 const cwd = process.env[${JSON.stringify(GATE_CWD_ENV)}] || "";
 const KEY_FILE_ENV = ${JSON.stringify(GATE_KEY_FILE_ENV)};
 const DROPPED = ${JSON.stringify(GATE_DROPPED_ENV)};
+// Kept only when they hold exactly a credential proxy token (a key granted to the agent).
+const PROXIED = ${JSON.stringify(GATE_PROXIED_ENV)};
+const PROXY_TOKEN = ${CREDENTIAL_PROXY_TOKEN_PATTERN.toString()};
 
 // The key file's headers, or null; the file is removed either way, and pi's env loses every
-// variable that can carry a credential. A file that stays is not used: the run could read it.
+// variable that can carry a credential, but a proxy token. A file that stays is not used: the run
+// could read it.
 function takeKey() {
   const path = process.env[KEY_FILE_ENV] || "";
   for (const name of [KEY_FILE_ENV, ...DROPPED]) delete process.env[name];
+  for (const name of PROXIED) if (!PROXY_TOKEN.test(String(process.env[name] ?? ""))) delete process.env[name];
   const fs = path && typeof process.getBuiltinModule === "function" ? process.getBuiltinModule("node:fs") : null;
   if (!fs) return null;
   let headers = null;

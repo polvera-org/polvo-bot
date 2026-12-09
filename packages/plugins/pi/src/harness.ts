@@ -503,8 +503,8 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     contractVersion: HARNESS_CONTRACT_VERSION,
     capabilities: PI_CAPABILITIES,
     modelHosts: [...PI_MODEL_HOSTS],
-    // The gate removes every provider key variable from pi's env, so its commands never see one:
-    // a granted key's proxy variables would be gone too, so none is promised to a pi run (#394).
+    // What the gate always removes from pi's env, so its commands never see it. A granted
+    // OpenRouter or OpenAI key's variables are not here: the gate keeps their proxy token (#417).
     reservedEnv: [...GATE_DROPPED_ENV],
     billing: { mode: "metered" },
     approvals: o.approvals ?? "ask",
