@@ -164,11 +164,12 @@ SH
 list() {
   [ $# -eq 0 ] && return 0
   # Its messages go to their own file: a folder find cannot read is left out with all it holds,
-  # and tar, given only the folder's name (--no-recursion), never sees the gap (below).
+  # and tar, given only the folder's name (--no-recursion), never sees the gap (below). What is left
+  # out goes to $t/left through fd 3, NUL-separated (POSIX find: no -fprint0, which BSD find lacks).
   # shellcheck disable=SC2086 # prune is fixed words
   find "$@" \( -path ./pages/staging -o -path './scratch/*' \( -false $prune \) \) -prune -o \
     \( -type d -o -type f -o \( -type l -path './*/*' ! -path './checkouts/*' \) \) -print0 -o \
-    -fprint0 "$t/left" 2>"$t/ferr"
+    -exec sh -c 'printf "%s\0" "$@" >&3' sh {} + 2>"$t/ferr" 3>"$t/left"
 }
 # An agent chose these names: each printed on one line, printable ASCII only, at most 200 bytes.
 clean() { LC_ALL=C tr -cd '[:print:]\n' | cut -c1-200; }
