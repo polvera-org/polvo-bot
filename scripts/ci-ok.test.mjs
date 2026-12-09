@@ -20,6 +20,7 @@ const ALL = {
   scripts: "true",
   macos: "true",
   image: "true",
+  audit: "true",
 };
 /** A scope that asks for nothing (documentation only). */
 const NONE = {
@@ -30,12 +31,13 @@ const NONE = {
   scripts: "false",
   macos: "false",
   image: "false",
+  audit: "false",
 };
 
 /** needs, with every gated job at `result` unless overridden. */
 function needs(outputs, result, overrides = {}) {
   const n = { scope: { result: "success", outputs } };
-  for (const job of [...Object.keys(EXPECTED), "audit"]) n[job] = { result, outputs: {} };
+  for (const job of Object.keys(EXPECTED)) n[job] = { result, outputs: {} };
   for (const [job, r] of Object.entries(overrides)) {
     if (r === undefined) delete n[job];
     else n[job] = { result: r, outputs: {} };
@@ -58,8 +60,18 @@ describe("green", () => {
     assert.equal(verdict(needs(NONE, "skipped", { scripts: "success" })).ok, true);
   });
 
-  test("audit skipped (not a push) does not matter", () => {
-    assert.equal(verdict(needs(ALL, "success", { audit: "skipped" })).ok, true);
+  test("audit skipped where the scope did not ask for it (a pull request) does not matter", () => {
+    assert.equal(
+      verdict(needs({ ...ALL, audit: "false" }, "success", { audit: "skipped" })).ok,
+      true,
+    );
+  });
+
+  test("a scope without an audit output (ci.yml before it reads one): audit is not required", () => {
+    const { audit: _, ...old } = ALL;
+    assert.equal(verdict(needs(old, "success", { audit: "skipped" })).ok, true);
+    assert.equal(verdict(needs(old, "success")).ok, true);
+    assert.deepEqual(failing(verdict(needs(old, "success", { audit: "failure" }))), ["audit"]);
   });
 
   test("only root lint asked for: static must run, nothing else", () => {
@@ -74,9 +86,20 @@ test("the image build is a gated job", () => {
   assert.deepEqual(failing(verdict(needs({ ...NONE, image: "true" }, "skipped"))), ["image"]);
 });
 
+test("audit is a gated job: skipped although the scope asked for it is red", () => {
+  assert.ok("audit" in EXPECTED);
+  const v = verdict(needs({ ...NONE, audit: "true" }, "skipped"));
+  assert.deepEqual(failing(v), ["audit"]);
+  assert.match(v.rows.find((r) => r.job === "audit").why, /asked for it/);
+  assert.equal(
+    verdict(needs({ ...NONE, audit: "true" }, "skipped", { audit: "success" })).ok,
+    true,
+  );
+});
+
 describe("red", () => {
   for (const result of ["failure", "cancelled"]) {
-    for (const job of [...Object.keys(EXPECTED), "audit"]) {
+    for (const job of Object.keys(EXPECTED)) {
       test(`${job} ${result}`, () => {
         const v = verdict(needs(ALL, "success", { [job]: result }));
         assert.equal(v.ok, false);

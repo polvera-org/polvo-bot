@@ -274,7 +274,9 @@ walls; under a loaded CPU they fail without being broken. They are listed in
 [`scripts/test-lanes.mjs`](scripts/test-lanes.mjs) and run at the end, one job at a time, with
 nothing else running (once per package, on the first backend: none of them reads the database), and
 not beside another slot's parallel stage either (a shared lock, `serial.lock` in the runs' folder,
-that the serial stage takes alone, waiting at most 10 minutes). CI does the same: each test job runs them as a separate step after the rest.
+that the serial stage takes alone, waiting at most 10 minutes). CI does the same: each test job runs them as a separate step after the rest, except a lane
+that holds only `test/isolation/` (the API's and the Cursor plugin's): those files skip outside the
+workspace container, so CI runs them only in the `isolation` job.
 To move a test there, add its folder (`"test/x/"`) or its file (`"test/x.test.ts"`) under its
 package in that file, with a comment saying why. Fix the test first when you can: the lane is for
 tests whose subject is time or load, not for hiding a race.
@@ -343,7 +345,9 @@ PRs). A new commit on a PR cancels that PR's earlier run; pushes to a version br
 are never cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
 even when one of them fails, so one round shows every failure. A test job whose packages have a
 [serial lane](#the-whole-check-on-one-machine-pnpm-checks) runs those files in a step of their
-own, `Test (serial lane)`, after the rest of its tests (in the group's first shard).
+own, `Test (serial lane)`, after the rest of its tests (in the group's first shard). A lane of
+`test/isolation/` alone (the API's and the Cursor plugin's) is not run there: those files skip
+outside the container, and the `isolation` job runs them.
 
 **Postgres and SQLite.** A test group with database suites (`@polvo/db` and every package that
 depends on it) runs twice, as two jobs: `test (<group>)` on Postgres and `test (<group> sqlite)`
