@@ -1,8 +1,8 @@
 // The egress proxy (architecture 7.4, wall 3): a CONNECT-only forward proxy on loopback. A harness
-// reaches the internet only through it, with `HTTPS_PROXY=http://polvo:<run token>@127.0.0.1:4422`
+// reaches the internet only through it, with `HTTPS_PROXY=http://polvo:<egress token>@127.0.0.1:4422`
 // (kernel `buildHarnessEnv({ proxyUrl })`). Per CONNECT:
 //
-//   1. Proxy-Authorization carries a live run token, else 407.
+//   1. Proxy-Authorization carries a live egress token, else 407.
 //   2. The target is host:port with an allowed port (443 by default), else 403.
 //   3. The name passes the run's policy (./policy.ts), else 403.
 //   4. The name is resolved ONCE. Every resolved address must be public (./address.ts), else 403.
