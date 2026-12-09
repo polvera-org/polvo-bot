@@ -1,9 +1,10 @@
 import type { AutomationEdge, AutomationNode } from "@polvo/shared";
 
 /**
- * The four ready-made automations of @polvo/bundles (`content/automations/*.json`), as the
- * plugin ships them: agents written by key (`core/quill`), or `main` for the main agent. Copied from the package; the mock
- * installs them the way `install` does (switched off, with their source).
+ * The ready-made automations of @polvo/bundles (`content/automations/*.json`), as the plugin ships
+ * them: agents written by key (`core/quill`), or `main` for the main agent. Generated from the
+ * package by apps/web/test/automations-gen/catalog.mjs; the mock installs them the way `install`
+ * does (switched off, with their source).
  */
 export interface BundledEntry {
   key: string;
@@ -81,6 +82,188 @@ export const bundledAutomations: BundledEntry[] = [
           id: "e2",
           source: "draft",
           target: "post",
+        },
+      ],
+    },
+  },
+  {
+    key: "core/hourly-work-loop",
+    version: 5,
+    name: "Work loop",
+    summary:
+      "Every hour your main agent starts the next issues on your GitHub board, when nothing else is running.",
+    pitch:
+      "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies a few a day.",
+    whenOn:
+      "Every hour from 06:00 to 22:00 (your space's time zone) it checks the work status first: nothing running, no child working, fewer than 8 children started today and fewer than 6 things waiting on you. Only then it wakes your main agent in your own chat with it. Your main agent reads your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies Backlog issues, 3 a day unless your settings note says otherwise, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and your goals: until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one. If you change the limits in its work status step, change the same numbers in the prompt: your main agent re-checks with them before it claims.",
+    agents: [],
+    graph: {
+      nodes: [
+        {
+          id: "when",
+          type: "core.schedule",
+          label: "Every hour",
+          config: {
+            at: "every 1h",
+          },
+          position: {
+            x: 0,
+            y: 0,
+          },
+          kind: "trigger",
+        },
+        {
+          id: "status",
+          type: "core.call_tool",
+          label: "Read the work status",
+          config: {
+            tool: "work_status",
+            input: {
+              dailyChildCap: 8,
+              awaitingOwnerCap: 6,
+              fromHour: 6,
+              toHour: 22,
+              requireGoals: true,
+              requireLead: true,
+            },
+          },
+          position: {
+            x: 240,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "go",
+          type: "core.branch",
+          label: "Free to start work?",
+          config: {
+            left: "{{nodes.status.output.go}}",
+            op: "eq",
+            right: "true",
+          },
+          position: {
+            x: 480,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "loop",
+          type: "core.prompt_agent",
+          label: "Ask your main agent",
+          config: {
+            agentId: "main",
+            thread: "agent",
+            notify: false,
+            prompt:
+              'Work loop, {{now}} (today is {{nodes.status.output.localDate}}). Follow the "Run the work loop" skill. Gate: dailyChildCap 8, awaitingOwnerCap 6, fromHour 6, toHour 22, requireGoals true, requireLead true; before you claim, call `work_status` again with these inputs, and start nothing if it says no or fails. Work status: {{nodes.status.output.why}} Stuck children: {{nodes.status.output.childrenStuck}}. Tend stuck children first. Start at most {{nodes.status.output.childrenLeftToday}} children this round, specs included. Write today\'s ledger. Answer in at most 5 lines; a round that starts nothing answers in one.',
+          },
+          policy: {
+            retries: 0,
+            onFailure: "stop",
+            timeoutMs: 3600000,
+          },
+          position: {
+            x: 720,
+            y: 0,
+          },
+          kind: "action",
+        },
+      ],
+      edges: [
+        {
+          id: "e1",
+          source: "when",
+          target: "status",
+        },
+        {
+          id: "e2",
+          source: "status",
+          target: "go",
+        },
+        {
+          id: "e3",
+          source: "go",
+          sourcePort: "true",
+          target: "loop",
+        },
+      ],
+    },
+  },
+  {
+    key: "core/morning-brief",
+    version: 3,
+    name: "Morning brief",
+    summary:
+      "Every morning at 8 your main agent briefs you on your GitHub board in your chat with it.",
+    pitch:
+      "The board-driven morning note: today's priorities, what the work loop started, what waits on you and what is blocked, in your chat with your main agent.",
+    whenOn:
+      "Every day at 08:00 (your space's time zone) it reads the work status and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
+    agents: [],
+    graph: {
+      nodes: [
+        {
+          id: "when",
+          type: "core.schedule",
+          label: "Daily at 8",
+          config: {
+            at: "daily 08:00",
+          },
+          position: {
+            x: 0,
+            y: 0,
+          },
+          kind: "trigger",
+        },
+        {
+          id: "status",
+          type: "core.call_tool",
+          label: "Read the work status",
+          config: {
+            tool: "work_status",
+            input: {},
+          },
+          position: {
+            x: 240,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "brief",
+          type: "core.prompt_agent",
+          label: "Ask your main agent",
+          config: {
+            agentId: "main",
+            thread: "agent",
+            notify: true,
+            prompt:
+              "Morning brief, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Work status: {{nodes.status.output.why}} Working: {{nodes.status.output.childrenWorking}}, stuck: {{nodes.status.output.childrenStuck}}, waiting on me: {{nodes.status.output.awaitingOwner}}. Goals: {{nodes.status.output.goals}}. Read today's and yesterday's ledger and the board. Start nothing in this turn.",
+          },
+          policy: {
+            retries: 0,
+            onFailure: "stop",
+            timeoutMs: 7200000,
+          },
+          position: {
+            x: 480,
+            y: 0,
+          },
+          kind: "action",
+        },
+      ],
+      edges: [
+        {
+          id: "e1",
+          source: "when",
+          target: "status",
+        },
+        {
+          id: "e2",
+          source: "status",
+          target: "brief",
         },
       ],
     },
