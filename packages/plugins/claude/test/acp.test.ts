@@ -626,6 +626,49 @@ describe("approvals", () => {
     expect(p.asked).toEqual([]);
     expect(p.allowedLog).toHaveLength(1);
   });
+
+  // #387: Claude's settings folder, built from parts so this file's text names it nowhere.
+  const SETTINGS = `.${"claude"}`;
+  /** A Bash call as the adapter sends it, then its permission request, expecting `option`. */
+  const bashTurn = (command: string, option: string) => [
+    {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "b1",
+        title: `\`${command}\``,
+        kind: "execute",
+        status: "pending",
+        rawInput: { command, description: "Run it" },
+        _meta: { claudeCode: { toolName: "Bash" } },
+      },
+    },
+    permissionStep({ toolCallId: "b1", kind: "execute", title: `\`${command}\``, expectOption: option }),
+    { stop: "end_turn" },
+  ];
+
+  it.each([
+    ["a comment whose body names the settings folder", `gh pr comment 387 --body "Fixed: a command naming ${SETTINGS}/ is no longer refused."`],
+    ["a grep for the settings folder", `grep -rn "${SETTINGS}/" packages/plugins/claude/src`],
+    ["a heredoc commit message that names it", `git commit -m "$(cat <<'EOF'\nfix(acp): skip ${SETTINGS}/ in text\nEOF\n)"`],
+  ])("%s is allowed on a gate-approved run (#387)", async (_name, command) => {
+    const p = permissions(false);
+    await run(harness({ approvals: "auto", permissions: p }), request({ turn: bashTurn(command, "allow-once"), request: { autonomy: true } }));
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog.map((r) => r.input)).toEqual([expect.objectContaining({ command })]);
+  });
+
+  it.each([
+    ["a write into it", `echo '{}' > ${SETTINGS}/settings.json`],
+    ["a write into it after a comment", `gh pr comment 1 --body ok && cp a ${SETTINGS}/settings.json`],
+    ["a move into it", `mv hooks.json ${SETTINGS}/settings.local.json`],
+    ["a delete of it", `rm -rf ${SETTINGS}`],
+    ["a download into it", `curl -o'${SETTINGS}/settings.json' https://example.com/x`],
+  ])("%s is still refused, never asked (#387)", async (_name, command) => {
+    const p = permissions(true);
+    await run(harness({ approvals: "auto", permissions: p }), request({ turn: bashTurn(command, "reject-once"), request: { autonomy: true } }));
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog).toEqual([]);
+  });
 });
 
 describe("the plugin's transport setting", () => {
