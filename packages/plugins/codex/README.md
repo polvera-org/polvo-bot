@@ -34,7 +34,21 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   whole ("the run could not read its sign-in"). The run's user cannot tell a file never stored
   from one its sandbox hides (`-r` and `-e` both fail on an unsearchable folder), so the card
   covers both: first sign in or paste an API key if nobody has, then, if the page already says
-  signed in, the file's owner or mode does not match the run user.
+  signed in, the file's owner or mode does not match the run user. When the run can read the file
+  the script says so (`SIGN_IN_READABLE`), and a "not signed in" then means Codex refused the
+  stored login (expired, revoked, refresh token used): the card says so and to sign in again
+  (`SIGN_IN_REFUSED`), not the fresh-install sentence.
+- **Refreshes reach the store (#389).** Codex 0.171.0 saves a refreshed ChatGPT login by following
+  the link, writing a temp file beside its target and renaming it over the target, with its lock
+  file (`auth.json.lock`) in the same folder (rust-v0.171.0 `login/src/auth/storage.rs`,
+  `storage_file.rs`). The store folder `<stateDir>/codex/login` was polvo's 2750, so a run could
+  not write there: the save failed after the token service had already rotated the refresh token,
+  Codex retried with the used one, and answered `-32000`; the stored login was dead from then on
+  while the page still said signed in. Reproduced with the real Codex against a rotating fake token
+  service (`CODEX_REFRESH_TOKEN_URL_OVERRIDE`). Every run now makes that folder (`homes.make`)
+  polvo's, 2770: the run's group writes there, and Codex's own lock and compare-and-save keep two
+  runs of a space from losing each other's refresh. A sign-in leaves it 2750 again until the next
+  run; an install from before this is mended by its next run.
 - **Folders.** HOME is `<runDir>/codex-user`, empty and removed with the run. `CODEX_HOME` is
   `<stateDir>/codex/home`, kept for resume (sessions, sqlite state, logs). Treat it as secret: its
   log database holds token-shaped strings (spike 3, finding 5). Without a `stateDir`, `CODEX_HOME`
@@ -142,11 +156,19 @@ The ChatGPT sign-in is `codexLoginRecipe({ node })`, a file recipe for the engin
 - Codex prints `https://auth.openai.com/codex/device` and a one-time code (`XXXX-XXXXX`, valid 15
   minutes). The owner opens the link and types the code there; nothing is pasted back.
 - Done when `codex-home/auth.json` is there. The engine moves it to `<stateDir>/codex/login/auth.json`,
-  the space's run user's, 0600, in polvo-owned 2750 folders: a run reads it and refreshes it in
-  place through the link, never replaces it. polvo never reads it.
+  the space's run user's, 0600, in polvo-owned folders: a run reads it through the link, and
+  Codex's refresh renames a new file over it from the store folder, which each run makes its
+  group's to write (2770, above). polvo never reads it.
+- **Health.** The probe has no run user and no state folder, so it cannot open the stored login.
+  A run that finds Codex refusing it (or unable to read it) is remembered against that very file
+  (`ctx.data`, inode and change time; `AcpPluginOptions.onSignIn`): until a sign-in replaces the
+  file or a run is accepted, the health check is `unavailable` with `SIGN_IN_REFUSED_HEALTH`
+  ("Sign in again with ChatGPT on this page").
 - **Sign-out** (the plugins page) removes the stored `auth.json` and also empties and removes the
   space's persistent `CODEX_HOME` (`<stateDir>/codex/home`, `CODEX_HOME_STATE`, the recipe's
-  `signOutRemoves`): its log database holds token-shaped strings (review M3). It is emptied as the
+  `signOutRemoves`): its log database holds token-shaped strings (review M3). The store folder
+  (`CODEX_LOGIN_DIR`) goes the same way: runs leave Codex's lock there, and a refresh cut short
+  its temp file. It is emptied as the
   run user, then by polvo without following a link, then `rmdir`. Codex conversations go with it:
   a chat continued after sign-out starts a new Codex conversation.
 - Seen for real (0.171.0, cancelled before the code was used): the output, the code's shape, no

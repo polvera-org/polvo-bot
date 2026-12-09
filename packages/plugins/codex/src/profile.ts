@@ -33,7 +33,7 @@ import { isRecord } from "@polvo/base";
 import { acpComputerRun, type AcpAuth, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, RunRequest } from "@polvo/kernel";
 
-import { CODEX_HOME_STATE, CODEX_LOGIN_STORE } from "./login.js";
+import { CODEX_HOME_STATE, CODEX_LOGIN_DIR, CODEX_LOGIN_STORE } from "./login.js";
 import { CODEX_MODELS } from "./models.js";
 import { CODEX_RECIPE_ID } from "./pin.js";
 
@@ -166,6 +166,15 @@ export const CODEX_COMPUTER_CONFIG = {
 
 /** The start of the launch's stderr line when the space's sign-in cannot be read in the run. */
 export const SIGN_IN_UNREADABLE = "codex-launch: sign-in not readable:";
+/** The launch's stderr line when the run can read the space's sign-in. */
+export const SIGN_IN_READABLE = "codex-launch: sign-in readable";
+
+/**
+ * The run's sentence when Codex refused a stored sign-in the run could read: expired, revoked, or
+ * its refresh token already used (real Codex 0.171.0 answers that with -32000 too, #389).
+ */
+export const SIGN_IN_REFUSED =
+  "Codex no longer accepts this space's ChatGPT sign-in: it has expired or was refused. Sign in again with ChatGPT on the Codex plugin page.";
 
 /**
  * `/bin/sh -c LAUNCH_SCRIPT codex-launch <sign-in file> <kind> <node> <adapter>`, as the run user.
@@ -173,7 +182,9 @@ export const SIGN_IN_UNREADABLE = "codex-launch: sign-in not readable:";
  * cannot read it where the run is (a sandbox sees its own mounts, as its own uid and gid only),
  * Codex would answer "not signed in" and log nothing (real Codex 0.171.0, #389). So the launch
  * says on stderr, in one line, what it saw: the file, the uid and gid it runs as, and the numeric
- * owner and mode of the file and the two folders above it (no content). The run goes on as before.
+ * owner and mode of the file and the two folders above it (no content). When it can read it, it
+ * says that too (`SIGN_IN_READABLE`): a "not signed in" then means Codex refused the login. The run
+ * goes on as before.
  */
 export const LAUNCH_SCRIPT = [
   "set -e",
@@ -182,16 +193,22 @@ export const LAUNCH_SCRIPT = [
   'if [ "$2" = space ] && [ ! -r "$1" ]; then',
   '  d=$(dirname -- "$1")',
   `  printf '%s %s as %s:%s (groups %s); %s\\n' '${SIGN_IN_UNREADABLE}' "$1" "$(id -u)" "$(id -g)" "$(id -G)" "$(ls -lnd -- "$(dirname -- "$d")" "$d" "$1" 2>&1 | tr '\\n' ';')" >&2`,
+  'elif [ "$2" = space ]; then',
+  `  printf '%s\\n' '${SIGN_IN_READABLE}' >&2`,
   "fi",
   'ln -sfn -- "$1" "$h/auth.json"',
   "shift 2",
   'exec "$@"',
 ].join("\n");
 
-/** The run's sentence for the launch's line (`SIGN_IN_UNREADABLE`), or null when it wrote none. */
+/**
+ * The run's sentence for the launch's line: what the run saw (`SIGN_IN_UNREADABLE`), or a stored
+ * sign-in Codex refused though the run could read it (`SIGN_IN_READABLE`); null when it wrote none.
+ */
 export function codexSignInProblem(stderr: string): string | null {
-  const line = stderr.split("\n").findLast((l) => l.startsWith(SIGN_IN_UNREADABLE));
-  if (!line) return null;
+  const lines = stderr.split("\n");
+  const line = lines.findLast((l) => l.startsWith(SIGN_IN_UNREADABLE));
+  if (!line) return lines.includes(SIGN_IN_READABLE) ? SIGN_IN_REFUSED : null;
   const seen = line.slice(SIGN_IN_UNREADABLE.length).trim().replace(/;$/, "");
   // The advice first: the run's card is cut to a length, the server log keeps the whole line.
   // The run's user cannot tell a file never stored from one its sandbox hides (`-r` and `-e` both
@@ -222,7 +239,13 @@ export function codexHomes(req: RunRequest): AcpHomes {
   return {
     env: computer ? { CODEX_HOME: codexHome } : { HOME: home, CODEX_HOME: codexHome },
     args: [],
-    make: req.stateDir ? [codexHome] : [],
+    // The store folder of the space's sign-in, the run's group's to write (made 2770, polvo's, each
+    // run): Codex 0.171.0 saves a refreshed login with a temp file beside the link's target and
+    // renames it over the target, and keeps its lock file there. In a folder the run cannot write
+    // the save failed after the token service had already rotated the refresh token, so the
+    // stored login was dead from then on (#389, reproduced with the real Codex). Every run, for
+    // every sign-in kind: a later sign-in leaves it 2750 again, and an older install made it so.
+    make: req.stateDir ? [codexHome, join(req.stateDir, CODEX_LOGIN_DIR)] : [],
     perRun: [...(computer ? [] : [home]), login, ...(req.stateDir ? [] : [codexHome])],
   };
 }

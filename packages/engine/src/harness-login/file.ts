@@ -11,12 +11,14 @@
 //
 //   <stateDir>/                 polvo:<space gid> 2750 (ensureHarnessState)
 //     <plugin>/                 polvo:<space gid> 2750: run users enter, never write
-//       login/                  polvo:<space gid> 2750
+//       login/                  polvo:<space gid> 2750 (a plugin's run may open it, below)
 //         <file>                <run uid>:<space gid> 0600
 //
-// The file is the run user's: a run reads it through its link and may rewrite it in place (Codex
-// refreshes its token through the link). No run user can replace it or the folders above it, and
-// no other space's run user can enter. Development (no run user): polvo's own, 0600.
+// The file is the run user's: a run reads it through its link and may rewrite it. No run user can
+// replace the folders above it, and no other space's run user can enter. A plugin whose CLI saves
+// its login with a temp file and a rename beside the link's target makes `login/` its runs'
+// group's to write before each run (Codex: 2770, plugin-codex `codexHomes`, #389); this file
+// leaves it 2750 at each sign-in. Development (no run user): polvo's own, 0600.
 import { createWriteStream } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
