@@ -233,8 +233,14 @@ function readVariants(spelling: string, cwd: string, home: string): string[] {
 }
 
 /**
+ * Keys whose value is a path even when relative: pi 1.8.0's tools all use `path`; `file_path` and
+ * `filePath` (as other agents spell it) are followed too, for an extension's tool or a later pi.
+ */
+const PATH_KEYS = new Set(["path", "file_path", "filePath"]);
+
+/**
  * The paths a call of one of pi's own tools names, as pi opens them (`piSpelling`): every string
- * under a `path` key, at any depth, and any other one that reads as a path, outside a
+ * under a path key (`PATH_KEYS`), at any depth, and any other one that reads as a path, outside a
  * change's text and a search's pattern; for `read`, every spelling it may open instead
  * (`readVariants`). None for a command: it is read by its words (`freeToName`), as in the bridge,
  * never followed.
@@ -245,7 +251,7 @@ function pathsNamed(call: GateCall, cwd: string, home: string): string[] {
   walk(call.input, (k, v) => {
     if (typeof v !== "string" || TEXT_KEYS.has(k) || PATTERN_KEYS.has(k)) return;
     const p = piSpelling(v);
-    if (p === null || !(k === "path" || LOOKS_PATH.test(p))) return;
+    if (p === null || !(PATH_KEYS.has(k) || LOOKS_PATH.test(p))) return;
     out.push(p);
     if (call.toolName === "read") out.push(...readVariants(p, cwd, home));
   });

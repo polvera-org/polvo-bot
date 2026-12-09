@@ -156,6 +156,9 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a read of a link named with a curly quote", ["read", { path: "\u00e9'x/settings.json" }] as const],
     ["a read of a link named with a narrow space before PM", ["read", { path: "shot 3 PM.d/settings.json" }] as const],
     ["a read of a link named in NFD with a curly quote", ["read", { path: "\u00e9'y/settings.json" }] as const],
+    // Relative values under other path keys are followed too, for tools pi 1.8.0 does not have.
+    ["a relative file_path through a linked folder", ["ext_tool", { file_path: "docs/cfg/settings.json" }] as const],
+    ["a relative filePath through a linked folder", ["ext_tool", { filePath: "docs/cfg/settings.json" }] as const],
     // A link in the agent's memory folder is followed too: rule 7 never sees it.
     ["a write through a link in the memory folder", write(join(memory, "cfg", "settings.json"))],
   ])("%s is refused without asking", async (_name, [tool, args]) => {
