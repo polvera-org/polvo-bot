@@ -148,7 +148,8 @@ function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
 
 /**
  * What is wrong with a tool call an agent that writes without asking reported (`unaskedWrites`),
- * or null: a file change whose path names a control file, or one that changes something in a read
+ * or null: a file change whose path names a control file (the profile's, or Claude's settings
+ * folder, as for a request), or one that changes something in a read
  * run (review H2). Paths only, of the kinds it does not ask about: never the new content, a
  * summary, a command or a search (review N1); commands are asked, so the bridge checks those.
  */
@@ -157,8 +158,9 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
   if (!UNASKED_KINDS.has(view.kind)) return null;
   const paths = pathsOf(profile, view);
-  const hit = profile.controlFiles.find((n) => paths.some((s) => namesPath(s, n)));
-  const landed = hit ?? landedIn(profile.controlFiles, paths, req);
+  const names = [...profile.controlFiles, ...ALWAYS_CONTROL];
+  const hit = names.find((n) => paths.some((s) => namesPath(s, n)));
+  const landed = hit ?? landedIn(names, paths, req);
   if (landed === UNFOLLOWABLE) return `it went through ${UNFOLLOWABLE}`;
   return landed ? `it touched ${landed}, which can start programs` : null;
 }

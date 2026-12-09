@@ -862,6 +862,14 @@ describe("a file change's target, resolved", () => {
   });
 
 
+  it("an agent that writes without asking is stopped for a reported write into Claude's folder", () => {
+    const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
+    const view = (path: string) => ({ toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path }] });
+    expect(unaskedCallProblem(profile, req(at), view(`${CL}/settings.json`))).toMatch(new RegExp(`touched \\${CL}/`));
+    expect(unaskedCallProblem(profile, req(at), view("docs/cfg/settings.json"))).toMatch(/which can start programs/);
+    expect(unaskedCallProblem(profile, req(at), view("nope/../lnk/hooks/x.sh"))).toMatch(/which can start programs/);
+  });
+
   it("an agent that writes without asking is stopped for a reported write through a link", () => {
     const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
     const view = (path: string) => ({ toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path }] });

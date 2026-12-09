@@ -169,8 +169,9 @@ a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`
 the harness reports `capabilities.unaskedWrites` so the engine knows; a summary run with
 `permission: "edit"`, the engine's guarded ask, starts, and the order above refuses its every request),
 and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
-`edit`, `delete` or `move`; not a polvo tool) whose path names a control file or lands in one
-once resolved (as in step 5, #446), or a change in a
+`edit`, `delete` or `move`; not a polvo tool) whose path names a control file (the profile's or
+Claude's settings folder, as for a request) or lands in one once resolved (as in step 5, #446),
+or a change in a
 read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed
 with `ok: false` first). Paths only:
 `locations[].path`, the diff's path and the profile's `unaskedWrites.paths` — never the new
