@@ -785,6 +785,9 @@ describe("a file change's target, resolved", () => {
     ["a write by .. from two missing folders through a link", write("nope/more/../../lnk/settings.json")],
     // The kernel lands in docs/lnk (absent); a tool that folds `..` first writes through lnk.
     ["a write by .. after a link elsewhere, folded first", write("deep/../lnk/settings.json")],
+    // macOS's default file system ignores case: the upper-case spelling is the same folder.
+    ["a write to the folder spelt in upper case", write(`${CL.toUpperCase()}/settings.json`)],
+    ["a write to a profile's control folder spelt in upper case", write(`docs/../${CT.toUpperCase()}/hooks.json`)],
     ["a delete through a linked folder", { toolCallId: "d1", kind: "delete", title: "Delete", locations: [{ path: "docs/cfg" }] }],
     ["a move into a linked folder", { toolCallId: "m1", kind: "move", title: "Move", locations: [{ path: "a.md" }], rawInput: { source: "a.md", destination: "docs/cfg/a.md" } }],
   ])("%s is refused without asking", async (_name, toolCall) => {

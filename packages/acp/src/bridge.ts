@@ -54,10 +54,13 @@ export function unasked(req: RunRequest, o: AcpPluginOptions, profile: AcpProfil
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** True when `text` names `name` as a path segment: `.codex`, `a/.codex/x`, `"rm -rf .codex"`. */
+/**
+ * True when `text` names `name` as a path segment: `.codex`, `a/.codex/x`, `"rm -rf .codex"`. In
+ * any case: macOS's default file system takes `.CODEX` for the same folder.
+ */
 function namesPath(text: string, name: string): boolean {
   const bare = name.replace(/\/+$/, "");
-  return new RegExp(`(^|[\\\\/\\s"'=:(\`])${escape(bare)}($|[\\\\/\\s"';)\`])`).test(text);
+  return new RegExp(`(^|[\\\\/\\s"'=:(\`])${escape(bare)}($|[\\\\/\\s"';)\`])`, "i").test(text);
 }
 
 /** How deep, and over how many values, the walks below look before they give up (and fail closed). */

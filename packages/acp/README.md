@@ -113,7 +113,8 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 2. a summary or untrusted run → reject;
 3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
 4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
-   or the run's folder → reject (a string check, nothing more). It reads paths, keys, patch
+   or the run's folder → reject (a string check, nothing more, in any case: macOS's default file
+   system takes an upper-case spelling for the same folder). It reads paths, keys, patch
    headers and commands at any depth, never the text of a change (`TEXT_END` keys and the
    profile's own `textKeys`, such as agy's `Target` and `Replacement`); a request too deep or too
    big to read whole is refused. Two exceptions, for a control file only, never the run's folder
