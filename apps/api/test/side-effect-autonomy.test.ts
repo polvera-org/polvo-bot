@@ -167,6 +167,22 @@ describe.skipIf(!reachable)("work without asking on agents a routine or a plugin
     await expectOff((await arrived(QUILL)).id);
   });
 
+  it("the agent and its audit row roll back together: a failed audit write leaves no agent", async () => {
+    const redact = w.deps.redactor.redactJson.bind(w.deps.redactor);
+    const spy = vi.spyOn(w.deps.redactor, "redactJson").mockImplementation((value) => {
+      if (value !== null && typeof value === "object" && "on" in value && "harness" in value) throw new Error("the audit write failed");
+      return redact(value);
+    });
+    try {
+      const r = await call("POST", "/api/automations/bundled/install", { key: "core/friday-changelog" });
+      expect(r.statusCode, r.body).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await liveOf(QUILL)).toBeUndefined();
+    expect(await listAudit(await ref(), { action: "agent.autonomy" })).toHaveLength(0);
+  });
+
   it("with no person behind it, an agent a routine brings asks", async () => {
     const { agents } = await w.app.polvoMarket.bundleDeps(await ref(), { pluginId: "bundles", key: "core/friday-changelog", agents: [QUILL], skills: [] });
     await expectOff(agents[QUILL]!);
