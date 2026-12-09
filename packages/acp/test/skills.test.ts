@@ -18,8 +18,10 @@ import { collectRun, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing
 import { prepareAcpRun } from "../src/local.js";
 import {
   SKILLS_KEEP_MS,
+  acpSkillsIndex,
   acpSkillsRoot,
   createAcpHarness,
+  skillsIndex,
   placeSkillFiles,
   skillFiles,
   skillsRootOf,
@@ -146,6 +148,54 @@ describe("acpSkillsRoot", () => {
     delete noState.stateDir;
     expect(acpSkillsRoot(noState, PROFILE)).toBeNull();
     expect(acpSkillsRoot(a, TEST_PROFILE)).toBeNull();
+  });
+});
+
+describe("the `index` mode", () => {
+  const INDEXED: AcpProfile = { ...TEST_PROFILE, skills: "index", skillsStateDir: "test-acp-skills" };
+
+  it("stages the same files in the folder `skillsStateDir` names, not under the agent's own folder", () => {
+    const a = req();
+    const root = acpSkillsRoot(a, INDEXED)!;
+    expect(root).toBe(skillsRootOf(a.stateDir!, "test-acp-skills", skillFiles(a.skills)));
+    expect(root.startsWith(join(a.stateDir!, "test-acp-skills", "skills") + "/")).toBe(true);
+    // Without `skillsStateDir` it is the id's, as for `extraRoot`.
+    expect(acpSkillsRoot(a, { ...INDEXED, skillsStateDir: undefined })).toBe(acpSkillsRoot(a, PROFILE));
+  });
+
+  it("indexes each skill: its folder's name, its SKILL.md's path, its description on one line", () => {
+    const root = "/state/test-acp-skills/skills/0123";
+    expect(skillsIndex(root, [RESEARCH, TIDY, { ...TIDY, description: "  " }])).toBe(
+      [
+        "Your skills are below. Before you use one, read its SKILL.md with your file tool and follow it. A path a SKILL.md names is relative to its folder.",
+        "- research-brief (/state/test-acp-skills/skills/0123/.agents/skills/research-brief/SKILL.md): Write a research brief. Use when asked to research.",
+        "- keep-memory-tidy (/state/test-acp-skills/skills/0123/.agents/skills/keep-memory-tidy/SKILL.md): Tidy the memory folder.",
+        "- keep-memory-tidy-2 (/state/test-acp-skills/skills/0123/.agents/skills/keep-memory-tidy-2/SKILL.md)",
+      ].join("\n"),
+    );
+    // Every path it names is a SKILL.md `skillFiles` writes.
+    const written = new Set(skillFiles([RESEARCH, TIDY, TIDY]).map((f) => join(root, f.path)));
+    for (const line of skillsIndex(root, [RESEARCH, TIDY, TIDY]).split("\n").slice(1))
+      expect(written.has(/\((\/[^)]+)\)/.exec(line)![1]!)).toBe(true);
+  });
+
+  it("is the same bytes for the same skills on every run; another set is another index", () => {
+    const a = req();
+    const index = acpSkillsIndex(a, INDEXED)!;
+    expect(index).toContain(acpSkillsRoot(a, INDEXED)!);
+    expect(acpSkillsIndex({ ...a, runId: "another", conversationId: "sess-1" }, INDEXED)).toBe(index);
+    expect(acpSkillsIndex({ ...a, skills: [RESEARCH] }, INDEXED)).not.toBe(index);
+  });
+
+  it("is null for a summary or untrusted run, without skills, and for an `extraRoot` agent", () => {
+    const a = req();
+    expect(acpSkillsIndex({ ...a, purpose: "summary" }, INDEXED)).toBeNull();
+    expect(acpSkillsIndex({ ...a, profile: "untrusted" }, INDEXED)).toBeNull();
+    expect(acpSkillsIndex({ ...a, skills: [] }, INDEXED)).toBeNull();
+    expect(acpSkillsIndex(a, PROFILE)).toBeNull();
+    expect(acpSkillsIndex(a, TEST_PROFILE)).toBeNull();
+    expect(acpSkillsRoot({ ...a, purpose: "summary" }, INDEXED)).toBeNull();
+    expect(acpSkillsRoot({ ...a, profile: "untrusted" }, INDEXED)).toBeNull();
   });
 });
 
@@ -331,5 +381,52 @@ describe("the session", () => {
       await run(r);
       expect(opened(r).additionalDirectories).toBeUndefined();
     }
+  });
+});
+
+describe("the session of an `index` agent", () => {
+  const INDEXED: AcpProfile = { ...TEST_PROFILE, skills: "index", skillsStateDir: "test-acp-skills" };
+  const request = (over: Partial<RunRequest> = {}, profile: AcpProfile = INDEXED) =>
+    fakeAcpRequest({ profile, turn: FAKE_ACP_TURNS.reply, made, request: { stateDir: stateDir(), skills: [RESEARCH], ...over } });
+  const run = async (r: RunRequest, profile: AcpProfile = INDEXED) => {
+    const h = createAcpHarness(profile, testOptions());
+    return collectRun(await (r.conversationId ? h.resume(r) : h.start(r)));
+  };
+  const opened = (r: RunRequest) =>
+    fakeAcpRecord(r).find((m) => ["session/new", "session/resume", "session/load"].includes(m.method as string))!.params as Record<string, unknown>;
+  const appended = (r: RunRequest) => (opened(r).systemPrompt as { content: { text: string }[] } | undefined)?.content[0]?.text;
+
+  it("writes the skills, adds their folder and appends the index after the instructions, on new and on resume", async () => {
+    for (const over of [{}, { conversationId: "sess-earlier" }]) {
+      const r = request({ instructions: "Be brief.", ...over });
+      await run(r);
+      const root = acpSkillsRoot(r, INDEXED)!;
+      expect(opened(r).additionalDirectories).toEqual([root]);
+      expect(existsSync(join(root, ".agents", "skills", "research-brief", "SKILL.md"))).toBe(true);
+      expect(appended(r)).toBe(`Be brief.\n\n---\n\n${acpSkillsIndex(r, INDEXED)!}`);
+    }
+  });
+
+  it("appends the index alone when the run has no instructions", async () => {
+    const r = request({ instructions: "" });
+    await run(r);
+    expect(appended(r)).toBe(acpSkillsIndex(r, INDEXED));
+  });
+
+  it("a summary or untrusted run gets neither the folder nor the index", async () => {
+    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }]) {
+      const r = request({ instructions: "Be brief.", ...over });
+      await run(r);
+      expect(opened(r).additionalDirectories).toBeUndefined();
+      expect(appended(r)).toBe("Be brief.");
+      expect(existsSync(join(r.stateDir!, "test-acp-skills"))).toBe(false);
+    }
+  });
+
+  it("an `extraRoot` agent gets the folder and no index", async () => {
+    const r = request({ instructions: "Be brief." }, PROFILE);
+    await run(r, PROFILE);
+    expect(opened(r).additionalDirectories).toEqual([acpSkillsRoot(r, PROFILE)]);
+    expect(appended(r)).toBe("Be brief.");
   });
 });

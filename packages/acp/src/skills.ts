@@ -6,6 +6,12 @@
 // session/new and on session/resume alike, and a folder dropped on the next resume takes its
 // skills with it.
 //
+// `AcpProfile.skills: "index"` (crabagent, #488): for an agent that loads no skills itself. The
+// same folder is staged and added to the session, and `skillsIndex` (each skill's name, the path
+// of its SKILL.md and its description) is appended to the run's instructions; the agent reads a
+// SKILL.md with its own file tool. Bodies are not inlined. The index is a function of the folder's
+// path and the skills, so it is the same bytes whenever the folder is the same.
+//
 // Pure: paths and text only. `local.ts` writes the folder, `session.ts` adds it to the session.
 // The folder lives in the space's state folder, not the run's: Codex reads a file with a shell
 // command the host is asked about, and the host refuses any request naming the run's folder
@@ -36,12 +42,26 @@ export function skillDirName(name: string): string {
   return slug || "skill";
 }
 
+/** A skill's description on one line, as SKILL.md's front matter and the index carry it. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** Each skill's folder name, in order: `skillDirName`, with `-2`, `-3` for a repeat. */
+function skillDirNames(skills: RunSkill[]): string[] {
+  const used = new Set<string>();
+  return skills.map((skill) => {
+    let name = skillDirName(skill.name);
+    for (let i = 2; used.has(name); i += 1) name = `${skillDirName(skill.name)}-${i}`;
+    used.add(name);
+    return name;
+  });
+}
+
 /** SKILL.md with front matter. JSON strings are valid YAML scalars, so values are quoted that way. */
 export function skillMarkdown(skill: RunSkill, dirName: string): string {
   return [
     "---",
     `name: ${dirName}`,
-    `description: ${JSON.stringify(skill.description.replace(/\s+/g, " ").trim())}`,
+    `description: ${JSON.stringify(oneLine(skill.description))}`,
     "---",
     "",
     skill.body.trimEnd(),
@@ -73,12 +93,10 @@ function bundledPath(path: string): string {
  * files (a bundled SKILL.md is skipped). Throws `AcpError("bad_path")` on a file that escapes.
  */
 export function skillFiles(skills: RunSkill[], dir: string = SKILLS_IN_ROOT): SkillFile[] {
-  const used = new Set<string>();
+  const names = skillDirNames(skills);
   const files: SkillFile[] = [];
-  for (const skill of skills) {
-    let name = skillDirName(skill.name);
-    for (let i = 2; used.has(name); i += 1) name = `${skillDirName(skill.name)}-${i}`;
-    used.add(name);
+  for (const [i, skill] of skills.entries()) {
+    const name = names[i]!;
     const folder = join(dir, name);
     files.push({ path: join(folder, "SKILL.md"), content: skillMarkdown(skill, name) });
     for (const f of skill.files ?? []) {
@@ -94,7 +112,7 @@ export function skillFiles(skills: RunSkill[], dir: string = SKILLS_IN_ROOT): Sk
 /** Whether the run gets its skills from the base: never a summary or untrusted run, as on Claude. */
 export function acpHasSkills(req: RunRequest, profile: Pick<AcpProfile, "skills">): boolean {
   return (
-    profile.skills === "extraRoot" &&
+    profile.skills !== undefined &&
     req.skills.length > 0 &&
     req.purpose !== "summary" &&
     req.profile !== "untrusted" &&
@@ -111,11 +129,41 @@ export function skillsRootOf(stateDir: string, harnessId: string, files: SkillFi
   return join(stateDir, harnessId, SKILLS_STATE_DIR, key);
 }
 
+type SkillsProfile = Pick<AcpProfile, "id" | "skills" | "skillsStateDir">;
+
 /**
- * The run's skills folder (the session's extra root), or null: `skillsRootOf` the profile's id.
- * Throws as `skillFiles` does.
+ * The run's skills folder (the session's extra root), or null: `skillsRootOf` the profile's
+ * `skillsStateDir`, else its id. Throws as `skillFiles` does.
  */
-export function acpSkillsRoot(req: RunRequest, profile: Pick<AcpProfile, "id" | "skills">): string | null {
+export function acpSkillsRoot(req: RunRequest, profile: SkillsProfile): string | null {
   if (!acpHasSkills(req, profile)) return null;
-  return skillsRootOf(req.stateDir!, profile.id, skillFiles(req.skills));
+  return skillsRootOf(req.stateDir!, profile.skillsStateDir ?? profile.id, skillFiles(req.skills));
+}
+
+/** The index's first line: what the agent does with a skill. */
+export const SKILLS_INDEX_HEAD =
+  "Your skills are below. Before you use one, read its SKILL.md with your file tool and follow it. A path a SKILL.md names is relative to its folder.";
+
+/**
+ * The skills of the folder at `root` (`skillsRootOf`) for the run's instructions: one line per
+ * skill, `- <folder name> (<its SKILL.md>): <description>`, in the order `skillFiles` writes them.
+ */
+export function skillsIndex(root: string, skills: RunSkill[]): string {
+  const names = skillDirNames(skills);
+  const lines = skills.map((skill, i) => {
+    const description = oneLine(skill.description);
+    const path = join(root, SKILLS_IN_ROOT, names[i]!, "SKILL.md");
+    return `- ${names[i]} (${path})${description ? `: ${description}` : ""}`;
+  });
+  return [SKILLS_INDEX_HEAD, ...lines].join("\n");
+}
+
+/**
+ * The run's skills index for an `index` agent (`skillsIndex` of `acpSkillsRoot`), or null: no
+ * folder, or an agent that finds its skills in the folder itself. Throws as `skillFiles` does.
+ */
+export function acpSkillsIndex(req: RunRequest, profile: SkillsProfile): string | null {
+  if (profile.skills !== "index") return null;
+  const root = acpSkillsRoot(req, profile);
+  return root ? skillsIndex(root, req.skills) : null;
 }

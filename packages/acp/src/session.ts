@@ -23,7 +23,7 @@ import {
   type EventState,
 } from "./events.js";
 import type { AcpAuth, AcpFailure, AcpPluginOptions, AcpProfile } from "./profile.js";
-import { acpSkillsRoot } from "./skills.js";
+import { acpSkillsIndex, acpSkillsRoot } from "./skills.js";
 
 export const ACP_PROTOCOL_VERSION = 1;
 /** A request before the prompt that gets no answer this long ends the run (design §3.6). */
@@ -327,12 +327,15 @@ const offeredModelsOf = (value: Record<string, unknown>): string[] | null => {
 /**
  * The `std` persona (design §2): the same on new, resume and load. `req.instructions` is the same
  * bytes on every run of a session, so resending it keeps the agent's system prompt, and the
- * model's prompt cache, as they were.
+ * model's prompt cache, as they were. An `index` agent's skills index follows them, the same bytes
+ * for the same skills (`skills.ts`).
  */
 function personaParams(ctx: Ctx): Record<string, unknown> {
   const { req, profile } = ctx;
-  if (profile.persona !== "std" || !req.instructions) return {};
-  return { systemPrompt: { mode: "append", content: [{ type: "text", text: req.instructions }] } };
+  if (profile.persona !== "std") return {};
+  const text = [req.instructions, acpSkillsIndex(req, profile)].filter(Boolean).join("\n\n---\n\n");
+  if (!text) return {};
+  return { systemPrompt: { mode: "append", content: [{ type: "text", text }] } };
 }
 
 async function openSession(ctx: Ctx, features: AgentFeatures): Promise<boolean> {
