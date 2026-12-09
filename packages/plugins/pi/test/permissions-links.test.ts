@@ -49,6 +49,14 @@ symlinkSync(join(work, "docs", "sub"), join(work, "deep"));
 symlinkSync(run, join(work, "run-link"));
 symlinkSync(join(work, CL), join(memory, "cfg"));
 symlinkSync(CL, join(work, "my cfg"));
+// pi's read opens other spellings of a missing path (`piReadVariants`); by code point, so the
+// test holds no look-alike character: U+2019, U+202F, and "café" in NFD (e + U+0301).
+const CURLY = String.fromCharCode(0x2019);
+const NNBSP = String.fromCharCode(0x202f);
+const CAFE_NFC = `caf${String.fromCharCode(0xe9)}`;
+symlinkSync(join("..", CL), join(work, "docs", `it${CURLY}s`));
+symlinkSync(join("..", CL), join(work, "docs", CAFE_NFC.normalize("NFD")));
+symlinkSync(join("..", CL), join(work, "docs", `shot 9${NNBSP}PM.d`));
 chmodSync(join(work, "shut"), 0o000);
 
 interface Asked extends RunPermissionsService {
@@ -145,6 +153,19 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a listing of a linked folder", ["ls", { path: "docs/cfg" }] as const],
     ["a grep under a linked folder", ["grep", { pattern: "x", path: "lnk" }] as const],
     ["a find under a linked folder", ["find", { pattern: "*.json", path: "docs/hooks" }] as const],
+    // pi's read opens the curly-apostrophe, NFD and AM/PM spellings when the one asked is missing.
+    [
+      "a read whose curly-apostrophe spelling is a link",
+      ["read", { path: "docs/it's/settings.json" }] as const,
+    ],
+    [
+      "a read whose NFD spelling is a link",
+      ["read", { path: `docs/${CAFE_NFC}/settings.json` }] as const,
+    ],
+    [
+      "a read whose screenshot spelling is a link",
+      ["read", { path: join(work, "docs", "shot 9 PM.d", "settings.json") }] as const,
+    ],
     // A link in the agent's memory folder is followed too: rule 7 never sees it.
     ["a write through a link in the memory folder", write(join(memory, "cfg", "settings.json"))],
   ])("%s is refused without asking", async (_name, [tool, args]) => {
@@ -193,6 +214,7 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a write to a file whose name only starts like one", write(`docs/${CL}-notes.md`)],
     ["a write by .. from a missing folder to an ordinary file", write("nope/../docs/agents.md")],
     ["a read through a link to an ordinary folder", ["read", { path: "plain/agents.md" }] as const],
+    ["a read of a missing file with an apostrophe", ["read", { path: "docs/it's new.md" }] as const],
   ])("%s is allowed", async (_name, [tool, args]) => {
     const r = await decide(tool, args);
     expect(r.d).toMatchObject({ allow: true });
