@@ -30,17 +30,21 @@ function zoned(at: Date, timezone: string): { y: number; m: number; d: number; o
 
 /** `YYYY-MM-DD` in the space's time zone: the key of the daily counters. */
 export function dayOf(at: Date, timezone: string): string {
-  const z = zoned(at, safeZone(timezone));
+  const z = zoned(at, zoneOf(timezone));
   return `${z.y}-${String(z.m).padStart(2, "0")}-${String(z.d).padStart(2, "0")}`;
 }
 
+/** When a run stopped, by the plugin's clock (`finishedAt`, which it sets); the row's own time if none. */
+export const skippedAt = (row: { finishedAt: Date | null; createdAt: Date }): Date => row.finishedAt ?? row.createdAt;
+
 /** The next local midnight, when the counters start again. */
 export function nextMidnight(at: Date, timezone: string): Date {
-  const z = zoned(at, safeZone(timezone));
+  const z = zoned(at, zoneOf(timezone));
   return new Date(Date.UTC(z.y, z.m - 1, z.d + 1) - z.offsetMs);
 }
 
-function safeZone(tz: string): string {
+/** The space's time zone, or UTC when it is not one `Intl` knows: what the counters count in. */
+export function zoneOf(tz: string): string {
   try {
     new Intl.DateTimeFormat("en", { timeZone: tz });
     return tz;

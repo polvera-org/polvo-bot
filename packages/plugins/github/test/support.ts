@@ -144,8 +144,8 @@ export function productNamed(w: Pick<World, "gh" | "workspaces" | "quoted">): st
 }
 
 /** A space with the plugin's scope over fakes, and a fake GitHub holding the bot's token. */
-export async function world(db: TestDb, o: { token?: string | null; gitRoot?: string } = {}): Promise<World> {
-  const space = await db.space();
+export async function world(db: TestDb, o: { token?: string | null; gitRoot?: string; timezone?: string } = {}): Promise<World> {
+  const space = await db.space(o.timezone ? { timezone: o.timezone } : undefined);
   const gh = await startFakeGithub(o.gitRoot ? { gitRoot: o.gitRoot } : {});
   gh.state.tokens[TOKEN] = { user: BOT, expiration: "2027-01-01 00:00:00 UTC" };
   gh.repo(REPO);

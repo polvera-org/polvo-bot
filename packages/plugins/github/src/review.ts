@@ -46,6 +46,7 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { isFork, PLUGIN_ID, shortError } from "./common.js";
 import { contextOf, discussionOf } from "./context.js";
+import { sayDailyCap } from "./daily-cap.js";
 import { markedLedgerId } from "./mark.js";
 import { cloneUrlOf } from "./env.js";
 import { countFindings, droppedText, findingKeys, heldBackText, heldPermissionsText, parseFindings, scopeReReview } from "./findings.js";
@@ -226,8 +227,8 @@ export async function landedHead(s: Scope, pr: { fullName: string; number: numbe
 
 /**
  * The daily cap a review of this pull request counts against: a fork's has its own (#116), so
- * outsiders' pull requests never use up the owner's reviews. At it, the review is skipped quietly,
- * like the owner's daily cap: a ledger row, no comment on the pull request.
+ * outsiders' pull requests never use up the owner's reviews. At it, the review is skipped quietly:
+ * a ledger row, no comment on the pull request (the owner's own cap says so, `sayCapped`).
  */
 function dailyCap(req: ReviewRequest, pull: GhPull): { kind: "review" | "fork_review"; perDay: number; fork: boolean } {
   return isFork(pull)
@@ -260,8 +261,11 @@ async function counters(c: Ctx, pull: GhPull): Promise<{ stop: ReviewStep } | { 
     return { stop };
   }
   const cap = dailyCap(req, pull);
-  if ((cap.fork ? daily.forkReviews : daily.reviews) >= cap.perDay)
-    return { stop: await end(c, "skipped", "daily_cap", message("daily_cap", { day: cap.perDay, fork: cap.fork })) };
+  if ((cap.fork ? daily.forkReviews : daily.reviews) >= cap.perDay) {
+    const stop = await end(c, "skipped", "daily_cap", message("daily_cap", { day: cap.perDay, fork: cap.fork }));
+    await sayCapped(c, stop.row, cap);
+    return { stop };
+  }
   const lines = (pull.additions ?? 0) + (pull.deletions ?? 0);
   if (req.maxDiffLines !== undefined && lines > req.maxDiffLines) {
     const stop = await end(c, "skipped", "too_large", message("too_large", { lines, limit: req.maxDiffLines }));
@@ -362,9 +366,21 @@ async function launch(c: Ctx, pull: GhPull, source: "automation" | "tool" | "man
     const said = message(refused, { day: cap.perDay, pr: req.reviewsPerPr, fork: cap.fork });
     const done = step(await settle(c, row.id, { state: "skipped", reason: refused, message: said, finishedAt: s.deps.now() }));
     if (refused === "pr_cap") await sayReviewsUsed(c, row.id);
+    if (refused === "daily_cap") await sayCapped(c, done.row, cap);
     return done;
   }
   return run(c, pull, row);
+}
+
+/**
+ * Today's cap held the review back (#451): an automation's review of the owner's own pull request
+ * says so on it, once a day (`sayDailyCap`); the trigger tries it again after midnight
+ * (`REVIEW_RETRIES`). A fork's stays quiet (`dailyCap`), and so does an agent's tool call, which
+ * nothing tries again.
+ */
+async function sayCapped(c: Ctx, row: GhRun, cap: { perDay: number; fork: boolean }): Promise<void> {
+  if (cap.fork || !automationOf(c.req.origin)) return;
+  await sayDailyCap(c.s, { repo: c.req.repo, prNumber: c.req.prNumber, row, kind: "review", perDay: cap.perDay });
 }
 
 /**

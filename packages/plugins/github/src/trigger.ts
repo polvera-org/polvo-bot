@@ -50,7 +50,7 @@ import { answersWaitForCi, pausedWork } from "./ci-pause.js";
 import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
-import { dayOf, nextMidnight } from "./store.js";
+import { dayOf, nextMidnight, skippedAt } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
@@ -217,7 +217,7 @@ async function retryDue(s: Scope, pr: GhPr, automationId: string, now: Date): Pr
   const newest = runs.find((r) => r.kind === "review" && r.headSha === pr.headSha && r.automationId === automationId);
   const when = newest?.state === "skipped" && newest.reason ? REVIEW_RETRIES[newest.reason] : undefined;
   if (!newest || !when) return null;
-  const from = when === "midnight" ? nextMidnight(newest.createdAt, s.space.timezone) : newest.createdAt;
+  const from = when === "midnight" ? nextMidnight(skippedAt(newest), s.space.timezone) : newest.createdAt;
   return now.getTime() >= from.getTime() ? newest : null;
 }
 
