@@ -3,7 +3,7 @@
 // (`core/wren`) and Ayan (`core/bram`) from the core catalog when the space lacks them, and each
 // one that install created gets a line from the main agent (`getMainAgent`, through
 // `market.bundleDeps` and `drawLeadLines`). One that was in the space already is reused and its lines are the owner's.
-import { createAgent, schemaNameForSpace } from "@polvo/db";
+import { createAgent, getSpace, schemaNameForSpace } from "@polvo/db";
 import { BundledAgents } from "@polvo/kernel";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import { GITHUB_AGENT_SOURCE, GITHUB_BUNDLE_KEYS, agentSchema, automationSchema, automationUpdatePreviewSchema, delegationEdgeSchema, githubRepoSchema, marketInstallResult, GITHUB_NODE_TYPES } from "@polvo/shared";
@@ -11,6 +11,7 @@ import type { AgentCreateInput, AgentPatch, GithubConnectInput, GithubRepoPatch,
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { spaceRefOf } from "../../src/spaces.js";
 import { SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
 import { startManage } from "./support/manage.js";
 import type { Manage } from "./support/manage.js";
@@ -168,7 +169,7 @@ describe.skipIf(!reachable)("github's agents the owner deleted", () => {
   });
 
   it("the review tool's reviewer is not added back: asking for it says so", async () => {
-    const space = { id: w.m.spaceId, schemaName: schemaNameForSpace(w.m.spaceId) };
+    const space = spaceRefOf((await getSpace(w.m.spaceId))!);
     const ensure = w.m.composed.kernel.services.get(BundledAgents).ensure(space, { pluginId: GITHUB_AGENT_SOURCE, key: GITHUB_BUNDLE_KEYS.reviewer });
     await expect(ensure).rejects.toThrow(/^Vero was deleted from this space\. Add it again from the Market/);
     expect(await w.listAgents()).toEqual([]);

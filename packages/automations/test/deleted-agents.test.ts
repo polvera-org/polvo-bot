@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   agentKeysIn,
   deletedAgentsMessage,
+  readGraph,
   validateGraph,
   type AutomationError,
   type BundleDepsRequest,
@@ -145,7 +146,7 @@ describe.skipIf(!available)("a bundled automation that needs an agent the owner 
     await world();
     answer = { agents: { "sample/editor": w.agentId }, deleted: { "sample/spare": "Spare" } };
     const v = await w.automations.install(w.space, "sample", "sample/brief");
-    expect(v.automation.graph.nodes.find((n) => n.id === "ask")!.config.agentId).toBe(w.agentId);
+    expect(readGraph(v.automation.graph).nodes.find((n) => n.id === "ask")!.config.agentId).toBe(w.agentId);
   });
 
   it("the update preview only looks; updating says so and leaves the copy as it was", async () => {
@@ -160,7 +161,7 @@ describe.skipIf(!available)("a bundled automation that needs an agent the owner 
     const err = await caught(w.automations.updateFromSource(w.space, id, { force: true }));
     expect(err).toMatchObject({ code: "agent_deleted" });
     const after = (await w.automations.list(w.space)).find((v) => v.automation.id === id)!;
-    expect(after.automation.graph.nodes.find((n) => n.id === "ask")!.config.agentId).toBe(w.agentId);
+    expect(readGraph(after.automation.graph).nodes.find((n) => n.id === "ask")!.config.agentId).toBe(w.agentId);
   });
 
   it("switching the plugin on brings the copy without the agent, switched off and saying why", async () => {
