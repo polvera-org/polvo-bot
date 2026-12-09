@@ -9,6 +9,7 @@ import {
   claimInbound,
   ensureCurrentSegment,
   getActiveRun,
+  getAgent,
   getChannelBinding,
   getCurrentSegment,
   getMainAgent,
@@ -18,6 +19,7 @@ import {
   listAgents,
   listSessionMessages,
   listThreadSegments,
+  releaseThreadOriginKey,
 } from "@polvo/db";
 import type { Thread } from "@polvo/db";
 
@@ -212,7 +214,8 @@ export function createIntake(d: {
    *    message's own chat, titled "<channel name> DM"), else `<channelId>:<conversationKey>` (a
    *    Slack thread, in a channel or under a direct message);
    * 2. the chat with that `origin_key`: that chat, unarchived if it was archived. It keeps its
-   *    agent when the answering agent setting changes later;
+   *    agent when the answering agent setting changes later. A chat whose agent was deleted is
+   *    not used (#102): it gives up the key and stays as it is, archived and readable;
    * 3. otherwise a new chat of the default agent with that `origin_key`.
    */
   async function threadFor(space: SpaceRef, msg: InboundMessage): Promise<string | null> {
@@ -221,8 +224,20 @@ export function createIntake(d: {
       ? dmOriginKey(msg.channelId, msg.place.id)
       : `${msg.channelId}:${msg.conversationKey}`;
     let thread: Thread | null = await getThreadByOriginKey(space, originKey);
+    let agentId: string | null = null;
+    if (thread?.agentId && (await getAgent(space, thread.agentId))?.deletedAt) {
+      // Released only once a live agent can take the conversation over.
+      agentId = await defaultAgent(space, msg.channelId);
+      if (!agentId) return null;
+      await releaseThreadOriginKey(space, thread.id, originKey);
+      log.info(
+        { threadId: thread.id, channelId: msg.channelId },
+        "a channel chat's agent was deleted; the conversation moves to a new chat",
+      );
+      thread = null;
+    }
     if (!thread) {
-      const agentId = await defaultAgent(space, msg.channelId);
+      agentId ??= await defaultAgent(space, msg.channelId);
       if (!agentId) return null;
       const registered = deps
         .registry(space.id)

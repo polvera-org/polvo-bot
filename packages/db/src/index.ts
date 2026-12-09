@@ -224,6 +224,7 @@ export const {
   getOrCreateDefaultThread,
   createThread,
   getThreadByOriginKey,
+  releaseThreadOriginKey,
   listAgentThreads,
   countOtherThreads,
   archiveAgentThreads,
