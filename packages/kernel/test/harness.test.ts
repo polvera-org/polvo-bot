@@ -133,8 +133,8 @@ describe("buildHarnessEnv", () => {
       env[`GIT_CONFIG_VALUE_${i}`]!,
     ]);
   const PROXY = "http://run:tok@127.0.0.1:4422";
-  const computerEnv = (computer = {}) =>
-    buildHarnessEnv({ home: "/h", path: "/usr/local/bin:/usr/bin:/bin", proxyUrl: PROXY, computer });
+  const computerEnv = (computer = {}, extra?: Record<string, string>) =>
+    buildHarnessEnv({ home: "/h", path: "/usr/local/bin:/usr/bin:/bin", proxyUrl: PROXY, computer, ...(extra ? { extra } : {}) });
 
   it("a computer run: https-only git with the agent's hooks, and its own .gitconfig read again", () => {
     const env = computerEnv({ gitUser: { name: "polvo-bot", email: "1+polvo-bot@users.noreply.github.com" } });
@@ -199,6 +199,19 @@ describe("buildHarnessEnv", () => {
     expect(env.no_proxy).toBe("127.0.0.1,localhost");
     expect(env.NO_PROXY).toBe("127.0.0.1,localhost");
     expect(() => buildHarnessEnv({ home: "/h", computer: {} })).toThrow(/proxyUrl/);
+  });
+
+  it("credential proxy variables ride as extras; loopback stays off the egress proxy (#394)", () => {
+    const extra = {
+      OPENROUTER_BASE_URL: "http://127.0.0.1:4423/cred/0123456789abcdef/v1",
+      OPENROUTER_API_BASE: "http://127.0.0.1:4423/cred/0123456789abcdef/v1",
+      OPENROUTER_API_KEY: `polvo-cred-${"a".repeat(64)}`,
+    };
+    for (const env of [computerEnv({}, extra), buildHarnessEnv({ home: "/h", proxyUrl: PROXY, extra })]) {
+      expect(env).toMatchObject(extra);
+      expect(env.NO_PROXY!.split(",")).toEqual(expect.arrayContaining(["127.0.0.1", "localhost"]));
+      expect(env.no_proxy).toBe(env.NO_PROXY);
+    }
   });
 
   it("a computer run with the credential grant: broker URL and token file only, never a token", () => {

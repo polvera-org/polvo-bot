@@ -13,6 +13,9 @@
 import type { Agent, Session, Workspace } from "@polvo/db";
 import { MCP_SERVER_NAME } from "@polvo/kernel";
 import { MEMORY_INDEX_FILE, SHARED_INDEX_FILE, SHARED_INDEX_MAX_LINES } from "@polvo/workspaces";
+import { CREDENTIAL_PROXY_SPECS } from "@polvo/base";
+
+import type { ProxiedKey } from "./credential-proxy.js";
 
 import { dataBlock, handOverBlock, recordBlock } from "./record.js";
 import { SYSTEM_INSTRUCTIONS } from "./system-instructions.js";
@@ -247,6 +250,24 @@ function lineCount(text: string): number {
 }
 
 /**
+ * The keys a run may use through the credential proxy (#394): one header line, one line per key.
+ * In the context, not the instructions, so a key granted or taken away mid-conversation shows on
+ * the next run without changing the cached system prompt. Empty without keys.
+ */
+export function proxiedKeysBlock(keys: readonly ProxiedKey[]): string {
+  if (keys.length === 0) return "";
+  return [
+    "Proxied API keys (host attaches the real key only for listed domains; env holds a per-run token, never the secret):",
+    ...keys.map((k) => {
+      const spec = CREDENTIAL_PROXY_SPECS[k.provider];
+      const [first, ...more] = spec.baseUrlVars;
+      const also = more.length > 0 ? ` (also ${more.map((v) => `\`${v}\``).join(", ")})` : "";
+      return `- ${k.label} (${k.hosts.join(", ")}): \`${first}\`${also} + \`${spec.apiKeyVar}\`; ${spec.promptSdkNote}.`;
+    }),
+  ].join("\n");
+}
+
+/**
  * A run's context (`RunRequest.context`): the time, the agent's memory and the space's shared
  * folder when the request carries them, and when the harness conversation starts fresh, the
  * carried summary or hand-over note and the record of earlier turns.
@@ -272,9 +293,13 @@ export function runContext(p: {
   knowledge?: FolderSnapshot | null;
   /** A computer run: `COMPUTER_RUN_LINE` after the time. Absent or false: as before. */
   computer?: boolean;
+  /** The keys the run may use through the credential proxy (`proxiedKeysBlock`). */
+  proxiedKeys?: readonly ProxiedKey[];
 }): string {
   const parts = [nowLine(p)];
   if (p.computer) parts.push(COMPUTER_RUN_LINE);
+  const proxied = proxiedKeysBlock(p.proxiedKeys ?? []);
+  if (proxied) parts.push(proxied);
   if (p.memory) parts.push(memoryBlock(p.memory));
   const shared = p.knowledge ? knowledgeBlock(p.knowledge) : null;
   if (shared) parts.push(shared);

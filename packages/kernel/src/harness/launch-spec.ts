@@ -105,12 +105,13 @@ function outermost(wanted: readonly Wanted[]): LaunchFolder[] {
 }
 
 /**
- * What a run may reach: `launchNetworkOf` with the tool proxy, the model proxy and the test
- * database. With a run user it is never `open`: no proxy in the env then means the loopback ports
- * of those URLs only, which is what the firewall gives a run user on this host.
+ * What a run may reach: `launchNetworkOf` with the tool proxy, the model proxy (and its credential
+ * routes) and the test database. With a run user it is never `open`: no proxy in the env then
+ * means the loopback ports of those URLs only, which is what the firewall gives a run user on this
+ * host.
  */
 function runNetworkOf(req: RunRequest, env: Readonly<Record<string, string>>): LaunchNetwork {
-  const urls = [req.mcp?.url, req.modelProxy?.url, env.POLVO_TEST_DATABASE_URL];
+  const urls = [req.mcp?.url, req.modelProxy?.url, req.credentialProxy?.url, env.POLVO_TEST_DATABASE_URL];
   const network = launchNetworkOf(env, urls);
   if (network.kind !== "open" || !req.runAs) return network;
   const endpoints = loopbackEndpoints(urls);

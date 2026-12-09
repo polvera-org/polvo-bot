@@ -134,6 +134,10 @@ export function createFinalizeOps(c: RunCtx): Pick<RunOps, "finalize"> {
         env: a.env,
         log,
       });
+    // Its granted keys' answers still read for their cost (#394) land on the meter before the
+    // last checkpoint; the proxy cuts them after its grace, so this ends.
+    if (a.credentialsSettled)
+      await a.credentialsSettled().catch(fail("could not wait for the run's proxied answers"));
     await egressLog.flushRun(run.id);
     const cancelled = await approvals.cancelForRuns(space, [run.id]).catch((err: unknown) => {
       fail("could not cancel the run's approvals")(err);

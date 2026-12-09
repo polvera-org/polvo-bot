@@ -63,9 +63,19 @@ describe("createUsageTap", () => {
     });
   });
 
-  it("JSON larger than the cap is not parsed", () => {
+  it("JSON larger than the cap is not parsed, and the tap says it was not read (#394)", () => {
     const pad = "x".repeat(USAGE_JSON_MAX_BYTES);
     expect(feed("application/json", [`{"pad":"${pad}","usage":{"cost":1}}`])).toBeNull();
+    const tap = createUsageTap("application/json")!;
+    expect(tap.unread).toBe(false);
+    tap.write(Buffer.from(`{"pad":"${pad}"}`));
+    expect(tap.unread).toBe(true);
+    const small = createUsageTap("application/json")!;
+    small.write(Buffer.from('{"data":[]}'));
+    expect(small.end()).toBeNull();
+    // Read whole, with no usage in it (a model list): nothing to count, not unknown.
+    expect(small.unread).toBe(false);
+    expect(createUsageTap("text/event-stream")!.unread).toBe(false);
   });
 
   it("JSON that does not parse: nothing", () => {

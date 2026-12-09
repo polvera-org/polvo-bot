@@ -134,3 +134,9 @@ describe("CODEX_PIN", () => {
     expect("omitOptional" in CODEX_PIN).toBe(false);
   });
 });
+
+describe("reservedEnv (#394)", () => {
+  it("keeps the OpenAI variables to Codex: its adapter reads OPENAI_API_KEY and its commands lose it", () => {
+    expect(PROFILE.reservedEnv).toEqual(["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"]);
+  });
+});

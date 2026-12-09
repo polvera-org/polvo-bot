@@ -83,6 +83,17 @@ describe("harness billing settings", () => {
       "billing.mode must be one of metered, subscription",
     );
   });
+
+  it("checkHarness takes reservedEnv only as a list of variable names (#394)", () => {
+    const h = createFakeHarness();
+    expect(checkHarness({ ...h, reservedEnv: ["OPENAI_API_KEY"] })).toEqual([]);
+    expect(checkHarness({ ...h, reservedEnv: "OPENAI_API_KEY" } as unknown as Harness)).toContain(
+      "reservedEnv must be a list of variable names",
+    );
+    expect(checkHarness({ ...h, reservedEnv: ["bad name"] })).toContain(
+      "reservedEnv must be a list of variable names",
+    );
+  });
 });
 
 describe("billing fields under Advanced (settings-simplify §5)", () => {
