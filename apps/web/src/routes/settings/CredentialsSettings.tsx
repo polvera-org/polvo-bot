@@ -225,11 +225,14 @@ export function howAgentsGetIt(c: KeyShape): string {
       ? `Ticked agents' web questions and calls use it, and their ${runs}`
       : `Ticked agents' ${runs}`;
     // The harnesses that keep these names to themselves (`Harness.reservedEnv`, #394): Codex its
-    // own OpenAI sign-in (owner, 2026-12-08); pi's gate drops every provider key from its
-    // commands; crabagent on its own sandbox runs commands away from the proxy, and on polvo's
-    // keeps the key variable of the provider it uses itself.
-    const not = provider === "openai" ? "Codex and pi runs" : "pi runs";
-    const caveat = ` ${not} don't get them yet, nor crabagent runs on their own sandbox or on this provider.`;
+    // own OpenAI sign-in (owner, 2026-12-08); crabagent on its own sandbox runs commands away from
+    // the proxy, and on polvo's keeps the key variable of the provider it uses itself. pi's gate
+    // lets the proxy's token through (#417).
+    const crabagent = "crabagent runs on their own sandbox or on this provider";
+    const caveat =
+      provider === "openai"
+        ? ` Codex runs don't get them yet, nor ${crabagent}.`
+        : ` ${crabagent} don't get them yet.`;
     // The loopback proxy is a way out even with the network off (owner, 2026-12-08).
     const offline = " Runs with the network off still reach these domains through the proxy.";
     return `${lead} ${apiKeyVar} holds a token for that one run, never the key: an agent never sees the key itself.${offline}${caveat}`;

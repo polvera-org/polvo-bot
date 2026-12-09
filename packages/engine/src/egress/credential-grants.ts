@@ -33,6 +33,7 @@ import { isIP } from "node:net";
 
 import {
   CREDENTIAL_PROXY_SPECS,
+  CREDENTIAL_PROXY_TOKEN_PREFIX,
   matchCredentialProxyProvider,
   type CredentialProxyProvider,
 } from "@polvo/base";
@@ -255,7 +256,7 @@ export function createCredentialGrants(o: CredentialGrantsOptions): CredentialGr
       if (!base) throw new Error("credential proxy: the model proxy is not listening");
       let id = randomBytes(8).toString("hex");
       while (grants.has(id)) id = randomBytes(8).toString("hex");
-      const token = `polvo-cred-${randomBytes(32).toString("hex")}`;
+      const token = `${CREDENTIAL_PROXY_TOKEN_PREFIX}${randomBytes(32).toString("hex")}`;
       const live: Live = {
         id,
         hash: digest(token),

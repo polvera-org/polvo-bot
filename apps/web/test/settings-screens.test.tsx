@@ -143,17 +143,19 @@ describe("settings: plain helpers", () => {
     expect(router).toMatch(/OPENROUTER_API_KEY holds a token for that one run, never the key/);
     // Network off is not "nothing goes out" for a run holding such a key (owner, 2026-12-08).
     expect(router).toMatch(/never sees the key itself\. Runs with the network off still reach these domains through the proxy\. /);
-    // The harnesses that keep the names to themselves (#394): pi, and crabagent on its own sandbox
-    // or on this provider. Codex keeps only OPENAI_*.
-    expect(router).toMatch(/ pi runs don't get them yet, nor crabagent runs on their own sandbox or on this provider\.$/);
+    // The harnesses that keep the names to themselves (#394): crabagent on its own sandbox or on
+    // this provider. Codex keeps only OPENAI_*; pi runs get both since #417.
+    expect(router).toMatch(/ crabagent runs on their own sandbox or on this provider don't get them yet\.$/);
     expect(router).not.toMatch(/Codex/);
-    // OpenAI: the run's code only, and Codex runs skip the names (owner, 2026-12-08), as pi runs do.
+    expect(router).not.toMatch(/\bpi\b/);
+    // OpenAI: the run's code only, and Codex runs skip the names (owner, 2026-12-08).
     const openai = howAgentsGetIt({ ...key, allowedHosts: ["api.openai.com"] });
     expect(openai).toMatch(/^Ticked agents' runs can call api\.openai\.com through polvo's proxy/);
     expect(openai).toMatch(/OPENAI_BASE_URL \(also OPENAI_API_BASE\) and OPENAI_API_KEY, from their next message/);
     expect(openai).toMatch(/OPENAI_API_KEY holds a token for that one run, never the key/);
     expect(openai).toMatch(/Runs with the network off still reach these domains through the proxy\./);
-    expect(openai).toMatch(/ Codex and pi runs don't get them yet, nor crabagent runs on their own sandbox or on this provider\.$/);
+    expect(openai).toMatch(/ Codex runs don't get them yet, nor crabagent runs on their own sandbox or on this provider\.$/);
+    expect(openai).not.toMatch(/\bpi\b/);
     expect(openai).not.toMatch(/web questions/);
     // A plugin's key is never proxied, whatever its host.
     expect(howAgentsGetIt({ ...key, allowedHosts: ["api.openai.com"], pluginId: "research" })).not.toMatch(/OPENAI_/);

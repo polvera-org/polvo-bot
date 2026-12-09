@@ -9,7 +9,8 @@
 //                     | refuse_prompt | compacted | no_state
 //   FAKE_PI_TOOL      tool scenario: the tool name (default bash); FAKE_PI_TOOL_INPUT its input (JSON)
 //   FAKE_PI_RECORD    a JSON-lines file: `{ argv, env, cwd }` first, then what happened (after the
-//                     extensions load: `{ loaded: { commandEnv, requestHeaders, keyFileLeft } }`)
+//                     extensions load: `{ loaded: { commandEnv, requestHeaders, keyFileLeft } }`;
+//                     each prompt's text: `{ prompt }`)
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -190,6 +191,7 @@ async function prompt(cmd) {
   for (const h of handlers.get("before_agent_start") ?? [])
     await h({ type: "before_agent_start", systemPromptOptions: options }, ctx);
   record({ cwdInPrompt: options.cwd });
+  record({ prompt: cmd.message });
   out({ type: "agent_start" });
   out({ type: "turn_start" });
   out({

@@ -260,10 +260,11 @@ env:
   to `<runDir>/pi-key/key.json`, the run user's, 0600, and names the file in `POLVO_GATE_KEY_FILE`;
 - `gate.mjs`, when pi loads it (before any command can run), reads the file, removes it, drops
   `POLVO_GATE_KEY_FILE` and every model credential variable (`GATE_DROPPED_ENV`:
-  `POLVO_MODEL_PROXY_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) from pi's env,
-  and sets the headers on every model request (`before_provider_headers`, which pi 1.8.0 runs for
-  each request of the session's stream function, compaction's included) over models.json's
-  placeholder key;
+  `POLVO_MODEL_PROXY_TOKEN`, `ANTHROPIC_API_KEY`; `GATE_PROXIED_ENV`: `OPENAI_API_KEY`,
+  `OPENROUTER_API_KEY` unless they hold a credential proxy token, below) from pi's env, and sets
+  the headers on every model request (`before_provider_headers`, which pi 1.8.0 runs for each
+  request of the session's stream function, compaction's included) over models.json's placeholder
+  key;
 - anything wrong (no file, not JSON, a file that cannot be removed) fails closed: the request goes
   out with the placeholder and the proxy or the provider refuses it.
 
@@ -290,8 +291,41 @@ Both model requests carried the token as `x-api-key`, and the key file was gone 
 The same test on the code before #367: the command printed the token, and found it in its env, in
 pi's environ and in five processes' environ.
 
+## Keys granted to the agent (#417)
+
+A key granted to the agent reaches a pi run like any harness's (docs/security.md, "The credential
+proxy"): the engine sets `OPENROUTER_BASE_URL`, `OPENROUTER_API_BASE` and `OPENROUTER_API_KEY` (or
+the `OPENAI_` three) to a base URL on its loopback proxy and a per-run `polvo-cred-<64 hex>` token,
+and the prompt gets one line per key. The gate keeps `OPENROUTER_API_KEY` and `OPENAI_API_KEY` only
+when the value is exactly such a token (`isCredentialProxyToken` in `@polvo/base`), and drops any
+other value; the base URLs are no secret and stay. So pi's `reservedEnv` is `GATE_DROPPED_ENV` only.
+
+pi's own credential is never in those variables: it is the model proxy's `polvo-run-` token or a
+provider key, and comes through the key file. Nor does pi send a token it finds there on its own
+requests: models.json names pi's key (the placeholder the gate replaces), and, read from pi 1.8.0's
+source, pi passes the model's `baseUrl` to its OpenAI client itself, so `OPENAI_BASE_URL` should not
+move pi's own calls. The third test of `test/live/credential.test.ts` checks that on pi's OpenAI
+provider through the model proxy: `OPENAI_BASE_URL` and `OPENAI_API_BASE` point at a loopback port
+nothing listens on and `OPENAI_API_KEY` holds a `polvo-cred-` token; both of pi's requests must
+reach a stand-in of OpenAI's streaming Responses API at `/v1/responses` with pi's own token as the
+bearer, and the command must print the three `OPENAI_*` values. That test has not run yet (below).
+
+Checked live, 2026-12-09, the second test of `test/live/credential.test.ts` (same command and stand-in
+as #367, zero spend): with the three `OPENROUTER_*` variables and an `OPENAI_API_KEY` that is no
+token in the engine's env, the command printed the three as set and `OPENAI_API_KEY` unset, and
+found pi's token nowhere (0, 0, 0). With the gate dropping both key variables as before #417, that
+test fails. `apps/api/test/pi-granted-keys.test.ts` runs the engine with this harness on the
+scripted pi: both providers' variables reach the commands and the prompt names both keys.
+
 ## Not checked yet
 
 A real provider (owner-gated paid run, #301), pi's real idle timeout for a held MCP call, OAuth
 sign-ins (off in v1), Sandcrab mounts, and a run as its own run user (the live checks above ran
 as the host's user, without isolation; the modes are unit-tested).
+
+The OpenAI-provider case of `test/live/credential.test.ts` (#417): written, not yet run against the
+pinned pi, so whether `OPENAI_BASE_URL` leaves pi's own calls alone is still only read from pi's
+source. A run without the model proxy is not covered by it either: there models.json gives the
+OpenAI provider no `baseUrl` (`directModelsJsonFor`), so pi's built-in catalog URL decides where
+its requests go; the source reading says that URL is passed to the client the same way, but no test
+sends pi's requests anywhere but a stand-in.

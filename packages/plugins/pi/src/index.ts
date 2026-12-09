@@ -25,6 +25,7 @@ export {
   GATE_DROPPED_ENV,
   GATE_FILE,
   GATE_KEY_FILE_ENV,
+  GATE_PROXIED_ENV,
   GATE_TITLE,
   gateExtensionSource,
   type GateCall,

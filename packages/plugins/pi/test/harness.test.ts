@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { CREDENTIAL_PROXY_SPECS } from "@polvo/base";
 import type { HarnessEvent, RunRequest } from "@polvo/kernel";
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createMemoryLogger, removeRunDirs } from "@polvo/kernel/testing";
@@ -127,11 +128,14 @@ describe("pi harness: capabilities", () => {
   });
 });
 
-describe("pi harness: reservedEnv (#394)", () => {
-  it("names every key variable the gate removes from pi's commands, so no granted key promises one", () => {
+describe("pi harness: reservedEnv (#394, #417)", () => {
+  it("names only what the gate always drops: a granted OpenRouter or OpenAI key's variables are free", () => {
     const reserved = harness().reservedEnv ?? [];
-    expect(reserved).toEqual(expect.arrayContaining(["OPENAI_API_KEY", "OPENROUTER_API_KEY"]));
-    for (const name of GATE_DROPPED_ENV) expect(reserved).toContain(name);
+    expect([...reserved].sort()).toEqual([...GATE_DROPPED_ENV].sort());
+    expect([...reserved].sort()).toEqual(["ANTHROPIC_API_KEY", "POLVO_MODEL_PROXY_TOKEN"]);
+    for (const spec of Object.values(CREDENTIAL_PROXY_SPECS))
+      for (const name of [...spec.baseUrlVars, spec.apiKeyVar])
+        expect(reserved).not.toContain(name);
   });
 });
 
@@ -309,6 +313,35 @@ describe("pi harness: the model credential reaches pi's requests, never its comm
       expect(Object.values(loaded.commandEnv).join("\n")).not.toContain(secret);
       expect(loaded.commandEnv).not.toHaveProperty(GATE_KEY_FILE_ENV);
       expect(loaded.keyFileLeft).toBe(false);
+    },
+  );
+
+  it.each([
+    ["openrouter through the model proxy", "openrouter", { modelProxy: PROXY }, PROXY.token],
+    ["openai through the model proxy", "openai", { modelProxy: PROXY }, PROXY.token],
+    ["openrouter on the lent key", "openrouter", {}, API_KEY],
+  ] as const)(
+    "%s, with granted keys: their proxy variables reach the commands, pi's own credential never (#417)",
+    async (_l, provider, over: Partial<RunRequest>, own) => {
+      const granted = {
+        OPENROUTER_BASE_URL: "http://127.0.0.1:4423/cred/0123456789abcdef/v1",
+        OPENROUTER_API_BASE: "http://127.0.0.1:4423/cred/0123456789abcdef/v1",
+        OPENROUTER_API_KEY: `polvo-cred-${"a1".repeat(32)}`,
+        OPENAI_BASE_URL: "http://127.0.0.1:4423/cred/fedcba9876543210/v1",
+        OPENAI_API_BASE: "http://127.0.0.1:4423/cred/fedcba9876543210/v1",
+        OPENAI_API_KEY: `polvo-cred-${"b2".repeat(32)}`,
+      };
+      const r = req("reply", over, granted);
+      const h = harness({ provider, auth: fixedAuth({ kind: "key", provider, value: API_KEY }) });
+      const { events } = await collectRun(await h.start(r));
+      expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      const loaded = loadedOf(r);
+      expect(loaded.commandEnv).toMatchObject(granted);
+      expect(Object.values(loaded.commandEnv).join("\n")).not.toContain(own);
+      // pi's own requests carry its own credential, never a granted key's token.
+      const sent = Object.values(loaded.requestHeaders).join("\n");
+      expect(sent).toContain(own);
+      expect(sent).not.toContain("polvo-cred-");
     },
   );
 

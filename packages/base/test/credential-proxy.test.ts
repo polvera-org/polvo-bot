@@ -4,8 +4,10 @@ import {
   CREDENTIAL_PROXY_DEFAULTS,
   CREDENTIAL_PROXY_PROVIDERS,
   CREDENTIAL_PROXY_SPECS,
+  CREDENTIAL_PROXY_TOKEN_PREFIX,
   PROXYABLE_CREDENTIAL_TYPES,
   isBlockedManagementPath,
+  isCredentialProxyToken,
   isProxyRouteAllowed,
   matchCredentialProxyProvider,
   primaryConcreteHost,
@@ -234,5 +236,33 @@ describe("isProxyRouteAllowed", () => {
       "",
     ])
       expect(isProxyRouteAllowed("openai", "GET", p, all), p).toBe(false);
+  });
+});
+
+describe("isCredentialProxyToken (#417)", () => {
+  const hex = "0123456789abcdef".repeat(4);
+  it("takes exactly the prefix and 64 lower-case hex characters", () => {
+    expect(CREDENTIAL_PROXY_TOKEN_PREFIX).toBe("polvo-cred-");
+    expect(isCredentialProxyToken(`polvo-cred-${hex}`)).toBe(true);
+  });
+
+  it("refuses anything else: a key, the model proxy's token, a token with more or less to it", () => {
+    for (const v of [
+      "sk-or-v1-" + hex,
+      `polvo-run-${hex}`,
+      `polvo-cred-${hex.slice(1)}`,
+      `polvo-cred-${hex}0`,
+      `polvo-cred-${hex.toUpperCase()}`,
+      `polvo-cred-${hex}\n`,
+      ` polvo-cred-${hex}`,
+      `sk-real-key polvo-cred-${hex}`,
+      `polvo-cred-${hex.slice(0, 63)}g`,
+      "polvo-cred-",
+      "",
+      undefined,
+      null,
+      42,
+    ])
+      expect(isCredentialProxyToken(v), String(v)).toBe(false);
   });
 });

@@ -696,17 +696,21 @@ describe("agent editor: keys it may use (#393)", () => {
     await user.click(screen.getByRole("combobox", { name: "Harness" }));
     await user.click(await screen.findByRole("option", { name: "Let polvo choose" }));
     expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(
-      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key. Codex and pi runs don't get them yet, nor crabagent runs on their own sandbox or on this provider.",
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key. Codex runs don't get them yet, nor crabagent runs on their own sandbox or on this provider.",
     );
   });
 
   it.each([
-    ["pi", "Only for api.openai.com. pi runs don't get OPENAI_* yet."],
+    // pi's gate lets a granted key's proxy token through (#417).
+    [
+      "pi",
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key.",
+    ],
     [
       "crabagent",
       "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key. Not on crabagent's own sandbox, or when crabagent uses this provider itself.",
     ],
-  ])("a %s agent is told which of its runs don't get a proxied key (#394)", async (id, line) => {
+  ])("a %s agent is told which of its runs get a proxied key (#394, #417)", async (id, line) => {
     const user = userEvent.setup();
     const { server } = renderApp("/", { spaceId: SPACE.mavu });
     const on = await server.fetch(`/api/plugins/${id}`, {

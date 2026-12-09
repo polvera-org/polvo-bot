@@ -9,7 +9,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   GATE_ALLOWED_TOOLS_ENV,
   GATE_CWD_ENV,
+  GATE_DROPPED_ENV,
   GATE_KEY_FILE_ENV,
+  GATE_PROXIED_ENV,
   GATE_TITLE,
   gateExtensionSource,
 } from "../src/gate-extension.js";
@@ -282,5 +284,67 @@ describe("gate extension: the run's model credential (#367)", () => {
 
   it("the gate still has no import of its own", () => {
     expect(gateExtensionSource()).not.toMatch(/^\s*import\b|\bimport\s*\(|\brequire\s*\(/m);
+  });
+});
+
+describe("gate extension: a granted key's proxy variables reach pi's commands (#417)", () => {
+  const TOKEN_A = `polvo-cred-${"a1".repeat(32)}`;
+  const TOKEN_B = `polvo-cred-${"b2".repeat(32)}`;
+  const BASES = {
+    OPENROUTER_BASE_URL: "http://127.0.0.1:4423/cred/0123456789abcdef/v1",
+    OPENROUTER_API_BASE: "http://127.0.0.1:4423/cred/0123456789abcdef/v1",
+    OPENAI_BASE_URL: "http://127.0.0.1:4423/cred/fedcba9876543210/v1",
+    OPENAI_API_BASE: "http://127.0.0.1:4423/cred/fedcba9876543210/v1",
+  };
+
+  it("keeps OPENROUTER_API_KEY and OPENAI_API_KEY when each holds a proxy token, with the base URLs", async () => {
+    expect([...GATE_PROXIED_ENV].sort()).toEqual(["OPENAI_API_KEY", "OPENROUTER_API_KEY"]);
+    const file = join(dir, `key-${++n}.json`);
+    writeFileSync(file, JSON.stringify({ headers: { "x-api-key": "polvo-run-own" } }));
+    await loadGate({
+      ...BASES,
+      OPENROUTER_API_KEY: TOKEN_A,
+      OPENAI_API_KEY: TOKEN_B,
+      ANTHROPIC_API_KEY: "sk-ant-own",
+      POLVO_MODEL_PROXY_TOKEN: "polvo-run-own",
+      [GATE_KEY_FILE_ENV]: file,
+    });
+    expect(envAfterLoad).toMatchObject({
+      ...BASES,
+      OPENROUTER_API_KEY: TOKEN_A,
+      OPENAI_API_KEY: TOKEN_B,
+    });
+    // What the gate always drops, whatever it holds.
+    for (const k of GATE_DROPPED_ENV) expect(envAfterLoad[k], k).toBeUndefined();
+    expect(envAfterLoad[GATE_KEY_FILE_ENV]).toBeUndefined();
+  });
+
+  it("drops an always-dropped variable even when it holds a proxy token", async () => {
+    await loadGate({ ANTHROPIC_API_KEY: TOKEN_A, POLVO_MODEL_PROXY_TOKEN: TOKEN_B });
+    for (const k of GATE_DROPPED_ENV) expect(envAfterLoad[k], k).toBeUndefined();
+  });
+
+  it.each([
+    ["a provider key", "sk-or-v1-0123456789abcdef"],
+    ["the model proxy's run token", `polvo-run-${"c3".repeat(32)}`],
+    ["a token one character short", TOKEN_A.slice(0, -1)],
+    ["a token with one more", `${TOKEN_A}0`],
+    ["upper-case hex", TOKEN_A.toUpperCase().replace("POLVO-CRED-", "polvo-cred-")],
+    ["a token and a newline", `${TOKEN_A}\n`],
+    ["a key, then a token", `sk-real ${TOKEN_A}`],
+    ["the prefix alone", "polvo-cred-"],
+    ["empty", ""],
+  ])("drops OPENROUTER_API_KEY and OPENAI_API_KEY holding %s", async (_l, value) => {
+    await loadGate({ ...BASES, OPENROUTER_API_KEY: value, OPENAI_API_KEY: value });
+    expect(envAfterLoad.OPENROUTER_API_KEY).toBeUndefined();
+    expect(envAfterLoad.OPENAI_API_KEY).toBeUndefined();
+    // The base URLs are no secret and stay; without the key they reach nothing.
+    expect(envAfterLoad).toMatchObject(BASES);
+  });
+
+  it("keeps one provider and drops the other, each by its own value", async () => {
+    await loadGate({ OPENROUTER_API_KEY: TOKEN_A, OPENAI_API_KEY: "sk-openai-real" });
+    expect(envAfterLoad.OPENROUTER_API_KEY).toBe(TOKEN_A);
+    expect(envAfterLoad.OPENAI_API_KEY).toBeUndefined();
   });
 });
