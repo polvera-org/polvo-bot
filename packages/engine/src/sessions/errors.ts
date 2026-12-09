@@ -1,7 +1,8 @@
 // What the session actions and the proposals share without importing each other (the proposals
 // service is made by the session actions): the typed form of a workspace refusal, a failure as one
 // short line, and what an approved push or pull request did.
-import { isWorkspaceError } from "@polvo/workspaces";
+import { errorMessage } from "@polvo/base";
+import { isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -16,10 +17,40 @@ export interface PublishedInfo {
   error: string | null;
 }
 
+/**
+ * Why a folder could not be prepared, in a few words naming the cause (#227), or null when nothing
+ * says. `fetchError`: the redacted failure of the fetch just before, null when it fetched. A base
+ * branch the mirror lacks after a good fetch is one the remote does not have; after a failed one,
+ * the fetch is the cause and the copy may only be stale.
+ */
+export function prepareCause(
+  err: unknown,
+  baseBranch: string,
+  fetchError: string | null,
+): string | null {
+  if (isWorkspaceError(err, "base")) {
+    if (fetchError === null) return `its base branch "${baseBranch}" does not exist on the remote`;
+    const fetchCause = remoteFailureCause(fetchError) ?? "polvo could not fetch from the remote";
+    return `${fetchCause}, and its base branch "${baseBranch}" is not in polvo's copy`;
+  }
+  return remoteFailureCause(errorMessage(err));
+}
+
 /** A failure's redacted text as one short line the owner can read. */
 export function shortReason(detail: string): string {
   const line = detail.replace(/\s+/g, " ").trim() || "unknown error";
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
+}
+
+/**
+ * A failure's reason as the owner reads it: the error's message, redacted, without its class name
+ * ("EngineError: "); logs keep the whole error. A thrown non-error is described as it is.
+ */
+export function plainReason(
+  err: unknown,
+  redactor: Pick<SecretRedactor, "redact" | "redactError">,
+): string {
+  return err instanceof Error ? redactor.redact(err.message) : redactor.redactError(err);
 }
 
 /**

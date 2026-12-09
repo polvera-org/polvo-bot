@@ -71,8 +71,9 @@ describe("GitHub on the review page", () => {
     );
     // What went wrong says so in flame; the rest waits on you in lime.
     expect(entryOf("Answered, not started")).toHaveTextContent(
-      "Answered, not started: Today's 10 fix runs for this repo are used. More tomorrow.",
+      "Today's 10 fix runs for this repo are used. More tomorrow.",
     );
+    expect(entryOf("Answered, not started")).toHaveTextContent("Stuck");
     expect(entryOf("Fix did not pass its checks")).toHaveTextContent("Its checks failed.");
     expect(entryOf("Fix did not pass its checks").className).toContain("review-item--problem");
     expect(entryOf("Ready to merge")).toHaveTextContent("Needs you");

@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness, createFakeSecrets, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
-import { getSession } from "@polvo/db";
+import { getSession, setAgentCredentials } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
 
 import { owner, startEngine } from "../support/engine.js";
@@ -220,6 +220,25 @@ describe.skipIf(!reachable)("untrusted runs", () => {
         checkout: { workspaceId: ws.id, fetchRef: "refs/pull/1/head", sha: main, mode: "read" },
       }),
     ).rejects.toMatchObject({ code: "conflict", message: "stale" });
+  });
+
+  it("gets none of the agent's granted keys through the credential proxy (#394)", async () => {
+    const agent = await t.agent({ harness: "fake-safe" });
+    const key = await t.credentials.create(t.space, {
+      label: "Untrusted OpenRouter",
+      allowedHosts: ["openrouter.ai"],
+      secret: { type: "api_key", value: "fake-openrouter-key-untrusted-1" },
+    });
+    await setAgentCredentials(t.space, agent.id, [key.id]);
+    safe.script(fakeScripts.reply("looks fine"));
+    const started = await t.engine.runs.start(t.space, input(agent.id));
+    expect((await t.done(started.runId)).state).toBe("succeeded");
+    const req = safe.calls.at(-1)!.req;
+    expect(req.profile).toBe("untrusted");
+    expect(Object.keys(req.env).filter((k) => /^(OPENROUTER|OPENAI)_/.test(k))).toEqual([]);
+    expect(req.credentialProxy).toBeUndefined();
+    expect(req.context).toMatch(/^Now: [^\n]*$/);
+    expect(JSON.stringify(req)).not.toContain("fake-openrouter-key-untrusted-1");
   });
 
   it("a pinned checkout needs the profile, and the profile needs a pinned checkout", async () => {

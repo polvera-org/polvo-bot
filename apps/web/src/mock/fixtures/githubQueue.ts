@@ -79,11 +79,10 @@ const ROWS: Row[] = [
     asks: "Your answers wait for a fix that could not start yet. Polvo starts it again by itself once that passes.",
     details: [
       { label: "Answers", value: "2" },
-      { label: "Why", value: "Today's 10 fix runs for this repo are used. More tomorrow." },
       repo(50),
       { label: "Pull request", value: pr(50) },
     ],
-    problem: "Answered, not started: Today's 10 fix runs for this repo are used. More tomorrow.",
+    problem: "Today's 10 fix runs for this repo are used. More tomorrow.",
     url: pr(50),
   },
   {

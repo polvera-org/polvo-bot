@@ -341,6 +341,12 @@ export interface RunRequest {
   /** Set when the engine proxies the model API for this run: the adapter points the CLI at it. */
   modelProxy?: { url: string; token: string } | null;
   /**
+   * Set when the run holds credential proxy grants (#394): its env has a base URL and a per-run
+   * token for a saved key, never the key. `url` is the proxy's `http://127.0.0.1:<port>`, so a
+   * sandbox forwards its port even when the harness has no `modelProxy`.
+   */
+  credentialProxy?: { url: string } | null;
+  /**
    * Work without asking (design 9.3): the harness skips its own permission prompts. The uid wall,
    * the firewall, the model proxy and the engine's tool checks still hold; its deny list holds
    * only for its own file tools, since a shell command gets past it. Set only by the
@@ -503,6 +509,12 @@ export interface Harness {
    */
   ownLoginAutonomy?: boolean;
   /**
+   * Env names the harness reads for its own sign-in or removes from its agent's commands (#394).
+   * The engine never sets one of them for the run's own use: a credential proxy key whose
+   * variables are listed here is left out of the run and of its prompt. Absent: none.
+   */
+  reservedEnv?: readonly string[];
+  /**
    * Whether this run's agent sends its prompts to the MCP `permission` tool, for a harness where
    * that differs per run (Claude with the `acp` transport: only the runs that stay on the CLI).
    * Read once the run's request is built. Absent: `capabilities.permissionPrompt`.
@@ -514,6 +526,9 @@ export interface Harness {
    */
   contractVersion?: number;
 }
+
+/** An environment variable's name. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** A harness's invariants, as sentences (H-08, H-09). */
 export function checkHarness(h: Harness): string[] {
@@ -536,6 +551,11 @@ export function checkHarness(h: Harness): string[] {
     problems.push("ownLoginAutonomy must be a boolean");
   if (!Array.isArray(h.modelHosts) || !h.modelHosts.every((x) => typeof x === "string"))
     problems.push("modelHosts must be a list of host names");
+  if (
+    h.reservedEnv !== undefined &&
+    (!Array.isArray(h.reservedEnv) || !h.reservedEnv.every((x) => typeof x === "string" && ENV_NAME.test(x)))
+  )
+    problems.push("reservedEnv must be a list of variable names");
   for (const fn of ["models", "probe", "prepare", "start", "resume"] as const)
     if (typeof h[fn] !== "function") problems.push(`${fn}() is required`);
   return problems;

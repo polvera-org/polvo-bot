@@ -174,10 +174,12 @@ export async function markSessionWorkTried(
 }
 
 /**
- * Rows the work watcher reads again on its own: pushed, with no pull request or an open one, not
- * tried since `triedBefore`, of a folder the chat still has (any other row would come back every
- * round, first, and fill the batch); least recently tried first. Tried, not read: a row whose read
- * keeps failing goes to the back like any other, and never fills the batch.
+ * Rows the work watcher reads again on its own: pushed, with no pull request or an open one (or an
+ * ended one while the row still counts commits not pushed, so a count taken against a stale
+ * upstream heals without another run of the chat, #222), not tried since `triedBefore`, of a
+ * folder the chat still has (any other row would come back every round, first, and fill the
+ * batch); least recently tried first. Tried, not read: a row whose read keeps failing goes to the
+ * back like any other, and never fills the batch.
  */
 export async function listDueSessionWork(
   db: Db,
@@ -186,7 +188,7 @@ export async function listDueSessionWork(
   const rows = await db.all(
     sql`SELECT w.* FROM session_work w
         WHERE w.remote_branch IS NOT NULL
-          AND (w.pr_state IS NULL OR w.pr_state = 'open')
+          AND (w.pr_state IS NULL OR w.pr_state = 'open' OR w.unpushed > 0)
           AND (w.tried_at IS NULL OR w.tried_at <= ${ts.enc(o.triedBefore, db.kind)})
           AND ${workFolderKept}
         ORDER BY w.tried_at ASC NULLS FIRST, w.session_id LIMIT ${o.limit}`,

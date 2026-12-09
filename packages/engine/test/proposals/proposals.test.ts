@@ -981,13 +981,16 @@ describe.skipIf(!reachable)("pull request proposals", () => {
       await updateWorkspace(t.space, t.ws.id, { remoteUrl: path.join(t.dataDir, "remotes", "gone.git") });
       const r = (await p().openUnasked(t.space, made.id, { by: { ...agent, autonomous: true } }))!;
       expect(r.proposal.state).toBe("failed");
-      expect(r.proposal.error).toBeTruthy();
+      // The reason in plain words, without the error's class name (#232).
+      const reason = r.proposal.error!;
+      expect(reason).toBeTruthy();
+      expect(reason).not.toMatch(/^\w*Error: /);
       const s = await ensureCurrentSegment(t.space, threadId);
       const said = (await listSessionMessages(t.space, s.id)).map((m) => m.text);
-      expect(said.some((x) => x.startsWith("The push did not go through"))).toBe(true);
+      expect(said).toContain(`The push did not go through: ${reason}`);
       const audit = await listAudit(t.space, { target: made.id, action: "proposal.publish" });
       expect(audit).toHaveLength(1);
-      expect(audit[0]).toMatchObject({ actorKind: "system", detail: { ok: false, unasked: true } });
+      expect(audit[0]).toMatchObject({ actorKind: "system", detail: { ok: false, unasked: true, error: reason } });
       // No retry loop: it stays failed, for the owner to retry.
       await p().idle();
       expect((await p().get(t.space, made.id))!.state).toBe("failed");

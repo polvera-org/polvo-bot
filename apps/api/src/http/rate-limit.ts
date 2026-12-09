@@ -12,6 +12,19 @@ export interface RateLimiter {
 export const ACCOUNT_FAILURE_LIMIT = 20;
 export const ACCOUNT_FAILURE_WINDOW_MS = 15 * 60_000;
 
+/** A per-address limit (sign-in, setup, the account routes): a minute's window. */
+export const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
+
+/**
+ * The per-account lock's answer, with when it lifts (whole minutes, rounded up). Sign-in counts
+ * failures per typed email whether or not an account has it, so an unknown email locks the same
+ * way and this sentence tells nobody whether the account exists.
+ */
+export function accountLocked(retryAfterS: number): string {
+  const minutes = Math.ceil(retryAfterS / 60);
+  return `Too many wrong passwords for this account. Try again in ${minutes <= 1 ? "a minute" : `${minutes} minutes`}.`;
+}
+
 export interface FailureLimiter {
   /** Not ok while `key` has `limit` failures in the current window. Counts nothing. */
   check(key: string, now?: number): RateHit;

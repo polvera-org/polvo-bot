@@ -125,6 +125,14 @@ describe("pi harness: capabilities", () => {
   });
 });
 
+describe("pi harness: reservedEnv (#394)", () => {
+  it("names every key variable the gate removes from pi's commands, so no granted key promises one", () => {
+    const reserved = harness().reservedEnv ?? [];
+    expect(reserved).toEqual(expect.arrayContaining(["OPENAI_API_KEY", "OPENROUTER_API_KEY"]));
+    for (const name of GATE_DROPPED_ENV) expect(reserved).toContain(name);
+  });
+});
+
 describe("pi harness: the command line", () => {
   it("an edit run with polvo's tools through the proxy", async () => {
     const r = req("reply", {

@@ -159,6 +159,24 @@ export function getThreadByOriginKey(db: Db, originKey: string): Promise<Thread 
   );
 }
 
+/**
+ * Frees a channel chat's `origin_key` for a new chat (#102: its agent was deleted), keeping the
+ * chat itself: the key gets a `#released:<thread id>` suffix, so it stays unique and non-null
+ * (`threads_origin_key_check`) but no conversation finds the chat by it any more. False when the
+ * chat no longer holds `originKey` (another message released it first).
+ */
+export async function releaseThreadOriginKey(
+  db: Db,
+  threadId: string,
+  originKey: string,
+): Promise<boolean> {
+  const at = stamp(db.kind);
+  const res = await db.run(sql`
+    UPDATE threads SET origin_key = ${`${originKey}#released:${threadId}`}, updated_at = ${at}
+    WHERE id = ${threadId} AND origin = 'channel' AND origin_key = ${originKey}`);
+  return res.changes > 0;
+}
+
 /** `(last_activity_at, id) < (at, id)`, written out so both backends use the index. */
 function keysetBefore(db: Db, alias: Sql, k: { lastActivityAt: Date; id: string }): Sql {
   const at = ts.enc(k.lastActivityAt, db.kind);

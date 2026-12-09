@@ -1,3 +1,5 @@
+import { request } from "node:http";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertRunLog, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
@@ -313,6 +315,94 @@ describe.skipIf(!reachable)("delegation", () => {
     expect(directReq.mcp!.tools.sort()).toEqual(["test_extra", "test_read", "wait"]);
     expect(directReq.network).toBe(true);
     expect(directReq.workdir).not.toBe(parentReq.workdir);
+  });
+
+  it("a helper's proxied keys are its own narrowed grant's, never its caller's tokens (#394)", async () => {
+    const [openrouter, openai] = await Promise.all([
+      t.credentials.create(t.space, {
+        label: "Helper test OpenRouter",
+        allowedHosts: ["openrouter.ai"],
+        secret: { type: "api_key", value: "fake-openrouter-key-helper-01" },
+      }),
+      t.credentials.create(t.space, {
+        label: "Helper test OpenAI",
+        allowedHosts: ["api.openai.com"],
+        secret: { type: "api_key", value: "fake-openai-key-helper-01" },
+      }),
+    ]);
+    const lead = await t.member("Lead");
+    // Granted OpenAI only: of its caller's two keys, it may use that one.
+    const wren = await t.member("Wren");
+    await setAgentCredentials(t.space, lead.id, [openrouter.id, openai.id]);
+    await setAgentCredentials(t.space, wren.id, [openai.id]);
+    await t.line(lead, wren);
+    t.script(lead, handOff(wren, "use the model"));
+    t.script(wren, fakeScripts.reply("done"));
+    const sent = await t.ask(lead);
+    expect((await t.done(sent.runId)).state).toBe("succeeded");
+    const [child] = await listChildRuns(t.space, sent.runId);
+    const parentReq = t.request(sent.runId);
+    const childReq = t.request(child!.id);
+    expect(childReq.workdir).toBe(parentReq.workdir);
+    expect(parentReq.env.OPENROUTER_API_KEY).toMatch(/^polvo-cred-/);
+    expect(parentReq.env.OPENAI_API_KEY).toMatch(/^polvo-cred-/);
+    // The caller's slot variables came along, its tokens did not: the helper has its own grant's.
+    expect(childReq.env.POLVO_RUN_SLOT).toBe(parentReq.env.POLVO_RUN_SLOT);
+    expect(childReq.env.OPENROUTER_API_KEY).toBeUndefined();
+    expect(childReq.env.OPENROUTER_BASE_URL).toBeUndefined();
+    expect(childReq.env.OPENAI_API_KEY).toMatch(/^polvo-cred-/);
+    expect(childReq.env.OPENAI_API_KEY).not.toBe(parentReq.env.OPENAI_API_KEY);
+    expect(Object.values(childReq.env)).not.toContain(parentReq.env.OPENROUTER_API_KEY);
+    expect(childReq.context).toContain("- Helper test OpenAI (api.openai.com)");
+    expect(childReq.context).not.toContain("OpenRouter");
+  });
+
+  it("a helper's tokens are refused once the helper has ended, while its caller still runs (#394)", async () => {
+    const key = await t.credentials.create(t.space, {
+      label: "Helper end OpenRouter",
+      allowedHosts: ["openrouter.ai"],
+      secret: { type: "api_key", value: "fake-openrouter-key-helper-02" },
+    });
+    const lead = await t.member("Lead");
+    const wren = await t.member("Wren");
+    await setAgentCredentials(t.space, lead.id, [key.id]);
+    await setAgentCredentials(t.space, wren.id, [key.id]);
+    await t.line(lead, wren);
+    // A route the proxy refuses after the token check and before any provider: 403 for a live
+    // token, 401 for a revoked one. Nothing leaves the machine.
+    const tryKey = (env: Record<string, string>) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request(
+          `${env.OPENROUTER_BASE_URL}/keys`,
+          { agent: false, headers: { authorization: `Bearer ${env.OPENROUTER_API_KEY}` } },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+    let whileHelping: Promise<number> = Promise.resolve(0);
+    t.script(lead, [handOff(wren, "use the key once")[0]!, { hang: true }]);
+    t.script(wren, (req) => {
+      whileHelping = tryKey(req.env);
+      return [{ sleepMs: 100 }, ...fakeScripts.reply("done")];
+    });
+    const sent = await t.ask(lead);
+    // The caller's delegate call has its answer: the helper's run is over.
+    await until(() => t.fake.toolResults.some((r) => r.name === "delegate" && (r.input as { task?: string }).task === "use the key once"), "the helper's end");
+    const [child] = await listChildRuns(t.space, sent.runId);
+    const childReq = t.request(child!.id);
+    const parentReq = t.request(sent.runId);
+    expect(await whileHelping).toBe(403);
+    // The helper's grant ends with its run's finalize, a moment after its answer.
+    await until(async () => (await tryKey(childReq.env)) === 401, "the helper's token refused", 5_000);
+    // The caller's own token is still live: only the helper's grant ended.
+    expect(await tryKey(parentReq.env)).toBe(403);
+    await t.engine.runs.stop(t.space, sent.runId, { userId: t.ownerId });
+    await t.done(sent.runId);
+    expect(await tryKey(parentReq.env)).toBe(401);
   });
 
   it("runs the helper with its own instructions, harness and model, in the caller's checkout", async () => {

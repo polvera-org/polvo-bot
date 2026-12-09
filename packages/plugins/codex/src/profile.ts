@@ -300,11 +300,17 @@ function launch(o: CodexProfileOptions, i: LaunchInput): { argv: string[]; env: 
   };
 }
 
+/** The OpenAI variables Codex keeps to itself (`Harness.reservedEnv`). */
+export const CODEX_RESERVED_ENV = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"] as const;
+
 export function codexProfile(o: CodexProfileOptions): AcpProfile {
   return {
     id: CODEX_HARNESS_ID,
     name: "Codex",
     modelHosts: [...CODEX_MODEL_HOSTS],
+    // The adapter reads OPENAI_API_KEY as its sign-in, and its commands lose it
+    // (`shell_environment_policy`): a granted OpenAI key is not offered to Codex runs (#394).
+    reservedEnv: [...CODEX_RESERVED_ENV],
     capabilities: { ...CODEX_CAPABILITIES },
     models: CODEX_MODELS,
     probeBin: CODEX_ADAPTER_BIN,

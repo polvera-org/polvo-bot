@@ -11,7 +11,7 @@ import { setActiveSpaceId } from "../src/state/activeSpace";
 import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
 import { applyRunEvent, newRunView, type RunView, type WorkStep } from "../src/routes/chat/run";
 import { ToolCallRows, useOpenRows } from "../src/routes/chat/ToolCalls";
-import { imagePathOf, turnBlocks, type RowEntry } from "../src/routes/chat/toolRows";
+import { imagePathOf, pictureLabel, turnBlocks, type RowEntry } from "../src/routes/chat/toolRows";
 
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
 const t = (s: number) => new Date(T0 + s * 1000).toISOString();
@@ -43,6 +43,10 @@ const over = (seq: number) => ev(seq, { type: "run.status", status: "succeeded" 
 function reads(from: number, names: string[]): RunEvent[] {
   return names.flatMap((n, i) => read(from + i * 2, n, `/w/shots/${n}`));
 }
+
+/** Where a screenshot an agent takes in its checkout lands: three lines of ids on a phone. */
+const CHECKOUT_SHOT =
+  "/var/lib/polvo/checkouts/3c314fae471f49d38706c36ab5d88a02/ab732d34-5c0f-43fe-b6cf-a2d3e143c503/.polvo/scratch/google.png";
 
 const stepOf = (events: RunEvent[]): WorkStep => reduce([running, ...events]).steps[0]!;
 
@@ -103,6 +107,27 @@ describe("which reads are pictures", () => {
   });
 });
 
+describe("a picture's label (#376)", () => {
+  it("names a picture by its file name when its path is absolute: no server folders", () => {
+    expect(pictureLabel(CHECKOUT_SHOT)).toBe("google.png");
+    expect(pictureLabel("/w/shots/home.png")).toBe("home.png");
+    expect(pictureLabel("~/shots/home.png")).toBe("home.png");
+    expect(pictureLabel("C:\\Users\\a\\shot.png")).toBe("shot.png");
+    expect(pictureLabel("\\\\box\\share\\shot.png")).toBe("shot.png");
+  });
+
+  it("keeps a path relative to the run's folder as written, without a leading ./", () => {
+    expect(pictureLabel("shots/home.jpg")).toBe("shots/home.jpg");
+    expect(pictureLabel("./shots/home.jpg")).toBe("shots/home.jpg");
+    expect(pictureLabel("home.jpg")).toBe("home.jpg");
+  });
+
+  it("names it by its file name when a relative path climbs out of the run's folder", () => {
+    expect(pictureLabel("../../other/shot.png")).toBe("shot.png");
+    expect(pictureLabel("shots/../../x/shot.png")).toBe("shot.png");
+  });
+});
+
 describe("pictures in a turn", () => {
   it("draws a run of picture reads as one grid", () => {
     expect(blocksOf(reduce([running, ...reads(2, ["a.png", "b.png", "c.png"]), over(9)]))).toEqual([
@@ -153,7 +178,7 @@ describe("pictures in a turn", () => {
 });
 
 describe("drawing them", () => {
-  it("shows one picture open at first, from the run's folder, with its path and time under it", async () => {
+  it("shows one picture open at first, from the run's folder, with its name and time under it", async () => {
     setActiveSpaceId("00000000-0000-4000-8000-00000000000a");
     const u = userEvent.setup();
     render(<Rows view={reduce([running, ...read(2, "a", "/w/shots/home.png"), over(4)])} />);
@@ -166,12 +191,39 @@ describe("drawing them", () => {
     expect(img.getAttribute("src")).toBe(
       "/api/runs/r/image?path=%2Fw%2Fshots%2Fhome.png&space=00000000-0000-4000-8000-00000000000a",
     );
-    expect(within(row).getByTestId("tool-facts")).toHaveTextContent("/w/shots/home.png");
-    expect(within(row).getByTestId("tool-facts")).toHaveTextContent("0.3s");
+    const facts = within(row).getByTestId("tool-facts");
+    expect(facts.textContent).toBe("home.png·0.3s·Read");
+    // The full path on hover, as the grid's names.
+    expect(within(facts).getByText("home.png")).toHaveAttribute("title", "/w/shots/home.png");
     // Closed by a tap like any row.
     await u.click(head);
     expect(head).toHaveAttribute("aria-expanded", "false");
     expect(within(row).queryByRole("img")).toBeNull();
+  });
+
+  it("names a picture from a checkout by its file name, not the server's folders (#376)", async () => {
+    const u = userEvent.setup();
+    render(<Rows view={reduce([running, ...read(2, "a", CHECKOUT_SHOT), over(4)])} />);
+    const row = screen.getByTestId("tool-images");
+    expect(row).not.toHaveTextContent("/var/lib");
+    expect(row).not.toHaveTextContent("checkouts");
+    const facts = within(row).getByTestId("tool-facts");
+    expect(facts.textContent).toBe("google.png·0.3s·Read");
+    expect(within(facts).getByText("google.png")).toHaveAttribute("title", CHECKOUT_SHOT);
+    // Opened full size: the same name under it.
+    await u.click(within(row).getByRole("button", { name: "Open picture: google.png" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent("/var/lib");
+    expect(within(within(dialog).getByTestId("tool-facts")).getByText("google.png")).toHaveAttribute(
+      "title",
+      CHECKOUT_SHOT,
+    );
+  });
+
+  it("shows a path relative to the run's folder as written", () => {
+    render(<Rows view={reduce([running, ...read(2, "a", "shots/home.jpg"), over(4)])} />);
+    const facts = within(screen.getByTestId("tool-images")).getByTestId("tool-facts");
+    expect(within(facts).getByText("shots/home.jpg")).toHaveAttribute("title", "shots/home.jpg");
   });
 
   it("shows a run of pictures as a grid of thumbnails; one opens full size in a dialog", async () => {
@@ -188,18 +240,23 @@ describe("drawing them", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveAccessibleName("c.png");
     expect(within(dialog).getByRole("img")).toHaveAttribute("src", expect.stringContaining("path=%2Fw%2Fshots%2Fc.png"));
-    expect(dialog).toHaveTextContent("/w/shots/c.png");
+    expect(within(within(dialog).getByTestId("tool-facts")).getByText("c.png")).toHaveAttribute(
+      "title",
+      "/w/shots/c.png",
+    );
+    expect(dialog).not.toHaveTextContent("/w/shots");
     // Facts wrap after their dot, never before it: no line starts with "·".
     const facts = within(dialog).getByTestId("tool-facts");
     for (const item of facts.children) expect(item.textContent?.trim().startsWith("·"), item.textContent ?? "").toBe(false);
   });
 
-  it("says so in words when a picture cannot be shown, and keeps its path", () => {
+  it("says so in words when a picture cannot be shown, and keeps its name", () => {
     render(<Rows view={reduce([running, ...read(2, "a", "/w/shots/gone.png"), over(4)])} />);
     const row = screen.getByTestId("tool-images");
     fireEvent.error(within(row).getByRole("img"));
     expect(within(row).queryByRole("img")).toBeNull();
     expect(row).toHaveTextContent("Couldn't show this picture");
-    expect(row).toHaveTextContent("/w/shots/gone.png");
+    expect(within(row).getByTestId("tool-facts")).toHaveTextContent(/^gone\.png/);
+    expect(within(row).getByText("gone.png")).toHaveAttribute("title", "/w/shots/gone.png");
   });
 });

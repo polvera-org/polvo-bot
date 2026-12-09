@@ -27,7 +27,7 @@ import {
   updateSealedCredential,
   upsertSealedSlotCredential,
 } from "@polvo/db";
-import type { CredentialMeta, CredentialSeal } from "@polvo/db";
+import type { AuditInput, CredentialMeta, CredentialSeal } from "@polvo/db";
 import type { GitAuth } from "@polvo/workspaces";
 
 import { forget, openSecrets, parseMasterKey, sealSecrets, secretFieldsOf } from "./crypto.js";
@@ -63,6 +63,15 @@ export interface CredentialPatchInput {
   /** Replaces the secret. Its type must match the stored type. */
   secret?: SecretValue;
 }
+
+/**
+ * A credential patch decided on the row as the update's transaction holds it (#406): a change built
+ * on `current` (a config field) loses nothing another write saved meanwhile, and a throw refuses it
+ * with nothing written. `audit` is appended in the same transaction; it must not carry the secret.
+ */
+export type CredentialPlan = (
+  current: CredentialMeta,
+) => CredentialPatchInput & { audit?: AuditInput | undefined };
 
 export interface SlotInput {
   pluginId: string;
@@ -107,7 +116,11 @@ export interface CredentialStore {
 
   // Writes.
   create(space: SpaceKey, input: CredentialInput): Promise<CredentialMeta>;
-  update(space: SpaceKey, id: string, patch: CredentialPatchInput): Promise<CredentialMeta | null>;
+  update(
+    space: SpaceKey,
+    id: string,
+    patch: CredentialPatchInput | CredentialPlan,
+  ): Promise<CredentialMeta | null>;
   delete(space: SpaceKey, id: string): Promise<boolean>;
   /** Stores a plugin's secret settings field (PLG-9): one credential per (plugin, slot). */
   setSlot(space: SpaceKey, input: SlotInput): Promise<CredentialMeta>;
@@ -412,9 +425,14 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
       return meta;
     },
 
-    async update(space, id, patch) {
-      if (patch.secret) key();
+    async update(space, id, patchOrPlan) {
+      if (typeof patchOrPlan !== "function" && patchOrPlan.secret) key();
+      const plan: CredentialPlan =
+        typeof patchOrPlan === "function" ? patchOrPlan : () => patchOrPlan;
+      let rotated = false;
       const meta = await updateSealedCredential(space, id, (current) => {
+        const { audit, ...patch } = plan(current);
+        if (patch.secret) key();
         if (patch.secret && patch.secret.type !== current.type) {
           throw new Error(
             `a "${current.type}" credential cannot take a "${patch.secret.type}" secret`,
@@ -426,10 +444,11 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
           ...(patch.config !== undefined ? { config: patch.config } : {}),
           ...(patch.allowedHosts !== undefined ? { allowedHosts: patch.allowedHosts } : {}),
         };
+        rotated = patch.secret !== undefined;
         // A fresh IV every time the secret is written, even when it did not change.
-        return { patch: rest, seal: patch.secret ? sealFor(space, patch.secret) : undefined };
+        return { patch: rest, seal: patch.secret ? sealFor(space, patch.secret) : undefined, audit };
       });
-      if (meta && patch.secret) await reload(space);
+      if (meta && rotated) await reload(space);
       return meta;
     },
 

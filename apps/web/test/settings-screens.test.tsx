@@ -141,12 +141,19 @@ describe("settings: plain helpers", () => {
     expect(router).toMatch(/runs can call openrouter\.ai, eu\.openrouter\.ai through polvo's proxy/);
     expect(router).toMatch(/OPENROUTER_BASE_URL \(also OPENROUTER_API_BASE\) and OPENROUTER_API_KEY, from their next message/);
     expect(router).toMatch(/OPENROUTER_API_KEY holds a token for that one run, never the key/);
-    // OpenAI: the run's code only, and Codex runs skip the names (owner, 2026-12-08).
+    // Network off is not "nothing goes out" for a run holding such a key (owner, 2026-12-08).
+    expect(router).toMatch(/never sees the key itself\. Runs with the network off still reach these domains through the proxy\. /);
+    // The harnesses that keep the names to themselves (#394): pi, and crabagent on its own sandbox
+    // or on this provider. Codex keeps only OPENAI_*.
+    expect(router).toMatch(/ pi runs don't get them yet, nor crabagent runs on their own sandbox or on this provider\.$/);
+    expect(router).not.toMatch(/Codex/);
+    // OpenAI: the run's code only, and Codex runs skip the names (owner, 2026-12-08), as pi runs do.
     const openai = howAgentsGetIt({ ...key, allowedHosts: ["api.openai.com"] });
     expect(openai).toMatch(/^Ticked agents' runs can call api\.openai\.com through polvo's proxy/);
     expect(openai).toMatch(/OPENAI_BASE_URL \(also OPENAI_API_BASE\) and OPENAI_API_KEY, from their next message/);
     expect(openai).toMatch(/OPENAI_API_KEY holds a token for that one run, never the key/);
-    expect(openai).toMatch(/Codex runs don't get them yet/);
+    expect(openai).toMatch(/Runs with the network off still reach these domains through the proxy\./);
+    expect(openai).toMatch(/ Codex and pi runs don't get them yet, nor crabagent runs on their own sandbox or on this provider\.$/);
     expect(openai).not.toMatch(/web questions/);
     // A plugin's key is never proxied, whatever its host.
     expect(howAgentsGetIt({ ...key, allowedHosts: ["api.openai.com"], pluginId: "research" })).not.toMatch(/OPENAI_/);
@@ -564,6 +571,16 @@ describe("folders (the engineers' workspaces)", () => {
     expect(msg).toHaveTextContent(/remove this workspace/);
   });
 
+  it("a folder that failed says why before any check, not that polvo couldn't reach it (#125)", async () => {
+    renderApp("/settings/workspaces", polvera);
+    const row = (await screen.findByText("zine-notes")).closest(".set-row") as HTMLElement;
+    const status = within(row).getByRole("status");
+    expect(status).toHaveTextContent(
+      "There is no folder at ~/work/zine-notes. Check the folder is still there, or remove this workspace.",
+    );
+    expect(status).not.toHaveTextContent(/couldn't reach/);
+  });
+
   it("adds an empty folder from a name alone", async () => {
     const user = userEvent.setup();
     renderApp("/settings/workspaces", polvera);
@@ -929,7 +946,7 @@ describe("keys & logins: domains and limits (#393)", () => {
     expect(screen.queryByRole("menuitem", { name: /Domains & limits/ })).toBeNull();
   });
 
-  it("the mock refuses what the API refuses: proxy settings on a plugin's key, account routes", async () => {
+  it("the mock refuses what the API refuses: proxy settings on a plugin's key or a key of no provider, account routes", async () => {
     const server = startMockServer();
     const ids = Object.fromEntries(
       (await keysOf(server, SPACE.mavu)).map(
@@ -951,11 +968,17 @@ describe("keys & logins: domains and limits (#393)", () => {
     expect(onPlugin.status).toBe(400);
     expect(JSON.stringify(await onPlugin.json())).toContain("A plugin's key is used by its plugin only");
     expect((await patch(ids.OpenAI!, { proxy: { allowedRoutes: ["GET /v1/models/*"] } })).status).toBe(200);
-    // Domains and settings are checked together: moving a key onto a provider's domains checks
-    // the routes it already lists.
+    // A key of no provider takes no settings (#406).
     const registry = ids["Package registry"]!;
-    expect((await patch(registry, { proxy: { allowedRoutes: ["GET /v1/keys"] } })).status).toBe(200);
-    expect((await patch(registry, { allowedHosts: ["openrouter.ai"] })).status).toBe(400);
+    const nowhere = await patch(registry, { proxy: { maxRequestsPerRun: 5 } });
+    expect(nowhere.status).toBe(400);
+    expect(JSON.stringify(await nowhere.json())).toContain("Only a key for OpenRouter or OpenAI");
+    // Domains and settings are checked together: a provider's key with settings keeps its
+    // provider's domains, or drops the settings in the same change.
+    const moved = await patch(ids.OpenRouter!, { allowedHosts: ["registry.example.com"] });
+    expect(moved.status).toBe(400);
+    expect(JSON.stringify(await moved.json())).toContain("remove its proxy settings first");
+    expect((await patch(ids.OpenRouter!, { allowedHosts: ["registry.example.com"], proxy: null })).status).toBe(200);
   });
 
   it("removing an inference key that agents hold says their runs lose the provider", async () => {

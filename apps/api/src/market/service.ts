@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 
 import { sourceHash } from "@polvo/bundles";
 import type { Listing } from "@polvo/bundles";
-import { inAgentsTx } from "@polvo/db";
+import { inAgentsTx, withAgents } from "@polvo/db";
 import type { Agent, AgentOps } from "@polvo/db";
 import type { Bundle, SpaceRef } from "@polvo/kernel";
 import type { MarketChange, MarketEntryDetail, MarketEntryDto, MarketExtras, MarketRemoval } from "@polvo/shared";
@@ -77,13 +77,15 @@ export interface Market {
    * `mainAgent` (a routine that asks the main agent by reference): a space with no main agent and
    * no bundled lead gets the catalog lead, made the main agent as setup does; a lead the owner
    * already has is left as it is (its Can lead and direct chat are the owner's). The main agent,
-   * when there is one, gets `skills`.
+   * when there is one, gets `skills`. A core agent the owner deleted is never created again here
+   * (only their own add from the Market does that, #100): it comes back in `deleted`, by name.
+   * `install: false` finds what is there the same way and writes nothing (the update preview).
    */
   bundleDeps(
     space: SpaceRef,
-    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean; by?: AgentCreator },
+    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean; install?: boolean; by?: AgentCreator },
     o?: { forPlugin?: boolean },
-  ): Promise<{ agents: Record<string, string> }>;
+  ): Promise<{ agents: Record<string, string>; deleted: Record<string, string> }>;
   /**
    * Makes the agent the space's main agent (`POST /api/agents/:id/main`): stores it, turns Can
    * lead on and attaches the catalog lead's skills it lacks (installing them when missing). The
@@ -416,8 +418,10 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       // "Work without asking" on each agent it creates: `req.by`'s act, or GitHub's tools (#390).
       const add = bundledAgentInstaller(deps, space, core, o.forPlugin ? "plugin tool" : req.by);
       const result: Record<string, string> = {};
-      await inAgentsTx(space, async (tx) => {
-        for (const k of req.skills) if (core.skills.has(k)) await installSkill(tx, core, k);
+      const deleted: Record<string, string> = {};
+      const write = req.install !== false;
+      await (write ? inAgentsTx : withAgents)(space, async (tx) => {
+        if (write) for (const k of req.skills) if (core.skills.has(k)) await installSkill(tx, core, k);
         /** Core agents this call created: a plugin's join the team under the main agent. */
         const created: string[] = [];
         for (const k of req.agents) {
@@ -426,9 +430,15 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             // `core/lead` is the space's main agent: the routine asks it, and none is installed.
             result[k] = main.id;
           } else if (core.agents.has(k)) {
-            const r = await add(tx, k);
-            result[k] = r.agent.id;
-            if (r.created) created.push(r.agent.id);
+            const live = await tx.findAgentBySource(core.plugin, k);
+            const gone = live ? null : await tx.findDeletedAgentBySource(core.plugin, k);
+            if (live) result[k] = live.id;
+            else if (gone) deleted[k] = gone.name;
+            else if (write) {
+              const r = await add(tx, k);
+              result[k] = r.agent.id;
+              if (r.created) created.push(r.agent.id);
+            }
           } else {
             const row = await tx.findAgentByKey(k);
             if (row) result[k] = row.id;
@@ -436,7 +446,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
         }
         if (created.length && (req.pluginId !== MARKET_PLUGIN || o.forPlugin))
           await drawLeadLines(tx, created);
-        if (req.mainAgent) {
+        if (req.mainAgent && write) {
           // The routine asks the main agent when it runs: nothing to swap, but the space needs
           // one, and it needs the routine's skills.
           let main = await tx.getMainAgent();
@@ -444,7 +454,14 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           // Only a lead this call creates is made the main agent. One the owner already has (Can
           // lead or direct chat turned off: why the space has no main agent) is never changed by
           // adding a routine: the step then fails with NO_MAIN_AGENT, and the routine says so.
-          if (!main && leadKey && core.agents.has(leadKey) && !(await tx.findAgentBySource(core.plugin, leadKey))) {
+          // A lead the owner deleted stays deleted, as any agent (#100).
+          if (
+            !main &&
+            leadKey &&
+            core.agents.has(leadKey) &&
+            !(await tx.findAgentBySource(core.plugin, leadKey)) &&
+            !(await tx.findDeletedAgentBySource(core.plugin, leadKey))
+          ) {
             const made = await add(tx, leadKey);
             if (made.created) {
               await makeMainIn(tx, made.agent);
@@ -454,7 +471,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           if (main) await addSkills(tx, main.id, req.skills);
         }
       });
-      return { agents: result };
+      return { agents: result, deleted };
     },
 
     async makeMain(space, agentId) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { bundledAutomations } from "../src/mock/fixtures/automations-bundled";
 import { fullEditorCatalog } from "../src/mock/fixtures/automations-catalog";
 import { validateGraph } from "../src/mock/domains/automations-validate";
 import { validationGolden } from "./automation-validation.golden";
@@ -23,9 +24,11 @@ describe("mock validateGraph matches @polvo/automations", () => {
       expect(validateGraph(graph, lookup)).toEqual(issues);
     });
 
-  it("the four ready-made automations have no issues", () => {
+  it("every ready-made automation has no issues", () => {
     const bundles = Object.entries(cases).filter(([k]) => k.startsWith("bundle_"));
-    expect(bundles).toHaveLength(4);
+    expect(bundles.map(([k]) => k).sort()).toEqual(
+      bundledAutomations.map((b) => `bundle_${b.key.replace("core/", "")}`).sort(),
+    );
     for (const [, c] of bundles) expect(validateGraph(c.graph, lookup)).toEqual([]);
   });
 });

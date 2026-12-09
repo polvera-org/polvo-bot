@@ -31,10 +31,24 @@ mkdirSync(bin);
 const BASE_PATH = "/usr/bin:/bin";
 /**
  * The stand-in. `open` starts the daemon (argv0 `agent-browser-daemon`) in a new session, with a
- * `sleep` for Chrome, and returns once its pid file is written. `close --all` stops the session
- * and removes the pid file, unless `$HOME/stuck` exists: then it fails and leaves all running.
- * Every call is logged to `$HOME/calls.log` with the socket dir it was given.
+ * `sleep` for Chrome and, under it, a renderer with an empty environment (Chrome's children
+ * overwrite theirs with their process title), and, double-forked out of the daemon, an orphan in
+ * the daemon's session with an empty environment and another parent. It returns once its pid file
+ * is written. `close --all` stops the session and removes the pid file, unless `$HOME/stuck`
+ * exists: then it fails and leaves all running. Every call is logged to `$HOME/calls.log` with
+ * the socket dir it was given.
  */
+const fakeChrome = path.join(root, "fake-chrome");
+writeFileSync(
+  fakeChrome,
+  `#!/bin/bash
+env -i /bin/sleep 300 &
+echo $! >"$1/default.renderer.tmp"
+mv "$1/default.renderer.tmp" "$1/default.renderer"
+exec sleep 300
+`,
+);
+chmodSync(fakeChrome, 0o755);
 writeFileSync(
   path.join(bin, "agent-browser"),
   `#!/bin/bash
@@ -43,7 +57,7 @@ printf '%s|%s\\n' "$*" "$d" >>"$HOME/calls.log"
 case $1 in
   open)
     mkdir -p -m 0700 "$d"
-    setsid bash -c 'sleep 300 & echo $! >"$1/default.chrome"; echo $$ >"$1/default.pid.tmp"; mv "$1/default.pid.tmp" "$1/default.pid"; exec -a agent-browser-daemon sleep 300' _ "$d" </dev/null >/dev/null 2>&1 &
+    setsid bash -c '"$2" "$1" & echo $! >"$1/default.chrome"; (env -i /bin/sleep 300 & echo $! >"$1/default.orphan.tmp"; mv "$1/default.orphan.tmp" "$1/default.orphan") & until [ -f "$1/default.renderer" ] && [ -f "$1/default.orphan" ]; do sleep 0.02; done; echo $$ >"$1/default.pid.tmp"; mv "$1/default.pid.tmp" "$1/default.pid"; exec -a agent-browser-daemon sleep 300' _ "$d" "${fakeChrome}" </dev/null >/dev/null 2>&1 &
     for _ in $(seq 100); do [ -f "$d/default.pid" ] && exit 0; sleep 0.05; done
     exit 1 ;;
   close)
@@ -88,9 +102,22 @@ function open(run: ReturnType<typeof freshRun>) {
   expect(r.status).toBe(0);
   const daemon = Number(readFileSync(path.join(run.dir, "default.pid"), "utf8"));
   const chrome = Number(readFileSync(path.join(run.dir, "default.chrome"), "utf8"));
-  started.push(daemon, chrome);
-  expect(alive(daemon) && alive(chrome)).toBe(true);
-  return { daemon, chrome };
+  const renderer = Number(readFileSync(path.join(run.dir, "default.renderer"), "utf8"));
+  const orphan = Number(readFileSync(path.join(run.dir, "default.orphan"), "utf8"));
+  started.push(daemon, chrome, renderer, orphan);
+  expect(alive(daemon) && alive(chrome) && alive(renderer) && alive(orphan)).toBe(true);
+  expect(readFileSync(`/proc/${renderer}/environ`, "utf8")).toBe("");
+  expect(readFileSync(`/proc/${orphan}/environ`, "utf8")).toBe("");
+  // Double-forked: its parent is gone, so only its session ties it to the daemon.
+  const [, , ppid, , sid] = statFields(orphan);
+  expect([Number(ppid) !== daemon, Number(sid)]).toEqual([true, daemon]);
+  return { daemon, chrome, renderer, orphan };
+}
+
+/** /proc/<pid>/stat after the command name: state, ppid, pgrp, session, ... (index 0 = pid). */
+function statFields(pid: number): string[] {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  return [String(pid), ...stat.slice(stat.lastIndexOf(")") + 2).split(" ")];
 }
 
 /** Running, not a zombie. */
@@ -134,23 +161,27 @@ describe.skipIf(process.platform !== "linux")("closeRunBrowser (#373)", () => {
 
   it("closes every session of the run's socket dir, then removes the dir", async () => {
     const run = freshRun();
-    const { daemon, chrome } = open(run);
+    const { daemon, chrome, renderer, orphan } = open(run);
     const r = await end(run);
     expect(r).toMatchObject({ found: true, closed: true, stopped: [], problem: null });
     expect(calls(run.home)).toEqual([`open http://x|${run.dir}`, `close --all|${run.dir}`]);
     expect(await goneSoon(daemon)).toBe(true);
     expect(await goneSoon(chrome)).toBe(true);
+    expect(await goneSoon(renderer)).toBe(true);
+    expect(await goneSoon(orphan)).toBe(true);
     expect(existsSync(run.dir)).toBe(false);
   });
 
   it("a daemon that will not close is stopped with its Chrome, by its session", async () => {
     const run = freshRun();
-    const { daemon, chrome } = open(run);
+    const { daemon, chrome, renderer, orphan } = open(run);
     writeFileSync(path.join(run.home, "stuck"), "");
     const r = await end(run);
     expect(r).toMatchObject({ found: true, closed: false, stopped: [daemon], problem: null });
     expect(await goneSoon(daemon)).toBe(true);
     expect(await goneSoon(chrome)).toBe(true);
+    expect(await goneSoon(renderer)).toBe(true);
+    expect(await goneSoon(orphan)).toBe(true);
     expect(existsSync(run.dir)).toBe(false);
     expect(r.log.entries.some((e) => e.msg === "stopped the browser the run left open")).toBe(true);
   });
@@ -160,24 +191,28 @@ describe.skipIf(process.platform !== "linux")("closeRunBrowser (#373)", () => {
     "with no agent-browser on PATH, the daemon is still stopped and the dir removed",
     async () => {
       const run = freshRun();
-      const { daemon, chrome } = open(run);
+      const { daemon, chrome, renderer, orphan } = open(run);
       const r = await end(run, { ...run.env, PATH: BASE_PATH });
       expect(r).toMatchObject({ closed: false, stopped: [daemon], problem: null });
       expect(await goneSoon(daemon)).toBe(true);
       expect(await goneSoon(chrome)).toBe(true);
+      expect(await goneSoon(renderer)).toBe(true);
+      expect(await goneSoon(orphan)).toBe(true);
       expect(existsSync(run.dir)).toBe(false);
     },
   );
 
   it("a Chrome its dead daemon left behind is stopped too", async () => {
     const run = freshRun();
-    const { daemon, chrome } = open(run);
+    const { daemon, chrome, renderer, orphan } = open(run);
     process.kill(daemon, "SIGKILL");
     expect(await goneSoon(daemon)).toBe(true);
     writeFileSync(path.join(run.home, "stuck"), "");
     const r = await end(run);
     expect(r).toMatchObject({ stopped: [daemon], problem: null });
     expect(await goneSoon(chrome)).toBe(true);
+    expect(await goneSoon(renderer)).toBe(true);
+    expect(await goneSoon(orphan)).toBe(true);
   });
 
   it("a pid file naming another program (a reused pid) stops nothing", async () => {
@@ -198,6 +233,32 @@ describe.skipIf(process.platform !== "linux")("closeRunBrowser (#373)", () => {
     expect(r).toMatchObject({ found: true, stopped: [], problem: null });
     expect(alive(pid)).toBe(true);
     expect(existsSync(run.dir)).toBe(false);
+  });
+
+  // Runs of one space share a run user (#400): a pid file in this run's dir that names another
+  // run's daemon (planted by the run, or a stale pid) must not end that run's browser.
+  it("a pid file naming another run's daemon stops nothing of that run", async () => {
+    const run = freshRun();
+    const other = freshRun();
+    const theirs = open(other);
+    mkdirSync(run.dir, { mode: 0o700 });
+    writeFileSync(path.join(run.dir, "default.pid"), String(theirs.daemon));
+    writeFileSync(path.join(run.home, "stuck"), "");
+    const r = await end(run);
+    expect(r).toMatchObject({ found: true, stopped: [], problem: null });
+    expect(alive(theirs.daemon)).toBe(true);
+    expect(alive(theirs.chrome)).toBe(true);
+    expect(alive(theirs.renderer)).toBe(true);
+    expect(alive(theirs.orphan)).toBe(true);
+    expect(existsSync(run.dir)).toBe(false);
+    expect(existsSync(path.join(other.dir, "default.pid"))).toBe(true);
+    // Its own end still stops it.
+    const mine = await end(other);
+    expect(mine).toMatchObject({ found: true, closed: true, problem: null });
+    expect(await goneSoon(theirs.daemon)).toBe(true);
+    expect(await goneSoon(theirs.chrome)).toBe(true);
+    expect(await goneSoon(theirs.renderer)).toBe(true);
+    expect(await goneSoon(theirs.orphan)).toBe(true);
   });
 
   it("a planted link in the dir's place is left alone, and said", async () => {

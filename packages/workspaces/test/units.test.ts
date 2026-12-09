@@ -33,11 +33,12 @@ import {
   pushFailureDetail,
   pushFailureHint,
   pushRefspec,
+  remoteFailureCause,
   slugify,
   sniffImage,
   stripUserInfo,
 } from "../src/index.js";
-import { SAFE_PATH, assertRunAs, git, hostGit, uploadPackFor } from "../src/proc.js";
+import { SAFE_PATH, assertRunAs, git, gitFailureDetail, hostGit, uploadPackFor } from "../src/proc.js";
 import { makeFixture, newCheckout, sh, type Fixture } from "./helpers.js";
 
 const PNG = Buffer.concat([
@@ -187,6 +188,49 @@ describe("pure helpers", () => {
     expect(
       pushFailureHint("remote: GH007: Your push would publish a private email address."),
     ).toBeNull();
+  });
+
+  test("a failed fetch or clone is named by its cause, in a few plain words (#227)", () => {
+    const failed = (detail: string) => `git fetch failed (exit 128): ${detail}`;
+    expect(
+      remoteFailureCause(
+        failed(
+          "fatal: could not read Username for 'https://github.com/o/r.git': terminal prompts disabled",
+        ),
+      ),
+    ).toBe("the remote asked for a login polvo does not have (the repository is private or does not exist)");
+    for (const text of [
+      "remote: Invalid username or password. fatal: Authentication failed for 'https://github.com/o/r.git/'",
+      "fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403",
+      "git@github.com: Permission denied (publickey). fatal: Could not read from remote repository.",
+    ])
+      expect(remoteFailureCause(failed(text))).toBe("the remote refused polvo's login");
+    for (const text of [
+      "remote: Repository not found. fatal: repository 'https://github.com/o/r.git/' not found",
+      "fatal: '/srv/gone' does not appear to be a git repository fatal: Could not read from remote repository.",
+      "fatal: unable to access 'https://example.com/r.git/': The requested URL returned error: 404",
+    ])
+      expect(remoteFailureCause(failed(text))).toBe("the repository was not found");
+    for (const text of [
+      "fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com",
+      "fatal: unable to access 'https://nohost.invalid/x.git/': CONNECT tunnel failed, response 502",
+      "ssh: connect to host github.com port 22: Connection refused",
+      "\ntimed out after 300000ms",
+    ])
+      expect(remoteFailureCause(failed(text))).toBe("polvo could not reach the remote");
+    expect(remoteFailureCause(failed("fatal: bad object deadbeef"))).toBeNull();
+    expect(remoteFailureCause("")).toBeNull();
+  });
+
+  test("git's failure detail keeps the line that says why, not the hint every remote failure ends with", () => {
+    const missing =
+      "fatal: '/srv/gone' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
+    expect(gitFailureDetail(missing)).toBe(
+      "fatal: '/srv/gone' does not appear to be a git repository fatal: Could not read from remote repository.",
+    );
+    expect(remoteFailureCause(gitFailureDetail(missing))).toBe("the repository was not found");
+    expect(gitFailureDetail("a\nb\nc\nd\n")).toBe("b c d");
+    expect(gitFailureDetail("x".repeat(500))).toHaveLength(400);
   });
 
   test("a push may land on a polvo/* name, never on anything else", () => {

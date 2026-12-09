@@ -155,6 +155,46 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
     expect(due.every((r) => r.remoteBranch !== null)).toBe(true);
   });
 
+  it("lists a row with an ended pull request while it still counts commits not pushed (#222)", async () => {
+    const at = new Date("2026-11-22T10:00:00Z");
+    const ids = await withSpaceDb(S, async (db) => {
+      const mk = async () => {
+        const s = await createSession(db, { agentId, workspaceId: folder.id });
+        await updateSession(db, s.id, { branch: "agent/x" });
+        return s.id;
+      };
+      const [stale, healed, closed] = [await mk(), await mk(), await mk()];
+      // Its count was taken against an earlier, merged pull request's head: read it again.
+      await upsertSessionWork(db, stale, folder.id, {
+        remoteBranch: "polvo/old",
+        prNumber: 5,
+        prState: "merged",
+        unpushed: 132,
+      });
+      // Nothing left to push: its pull request ended, nothing more to read.
+      await upsertSessionWork(db, healed, folder.id, {
+        remoteBranch: "polvo/old",
+        prNumber: 6,
+        prState: "merged",
+        unpushed: 0,
+      });
+      await upsertSessionWork(db, closed, folder.id, {
+        remoteBranch: "polvo/shut",
+        prNumber: 7,
+        prState: "closed",
+        unpushed: 1,
+      });
+      return { stale, healed, closed };
+    });
+    const due = await withSpaceDb(S, (db) =>
+      listDueSessionWork(db, { triedBefore: new Date(at.getTime() - 60_000), limit: 100 }),
+    );
+    const sessions = due.map((r) => r.sessionId);
+    expect(sessions).toContain(ids.stale);
+    expect(sessions).toContain(ids.closed);
+    expect(sessions).not.toContain(ids.healed);
+  });
+
   it("does not list a row of a folder its chat no longer has: it would come first every round (#344)", async () => {
     const at = new Date("2026-11-22T10:00:00Z");
     const ids = await withSpaceDb(S, async (db) => {

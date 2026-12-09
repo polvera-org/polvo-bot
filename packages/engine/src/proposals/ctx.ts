@@ -90,6 +90,8 @@ export interface ProposalCtx {
   /** Writes a proposal's audit row (`recorder`). */
   record: ReturnType<typeof recorder>;
   redactErr: (err: unknown) => string;
+  /** A failure's reason as one short redacted line, without the error's class name (#232). */
+  reasonOf: (err: unknown) => string;
   actorOf: (by: ProposalActor) => AuditActor;
   ops: ProposalOps;
 }

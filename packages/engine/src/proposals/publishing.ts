@@ -17,7 +17,6 @@ import { isWorkspaceError } from "@polvo/workspaces";
 import type { CheckoutRef, LandedPr, Release } from "@polvo/workspaces";
 
 import { EngineError } from "../core/errors.js";
-import { shortReason } from "../sessions/errors.js";
 import { publishBranch, remoteNameCandidates } from "../sessions/publish.js";
 import { branchSlug } from "../sessions/writeup.js";
 import type { ProposalCtx } from "./ctx.js";
@@ -324,8 +323,8 @@ export async function publish(
     if (open) await publishAbove(c, space, open);
   } catch (err) {
     const diverged = isWorkspaceError(err, "diverged");
-    // A refusal as not a fast-forward is said in its own plain words, without the error's name.
-    const message = shortReason(diverged ? c.redactor.redact(err.message) : c.redactErr(err));
+    // Said in plain words, without the error's class name (#232).
+    const message = c.reasonOf(err);
     c.log.warn({ proposalId: row.id, err }, "push failed");
     // Refused as not a fast-forward (#224): the same push would be refused forever.
     let fresh: string | null = null;

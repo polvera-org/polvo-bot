@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { SpaceRef } from "@polvo/kernel";
-import { getCredentialSecret, updateCredential } from "@polvo/db";
+import { getCredentialSecret, listAudit, updateCredential } from "@polvo/db";
+import type { CredentialMeta } from "@polvo/db";
 
 import {
   CredentialDecryptError,
@@ -18,7 +19,7 @@ import {
   createCredentialStore,
   createSecretRedactor,
 } from "../../src/index.js";
-import type { CredentialStore, SecretRedactor } from "../../src/index.js";
+import type { CredentialPatchInput, CredentialStore, SecretRedactor } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 
@@ -439,6 +440,69 @@ describe.skipIf(!reachable)("credential store", () => {
     expect(
       await store.update(space, "00000000-0000-0000-0000-000000000000", { label: "x" }),
     ).toBeNull();
+  });
+
+  it("a plan sees the row as its write finds it: two updates at once keep both changes (#406)", async () => {
+    const meta = await store.create(space, {
+      label: "Planned",
+      secret: { type: "token", value: "fake-planned-value" },
+      config: { kept: true },
+    });
+    const add =
+      (key: string) =>
+      (current: CredentialMeta): CredentialPatchInput => ({
+        config: { ...(current.config as Record<string, unknown>), [key]: true },
+      });
+    const [a, b] = await Promise.all([
+      store.update(space, meta.id, add("a")),
+      store.update(space, meta.id, add("b")),
+    ]);
+    // Whichever wrote second built its config on the first one's.
+    expect([a!.config, b!.config]).toContainEqual({ kept: true, a: true, b: true });
+    expect((await store.get(space, meta.id))!.config).toEqual({ kept: true, a: true, b: true });
+  });
+
+  it("a plan's audit row is written in the update's transaction: a refused row undoes the update (#406)", async () => {
+    const meta = await store.create(space, {
+      label: "Audited",
+      secret: { type: "token", value: "fake-audited-value" },
+    });
+    const before = await getCredentialSecret(space, meta.id);
+    const audit = (kind: string) => ({
+      actor: { kind: kind as "owner" },
+      action: "credential.updated",
+      target: meta.id,
+      detail: { changedFields: ["name", "secret"] },
+    });
+    await expect(
+      store.update(space, meta.id, () => ({
+        label: "Audited 2",
+        secret: { type: "token", value: "fake-audited-next" },
+        audit: audit("nobody"),
+      })),
+    ).rejects.toThrow();
+    expect((await store.get(space, meta.id))!.label).toBe("Audited");
+    expect((await getCredentialSecret(space, meta.id))!.iv.equals(before!.iv)).toBe(true);
+    expect(await listAudit(space, { target: meta.id })).toEqual([]);
+
+    const after = await store.update(space, meta.id, () => ({
+      label: "Audited 2",
+      secret: { type: "token", value: "fake-audited-next" },
+      audit: audit("owner"),
+    }));
+    expect(after!.label).toBe("Audited 2");
+    const rows = await listAudit(space, { target: meta.id });
+    expect(rows.map((r) => [r.actorKind, r.action, r.detail])).toEqual([
+      ["owner", "credential.updated", { changedFields: ["name", "secret"] }],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("fake-audited");
+    // A plan that throws writes nothing at all.
+    await expect(
+      store.update(space, meta.id, () => {
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+    expect(await listAudit(space, { target: meta.id })).toHaveLength(1);
   });
 
   it("without a master key: metadata works, writes and decrypts answer not_configured", async () => {

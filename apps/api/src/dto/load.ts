@@ -26,6 +26,7 @@ import {
   listWorkspaces,
   getAutomation,
   getSessionsByIds,
+  lastClearTimes,
   lastOwnerMessageTimes,
   pageThread,
 } from "@polvo/db";
@@ -102,6 +103,7 @@ async function mapThreadItems(space: SpaceRef, items: ThreadListItem[]): Promise
   const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
   const segments = new Map((await getSessionsByIds(space, sessionIds)).map((s) => [s.id, s]));
   const owners = await lastOwnerMessageTimes(space, items.map((i) => i.thread.id));
+  const clears = await lastClearTimes(space, items.map((i) => i.thread.id));
   const leads = await listLeadsWithOpenChildren(space, items.map((i) => i.thread.id));
   const out: ThreadDto[] = [];
   for (const i of items.filter((x) => !x.automation?.deletedAt)) {
@@ -115,6 +117,7 @@ async function mapThreadItems(space: SpaceRef, items: ThreadListItem[]): Promise
         extraWorkspaceIds: i.thread.agentId ? (extras.get(i.thread.agentId) ?? []) : [],
         workspaces,
         lastOwnerMessageAt: owners.get(i.thread.id) ?? null,
+        clearedAt: clears.get(i.thread.id) ?? null,
         openChildren: leads.has(i.thread.id),
         ...(await chatFacts(space, i.thread)),
       }),
@@ -148,6 +151,7 @@ export async function loadThread(space: SpaceRef, thread: Thread): Promise<Threa
     extraWorkspaceIds,
     workspaces,
     lastOwnerMessageAt: owners.get(thread.id) ?? null,
+    clearedAt: (await lastClearTimes(space, [thread.id])).get(thread.id) ?? null,
     openChildren: (await listLeadsWithOpenChildren(space, [thread.id])).has(thread.id),
     ...(await chatFacts(space, thread)),
   });
