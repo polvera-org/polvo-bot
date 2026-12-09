@@ -2,11 +2,13 @@
 // grant's token in the proxy URL (`HTTPS_PROXY` and the three others, `buildHarnessEnv`). That
 // token is for the run's commands. It must never be the run's polvo tool token (`req.mcp.token`),
 // which only the harness's own MCP client may hold (docs/security.md lists them apart): a pi run
-// is refused when any value of its env carries it.
+// is refused when any value of its env carries it. The grant ends with the run however it ends:
+// succeeded, failed or cancelled.
 //
 // The engine runs as POLVO_ISOLATION=sandcrab (or users) makes it: isolation "users", the space's
 // run user and a real egress proxy. The launcher runs what is meant for the run user as this
 // test's own user (`createFakeLauncher`): no second uid here.
+import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { updateSpace } from "@polvo/db";
 import { createFakeHarness, createFakeLauncher, fakeScripts } from "@polvo/kernel/testing";
@@ -17,7 +19,7 @@ import { bindLauncher } from "@polvo/kernel/harness";
 import { createEgressProxy } from "../../src/index.js";
 import { createRunEnvGuard } from "../../src/runs/autonomy.js";
 import type { EgressProxy } from "../../src/index.js";
-import { owner, startEngine } from "../support/engine.js";
+import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
@@ -27,6 +29,34 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 
 const RUN_UID = process.getuid!();
 const PROXY_VARS = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"];
+
+/**
+ * The status the real egress proxy gives a CONNECT made with the run's proxy URL, to a port it
+ * never opens: 403 while the token is granted (auth passed, port refused), 407 once revoked.
+ * Nothing leaves the machine either way.
+ */
+function connectStatus(proxyUrl: string): Promise<number> {
+  const u = new URL(proxyUrl);
+  const auth = Buffer.from(
+    `${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`,
+  ).toString("base64");
+  return new Promise((resolve, reject) => {
+    const req = request({
+      host: u.hostname,
+      port: Number(u.port),
+      method: "CONNECT",
+      path: "example.com:1",
+      agent: false,
+      headers: { host: "example.com:1", "proxy-authorization": `Basic ${auth}` },
+    });
+    req.on("connect", (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode!);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
 
 describe.skipIf(!reachable)("a run's egress token (#485)", () => {
   let db: TestDb;
@@ -108,5 +138,53 @@ describe.skipIf(!reachable)("a run's egress token (#485)", () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(token).not.toBe(mcpToken);
     for (const [k, v] of Object.entries(req.env)) expect(v.includes(mcpToken!), k).toBe(false);
+  });
+
+  /** The egress token in a run's env, and what the engine asked of the proxy for it. */
+  function grantOf(req: RunRequest) {
+    const token = decodeURIComponent(new URL(req.env.HTTPS_PROXY!).password);
+    return { token, asked: asked.filter((a) => a.endsWith(` ${token}`)) };
+  }
+
+  it("a failed run's egress grant is revoked", async () => {
+    const agent = await t.agent({ harness: harness.id });
+    harness.script(fakeScripts.crash());
+    const started = await t.engine.runs.start(t.space, {
+      agentId: agent.id,
+      prompt: "Look around.",
+      origin: owner(t.ownerId),
+    });
+    expect((await t.done(started.runId)).state).toBe("failed");
+    const reqs = harness.calls.filter((c) => c.req.runId === started.runId).map((c) => c.req);
+    expect(reqs.length).toBeGreaterThan(0);
+    // Every attempt's grant (a fresh-chat retry builds another) ended with the run.
+    for (const req of reqs) {
+      const { token, asked: mine } = grantOf(req);
+      expect(mine).toEqual([`grant ${token}`, `revoke ${token}`]);
+      expect(await connectStatus(req.env.HTTPS_PROXY!)).toBe(407);
+    }
+  });
+
+  it("a cancelled run's egress grant is revoked", async () => {
+    const agent = await t.agent({ harness: harness.id });
+    harness.script(fakeScripts.hang());
+    const started = await t.engine.runs.start(t.space, {
+      agentId: agent.id,
+      prompt: "Look around.",
+      origin: owner(t.ownerId),
+    });
+    const req = await until(
+      () => harness.calls.find((c) => c.req.runId === started.runId)?.req,
+      "the run's request",
+    );
+    const { token } = grantOf(req);
+    // Live while the run works: the proxy takes the token and refuses only the port.
+    expect(await connectStatus(req.env.HTTPS_PROXY!)).toBe(403);
+    expect(grantOf(req).asked).toEqual([`grant ${token}`]);
+
+    await t.engine.runs.stop(t.space, started.runId, { userId: t.ownerId });
+    expect((await t.done(started.runId)).state).toBe("cancelled");
+    expect(grantOf(req).asked).toEqual([`grant ${token}`, `revoke ${token}`]);
+    expect(await connectStatus(req.env.HTTPS_PROXY!)).toBe(407);
   });
 });
