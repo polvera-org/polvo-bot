@@ -96,9 +96,11 @@ describe.skipIf(!available)(
         force: true,
         by: MEMBER,
       });
-      // The preview reads only: one call for the install, one for the update.
-      expect(calls).toHaveLength(2);
-      expect(byOf(1)).toStrictEqual(MEMBER);
+      // The install, the preview (a read: it asks for agents as an install would, #100, and
+      // brings none, so it names nobody), then the update.
+      expect(calls.map((c) => c.install !== false)).toEqual([true, false, true]);
+      expect(calls[1]).not.toHaveProperty("by");
+      expect(byOf(2)).toStrictEqual(MEMBER);
       expect(updated.automation.updatedBy).toBe(MEMBER.userId);
     });
 
