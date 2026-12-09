@@ -415,11 +415,15 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
           "A secret would have reached pi's command line, so the run was not started.",
         );
       // pi's env is what its commands get (and can read from /proc all run long): no secret there.
-      const values = Object.values(env).join("\u0000");
-      if (secrets.some((s) => s && values.includes(s)))
+      // The refusal names the variables, never a value (#485).
+      const carrying = Object.entries(env)
+        .filter(([, v]) => secrets.some((s) => s && v.includes(s)))
+        .map(([k]) => k)
+        .sort();
+      if (carrying.length > 0)
         throw new PiError(
           "refused_run",
-          "A secret would have reached pi's environment, so the run was not started.",
+          `A secret would have reached pi's environment (in ${carrying.join(", ")}), so the run was not started.`,
         );
       if (acpComputerRun(req)) checkPiComputerLaunch(o, req, argv, env);
       return { prepared: { argv, env, cleanup: () => files.cleanup() }, files, session, mcpOn };

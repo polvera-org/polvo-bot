@@ -274,7 +274,7 @@ egressPolicy({ runId, network: "off" | "on", modelHosts, extraAllow? }): EgressP
 normalizeHostPattern(raw): string | null             // a host name or *.domain, normalized; null if neither
 ```
 
-Per CONNECT: a live run token in `Proxy-Authorization` (Basic `polvo:<token>` or Bearer), else 407;
+Per CONNECT: a live egress token in `Proxy-Authorization` (Basic `polvo:<token>` or Bearer), else 407;
 an allowed port, else 403; the name passes the policy (network off: `modelHosts` plus
 `POLVO_EGRESS_ALLOW`, `*.domain` for subdomains; network on: any name), and LAN or tailnet names
 (`localhost`, `*.local`, `*.internal`, `*.ts.net`, single labels, …) are refused in both modes;
@@ -458,8 +458,10 @@ session outside any thread. Either way:
    what each env provider returns (`addEnvProvider`; a provider that throws adds nothing).
 5. `execute`: `budget.planRun` (a refusal ends the run `capped` / `budget` with the plain
    sentence), working folder (below), the run lease on the folder, meter, estimator, watchdog, a
-   64-hex run token for the MCP proxy and the egress proxy, then `harness.start` or
-   `harness.resume` when the segment has a conversation id.
+   64-hex run token for the MCP proxy, then `harness.start` or `harness.resume` when the segment
+   has a conversation id. Under isolation, `buildRequest` grants the egress proxy a separate
+   64-hex token for each attempt and puts it in `HTTPS_PROXY`. It is never the MCP token: every
+   process of the run can read `HTTPS_PROXY`, so that token opens the network and nothing else.
 6. Harness events are mapped to run events, cost is observed on every event, `usage` is emitted
    at most every `usageEveryMs`, and the run row is checkpointed every `checkpointEveryMs`.
 

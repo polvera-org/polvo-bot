@@ -2,6 +2,7 @@
 // folder, and the request the harness starts from. `buildRequest` also decides the work-without-
 // asking gate (design 9.3) and the agent's computer (design 2) and opens the run's network, its
 // granted keys' credential proxy grants included (#394).
+import { randomBytes } from "node:crypto";
 import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -480,8 +481,12 @@ export function createRequestOps(
       let proxyUrl: string | undefined;
       if (deps.egress && config.isolation !== "none") {
         const egress = deps.egress;
+        // A token of the grant's own (#485): the proxy URL is in the env of every process of the
+        // run, so it must open the network and nothing else, never the run's polvo tools token
+        // (`req.mcp.token`), which only the harness's MCP client holds.
+        const token = randomBytes(32).toString("hex");
         egress.grant(
-          x.token,
+          token,
           egressPolicy({
             runId: x.runId,
             network,
@@ -491,9 +496,9 @@ export function createRequestOps(
             extraAllow: config.egressAllow,
           }),
         );
-        proxyUrl = egress.proxyUrl(x.token);
+        proxyUrl = egress.proxyUrl(token);
         closeNetwork = () => {
-          egress.revoke(x.token);
+          egress.revoke(token);
           closeModel();
         };
       }

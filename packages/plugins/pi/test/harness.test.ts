@@ -282,13 +282,15 @@ describe("pi harness: the env", () => {
     ["the lent key, no proxy", {}, API_KEY],
     ["polvo's tools token", { mcp: MCP, modelProxy: PROXY }, MCP.token],
   ])(
-    "%s in the run's env refuses the run before pi starts (#367)",
+    "%s in the run's env refuses the run before pi starts (#367), naming the variable, never the value (#485)",
     async (_l, over: Partial<RunRequest>, secret) => {
-      const r = req("reply", over, { LEAK: `x${secret}x` });
-      await expect(harness().prepare(r)).rejects.toMatchObject({
-        code: "refused_run",
-        message: expect.stringContaining("environment") as unknown,
-      });
+      const r = req("reply", over, { LEAK: `x${secret}x`, ALSO: secret });
+      const refusal = harness().prepare(r);
+      await expect(refusal).rejects.toMatchObject({ code: "refused_run" });
+      const message = await refusal.catch((err: Error) => err.message);
+      expect(message).toBe(
+        "A secret would have reached pi's environment (in ALSO, LEAK), so the run was not started.",
+      );
       await refusedBeforeSpawn(r, harness(), "refused_run");
     },
   );
