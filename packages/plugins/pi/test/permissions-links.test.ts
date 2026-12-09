@@ -49,6 +49,12 @@ symlinkSync(join(work, "docs", "sub"), join(work, "deep"));
 symlinkSync(run, join(work, "run-link"));
 symlinkSync(join(work, CL), join(memory, "cfg"));
 symlinkSync(CL, join(work, "my cfg"));
+// Names pi's `read` reaches by a variant of the name it is given (#454): NFD, a curly quote, a
+// narrow no-break space before PM, NFD with a curly quote. Each is reached by one variant only.
+symlinkSync(CL, join(work, "cafe\u0301's"));
+symlinkSync(CL, join(work, "\u00e9\u2019x"));
+symlinkSync(CL, join(work, "shot 3\u202FPM.d"));
+symlinkSync(CL, join(work, "e\u0301\u2019y"));
 chmodSync(join(work, "shut"), 0o000);
 
 interface Asked extends RunPermissionsService {
@@ -145,6 +151,11 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a listing of a linked folder", ["ls", { path: "docs/cfg" }] as const],
     ["a grep under a linked folder", ["grep", { pattern: "x", path: "lnk" }] as const],
     ["a find under a linked folder", ["find", { pattern: "*.json", path: "docs/hooks" }] as const],
+    // pi's `read` opens a variant spelling when the given one is missing (#454).
+    ["a read of a link named in NFD, spelt in NFC", ["read", { path: "caf\u00e9's/settings.json" }] as const],
+    ["a read of a link named with a curly quote", ["read", { path: "\u00e9'x/settings.json" }] as const],
+    ["a read of a link named with a narrow space before PM", ["read", { path: "shot 3 PM.d/settings.json" }] as const],
+    ["a read of a link named in NFD with a curly quote", ["read", { path: "\u00e9'y/settings.json" }] as const],
     // A link in the agent's memory folder is followed too: rule 7 never sees it.
     ["a write through a link in the memory folder", write(join(memory, "cfg", "settings.json"))],
   ])("%s is refused without asking", async (_name, [tool, args]) => {
@@ -193,6 +204,8 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a write to a file whose name only starts like one", write(`docs/${CL}-notes.md`)],
     ["a write by .. from a missing folder to an ordinary file", write("nope/../docs/agents.md")],
     ["a read through a link to an ordinary folder", ["read", { path: "plain/agents.md" }] as const],
+    // pi's `write` takes the name as given (`resolveToCwd`, no variants): a new folder.
+    ["a write spelt in NFC beside a link named in NFD", write("caf\u00e9's/settings.json")],
   ])("%s is allowed", async (_name, [tool, args]) => {
     const r = await decide(tool, args);
     expect(r.d).toMatchObject({ allow: true });

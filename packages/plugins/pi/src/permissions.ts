@@ -20,7 +20,7 @@
 // run's cwd as pi resolves them, a link inside a folder is not followed there; the run user's own
 // walls still hold. This module runs on the host, in the RPC driver (`rpc.ts`), never inside pi's
 // process, so it imports `@polvo/acp` like any host code; only `gate.mjs` must import nothing.
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
@@ -209,18 +209,45 @@ function piSpelling(v: string): string | null {
 }
 
 /**
- * The paths a call of one of pi's own tools names, as pi opens them (`piSpelling`): every string
- * under a `path` key, at any depth, and any other one that reads as a path, outside a change's
- * text and a search's pattern. None for a command: it is read by its words (`freeToName`), as in
- * the bridge, never followed.
+ * The other spellings pi 1.8.0's `read` opens when the path it resolved is missing
+ * (`resolveReadPathAsync` in `dist/core/tools/path-utils.js`, called by `dist/core/tools/read.js`),
+ * in its order: a narrow no-break space before `AM.`/`PM.`, the NFD form, `'` as `’`, and NFD with
+ * `’`. pi varies the whole resolved path (`resolveToCwd`: `~` and `~/` against HOME, else against
+ * the cwd, `..` folded), so this does too. The other tools open the path as given.
  */
-function pathsNamed(call: GateCall): string[] {
+function readVariants(spelling: string, cwd: string, home: string): string[] {
+  const resolved =
+    spelling === "~"
+      ? home
+      : spelling.startsWith("~/")
+        ? join(home, spelling.slice(2))
+        : resolve(cwd, spelling);
+  const curly = (p: string): string => p.replace(/'/g, "\u2019");
+  const nfd = resolved.normalize("NFD");
+  return [
+    resolved.replace(/ (AM|PM)\./gi, "\u202F$1."),
+    nfd,
+    curly(resolved),
+    curly(nfd),
+  ].filter((v) => v !== resolved);
+}
+
+/**
+ * The paths a call of one of pi's own tools names, as pi opens them (`piSpelling`): every string
+ * under a `path` key, at any depth, and any other one that reads as a path, outside a
+ * change's text and a search's pattern; for `read`, every spelling it may open instead
+ * (`readVariants`). None for a command: it is read by its words (`freeToName`), as in the bridge,
+ * never followed.
+ */
+function pathsNamed(call: GateCall, cwd: string, home: string): string[] {
   if (COMMAND_TOOLS.has(call.toolName)) return [];
   const out: string[] = [];
   walk(call.input, (k, v) => {
     if (typeof v !== "string" || TEXT_KEYS.has(k) || PATTERN_KEYS.has(k)) return;
     const p = piSpelling(v);
-    if (p !== null && (k === "path" || LOOKS_PATH.test(p))) out.push(p);
+    if (p === null || !(k === "path" || LOOKS_PATH.test(p))) return;
+    out.push(p);
+    if (call.toolName === "read") out.push(...readVariants(p, cwd, home));
   });
   return out;
 }
@@ -291,7 +318,10 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
   const control = controlNamed(i);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   // Where the paths land once links are followed (#450), with the bridge's own resolver.
-  const landed = landedIn(CONTROL_NAMES, pathsNamed(call), { ...req, home: i.home });
+  const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
+    ...req,
+    home: i.home,
+  });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   const args = isRecord(call.input) ? call.input : {};
