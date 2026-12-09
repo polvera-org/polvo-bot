@@ -224,12 +224,9 @@ function readVariants(spelling: string, cwd: string, home: string): string[] {
         : resolve(cwd, spelling);
   const curly = (p: string): string => p.replace(/'/g, "\u2019");
   const nfd = resolved.normalize("NFD");
-  return [
-    resolved.replace(/ (AM|PM)\./gi, "\u202F$1."),
-    nfd,
-    curly(resolved),
-    curly(nfd),
-  ].filter((v) => v !== resolved);
+  return [resolved.replace(/ (AM|PM)\./gi, "\u202F$1."), nfd, curly(resolved), curly(nfd)].filter(
+    (v) => v !== resolved,
+  );
 }
 
 /**

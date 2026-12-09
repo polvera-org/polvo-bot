@@ -152,13 +152,31 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     ["a grep under a linked folder", ["grep", { pattern: "x", path: "lnk" }] as const],
     ["a find under a linked folder", ["find", { pattern: "*.json", path: "docs/hooks" }] as const],
     // pi's `read` opens a variant spelling when the given one is missing (#454).
-    ["a read of a link named in NFD, spelt in NFC", ["read", { path: "caf\u00e9's/settings.json" }] as const],
-    ["a read of a link named with a curly quote", ["read", { path: "\u00e9'x/settings.json" }] as const],
-    ["a read of a link named with a narrow space before PM", ["read", { path: "shot 3 PM.d/settings.json" }] as const],
-    ["a read of a link named in NFD with a curly quote", ["read", { path: "\u00e9'y/settings.json" }] as const],
+    [
+      "a read of a link named in NFD, spelt in NFC",
+      ["read", { path: "caf\u00e9's/settings.json" }] as const,
+    ],
+    [
+      "a read of a link named with a curly quote",
+      ["read", { path: "\u00e9'x/settings.json" }] as const,
+    ],
+    [
+      "a read of a link named with a narrow space before PM",
+      ["read", { path: "shot 3 PM.d/settings.json" }] as const,
+    ],
+    [
+      "a read of a link named in NFD with a curly quote",
+      ["read", { path: "\u00e9'y/settings.json" }] as const,
+    ],
     // Relative values under other path keys are followed too, for tools pi 1.8.0 does not have.
-    ["a relative file_path through a linked folder", ["ext_tool", { file_path: "docs/cfg/settings.json" }] as const],
-    ["a relative filePath through a linked folder", ["ext_tool", { filePath: "docs/cfg/settings.json" }] as const],
+    [
+      "a relative file_path through a linked folder",
+      ["ext_tool", { file_path: "docs/cfg/settings.json" }] as const,
+    ],
+    [
+      "a relative filePath through a linked folder",
+      ["ext_tool", { filePath: "docs/cfg/settings.json" }] as const,
+    ],
     // A link in the agent's memory folder is followed too: rule 7 never sees it.
     ["a write through a link in the memory folder", write(join(memory, "cfg", "settings.json"))],
   ])("%s is refused without asking", async (_name, [tool, args]) => {
