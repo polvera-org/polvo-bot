@@ -1,7 +1,7 @@
 // The permission bridge, in its decision order (design §4.3), without a process: options picked by
 // kind only, never "always"; polvo's granted tools pass; summary, untrusted and read runs refuse;
 // control files refuse; `unasked` runs allow and record; the rest asks the owner.
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -311,6 +311,94 @@ describe("the agent's own memory folder", () => {
       const { permissions } = await ask({ toolCall, request });
       expect(permissions!.asked).toHaveLength(1);
     }
+  });
+
+  // #449: the rule compares where a path lands with where the folders are, links followed.
+  describe("links, followed", () => {
+    const root = mkdtempSync(join(tmpdir(), "polvo-acp-449-"));
+    afterAll(() => rmSync(root, { recursive: true, force: true }));
+    const work = join(root, "work");
+    const home = join(root, "home");
+    const mem = join(root, "mem");
+    const shared = join(root, "shared");
+    for (const d of [join(work, "src"), home, join(mem, "notes"), shared]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(work, "src", "app.ts"), "");
+    writeFileSync(join(mem, "MEMORY.md"), "");
+    symlinkSync(join(work, "src", "app.ts"), join(mem, "x.md"));
+    symlinkSync(join("..", "work", "src", "app.ts"), join(mem, "rel.md"));
+    symlinkSync("x.md", join(mem, "chain.md"));
+    symlinkSync(join(work, "src"), join(mem, "sub"));
+    symlinkSync(join(mem, "nope.md"), join(mem, "later.md"));
+    symlinkSync(join(work, "src", "new.ts"), join(mem, "new.md"));
+    symlinkSync("MEMORY.md", join(mem, "same.md"));
+    symlinkSync(join(shared, "a.md"), join(mem, "to-shared.md"));
+    symlinkSync(".", join(mem, "self"));
+    // The whole tree again under a linked path, as a checkout or a mount may name it.
+    symlinkSync(root, join(home, "via"));
+    const at = { workdir: work, home, memoryDir: mem, knowledgeDir: shared };
+    const write = (path: string) => ({
+      toolCallId: "l1",
+      kind: "edit",
+      title: `Write ${path}`,
+      locations: [{ path }],
+      rawInput: { file_path: path, content: "x" },
+    });
+
+    it.each([
+      ["a memory file that links to a file of the checkout", write(join(mem, "x.md"))],
+      ["a memory file that links out by a relative link", write(join(mem, "rel.md"))],
+      ["a memory file that links out through a chain of links", write(join(mem, "chain.md"))],
+      ["a file under a memory folder that links into the checkout", write(join(mem, "sub", "app.ts"))],
+      ["a new file under a memory folder that links into the checkout", write(join(mem, "sub", "made.ts"))],
+      ["a memory link to a checkout file not made yet", write(join(mem, "new.md"))],
+      // The kernel walks sub first, so this lands in work/x.md; lexically it is mem/x.md.
+      ["a .. after a memory link into the checkout", write(`${mem}/sub/../MEMORY.md`)],
+      ["a relative path to a memory link", write(join("..", "mem", "x.md"))],
+      ["a memory file that links out, the folder named through a linked path", write(join(home, "via", "mem", "x.md"))],
+      ["a link that lands on the memory folder itself", { toolCallId: "l2", kind: "delete", title: "Delete", locations: [{ path: join(mem, "self") }] }],
+    ])("%s is asked", async (_name, toolCall) => {
+      const { answer, permissions } = await ask({ toolCall, request: at });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toHaveLength(1);
+    });
+
+    it("a memory link that loops is refused, never allowed unasked", async () => {
+      symlinkSync("loop-b.md", join(mem, "loop-a.md"));
+      symlinkSync("loop-a.md", join(mem, "loop-b.md"));
+      const { answer, permissions, state } = await ask({ toolCall: write(join(mem, "loop-a.md")), request: at });
+      expect(answer).toEqual(REJECT);
+      expect(permissions!.asked).toEqual([]);
+      expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
+    });
+
+    it.each([
+      ["an ordinary memory file", write(join(mem, "MEMORY.md")), at],
+      ["a memory file not made yet", write(join(mem, "notes", "b.md")), at],
+      ["a memory link to another memory file", write(join(mem, "same.md")), at],
+      ["a memory link to a memory file not made yet", write(join(mem, "later.md")), at],
+      ["a memory link into the shared folder", write(join(mem, "to-shared.md")), at],
+      ["a relative path to an ordinary memory file", write(join("..", "mem", "MEMORY.md")), at],
+      [
+        "an ordinary memory file, the folder under a linked path",
+        write(join(home, "via", "mem", "MEMORY.md")),
+        { ...at, memoryDir: join(home, "via", "mem") },
+      ],
+      [
+        "a memory file not made yet, the folder under a linked path",
+        write(join(home, "via", "mem", "notes", "c.md")),
+        { ...at, memoryDir: join(home, "via", "mem") },
+      ],
+      [
+        "a file of a memory folder not made yet, under a linked path",
+        write(join(home, "via", "fresh", "MEMORY.md")),
+        { ...at, memoryDir: join(home, "via", "fresh") },
+      ],
+    ])("%s is allowed without a question", async (_name, toolCall, request) => {
+      const { answer, permissions } = await ask({ toolCall, request });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+      expect(permissions!.allowedLog).toEqual([]);
+    });
   });
 
   // Review S1: the rule fails closed. Every path the request names, at any depth, must be inside.

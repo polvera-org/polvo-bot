@@ -155,8 +155,11 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 6. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,
-   falls through. Lexical, nothing read from disk, so the link in the checkout
-   (`.polvo/memory/<agent>/`) is not mapped and still asks;
+   falls through. Two checks: each path as written is inside a folder as written (so the link in
+   the checkout, `.polvo/memory/<agent>/`, is not mapped and still asks), and where it lands
+   (`landsAt`, both readings as in rule 5) is inside where a folder lands (#449). A link in the
+   folder to a file elsewhere asks, as any other change; a folder under a linked path still holds
+   its own files. A path it cannot follow asks (rule 5 has refused it already);
 7. no `RunPermissions` service → reject;
 8. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
    model-proxy route, for a run with its own non-root user, unless the plugin declares
