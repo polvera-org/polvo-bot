@@ -476,7 +476,13 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       message: promptText(req),
       images,
       mcpOn: p.mcpOn,
-      permissions: { skillsDir: p.files.skillsDir, permissions: o.permissions, space: o.space },
+      permissions: {
+        // pi's HOME, where its tools expand `~`: the run's own, or the computer's (`piEnv`).
+        home: p.files.home ?? req.home,
+        skillsDir: p.files.skillsDir,
+        permissions: o.permissions,
+        space: o.space,
+      },
       onSessionFile: (f) => {
         if (p.session === "fork") forkFile = f;
       },

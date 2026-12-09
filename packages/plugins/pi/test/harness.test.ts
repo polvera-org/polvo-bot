@@ -3,10 +3,12 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -401,6 +403,20 @@ describe("pi harness: a computer run", () => {
     expect(p.allowedLog.map((a) => a.toolName)).toEqual(["bash"]);
   });
 
+  it("a ~ path is the computer's HOME, outside the run folder: allowed and noted (#450)", async () => {
+    const p = permissions(false);
+    const r = computerReq("tool", {
+      autonomy: true,
+      env: {
+        FAKE_PI_TOOL: "write",
+        FAKE_PI_TOOL_INPUT: JSON.stringify({ path: "~/notes.md", content: "x" }),
+      },
+    });
+    await collectRun(await onRoot({ permissions: p, approvals: "ask" }).start(r));
+    expect(gateOf(r)).toBe("allowed");
+    expect(p.allowedLog.map((a) => a.toolName)).toEqual(["write"]);
+  });
+
   it("without autonomy, the owner is asked", async () => {
     const p = permissions(true);
     const r = toolRun(false);
@@ -609,6 +625,27 @@ describe("pi harness: the gate, end to end", () => {
     await collectRun(await harness({ permissions: p }).start(r));
     expect(gateOf(r)).toBe("blocked");
     expect(p.asked).toEqual([]);
+  });
+
+  // #450: the host follows the path, against pi's own HOME (the run's, in the run folder).
+  it("a write through a link into Claude's folder is refused without asking", async () => {
+    const p = permissions(true);
+    const r = toolRun("write", { path: "docs/cfg/settings.json", content: "{}" });
+    mkdirSync(join(r.workdir, `.${"claude"}`), { recursive: true });
+    mkdirSync(join(r.workdir, "docs"), { recursive: true });
+    symlinkSync(join("..", `.${"claude"}`), join(r.workdir, "docs", "cfg"));
+    await collectRun(await harness({ permissions: p }).start(r));
+    expect(gateOf(r)).toBe("blocked");
+    expect(p.asked).toEqual([]);
+  });
+
+  it("a ~ path lands in pi's HOME, in the run folder: refused without asking", async () => {
+    const p = permissions(true);
+    const r = toolRun("write", { path: "~/notes.md", content: "x" }, { autonomy: true });
+    await collectRun(await harness({ permissions: p, approvals: "auto" }).start(r));
+    expect(gateOf(r)).toBe("blocked");
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog).toEqual([]);
   });
 
   it("a write in the agent's memory is allowed without asking", async () => {
