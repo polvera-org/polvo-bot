@@ -1,13 +1,14 @@
 // `session/request_permission` → the answer (design §4.3). The host answers every request itself,
 // in a fixed order: polvo's own tools are gated by polvo's tool pipeline; summary and untrusted
 // runs refuse everything; a read run refuses changes and commands; anything naming a control file
-// is refused; a file change wholly inside the agent's own memory folder is allowed (agent memory
+// is refused, and so is a path that lands in one once resolved (#446); a file change wholly inside the agent's own memory folder is allowed (agent memory
 // design 2.6); an unasked run allows and records it; otherwise the owner is asked through the
 // `RunPermissions` service, and without it the answer is no.
 //
 // Options are picked by `kind` only, never by id, and an "always" option is never chosen: polvo
 // keeps its own rules, the agent must not keep one.
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isRecord } from "@polvo/base";
@@ -157,7 +158,9 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   if (!UNASKED_KINDS.has(view.kind)) return null;
   const paths = pathsOf(profile, view);
   const hit = profile.controlFiles.find((n) => paths.some((s) => namesPath(s, n)));
-  return hit ? `it touched ${hit}, which can start programs` : null;
+  const landed = hit ?? landedIn(profile.controlFiles, paths, req);
+  if (landed === UNFOLLOWABLE) return `it went through ${UNFOLLOWABLE}`;
+  return landed ? `it touched ${landed}, which can start programs` : null;
 }
 
 /** Keys of a command's raw input that hold the command it runs (Claude, Codex, crabagent; agy). */
@@ -369,6 +372,15 @@ function asPath(s: string): string {
  * move key set to anything but null, false, 0 or ""): never allowed unasked.
  */
 function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string[] | null {
+  const named = namedPaths(i, view, request);
+  return named.moves ? null : named.paths.map(asPath);
+}
+
+/**
+ * Every path `rootedPaths` reads, as the request writes it (`asPath` not applied, so a `~` path or
+ * a `file:` URI is still itself), and whether the request moves or renames a file anywhere.
+ */
+function namedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): { paths: string[]; moves: boolean } {
   const raw = rawCall(i);
   const out = pathsOf(i.profile, view);
   let moves = false;
@@ -377,7 +389,7 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
       if (v === null || v === undefined || v === "" || v === false || v === 0) return;
       // An object's key: a path when it looks like one; every key of a `changes` map (`changesKeys`).
       if (key === "") {
-        if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(asPath(v));
+        if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(v);
         return;
       }
       const text = textKey(i.profile, key);
@@ -386,8 +398,8 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
       if (isPatch(key, v)) {
         const named = patchPaths(v);
         if (named.moves) moves = true;
-        out.push(...named.paths.map(asPath));
-      } else if (!text && (PATH_KEY.test(key) || PATCH_END.test(key) || LOOKS_PATH.test(v))) out.push(asPath(v));
+        out.push(...named.paths);
+      } else if (!text && (PATH_KEY.test(key) || PATCH_END.test(key) || LOOKS_PATH.test(v))) out.push(v);
     });
     if (!whole) out.push("");
     out.push(...changesKeys(source));
@@ -398,9 +410,9 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
   if (Array.isArray(raw.locations))
     for (const l of raw.locations) {
       const at = isRecord(l) ? (typeof l.path === "string" ? l.path : l.uri) : undefined;
-      out.push(typeof at === "string" ? asPath(at) : "");
+      out.push(typeof at === "string" ? at : "");
     }
-  return moves ? null : out;
+  return { paths: out, moves };
 }
 
 /** The keys of every `changes` map under `source`, at any depth: each is a file the patch touches. */
@@ -413,12 +425,99 @@ function changesKeys(source: unknown): string[] {
     if (Array.isArray(v)) v.forEach((x) => go(x, depth + 1));
     else if (isRecord(v))
       for (const [k, x] of Object.entries(v)) {
-        if (k === "changes" && isRecord(x)) out.push(...Object.keys(x).map(asPath));
+        if (k === "changes" && isRecord(x)) out.push(...Object.keys(x));
         go(x, depth + 1);
       }
   };
   go(source, 0);
   return out;
+}
+
+/** Links followed in one path before polvo gives up, as Linux does (`ELOOP`). */
+const LINK_MAX_HOPS = 40;
+
+/**
+ * Where `path` lands once resolved (#446): against `cwd` (`~` against `home`), each part in turn
+ * as the kernel walks it on open, so a link is followed before a `..` after it, and the last part
+ * too, so a write to a link writes where it points. What does not exist yet is kept as written.
+ * Null when polvo cannot follow it: a loop or too many links, a folder it may not read.
+ */
+export function landsAt(path: string, cwd: string, home: string): string | null {
+  const whole = path === "~" || path.startsWith("~/") ? `${home}/${path.slice(1)}` : isAbsolute(path) ? path : `${cwd}/${path}`;
+  const todo = whole.split("/");
+  let at = "/";
+  let hops = 0;
+  let missing = false;
+  while (todo.length > 0) {
+    const part = todo.shift()!;
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, part);
+    let link: string | null = null;
+    if (!missing)
+      try {
+        if (lstatSync(next).isSymbolicLink()) link = readlinkSync(next);
+      } catch (err) {
+        const code = isRecord(err) ? err.code : undefined;
+        // ENOTDIR: a file in the way, so the write fails there; nothing past it exists either.
+        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+        missing = true;
+      }
+    if (link === null) {
+      at = next;
+      continue;
+    }
+    if (++hops > LINK_MAX_HOPS) return null;
+    todo.unshift(...link.split("/"));
+    if (isAbsolute(link)) at = "/";
+  }
+  return at;
+}
+
+/** `s` as a path `landsAt` can follow: a `~` or `~/` path as is, a `file:` URI's path; else null. */
+function followable(s: string): string | null {
+  if (s === "~" || s.startsWith("~/")) return s.includes("\0") ? null : s;
+  const p = asPath(s);
+  return p === "" ? null : p;
+}
+
+/** What `landedIn` says of a path it cannot follow. */
+const UNFOLLOWABLE = "a path polvo cannot follow";
+
+/** `path` is `root` or lies inside it. */
+const atOrInside = (root: string, path: string): boolean => path === root || insideRoot(root, path);
+
+/**
+ * The control file one of `paths` lands in once resolved (`landsAt`): through a link, a `..` or a
+ * `~`; "polvo's run folder"; `UNFOLLOWABLE` for one it cannot follow; or null. Paths only, never a
+ * change's text (#446). The lexical check (`controlFileNamed`) has read the paths as written
+ * already, so one this cannot resolve (another URI scheme, a Windows drive) is left to it.
+ */
+function landedIn(names: string[], paths: string[], req: RunRequest): string | null {
+  const runDirs = [req.runDir, realOr(req.runDir)];
+  for (const s of new Set(paths)) {
+    const p = followable(s);
+    if (p === null) continue;
+    const real = landsAt(p, req.workdir, req.home);
+    if (real === null) return UNFOLLOWABLE;
+    if (runDirs.some((d) => atOrInside(d, real))) return "polvo's run folder";
+    const hit = names.find((n) => namesPath(real, n));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** `path` with its links followed, or itself when that fails. */
+function realOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    // ignore: a run folder that cannot be resolved is compared as written
+    return path;
+  }
 }
 
 /**
@@ -427,8 +526,8 @@ function changesKeys(source: unknown): string[] {
  * folder `req.knowledgeDir` (design 3.1). Fails closed (review S1): every path the request names,
  * at any depth, must be inside, a move or rename anywhere is asked, and so is anything path-like
  * that cannot be resolved. A lexical check: paths are resolved against the session's cwd
- * (`req.workdir`) with `..` folded, nothing read from the disk (this layer never touches it), so a
- * link inside the folder is not followed. The memory link in the checkout
+ * (`req.workdir`) with `..` folded, nothing read from the disk, so a link inside the folder is not
+ * followed (only the control-file rule before it follows links, `landedIn`). The memory link in the checkout
  * (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's slug, so such a
  * path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted run): never.
  */
@@ -450,6 +549,10 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
     return { allow: false, message: "this run may read only, so it may not change files or run commands" };
   const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  // A command is read by its words (`commandCall`); every other request by where its paths land.
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, req);
+  if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
+  if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   if (ownFoldersOnly(i, view, request)) return { allow: true, notice: false };
   return null;
 }
