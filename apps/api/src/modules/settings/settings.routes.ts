@@ -47,7 +47,7 @@ import type { RouteContext, ZApp } from "../../app.js";
 import { credentialDto, credentialProxyOf, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { conflict, invalid, notFound } from "../../http/errors.js";
-import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
+import { CLONE_FIX, checkOk, expandHome, folderProblem, folderProblemOf, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
 import { spaceRefOf } from "../../spaces.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -109,6 +109,9 @@ async function checkTimezone(space: SpaceRef, tz: string): Promise<void> {
   if (!known) throw invalid("That time zone is not known. Pick one from the list.");
 }
 
+/** A folder as the screen gets it: with why its last prepare failed, in plain words. */
+const folderDto = (w: Workspace) => workspaceDto(w, folderProblemOf(w));
+
 /** Can polvo open this workspace now? A failed or missing one is prepared again first. */
 async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspace): Promise<WorkspaceCheckDto> {
   const { engine, log } = ctx.deps;
@@ -122,7 +125,10 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
       void engine.sessions.prepareWorkspace(space, w.id).catch((err: unknown) => {
         log.warn({ err, workspaceId: w.id }, "workspace clone failed");
       });
-      return { ...problemOf(w), message: `${problemOf(w).message} polvo is trying again.`, fix: "Give it a minute and check again. If it still fails, check the address and your connection." };
+      const p = problemOf(w);
+      // A known cause keeps its own fix ("add a first commit"); git's own failures get the generic one.
+      const fix = p.fix === CLONE_FIX ? "Give it a minute and check again. If it still fails, check the address and your connection." : p.fix;
+      return { ...p, message: `${p.message} polvo is trying again.`, fix };
     }
     const again = await engine.sessions.prepareWorkspace(space, w.id);
     if (!again || again.status !== "ready") return problemOf(again ?? w);
@@ -220,7 +226,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   // ── Workspaces ────────────────────────────────────────────────────────────
 
   app.get("/api/workspaces", { schema: { response: { 200: z.object({ items: z.array(workspaceSchema) }) } } }, async (req) => ({
-    items: (await listWorkspaces(spaceOf(req))).map(workspaceDto),
+    items: (await listWorkspaces(spaceOf(req))).map((w) => folderDto(w)),
   }));
 
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
@@ -268,7 +274,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
         log.warn({ err, workspaceId: id }, "workspace clone failed");
       });
     }
-    return reply.code(201).send(workspaceDto(row));
+    return reply.code(201).send(folderDto(row));
   });
 
   app.patch("/api/workspaces/:id", { schema: { params: idParam, body: workspacePatchInput, response: { 200: workspaceSchema } } }, async (req) => {
@@ -296,7 +302,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
           target: w.id,
           detail: { on: unasked },
         });
-      return workspaceDto(row!);
+      return folderDto(row!);
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A workspace with that name exists already.");
       throw err;

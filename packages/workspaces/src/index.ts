@@ -18,7 +18,7 @@ export type {
 
 export type { FolderGuard, FolderState } from "./guard.js";
 
-export { WorkspaceError, isWorkspaceError } from "./errors.js";
+export { EMPTY_REPOSITORY, WorkspaceError, isWorkspaceError } from "./errors.js";
 export type { WorkspaceErrorCode } from "./errors.js";
 
 export { buildGitEnv, hardenedConfig, hostGit } from "./proc.js";
