@@ -18,7 +18,9 @@
 // replace the folders above it, and no other space's run user can enter. A plugin whose CLI saves
 // its login with a temp file and a rename beside the link's target makes `login/` its runs'
 // group's to write before each run (Codex: 2770, plugin-codex `codexHomes`, #389); this file
-// leaves it 2750 at each sign-in. Development (no run user): polvo's own, 0600.
+// leaves it 2750 at each sign-in. In such a folder any run of the space may delete, rename over
+// or plant entries, so polvo touches the file it writes there through its open handle only.
+// Development (no run user): polvo's own, 0600.
 import { createWriteStream } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -134,9 +136,17 @@ export async function storeLoginFile(o: {
   const fh = await open(tmp, "wx", 0o600);
   try {
     await copyAs(o.src, fh.fd, o.loginAs, o.launcher ?? currentLauncher());
-    if ((await fh.stat()).size === 0) throw new Error("the copied login file is empty");
+    const st = await fh.stat();
+    if (st.size === 0) throw new Error("the copied login file is empty");
+    // Through the handle, never by path: a run of the space's group may write in `login/`
+    // (2770 while runs start, Codex #389) and swap `tmp` for a link during the copy; a chown by
+    // path would give the link's target to the run user.
     await fh.chmod(0o600);
-    if (o.state.runAs) await ops.chown(tmp, o.state.runAs.uid, o.state.runAs.gid);
+    if (o.state.runAs) await fh.chown(o.state.runAs.uid, o.state.runAs.gid);
+    // A file someone put at `tmp` instead of ours is not stored. What a run could still swap
+    // in after this check stays in the space's own folder, and is no more than it can already
+    // write through the stored file it owns; `loginFileStored` never takes a link.
+    if (!sameFile(await lstat(tmp), st)) throw new Error("the new login file was replaced while it was written");
   } catch (err) {
     await fh.close();
     await rm(tmp, { force: true });
@@ -144,6 +154,10 @@ export async function storeLoginFile(o: {
   }
   await fh.close();
   await rename(tmp, dest);
+}
+
+function sameFile(a: { dev: number; ino: number; isFile(): boolean }, b: { dev: number; ino: number }): boolean {
+  return a.isFile() && a.dev === b.dev && a.ino === b.ino;
 }
 
 /** Whether the space has a stored login file. polvo may stat it: every folder above is its own. */
