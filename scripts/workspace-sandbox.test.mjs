@@ -2162,7 +2162,7 @@ function staleRunning(w, holder) {
   if (holder !== undefined) writeFileSync(at(w, "var/lib/polvo-update/.holder"), holder);
 }
 
-test("update-request --recover: a status left running by a helper that is gone becomes failed, the rest of it kept; a live holder is left alone", () => {
+test("update-request --recover: a status left running by a helper that is gone becomes failed, the rest of it kept; a finished one is never touched", () => {
   // Gone: a pid that no longer runs (or no holder file at all).
   for (const holder of ["999999999 1\n", undefined]) {
     const w = helperWorld();
@@ -2178,6 +2178,19 @@ test("update-request --recover: a status left running by a helper that is gone b
     assert.notEqual(st.updatedAt, "2026-12-01T00:00:01Z");
     assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")));
   }
+  // A finished status is never touched by --recover.
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  assert.equal(helper(w).code, 0);
+  const before = readFileSync(statusPath(w), "utf8");
+  assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
+  assert.equal(readFileSync(statusPath(w), "utf8"), before);
+  assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")), "a finished run leaves no holder");
+});
+
+// The holder's start time comes from /proc, which a server install (Linux, the only one with
+// update-request) always has; without it, polvo goes by the pid alone.
+test("update-request --recover: a pid reused by another process counts as gone; a live holder is left alone, and a request waits for it", { skip: !existsSync("/proc/self/stat") && "the holder's start time is read from /proc (Linux, where update-request runs)" }, () => {
   // A pid reused by another process (its start time differs) counts as gone too.
   let w = helperWorld();
   staleRunning(w, `${process.pid} 1\n`);
@@ -2197,14 +2210,6 @@ test("update-request --recover: a status left running by a helper that is gone b
   assert.match(r.all, /an update is running \(pid \d+\); this request waits for it/);
   assert.ok(existsSync(path.join(reqDir(w), "request")));
   assert.equal(statusOf(w).id, REQ_ID);
-  // A finished status is never touched by --recover.
-  w = helperWorld();
-  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
-  assert.equal(helper(w).code, 0);
-  const before = readFileSync(statusPath(w), "utf8");
-  assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
-  assert.equal(readFileSync(statusPath(w), "utf8"), before);
-  assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")), "a finished run leaves no holder");
 });
 
 test("update-request: a new request after a helper died mid-run fails the stale status first, then runs", () => {

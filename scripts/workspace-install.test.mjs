@@ -4787,7 +4787,9 @@ test("prerelease.yml creates prerelease-<version> on the commit, as a pre-releas
   assert.ok(notes.includes(DIGEST) && notes.includes(SANDBOX_DIGEST), notes);
 });
 
-test("prerelease.yml's prune keeps the newest 5 builds per branch, none 14 days after the release, and deletes their images", () => {
+// The step runs on the job's ubuntu-24.04 runner: bash 5 (a Mac's /bin/bash 3.2 cannot parse its
+// `case` inside `$(…)`) and GNU date (`date -d`).
+test("prerelease.yml's prune keeps the newest 5 builds per branch, none 14 days after the release, and deletes their images", { skip: process.platform !== "linux" && "a step of an ubuntu-24.04 job (bash 5, GNU date)" }, () => {
   const day = 86_400_000;
   const iso = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d+Z$/, "Z");
   const pre = (xyz, n) => `prerelease-${xyz}-pre.${n}.g${n.toString(16).padStart(12, "0")}`;
