@@ -22,7 +22,7 @@ Tagging and publishing are the maintainers' to do.
   [Pre-releases](#pre-releases)).
 - **A version branch changes only by pull request with `ci ok`.** Its ruleset requires a pull
   request and the `ci ok` check, only maintainers (admins, maintainers, the owner) can create a
-  `v*.*.*` branch, and no bot bypasses it. Every push to it builds a pre-release that a server
+  `v*.*.*` branch, and no bot bypasses it. Its head is built as a pre-release that a server
   installs as root, so nothing lands there without passing the checks. Unlike a release, it needs no
   reviewer's approval: only install a pre-release you are willing to test.
 - **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
@@ -61,7 +61,10 @@ then: cut v0.6.0 from main, make it the default branch, delete the branch v0.5.0
 
 ## Pre-releases
 
-Every push to a version branch that changes more than docs builds that commit as a pre-release:
+A version branch's head is built as a pre-release on demand (Actions, "Pre-release", "Run
+workflow" on the branch) and nightly at 04:17 UTC on the default branch, when commits other than
+docs (`docs/`, `*.md`) landed since its newest pre-release. Merging a pull request builds nothing.
+A commit already published is a no-op. The build:
 [`.github/workflows/prerelease.yml`](../.github/workflows/prerelease.yml) builds and tests both
 images through [`image-build.yml`](../.github/workflows/image-build.yml) (the jobs `image.yml`
 uses), tags them `<version>`, signs them, and publishes the GitHub pre-release
