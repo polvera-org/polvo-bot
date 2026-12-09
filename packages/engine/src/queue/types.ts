@@ -72,6 +72,8 @@ export interface QueueEntry {
    * whose run stopped when the ledger knows it. Absent otherwise.
    */
   retry?: { owner: string; repo: string; number: number; automationId?: string };
+  /** A `github` entry whose review today's cap for its repo held back: tried again from `until`. */
+  dailyCap?: { until: Date };
   /** A run or an automation step is held until the owner answers. */
   blocking: boolean;
   /** Its run failed, or its copy could not be read. */

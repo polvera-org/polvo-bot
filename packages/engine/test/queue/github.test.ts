@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAutomation, fireAutomation } from "@polvo/db";
 
-import { createReviewQueue, githubEntry, githubSource, waitingCount, waitsOnOwner } from "../../src/index.js";
+import { createReviewQueue, DAILY_CAP_ASKS, DAILY_CAP_WAIT_WORDS, githubEntry, githubSource, waitingCount, waitsOnOwner } from "../../src/index.js";
 import type { GithubQueueItem, QueueSource } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
@@ -176,6 +176,22 @@ describe("github entries", () => {
     );
     const stopped = githubEntry(item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: null } }), null);
     expect(waitsOnOwner(stopped)).toBe(true);
+  });
+
+  it("a loop whose review today's cap held back says it waits on midnight, under way, and carries when (#451)", () => {
+    const until = new Date("2026-11-11T03:00:00Z");
+    const idle = { waitingOn: "idle" as const, round: { used: 0, of: null }, tries: null, ci: null, lastStop: null };
+    const capped = githubEntry(item({ kind: "loop", loop: idle, dailyCap: { until } }), null);
+    expect(capped).toMatchObject({ state: "in_progress", actions: ["open"], dailyCap: { until } });
+    expect(waitsOnOwner(capped)).toBe(false);
+    expect(capped.asks).toBe(DAILY_CAP_ASKS);
+    expect(capped.details).toContainEqual({ label: "Waiting on", value: DAILY_CAP_WAIT_WORDS });
+    // Without it, the same loop waits on a new commit and carries nothing.
+    const plain = githubEntry(item({ kind: "loop", loop: idle }), null);
+    expect(plain.dailyCap).toBeUndefined();
+    expect(plain.details).toContainEqual({ label: "Waiting on", value: "A new commit" });
+    // Only a loop entry carries it.
+    expect(githubEntry(item({ kind: "rounds", dailyCap: { until } }), null).dailyCap).toBeUndefined();
   });
 
   it("a loop held because the workflow runs could not be read names the permission only when GitHub named it; other waits on CI say nothing", () => {

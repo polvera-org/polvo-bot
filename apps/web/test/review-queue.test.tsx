@@ -436,6 +436,39 @@ describe("the Review page, entry by entry", () => {
     expect(screen.getByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/office");
   });
 
+  it("says how many pull requests wait on today's review limit, and nothing when none do (#451)", async () => {
+    const capped = (n: number, title: string) =>
+      entry({
+        id: `github:${sid(n)}`,
+        sourceId: sid(n),
+        kind: "github",
+        title: `In the loop: ${title}`,
+        actions: ["open"],
+        state: "in_progress",
+        dailyCap: { until: "2026-11-11T03:00:00.000Z" },
+      });
+    mount([
+      approval(1, "Apply the notes"),
+      capped(2, "Bump the engine"),
+      capped(3, "Fix the build"),
+    ]);
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    expect(screen.getByTestId("review-daily-cap")).toHaveTextContent(
+      "2 pull requests wait on today's review limit for their repo. Polvo reviews them after midnight; to review more a day, raise Reviews a day in Settings › GitHub.",
+    );
+    // They are under way, not waiting on the owner.
+    expect(screen.getByTestId("review-count")).toHaveTextContent("1 waits on you");
+    cleanup();
+    mount([capped(2, "Bump the engine")]);
+    expect(await screen.findByTestId("review-daily-cap")).toHaveTextContent(
+      "1 pull request waits on today's review limit for its repo. Polvo reviews it after midnight;",
+    );
+    cleanup();
+    mount([approval(1, "Apply the notes"), underWay(2, "Merge the glossary")]);
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    expect(screen.queryByTestId("review-daily-cap")).toBeNull();
+  });
+
   it("the list puts what is under way after the queue, under its own heading", async () => {
     mount([underWay(2, "Merge the glossary"), approval(1, "Apply the notes")]);
     await waitFor(() => expect(waiting()).toHaveLength(1));

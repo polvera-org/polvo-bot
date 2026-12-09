@@ -15,9 +15,11 @@ export function reviewDto(v: ReviewView): ReviewItemDto {
 
 /** One entry of the queue, as the wire carries it. */
 export function queueEntryDto(e: QueueEntry): QueueEntryDto {
+  const { dailyCap, ...rest } = e;
   return {
-    ...e,
+    ...rest,
     since: e.since.toISOString(),
     expiresAt: e.expiresAt ? e.expiresAt.toISOString() : null,
+    ...(dailyCap ? { dailyCap: { until: dailyCap.until.toISOString() } } : {}),
   };
 }

@@ -111,6 +111,9 @@ function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart
   const thisVisit = log.filter((d) => d.at >= visitStart).length;
   const { queue, underWay } = splitQueue(entries);
   const waiting = queue.length;
+  // Pull requests whose review today's limit for their repo held back (#451): under way, and
+  // reviewed after midnight by themselves, so they are only counted here.
+  const capped = entries.filter((e) => e.dailyCap).length;
 
   // The chime: when the queue empties after a decision taken here. Played as the count goes to
   // none, so two quick decisions cannot miss it, and never on the first read of the page.
@@ -135,6 +138,14 @@ function ReviewBody({ entries, visitStart }: { entries: QueueEntry[]; visitStart
   return (
     <div className="review-body">
       <Rhythm log={log} count={waiting} decidedThisVisit={thisVisit} pulse={pulse} />
+      {capped > 0 ? (
+        <p className="review-capped" data-testid="review-daily-cap">
+          {capped === 1 ? "1 pull request waits" : `${capped} pull requests wait`} on today's review
+          limit for {capped === 1 ? "its" : "their"} repo. Polvo reviews{" "}
+          {capped === 1 ? "it" : "them"} after midnight; to review more a day, raise Reviews a day
+          in Settings › GitHub.
+        </p>
+      ) : null}
       {waiting === 0 ? (
         <EmptyState
           icon={<Icon icon={ListChecksIcon} size={40} />}

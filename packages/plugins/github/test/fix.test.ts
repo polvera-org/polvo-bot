@@ -353,6 +353,12 @@ describe.skipIf(!available)("github.fix", () => {
       output: { state: "skipped", reason: "daily_cap" },
     });
     expect(await fix(ctx({ reviewId: review.id, fixesPerDay: 0 }))).toMatchObject({ output: { reason: "daily_cap" } });
+    // Said on the PR once that day (#451): nothing tries a fix of findings again, a new commit does.
+    const capped = (w.gh.state.repos[REPO]!.comments[1] ?? []).filter((k) => k.body.includes("polvo:cap-day"));
+    expect(capped).toHaveLength(1);
+    expect(capped[0]!.body).toContain(
+      "[auto-fix] did not run: today's 1 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (UTC), is reviewed and fixed again.",
+    );
   });
 
   it("needs Contents write, and refuses Cursor", async () => {

@@ -95,6 +95,7 @@ import { guardFix } from "./fix-patch.js";
 import { failuresGiven, FIX_ESTIMATE_MICROUSD, firstFailures, nextAttempt, startAttempt, workspaceOf } from "./fix-try.js";
 export { FIX_ESTIMATE_MICROUSD } from "./fix-try.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixInto, type FixPrChecks } from "./markdown.js";
+import { sayDailyCap } from "./daily-cap.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
 import { emitRun, markOf, pauseOf, redactorOf, withApi, type Scope } from "./scope.js";
@@ -161,6 +162,7 @@ class Fix {
       await this.audit("github.run.skip", row, { reason });
       if (state === "escalated") await sayFixStop(this, row);
       await deferAnswers(this.s, row, this.answered.map((a) => a.question.id));
+      if (reason === "daily_cap") await sayFixCapped(this, row);
       return answer(row);
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -193,6 +195,14 @@ class Fix {
  */
 const fixOf = async (s: Scope, ctx: Ctx, review: GhRun, head: string, states: string[]): Promise<Fix> =>
   new Fix(s, ctx, { ...review, headSha: head.toLowerCase() }, await answersFor(s, ctx.config, review, states));
+
+/**
+ * Today's fix cap held the fix back (#451): said on the PR once a day (`sayDailyCap`). A fix of
+ * answers fires again after midnight (`deferAnswers`); a fix of a review's findings does not, so
+ * its comment says a new commit starts it again.
+ */
+const sayFixCapped = (f: Fix, row: GhRun) =>
+  sayDailyCap(f.s, { repo: row.fullName, prNumber: row.prNumber, row, kind: f.answered.length ? "fix_again" : "fix", perDay: f.ctx.config.fixesPerDay });
 
 const earlier = (s: Scope, ctx: Ctx) =>
   findGhRunOfNode(s.space, { automationRunId: ctx.automationRunId, nodeId: ctx.nodeId, kind: "fix" });
@@ -307,6 +317,7 @@ async function launch(f: Fix, pull: GhPull): Promise<Result> {
     if (state === "escalated" || (took && state === "failed")) await sayFixStop(f, done);
     // A round that was taken gives its answers back; a refused quota puts them off (`deferAnswers`).
     await (took ? settleAnswers : deferAnswers)(s, done, f.answered.map((a) => a.question.id));
+    if (reason === "daily_cap") await sayFixCapped(f, done);
     return answer(done);
   };
   const refused = await claimGhQuota(s.space, {
