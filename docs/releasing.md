@@ -54,9 +54,9 @@ then: cut v0.6.0 from main, make it the default branch, delete the branch v0.5.0
 - A patch release (`0.5.1`) is its own branch `v0.5.1`, cut from the tag `v0.5.0`
   (`git push origin 'refs/tags/v0.5.0^{commit}:refs/heads/v0.5.1'`), released the same way. Merge
   `main` into the current version branch afterwards so the fix is not lost.
-- CI checks pull requests into a version branch and pushes to it (`.github/workflows/ci.yml`). The
+- CI checks pull requests into a version branch and its merge groups (`.github/workflows/ci.yml`). The
   release pull request, this repository's default branch into `main`, checks nothing of its own (scope mode skip),
-  because its head already carries the version branch's push run; step 2 below is the full check.
+  because its head already passed the version branch's merge queue; step 2 below is the full check.
   Any other pull request into `main`, a patch branch's included, is checked.
 
 ## Pre-releases
