@@ -2,7 +2,7 @@
 // conformance, the `_meta.claudeCode.options` it sends, tokens off argv, the runs that stay on
 // `cli`, a missing pinned CLI, approvals (computer runs: acp-computer.test.ts). No real adapter,
 // CLI or network.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -666,6 +666,95 @@ describe("approvals", () => {
   ])("%s is still refused, never asked (#387)", async (_name, command) => {
     const p = permissions(true);
     await run(harness({ approvals: "auto", permissions: p }), request({ turn: bashTurn(command, "reject-once"), request: { autonomy: true } }));
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog).toEqual([]);
+  });
+
+  // #446: a file change is judged by its target, resolved, never by its text.
+  /** A work folder with the settings folder in it, and links into it from ordinary-looking names. */
+  const linked = (() => {
+    const root = mkdtempSync(join(tmpdir(), "polvo-claude-acp-446-"));
+    const work = join(root, "work");
+    mkdirSync(join(work, SETTINGS), { recursive: true });
+    mkdirSync(join(work, "docs"));
+    symlinkSync(join("..", SETTINGS), join(work, "docs", "cfg"));
+    symlinkSync(join(SETTINGS, "settings.json"), join(work, "notes.md"));
+    return { root, work };
+  })();
+  afterAll(() => rmSync(linked.root, { recursive: true, force: true }));
+
+  /**
+   * A Write, Edit or NotebookEdit as adapter 0.112.0 sends it to a client without patches: the
+   * `tool_call`, then its permission request with the whole call again (`permissionToolCall`),
+   * expecting `option`.
+   */
+  const fileTurn = (tool: "Write" | "Edit" | "NotebookEdit", input: Record<string, unknown>, option: string) => {
+    const path = String(input.file_path ?? input.notebook_path);
+    const text = tool === "Write" ? input.content : input.new_string;
+    const call = {
+      toolCallId: "f1",
+      title: tool === "NotebookEdit" ? tool : `${tool} ${path}`,
+      kind: tool === "NotebookEdit" ? "other" : "edit",
+      rawInput: input,
+      ...(tool === "NotebookEdit"
+        ? { content: [] }
+        : {
+            content: [{ type: "diff", path, oldText: tool === "Edit" ? input.old_string : null, newText: text }],
+            locations: [{ path }],
+          }),
+    };
+    return [
+      { update: { sessionUpdate: "tool_call", status: "pending", ...call, _meta: { claudeCode: { toolName: tool } } } },
+      {
+        permission: {
+          toolCall: { ...call, name: tool, status: "pending" },
+          options: [
+            { optionId: "allow-once", name: "Allow", kind: "allow_once" },
+            { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+            { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+          ],
+        },
+        expectOption: option,
+        onAllow: [],
+        onReject: [],
+      },
+      { stop: "end_turn" },
+    ];
+  };
+  const page = `# Where agents keep settings\n\nClaude reads \`${SETTINGS}/settings.json\` and \`${SETTINGS}/\` hooks.\n`;
+
+  it.each([
+    ["a write of a page that names the settings folder", "Write", { file_path: "docs/agents.md", content: page }],
+    ["an edit whose new text names it", "Edit", { file_path: "docs/agents.md", old_string: "x", new_string: page }],
+    ["an edit whose old text names it", "Edit", { file_path: "docs/agents.md", old_string: page, new_string: "x" }],
+    ["a notebook cell that names it", "NotebookEdit", { notebook_path: "docs/a.ipynb", cell_id: "c1", new_source: page, edit_mode: "replace" }],
+  ] as const)("%s is allowed on a gate-approved run (#446)", async (_name, tool, input) => {
+    const p = permissions(false);
+    const at = { ...input, [tool === "NotebookEdit" ? "notebook_path" : "file_path"]: join(linked.work, String(Object.values(input)[0])) };
+    await run(harness({ approvals: "auto", permissions: p }), request({ turn: fileTurn(tool, at, "allow-once"), request: { autonomy: true, workdir: linked.work } }));
+    expect(p.asked).toEqual([]);
+    expect(p.allowedLog.map((r) => r.input)).toEqual([at]);
+  });
+
+  it("a wiki page in the shared folder that names the settings folder is allowed without a question (#446)", async () => {
+    const shared = join(linked.root, "shared");
+    mkdirSync(join(shared, "context"), { recursive: true });
+    const p = permissions(false);
+    const input = { file_path: join(shared, "context", "agents.md"), content: page };
+    await run(harness({ permissions: p }), request({ turn: fileTurn("Write", input, "allow-once"), request: { knowledgeDir: shared, workdir: linked.work } }));
+    expect(p.asked).toEqual([]);
+  });
+
+  it.each([
+    ["a write into it", "Write", () => ({ file_path: join(linked.work, SETTINGS, "settings.json"), content: "{}" })],
+    ["a write by a relative path", "Write", () => ({ file_path: `${SETTINGS}/settings.json`, content: "{}" })],
+    ["a write through ..", "Write", () => ({ file_path: join(linked.work, "docs", "..", SETTINGS, "settings.json"), content: "{}" })],
+    ["a write through a linked folder", "Write", () => ({ file_path: join(linked.work, "docs", "cfg", "settings.json"), content: "{}" })],
+    ["a write through a linked file", "Write", () => ({ file_path: join(linked.work, "notes.md"), content: "{}" })],
+    ["an edit through a linked folder", "Edit", () => ({ file_path: "docs/cfg/settings.json", old_string: "a", new_string: "b" })],
+  ] as const)("%s of the settings folder is still refused, never asked (#446)", async (_name, tool, input) => {
+    const p = permissions(true);
+    await run(harness({ approvals: "auto", permissions: p }), request({ turn: fileTurn(tool, input(), "reject-once"), request: { autonomy: true, workdir: linked.work } }));
     expect(p.asked).toEqual([]);
     expect(p.allowedLog).toEqual([]);
   });

@@ -130,7 +130,9 @@ the checkout:
   path). A change whose path names a control file (`.codex`, `.claude/`, and the like) is still
   refused, inside memory too, and so is a request too big to read whole; text that only mentions
   one (a note's content, an edit's old and new text, a `gh` comment's body or title, a `git commit`
-  message) does not count (#365, #387). A read run may not write at all.
+  message) does not count (#365, #387). The path counts where it lands: one that reaches a control
+  folder through a link or a `..` is refused like the folder itself, and so is a path polvo cannot
+  follow (#446). A read run may not write at all.
 
 The file tools give an agent no way into another agent's folder. A computer run has a shell and
 runs as the space's user, as every agent of the space does, so it can reach every agent's folder of

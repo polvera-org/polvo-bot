@@ -113,7 +113,8 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 2. a summary or untrusted run → reject;
 3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
 4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
-   or the run's folder → reject (a string check, nothing more). It reads paths, keys, patch
+   or the run's folder → reject (a string check, nothing more, in any case: macOS's default file
+   system takes an upper-case spelling for the same folder). It reads paths, keys, patch
    headers and commands at any depth, never the text of a change (`TEXT_END` keys and the
    profile's own `textKeys`, such as agy's `Target` and `Replacement`); a request too deep or too
    big to read whole is refused. Two exceptions, for a control file only, never the run's folder
@@ -137,18 +138,31 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    word of its own (`-o'.claude/x'` names `.claude/x`). So a comment's body or a commit's message
    may name a control file, while every path the command names is still read; a line it cannot
    split is read as text, as before;
-5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
+5. any request but an `execute` call whose path lands in a control file or the run's folder once
+   resolved → reject (#446, `landsAt`): each path is resolved against `req.workdir` (`~` against
+   `req.home`) part by part as the kernel opens it, every link followed (the last one too, so a
+   write to a link that points into the folder counts; a link before a `..` first), and what does
+   not exist yet kept as written until a `..` steps back to a folder that does. The path is also
+   read with its `..` folded first, as a tool that cleans the string before it opens the file
+   would, and its links followed: either reading landing there refuses. A path polvo cannot
+   follow (a loop, more than 40 links, a folder it may not read) is refused too. Only paths are
+   resolved, never the text of a change; a path it cannot resolve (another URI scheme) is left to
+   the string check above. It reads the disk when the request comes, so a link the agent changes
+   after the answer is not seen. A hard link to a control file, and a bind mount or any other
+   mount of one, cannot be seen by walking a path: the run user and the sandbox are the wall, this
+   check is not;
+6. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,
    falls through. Lexical, nothing read from disk, so the link in the checkout
    (`.polvo/memory/<agent>/`) is not mapped and still asks;
-6. no `RunPermissions` service → reject;
-7. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
+7. no `RunPermissions` service → reject;
+8. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
    model-proxy route, for a run with its own non-root user, unless the plugin declares
    `ownLoginAutonomy`: then the engine's gate is asked for `auto` too and only `req.autonomy`
    counts) → allow,
    recorded with `RunPermissions.allowed`;
-8. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
+9. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
 
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
 (none offered: `cancelled`). Never an "always" option, never by option id.
@@ -159,7 +173,9 @@ a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`
 the harness reports `capabilities.unaskedWrites` so the engine knows; a summary run with
 `permission: "edit"`, the engine's guarded ask, starts, and the order above refuses its every request),
 and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
-`edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
+`edit`, `delete` or `move`; not a polvo tool) whose path names a control file (the profile's or
+Claude's settings folder, as for a request) or lands in one once resolved (as in step 5, #446),
+or a change in a
 read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed
 with `ok: false` first). Paths only:
 `locations[].path`, the diff's path and the profile's `unaskedWrites.paths` — never the new

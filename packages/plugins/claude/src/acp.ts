@@ -222,6 +222,8 @@ export function claudeAcpProfile(o: ClaudeAcpProfileOptions): AcpProfile {
     cost: (update) => costAmount(update),
     // `.claude/**` edits are denied by rule; `.mcp.json` is inert with `settingSources: []`.
     controlFiles: [],
+    // NotebookEdit's new cell text (#446): `source` reads as a path to the bridge's key rules.
+    textKeys: ["new_source"],
     auth: {
       env: (a) => authEnv(toClaudeAuth(a)),
       metered: (a) => isApiKeyAuth(toClaudeAuth(a)),
