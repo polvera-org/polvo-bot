@@ -48,6 +48,21 @@ export interface BundleDepsRequest {
    * it gets `skills`. Nothing in the graph is swapped for it.
    */
   mainAgent: boolean;
+  /**
+   * False: a look, not a write (the update preview). Finds the agents already in the space the way
+   * an install would, and creates nothing. Default true.
+   */
+  install?: boolean;
+}
+
+/**
+ * What `bundleDeps` found or installed: agent ids by bundle key. `deleted`: keys whose agent the
+ * owner deleted, by the agent's name. Such an agent is left deleted (only the owner's own add from
+ * the Market brings it back, #100), so its key has no id in `agents`.
+ */
+export interface BundleDepsResult {
+  agents: Record<string, string>;
+  deleted?: Record<string, string>;
 }
 
 export interface AutomationsDeps {
@@ -62,13 +77,11 @@ export interface AutomationsDeps {
   graceMs?: number;
   /**
    * Installs the agents and skills a bundled automation needs and answers with the installed
-   * agents' ids by bundle key. Owned by whoever installs bundled agents (`apps/api`). Default:
-   * no install; agents already in the space are found by their source key.
+   * agents' ids by bundle key. Owned by whoever installs bundled agents (`apps/api`). It never
+   * creates an agent the owner deleted: it names it in `deleted`. Default: no install; agents
+   * already in the space are found by their source key, oldest first.
    */
-  bundleDeps?: (
-    space: SpaceRef,
-    req: BundleDepsRequest,
-  ) => Promise<{ agents: Record<string, string> }>;
+  bundleDeps?: (space: SpaceRef, req: BundleDepsRequest) => Promise<BundleDepsResult>;
   /** Test hook, passed to the runner. */
   onTransition?: (t: Transition) => void;
   /** A trigger's `arm` that takes longer fails. Default `PLUGIN_DEADLINE_MS["trigger.arm"]` (10 s). */

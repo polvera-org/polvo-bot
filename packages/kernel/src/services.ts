@@ -381,7 +381,10 @@ export interface Redactor {
 // --- bundled agents, managed workspaces, sandbox (contract G2, G3, G8; design §5.1) ---------
 
 export interface BundledAgentService {
-  /** Installs the plugin's bundled agent if missing; returns its id. Idempotent (agents_source_uq). */
+  /**
+   * Installs the plugin's bundled agent if missing; returns its id. Idempotent (agents_source_uq).
+   * One the owner deleted is not installed again: it throws, saying so (#100).
+   */
   ensure(space: SpaceRef, q: { pluginId: string; key: string }): Promise<{ agentId: string }>;
 }
 

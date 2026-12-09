@@ -387,10 +387,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const automations = createAutomations({
     kernel: () => kernel,
     log: log.child({ area: "automations" }),
-    bundleDeps: async (space, req) => {
-      const fromCatalog = await market.bundleDeps(space, req);
-      return { agents: await installPluginBundleDeps(kernel, space, req, fromCatalog.agents) };
-    },
+    bundleDeps: async (space, req) => installPluginBundleDeps(kernel, space, req, await market.bundleDeps(space, req)),
     ...opts.automations,
   });
   kernel = createKernel({
@@ -478,9 +475,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       createBundledAgents(
         kernel,
         // Asked by a plugin's tool: a core agent it adds joins the team under the main agent.
-        async (space, key) =>
-          (await market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] }, { forPlugin: true }))
-            .agents[key],
+        (space, key) => market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] }, { forPlugin: true }),
       ),
     );
 

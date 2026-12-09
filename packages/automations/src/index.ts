@@ -12,6 +12,7 @@ export {
   type Automations,
   type AutomationsDeps,
   type BundleDepsRequest,
+  type BundleDepsResult,
   type BundledView,
   type InstanceInput,
   type InstanceView,
@@ -19,7 +20,7 @@ export {
   type RunDetail,
   type UpdatePreview,
 } from "./automations.js";
-export { AutomationError, type AutomationErrorCode } from "./errors.js";
+export { AutomationError, deletedAgentsMessage, type AutomationErrorCode } from "./errors.js";
 
 // Graph: validation and what a graph says about its automation.
 export {
@@ -151,6 +152,7 @@ export {
   isParamSlot,
   renderParams,
   sourceStatus,
+  agentKeysIn,
   withAgentIds,
   type BundledEntry,
   type SourceStatus,

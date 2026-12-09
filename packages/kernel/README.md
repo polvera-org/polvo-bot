@@ -537,7 +537,7 @@ The seams between packages. The engine provides them; everyone else consumes the
 | `Intake` | `ChannelIntake` | `receive` (channel plugins), `listen` (triggers) |
 | `Audit` | `AuditLog` | `write` |
 | `Redact` | `Redactor` | `redact`, `redactJson`, `isSensitivePath` |
-| `BundledAgents` | `BundledAgentService` | `ensure(space, { pluginId, key })`: installs a bundled agent if missing and returns its id (provided by the host) |
+| `BundledAgents` | `BundledAgentService` | `ensure(space, { pluginId, key })`: installs a bundled agent if missing and returns its id (provided by the host). One the owner deleted is not installed again: it throws, naming the agent and the Market (#100) |
 | `ManagedWorkspaces` | `ManagedWorkspaceService` | `ensure`, `remove`, `commitFix`, `publishFix`, `discardFix`: plugin-owned workspaces and untrusted fix branches |
 | `Sandbox` | `SandboxService` | `available`, `exec`, `dropCache`: runs repository check commands as an untrusted slot user |
 | `RunNetwork` | `RunNetworkService` | For a host-side tool: `network(space, runId)` is the live run's network policy (`on` or `off`) and `profile(space, runId)` its profile; both null outside a live run. Read with `services.maybe` |
