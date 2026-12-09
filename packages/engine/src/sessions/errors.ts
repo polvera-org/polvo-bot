@@ -23,6 +23,17 @@ export function shortReason(detail: string): string {
 }
 
 /**
+ * A failure's reason as the owner reads it: the error's message, redacted, without its class name
+ * ("EngineError: "); logs keep the whole error. A thrown non-error is described as it is.
+ */
+export function plainReason(
+  err: unknown,
+  redactor: Pick<SecretRedactor, "redact" | "redactError">,
+): string {
+  return err instanceof Error ? redactor.redact(err.message) : redactor.redactError(err);
+}
+
+/**
  * Turns a `@polvo/workspaces` refusal into the engine's typed error, with the refusal as its
  * cause (logs keep it; a response body never does). Other errors pass through.
  */

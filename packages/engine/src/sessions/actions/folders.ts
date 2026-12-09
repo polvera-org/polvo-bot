@@ -19,7 +19,7 @@ import type { Workspaces } from "@polvo/workspaces";
 
 import type { SpaceRuntime } from "../../core/context.js";
 import { EngineError } from "../../core/errors.js";
-import { asEngineError, shortReason } from "../errors.js";
+import { asEngineError, plainReason, shortReason } from "../errors.js";
 import { effectiveBase } from "../folders-of.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import { changed, load, need } from "./ctx.js";
@@ -72,7 +72,7 @@ export async function prepareWorkspace(
     return setWorkspaceStatus(space, workspace.id, "ready");
   } catch (err) {
     const shown = asEngineError(err, c.redactor);
-    const detail = c.redactor.redactError(shown);
+    const detail = plainReason(shown, c.redactor);
     c.d.log.warn({ workspaceId, err: shown }, "workspace clone failed");
     return setWorkspaceStatus(
       space,
@@ -116,7 +116,7 @@ export async function fetchBase(
     c.state.fetchedAt.set(workspace.id, Date.now());
     return null;
   } catch (err) {
-    const detail = c.redactor.redactError(err);
+    const detail = plainReason(asEngineError(err, c.redactor), c.redactor);
     c.d.log.warn({ workspaceId: workspace.id, err }, "could not fetch the folder's base");
     return shortReason(detail);
   }

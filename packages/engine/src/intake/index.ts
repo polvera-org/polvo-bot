@@ -24,6 +24,7 @@ import type { Thread } from "@polvo/db";
 import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import type { EngineRuns, FinishedRun } from "../runs/index.js";
+import { plainReason } from "../sessions/errors.js";
 import type { EngineThreads, WorkDecision } from "../threads/service.js";
 
 export interface EngineIntake extends ChannelIntake {
@@ -305,7 +306,7 @@ export function createIntake(d: {
     try {
       threadId = await threadFor(space, msg);
     } catch (err) {
-      return answer(`That could not be started: ${redactor.redactError(err)}`);
+      return answer(`That could not be started: ${plainReason(err, redactor)}`);
     }
     if (!threadId) return answer("No agent is set up to answer here yet.");
     const chat = threadId;
@@ -348,7 +349,7 @@ export function createIntake(d: {
       });
       if (sent.kind === "queued") await answer("Queued. It starts when the current run ends.");
     } catch (err) {
-      await answer(`That could not be started: ${redactor.redactError(err)}`);
+      await answer(`That could not be started: ${plainReason(err, redactor)}`);
     }
   }
 

@@ -26,7 +26,7 @@ import type { SpaceRef } from "@polvo/kernel";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import { Tasks } from "../core/util.js";
-import { asEngineError } from "../sessions/errors.js";
+import { asEngineError, plainReason, shortReason } from "../sessions/errors.js";
 import type { ProposalCtx, ProposalOps } from "./ctx.js";
 import { mustRow, onChanged, recorder } from "./ctx.js";
 import { approveFromCard, approveStack, decide, openUnasked, pinOf } from "./decide.js";
@@ -104,6 +104,7 @@ export function createProposals(d: ProposalDeps) {
     listeners: new Set(),
     record: recorder(audit),
     redactErr: (err: unknown) => redactor.redactError(asEngineError(err, redactor)),
+    reasonOf: (err: unknown) => shortReason(plainReason(asEngineError(err, redactor), redactor)),
     actorOf: (by: ProposalActor): AuditActor =>
       by.kind === "owner" ? { kind: "owner", ref: by.userId } : { kind: "agent", ref: by.agentId },
     ops,
