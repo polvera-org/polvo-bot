@@ -51,6 +51,8 @@ import {
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
+import { creatorOf } from "../../agent-autonomy.js";
+import type { AgentCreator } from "../../agent-autonomy.js";
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
@@ -290,8 +292,11 @@ async function audit(deps: ApiDeps, req: FastifyRequest, action: string, target:
   await deps.kernel.services.maybe(Audit)?.write(spaceOf(req), { actor: { kind: "owner", userId: userOf(req).id }, action, target, detail });
 }
 
-/** Switches a repo's managed automations to `next` (contract §1.2). */
-async function applySwitches(deps: ApiDeps, space: SpaceRef, fullName: string, next: GithubRepoSettings): Promise<void> {
+/**
+ * Switches a repo's managed automations to `next` (contract §1.2). `by`: the person switching, so
+ * the reviewer or fixer the routine brings follows their rule for working without asking (#390).
+ */
+async function applySwitches(deps: ApiDeps, space: SpaceRef, fullName: string, next: GithubRepoSettings, by: AgentCreator): Promise<void> {
   const a = deps.automations;
   const params = paramsOf(fullName, next);
   const want = KEY_OF[presetOf(next)];
@@ -300,8 +305,8 @@ async function applySwitches(deps: ApiDeps, space: SpaceRef, fullName: string, n
     await a.setEnabled(space, v.automation.id, false);
   if (!want) return;
   let target = list.find((v) => v.automation.sourceKey === want) ?? null;
-  if (!target) target = await a.installInstance(space, { pluginId: PLUGIN, key: want, instance: fullName, params });
-  else if (JSON.stringify(target.params) !== JSON.stringify(params)) target = await a.updateInstanceParams(space, target.automation.id, params);
+  if (!target) target = await a.installInstance(space, { pluginId: PLUGIN, key: want, instance: fullName, params, by });
+  else if (JSON.stringify(target.params) !== JSON.stringify(params)) target = await a.updateInstanceParams(space, target.automation.id, params, { by });
   if (!target.automation.enabled) await a.setEnabled(space, target.automation.id, true);
 }
 
@@ -435,7 +440,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
       const conn = await guarded(() => controlOf(deps).connection(space, { needs: WRITE_CONTENTS }));
       if (conn.status === "insufficient_scopes") throw conflict(NO_PUSH, { fix: conn.fix });
     }
-    await applySwitches(deps, space, fullName, next);
+    await applySwitches(deps, space, fullName, next, await creatorOf(req));
     await audit(deps, req, "github.repo.update", fullName, { preset: presetOf(next), patch: req.body });
     return oneRepo(deps, space, fullName);
   });
@@ -473,7 +478,7 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
       const fullName = fullNameOf(req.params);
       const rel = relevantOf((await managedByRepo(deps.automations, space)).get(fullName) ?? []);
       if (!rel?.customised) throw conflict(NO_EDITS);
-      await deps.automations.resetInstance(space, rel.automation.id);
+      await deps.automations.resetInstance(space, rel.automation.id, { by: await creatorOf(req) });
       await audit(deps, req, "github.automation.reset", fullName, { automationId: rel.automation.id });
       return oneRepo(deps, space, fullName);
     },

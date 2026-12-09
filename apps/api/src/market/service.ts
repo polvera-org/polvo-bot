@@ -34,6 +34,7 @@ import {
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, liveEdges, rehashAgent, versionNewer } from "./hashes.js";
 import { drawLeadLines, installAgent, installSkill, removeRecord, unattendedAutonomy } from "./install.js";
+import type { NewAgentAutonomy } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -78,10 +79,15 @@ export interface Market {
    * no bundled lead gets the catalog lead, made the main agent as setup does; a lead the owner
    * already has is left as it is (its Can lead and direct chat are the owner's). The main agent,
    * when there is one, gets `skills`.
+   *
+   * "Work without asking" on each agent it creates (#390): `req.by`, the person whose act it is (a
+   * routine's install, update or reset, a plugin switched on), decides it as a Market add does
+   * (`autonomyByDefault`, audited in the same transaction); with no person it is off. Only
+   * `forPlugin` (GitHub's tools, `BundledAgents.ensure`) keeps `unattendedAutonomy`.
    */
   bundleDeps(
     space: SpaceRef,
-    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean },
+    req: { pluginId: string; key: string; agents: string[]; skills: string[]; mainAgent?: boolean; by?: AgentCreator },
     o?: { forPlugin?: boolean },
   ): Promise<{ agents: Record<string, string> }>;
   /**
@@ -221,7 +227,8 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           if (r.created && on) await auditAutonomy(tx, deps, o.by.userId, r.agent.id, true, null);
         }
       });
-      for (const k of set.automations) await deps.automations.install(space, src.plugin, k);
+      // The person adding it: a lead a routine needs comes in as their act too (`bundleDeps`).
+      for (const k of set.automations) await deps.automations.install(space, src.plugin, k, { by: o.by });
       const after = await installed(c, space);
       const added: MarketChange[] = [];
       const push = (kind: "agent" | "skill" | "automation", k: string) => {
@@ -413,6 +420,16 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
 
     async bundleDeps(space, req, o = {}) {
       const result: Record<string, string> = {};
+      const by = o.forPlugin ? undefined : req.by;
+      // A catalog agent names no harness ("polvo picks"): the person whose act it is decides.
+      const on = by ? autonomyByDefault(deps, space, null, by) : false;
+      const autonomy: NewAgentAutonomy = o.forPlugin ? unattendedAutonomy : () => on;
+      /** Installs `k` from the catalog; a new agent turned on is audited as `by`'s, in this transaction. */
+      const add = async (tx: AgentOps, k: string) => {
+        const r = await installAgent(tx, core, k, autonomy);
+        if (r.created && by && on) await auditAutonomy(tx, deps, by.userId, r.agent.id, true, null);
+        return r;
+      };
       await inAgentsTx(space, async (tx) => {
         for (const k of req.skills) if (core.skills.has(k)) await installSkill(tx, core, k);
         /** Core agents this call created: a plugin's join the team under the main agent. */
@@ -423,7 +440,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             // `core/lead` is the space's main agent: the routine asks it, and none is installed.
             result[k] = main.id;
           } else if (core.agents.has(k)) {
-            const r = await installAgent(tx, core, k, unattendedAutonomy);
+            const r = await add(tx, k);
             result[k] = r.agent.id;
             if (r.created) created.push(r.agent.id);
           } else {
@@ -442,7 +459,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
           // lead or direct chat turned off: why the space has no main agent) is never changed by
           // adding a routine: the step then fails with NO_MAIN_AGENT, and the routine says so.
           if (!main && leadKey && core.agents.has(leadKey) && !(await tx.findAgentBySource(core.plugin, leadKey))) {
-            const made = await installAgent(tx, core, leadKey, unattendedAutonomy);
+            const made = await add(tx, leadKey);
             if (made.created) {
               await makeMainIn(tx, made.agent);
               main = made.agent;

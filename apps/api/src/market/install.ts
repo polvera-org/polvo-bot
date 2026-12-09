@@ -49,12 +49,13 @@ export async function installSkill(tx: AgentOps, src: Source, key: string): Prom
 export type NewAgentAutonomy = (src: Source, e: BundledAgent) => boolean;
 
 /**
- * The setting of an agent added as a routine's or a plugin tool's need (`bundleDeps`,
- * `BundledAgents`): a routine install or reset and a plugin enable still use it, whoever did them,
- * so a member's routine install can still add a core chat agent with it on and no audit row. Kept
- * as it was before #372: on for a core agent with direct chat, off for a plugin's own. Making these
- * paths follow `autonomyByDefault` is #390. A person's Market add, copy and setup use
- * `autonomyByDefault`.
+ * The setting of a core agent a plugin's tool asks for (`BundledAgents.ensure`, `bundleDeps` with
+ * `forPlugin`): GitHub's review and fix tools bringing Vero and Ayan. Nobody is asked there, so no
+ * audit row. Kept as it was before #372: on for a core agent with direct chat, off for a plugin's
+ * own; the owner switched GitHub on (decision on #390), and GitHub's runs are untrusted, which
+ * never work without asking. Everything else follows `autonomyByDefault` with the acting person: a
+ * Market add, copy and setup, and since #390 a routine's install, update or reset and a plugin
+ * switched on (with no person behind it, off).
  */
 export const unattendedAutonomy: NewAgentAutonomy = (src, e) => src.plugin === MARKET_PLUGIN && e.directChat;
 

@@ -1,7 +1,7 @@
 // The GitHub screen's contract (§1, `docs/plans/health-github.contract.md`), live: the real GitHub
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
-import { addMember, getAutomation, listAudit, listMembers, schemaNameForSpace, updateAutomation } from "@polvo/db";
+import { addMember, getAutomation, listAgents, listAudit, listMembers, schemaNameForSpace, updateAutomation } from "@polvo/db";
 import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, seeGhPr } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
@@ -148,6 +148,13 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(on.settings).toMatchObject({ autoReview: true, autoFix: false });
     expect(on.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewPrs, custom: false });
     const reviewId = on.automation!.automationId;
+    // The reviewer the routine brings comes in as the owner's act: on, audited in its transaction (#390).
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+    const reviewer = (await listAgents(space)).find((x) => x.sourceKey === GITHUB_BUNDLE_KEYS.reviewer)!;
+    expect(reviewer.autonomy).toBe(true);
+    expect(await listAudit(space, { action: "agent.autonomy", target: reviewer.id })).toEqual([
+      expect.objectContaining({ actorKind: "owner", detail: { on: true, harness: null } }),
+    ]);
 
     const tuned = githubRepoSchema.parse(await web.updateGithubRepo(APP, { reviewsPerDay: 7 }));
     expect(tuned.settings.reviewsPerDay).toBe(7);

@@ -24,6 +24,7 @@ import type { PluginActionResult, PluginDto, PluginDtoOutput, PluginHealth, Sett
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
+import { creatorOf } from "../../agent-autonomy.js";
 import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { harnessInstallDto, harnessSignInDto } from "../../dto/map.js";
@@ -359,7 +360,8 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
         detail: deps.redactor.redactJson(change),
       });
     }
-    if (b.enabled === true) await deps.kernel.enable(space.id, id);
+    // The routines switching it on brings, and their agents, are this person's act (#390).
+    if (b.enabled === true) await deps.kernel.enable(space.id, id, { by: await creatorOf(req) });
     if (b.enabled === false) await deps.kernel.disable(space.id, id);
     // A switch or a settings save changes what the check would say: check again while it is on.
     const on = deps.kernel.status(space.id).find((s) => s.pluginId === id)?.enabled ?? false;
