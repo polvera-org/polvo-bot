@@ -31,15 +31,34 @@ import {
 const chowns = vi.hoisted(() => new Map<string, { uid: number; gid: number }>());
 /** Every mode set by path, in order: what a folder was while the next file was written. */
 const chmods = vi.hoisted(() => [] as { path: string; mode: number }[]);
+/**
+ * The files given to another uid, by inode and change time (the mocked chown changes neither): a
+ * file made again at the same path, even on a reused inode, is the host's.
+ */
+const given = vi.hoisted(() => new Set<string>());
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const fileOf = async (path: string) => {
+    const st = await fs.lstat(path, { bigint: true });
+    return `${st.dev}:${st.ino}:${st.ctimeNs}`;
+  };
   return {
     ...fs,
-    chown: (path: string, uid: number, gid: number) => {
+    chown: async (path: string, uid: number, gid: number) => {
       chowns.set(path, { uid, gid });
-      return Promise.resolve();
+      const file = await fileOf(path);
+      if (uid !== (process.getuid?.() ?? 0)) given.add(file);
+      else given.delete(file);
     },
-    chmod: (path: string, mode: number) => {
+    // As the kernel does for a host without CAP_FOWNER (the workspace container, #478): only a
+    // file's owner may change its mode, so a chmod after the chown to the run user is refused.
+    chmod: async (path: string, mode: number) => {
+      if (given.has(await fileOf(path)))
+        return Promise.reject(
+          Object.assign(new Error(`EPERM: operation not permitted, chmod '${path}'`), {
+            code: "EPERM",
+          }),
+        );
       chmods.push({ path, mode });
       return fs.chmod(path, mode);
     },
@@ -47,7 +66,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const HOST_UID = process.getuid?.() ?? 0;
-const RUN_AS = { uid: 61001, gid: process.getgid?.() ?? 0 };
+/** Another uid than the host's, whatever user the tests run as. */
+const RUN_AS = { uid: HOST_UID === 61001 ? 61002 : 61001, gid: process.getgid?.() ?? 0 };
 const MCP = {
   name: "polvo" as const,
   url: "http://127.0.0.1:4410/mcp",

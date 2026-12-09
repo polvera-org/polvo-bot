@@ -131,7 +131,9 @@ const quiet: Logger = {
 
 /**
  * Gives `path` its owner and mode: the run user's (`run`) or the host's, always in the run's
- * group. The owner first, so a mode's setgid bit is not cleared by the chown.
+ * group. The host's: the owner first, so a mode's setgid bit is not cleared by the chown. The run
+ * user's (files only, no setgid bit): the mode first, since the host has no CAP_FOWNER (the
+ * workspace container) and may not change the mode of a file it no longer owns (#478).
  */
 async function own(
   path: string,
@@ -139,8 +141,13 @@ async function own(
   mode: number,
   owner: "run" | "host",
 ): Promise<void> {
-  if (req.runAs && typeof process.getuid === "function")
-    await chown(path, owner === "run" ? req.runAs.uid : process.getuid(), req.runAs.gid);
+  if (!req.runAs || typeof process.getuid !== "function") return chmod(path, mode);
+  if (owner === "run") {
+    await chmod(path, mode);
+    await chown(path, req.runAs.uid, req.runAs.gid);
+    return;
+  }
+  await chown(path, process.getuid(), req.runAs.gid);
   await chmod(path, mode);
 }
 
