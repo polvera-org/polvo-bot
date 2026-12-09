@@ -53,12 +53,13 @@ export type NewAgentAutonomy = (src: Source, e: BundledAgent) => boolean;
 
 /**
  * The setting of a core agent a plugin's tool asks for (`BundledAgents.ensure`, `bundleDeps` with
- * `forPlugin`): GitHub's review and fix tools bringing Vero and Ayan. Nobody is asked there, so no
+ * `forPlugin`): GitHub's review tool bringing Vero (`core/wren`). Nobody is asked there, so no
  * audit row. Kept as it was before #372: on for a core agent with direct chat, off for a plugin's
  * own; the owner switched GitHub on (decision on #390), and GitHub's runs are untrusted, which
  * never work without asking. Everything else follows `autonomyByDefault` with the acting person: a
  * Market add, copy and setup, and since #390 a routine's install, update or reset and a plugin
- * switched on (with no person behind it, off).
+ * switched on (with no person behind it, off). GitHub's fixer (Ayan, `core/bram`) comes in through
+ * its routine, so it follows the acting person's rule too.
  */
 export const unattendedAutonomy: NewAgentAutonomy = (src, e) => src.plugin === MARKET_PLUGIN && e.directChat;
 
@@ -67,7 +68,7 @@ export const unattendedAutonomy: NewAgentAutonomy = (src, e) => src.plugin === M
  * whose act it is (a routine's install, update or reset, a plugin switched on), decides "Work
  * without asking" as a Market add does (`autonomyByDefault`; a catalog agent names no harness), and
  * a new agent turned on is audited as theirs in the same transaction. No person: off. "plugin tool"
- * (`BundledAgents.ensure`, GitHub's tools): `unattendedAutonomy`, no audit row.
+ * (`BundledAgents.ensure`, GitHub's review tool): `unattendedAutonomy`, no audit row.
  */
 export function bundledAgentInstaller(
   deps: Pick<ApiDeps, "kernel" | "redactor">,

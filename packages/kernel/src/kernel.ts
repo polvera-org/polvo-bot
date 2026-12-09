@@ -53,11 +53,6 @@ export interface EventBus {
 }
 
 /**
- * Kernel events are notifications, never the source of truth: write the row first, then emit.
- * Plugins may add keys by declaration merging (`declare module "@polvo/kernel"`). Every payload
- * carries `spaceId`.
- */
-/**
  * A person whose act something else follows from: who they are, and whether they own the space.
  * Agents such an act brings in work without asking only when the space's owner acted (#390).
  */
@@ -66,6 +61,11 @@ export interface ActingPerson {
   owner: boolean;
 }
 
+/**
+ * Kernel events are notifications, never the source of truth: write the row first, then emit.
+ * Plugins may add keys by declaration merging (`declare module "@polvo/kernel"`). Every payload
+ * carries `spaceId`.
+ */
 export interface KernelEvents {
   /** `by`: the person who switched it on, when a person did (#390). */
   "plugin.enabled": { spaceId: string; pluginId: string; by?: ActingPerson };
