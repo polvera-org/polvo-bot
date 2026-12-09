@@ -49,6 +49,17 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   polvo's, 2770: the run's group writes there, and Codex's own lock and compare-and-save keep two
   runs of a space from losing each other's refresh. A sign-in leaves it 2750 again until the next
   run; an install from before this is mended by its next run.
+- **Who can change the stored login.** Every run of the space, not only Codex's, runs as the same
+  run user and group. Before, such a run could already read the stored login and rewrite it in place
+  (it owns the file). With the folder 2770 it can now also delete it, rename another file (another
+  ChatGPT account's login, say) over it, and plant files or links beside it. Another space's runs
+  still cannot enter (`codex/` and the state folder are polvo's 2750 in the space's own group).
+  Host-side code never follows what a run leaves there: the sign-in's copy sets owner and mode on
+  its open file and stores nothing if its temp file was replaced by then
+  (`engine/src/harness-login/file.ts`); the stored-login check, the health record and sign-out use
+  `lstat`, `rm` and `find -P`. Under Sandcrab isolation the sandbox runs as the run's uid and gid
+  with the state folder mounted read-write (`launcher-sandcrab/src/map.ts` `userOf`), so the group
+  write works there too.
 - **Folders.** HOME is `<runDir>/codex-user`, empty and removed with the run. `CODEX_HOME` is
   `<stateDir>/codex/home`, kept for resume (sessions, sqlite state, logs). Treat it as secret: its
   log database holds token-shaped strings (spike 3, finding 5). Without a `stateDir`, `CODEX_HOME`
