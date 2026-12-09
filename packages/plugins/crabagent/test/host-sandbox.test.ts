@@ -23,12 +23,14 @@ import {
   CRABAGENT_DEFAULT_BACKEND,
   CRABAGENT_KEY_ENV,
   CRABAGENT_SETTLE_MS,
+  CRABAGENT_SKILLS_STATE_DIR,
   CRABAGENT_STATE_DIR,
   NO_MODEL_PROXY,
   NO_RUN_USER,
   PROBE_KEY,
   crabagentProfile,
   crabagentSettleMs,
+  crabagentSkillsRoot,
   type CrabagentProfileOptions,
 } from "../src/profile.js";
 import { API_KEY, BASH_CALL, harness, options, permissionFor, permissions, say } from "./support.js";
@@ -128,6 +130,23 @@ describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)"
     // crabagent's own check stays too: its file tools refuse the mirror by path.
     const opened = fakeAcpRecord(req).find((m) => m.method === "session/new")!.params as Record<string, unknown>;
     expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [mirror] } });
+  });
+
+  it("gives the skills folder as an allowed root its file tools may not write, outside crabagent's own state (#488)", async () => {
+    const stateDir = temp();
+    const profile = polvo();
+    const skill = { name: "Tidy", description: "Tidy the memory folder.", body: "Merge duplicates." };
+    const req = request(profile, { stateDir, skills: [skill], instructions: "Be brief." });
+    const { events } = await run(profile, req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    const root = crabagentSkillsRoot(req)!;
+    expect(root.startsWith(join(stateDir, CRABAGENT_SKILLS_STATE_DIR) + "/")).toBe(true);
+    expect(existsSync(join(root, ".agents", "skills", "tidy", "SKILL.md"))).toBe(true);
+    expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe([req.workdir, root].join(":"));
+    const opened = fakeAcpRecord(req).find((m) => m.method === "session/new")!.params as Record<string, unknown>;
+    expect(opened.additionalDirectories).toEqual([root]);
+    expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [root] } });
+    expect(JSON.stringify(opened.systemPrompt)).toContain(join(root, ".agents", "skills", "tidy", "SKILL.md"));
   });
 
   it("launches `crabagent acp --host-sandbox`: no flag the mode refuses, whatever the settings say", async () => {

@@ -10,9 +10,9 @@ import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { AcpProfile } from "@polvo/acp";
+import { SKILLS_INDEX_HEAD, type AcpProfile } from "@polvo/acp";
 import { asComputerRun, fakeAcpRecord, fakeAcpRequest, fakeAcpScript, FAKE_ACP_TURNS } from "@polvo/acp/testing";
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import type { HarnessEvent, RunRequest, RunSkill } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
@@ -41,6 +41,7 @@ import {
   crabagentCost,
   crabagentUsage,
   crabagentRequestUsage,
+  crabagentSkillsRoot,
   crabagentDescribe,
   crabagentProfile,
   crabagentStopMessage,
@@ -65,6 +66,12 @@ const temp = (): string => {
 
 const TOKEN = "t".repeat(64);
 const MCP = { name: "polvo" as const, url: "http://127.0.0.1:1/mcp", token: TOKEN, tools: ["page_publish"] };
+const SKILL: RunSkill = {
+  name: "Review a pull request",
+  description: "Review a pull request.\nUse when asked for a review.",
+  body: "Read the diff first.",
+};
+const OTHER: RunSkill = { name: "Write release notes", description: "Write the release notes.", body: "List the changes." };
 const profileOf = (over: Partial<CrabagentProfileOptions> = {}): AcpProfile => crabagentProfile(options(over));
 
 function request(o: { profile?: AcpProfile; turn?: unknown[]; request?: Partial<RunRequest> } = {}) {
@@ -241,6 +248,63 @@ describe("the session", () => {
       _meta: { sandcrab: { readOnlyDirectories: ["/data/repos/app.git", "/data/repos/lib.git"] } },
       systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief." }] },
     });
+  });
+
+  it("gives the agent its skills: the folder staged, read-only and allowed, and the index after the instructions (#488)", async () => {
+    const stateDir = temp();
+    const mirror = "/data/repos/app.git";
+    const req = request({ request: { stateDir, instructions: "Be brief.", skills: [SKILL, OTHER], mirrorDirs: [mirror] } });
+    await run(req);
+    const root = crabagentSkillsRoot(req)!;
+    // Beside crabagent's own folder, which the run may write (its sessions), never inside it.
+    expect(dirname(dirname(root))).toBe(join(stateDir, "crabagent-skills"));
+    const skillMd = join(root, ".agents", "skills", "review-a-pull-request", "SKILL.md");
+    expect(readFileSync(skillMd, "utf8")).toContain("Read the diff first.");
+    expect(readdirSync(join(root, ".agents", "skills")).sort()).toEqual(["review-a-pull-request", "write-release-notes"]);
+    const opened = sent(req, "session/new")[0]!;
+    expect(opened.additionalDirectories).toEqual([root, mirror]);
+    expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [mirror, root] } });
+    expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe([req.workdir, mirror, root].join(":"));
+    const text = (opened.systemPrompt as { content: { text: string }[] }).content[0]!.text;
+    expect(text).toBe(
+      [
+        "Be brief.",
+        "---",
+        [
+          SKILLS_INDEX_HEAD,
+          `- review-a-pull-request (${skillMd}): Review a pull request. Use when asked for a review.`,
+          `- write-release-notes (${join(root, ".agents", "skills", "write-release-notes", "SKILL.md")}): Write the release notes.`,
+        ].join("\n"),
+      ].join("\n\n"),
+    );
+    // Bodies stay in the files.
+    expect(text).not.toContain("Read the diff first.");
+  });
+
+  it("the same skills are the same folder and the same index on the next run, resumed or not", async () => {
+    const stateDir = temp();
+    const first = request({ request: { stateDir, skills: [SKILL] } });
+    await run(first);
+    const again = request({ request: { stateDir, skills: [SKILL], conversationId: "sess-1" } });
+    await run(again);
+    const prompt = (r: RunRequest, m: string) => JSON.stringify(sent(r, m)[0]!.systemPrompt);
+    expect(crabagentSkillsRoot(again)).toBe(crabagentSkillsRoot(first));
+    expect(prompt(again, "session/resume")).toBe(prompt(first, "session/new"));
+  });
+
+  it("a summary or untrusted run gets no skills folder, no allowed root for it and no index", async () => {
+    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }]) {
+      const stateDir = temp();
+      const req = request({ request: { stateDir, instructions: "Be brief.", skills: [SKILL], ...over } });
+      await run(req);
+      expect(crabagentSkillsRoot(req)).toBeNull();
+      const opened = sent(req, "session/new")[0]!;
+      expect(opened.additionalDirectories).toBeUndefined();
+      expect(opened).not.toHaveProperty("_meta");
+      expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe(req.workdir);
+      expect(opened.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "Be brief." }] });
+      expect(existsSync(join(stateDir, "crabagent-skills"))).toBe(false);
+    }
   });
 
   it("without mirrors no folder is read-only and no _meta is sent", async () => {

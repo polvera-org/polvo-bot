@@ -39,6 +39,12 @@
 // - Modes: `ask` for both run kinds. Every call that can change something is a request polvo
 //   answers; `auto` is never current.
 //
+// Skills (#488): crabagent loads none itself yet (sandcrab#38). The base stages the run's skills
+// as SKILL.md folders (`@polvo/acp`'s `skills: "index"`), in `CRABAGENT_SKILLS_STATE_DIR` of the
+// space's state folder, and appends an index of them to the instructions; the folder is a session
+// folder, read-only and an allowed root. When crabagent loads skills itself, `CRABAGENT_SKILLS`
+// is the one switch.
+//
 // Everything reaches the agent through the environment (no `.env` file is read in ACP mode, no
 // secret on argv):
 //   CRABAGENT_PROVIDER, CRABAGENT_BASE_URL, CRABAGENT_MODEL     the model provider (the base URL
@@ -56,7 +62,7 @@
 import { isAbsolute, join } from "node:path";
 
 import { CREDENTIAL_PROXY_SPECS, isRecord } from "@polvo/base";
-import { AcpError, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
+import { AcpError, acpSkillsRoot, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
 import { CRABAGENT_PROVIDER_MODELS, type CrabagentProvider } from "./models.js";
@@ -338,8 +344,30 @@ export function crabagentHomes(req: RunRequest, backend: CrabagentBackend | null
   };
 }
 
+/**
+ * Where the skills folders live in the space's state folder: not under `crabagent`, which the run
+ * may write (crabagent makes its sessions folder there), so no run can change a skill.
+ */
+export const CRABAGENT_SKILLS_STATE_DIR = "crabagent-skills";
+
+/**
+ * How crabagent gets the agent's skills: the staged folder and an index in its instructions
+ * (`index`), until it loads them itself (sandcrab#38).
+ */
+export const CRABAGENT_SKILLS = { skills: "index", skillsStateDir: CRABAGENT_SKILLS_STATE_DIR } as const;
+
+/** The run's skills folder (`acpSkillsRoot`), or null: none for a summary or untrusted run. */
+export const crabagentSkillsRoot = (req: RunRequest): string | null =>
+  acpSkillsRoot(req, { id: CRABAGENT_HARNESS_ID, ...CRABAGENT_SKILLS });
+
 /** The git mirrors: session folders the sandbox may read and never write. */
 const readOnlyDirs = (req: RunRequest): string[] => [...new Set(req.mirrorDirs ?? [])];
+
+/** What crabagent's file tools may not write: the mirrors, then the skills folder. */
+const readOnlyDirectories = (req: RunRequest): string[] => {
+  const skills = crabagentSkillsRoot(req);
+  return [...new Set([...readOnlyDirs(req), ...(skills ? [skills] : [])])];
+};
 
 /** What the sandbox needs besides the workdir and the extra folders: memory, then the mirrors. */
 export function crabagentSessionDirs(req: RunRequest): string[] {
@@ -351,10 +379,11 @@ export function crabagentSessionDirs(req: RunRequest): string[] {
  * `CRABAGENT_ALLOWED_ROOTS`: every folder the session is given, so crabagent itself refuses any
  * other (`directory_not_allowed`), whatever a later request asks for. Null when a path cannot be
  * written in a `:`-separated list or is not absolute: then the variable stays unset, and the
- * session's own list is the bound as before. The profile gives no skills folder.
+ * session's own list is the bound as before. The skills folder (`crabagentSkillsRoot`) is one.
  */
 export function crabagentAllowedRoots(req: RunRequest): string | null {
-  const roots = [...new Set([req.workdir, ...(req.extraDirs ?? []), ...crabagentSessionDirs(req)])];
+  const skills = crabagentSkillsRoot(req);
+  const roots = [...new Set([req.workdir, ...(req.extraDirs ?? []), ...crabagentSessionDirs(req), ...(skills ? [skills] : [])])];
   return roots.every((r) => isAbsolute(r) && !r.includes(":")) ? roots.join(":") : null;
 }
 
@@ -643,10 +672,11 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     modeReport: "always",
     modelOptions: () => [],
     sessionMeta: ({ req }) => {
-      const readOnly = readOnlyDirs(req);
+      const readOnly = readOnlyDirectories(req);
       return readOnly.length > 0 ? { sandcrab: { readOnlyDirectories: readOnly } } : undefined;
     },
     persona: "std",
+    ...CRABAGENT_SKILLS,
     mcpServer: (mcp) => ({
       type: "http",
       name: mcp.name,
