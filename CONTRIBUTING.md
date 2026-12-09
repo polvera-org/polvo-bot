@@ -274,7 +274,9 @@ walls; under a loaded CPU they fail without being broken. They are listed in
 [`scripts/test-lanes.mjs`](scripts/test-lanes.mjs) and run at the end, one job at a time, with
 nothing else running (once per package, on the first backend: none of them reads the database), and
 not beside another slot's parallel stage either (a shared lock, `serial.lock` in the runs' folder,
-that the serial stage takes alone, waiting at most 10 minutes). CI does the same: each test job runs them as a separate step after the rest.
+that the serial stage takes alone, waiting at most 10 minutes). CI does the same: each test job runs them as a separate step after the rest, except a lane
+that holds only `test/isolation/` (the API's and the Cursor plugin's): those files skip outside the
+workspace container, so CI runs them only in the `isolation` job.
 To move a test there, add its folder (`"test/x/"`) or its file (`"test/x.test.ts"`) under its
 package in that file, with a comment saying why. Fix the test first when you can: the lane is for
 tests whose subject is time or load, not for hiding a race.
@@ -333,17 +335,24 @@ of it; they stay manual ([deploy/workspace/README.md](deploy/workspace/README.md
 
 | Event | What runs |
 | --- | --- |
-| Pull request into a version branch (`v0.5.0`) or `main` | Only the packages the PR changed (a file under the package changed; `docs/design/` counts as `@polvo/ui`): their tests, build and lint; their dependents are typechecked, not tested. A change outside `apps/` and `packages/` (root configs, lockfile, `.github/`, `scripts/`, `vitest.shared.ts`) runs the script tests and the root lint, no package's tests. The job summary says which scope ran and why |
-| Push to a version branch or `main` | The same, against the commit before the push. No run checks everything unless a person asks for it (Actions, "Run workflow", "Check everything" on), or the base cannot be found |
+| Pull request into the default version branch (`v0.5.0`), drafts included | Light: the packages the PR changed, tests on SQLite only (Postgres too when `@polvo/db` changed), no `image (prod)`, no `audit`. Otherwise as below |
+| Merge group (the merge queue of the default version branch) | Everything the group changed since its base, on Postgres and SQLite, with isolation, image, scripts and audit; macOS when a `MACOS_PATHS` file changed. Docs only: skipped. This is the run that gates the merge; there is no run after it |
+| Pull request into `main` or another version branch | Only the packages the PR changed (a file under the package changed; `docs/design/` counts as `@polvo/ui`): their tests, build and lint; their dependents are typechecked, not tested. A change outside `apps/` and `packages/` (root configs, lockfile, `.github/`, `scripts/`, `vitest.shared.ts`) runs the script tests and the root lint, no package's tests. The job summary says which scope ran and why |
+| Nightly (03:17 UTC, default version branch) | Everything, with audit, no macOS. It warms the caches merge groups cannot save |
+| Push to `main` | The same as a PR, against the commit before the push. No run checks everything unless a person asks for it (Actions, "Run workflow", "Check everything" on), or the base cannot be found |
 | Docs only | Nothing. Markdown at the repository root and everything under `docs/` except `docs/design/` skip CI. Markdown under `apps/` and `packages/` (skills, agents, `USAGE.md`, `AGENT_GUIDE.md`) still runs: it ships and has tests |
 
-Also skipped: draft PRs, the release PR from a version branch into `main` (its head commit
-already has the version branch's push run), and PRs into any other branch (except polvo's fix
-PRs). A new commit on a PR cancels that PR's earlier run; pushes to a version branch and `main`
-are never cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
+The default version branch is merge-queued (ruleset `Merge queue on default branch`, merge
+commit, one group built at a time, up to 5 PRs per group): "Merge when ready" puts a green PR in
+the queue, and the merge group runs the full checks on the exact commit that lands. Also skipped:
+the release PR from a version branch into `main` (its head commit already passed the merge
+queue), and PRs into any other branch (except polvo's fix PRs). A new commit on a PR cancels that
+PR's earlier run; merge groups, the nightly run and pushes to `main` are never cancelled. There are no retries: a failing test fails the run. Lint, typecheck and test all run
 even when one of them fails, so one round shows every failure. A test job whose packages have a
 [serial lane](#the-whole-check-on-one-machine-pnpm-checks) runs those files in a step of their
-own, `Test (serial lane)`, after the rest of its tests (in the group's first shard).
+own, `Test (serial lane)`, after the rest of its tests (in the group's first shard). A lane of
+`test/isolation/` alone (the API's and the Cursor plugin's) is not run there: those files skip
+outside the container, and the `isolation` job runs them.
 
 **Postgres and SQLite.** A test group with database suites (`@polvo/db` and every package that
 depends on it) runs twice, as two jobs: `test (<group>)` on Postgres and `test (<group> sqlite)`
@@ -399,7 +408,7 @@ and tags (as read on 2026-12-08):
 - **`ci ok` is required** on `main` and on the integration branch: a pull request into them cannot
   merge until `ci ok` passed on its head. On the release pull request into `main`, `scope` returns
   mode "skip" (`isReleasePr` in `scripts/ci-scope.mjs`) and `ci ok` reports success, because its
-  version branch's push run already checked that commit; that is how it merges.
+  commit already passed the version branch's merge queue; that is how it merges.
 - **`main` changes only by pull request** (no approval required).
 - **`main` and the integration branch cannot be deleted or force-pushed.**
 - **`v*` tags** cannot be created, moved or deleted except by the maintainers.

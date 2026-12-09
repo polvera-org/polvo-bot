@@ -22,7 +22,7 @@ Tagging and publishing are the maintainers' to do.
   [Pre-releases](#pre-releases)).
 - **A version branch changes only by pull request with `ci ok`.** Its ruleset requires a pull
   request and the `ci ok` check, only maintainers (admins, maintainers, the owner) can create a
-  `v*.*.*` branch, and no bot bypasses it. Every push to it builds a pre-release that a server
+  `v*.*.*` branch, and no bot bypasses it. Its head is built as a pre-release that a server
   installs as root, so nothing lands there without passing the checks. Unlike a release, it needs no
   reviewer's approval: only install a pre-release you are willing to test.
 - **One version, one tag, never moved.** The workflow refuses a version whose image or sandbox
@@ -54,14 +54,17 @@ then: cut v0.6.0 from main, make it the default branch, delete the branch v0.5.0
 - A patch release (`0.5.1`) is its own branch `v0.5.1`, cut from the tag `v0.5.0`
   (`git push origin 'refs/tags/v0.5.0^{commit}:refs/heads/v0.5.1'`), released the same way. Merge
   `main` into the current version branch afterwards so the fix is not lost.
-- CI checks pull requests into a version branch and pushes to it (`.github/workflows/ci.yml`). The
+- CI checks pull requests into a version branch and its merge groups (`.github/workflows/ci.yml`). The
   release pull request, this repository's default branch into `main`, checks nothing of its own (scope mode skip),
-  because its head already carries the version branch's push run; step 2 below is the full check.
+  because its head already passed the version branch's merge queue; step 2 below is the full check.
   Any other pull request into `main`, a patch branch's included, is checked.
 
 ## Pre-releases
 
-Every push to a version branch that changes more than docs builds that commit as a pre-release:
+A version branch's head is built as a pre-release on demand (Actions, "Pre-release", "Run
+workflow" on the branch) and nightly at 04:17 UTC on the default branch, when commits other than
+docs (`docs/`, `*.md`) landed since its newest pre-release. Merging a pull request builds nothing.
+A commit already published is a no-op. The build:
 [`.github/workflows/prerelease.yml`](../.github/workflows/prerelease.yml) builds and tests both
 images through [`image-build.yml`](../.github/workflows/image-build.yml) (the jobs `image.yml`
 uses), tags them `<version>`, signs them, and publishes the GitHub pre-release

@@ -395,12 +395,15 @@ and test on GitHub's `ubuntu-24.04` runner, with the database suites on Postgres
 SQLite. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
-- **PRs into a version branch (`v0.5.0`) or `main`, and pushes to them:** only the changed
-  packages are tested (a file under the package changed); their dependents are typechecked, not
-  tested. A change outside the packages runs the script tests. The full suite only when someone
-  runs the workflow by hand with "Check everything". **Docs only** (root Markdown, `docs/` except
-  `docs/design/`): CI does not run. Drafts, the release PR from a version branch into `main`, and
-  PRs into any other branch (except polvo's fix PRs) are skipped.
+- **PRs into a version branch (`v0.5.0`) or `main`, drafts included, and pushes to `main`:** only
+  the changed packages are tested (a file under the package changed); their dependents are
+  typechecked, not tested. A change outside the packages runs the script tests. PRs into the
+  default version branch get the light tier (SQLite only unless `@polvo/db` changed, no image, no
+  audit); the branch is merge-queued, and the merge group runs the full suite with image and audit
+  before anything lands. A nightly run checks everything on the default branch. Otherwise the full
+  suite only when someone runs the workflow by hand with "Check everything". **Docs only** (root
+  Markdown, `docs/` except `docs/design/`): CI does not run. The release PR from a version branch
+  into `main`, and PRs into any other branch (except polvo's fix PRs) are skipped.
 - **The app image:** the `image (prod)` job builds `deploy/workspace/Dockerfile` to its `prod`
   stage for linux/amd64 (the build, the production install, and the page kit with its smoke step),
   no layer cache, when a PR or push changes a path in `IMAGE_PATHS` (`scripts/ci-scope.mjs`):

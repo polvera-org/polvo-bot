@@ -43,9 +43,16 @@ on:
     # No `edited`: a retargeted PR keeps the scope of its old base until the next push, or a close
     # and reopen. A skipped run on every title edit would post a `skipped` "ci ok" (which counts as
     # passing) over a red one (ci-speed.design.md, section 6).
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Draft PRs run light CI too (the review loop still ignores drafts), so `ready_for_review` is
+    # dropped to avoid a duplicate run when marking a green draft ready.
+    types: [opened, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
   push:
-    branches: [main, 'v[0-9]+.[0-9]+.[0-9]+']
+    branches: [main]
+  schedule:
+    # Nightly full run on the default version branch: warms pnpm/turbo/buildx caches and catches undeclared inputs.
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       full:
@@ -79,15 +86,14 @@ env:
 jobs:
   scope:
     name: scope
-    # Not drafts. Only PRs into a version branch or main, or polvo's stacked fix PRs.
+    # PRs (including drafts) into a version branch or main, or polvo's stacked fix PRs.
     # Expressions have no regex and compare without case, so the exact rules live in ci-scope.mjs
     # (prChecked): a base that is not exactly vX.Y.Z, and the release PR (this repository's
-    # default branch → main, whose head commit already carries the version branch's push run),
+    # default branch → main, whose head commit already passed the merge queue),
     # get mode "skip", and `ci ok` still reports.
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
+      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -104,6 +110,7 @@ jobs:
       scripts: ${{ steps.scope.outputs.scripts }}
       macos: ${{ steps.scope.outputs.macos }}
       image: ${{ steps.scope.outputs.image }}
+      audit: ${{ steps.scope.outputs.audit }}
       sha: ${{ steps.scope.outputs.sha }}
       force: ${{ steps.scope.outputs.force }}
     steps:
@@ -152,6 +159,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           FULL_INPUT: ${{ inputs.full }}
           FORCE_INPUT: ${{ inputs.force }}
+          # Enables light PR tier (sqlite-only unless @polvo/db changed, image/audit deferred to merge_group)
+          # on PRs targeting the merge-queued default version branch.
+          CI_MERGE_QUEUE: "1"
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           # The release PR rule (ci-scope.mjs isReleasePr) with GITHUB_REPOSITORY.
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -266,7 +277,8 @@ jobs:
           fi
       - name: Save turbo cache
         # Saved even when a check failed: turbo only caches tasks that passed.
-        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        # Skip on merge_group: gh-readonly-queue/... is deleted immediately so nothing can read it.
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' && github.event_name != 'merge_group' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
@@ -392,7 +404,7 @@ jobs:
             echo "- Turbo cache: $(du -sh .turbo/cache | cut -f1) after pruning" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Save turbo cache
-        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.turbo.outcome != 'skipped' && github.event_name != 'merge_group' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
@@ -440,7 +452,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
-          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/workspace/polvo.nft') }}
+          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/workspace/polvo.nft', 'deploy/agent/browser.pin') }}
           restore-keys: isolation-base-${{ runner.os }}-
       - name: Image (target base)
         timeout-minutes: 15
@@ -453,11 +465,11 @@ jobs:
           # Replace the cache instead of growing it.
           rm -rf "$RUNNER_TEMP/buildx-cache" && mv "$RUNNER_TEMP/buildx-cache-new" "$RUNNER_TEMP/buildx-cache"
       - name: Save image layer cache
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'schedule'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
-          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/workspace/polvo.nft') }}
+          key: isolation-base-${{ runner.os }}-${{ hashFiles('deploy/workspace/Dockerfile', 'deploy/workspace/entrypoint.sh', 'deploy/workspace/polvo.nft', 'deploy/agent/browser.pin') }}
 
       - name: Isolation suites
         timeout-minutes: 20
@@ -560,11 +572,11 @@ jobs:
       - name: Script tests
         run: node --test scripts/*.test.mjs
 
-  # Known vulnerabilities in production dependencies. Pushes only; never fails the run.
+  # Known vulnerabilities in production dependencies. Runs in merge_group/push/schedule; report only.
   audit:
     name: audit
     needs: scope
-    if: github.event_name == 'push' && needs.scope.outputs.mode != 'skip'
+    if: needs.scope.outputs.audit == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -592,8 +604,7 @@ jobs:
     if: >-
       always() &&
       (github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))))
+      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

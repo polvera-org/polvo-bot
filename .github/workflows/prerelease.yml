@@ -1,5 +1,6 @@
-# Pre-release: every push to a version branch (v0.5.0) builds, tests and signs that commit as a
-# pre-release, so an install can test the branch before its release (docs/releasing.md,
+# Pre-release: builds, tests and signs the version branch's head (v0.5.0) as a pre-release on
+# demand (workflow_dispatch) or nightly when non-doc commits landed since the last pre-release, so
+# an install can test the branch before its release (docs/releasing.md,
 # "Pre-releases"; design docs/plans/prerelease-channel.design.md, section 4).
 #
 #   version ── build-images [image-build.yml] ── publish ── release ── prune
@@ -13,7 +14,7 @@
 #   deploy/workspace/release-assets.sh and signed here (the signer install.sh checks for a
 #   pre-release is this file, on refs/heads/vX.Y.Z). A tag that does not start with v is outside
 #   the v* tag ruleset, releases/latest and the release list `polvo upgrade` reads.
-# - Runs on push to a version branch only, after the merge the branch's ruleset gated on "ci ok",
+# - Runs on demand (workflow_dispatch) and on the nightly schedule on the default version branch,
 #   never on a pull request. Every job that writes runs in the environment `prerelease`
 #   (deployments only from branches v*.*.*, no reviewers; the owner creates it). No approval: the
 #   owner approves a pre-release when they choose it to install.
@@ -30,9 +31,6 @@
 name: Pre-release
 
 on:
-  push:
-    branches: ["v[0-9]+.[0-9]+.[0-9]+"]
-    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
     inputs:
       prune_only:
@@ -40,15 +38,16 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "17 4 * * 1"
+    # Nightly 04:17 UTC on the default version branch: skips unless non-doc commits landed since
+    # the newest prerelease-* build of this branch. Prune runs after a build, or on a skipped night.
+    - cron: "17 4 * * *"
 
 permissions: {}
 
 concurrency:
   # One build per branch at a time, never cancelled half-way; GitHub keeps only the newest waiting.
-  # A prune-only run (weekly, or by hand) has a group of its own, so it never replaces a waiting
-  # build.
-  group: prerelease-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.prune_only) && 'prune' || 'build' }}
+  # A prune-only run by hand has a group of its own, so it never replaces a waiting build.
+  group: prerelease-${{ github.ref }}-${{ inputs.prune_only && 'prune' || 'build' }}
   cancel-in-progress: false
 
 env:
@@ -58,7 +57,7 @@ env:
 jobs:
   version:
     name: version
-    if: ${{ github.event_name != 'schedule' && !inputs.prune_only }}
+    if: ${{ !inputs.prune_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -116,8 +115,10 @@ jobs:
       - name: Published already?
         id: published
         env:
+          EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.v.outputs.version }}
+          BRANCH: ${{ steps.v.outputs.branch }}
         run: |
           have=()
           missing=()
@@ -133,6 +134,21 @@ jobs:
           if [ "${#have[@]}" != 0 ]; then
             echo "::error::$VERSION is half-published: ${have[*]} exist, ${missing[*]} do not. Delete what exists (the release with gh release delete prerelease-$VERSION --cleanup-tag; an image version in the package's settings), then run this again."
             exit 1
+          fi
+          # On the nightly schedule, skip if only docs/Markdown changed since this branch's newest
+          # published pre-release. Manual workflow_dispatch always builds HEAD (unless published).
+          if [ "$EVENT" = schedule ]; then
+            ver=${BRANCH#v}
+            last_sha=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -rs --arg p "prerelease-${ver}-pre." 'add | map(select(.draft == false and (.tag_name | startswith($p)))) | sort_by(.tag_name | capture("-pre\\.(?<n>[0-9]+)\\.").n | tonumber) | last | .target_commitish // ""' 2>/dev/null || true)
+            if [[ $last_sha =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$last_sha" HEAD; then
+              changed=$(git diff --name-only "$last_sha" HEAD -- . ':!docs/**' ':!*.md')
+              if [ -z "$changed" ]; then
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "No non-doc changes since $last_sha. Nothing to build tonight." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
           fi
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
@@ -339,7 +355,7 @@ jobs:
   prune:
     name: prune
     needs: [version, release]
-    if: ${{ always() && (github.event_name == 'schedule' || inputs.prune_only || needs.release.result == 'success') }}
+    if: ${{ always() && (inputs.prune_only || needs.release.result == 'success' || (github.event_name == 'schedule' && needs.version.outputs.skip == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: true
