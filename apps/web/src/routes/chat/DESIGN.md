@@ -369,7 +369,8 @@ folders part gives way first.
   1 commit not pushed yet.` Behind: commits the base gained since this conversation's copy was made
   or last synced. Ahead: commits on the conversation's branch that the base does not have (kept
   changes, and the merge commit a sync makes); both from `GET /sessions/:id/freshness`. "Not
-  pushed" only once the branch is on GitHub (before that, "ahead" counts the same commits); `New
+  pushed" only once the branch is on GitHub and only while it is ahead of its base (before that,
+  "ahead" counts the same commits; at 0 ahead there is nothing to push); `New
   commits not sent yet` on an open proposal. A count the server could not tell is left out.
 - **What else the sheet holds:**
   - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and

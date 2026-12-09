@@ -323,6 +323,15 @@ describe("what the Changes sheet says about the branch", () => {
       "polvo/fix-title → dev",
       "2 commits not pushed yet",
     ]);
+    // A branch equal to its base has nothing to push, even with a count read against a stale head.
+    expect(facts(input({ work: [work({ unpushed: 132 })], freshness: fresh(0, 0) }))).toEqual([
+      "polvo/fix-title → dev",
+    ]);
+    expect(facts(input({ work: [work({ unpushed: 1 })], freshness: fresh(0, 1) }))).toEqual([
+      "polvo/fix-title → dev",
+      "1 commit ahead of dev",
+      "1 commit not pushed yet",
+    ]);
     // Nothing on GitHub yet: "ahead" already counts the same commits.
     expect(
       facts(input({ work: [work({ remoteBranch: null, unpushed: 2 })], freshness: fresh(0, 2) })),

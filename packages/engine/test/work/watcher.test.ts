@@ -30,6 +30,7 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 const sha = (c: string) => c.repeat(40);
 const BOT = 4242;
 const REPO = "acme/app";
+const BASE = "v1.0";
 
 describe.skipIf(!reachable)("work watcher", () => {
   let db: TestDb;
@@ -65,10 +66,15 @@ describe.skipIf(!reachable)("work watcher", () => {
   /** git's side: the adopted history, and commits not on GitHub. */
   let history = new Set<string>();
   let ahead = 0;
+  /** Each checkout's upstream, by its path (only read for a chat with a checkout). */
+  const upstreams = new Map<string, string>();
+  /** Tips at their base branch's head: git counts nothing once it is told the base (#222). */
+  const atBase = new Set<string>();
   const workspaces = {
-    upstreamOf: () => Promise.resolve(null),
+    upstreamOf: (r: { checkoutPath: string }) => Promise.resolve(upstreams.get(r.checkoutPath) ?? null),
     remoteBranchOf: () => Promise.resolve(null),
-    aheadOf: () => Promise.resolve(ahead),
+    aheadOf: (o: { tip: string; baseBranch?: string | null }) =>
+      Promise.resolve(o.baseBranch === BASE && atBase.has(o.tip) ? 0 : ahead),
     inHistory: (o: { sha: string }) => Promise.resolve(history.has(o.sha)),
   };
   const rt = (): SpaceRuntime => ({
@@ -182,6 +188,69 @@ describe.skipIf(!reachable)("work watcher", () => {
     ahead = 2;
     await make().observe(space, id);
     expect(await row(id)).toMatchObject({ remoteBranch: null, unpushed: 2, prNumber: null, checksState: "none" });
+  });
+
+  it("counts nothing to push on a branch equal to its base, whatever stale upstream it tracks (#222)", async () => {
+    // The checkout still tracks an earlier pull request's head, merged since; the chat's branch was
+    // synced to the base, which has many commits that old head never had.
+    const id = await chat("synced", sha("5"));
+    await updateSession(space, id, { baseBranch: BASE, checkoutPath: "/c/synced" });
+    upstreams.set("/c/synced", "polvo/old-pr");
+    heads.set("polvo/old-pr", sha("4"));
+    atBase.add(sha("5"));
+    try {
+      ahead = 132;
+      await make().observe(space, id);
+      expect(await row(id)).toMatchObject({ remoteBranch: "polvo/old-pr", unpushed: 0 });
+
+      // A real commit on top of the base still counts.
+      await updateSession(space, id, { tipSha: sha("6") });
+      ahead = 1;
+      await make().observe(space, id);
+      expect(await row(id)).toMatchObject({ remoteBranch: "polvo/old-pr", tipSha: sha("6"), unpushed: 1 });
+    } finally {
+      upstreams.delete("/c/synced");
+      heads.delete("polvo/old-pr");
+      atBase.delete(sha("5"));
+    }
+  });
+
+  it("heals in its rounds a stale count on a row whose pull request merged, with no run of the chat (#222)", async () => {
+    // The row was written before #222: its earlier pull request merged, and its count was taken
+    // against that pull request's head, so it says 132 commits not pushed on a branch at its base.
+    const id = await chat("merged-old", sha("7"));
+    await updateSession(space, id, { baseBranch: BASE, checkoutPath: "/c/merged-old" });
+    const before = { history, ahead, pulls };
+    upstreams.set("/c/merged-old", "polvo/merged-old");
+    heads.set("polvo/merged-old", sha("8"));
+    atBase.add(sha("7"));
+    history = new Set([sha("8")]);
+    ahead = 132;
+    pulls = [pull({ number: 31, branch: "polvo/merged-old", state: "merged", headSha: sha("8") })];
+    try {
+      await upsertSessionWork(space, id, folderId, {
+        remoteBranch: "polvo/merged-old",
+        remoteSha: sha("8"),
+        tipSha: sha("7"),
+        unpushed: 132,
+        prNumber: 31,
+        prState: "merged",
+        seenAt: new Date(Date.now() - 120_000),
+      });
+      const w = make();
+      await w.tick(space, { all: true });
+      expect(await row(id)).toMatchObject({ prNumber: 31, prState: "merged", unpushed: 0 });
+
+      // Healed, it leaves the rounds: an ended pull request with nothing to push is not read again.
+      calls = [];
+      await w.tick(space, { all: true });
+      expect(calls).not.toContain(`head ${REPO} polvo/merged-old`);
+    } finally {
+      upstreams.delete("/c/merged-old");
+      heads.delete("polvo/merged-old");
+      atBase.delete(sha("7"));
+      ({ history, ahead, pulls } = before);
+    }
   });
 
   it("reads nothing without the GitHub plugin, and backs off after a rate limit", async () => {
