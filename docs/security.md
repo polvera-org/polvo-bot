@@ -306,7 +306,7 @@ row is written in the transaction that creates the agent.
 | --- | --- | --- |
 | Installing a routine (Routines, or the Market adding one) | the person installing it | on for the owner, off for a member |
 | A routine that asks the main agent, in a space with none: the catalog lead | the person installing it | on for the owner, off for a member |
-| Updating or resetting a routine that needs an agent that was deleted | the person updating | on for the owner, off for a member |
+| Updating or resetting a routine that needs an agent the space lacks | the person updating | on for the owner, off for a member |
 | Switching a plugin on that installs its routines (`installOnEnable`) | the person switching it | on for the owner, off for a member |
 | GitHub's per-repository switches and their reset (owner only) | the owner | on |
 | GitHub's review tool asking for Vero (`BundledAgents.ensure`) | none: the owner switched GitHub on | on, no audit row (`unattendedAutonomy`) |
