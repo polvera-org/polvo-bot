@@ -29,9 +29,12 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
   sandbox: its mounts, its uid and gid, no other groups), and when it cannot read it writes one
   stderr line (`SIGN_IN_UNREADABLE`): the file, `id -u`:`id -g`, `id -G`, and `ls -lnd` of the file
   and the two folders above it (owners and modes, never content). The run goes on; when Codex then
-  says not signed in, the base reads that line (`auth.signInProblem`) and the card says Codex could
-  not read the space's sign-in in the run, with what the run saw; the server log has it whole
-  ("the run could not read its sign-in").
+  says not signed in, the base reads that line (`auth.signInProblem`) and the card says Codex found
+  no sign-in it could read for the space in the run, with what the run saw; the server log has it
+  whole ("the run could not read its sign-in"). The run's user cannot tell a file never stored
+  from one its sandbox hides (`-r` and `-e` both fail on an unsearchable folder), so the card
+  covers both: first sign in or paste an API key if nobody has, then, if the page already says
+  signed in, the file's owner or mode does not match the run user.
 - **Folders.** HOME is `<runDir>/codex-user`, empty and removed with the run. `CODEX_HOME` is
   `<stateDir>/codex/home`, kept for resume (sessions, sqlite state, logs). Treat it as secret: its
   log database holds token-shaped strings (spike 3, finding 5). Without a `stateDir`, `CODEX_HOME`

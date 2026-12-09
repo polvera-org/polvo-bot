@@ -133,7 +133,9 @@ describe("the codex profile", () => {
   it("reads the launch's line into the run's sentence, and nothing from any other stderr", () => {
     const line = `${SIGN_IN_UNREADABLE} /s/codex/login/auth.json as 61003:61003 (groups 61003); drwxr-s--- 2 60999 61004 /s/codex/login;`;
     const said = codexSignInProblem(`some adapter log\n${line}\nmore\n`)!;
-    expect(said).toMatch(/^Codex could not read this space's ChatGPT sign-in in the run, so it reported not signed in\. Sign in again on the Codex plugin page/);
+    expect(said).toMatch(
+      /^Codex found no ChatGPT sign-in it could read for this space in the run, so it reported not signed in\. If nobody has signed in here, sign in with ChatGPT or paste an OpenAI API key on the Codex plugin page\. If the page already says signed in, the sign-in file's owner or mode does not match the space's run user\./,
+    );
     expect(said).toContain("The run saw: /s/codex/login/auth.json as 61003:61003 (groups 61003); drwxr-s--- 2 60999 61004 /s/codex/login.");
     expect(PROFILE.auth.signInProblem).toBe(codexSignInProblem);
     expect(codexSignInProblem("")).toBeNull();

@@ -334,14 +334,25 @@ describe("a space sign-in the run cannot read (#389)", () => {
     const error = events.find((e) => e.kind === "error");
     expect(error).toMatchObject({ kind: "error", fatal: true, retry: false });
     const message = (error as { message: string }).message;
-    expect(message).toMatch(/^Codex could not read this space's ChatGPT sign-in in the run/);
+    expect(message).toMatch(/^Codex found no ChatGPT sign-in it could read for this space in the run/);
     expect(message).toContain(`${stored} as ${uid}:${gid}`);
-    expect(message).toContain("Sign in again on the Codex plugin page");
+    expect(message).toContain("the sign-in file's owner or mode does not match the space's run user");
     expect(message).not.toBe(NOT_SIGNED_IN);
     const said = log.entries.filter((e) => e.msg === "the run could not read its sign-in");
     expect(said).toHaveLength(1);
     expect(said[0]).toMatchObject({ level: "warn", data: { runId: req.runId, harness: "codex" } });
     expect(JSON.stringify(said[0]!.data)).toContain(stored);
+  });
+
+  it("never signed in (no stored file): the card still says to sign in or paste a key, before any owner or mode advice", async () => {
+    const { stateDir, over } = withState();
+    expect(existsSync(join(stateDir, "codex", "login", "auth.json"))).toBe(false);
+    const { events } = await run(harness({ auth: { kind: "space" } }), spaceRun(over));
+    const message = (events.find((e) => e.kind === "error") as { message: string }).message;
+    const signIn = message.indexOf("If nobody has signed in here, sign in with ChatGPT or paste an OpenAI API key on the Codex plugin page.");
+    expect(signIn).toBeGreaterThan(0);
+    expect(signIn).toBeLessThan(message.indexOf("owner or mode does not match"));
+    expect(message).not.toContain("Sign in again");
   });
 
   it.skipIf(uid === 0)("unreadable in the run: the card shows the owner and mode of each step of the path", async () => {
@@ -353,7 +364,7 @@ describe("a space sign-in the run cannot read (#389)", () => {
     try {
       const { events } = await run(harness({ auth: { kind: "space" } }), spaceRun(over));
       const message = (events.find((e) => e.kind === "error") as { message: string }).message;
-      expect(message).toMatch(/^Codex could not read this space's ChatGPT sign-in in the run/);
+      expect(message).toMatch(/^Codex found no ChatGPT sign-in it could read for this space in the run/);
       // `ls -lnd` of the login folder: its numeric owner, group and mode, as the run saw them.
       expect(message).toMatch(new RegExp(`d---------[@+.]? +\\d+ +${uid} +${gid} .*${login.replaceAll("/", "\\/")}`));
     } finally {

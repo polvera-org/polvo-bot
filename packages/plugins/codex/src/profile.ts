@@ -194,7 +194,9 @@ export function codexSignInProblem(stderr: string): string | null {
   if (!line) return null;
   const seen = line.slice(SIGN_IN_UNREADABLE.length).trim().replace(/;$/, "");
   // The advice first: the run's card is cut to a length, the server log keeps the whole line.
-  return `Codex could not read this space's ChatGPT sign-in in the run, so it reported not signed in. Sign in again on the Codex plugin page; if this comes back, the sign-in file's owner or mode does not match the space's run user. The run saw: ${seen}.`;
+  // The run's user cannot tell a file never stored from one its sandbox hides (`-r` and `-e` both
+  // fail on an unsearchable folder), so the sentence covers both, not signed in first.
+  return `Codex found no ChatGPT sign-in it could read for this space in the run, so it reported not signed in. If nobody has signed in here, sign in with ChatGPT or paste an OpenAI API key on the Codex plugin page. If the page already says signed in, the sign-in file's owner or mode does not match the space's run user. The run saw: ${seen}.`;
 }
 
 export interface CodexProfileOptions {
