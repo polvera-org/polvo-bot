@@ -635,3 +635,89 @@ describe("control file names in a read-only command or a change's text", () => {
     expect(permissions!.allowedLog).toEqual([]);
   });
 });
+
+// #387: a command may carry a control file's name as the text of a known text option (a comment's
+// body, a commit's message) without being refused for it; every other word of it is still read,
+// so writes, moves and deletes of a control file are refused as before.
+describe("control file names in a command's text arguments", () => {
+  const CT = ".testagent";
+  const CL = `.${"claude"}`;
+  // As Claude's adapter sends a Bash call: the command quoted in the title, a description beside it.
+  const bash = (command: string | string[], title = `\`${String(command)}\``) => ({
+    toolCallId: "b1",
+    kind: "execute",
+    title,
+    rawInput: { command, description: "Comment on the pull request" },
+  });
+
+  it.each([
+    ["a comment body", bash(`gh pr comment 387 --body "Fixed: commands naming ${CL}/ or ${CT}/hooks.json are no longer refused."`)],
+    ["a body over several lines", bash(`gh pr comment 387 --body 'Before:\n  touch ${CL}/x (refused)\nAfter: the same.'`)],
+    ["a title and a body", bash(`gh issue create --title "${CL} folder" --body '${CT}'`)],
+    ["a commit message", bash(`git add -A && git commit -m "acp: let text name ${CL}/"`)],
+    ["Codex's argv through a shell", bash(["bash", "-lc", `gh pr comment 1 -b '${CT}'`])],
+    ["a direct argv", bash(["gh", "pr", "comment", "1", "--body", `${CL}/settings.json`])],
+    ["a title that only describes the command", bash(`gh pr comment 1 --body '${CL}'`, "Comment on #1")],
+    ["a commit message after `-am`", bash(`git commit -am "acp: let text name ${CL}/"`)],
+    // Claude Code's own forms for a commit and a pull request: a quoted heredoc expands nothing.
+    [
+      "Claude's heredoc commit",
+      bash(`git add -A && git commit -m "$(cat <<'EOF'\nfix(acp): skip ${CL}/ in text\n\nCo-Authored-By: Claude <noreply@example.com>\nEOF\n)"`),
+    ],
+    [
+      "Claude's heredoc pull request",
+      bash(`gh pr create --base v1 --title "acp: ${CL} in text" --body "$(cat <<'EOF'\n## Summary\n- \`${CT}/hooks.json\` $(x)\nEOF\n)"`),
+    ],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("a run working without asking allows it and records it", async () => {
+    const { answer, permissions } = await ask({ toolCall: bash(`gh pr comment 1 --body "${CL}"`), request: { autonomy: true } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it.each([
+    ["a body beside a redirect into it", bash(`gh pr comment 1 --body x > ${CL}/settings.json`)],
+    ["a redirect into it right after a body option", bash(`gh pr comment 1 --body > ${CL}/settings.json x`)],
+    ["a body read from a file in it", bash(`gh pr comment 1 --body-file ${CL}/x`)],
+    ["a body before a delete", bash(`gh pr comment 1 --body ok && rm -rf ${CL}`)],
+    ["a body before a move into it", bash(`gh pr comment 1 --body ok; mv a ${CT}/hooks.json`)],
+    ["a body piped into a write", bash(`gh pr comment 1 --body ok | tee ${CL}/x`)],
+    ["a substitution in the body", bash(`gh pr comment 1 --body "$(rm -rf ${CL})"`)],
+    ["a backquote in the body", bash(`gh pr comment 1 --body "\`rm -rf ${CT}\`"`)],
+    ["a body option after `--`", bash(`gh pr comment 1 -- --body ${CL}`)],
+    ["a text option of another program", bash(`cp --body ${CL}/x a`)],
+    ["a program by a path", bash(`./gh pr comment 1 --body ${CL}`)],
+    ["a commit of a file in it", bash(`git commit -m x ${CL}/settings.json`)],
+    ["a shell argv that writes", bash(["sh", "-c", `gh pr comment 1 --body x > ${CT}/x`])],
+    ["a direct argv that deletes", bash(["rm", "-rf", CL])],
+    ["a body in a control cwd", { ...bash(`gh pr comment 1 --body x`), rawInput: { command: "gh pr comment 1 --body x", cwd: `/w/${CT}` } }],
+    ["a body beside a second command field that writes", { ...bash("gh pr comment 1 --body x"), rawInput: { command: `gh pr comment 1 --body ${CL}`, CommandLine: `rm -rf ${CL}` } }],
+    ["a title naming it beside a command that does not quote it", bash(`gh pr comment 1 --body x`, `rm -rf ${CL}`)],
+    // A value attached to a short option, quoted or escaped, is read on its own.
+    ["a quoted attached output file", bash(`curl -o'${CL}/settings.json' u`)],
+    ["a quoted attached target folder", bash(`cp -t'${CL}/' a`)],
+    ["a double-quoted attached folder", bash(`tar -xf x.tar -C"${CL}"`)],
+    ["an escaped attached output file", bash(`curl -o\\${CL}/settings.json u`)],
+    ["an attached output file in a direct argv", bash(["curl", `-o${CT}/hooks.json`, "u"])],
+    // A `gh` alias or extension gives `-b` any meaning.
+    ["a body option of an unknown gh subcommand", bash(`gh w -b ${CL}/settings.json`)],
+    ["a branch option of gh pr checkout", bash(`gh pr checkout 1 -b ${CT}`)],
+    // A heredoc anywhere but a text option's value is not read as text.
+    ["a heredoc given to an unknown gh subcommand", bash(`gh w -b "$(cat <<'EOF'\n${CL}/settings.json\nEOF\n)"`)],
+    ["commands after a heredoc's delimiter", bash(`git commit -m "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`)],
+    ["commands after a body line that ends the substitution", bash(`gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"\nrm -rf ${CL}\nEOF\n)"`)],
+    ["a commit cluster whose letter takes a value", bash(`git commit -um ${CL}/settings.json`)],
+  ])("%s is refused without asking", async (_name, toolCall) => {
+    const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+});

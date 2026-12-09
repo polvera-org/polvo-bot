@@ -4,6 +4,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ConfigError, loadConfig } from "../src/config.js";
+import { TOO_MANY_TRIES, accountLocked } from "../src/http/rate-limit.js";
 import { DEFAULT_TRUSTED_PROXY, parseTrustedProxy, trustedProxyCheck, trustsLoopback } from "../src/http/trusted-proxy.js";
 import { ORIGIN, SKIP_MESSAGE, cookieOf, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
@@ -165,6 +166,8 @@ const inject = (w: World, method: "POST" | "DELETE", url: string, o: { from: str
     },
     payload: JSON.stringify(o.body),
   });
+/** The sentence of an error answer. */
+const messageOf = (res: { json: <T>() => T }): string => res.json<{ error: { message: string } }>().error.message;
 const signIn = (w: World, from: string, xff?: string) =>
   inject(w, "POST", "/api/auth/sign-in", {
     from,
@@ -174,6 +177,8 @@ const signIn = (w: World, from: string, xff?: string) =>
 
 describe.skipIf(!reachable)("the limiters key on the address derived from POLVO_TRUSTED_PROXY", () => {
   let proxied: World;
+  /** The owner's space, made by the account deletion test; the password test deletes with it. */
+  let ownerSpaceId = "";
   beforeAll(async () => {
     proxied = await startWorld({ env: { ...worldEnv, POLVO_TRUSTED_PROXY: gateway } });
   });
@@ -207,11 +212,14 @@ describe.skipIf(!reachable)("the limiters key on the address derived from POLVO_
     expect(setup.statusCode, setup.body).toBe(201);
     const cookie = cookieOf(setup);
     const { spaceId } = setup.json<{ spaceId: string }>();
+    ownerSpaceId = spaceId;
     // A wrong phrase is refused before the password is checked: only the address limit counts.
     const del = (xff: string) =>
       inject(proxied, "DELETE", "/api/account", { from: gateway, xff, cookie, body: { confirm: "nope", password: "x", spaceId } });
     for (let i = 0; i < 2; i++) expect((await del("192.0.2.60")).statusCode).toBe(400);
-    expect((await del("192.0.2.60")).statusCode).toBe(429);
+    const limited = await del("192.0.2.60");
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json()).toEqual({ error: { code: "rate_limited", message: TOO_MANY_TRIES } });
     expect((await del("192.0.2.61")).statusCode).toBe(400);
   });
 
@@ -231,15 +239,36 @@ describe.skipIf(!reachable)("the limiters key on the address derived from POLVO_
         body: { currentPassword, newPassword: "a new password" },
       });
     for (let i = 0; i < 2; i++) expect((await change("192.0.2.71")).statusCode).toBe(403);
-    expect((await change("192.0.2.71")).statusCode).toBe(429);
+    const limited = await change("192.0.2.71");
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json()).toEqual({ error: { code: "rate_limited", message: TOO_MANY_TRIES } });
     // A guesser rotating addresses meets the user's own limit (20 wrong passwords).
     let res = await change("198.51.100.0");
     for (let i = 1; i < 30 && res.statusCode !== 429; i++) res = await change(`198.51.100.${i}`);
     expect(res.statusCode).toBe(429);
-    expect(res.json()).toMatchObject({ error: { code: "rate_limited" } });
-    expect(Number(res.headers["retry-after"])).toBeGreaterThan(60);
+    const retryAfterS = Number(res.headers["retry-after"]);
+    expect(retryAfterS).toBeGreaterThan(60);
+    // The user's lock, not the address: says so, and when it lifts (the lock is 15 minutes).
+    expect(res.json()).toEqual({ error: { code: "rate_limited", message: accountLocked(retryAfterS) } });
+    expect(accountLocked(retryAfterS)).toMatch(/^Too many wrong passwords for this account\. Try again in 1[45] minutes\.$/);
     // Locked for the window: the right password from a fresh address is turned away too.
-    expect((await change("198.51.100.200", "correct horse battery")).statusCode).toBe(429);
+    const right = await change("198.51.100.200", "correct horse battery");
+    expect(right.statusCode).toBe(429);
+    expect(messageOf(right)).toMatch(/^Too many wrong passwords for this account\./);
+    // The first address is still over its own limit too: the longer lock is the one named.
+    const both = await change("192.0.2.71");
+    expect(both.statusCode).toBe(429);
+    expect(Number(both.headers["retry-after"])).toBeGreaterThan(60);
+    expect(messageOf(both)).toMatch(/^Too many wrong passwords for this account\./);
+    // The deletes share the lock: a fresh address meets it there too, before any password check.
+    const del = await inject(proxied, "DELETE", "/api/account", {
+      from: gateway,
+      xff: "198.51.100.202",
+      cookie,
+      body: { confirm: "nope", password: "x", spaceId: ownerSpaceId },
+    });
+    expect(del.statusCode).toBe(429);
+    expect(messageOf(del)).toMatch(/^Too many wrong passwords for this account\./);
   });
 });
 

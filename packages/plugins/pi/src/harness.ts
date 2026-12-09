@@ -49,7 +49,7 @@ import {
 } from "./auth.js";
 import { PiError } from "./errors.js";
 import { PI_HARNESS_ID, resolveSessionPath, writePiRunFiles, type PiRunFiles } from "./files.js";
-import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV, GATE_KEY_FILE_ENV } from "./gate-extension.js";
+import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV, GATE_DROPPED_ENV, GATE_KEY_FILE_ENV } from "./gate-extension.js";
 import { PI_DEFAULT_MODELS, PI_MODELS, piModelRef } from "./models.js";
 import { PI_NODE_MIN, PI_PIN } from "./pin.js";
 import {
@@ -503,6 +503,9 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     contractVersion: HARNESS_CONTRACT_VERSION,
     capabilities: PI_CAPABILITIES,
     modelHosts: [...PI_MODEL_HOSTS],
+    // The gate removes every provider key variable from pi's env, so its commands never see one:
+    // a granted key's proxy variables would be gone too, so none is promised to a pi run (#394).
+    reservedEnv: [...GATE_DROPPED_ENV],
     billing: { mode: "metered" },
     approvals: o.approvals ?? "ask",
     models: () => Promise.resolve([...PI_MODELS[provider ?? "anthropic"]]),

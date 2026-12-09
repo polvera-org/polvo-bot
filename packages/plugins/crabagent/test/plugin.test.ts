@@ -180,6 +180,21 @@ describe("the manifest", () => {
 });
 
 describe("the registered harness", () => {
+  it("a settings change rebuilds it: reservedEnv follows the new provider and backend (#394)", async () => {
+    const host = await hosted({ provider: "openrouter" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
+    try {
+      expect(host.registry.harness(CRABAGENT_PLUGIN_ID)!.reservedEnv).toEqual(["OPENROUTER_API_KEY"]);
+      await host.kernel.reconfigure(host.space.id, CRABAGENT_PLUGIN_ID, { provider: "openai" });
+      expect(host.registry.harness(CRABAGENT_PLUGIN_ID)!.reservedEnv).toEqual(["OPENAI_API_KEY"]);
+      await host.kernel.reconfigure(host.space.id, CRABAGENT_PLUGIN_ID, { provider: "openai", backend: "libkrun" });
+      expect(host.registry.harness(CRABAGENT_PLUGIN_ID)!.reservedEnv).toEqual(
+        expect.arrayContaining(["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"]),
+      );
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("a stored key is metered from enable, and never part of what billing says", async () => {
     const host = await hosted({ backend: "libkrun" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     try {

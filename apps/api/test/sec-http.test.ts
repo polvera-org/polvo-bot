@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CLIENT_IP_HEADER, authHeaders, toHeaders } from "../src/auth.js";
 import { loadConfig } from "../src/config.js";
-import { ACCOUNT_FAILURE_LIMIT, createFailureLimiter } from "../src/http/rate-limit.js";
+import { ACCOUNT_FAILURE_LIMIT, TOO_MANY_TRIES, accountLocked, createFailureLimiter } from "../src/http/rate-limit.js";
 import { SKIP_MESSAGE, dbReachable, startWorld } from "./support/world.js";
 import type { World } from "./support/world.js";
 
@@ -74,6 +74,14 @@ describe("S-07 the client address", () => {
     l.reset("b");
     expect(l.check("b", 0).ok).toBe(true);
   });
+
+  it("says the account is locked, and when to try again, in whole minutes rounded up", () => {
+    expect(accountLocked(900)).toBe("Too many wrong passwords for this account. Try again in 15 minutes.");
+    expect(accountLocked(61)).toBe("Too many wrong passwords for this account. Try again in 2 minutes.");
+    expect(accountLocked(60)).toBe("Too many wrong passwords for this account. Try again in a minute.");
+    expect(accountLocked(1)).toBe("Too many wrong passwords for this account. Try again in a minute.");
+    expect(TOO_MANY_TRIES).toBe("Too many tries from this address. Wait a minute and try again.");
+  });
 });
 
 describe.skipIf(!reachable)("S-04 and S-07 through the app", () => {
@@ -119,5 +127,22 @@ describe.skipIf(!reachable)("S-04 and S-07 through the app", () => {
     // Another account is not affected.
     const other = await w.call("POST", "/api/auth/sign-in", { body: { email: "x@test.invalid", password: "nope nope" } });
     expect(other.statusCode).toBe(401);
+  });
+
+  it("locks an email no account has exactly as it locks a real one: the answer tells nothing", async () => {
+    // The real account, locked by the test above; an unknown email, locked here the same way.
+    const nobody = { email: "nobody@test.invalid", password: "wrong password here" };
+    for (let i = 0; i < ACCOUNT_FAILURE_LIMIT; i++) {
+      const res = await w.call("POST", "/api/auth/sign-in", { body: nobody, headers: { "x-forwarded-for": `9.9.8.${i}` } });
+      expect(res.statusCode, `try ${i}`).toBe(401);
+      expect(res.json()).toEqual({ error: { code: "unauthenticated", message: "That email and password don't match." } });
+    }
+    for (const email of ["owner@test.invalid", "nobody@test.invalid"]) {
+      const res = await w.call("POST", "/api/auth/sign-in", { body: { email, password: "any password" } });
+      expect(res.statusCode, email).toBe(429);
+      const retryAfterS = Number(res.headers["retry-after"]);
+      expect(retryAfterS).toBeGreaterThan(60);
+      expect(res.json(), email).toEqual({ error: { code: "rate_limited", message: accountLocked(retryAfterS) } });
+    }
   });
 });

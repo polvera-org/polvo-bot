@@ -65,6 +65,11 @@ export interface EngineOptions extends EngineDeps {
    * one-time import of the file an earlier version kept under the data directory.
    */
   rules?: PermissionRuleStore;
+  /**
+   * Tests only: the model proxy's credential routes send every request to this loopback fake
+   * instead of the provider (`ModelProxyOptions.credentialUpstreamUrl`). Never in a deployment.
+   */
+  credentialUpstreamUrl?: string;
 }
 
 /** For extensions that are part of @polvo/engine (orchestration). Not for plugins. */
@@ -186,6 +191,9 @@ export function createEngine(o: EngineOptions): Engine {
     // Tests run many engines at once on port 0; a deployed engine uses the fixed port nft allows.
     port: config.modelProxyPort ?? (config.mcpPort === 0 ? 0 : DEFAULT_MODEL_PROXY_PORT),
     log: log.child({ area: "model-proxy" }),
+    // Every credential request's decision is counted for its run in `run_egress` (#394).
+    onEgressDecision: (d) => runner.recordEgress(d),
+    ...(o.credentialUpstreamUrl ? { insecureUpstreams: true, credentialUpstreamUrl: o.credentialUpstreamUrl } : {}),
   });
   let modelProxyDown = false;
   const workdirs = createWorkdirs({
@@ -229,9 +237,12 @@ export function createEngine(o: EngineOptions): Engine {
     tasks,
     modelProxy: {
       available: () => !config.modelProxyOff && !modelProxyDown && modelProxy.url() !== "",
+      // Granted keys (#394) go through the proxy whatever `POLVO_MODEL_PROXY` says; never without it.
+      credentialProxyAvailable: () => !modelProxyDown && modelProxy.url() !== "",
       url: () => modelProxy.url(),
       grant: (auth, label) => modelProxy.grant(auth, label),
       revoke: (token) => modelProxy.revoke(token),
+      grantCredential: (g) => modelProxy.grantCredential(g),
     },
     broker,
     // Design 19: the channel plugin's owner-only sender allowlist. A channel not registered in
@@ -390,11 +401,13 @@ export function createEngine(o: EngineOptions): Engine {
       }
       const { url } = await proxy.listen();
       // S-01. A port that cannot be bound leaves runs on the env credential, as before, loudly.
-      if (!config.modelProxyOff) await modelProxy.start().catch((err: unknown) => {
+      // Started with POLVO_MODEL_PROXY=off too: that turns off only the harnesses' route, and
+      // granted keys (#394) have no other way to a run. Down, runs get no granted key at all.
+      await modelProxy.start().catch((err: unknown) => {
         modelProxyDown = true;
         log.error(
           { err },
-          "the model proxy could not start: harness credentials stay in the run's env",
+          "the model proxy could not start: harness credentials stay in the run's env, and runs get none of their granted keys",
         );
       });
       if (!started) approvals.startSweeper();

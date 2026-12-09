@@ -68,7 +68,8 @@ export function spaceDto(s: Space, role: "owner" | "member" = "owner"): SpaceDto
   };
 }
 
-export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
+/** `problem`: why its last prepare failed, in the screen's words (settings `problemOf`); null when fine. */
+export function workspaceDto(w: Workspace, problem: WorkspaceDtoOutput["problem"] = null): WorkspaceDtoOutput {
   return {
     id: w.id,
     name: w.name,
@@ -78,6 +79,7 @@ export function workspaceDto(w: Workspace): WorkspaceDtoOutput {
         : { kind: "path", path: w.sourcePath ?? "" },
     defaultBranch: w.baseBranch ?? "main",
     status: w.status === "ready" || w.status === "cloning" || w.status === "error" ? w.status : "error",
+    problem,
     managedBy: w.managedByPlugin ?? null,
     signedIn: w.cloneCredentialId !== null,
     checkCommand: w.checkCommand ?? null,
@@ -353,6 +355,8 @@ export interface ThreadFacts {
   workspaces: Map<string, Workspace>;
   /** Time of the newest owner message, to tell who wrote the preview line. */
   lastOwnerMessageAt: Date | null;
+  /** When `/clear` last hid earlier messages (its segment's start); null if never. */
+  clearedAt: Date | null;
   /** A child chat: its `children` row. */
   child?: { id: string; kind: NonNullable<ThreadDtoOutput["child"]>["kind"]; state: NonNullable<ThreadDtoOutput["child"]>["state"] } | null;
   /** A default chat: how many other chats the agent has (not archived, not children). */
@@ -405,7 +409,7 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     state: f.agentDeleted ? "idle" : (THREAD_STATE[t.state] ?? "idle"),
     ...(f.agentDeleted ? { agentDeleted: true } : {}),
     segment,
-    clearedAt: t.clearedBefore !== null ? iso(t.updatedAt) : null,
+    clearedAt: t.clearedBefore !== null && f.clearedAt ? iso(f.clearedAt) : null,
     createdAt: iso(t.createdAt),
     updatedAt: iso(t.lastActivityAt),
     isDefault: t.isDefault,

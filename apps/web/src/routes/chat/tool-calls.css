@@ -138,6 +138,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* one picture's name in its facts (#376): the file's own colour, as a path's name */
+.tool-image__name {
+  color: var(--polvo-text);
+}
 /* a thumbnail's cell while its picture comes (the mock fetches it first): the same shape */
 .tool-image__wait {
   display: block;

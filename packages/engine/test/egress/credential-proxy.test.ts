@@ -9,6 +9,7 @@ import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { CredentialProxyProvider } from "@polvo/base";
 
 import {
+  CREDENTIAL_GRANT_MAX_LIFETIME_MS,
   createModelProxy,
   parseCredentialTarget,
   type CredentialProxyGrant,
@@ -170,6 +171,28 @@ describe("credential grants: issuing", () => {
     expect(() => grantFor({ primaryHost: "evil.example" })).toThrow();
     expect(() => grantFor({ hosts: ["evil.example"] })).toThrow();
   });
+
+  it("a grant nobody revoked stops at its lifetime (a backstop for a missed revoke)", async () => {
+    expect(CREDENTIAL_GRANT_MAX_LIFETIME_MS).toBe(24 * 60 * 60_000);
+    const short = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialGrantLifetimeMs: 200,
+    });
+    await short.start();
+    try {
+      const { issued, base } = grantFor({ via: short });
+      expect((await call({ via: short, path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(200);
+      await expect.poll(async () => (await call({ via: short, path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(401);
+      // Revoking it later is harmless.
+      issued.revoke();
+      await issued.settled();
+    } finally {
+      await short.close();
+    }
+  });
 });
 
 describe("credential grants: forwarding", () => {
@@ -213,6 +236,17 @@ describe("credential grants: forwarding", () => {
     expect(res.status).toBe(200);
     expect(seen.at(-1)!.headers.authorization).toBe(`Bearer ${FAKE_KEY}`);
     expect(seen.at(-1)!.headers["x-api-key"]).toBeUndefined();
+    issued.revoke();
+  });
+
+  it("onUse names the host of each forwarded request, never of a refused one (#394)", async () => {
+    const used: string[] = [];
+    const { issued, base } = grantFor({ onUse: (host) => used.push(host) });
+    expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(200);
+    expect((await call({ path: `${base}/@eu.openrouter.ai/v1/chat/completions`, token: issued.token })).status).toBe(200);
+    expect((await call({ path: `${base}/v1/keys`, method: "GET", token: issued.token })).status).toBe(403);
+    expect((await call({ path: `${base}/@evil.example/v1/chat/completions`, token: issued.token })).status).toBe(403);
+    expect(used).toEqual(["openrouter.ai", "eu.openrouter.ai"]);
     issued.revoke();
   });
 
@@ -603,21 +637,201 @@ describe("credential grants: limits", () => {
     }
   });
 
-  it("revokeCredential ends requests in flight, both sides", async () => {
-    const { issued, base } = grantFor();
+  it("revoking stops new requests at once; an answer in flight is still read for its cost (#394)", async () => {
+    let finish: () => void = () => undefined;
     behave = (_s, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write("data: {}\n\n");
+      res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      finish = () => {
+        res.write('data: {"choices":[],"usage":{"cost":0.000042,"prompt_tokens":3,"completion_tokens":4}}\n\n');
+        res.end("data: [DONE]\n\n");
+      };
     };
-    const pending = call({ path: `${base}/v1/chat/completions`, token: issued.token }).then(
+    const { issued, usage, base } = grantFor();
+    const path = `${base}/v1/chat/completions`;
+    const pending = call({ path, token: issued.token }).then(
       (r) => ({ ended: "answer" as const, r }),
       () => ({ ended: "error" as const }),
     );
     await expect.poll(() => open.size).toBe(1);
     proxy.revokeCredential(issued.id);
-    const out = await pending;
-    expect(out.ended).toBe("error");
-    await expect.poll(() => open.size).toBe(0);
+    let settled = false;
+    const done = issued.settled().then(() => (settled = true));
+    // The run's side ends with the grant; a new request is refused.
+    expect((await pending).ended).toBe("error");
+    expect((await call({ path, token: issued.token })).status).toBe(401);
+    // The provider's answer goes on, read for its cost, and the grant is not settled before it ends.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(open.size).toBe(1);
+    expect(settled).toBe(false);
+    finish();
+    await done;
+    expect(usage).toEqual([{ runId: "run-1", credentialId: "cred-uuid-1", costMicrousd: 42, inputTokens: 3, outputTokens: 4 }]);
+  });
+
+  it("revoked, an answer past the grace is cut, its cost unknown; OpenAI answers end at once (#394)", async () => {
+    const quickLog = createMemoryLogger();
+    const quick = createModelProxy({
+      port: 0,
+      log: quickLog,
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialRevokeGraceMs: 150,
+    });
+    await quick.start();
+    try {
+      behave = (_s, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      };
+      const or = grantFor({ via: quick });
+      const left = leaveAfter({ via: quick, path: `${or.base}/v1/chat/completions`, token: or.issued.token, marker: "hi" });
+      await left;
+      or.issued.revoke();
+      await or.issued.settled();
+      await expect.poll(() => open.size).toBe(0);
+      expect(or.usage).toEqual([{ runId: "run-1", credentialId: "cred-uuid-1", costMicrousd: null, inputTokens: 0, outputTokens: 0 }]);
+
+      const oa = grantFor({ via: quick, provider: "openai", hosts: ["api.openai.com"] });
+      const pending = call({ via: quick, path: `${oa.base}/v1/responses`, token: oa.issued.token }).catch(() => null);
+      await expect.poll(() => open.size).toBe(1);
+      const at = Date.now();
+      oa.issued.revoke();
+      await oa.issued.settled();
+      expect(Date.now() - at).toBeLessThan(150);
+      await pending;
+      await expect.poll(() => open.size).toBe(0);
+    } finally {
+      await quick.close();
+    }
+  });
+
+  it("closing the proxy cuts a revoked grant's answer still in its grace, at once (#394)", async () => {
+    const quick = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialRevokeGraceMs: 10_000,
+    });
+    await quick.start();
+    let closed = false;
+    try {
+      behave = (_s, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      };
+      const or = grantFor({ via: quick });
+      await leaveAfter({ via: quick, path: `${or.base}/v1/chat/completions`, token: or.issued.token, marker: "hi" });
+      or.issued.revoke();
+      let settled = false;
+      const done = or.issued.settled().then(() => (settled = true));
+      // In its grace: the answer is still read.
+      await new Promise((r) => setTimeout(r, 100));
+      expect(settled).toBe(false);
+      expect(open.size).toBe(1);
+      const at = Date.now();
+      await quick.close();
+      closed = true;
+      await done;
+      expect(Date.now() - at).toBeLessThan(2_000);
+      await expect.poll(() => open.size).toBe(0);
+      expect(or.usage).toEqual([{ runId: "run-1", credentialId: "cred-uuid-1", costMicrousd: null, inputTokens: 0, outputTokens: 0 }]);
+    } finally {
+      if (!closed) await quick.close();
+    }
+  });
+
+  it("settled() of a grant with nothing in flight resolves at once, revoked or not", async () => {
+    const { issued } = grantFor();
+    await issued.settled();
+    issued.revoke();
+    await issued.settled();
+  });
+});
+
+describe("credential grants: answers whose cost could not be read (#394)", () => {
+  const lineOf = () =>
+    (log.entries as { msg?: string; data?: Record<string, unknown> }[]).filter((e) => e.msg === "credential proxy request").at(-1)?.data;
+
+  it("a compressed answer passes through unread: its cost is unknown, never 0, and a capped key then refuses", async () => {
+    behave = (_s, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+      res.end(Buffer.from([0x1f, 0x8b, 0, 0]));
+    };
+    const { issued, usage, base } = grantFor({ maxRunSpendMicrousd: 1_000_000 });
+    const path = `${base}/v1/chat/completions`;
+    expect((await call({ path, token: issued.token })).status).toBe(200);
+    await expect.poll(() => usage.length).toBe(1);
+    expect(usage[0]).toMatchObject({ costMicrousd: null });
+    await expect.poll(() => lineOf()?.costMicrousd).toBe(null);
+    const res = await call({ path, token: issued.token });
+    expect(res.status).toBe(429);
+    expect(errorType(res)).toBe("budget_exceeded");
+    issued.revoke();
+  });
+
+  it("a JSON answer over the read cap: unknown", async () => {
+    const pad = "x".repeat(4 * 1024 * 1024 + 10);
+    behave = (_s, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ pad, usage: { cost: 1 } }));
+    };
+    const { issued, usage, base } = grantFor();
+    expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(200);
+    await expect.poll(() => usage.length).toBe(1);
+    expect(usage[0]).toMatchObject({ costMicrousd: null });
+    issued.revoke();
+  });
+
+  it("an answer cut at the idle limit while the run reads it: unknown", async () => {
+    const quick = createModelProxy({
+      port: 0,
+      log: createMemoryLogger(),
+      insecureUpstreams: true,
+      credentialUpstreamUrl: upstreamUrl,
+      credentialIdleTimeoutMs: 150,
+    });
+    await quick.start();
+    try {
+      behave = (_s, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+      };
+      const { issued, usage, base } = grantFor({ via: quick });
+      await call({ via: quick, path: `${base}/v1/chat/completions`, token: issued.token }).catch(() => null);
+      await expect.poll(() => usage.length).toBe(1);
+      expect(usage[0]).toMatchObject({ costMicrousd: null });
+      issued.revoke();
+    } finally {
+      await quick.close();
+    }
+  });
+
+  it("an answer read whole with no usage in it (a model list) or a refusal costs 0, not unknown", async () => {
+    behave = (_s, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"data":[]}');
+    };
+    const { issued, usage, base } = grantFor({ maxRunSpendMicrousd: 1_000_000 });
+    expect((await call({ method: "GET", path: `${base}/v1/models`, token: issued.token })).status).toBe(200);
+    await expect.poll(() => lineOf()?.path).toBe("/v1/models");
+    expect(lineOf()?.costMicrousd).toBe(0);
+    behave = (_s, res) => {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end('{"error":{"message":"bad"}}');
+    };
+    expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(400);
+    await expect.poll(() => lineOf()?.path).toBe("/v1/chat/completions");
+    expect(lineOf()?.costMicrousd).toBe(0);
+    expect(usage).toEqual([]);
+    // Nothing unknown: the capped key still serves.
+    behave = (_s, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"data":[]}');
+    };
+    expect((await call({ method: "GET", path: `${base}/v1/models`, token: issued.token })).status).toBe(200);
+    issued.revoke();
   });
 });
 
@@ -640,7 +854,7 @@ describe("credential grants: OpenRouter spend", () => {
     issued.revoke();
   });
 
-  it("event stream: chunks reach the run as they come, the last usage counts once at the end", async () => {
+  it("event stream: asked uncompressed whatever the run accepts; chunks reach the run as they come, the last usage counts once at the end", async () => {
     let finish: () => void = () => undefined;
     behave = (_s, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -652,7 +866,7 @@ describe("credential grants: OpenRouter spend", () => {
     };
     const { issued, usage, base } = grantFor({ maxRunSpendMicrousd: 42 });
     const firstChunk = new Promise<string>((resolve, reject) => {
-      const req = request(`${proxy.url()}${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${issued.token}` } }, (res) => {
+      const req = request(`${proxy.url()}${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${issued.token}`, "accept-encoding": "gzip, br" } }, (res) => {
         let body = "";
         res.on("data", (c: Buffer) => {
           body += c.toString();
@@ -668,6 +882,8 @@ describe("credential grants: OpenRouter spend", () => {
     });
     const body = await firstChunk;
     expect(body).toContain("[DONE]");
+    // The run's SDK asked for compression; the provider is asked for none, so the cost is read.
+    expect(seen.at(-1)!.headers["accept-encoding"]).toBe("identity");
     await expect.poll(() => usage.length).toBe(1);
     expect(usage[0]).toMatchObject({ costMicrousd: 42, inputTokens: 3, outputTokens: 4 });
     expect((await call({ path: `${base}/v1/chat/completions`, token: issued.token })).status).toBe(429);
@@ -724,7 +940,7 @@ describe("credential grants: OpenRouter spend", () => {
         (quickLog.entries as { msg?: string; data?: Record<string, unknown> }[]).find((e) => e.msg === "credential proxy request");
       await expect.poll(() => line()).toBeDefined();
       expect(line()?.data).toMatchObject({ costMicrousd: null, drained: true });
-      expect(usage).toEqual([]);
+      expect(usage).toMatchObject([{ costMicrousd: null }]);
       issued.revoke();
     } finally {
       await quick.close();

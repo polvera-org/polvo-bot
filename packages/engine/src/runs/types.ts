@@ -24,7 +24,7 @@ import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import type { Tasks } from "../core/util.js";
 import type { CredentialBroker } from "../computer/index.js";
-import type { EgressDecision } from "../egress/index.js";
+import type { CredentialProxyGrant, EgressDecision, IssuedCredentialGrant } from "../egress/index.js";
 import type { EventHub, RunLog } from "../events/index.js";
 import type { Extensions } from "../extension/index.js";
 import type { PinnedWorkdir, Workdirs } from "../sessions/workdir.js";
@@ -219,10 +219,15 @@ export interface RunnerDeps {
   tasks: Tasks;
   /** S-01: the model proxy. Absent (tests): credentials stay in the run's env. */
   modelProxy?: {
+    /** The harnesses' route (S-01): off with `POLVO_MODEL_PROXY=off`. */
     available(): boolean;
+    /** The credential routes (#394): on whenever the proxy listens. */
+    credentialProxyAvailable(): boolean;
     url(): string;
     grant(auth: UpstreamAuth, label?: string): string;
     revoke(token: string): void;
+    /** A granted key for one run; the grant revokes itself (`IssuedCredentialGrant.revoke`). */
+    grantCredential(grant: CredentialProxyGrant): IssuedCredentialGrant;
   };
   /**
    * The credential broker (agent's computer design 4.2), mounted on the tool proxy's listener.

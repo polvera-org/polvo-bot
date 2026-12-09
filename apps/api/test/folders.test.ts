@@ -101,3 +101,28 @@ describe("makeEmptyProject and folderProblem", async () => {
     });
   });
 });
+
+describe("problemOf and folderProblemOf", async () => {
+  const { folderProblemOf, problemOf } = await import("../src/modules/settings/folders.js");
+  const clone = { sourceKind: "clone", sourcePath: null, cloneUrl: "https://github.com/acme/fresh.git", baseBranch: "trunk" };
+
+  it("a clone with no commits yet says so and names the branch to start, whatever comes before git's words (#125)", () => {
+    for (const statusDetail of ["the repository has no commits yet", "EngineError: the repository has no commits yet"])
+      expect(problemOf({ ...clone, statusDetail })).toEqual({
+        ok: false,
+        message: "This repository has no commits yet.",
+        fix: "Add a first commit to its trunk branch (on GitHub, adding a README is enough), then check it again.",
+      });
+    // A repository with refs but no branch is not "no commits": git's failure stays generic.
+    expect(problemOf({ ...clone, statusDetail: "EngineError: the repository has no branches" }).message).toBe(
+      "Couldn't copy it from https://github.com/acme/fresh.git.",
+    );
+  });
+
+  it("the list's problem is there only after a failed prepare", () => {
+    const failed = { ...clone, statusDetail: "the repository has no commits yet" };
+    expect(folderProblemOf({ ...failed, status: "error" })?.message).toBe("This repository has no commits yet.");
+    expect(folderProblemOf({ ...failed, status: "ready" })).toBeNull();
+    expect(folderProblemOf({ ...failed, status: "cloning" })).toBeNull();
+  });
+});

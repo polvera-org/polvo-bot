@@ -458,11 +458,13 @@
   align-items: flex-start;
   gap: var(--polvo-space-3);
 }
+/* The title keeps a column of its own: whatever sits beside it, it never narrows to a word (#386).
+   On a phone the pill drops under it instead (below). */
 .review-item__what {
   display: grid;
   flex: 1 1 auto;
   gap: 2px;
-  min-width: 0;
+  min-width: min(16rem, 100%);
 }
 .review-item__kind {
   margin: 0;
@@ -484,6 +486,21 @@
   display: grid;
   gap: var(--polvo-space-3);
   min-width: 0;
+}
+/* What went wrong: a line of its own in flame, above what the entry asks. The pill only says so. */
+.review-item__problem {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  font-weight: var(--polvo-weight-semibold);
+  line-height: var(--polvo-leading-normal);
+  color: var(--polvo-danger);
+  overflow-wrap: anywhere;
+}
+.review-item__problem > svg {
+  flex: none;
+  margin-top: 0.2em;
 }
 .review-item__asks {
   margin: 0;

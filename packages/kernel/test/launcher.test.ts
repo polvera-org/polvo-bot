@@ -674,6 +674,21 @@ describe("launchSpecOf", () => {
     expect(launchNetworkOf(env, ["https://api.example.com/v1"])).toEqual({ kind: "endpoints", endpoints: [{ port: 4422 }] });
   });
 
+  it("declares the credential proxy's port, also when the harness has no model proxy (#394)", () => {
+    const credentialProxy = { url: "http://127.0.0.1:4423" };
+    const env = { HTTPS_PROXY: "http://127.0.0.1:4422", HTTP_PROXY: "http://127.0.0.1:4422" };
+    expect(launchSpecOf(request({ credentialProxy, modelProxy: null }), prepared(["/opt/cli"], env), { stdin: "end" }).network).toEqual({
+      kind: "endpoints",
+      endpoints: [{ port: 4422 }, { port: 4423 }],
+    });
+    // A run user with its network off: the credential proxy is its only way out.
+    const runAs = { uid: 61001, gid: 61001 };
+    expect(launchSpecOf(request({ runAs, credentialProxy }), prepared(["/opt/cli"], {}), { stdin: "end" }).network).toEqual({
+      kind: "endpoints",
+      endpoints: [{ port: 4423 }],
+    });
+  });
+
   it("declares the test database's port; a Postgres URL without one means 5432", () => {
     const env = { HTTPS_PROXY: "http://127.0.0.1:4422", POLVO_TEST_DATABASE_URL: "postgres://r:p@127.0.0.1:5442/run_1" };
     expect(launchSpecOf(request(), prepared(["/opt/cli"], env), { stdin: "end" }).network).toEqual({

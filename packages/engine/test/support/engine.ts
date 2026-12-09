@@ -101,6 +101,8 @@ export interface TestEngineOptions {
   launcher?: Launcher;
   /** Wraps the engine's workspaces (EngineDeps.workspaces): a test makes one of its calls fail. */
   workspaces?: (w: Workspaces) => Workspaces;
+  /** The credential proxy sends every request here, a loopback fake (EngineOptions.credentialUpstreamUrl). */
+  credentialUpstreamUrl?: string;
 }
 
 /** A local launcher that proves what `config` and no self-test prove: nothing, with the config's reason. */
@@ -181,6 +183,7 @@ export async function startEngine(o: TestEngineOptions): Promise<TestEngine> {
     ...(o.router ? { router: o.router } : {}),
     ...(o.freeDisk ? { freeDisk: o.freeDisk } : {}),
     ...(o.runEnvGuard ? { runEnvGuard: o.runEnvGuard } : {}),
+    ...(o.credentialUpstreamUrl ? { credentialUpstreamUrl: o.credentialUpstreamUrl } : {}),
     launcher: o.launcher ?? configProven(config),
   });
   engine.provide();

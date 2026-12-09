@@ -24,6 +24,12 @@ export const workspaceSchema = z.object({
   defaultBranch: z.string(),
   /** Clone or path check state. */
   status: z.enum(["ready", "cloning", "missing", "error"]),
+  /**
+   * Why the last prepare failed, in the screen's words (the same `message`/`fix` as
+   * `POST /workspaces/:id/check`), e.g. "This repository has no commits yet." Null when it is
+   * ready or still copying.
+   */
+  problem: z.object({ message: z.string(), fix: z.string().nullable() }).nullable().default(null),
   /** The plugin id that manages it (a GitHub repo's checkout). Null: the owner's own. Shown read-only. */
   managedBy: z.string().nullable().default(null),
   /** Clones, fetches and pushes with a stored login (the GitHub plugin's token for a GitHub folder). */
@@ -45,12 +51,13 @@ export const workspaceSchema = z.object({
  */
 export type WorkspaceDto = Omit<
   z.infer<typeof workspaceSchema>,
-  "managedBy" | "signedIn" | "checkCommand" | "openPrsUnasked"
+  "managedBy" | "signedIn" | "checkCommand" | "openPrsUnasked" | "problem"
 > & {
   managedBy?: string | null;
   signedIn?: boolean;
   checkCommand?: string | null;
   openPrsUnasked?: boolean;
+  problem?: { message: string; fix: string | null } | null;
 };
 /** What the API serves: every field present. */
 export type WorkspaceDtoOutput = z.infer<typeof workspaceSchema>;

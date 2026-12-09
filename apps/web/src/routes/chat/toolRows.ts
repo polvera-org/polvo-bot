@@ -228,6 +228,20 @@ export function pathOf(step: WorkStep): string {
 
 const fileName = (path: string): string => path.replace(/[/\\]+$/, "").split(/[/\\]/).at(-1) ?? path;
 
+/** A path that starts from a root or home: `/…`, `~…`, `C:…`, `\\box\…`. */
+const isAbsolutePath = (path: string): boolean => /^(?:[/\\~]|[A-Za-z]:)/.test(path);
+
+/**
+ * How a picture the agent read is named under it (#376). A path relative to the run's folder, as
+ * it was given; anything else by its file name alone, so the server's own folders (a checkout is
+ * three lines of ids) never show. The full path stays in its `title`.
+ */
+export function pictureLabel(path: string): string {
+  const rel = path.replace(/^(?:\.[/\\])+/, "");
+  if (isAbsolutePath(rel) || rel.split(/[/\\]/).includes("..")) return fileName(path);
+  return rel;
+}
+
 const times = (n: number, verb: string, what: string): string =>
   n === 1 ? `${verb} ${what}` : n === 2 ? `${verb} ${what} twice` : `${verb} ${what} ${n} times`;
 

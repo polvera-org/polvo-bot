@@ -36,6 +36,7 @@ import {
   imagePathOf,
   liveTime,
   pathOf,
+  pictureLabel,
   stepTime,
   type FoldEntry,
   type ImagesEntry,
@@ -473,7 +474,7 @@ const fileName = (path: string): string => path.split(/[/\\]/).at(-1) ?? path;
 
 /**
  * A picture the agent read, from its run's folders: a thumbnail that opens full size in the
- * app's dialog, with where it came from under it there. Words in its place when it cannot be shown.
+ * app's dialog, with its name under it there. Words in its place when it cannot be shown.
  */
 function ReadPicture({
   runId,
@@ -511,11 +512,19 @@ function ReadPicture({
   );
 }
 
+/**
+ * Under a picture: its name (`pictureLabel`, never the server's folders) with its full path on
+ * hover, its time and the tool's name.
+ */
 function PictureFacts({ step, path }: { step: WorkStep; path: string }) {
   return (
     <Facts
       items={[
-        [<FilePath path={path} />],
+        [
+          <span className="tool-image__name" title={path}>
+            {pictureLabel(path)}
+          </span>,
+        ],
         step.durationMs === null ? null : [stepTime(step.durationMs)],
         toolName(step),
       ]}
@@ -524,7 +533,7 @@ function PictureFacts({ step, path }: { step: WorkStep; path: string }) {
 }
 
 /**
- * Pictures the agent read one after another, open at first: one is drawn as itself with its path
+ * Pictures the agent read one after another, open at first: one is drawn as itself with its name
  * and time under it; more are a grid of thumbnails, each named. A tap on the row closes it like any.
  */
 function ImagesRow({ entry, rows }: { entry: ImagesEntry; rows: OpenRows }) {

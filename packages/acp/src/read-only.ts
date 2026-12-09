@@ -8,6 +8,10 @@
 // replace with names, a subshell or group, a background `&`, a comment, an assignment, a
 // redirection other than to `/dev/null` or `2>&1`, an unclosed quote. A string check of the text,
 // like the rule it serves: a shell function or alias defined by an earlier command is not seen.
+//
+// The same split gives the words of any command line a control-file check reads (#387,
+// `wordsOutsideText`): every word but the value of a known text option, so a comment's body or a
+// commit's message may name a control file while the command's own paths are still read.
 
 /**
  * Commands that only read, by bare name (a path such as `./grep` may be anything). Their options
@@ -20,7 +24,8 @@ const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "
 /** ripgrep options that run a program, by prefix: its preprocessor and its hostname program. */
 const RG_RUNS = ["--pre", "--hostname-bin"];
 
-type Token = { op: string } | { word: string };
+/** An operator, or a word with quotes removed; `doc` marks the body of a quoted heredoc (#387). */
+type Token = { op: string } | { word: string; doc?: true };
 
 /**
  * A `$` that starts an expansion: a name, `{`, `(`, `[` (bash's old arithmetic), a digit, a special
@@ -68,6 +73,14 @@ function tokens(line: string): Token[] | null {
     if (op) {
       out.push({ op: op.op });
       i += op.length;
+      continue;
+    }
+    // A substitution is read only as a whole word in the quoted heredoc form.
+    if (line.startsWith('"$(', i)) {
+      const doc = quotedHeredoc(line, i);
+      if (!doc || (doc.end < line.length && !BREAKS.has(line[doc.end]!))) return null;
+      out.push({ word: doc.body, doc: true });
+      i = doc.end;
       continue;
     }
     const word = readWord(line, i);
@@ -122,6 +135,39 @@ function readWord(line: string, start: number): { value: string; raw: string; en
   return { value, raw: line.slice(start, i), end: i };
 }
 
+/** The opening of a quoted heredoc's substitution, its delimiter quoted: `"$(cat <<'EOF'` and a newline. */
+const HEREDOC_OPEN = /"\$\(cat[ \t]+<<[ \t]*'([A-Za-z_][A-Za-z0-9_]*)'[ \t]*\n/y;
+
+/**
+ * The word at `start` when it is exactly `"$(cat <<'EOF'` newline, the body, `EOF` alone on its
+ * line, then `)"` (Claude Code's form for a commit message or a pull request's body, #387): its
+ * body and where it ends. The delimiter is quoted, so the shell expands nothing in the body, and
+ * the body ends at the first line that is the delimiter alone, as the shell reads it; anything
+ * between that line and `)"` would run, so nothing may be. A body line that starts with the
+ * delimiter but is not it alone (`EOF)`) can also end the substitution in bash, so it is not read.
+ * Null for any other shape.
+ */
+function quotedHeredoc(line: string, start: number): { body: string; end: number } | null {
+  HEREDOC_OPEN.lastIndex = start;
+  const open = HEREDOC_OPEN.exec(line);
+  if (!open) return null;
+  const delimiter = open[1]!;
+  const from = HEREDOC_OPEN.lastIndex;
+  for (let at = from; ; ) {
+    const newline = line.indexOf("\n", at);
+    if (newline < 0) return null;
+    const text = line.slice(at, newline);
+    if (text === delimiter) {
+      if (!line.startsWith(')"', newline + 1)) return null;
+      const body = at === from ? "" : line.slice(from, at - 1);
+      return body.includes("\0") ? null : { body, end: newline + 3 };
+    }
+    // Bash also ends the substitution at a line like `EOF)`, so what follows would run (#430).
+    if (text.startsWith(delimiter)) return null;
+    at = newline + 1;
+  }
+}
+
 /** The inside of a `"…"` from `start` (after the quote), or null for an expansion or no end. */
 function doubleQuoted(line: string, start: number): { value: string; end: number } | null {
   let value = "";
@@ -146,6 +192,8 @@ function commandWords(part: Token[]): string[] | null {
   for (let k = 0; k < part.length; k++) {
     const t = part[k]!;
     if ("word" in t) {
+      // A heredoc's body is only ever a text option's value (`wordsOutsideText`), never a reader's.
+      if (t.doc) return null;
       words.push(t.word);
       continue;
     }
@@ -179,14 +227,10 @@ export function readOnlyArgv(argv: string[]): boolean {
   return reads(argv);
 }
 
-/**
- * True when `line` only reads: every command in it is a listed reader by its bare name, joined by
- * `|`, `&&`, `||`, `;` or a newline, with no redirection but to `/dev/null` or `2>&1`. False for
- * anything else, and for anything this cannot split whole.
- */
-export function readOnlyCommand(line: string): boolean {
+/** The line's simple commands, split at `|`, `||`, `&&`, `;` and newlines, or null. */
+function commandsOf(line: string): Token[][] | null {
   const all = tokens(line);
-  if (!all || all.length === 0) return false;
+  if (!all || all.length === 0) return null;
   const parts: Token[][] = [[]];
   for (const t of all) {
     if ("op" in t && ["|", "||", "&&", ";"].includes(t.op)) parts.push([]);
@@ -195,8 +239,139 @@ export function readOnlyCommand(line: string): boolean {
   // Only a `;` (or a newline) may end the line with nothing after it.
   const last = all[all.length - 1]!;
   if (parts[parts.length - 1]!.length === 0 && "op" in last && last.op === ";") parts.pop();
-  return parts.every((part) => {
-    const words = commandWords(part);
-    return !!words && reads(words);
-  });
+  return parts;
+}
+
+/**
+ * True when `line` only reads: every command in it is a listed reader by its bare name, joined by
+ * `|`, `&&`, `||`, `;` or a newline, with no redirection but to `/dev/null` or `2>&1`. False for
+ * anything else, and for anything this cannot split whole.
+ */
+export function readOnlyCommand(line: string): boolean {
+  const parts = commandsOf(line);
+  return (
+    !!parts &&
+    parts.every((part) => {
+      const words = commandWords(part);
+      return !!words && reads(words);
+    })
+  );
+}
+
+const GH_BODY = ["--body", "-b"];
+const GH_BODY_TITLE = [...GH_BODY, "--title", "-t"];
+
+/**
+ * Options whose value is text a program only sends or stores, never a path it opens nor a command
+ * it runs (#387), by the command's leading words: the built-in `gh` subcommands that post a body,
+ * a title or notes (`--body-file` and `-F` are files), `gh api`'s `--raw-field`, and `git commit`'s
+ * message (`-F` is a file). Only those subcommands: an alias or an extension (`gh w -b x`) gives
+ * its options any meaning, and short options mean other things elsewhere (`gh pr checkout -b` is
+ * a branch). Only the exact option, its value as the next word or after `=`; for `git commit` also
+ * a cluster of its flags that ends in `m` (`-am`, `-sm`); never an attached value (`-bx`), and
+ * nothing after `--`.
+ */
+const TEXT_OPTIONS: { command: string[]; options: Set<string>; cluster?: RegExp }[] = [
+  { command: ["gh", "pr", "comment"], options: new Set(GH_BODY) },
+  { command: ["gh", "pr", "review"], options: new Set(GH_BODY) },
+  { command: ["gh", "pr", "create"], options: new Set(GH_BODY_TITLE) },
+  { command: ["gh", "pr", "edit"], options: new Set(GH_BODY_TITLE) },
+  { command: ["gh", "pr", "merge"], options: new Set([...GH_BODY, "--subject", "-t"]) },
+  { command: ["gh", "issue", "comment"], options: new Set(GH_BODY) },
+  { command: ["gh", "issue", "create"], options: new Set(GH_BODY_TITLE) },
+  { command: ["gh", "issue", "edit"], options: new Set(GH_BODY_TITLE) },
+  { command: ["gh", "release", "create"], options: new Set(["--notes", "--title"]) },
+  { command: ["gh", "release", "edit"], options: new Set(["--notes", "--title"]) },
+  { command: ["gh", "api"], options: new Set(["--raw-field"]) },
+  // `-a`ll, `-e`dit, `-i`nclude, `-n`o-verify, `-o`nly, `-p`atch, `-q`uiet, `-s`ignoff, `-v`erbose:
+  // flags that take no value, so the `m` that ends the cluster takes the next word.
+  { command: ["git", "commit"], options: new Set(["--message", "-m"]), cluster: /^-[aeinopqsv]*m$/ },
+];
+
+/**
+ * `args` (a command's words, program first) without the values of its text options. Null when a
+ * word at an index in `docs` (a heredoc's body) is anything but such a value.
+ */
+function withoutText(args: string[], docs: ReadonlySet<number> = new Set()): string[] | null {
+  const known = TEXT_OPTIONS.find((t) => t.command.every((w, j) => args[j] === w));
+  const takesText = (a: string): boolean => !!known && (known.options.has(a) || !!known.cluster?.test(a));
+  const out: string[] = [];
+  for (let k = 0; k < args.length; k++) {
+    if (docs.has(k)) return null;
+    const a = args[k]!;
+    if (a === "--") {
+      for (let j = k; j < args.length; j++) if (docs.has(j)) return null;
+      return [...out, ...args.slice(k)];
+    }
+    if (known?.options.has(a.split("=", 1)[0]!) && a.includes("=")) continue;
+    out.push(a);
+    if (takesText(a) && k + 1 < args.length) k++;
+  }
+  return out;
+}
+
+/** The longest run of option letters read as a cluster; a longer one is not read whole. */
+const CLUSTER_MAX = 32;
+
+/**
+ * `words` and, for each short option word, every value it may carry attached: what follows each
+ * letter of its leading cluster (`-o.x` gives `.x`, `-xzf.x` gives `zf.x`, `f.x` and `.x`), since
+ * a program reads `-o'.x'` as `-o` with the value `.x`. Null for a cluster longer than
+ * `CLUSTER_MAX`, so the caller reads the command as text.
+ */
+function withAttached(words: string[]): string[] | null {
+  const out: string[] = [];
+  for (const w of words) {
+    out.push(w);
+    if (!/^-[^-]/.test(w)) continue;
+    for (let k = 2; k < w.length && /[A-Za-z0-9]/.test(w[k - 1]!); k++) {
+      if (k > CLUSTER_MAX) return null;
+      out.push(w.slice(k));
+    }
+  }
+  return out;
+}
+
+/**
+ * The words of `line` a control-file check reads (#387): every word of every command, its
+ * redirections' targets included, with quotes removed, and every value a short option carries
+ * attached (`withAttached`), but not the value of a known text option (`TEXT_OPTIONS`): a
+ * comment's body or a commit's message may name a control file. That value may be Claude Code's
+ * quoted heredoc (`"$(cat <<'EOF'` … `EOF` `)"`), which expands nothing; anywhere else it is not
+ * read whole. Null where this cannot split the line whole (as `readOnlyCommand`: an expansion, a
+ * substitution, a glob, a subshell, a background `&`, any `<`, an unclosed quote), so the caller
+ * reads it as text. A string check, like the rule it serves: a program named `gh` earlier on the
+ * PATH is not seen.
+ */
+export function wordsOutsideText(line: string): string[] | null {
+  const parts = commandsOf(line);
+  if (!parts) return null;
+  const out: string[] = [];
+  for (const part of parts) {
+    const args: string[] = [];
+    const docs = new Set<number>();
+    let target = false;
+    for (const t of part) {
+      if ("op" in t) target = t.op !== "fd";
+      else if (target) {
+        if (t.doc) return null;
+        out.push(t.word);
+        target = false;
+      } else {
+        if (t.doc) docs.add(args.length);
+        args.push(t.word);
+      }
+    }
+    const words = withoutText(args, docs);
+    if (!words) return null;
+    out.push(...words);
+  }
+  return withAttached(out);
+}
+
+/** `wordsOutsideText` for an argv run with no shell, word by word; null for a word with a NUL. */
+export function argvOutsideText(argv: string[]): string[] | null {
+  if (argv.some((w) => w.includes("\0"))) return null;
+  const words = withoutText(argv);
+  return words && withAttached(words);
 }

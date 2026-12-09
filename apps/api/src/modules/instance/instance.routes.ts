@@ -49,6 +49,8 @@ import { ApiError, errorBody } from "../../http/errors.js";
 import {
   ACCOUNT_FAILURE_LIMIT,
   ACCOUNT_FAILURE_WINDOW_MS,
+  TOO_MANY_TRIES,
+  accountLocked,
   createFailureLimiter,
   createRateLimiter,
 } from "../../http/rate-limit.js";
@@ -63,10 +65,6 @@ const SIGN_IN_FAILED = "That email and password don't match.";
 
 /** `GET /api/setup?recheck=1` probes every harness again; honoured at most this often. */
 export const SETUP_RECHECK_MIN_MS = 5_000;
-
-const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
-
-const ACCOUNT_LOCKED = "Too many wrong passwords for this account. Wait a few minutes and try again.";
 
 const accountKey = (email: string): string => email.trim().toLowerCase();
 
@@ -180,7 +178,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     const hit = accountFailures.check(accountKey(email));
     if (hit.ok) return;
     void reply.header("retry-after", String(hit.retryAfterS));
-    throw new ApiError("rate_limited", ACCOUNT_LOCKED);
+    throw new ApiError("rate_limited", accountLocked(hit.retryAfterS));
   };
   let lastRecheck = 0;
 

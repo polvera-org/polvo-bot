@@ -146,6 +146,12 @@ worded by its tool's name, as it always was.
     ("Contents not shown: a sensitive file", "… a binary file", "… too large to show").
   - Anything else: what it was about (the file, what it looked for, the page, the skill), else
     what it was asked, as it was asked; a longer result under "Came back"; the same line of facts.
+- **Pictures the agent read** are shown, open at first, never folded. One alone: "Looked at
+  home.png", the picture (a tap opens it full size), and under it its name, its time and the
+  tool's name. Several in a row: "Looked at 5 pictures" and a grid of thumbnails, each named. A
+  picture is named by its file name; a path relative to the run's folder ("shots/home.png") is
+  shown as given in the facts. Never the absolute path, whose folders are the server's own
+  (`pictureLabel` in `toolRows.ts`, #376); it is the name's hover text.
 - **Folding.** Four or more finished calls in a row, with nothing said or shown between them, fold
   into one line: "Read 5 files, searched twice, ran 2 commands" with "10 steps · 21s" on the right
   (on a phone, the count alone). It opens to the same rows. While the agent works, the newest three
@@ -369,7 +375,8 @@ folders part gives way first.
   1 commit not pushed yet.` Behind: commits the base gained since this conversation's copy was made
   or last synced. Ahead: commits on the conversation's branch that the base does not have (kept
   changes, and the merge commit a sync makes); both from `GET /sessions/:id/freshness`. "Not
-  pushed" only once the branch is on GitHub (before that, "ahead" counts the same commits); `New
+  pushed" only once the branch is on GitHub and only while it is ahead of its base (before that,
+  "ahead" counts the same commits; at 0 ahead there is nothing to push); `New
   commits not sent yet` on an open proposal. A count the server could not tell is left out.
 - **What else the sheet holds:**
   - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and

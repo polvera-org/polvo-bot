@@ -9,7 +9,7 @@ import { isErrno } from "@polvo/base/node";
 import type { AgentGitOps } from "./agent-git.js";
 import { SHA_RE, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
-import { POLVO_REMOTE_BRANCH_RE, assertBranchName } from "./paths.js";
+import { POLVO_REMOTE_BRANCH_RE, assertBranchName, isBranchName } from "./paths.js";
 import {
   classifyRemoteUrl,
   getPr as getPrRequest,
@@ -327,15 +327,38 @@ export function createRemoteOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
     },
 
     /**
-     * Commits of `tip` that `remoteSha` does not have, as the mirror knows them. Null when the
-     * mirror lacks either commit (GitHub has commits the host never adopted).
+     * Commits of `tip` that neither `remoteSha` nor the base has, as the mirror knows them: a
+     * branch equal to its base has nothing to push, whatever old head it still tracks (#222). The
+     * base is `baseSha` (where the checkout started or was last synced) and the mirror's
+     * `refs/heads/<baseBranch>`; one the mirror does not know is left out. Null when the mirror
+     * lacks `tip` or `remoteSha` (GitHub has commits the host never adopted).
      */
-    async aheadOf(o: { mirrorPath: string; tip: string; remoteSha: string }): Promise<number | null> {
+    async aheadOf(o: {
+      mirrorPath: string;
+      tip: string;
+      remoteSha: string;
+      baseSha?: string | null;
+      baseBranch?: string | null;
+    }): Promise<number | null> {
       if (!SHA_RE.test(o.tip) || !SHA_RE.test(o.remoteSha)) return null;
       const mirror = await mirrorOf(o.mirrorPath);
-      const r = await hostGit(mirror, ["rev-list", "--count", o.tip, "--not", o.remoteSha], {
-        ok: [0, 128],
-      });
+      const known = async (rev: string): Promise<string | null> => {
+        const r = await hostGit(mirror, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], {
+          ok: [0, 1, 128],
+        });
+        return r.code === 0 ? r.stdout.trim() : null;
+      };
+      const base = [
+        o.baseSha && SHA_RE.test(o.baseSha) ? await known(o.baseSha) : null,
+        o.baseBranch && isBranchName(o.baseBranch)
+          ? await known(`refs/heads/${o.baseBranch}`)
+          : null,
+      ].filter((sha): sha is string => sha !== null);
+      const r = await hostGit(
+        mirror,
+        ["rev-list", "--count", o.tip, "--not", o.remoteSha, ...base],
+        { ok: [0, 128] },
+      );
       if (r.code !== 0) return null;
       const n = Number(r.stdout.trim());
       return Number.isFinite(n) ? n : null;

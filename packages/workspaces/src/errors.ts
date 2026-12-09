@@ -45,3 +45,9 @@ export class WorkspaceError extends CodedError<WorkspaceErrorCode> {
 
 export const isWorkspaceError = (e: unknown, code?: WorkspaceErrorCode): e is WorkspaceError =>
   e instanceof WorkspaceError && (code === undefined || e.code === code);
+
+/**
+ * Why a repository with no commits (no refs at all, like one just created on GitHub) cannot be
+ * mirrored: there is no base to start a checkout from. Code `base`.
+ */
+export const EMPTY_REPOSITORY = "the repository has no commits yet";

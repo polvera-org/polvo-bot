@@ -123,7 +123,20 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    redirection, `find -exec`/`-delete`/`-fprint*`, `rg --pre` or `rg --hostname-bin`; an argv
    not run through a shell is judged by its own words, `readOnlyArgv`) may name one in those fields and
    in a title that quotes the command; and a file change (`edit`, `delete`, `move`) that names a
-   path elsewhere is not judged by its title, since its paths decide;
+   path elsewhere is not judged by its title, since its paths decide. Any other `execute` call
+   whose every command field splits the same way is read by its words, redirection targets
+   included, instead of its text (#387, `wordsOutsideText`, `argvOutsideText`): the value of a
+   known text option of a built-in subcommand is left out (`TEXT_OPTIONS`: `--body`/`-b` and
+   `--title`/`-t` of `gh pr comment`/`create`/`edit`/`review`/`merge` and
+   `gh issue comment`/`create`/`edit` (the title only where the subcommand has one;
+   `gh pr merge`'s is `--subject`/`-t`); `--notes` and `--title` of `gh release create`/`edit`;
+   `gh api --raw-field`; `git commit -m`/`--message` and a flag cluster ending in `m` such as
+   `-am`; never for a `gh` alias or extension, never an attached `-bx`, nothing after `--`). That
+   value may be Claude Code's quoted heredoc (`"$(cat <<'EOF'` … `EOF` `)"`), which expands
+   nothing; any other substitution is not split. A value attached to a short option is read as a
+   word of its own (`-o'.claude/x'` names `.claude/x`). So a comment's body or a commit's message
+   may name a control file, while every path the command names is still read; a line it cannot
+   split is read as text, as before;
 5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,

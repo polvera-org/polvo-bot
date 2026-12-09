@@ -1,4 +1,5 @@
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { AgentAvatar, Button, Card, Icon, ScrollArea, StatusPill } from "@polvo/ui";
 import { Link } from "react-router";
 
@@ -35,9 +36,13 @@ function fromWords(from: QueueEntry["from"]): string {
   }
 }
 
-/** The pill: a problem in flame, work already under way in sky, else lime (it waits on you). */
+/**
+ * The pill: a problem in flame, work already under way in sky, else lime (it waits on you). It is a
+ * short state beside the title; a problem's sentence is a line of the body (`ProblemLine`), never
+ * the pill: a sentence there takes the row's width and squeezes the title to a word (#386).
+ */
 function EntryState({ entry }: { entry: QueueEntry }) {
-  if (entry.problem) return <StatusPill tone="failed">{entry.problem}</StatusPill>;
+  if (entry.problem) return <StatusPill tone="failed">Stuck</StatusPill>;
   if (entry.state === "in_progress") return <StatusPill tone="working">In progress</StatusPill>;
   if (entry.blocking)
     return (
@@ -46,6 +51,17 @@ function EntryState({ entry }: { entry: QueueEntry }) {
       </StatusPill>
     );
   return <StatusPill tone="needs">Needs you</StatusPill>;
+}
+
+/** What went wrong, in flame, on its own line above what the entry asks. */
+function ProblemLine({ problem }: { problem: string | null }) {
+  if (!problem) return null;
+  return (
+    <p className="review-item__problem">
+      <Icon icon={WarningCircleIcon} size={16} />
+      <span>{problem}</span>
+    </p>
+  );
 }
 
 /** A fact long enough to need lines of its own (a pull request's description, notes). */
@@ -141,6 +157,7 @@ export function QueueItem({
       </div>
 
       <div className="review-item__body">
+        <ProblemLine problem={entry.problem} />
         <p className="review-item__asks">{entry.asks}</p>
         {entry.kind === "proposal" ? (
           <ProposalEntry

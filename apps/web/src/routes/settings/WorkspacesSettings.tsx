@@ -63,6 +63,12 @@ export function usedBy(w: Workspace, agents: Agent[]): string {
   return `Used by ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** Why a folder's last prepare failed, as the server put it; a row from before that knew less. */
+export function troubleWords(w: Workspace): string {
+  if (!w.problem) return "polvo couldn't open it last time. Check it again.";
+  return w.problem.fix ? `${w.problem.message} ${w.problem.fix}` : w.problem.message;
+}
+
 type CheckState =
   { state: "checking" } | { state: "ok" } | { state: "bad"; message: string; fix: string | null };
 
@@ -161,9 +167,7 @@ export function WorkspacesSettings() {
                         {c?.state === "bad"
                           ? `polvo can't reach it: ${c.message}${c.fix ? ` ${c.fix}` : ""}`
                           : null}
-                        {!c && trouble
-                          ? "polvo couldn't reach it last time. Check it again."
-                          : null}
+                        {!c && trouble ? troubleWords(w) : null}
                       </span>
                     </div>
                     <div className="set-row__end">

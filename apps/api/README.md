@@ -116,7 +116,7 @@ with code 3, "polvo could not start".
 | `POLVO_AUTONOMY` | unset, empty or `on`: each agent's own setting decides. Anything else: off for every agent | |
 | `POLVO_COMPUTER` | only `on` turns the agent's computer on | |
 | `POLVO_MIN_FREE_GB` | number of GB left free on the data disk, default `5`; `0` turns it off | problem |
-| `POLVO_MODEL_PROXY` | `off` turns the model proxy off | |
+| `POLVO_MODEL_PROXY` | `off` turns off only the harnesses' model route (S-01); the listener on 4423 still starts and serves granted keys' `/cred/…` routes | |
 | `POLVO_MODEL_PROXY_PORT` | whole number ≥ 0, default `4423` | warning, the default |
 | `POLVO_SANDBOX_REGISTRY` | hosts a sandboxed check may reach for packages, separated by commas or white space. Unset: `registry.npmjs.org`. Set but empty: none | |
 | `POLVO_SANDBOX_CONCURRENCY` | whole number ≥ 1. Unset: the container's memory limit / 2.5 GB, at least 1 | warning, the default |

@@ -296,6 +296,8 @@ describe.skipIf(!reachable)("extra folders", () => {
       expect(failed).toMatchObject({ status: "current", behind: 0 });
       expect(failed.fetchError).toEqual(expect.any(String));
       expect(failed.fetchError!.length).toBeLessThanOrEqual(160);
+      // In plain words, without the error's class name (#232).
+      expect(failed.fetchError).not.toMatch(/^\w*Error: /);
     } finally {
       renameSync(away, source);
     }

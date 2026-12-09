@@ -458,6 +458,23 @@ export function lastOwnerMessageTimes(
   });
 }
 
+/**
+ * When each of the threads was last cleared: the start of its newest `clear` segment. Unlike the
+ * thread's `updated_at` it moves only on the next `/clear`. Threads never cleared are absent.
+ */
+export function lastClearTimes(space: SpaceRef, threadIds: string[]): Promise<Map<string, Date>> {
+  if (threadIds.length === 0) return Promise.resolve(new Map());
+  return onSpace(space, async (db) => {
+    const rows = await db.all<{ thread_id: string | null; at: unknown }>(sql`
+      SELECT thread_id, max(created_at) AS at FROM sessions
+      WHERE thread_id IN ${sql.in(threadIds)} AND started_reason = 'clear'
+      GROUP BY thread_id`);
+    return new Map(
+      rows.filter((r) => r.thread_id).map((r) => [r.thread_id!, ts.dec(r.at, db.kind)]),
+    );
+  });
+}
+
 /** The sessions with these ids (any order); missing ids are left out. */
 export function getSessionsByIds(space: SpaceRef, ids: string[]): Promise<Session[]> {
   if (ids.length === 0) return Promise.resolve([]);
