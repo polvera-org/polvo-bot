@@ -194,6 +194,11 @@ provider's hosts, with at least one plain name (`matchCredentialProxyProvider`, 
 | OpenRouter | `openrouter.ai`, `*.openrouter.ai` | `OPENROUTER_BASE_URL`, `OPENROUTER_API_BASE`, `OPENROUTER_API_KEY` |
 | OpenAI | `api.openai.com` | `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_API_KEY` |
 
+Proxy settings (`config.proxy`) are saved on such a key only: for any other key the API answers
+400, and a key with settings keeps its provider's domains or drops the settings in the same change
+(#406). A change of a key's secret, domains or proxy settings writes a `credential.updated` audit
+row (the names of the fields and the domains, never the secret) in the transaction that saves it.
+
 The base URL variables hold `http://127.0.0.1:4423/cred/<grantId>/v1` (a second allowed domain:
 `/cred/<grantId>/@<host>/v1`), on the model proxy's listener. `<grantId>` is 16 random hex
 characters, never the key's row id. The key variable holds a `polvo-cred-<64 hex>` token bound to

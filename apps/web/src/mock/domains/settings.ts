@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_DEFAULTS,
   spaceSettingsPatch,
   budgetPatch,
+  CREDENTIAL_PROXY_PROVIDERS,
   CREDENTIAL_PROXY_SPECS,
   credentialCreateInput,
   credentialUpdateInput,
@@ -58,19 +59,29 @@ function isTimeZone(tz: string): boolean {
   }
 }
 
+const PROXIED_PROVIDERS = CREDENTIAL_PROXY_PROVIDERS.map(
+  (p) => CREDENTIAL_PROXY_SPECS[p].label,
+).join(" or ");
+
 /**
- * The real API's refusals of proxy settings (#330, `settings.routes.ts`), in its words: none on a
- * plugin's key, and no route that manages a provider account (whole segments, any case).
+ * The real API's refusals of proxy settings (#330, #406, `settings.routes.ts`), in its words: none
+ * on a plugin's key or a key of no provider, and no route that manages a provider account (whole
+ * segments, any case). `kept`: the settings are the stored ones.
  */
 function proxyRefusal(
   key: Pick<CredentialRow, "pluginId" | "type" | "allowedHosts">,
   proxy: CredentialProxyConfig | null | undefined,
+  o: { kept?: boolean } = {},
 ): void {
   if (!proxy) return;
   if (key.pluginId !== null)
     throw invalid("A plugin's key is used by its plugin only, so it takes no proxy settings.");
   const provider = matchCredentialProxyProvider(key);
-  if (!provider) return;
+  if (!provider)
+    throw invalid(
+      `Only a key for ${PROXIED_PROVIDERS} goes through polvo's proxy, and this key's type or domains are not one: ` +
+        (o.kept ? "remove its proxy settings first (proxy: null)." : "it takes no proxy settings."),
+    );
   const spec = CREDENTIAL_PROXY_SPECS[provider];
   const blocked = (proxy.allowedRoutes ?? []).filter((r) => {
     const path = r
@@ -387,6 +398,7 @@ export const routes = [
       proxyRefusal(
         { ...cred, allowedHosts: v.allowedHosts ?? cred.allowedHosts },
         v.proxy !== undefined ? v.proxy : cred.proxy,
+        { kept: v.proxy === undefined },
       );
     return strip(
       ctx.db.table<CredentialRow>(T.credentials).update(cred.id, { ...v, updatedAt: ctx.now() }) ??

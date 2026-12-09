@@ -946,7 +946,7 @@ describe("keys & logins: domains and limits (#393)", () => {
     expect(screen.queryByRole("menuitem", { name: /Domains & limits/ })).toBeNull();
   });
 
-  it("the mock refuses what the API refuses: proxy settings on a plugin's key, account routes", async () => {
+  it("the mock refuses what the API refuses: proxy settings on a plugin's key or a key of no provider, account routes", async () => {
     const server = startMockServer();
     const ids = Object.fromEntries(
       (await keysOf(server, SPACE.mavu)).map(
@@ -968,11 +968,17 @@ describe("keys & logins: domains and limits (#393)", () => {
     expect(onPlugin.status).toBe(400);
     expect(JSON.stringify(await onPlugin.json())).toContain("A plugin's key is used by its plugin only");
     expect((await patch(ids.OpenAI!, { proxy: { allowedRoutes: ["GET /v1/models/*"] } })).status).toBe(200);
-    // Domains and settings are checked together: moving a key onto a provider's domains checks
-    // the routes it already lists.
+    // A key of no provider takes no settings (#406).
     const registry = ids["Package registry"]!;
-    expect((await patch(registry, { proxy: { allowedRoutes: ["GET /v1/keys"] } })).status).toBe(200);
-    expect((await patch(registry, { allowedHosts: ["openrouter.ai"] })).status).toBe(400);
+    const nowhere = await patch(registry, { proxy: { maxRequestsPerRun: 5 } });
+    expect(nowhere.status).toBe(400);
+    expect(JSON.stringify(await nowhere.json())).toContain("Only a key for OpenRouter or OpenAI");
+    // Domains and settings are checked together: a provider's key with settings keeps its
+    // provider's domains, or drops the settings in the same change.
+    const moved = await patch(ids.OpenRouter!, { allowedHosts: ["registry.example.com"] });
+    expect(moved.status).toBe(400);
+    expect(JSON.stringify(await moved.json())).toContain("remove its proxy settings first");
+    expect((await patch(ids.OpenRouter!, { allowedHosts: ["registry.example.com"], proxy: null })).status).toBe(200);
   });
 
   it("removing an inference key that agents hold says their runs lose the provider", async () => {

@@ -32,6 +32,7 @@ export { createCredentialStore } from "./store.js";
 export type {
   CredentialInput,
   CredentialPatchInput,
+  CredentialPlan,
   CredentialStore,
   CredentialStoreOptions,
   GrantCheck,

@@ -19,7 +19,7 @@ import {
   updateWorkspace,
   writeAudit,
 } from "@polvo/db";
-import { CREDENTIAL_PROXY_SPECS, isBlockedManagementPath, isRecord, matchCredentialProxyProvider } from "@polvo/base";
+import { CREDENTIAL_PROXY_PROVIDERS, CREDENTIAL_PROXY_SPECS, isBlockedManagementPath, isRecord, matchCredentialProxyProvider } from "@polvo/base";
 import type { SpaceRef } from "@polvo/kernel";
 import type { Workspace } from "@polvo/db";
 import type { SecretValue } from "@polvo/kernel";
@@ -139,19 +139,30 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   return checkOk;
 }
 
+/** "OpenRouter or OpenAI": the providers the proxy serves, by name. */
+const PROXIED_PROVIDERS = CREDENTIAL_PROXY_PROVIDERS.map((p) => CREDENTIAL_PROXY_SPECS[p].label).join(" or ");
+
 /**
  * Refuses proxy settings a key must not have (#330): any on a plugin's key (only free keys are ever
- * proxied), and, on a key of a provider, a listed route that manages the account or its billing.
- * The proxy refuses those paths anyway; the screen should never show them as enabled.
+ * proxied); any on a key whose type and domains match no provider, which no run is ever handed
+ * (#406: stored, they would show as limits that limit nothing); and, on a key of a provider, a
+ * listed route that manages the account or its billing. The proxy refuses those paths anyway; the
+ * screen should never show them as enabled. `kept`: the settings are the stored ones, so the way
+ * out is to remove them.
  */
 function proxyRefusal(
   key: { pluginId: string | null; type: string; allowedHosts: readonly string[] | null },
   proxy: CredentialProxyConfig | null | undefined,
+  o: { kept?: boolean } = {},
 ): void {
   if (!proxy) return;
   if (key.pluginId !== null) throw invalid("A plugin's key is used by its plugin only, so it takes no proxy settings.");
   const provider = matchCredentialProxyProvider(key);
-  if (!provider) return;
+  if (!provider)
+    throw invalid(
+      `Only a key for ${PROXIED_PROVIDERS} goes through polvo's proxy, and this key's type or domains are not one: ` +
+        (o.kept ? "remove its proxy settings first (proxy: null)." : "it takes no proxy settings."),
+    );
   const blocked = (proxy.allowedRoutes ?? []).filter((r) => isBlockedManagementPath(provider, r.slice(r.indexOf(" ") + 1)));
   if (blocked.length > 0)
     throw invalid(
@@ -166,6 +177,9 @@ function configWithProxy(config: unknown, proxy: CredentialProxyConfig | null): 
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The fields whose change writes a `credential.updated` audit row (a new name alone does not). */
+const AUDITED_FIELDS: ReadonlySet<string> = new Set(["allowedHosts", "proxy", "secret"]);
 
 /** The fields a credential PATCH changes, by their wire names (a given secret always counts). */
 function changedFieldsOf(
@@ -367,33 +381,40 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     // The GitHub bot token is the owner's alone, as on the GitHub page (its secret, its hosts, its name).
     if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
     const b = req.body;
-    // Proxy settings and domains are checked together: moving a key onto a provider's domains
-    // checks the routes it already lists against that provider.
-    const proxyBefore = credentialProxyOf(current);
-    const proxy = b.proxy !== undefined ? b.proxy : proxyBefore;
-    if (b.allowedHosts !== undefined || b.proxy !== undefined)
-      proxyRefusal({ pluginId: current.pluginId, type: current.type, allowedHosts: b.allowedHosts ?? current.allowedHosts }, proxy);
-    const changed = changedFieldsOf(current, b, proxyBefore);
+    const actor = { kind: "owner" as const, ref: userOf(req).id };
     try {
-      const meta = await credentials.update(space, current.id, {
-        ...(b.name !== undefined ? { label: b.name } : {}),
-        ...(b.allowedHosts !== undefined ? { allowedHosts: b.allowedHosts } : {}),
-        ...(b.proxy !== undefined ? { config: configWithProxy(current.config, b.proxy) } : {}),
-        ...(b.secret !== undefined ? { secret: secretValueOf(current.type, b.secret) } : {}),
+      // Decided on the row as the update's transaction holds it (#406): the checks see the domains
+      // it is written with, and the config keeps every field another write saved since `current`.
+      const meta = await credentials.update(space, current.id, (row) => {
+        // Proxy settings and domains are checked together: moving a key onto a provider's domains
+        // checks the routes it already lists against that provider.
+        const proxyBefore = credentialProxyOf(row);
+        const proxy = b.proxy !== undefined ? b.proxy : proxyBefore;
+        if (b.allowedHosts !== undefined || b.proxy !== undefined)
+          proxyRefusal({ pluginId: row.pluginId, type: row.type, allowedHosts: b.allowedHosts ?? row.allowedHosts }, proxy, {
+            kept: b.proxy === undefined,
+          });
+        const changed = changedFieldsOf(row, b, proxyBefore);
+        return {
+          ...(b.name !== undefined ? { label: b.name } : {}),
+          ...(b.allowedHosts !== undefined ? { allowedHosts: b.allowedHosts } : {}),
+          ...(b.proxy !== undefined ? { config: configWithProxy(row.config, b.proxy) } : {}),
+          ...(b.secret !== undefined ? { secret: secretValueOf(row.type, b.secret) } : {}),
+          // A new secret, where a key may be sent and how agents may use it are the owner's record:
+          // the names of the fields changed and the domains, never the secret.
+          ...(changed.some((f) => AUDITED_FIELDS.has(f))
+            ? {
+                audit: {
+                  actor,
+                  action: "credential.updated",
+                  target: row.id,
+                  detail: { credentialId: row.id, changedFields: changed, allowedHosts: b.allowedHosts ?? row.allowedHosts ?? [] },
+                },
+              }
+            : {}),
+        };
       });
       if (!meta) throw notFound("That login");
-      // Where a key may be sent and how agents may use it are the owner's record (metadata only).
-      if (changed.includes("allowedHosts") || changed.includes("proxy"))
-        await writeAudit(space, {
-          actor: { kind: "owner", ref: userOf(req).id },
-          action: "credential.updated",
-          target: current.id,
-          detail: {
-            credentialId: current.id,
-            changedFields: changed,
-            allowedHosts: meta.allowedHosts ?? [],
-          },
-        });
       return credentialDto(meta);
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A login with that name exists already.");

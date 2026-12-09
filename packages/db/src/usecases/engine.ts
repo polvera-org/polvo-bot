@@ -13,6 +13,7 @@ import {
   createCredential,
   getCredential,
   getCredentialSecret,
+  lockCredential,
   touchCredentialUsed,
   updateCredential,
   upsertSlotCredential,
@@ -23,6 +24,8 @@ import type {
   CredentialPatch,
   CredentialSecret,
 } from "../repos/credentials.js";
+import { writeAudit } from "../repos/audit.js";
+import type { AuditInput } from "../repos/audit.js";
 import { listSessionMessages } from "../repos/messages.js";
 import { listSessionRuns } from "../repos/runs.js";
 import {
@@ -112,23 +115,34 @@ export function upsertSealedSlotCredential(
   });
 }
 
+/** What `updateSealedCredential`'s plan writes. */
+export interface CredentialUpdatePlan {
+  patch: CredentialPatch;
+  /** Replaces the secret. */
+  seal?: CredentialSeal | undefined;
+  /** Appended with the update, so the change and its record commit or roll back together. */
+  audit?: AuditInput | undefined;
+}
+
 /**
- * Patches a credential in one transaction. `plan` sees the current row (it may throw to refuse)
- * and returns the plain patch and, to replace the secret, a `seal`. Null: no such row.
+ * Patches a credential in one transaction. `plan` sees the row locked as the write will find it
+ * (it may throw to refuse), so a change built on it loses nothing another write saved meanwhile.
+ * It returns the plain patch, a `seal` to replace the secret, and an audit row. Null: no such row.
  */
 export function updateSealedCredential(
   space: SpaceRef,
   id: string,
-  plan: (current: CredentialMeta) => { patch: CredentialPatch; seal?: CredentialSeal | undefined },
+  plan: (current: CredentialMeta) => CredentialUpdatePlan,
 ): Promise<CredentialMeta | null> {
   return inSpaceTx(space, async (db) => {
-    const current = await getCredential(db, id);
+    const current = await lockCredential(db, id);
     if (!current) return null;
-    const { patch, seal } = plan(current);
+    const { patch, seal, audit } = plan(current);
     let row: CredentialMeta | null =
       Object.keys(patch).length > 0 ? await updateCredential(db, id, patch) : current;
     // A fresh IV every time the secret is written, even when it did not change.
     if (seal) row = await updateCredential(db, id, seal(id));
+    if (audit) await writeAudit(db, audit);
     return row;
   });
 }
