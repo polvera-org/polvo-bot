@@ -6,6 +6,9 @@ import type { Agent, AgentOps, Skill } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { checkDelegationLine } from "@polvo/shared";
 
+import { auditAutonomy, autonomyByDefault } from "../agent-autonomy.js";
+import type { AgentCreator } from "../agent-autonomy.js";
+import type { ApiDeps } from "../deps.js";
 import { conflict, notFound } from "../http/errors.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, freeAgentName, liveEdges, skillNameOf } from "./hashes.js";
@@ -58,6 +61,28 @@ export type NewAgentAutonomy = (src: Source, e: BundledAgent) => boolean;
  * switched on (with no person behind it, off).
  */
 export const unattendedAutonomy: NewAgentAutonomy = (src, e) => src.plugin === MARKET_PLUGIN && e.directChat;
+
+/**
+ * How `bundleDeps` installs an agent from `src` that something else needs (#390). `by`, the person
+ * whose act it is (a routine's install, update or reset, a plugin switched on), decides "Work
+ * without asking" as a Market add does (`autonomyByDefault`; a catalog agent names no harness), and
+ * a new agent turned on is audited as theirs in the same transaction. No person: off. "plugin tool"
+ * (`BundledAgents.ensure`, GitHub's tools): `unattendedAutonomy`, no audit row.
+ */
+export function bundledAgentInstaller(
+  deps: Pick<ApiDeps, "kernel" | "redactor">,
+  space: SpaceRef,
+  src: Source,
+  by: AgentCreator | "plugin tool" | undefined,
+): (tx: AgentOps, key: string) => ReturnType<typeof installAgent> {
+  if (by === "plugin tool") return (tx, key) => installAgent(tx, src, key, unattendedAutonomy);
+  const on = by ? autonomyByDefault(deps, space, null, by) : false;
+  return async (tx, key) => {
+    const r = await installAgent(tx, src, key, () => on);
+    if (r.created && on && by) await auditAutonomy(tx, deps, by.userId, r.agent.id, true, null);
+    return r;
+  };
+}
 
 /**
  * Installs the agent `key` from `src`, with its skills. `autonomy` decides the setting of a new

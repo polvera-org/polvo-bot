@@ -292,10 +292,7 @@ async function audit(deps: ApiDeps, req: FastifyRequest, action: string, target:
   await deps.kernel.services.maybe(Audit)?.write(spaceOf(req), { actor: { kind: "owner", userId: userOf(req).id }, action, target, detail });
 }
 
-/**
- * Switches a repo's managed automations to `next` (contract §1.2). `by`: the person switching, so
- * the reviewer or fixer the routine brings follows their rule for working without asking (#390).
- */
+/** Switches a repo's managed automations to `next` (contract §1.2). */
 async function applySwitches(deps: ApiDeps, space: SpaceRef, fullName: string, next: GithubRepoSettings, by: AgentCreator): Promise<void> {
   const a = deps.automations;
   const params = paramsOf(fullName, next);

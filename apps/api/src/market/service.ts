@@ -33,8 +33,7 @@ import {
 } from "./entries.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, liveEdges, rehashAgent, versionNewer } from "./hashes.js";
-import { drawLeadLines, installAgent, installSkill, removeRecord, unattendedAutonomy } from "./install.js";
-import type { NewAgentAutonomy } from "./install.js";
+import { bundledAgentInstaller, drawLeadLines, installAgent, installSkill, removeRecord } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -79,11 +78,6 @@ export interface Market {
    * no bundled lead gets the catalog lead, made the main agent as setup does; a lead the owner
    * already has is left as it is (its Can lead and direct chat are the owner's). The main agent,
    * when there is one, gets `skills`.
-   *
-   * "Work without asking" on each agent it creates (#390): `req.by`, the person whose act it is (a
-   * routine's install, update or reset, a plugin switched on), decides it as a Market add does
-   * (`autonomyByDefault`, audited in the same transaction); with no person it is off. Only
-   * `forPlugin` (GitHub's tools, `BundledAgents.ensure`) keeps `unattendedAutonomy`.
    */
   bundleDeps(
     space: SpaceRef,
@@ -419,17 +413,9 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
     },
 
     async bundleDeps(space, req, o = {}) {
+      // "Work without asking" on each agent it creates: `req.by`'s act, or GitHub's tools (#390).
+      const add = bundledAgentInstaller(deps, space, core, o.forPlugin ? "plugin tool" : req.by);
       const result: Record<string, string> = {};
-      const by = o.forPlugin ? undefined : req.by;
-      // A catalog agent names no harness ("polvo picks"): the person whose act it is decides.
-      const on = by ? autonomyByDefault(deps, space, null, by) : false;
-      const autonomy: NewAgentAutonomy = o.forPlugin ? unattendedAutonomy : () => on;
-      /** Installs `k` from the catalog; a new agent turned on is audited as `by`'s, in this transaction. */
-      const add = async (tx: AgentOps, k: string) => {
-        const r = await installAgent(tx, core, k, autonomy);
-        if (r.created && by && on) await auditAutonomy(tx, deps, by.userId, r.agent.id, true, null);
-        return r;
-      };
       await inAgentsTx(space, async (tx) => {
         for (const k of req.skills) if (core.skills.has(k)) await installSkill(tx, core, k);
         /** Core agents this call created: a plugin's join the team under the main agent. */

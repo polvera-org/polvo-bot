@@ -45,16 +45,16 @@ export interface BundleDepsRequest {
   agents: string[];
   skills: string[];
   /**
-   * A prompt step of the graph asks the main agent (`MAIN_AGENT_REF`): the space needs one, and
-   * it gets `skills`. Nothing in the graph is swapped for it.
-   */
-  mainAgent: boolean;
-  /**
    * The person whose act brings the agents in (an install, an update or reset, switching the
    * plugin on): whoever installs them decides "Work without asking" on each new one from it
    * (#390). None when no person acted.
    */
   by?: ActingPerson;
+  /**
+   * A prompt step of the graph asks the main agent (`MAIN_AGENT_REF`): the space needs one, and
+   * it gets `skills`. Nothing in the graph is swapped for it.
+   */
+  mainAgent: boolean;
 }
 
 export interface AutomationsDeps {

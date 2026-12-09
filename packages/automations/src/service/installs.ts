@@ -131,10 +131,10 @@ export async function sourceOf(
   const { agents } = await deps(space, {
     pluginId,
     key,
+    ...(o.by ? { by: { userId: o.by.userId, owner: o.by.owner } } : {}),
     agents: found.entry.agents ?? [],
     skills: found.entry.skills ?? [],
     mainAgent: asksMainAgent(rendered.graph),
-    ...(o.by ? { by: { userId: o.by.userId, owner: o.by.owner } } : {}),
   });
   const graph = withAgentIds(rendered.graph, agents);
   const name = inst ? instanceName(found.entry.name, inst.instance) : found.entry.name;
