@@ -525,7 +525,7 @@ function followable(s: string): string | null {
 }
 
 /** What `landedIn` says of a path it cannot follow. */
-const UNFOLLOWABLE = "a path polvo cannot follow";
+export const UNFOLLOWABLE = "a path polvo cannot follow";
 
 /** `path` is `root` or lies inside it. */
 const atOrInside = (root: string, path: string): boolean => path === root || insideRoot(root, path);
@@ -535,8 +535,10 @@ const atOrInside = (root: string, path: string): boolean => path === root || ins
  * `~`; "polvo's run folder"; `UNFOLLOWABLE` for one it cannot follow; or null. Paths only, never a
  * change's text (#446). The lexical check (`controlFileNamed`) has read the paths as written
  * already, so one this cannot resolve (another URI scheme, a Windows drive) is left to it.
+ * Exported for the gates that do not go through this bridge (pi, #450): `req` is only where paths
+ * resolve from (`workdir`, `~` against `home`) and the run folder that is refused.
  */
-function landedIn(names: string[], paths: string[], req: RunRequest): string | null {
+export function landedIn(names: string[], paths: string[], req: Pick<RunRequest, "workdir" | "home" | "runDir">): string | null {
   const runDirs = [req.runDir, realOr(req.runDir)];
   for (const s of new Set(paths)) {
     const p = followable(s);

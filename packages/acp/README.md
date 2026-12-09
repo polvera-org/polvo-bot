@@ -150,7 +150,8 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    the string check above. It reads the disk when the request comes, so a link the agent changes
    after the answer is not seen. A hard link to a control file, and a bind mount or any other
    mount of one, cannot be seen by walking a path: the run user and the sandbox are the wall, this
-   check is not;
+   check is not. pi's gate, which does not go through this bridge, calls the same resolver
+   (`landedIn`, exported) for the paths of pi's own tools (#450);
 6. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,

@@ -21,7 +21,7 @@ export {
   approvalsFromSettings,
   approvalsSettingsField,
 } from "./settings.js";
-export { answerFor, permissionRequest, unasked } from "./bridge.js";
+export { answerFor, landedIn, permissionRequest, UNFOLLOWABLE, unasked } from "./bridge.js";
 export { readOnlyCommand } from "./read-only.js";
 export { modeOf } from "./events.js";
 export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
