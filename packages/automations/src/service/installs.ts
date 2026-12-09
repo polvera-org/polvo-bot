@@ -98,7 +98,7 @@ export function bundlesOf(c: AutomationsCtx, space: SpaceRef): Registered<Bundle
  * over the entry's `paramDefaults`, or none for the single copy), then agent keys swapped for ids (G10). A step that asks
  * the main agent keeps `MAIN_AGENT_REF`: the copy is the same in every space. `install: false` (a look,
  * not a write) only finds agents already in the space: a key with none stays a key, and an agent
- * the owner deleted is not added back. `by`: the person whose act installs them (`bundleDeps`).
+ * the owner deleted is not added back.
  */
 export async function sourceOf(
   c: AutomationsCtx,
@@ -160,7 +160,7 @@ export async function install(
 ): Promise<AutomationView> {
   const existing = await findInstalled(space, pluginId, key);
   if (existing) return viewOf(c, space, existing, await fullLookup(c, space));
-  const source = await sourceOf(c, space, pluginId, key, null, o.by ? { by: o.by } : {});
+  const source = await sourceOf(c, space, pluginId, key, null, o);
   const env = await fullLookup(c, space);
   const facts = graphFacts(source.graph, env);
   let automation: Automation;
