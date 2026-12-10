@@ -23,6 +23,7 @@ import {
   AgentPicker,
   ChatPicker,
   LimitField,
+  LinesField,
   OptionalPicker,
   RefText,
   ScheduleField,
@@ -426,6 +427,16 @@ function renderField(
         />
       );
     }
+    case "lines":
+      return (
+        <LinesField
+          label={label}
+          hint={hint}
+          error={error}
+          value={Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []}
+          onChange={(v) => setField(key, v)}
+        />
+      );
     case "harness":
     case "model":
       return (
