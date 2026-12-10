@@ -53,6 +53,7 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
     case "ready_child":
     case "child_pr":
       return <ChildActions entry={entry} onDecided={onDecided} />;
+    case "change": return null;
     case "proposal":
       // Its card brings its own buttons: `ProposalEntry`.
       return null;

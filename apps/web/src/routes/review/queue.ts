@@ -23,10 +23,11 @@ export function splitQueue(entries: readonly QueueEntry[]): {
 }
 
 /** The filter chips above the queue. `null` (none picked) shows every entry. */
-export type QueueFilter = "blocking" | "approvals" | "merges" | "pull_requests" | "github";
+export type QueueFilter = "blocking" | "approvals" | "merges" | "pull_requests" | "changes" | "github";
 
 const FILTER_KINDS: Record<Exclude<QueueFilter, "blocking">, readonly QueueKind[]> = {
   approvals: ["approval"],
+  changes: ["change"],
   merges: ["merge", "ready_child"],
   pull_requests: ["proposal", "child_pr", "pr_tick"],
   github: ["github"],
@@ -36,6 +37,7 @@ const FILTER_KINDS: Record<Exclude<QueueFilter, "blocking">, readonly QueueKind[
 export const FILTERS: readonly { value: QueueFilter; label: string }[] = [
   { value: "blocking", label: "Holding a run" },
   { value: "approvals", label: "Approvals" },
+  { value: "changes", label: "Changes" },
   { value: "merges", label: "Merges" },
   { value: "pull_requests", label: "Pull requests" },
   { value: "github", label: "On GitHub" },
