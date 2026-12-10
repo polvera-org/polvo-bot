@@ -86,6 +86,21 @@ For each pick, in this order:
 
 Append to today's ledger: the time, what `work_status` said, each issue claimed and started (number, child title, agent), each spec started, each nudge, each attempt counted, each claim returned, what you skipped and why. Add the ledger folder to the shared `INDEX.md` once.
 
+The ledger records what the loop did, not what the work is: an issue's scope, a pull request's content and a review's findings stay in the issue and the pull request. One block per round, in time order, each line one sentence:
+
+```markdown
+## 14:00 round: go, 12 children left today, 3/15 waiting on the owner
+- Started: polvo-bot#140 skill proposals (Ayan, child 1a2b3c4d)
+- Spec: sandcrab#38 skills on demand (Iza)
+- Finished: polvo-bot#474 → polvo-bot#501, CI green, Vero: merge
+- Nudged: polvo-bot#140 conflicts (sync_child)
+- Returned: polvo-bot#335 → Ready (no child)
+- Skipped: polvo-bot#301 owner's paid live check
+- Waiting on the owner: polvo-bot#501 merge
+```
+
+Name every issue and pull request with its repository and a few words (`polvo-bot#140 skill proposals`), never a bare number. Leave out empty lines. A decision the owner makes outside a round gets its own line, with the time it was made.
+
 ## 8. Reply
 
 At most 5 lines: what started, what is stuck, what waits on the owner. The brief has its own shape (`references/brief.md`).
