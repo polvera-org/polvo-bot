@@ -679,6 +679,7 @@ it.each(["Approve", "Reject", "Request changes…"])("decides a change proposal 
   renderApp("/review", {spaceId:SPACE.mavu});
   await u.click(await screen.findByRole("button",{name:/^Changes/}));
   const entry = await screen.findByTestId("review-entry");
+  expect(await within(entry).findByText(/Review changes and report the test result/)).toBeVisible();
   await u.click(await within(entry).findByRole("button",{name:action}));
   if (action === "Request changes…") {
     const dialog = await screen.findByRole("dialog");

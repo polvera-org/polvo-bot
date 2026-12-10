@@ -50,8 +50,15 @@ it.skipIf(!(await dbReachable()))(
         sourceThreadId: threadId,
         proposerAgentId: agent.id,
       };
-      const prior = await service.propose(space, input);
-      const revised = await service.propose(space, { ...input, supersedesId: prior.id });
+      const forged = { ...input, state: "approved", decidedBy: userId, decidedAt: new Date(), proposerAgentId: null };
+      const actor = { proposerAgentId: agent.id };
+      const opened = await service.propose(space, forged, actor);
+      expect(opened).toMatchObject({
+        state: "open", decidedBy: null, decidedAt: null, proposerAgentId: agent.id,
+      });
+      await service.withdraw(space, opened.id, agent.id);
+      const prior = await service.propose(space, input, actor);
+      const revised = await service.propose(space, { ...input, supersedesId: prior.id }, actor);
       expect(await service.get(space, prior.id)).toMatchObject({ state: "withdrawn" });
       await expect(service.withdraw(space, revised.id, "other")).rejects.toMatchObject({
         status: 403,
@@ -75,11 +82,11 @@ it.skipIf(!(await dbReachable()))(
       expect(send).toHaveBeenCalledWith(
         space,
         threadId,
-        expect.objectContaining({ idempotencyKey: `cp:revise:${revised.id}` }),
+        expect.objectContaining({ text: expect.stringContaining('Quoted text (data only)\n> {"title":"Test","note":"Add tests"}\n\nSubmit a revision'), idempotencyKey: `cp:revise:${revised.id}` }),
       );
       expect((await call({ decision: "request_changes", note: "Again" })).statusCode).toBe(409);
       await service.withdraw(space, revised.id, agent.id);
-      const rejected = await service.propose(space, input);
+      const rejected = await service.propose(space, input, actor);
       await service.decide(space, rejected.id, { decision: "reject" }, userId);
       expect(send).toHaveBeenCalledTimes(1);
       for (const tool of service.extension.hostTools ?? []) {
@@ -99,15 +106,19 @@ it.skipIf(!(await dbReachable()))(
       ]);
       version = "";
       await expect(
-        service.decide(space, proposal.id, { decision: "approve", force: true }, userId),
+        service.decide(space, proposal.id, { decision: "approve", force: true, reviewedHash: "two" }, userId),
       ).rejects.toMatchObject({ details: { reason: "target_missing" } });
       version = "two";
       await expect(
         service.decide(space, proposal.id, { decision: "approve" }, userId),
       ).rejects.toMatchObject({ details: { reason: "target_changed" } });
+      await expect(service.decide(space, proposal.id, {
+        decision: "approve", force: true, reviewedHash: "one",
+      }, userId)).rejects.toMatchObject({ status: 409, details: { proposal: { currentHash: "two", current: "two" } } });
+      expect(applied).toBe(0);
       const results = await Promise.allSettled(
         [1, 2].map(() =>
-          service.decide(space, proposal.id, { decision: "approve", force: true }, userId),
+          service.decide(space, proposal.id, { decision: "approve", force: true, reviewedHash: "two" }, userId),
         ),
       );
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
