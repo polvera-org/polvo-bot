@@ -1,6 +1,6 @@
 ---
 key: core/work-loop
-version: 9
+version: 10
 name: Run the work loop
 summary: Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.
 pitch: Your main agent reads the board, starts the next few issues as parallel work, readies a few a day, and tells you each morning where things stand.
@@ -84,7 +84,7 @@ For each pick, in this order:
 
 ## 7. Ledger
 
-Append to today's ledger: the time, what `work_status` said, each issue claimed and started (number, child title, agent), each spec started, each nudge, each attempt counted, each claim returned, what you skipped and why. Add the ledger folder to the shared `INDEX.md` once.
+Append to today's ledger, in the shape below: the time and what `work_status` said, each issue claimed and started (with its agent and child id), each spec started, each child finished, each nudge, each attempt counted, each claim returned, each `limit` refusal with its live count, a round with no free slot, what you skipped and why, each question for the owner, and what waits on the owner. Add the ledger folder to the shared `INDEX.md` once.
 
 The ledger records what the loop did, not what the work is: an issue's scope, a pull request's content and a review's findings stay in the issue and the pull request. One block per round, in time order, each line one sentence:
 
@@ -94,12 +94,16 @@ The ledger records what the loop did, not what the work is: an issue's scope, a 
 - Spec: sandcrab#38 skills on demand (Iza)
 - Finished: polvo-bot#474 → polvo-bot#501, CI green, Vero: merge
 - Nudged: polvo-bot#140 conflicts (sync_child)
+- Attempt: polvo-bot#212 flaky upload test, attempt 1 (child 9f8e7d6c) → Ready
 - Returned: polvo-bot#335 → Ready (no child)
+- Refused: spawn limit, 6 open children
+- No free slot: 6 children wait on the owner
 - Skipped: polvo-bot#301 owner's paid live check
+- Question: polvo-bot#330 board area unclear
 - Waiting on the owner: polvo-bot#501 merge
 ```
 
-Name every issue and pull request with its repository and a few words (`polvo-bot#140 skill proposals`), never a bare number. Leave out empty lines. A decision the owner makes outside a round gets its own line, with the time it was made.
+A round writes a line for every one of these that happened, as many of each kind as there were; a kind that did not happen is left out. Name every issue and pull request with its repository and a few words (`polvo-bot#140 skill proposals`), never a bare number. A decision the owner makes outside a round gets its own line, with the time it was made.
 
 ## 8. Reply
 

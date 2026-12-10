@@ -936,6 +936,24 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     for (const t of [section(6), file("references/brief.md")]) expect(t).toMatch(/no free slot: N children wait on you/);
   });
 
+  it("writes the ledger in one fixed shape: what the loop did, with named issues, one block per round", () => {
+    const ledger = section(7);
+    expect(ledger).toMatch(/records what the loop did, not what the work is/);
+    expect(ledger).toMatch(/with its repository and a few words .*never a bare number/s);
+    expect(ledger).toMatch(/One block per round, in time order/);
+    expect(ledger).toMatch(/outside a round gets its own line, with the time/);
+    expect(ledger).toMatch(/A round writes a line for every one of these that happened.*a kind that did not happen is left out/s);
+    // The template holds every line a later round reads back or another section asks for.
+    const lines = ledger.slice(ledger.indexOf("```markdown"), ledger.lastIndexOf("```"));
+    expect(lines).toMatch(/^## \d\d:\d\d round: /m);
+    for (const kind of ["Started", "Spec", "Finished", "Nudged", "Attempt", "Returned", "Refused", "No free slot", "Skipped", "Question", "Waiting on the owner"])
+      expect(lines, kind).toMatch(new RegExp(`^- ${kind}: `, "m"));
+    // Issues in the template are never bare numbers.
+    expect(lines).not.toMatch(/(^|[\s(])#\d+/m);
+    // The old per-issue format, a bare number, is gone.
+    expect(skill.body).not.toMatch(/\(number, child title, agent\)/);
+  });
+
   it("the loop's listing says to keep the gate's numbers in the prompt in step", () => {
     expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/change the same numbers in the prompt/);
   });
