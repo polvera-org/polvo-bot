@@ -475,6 +475,7 @@ export function createWorkdirs(deps: WorkdirDeps) {
         // branch than the repository's default (the review of polvo-bot#1 saw "main" for "dev").
         baseBranch: (usable && pin.baseRef) || workspace.baseBranch,
         ...(baseNote ? { baseNote } : {}),
+        ...(pin.stackedOn?.length ? { stackedOn: pin.stackedOn } : {}),
         // A base sync: the base merged in, only into the pull request's own, usable base.
         ...(pin.merge ? { merge: pin.merge } : {}),
         runAs: rt.runAs,

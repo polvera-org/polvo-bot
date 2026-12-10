@@ -140,7 +140,7 @@ seq, hiding everything older without deleting it.
 
 ### Orchestration
 
-`children` holds the chats a lead started with `spawn` (kind, task, state, grants, the latest
+`children` holds the chats a lead started with `spawn` (kind, task, state, grants, `pr_number`: the pull request it was started for, the latest
 `report` and whether it was delivered); `review_items` is the owner's review queue (at most
 one `open` or `approved` item per child and kind). Repositories: `src/repos/orchestration.ts`
 (`createChild`, `setChildState` with a `from` guard, `storeChildReport`,

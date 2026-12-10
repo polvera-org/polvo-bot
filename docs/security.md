@@ -647,7 +647,12 @@ can skip them with `git push --no-verify`, by clearing the env, or by calling th
   off) refuses a push to `main`, `master`, `dev`, `develop`, `development`, the folder's base
   branch, the remote's default branch and any branch listed in `POLVO_PROTECTED_BRANCHES` (spaces,
   commas or newlines; it adds, never removes); a delete or rewrite of a branch not under `polvo/`
-  or `agent/`; changes under `.github/workflows/`; a secret-looking file (`.env*`, `*.pem`, `*.key`, `id_rsa*` and similar,
+  or `agent/`; for a child the lead started for a pull request (`spawn` with `pr`, independent children only), any branch but
+  that pull request's head (a `polvo/*` branch of the folder's own repository, open when the run
+  started) and its own, and on that head a delete, a force push, a push that is not a
+  fast-forward (rebase onto it) or a merge commit among the new commits (the engine reads the pull
+  request at each of the child's runs and gives the hook the variables); changes under
+  `.github/workflows/`; a secret-looking file (`.env*`, `*.pem`, `*.key`, `id_rsa*` and similar,
   `.netrc`); and tags. A repository's own hooks (`.husky/`) do not run.
 - **The gh shim** refuses `pr merge`, `repo create|delete|rename|archive|edit`, `secret`,
   `variable`, `workflow`, `run rerun|cancel`, `cache delete`, `auth login|token|refresh`,

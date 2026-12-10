@@ -158,7 +158,7 @@ export function createOrchestration(
       // follows the child's own run, never its lead's run when it was spawned.
       if (scope.threadId) {
         const child = await getChildByThread(scope.space, scope.threadId);
-        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, computer });
+        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, computer, pr: child.prNumber });
       }
       return (await leadOf(scope)) ? leadGuide({ computer }) : null;
     },

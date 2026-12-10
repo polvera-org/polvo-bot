@@ -3,7 +3,7 @@
 // Both answer a failure instead of throwing, and keep the token out of the result.
 import { describe, expect, test } from "vitest";
 
-import { createWorkspaces } from "../src/index.js";
+import { createWorkspaces, prPushTarget } from "../src/index.js";
 import type { FetchLike } from "../src/index.js";
 
 const API = "http://127.0.0.1:4555";
@@ -38,7 +38,7 @@ const pr = (o: Record<string, unknown> = {}) => ({
   title: "Lower",
   body: "Body",
   base: { ref: "main" },
-  head: { ref: "polvo/lower", sha: HEAD },
+  head: { ref: "polvo/lower", sha: HEAD, repo: { full_name: "Acme/App" } },
   ...o,
 });
 
@@ -57,6 +57,7 @@ describe("getPr", () => {
         base: "main",
         headRef: "polvo/lower",
         headSha: HEAD,
+        headRepo: "acme/app",
         title: "Lower",
         body: "Body",
         mergeCommitSha: null,
@@ -282,5 +283,28 @@ describe("landedPr (#224)", () => {
     expect(calls).toHaveLength(1);
     await expect(ws.landedPr({ ...ask, branch: "-x" })).rejects.toBeTruthy();
     await expect(ws.landedPr({ ...ask, sha: "nope" })).rejects.toMatchObject({ code: "config" });
+  });
+});
+
+describe("prPushTarget (#530)", () => {
+  const open = { number: 7, state: "open" as const, merged: false, headRef: "polvo/fix-me", headRepo: "acme/app" };
+
+  test("an open polvo/* branch of the folder's own repository is the target", () => {
+    expect(prPushTarget(open, "Acme/App")).toEqual({ ok: true, branch: "polvo/fix-me" });
+  });
+
+  test.each([
+    ["closed", { state: "closed" as const }, /closed pull request rule/],
+    ["merged", { state: "closed" as const, merged: true }, /is merged.*closed pull request rule/],
+    ["a fork's", { headRepo: "someone/app" }, /own repository rule/],
+    ["no known repository", { headRepo: null }, /own repository rule/],
+    ["not polvo/*", { headRef: "feature/x" }, /polvo\/\* rule/],
+    ["the default branch", { headRef: "main" }, /polvo\/\* rule/],
+    ["an agent/* branch", { headRef: "agent/x" }, /polvo\/\* rule/],
+    ["a long name", { headRef: `polvo/${"a".repeat(60)}` }, /polvo\/\* rule/],
+  ])("%s: refused, naming its rule", (_name, over, rule) => {
+    const r = prPushTarget({ ...open, ...over }, "acme/app");
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.message).toMatch(rule);
   });
 });

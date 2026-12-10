@@ -5,6 +5,7 @@ import { SHA_RE, parseStat, statOf, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import type { MergeStat } from "./merge.js";
 import { AGENT_BRANCH_RE, literal, PACKAGE_DEPENDENCY_KEYS } from "./paths.js";
+import { outsideOwn } from "./pinned-own.js";
 import type { SnapshotOps } from "./snapshot.js";
 import type { CheckoutRef, DiffStat, FilePatch } from "./types.js";
 
@@ -50,6 +51,21 @@ export function createRangeOps(core: WsCore, snap: SnapshotOps) {
       const packageScriptsChanged = await scriptsChanged(mirror, c.baseSha, tip, files);
       const packageDepsChanged = await packageFieldsChanged(mirror, c.baseSha, tip, files, PACKAGE_DEPENDENCY_KEYS);
       return { tip, files, packageScriptsChanged, packageDepsChanged };
+    },
+
+    /**
+     * The files the branch changes against its pinned commit that the pull request's own diff does
+     * not touch (`pinned-own.ts`); what `commit` returns as `outside`, for a commit made earlier.
+     */
+    async branchOutside(c: CheckoutRef): Promise<string[]> {
+      checkRef(c);
+      const mirror = await mirrorOf(c.mirrorPath);
+      const tip = await tipOf(mirror, c);
+      return outsideOwn(hostGit, mirror, {
+        checkoutPath: c.checkoutPath,
+        baseSha: c.baseSha,
+        tree: `${tip}^{tree}`,
+      });
     },
 
     /**

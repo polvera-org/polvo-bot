@@ -279,7 +279,14 @@
       "idx": 39,
       "version": "7",
       "when": 1795484487246,
-      "tag": "0039_change_proposals",
+      "tag": "0039_child_pr",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795484547246,
+      "tag": "0040_change_proposals",
       "breakpoints": true
     }
   ]

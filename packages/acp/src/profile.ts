@@ -219,19 +219,14 @@ export interface AcpProfile {
    * `cacheWriteTokens`: the part of the input read from and written to the prompt cache, which
    * the engine prices apart (#359).
    */
-  usage?(usage: Record<string, unknown>): {
-    inputTokens: number;
-    outputTokens: number;
-    cacheReadTokens?: number;
-    cacheWriteTokens?: number;
-  } | null;
+  usage?(usage: Record<string, unknown>): AcpTokenUsage | null;
   /**
    * The tokens of one model request from a `usage_update`, for an agent that sends one per request;
    * null for an update that is no request (a compaction). Each becomes a `usage` delta, so the run's
    * tokens count while it works, once per request; the `session/prompt` answer's total then
    * replaces them. Absent: the run's tokens come with the answer only.
    */
-  requestUsage?(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null;
+  requestUsage?(update: Record<string, unknown>): AcpTokenUsage | null;
   /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;
   /** Agent text that is the adapter talking, not the model. Dropped. */
@@ -344,4 +339,11 @@ export interface AcpPluginOptions {
    * plugin remember a stored login the agent refused, for its health check (#389). Must not throw.
    */
   onSignIn?: (o: { req: RunRequest; auth: AcpAuth["kind"]; accepted: boolean }) => void;
+}
+
+interface AcpTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 }

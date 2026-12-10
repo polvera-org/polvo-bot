@@ -1,7 +1,7 @@
 // What every node, tool and route call needs for one (space, plugin) while it is enabled: the
 // space context (secrets, config, events, log), the clock and where GitHub is. The token
 // is only ever touched inside `withApi`.
-import { getGhIdentity, getGhRepo, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhIdentity, getGhRepo, listGhRuns, listOpenGhPrs, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import { Redact, type ScopedServices, type SpaceContext, type SpaceRef } from "@polvo/kernel";
 
 import { createGithubApi, isGithubError, type GithubApi, type RateLimit } from "./api.js";
@@ -150,5 +150,36 @@ export function emitRun(s: Scope, row: GhRun): void {
     });
   } catch (err) {
     s.ctx.log.debug({ err, ledgerId: row.id }, "github: emit failed");
+  }
+}
+
+/**
+ * The other open pull requests of the repo a checkout of `prNumber` may be stacked on (#335): same
+ * base branch, not from a fork (their commits are not in the mirror), and reviewed at the head the
+ * ledger has: a settled review of that head, or a ready mark on it. Only reviewed work is scoped
+ * out of this pull request's diff; an unreviewed lower pull request stays in it, as before.
+ * Unreadable: none.
+ */
+export async function stackedOnOf(
+  s: Scope,
+  fullName: string,
+  o: { prNumber: number; baseRef: string | null | undefined },
+): Promise<{ stackedOn?: { pr: number; sha: string }[] }> {
+  if (!o.baseRef) return {};
+  try {
+    const found: { pr: number; sha: string }[] = [];
+    for (const p of await listOpenGhPrs(s.space, fullName)) {
+      if (p.number === o.prNumber || p.fromFork || p.baseRef !== o.baseRef) continue;
+      const reviewed =
+        p.readySha === p.headSha ||
+        (await listGhRuns(s.space, { fullName, prNumber: p.number, limit: 50 })).some(
+          (r) => r.kind === "review" && r.state === "posted" && r.headSha === p.headSha,
+        );
+      if (reviewed) found.push({ pr: p.number, sha: p.headSha });
+    }
+    return found.length ? { stackedOn: found } : {};
+  } catch (err) {
+    s.ctx.log.warn({ err, repo: fullName, pr: o.prNumber }, "github: the other open pull requests could not be read for the diff");
+    return {};
   }
 }

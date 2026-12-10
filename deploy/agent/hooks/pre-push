@@ -6,6 +6,12 @@
 # removes one); deletes or rewrites a branch
 # not under polvo/ or agent/; changes files under .github/workflows/; adds a secret-looking file
 # (.env*, *.pem, *.key, id_rsa*, .netrc); or is a tag.
+# A child started for a pull request (#530; $POLVO_PR_NUMBER is set) may push to that pull request's
+# branch ($POLVO_PR_BRANCH, a polvo/* name) and to its own ($POLVO_OWN_BRANCHES, spaces) and to no
+# other: on the pull request's branch only plain commits on top of the remote's head (never a
+# delete, a force push or a rewrite) with no merge commit among them (rebase onto the head
+# instead). $POLVO_PR_REFUSED, when set, is why that branch is closed to it (the pull request is
+# closed, a fork's, not a polvo/* branch): the engine reads the pull request at each run's start.
 # Installed root-owned, 0755, as /opt/polvo/agent/hooks/pre-push; the run's env points
 # core.hooksPath here (packages/kernel/src/harness/env.ts), so a repository's config cannot turn it
 # off. Guidance, not a security boundary: `git push --no-verify` skips it.
@@ -58,6 +64,35 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   if [[ $protected == *" $branch "* ]]; then
     say "polvo: you tried to update '$branch'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base $branch. The owner merges."
     continue
+  fi
+  # A child started for a pull request (#530).
+  if [[ -n ${POLVO_PR_NUMBER:-} ]]; then
+    pr_branch=${POLVO_PR_BRANCH:-}
+    if [[ -n $pr_branch && $branch == "$pr_branch" ]]; then
+      if [[ -n ${POLVO_PR_REFUSED:-} ]]; then
+        say "polvo: $POLVO_PR_REFUSED"
+        continue
+      fi
+      if [[ ! $branch =~ ^polvo/[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+        say "polvo: '$branch' is not a polvo/* branch, so you may not push to it (polvo/* rule)."
+        continue
+      fi
+      if is_zero "$local_sha" || is_zero "$remote_sha"; then
+        say "polvo: you may only add commits on top of '$branch', never delete or recreate it (no force push rule)."
+        continue
+      fi
+      if ! known "$remote_sha" || ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+        say "polvo: this push would not be a fast-forward of '$branch' (no force push rule). Fetch it and rebase your commits onto it: git fetch origin $branch && git rebase origin/$branch. Never force-push."
+        continue
+      fi
+      if [[ -n $(git rev-list --merges -n 1 "$remote_sha..$local_sha" 2>/dev/null) ]]; then
+        say "polvo: this push to '$branch' has a merge commit (no merge commit rule). Rebase instead: git fetch origin $branch && git rebase origin/$branch, then push again."
+        continue
+      fi
+    elif [[ " ${POLVO_OWN_BRANCHES:-} " != *" $branch "* ]]; then
+      say "polvo: you were started for pull request #$POLVO_PR_NUMBER, so you may push only to its branch${pr_branch:+ ($pr_branch)} and your own${POLVO_OWN_BRANCHES:+ ($POLVO_OWN_BRANCHES)}, not to '$branch' (other branch rule)."
+      continue
+    fi
   fi
   # A delete, or a tip that does not contain the remote's (a rewrite), of a branch polvo did not make.
   case $branch in polvo/* | agent/*) ;; *)

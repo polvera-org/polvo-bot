@@ -19,6 +19,7 @@
 // could not be read there, the sync waits for CI (`ci_not_run`, `ci-pause.ts`); the CI watch starts
 // it again once CI runs.
 // Every outcome is a `kind: "sync"` ledger row.
+import { busyReason, sayBusy } from "./busy.js";
 import {
   findGhRunOfNode,
   getGhIdentity,
@@ -260,6 +261,9 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
   const state = pull.mergeable_state;
   if (state !== "behind" && state !== "dirty")
     return y.end("skipped", "nothing_to_fix", "The pull request is not behind its base and has no conflict with it.");
+  // A branch someone else is working on is hands off (#456): no sync; reviews go on.
+  const busy = await busyReason(s, { repo: cfg.repo, prNumber: cfg.prNumber, headRef: pull.head.ref, headSha: head });
+  if (busy) return y.end("skipped", "stale_head", busy).finally(() => sayBusy(s, ctx.log, { repo: cfg.repo, prNumber: cfg.prNumber }, busy));
   let gate: Awaited<ReturnType<typeof mayChange>>;
   try {
     gate = await mayChange(y, pull);
@@ -478,6 +482,12 @@ async function finish(y: Sync, row: GhRun, outcome: { state: string; endReason: 
   }
   if (isFork(pull) || pull.state !== "open" || pull.head.sha.toLowerCase() !== row.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the sync ran; the merge was thrown away.", ledger);
+  const busy = await busyReason(s, { repo: cfg.repo, prNumber: cfg.prNumber, headRef: pull.head.ref, headSha: row.headSha });
+  if (busy) {
+    const dropped = `${busy} The merge was dropped, nothing was pushed.`;
+    await sayBusy(s, ctx.log, { repo: cfg.repo, prNumber: cfg.prNumber }, dropped);
+    return settle("skipped", "stale_head", dropped, ledger);
+  }
   const may = await mayChange(y, pull).catch((err: unknown) => ({ refused: `its branch could not be read (${shortError(err)}).` }));
   if (may && "hold" in may) return heldNow(pull, may.hold, ledger);
   if (may) return settle("escalated", "base_conflict", `The merge was not pushed: ${may.refused}`, ledger);

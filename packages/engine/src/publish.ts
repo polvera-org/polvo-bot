@@ -201,22 +201,31 @@ export function createFixCheckout(
             author: q.author ?? { name: rt.owner.name, email: rt.owner.email },
           });
           await updateSession(space, session.id, { tipSha: merged.sha, changes: "committed" });
-          return { sha: merged.sha, files: (await d.workspaces.branchChanges(ref)).files.length };
+          return {
+            sha: merged.sha,
+            files: (await d.workspaces.branchChanges(ref)).files.length,
+            outside: [],
+          };
         }
         const out = await d.workspaces.commit(ref, {
           message: q.message,
+          nameOutside: true,
           author: q.author ?? { name: rt.owner.name, email: rt.owner.email },
         });
         if (out.sha) {
           const sha = out.sha;
           await updateSession(space, session.id, { tipSha: sha, changes: "committed" });
-          return { sha, files: out.stat.files.length };
+          return { sha, files: out.stat.files.length, outside: out.outside };
         }
         // Nothing new, but an earlier call (before a restart) may have committed already.
         const branch = await d.workspaces.branchChanges(ref);
         return branch.tip === ref.baseSha
-          ? { sha: null, files: 0 }
-          : { sha: branch.tip, files: branch.files.length };
+          ? { sha: null, files: 0, outside: [] }
+          : {
+              sha: branch.tip,
+              files: branch.files.length,
+              outside: await d.workspaces.branchOutside(ref),
+            };
       } catch (err) {
         return refusedBy(err);
       }

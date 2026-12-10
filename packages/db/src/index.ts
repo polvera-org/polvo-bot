@@ -466,9 +466,10 @@ export const {
   getSessionWork,
   listSessionWork,
   listDueSessionWork,
+  listActiveSessionWorkOnPr,
   markSessionWorkTried,
 } = spaceFns(work);
-export type { SessionWork, SessionWorkPatch } from "./repos/work.js";
+export type { ActiveWorkOnPr, SessionWork, SessionWorkPatch } from "./repos/work.js";
 
 export const { addRunEgress, listRunEgress, listSpaceEgress, deleteRunEgressBefore } =
   spaceFns(egress);

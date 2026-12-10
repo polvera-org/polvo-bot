@@ -31,6 +31,8 @@ export interface Child {
   baseSha: string | null;
   grants: ChildGrants;
   spawnedByRunId: string | null;
+  /** The pull request the child was started for (it may push to its branch), or null. */
+  prNumber: number | null;
   lastRunId: string | null;
   report: string | null;
   reportedAt: Date | null;
@@ -55,6 +57,7 @@ const T = table<Child>("children", {
   baseSha: "base_sha",
   grants: ["grants", json<ChildGrants>()],
   spawnedByRunId: "spawned_by_run_id",
+  prNumber: ["pr_number", nullable(int)],
   lastRunId: "last_run_id",
   report: "report",
   reportedAt: ["reported_at", nullable(ts)],
@@ -103,6 +106,7 @@ export interface ChildCreate {
   baseSha: string | null;
   grants: ChildGrants;
   spawnedByRunId: string | null;
+  prNumber?: number | null;
 }
 
 export type ChildPatch = Partial<

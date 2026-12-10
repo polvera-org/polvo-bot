@@ -114,7 +114,7 @@ const pull = z.object({
 const prFile = z.object({ filename: z.string(), patch: z.string().optional(), status: z.string() });
 const commit = z.object({
   sha: z.string(),
-  commit: z.object({ message: z.string() }),
+  commit: z.object({ message: z.string(), committer: z.object({ date: z.string().optional() }).nullable().optional() }),
   author: z.object({ id: z.number() }).nullable().optional(),
   committer: z.object({ id: z.number() }).nullable().optional(),
   parents: z.array(z.object({ sha: z.string() })).optional(),

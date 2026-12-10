@@ -220,21 +220,24 @@ describe.skipIf(!reachable)("publishFix", () => {
     });
     await markManaged(t, ws.id);
     const session = (await getSession(t.space, started.sessionId))!;
-    expect(await svc.commitFix(t.space, { ...q, message: "nothing" })).toEqual({ sha: null, files: 0 });
+    expect(await svc.commitFix(t.space, { ...q, message: "nothing" })).toEqual({ sha: null, files: 0, outside: [] });
+    // A file the fix adds is not named; one the PR's own diff does not touch, and it edits, is (#335).
     writeFileSync(path.join(session.checkoutPath!, "fixed.txt"), "fixed\n");
+    writeFileSync(path.join(session.checkoutPath!, "README.md"), "# edited by the fix\n");
     const out = await svc.commitFix(t.space, {
       ...q,
       message: "[auto-fix] findings in #1\n\nAuto-Run: 11111111-1111-4111-8111-111111111111",
       author: { name: "polvo-bot", email: "4242+polvo-bot@users.noreply.github.com" },
     });
-    expect(out).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1 });
-    // Again (a resume after a restart): the same commit, not "nothing changed".
-    expect(await svc.commitFix(t.space, { ...q, message: "again" })).toEqual({ sha: out.sha, files: 1 });
+    expect(out).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 2, outside: ["README.md"] });
+    // Again (a resume after a restart): the same commit, not "nothing changed", still naming it.
+    expect(await svc.commitFix(t.space, { ...q, message: "again" })).toEqual({ sha: out.sha, files: 2, outside: ["README.md"] });
     const pub = await svc.publishFix(t.space, { sessionId: started.sessionId, base: "pr", title: "Fix", body: "b", expectHeadSha: prSha });
     expect(pub.pushedSha).toBe(out.sha);
     const msg = git(remote, "log", "-1", "--format=%B%n%ae", "refs/heads/polvo/fix-1-def");
     expect(msg).toContain("Auto-Run: 11111111-1111-4111-8111-111111111111");
     expect(msg).toContain("4242+polvo-bot@users.noreply.github.com");
+    expect(msg).toContain("[auto-fix] findings in #1\n\nalso changed outside this PR: README.md\n\nAuto-Run:");
     expect(git(remote, "rev-list", "--count", `${prSha}..refs/heads/polvo/fix-1-def`)).toBe("1");
 
     await svc.discardFix(t.space, q);

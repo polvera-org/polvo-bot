@@ -404,6 +404,113 @@ test("pre-push: refuses deleting or rewriting a branch polvo did not make, not i
   }
 });
 
+// A child started for a pull request (#530): its branch, its own, and no other.
+function prChild(name) {
+  const dir = repoWithRemote(name, "main");
+  git(dir, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/polvo/pr-fix");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "three");
+  const env = {
+    POLVO_PR_NUMBER: "7",
+    POLVO_PR_BRANCH: "polvo/pr-fix",
+    POLVO_OWN_BRANCHES: "agent/me polvo/me",
+  };
+  const remote = (b) =>
+    spawnSync("git", ["rev-parse", "-q", "--verify", `refs/heads/${b}`], {
+      cwd: `${dir}.git`,
+      encoding: "utf8",
+      env: gitEnv(),
+    }).stdout.trim();
+  return { dir, env, remote };
+}
+
+test("pre-push: a child started for a pull request pushes fast-forward commits to its branch and its own", () => {
+  const { dir, env, remote } = prChild("hook-pr-a");
+  const tip = git(dir, "rev-parse", "HEAD");
+  for (const ref of ["HEAD:polvo/pr-fix", "HEAD:polvo/me", "HEAD:agent/me"]) {
+    const r = push(dir, ref, env);
+    assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+  }
+  assert.equal(remote("polvo/pr-fix"), tip);
+});
+
+test("pre-push: that child is refused any other branch, naming the rule", () => {
+  const { dir, env, remote } = prChild("hook-pr-b");
+  for (const ref of ["HEAD:polvo/other", "HEAD:agent/other", "HEAD:feature/x", "HEAD:release"]) {
+    const r = push(dir, ref, env);
+    assert.notEqual(r.status, 0, ref);
+    assert.match(r.stderr, /pull request #7.*only to its branch \(polvo\/pr-fix\) and your own.*\(other branch rule\)/, ref);
+    assert.equal(remote(ref.split(":")[1]), "", ref);
+  }
+  // The base branch and tags stay refused as for everyone.
+  assert.match(push(dir, "HEAD:main", { ...env, POLVO_BASE_BRANCH: "main" }).stderr, /you tried to update 'main'/);
+});
+
+test("pre-push: that child may not force-push, rewrite or delete the pull request's branch", () => {
+  const { dir, env, remote } = prChild("hook-pr-c");
+  assert.equal(push(dir, "HEAD:polvo/pr-fix", env).status, 0);
+  const before = remote("polvo/pr-fix");
+  git(dir, "commit", "-q", "--amend", "--allow-empty", "-m", "three, amended");
+  // (A plain push of a rewrite never reaches the hook: git itself rejects it.)
+  assert.notEqual(push(dir, "HEAD:polvo/pr-fix", env).status, 0);
+  for (const ref of ["+HEAD:polvo/pr-fix", ":polvo/pr-fix"]) {
+    const r = push(dir, ref, env);
+    assert.notEqual(r.status, 0, ref);
+    assert.match(r.stderr, /\(no force push rule\)/, ref);
+  }
+  // A head the child has not fetched is no fast-forward either: fetch and rebase first.
+  const other = spawnSync("git", ["clone", "-q", `${dir}.git`, `${dir}-b`], { env: gitEnv() });
+  assert.equal(other.status, 0, other.stderr);
+  git(`${dir}-b`, "checkout", "-q", "-b", "w", "origin/polvo/pr-fix");
+  git(`${dir}-b`, "commit", "-q", "--allow-empty", "-m", "someone else");
+  git(`${dir}-b`, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/polvo/pr-fix");
+  const ahead = remote("polvo/pr-fix");
+  assert.notEqual(ahead, before);
+  git(dir, "reset", "-q", "--hard", before);
+  git(dir, "commit", "-q", "--allow-empty", "-m", "four");
+  const r = push(dir, "HEAD:polvo/pr-fix", env);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /git rebase origin\/polvo\/pr-fix.*Never force-push/);
+  assert.equal(remote("polvo/pr-fix"), ahead);
+});
+
+test("pre-push: a merge commit on the pull request's branch is refused: rebase instead", () => {
+  const { dir, env, remote } = prChild("hook-pr-d");
+  const before = remote("polvo/pr-fix");
+  git(dir, "checkout", "-q", "-b", "side", "HEAD~1");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "side");
+  git(dir, "checkout", "-q", "-");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  const r = push(dir, "HEAD:polvo/pr-fix", env);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /merge commit \(no merge commit rule\)\. Rebase instead/);
+  assert.equal(remote("polvo/pr-fix"), before);
+  // Rebased, the same work goes through.
+  git(dir, "reset", "-q", "--hard", "HEAD^");
+  git(dir, "rebase", "-q", "side");
+  assert.equal(push(dir, "HEAD:polvo/pr-fix", env).status, 0);
+});
+
+test("pre-push: a closed pull request's branch, or one that is not polvo/*, is closed to that child", () => {
+  const { dir, env, remote } = prChild("hook-pr-e");
+  const before = remote("polvo/pr-fix");
+  const closed = "pull request #7 is closed, so its branch is not open to you (closed pull request rule).";
+  const r = push(dir, "HEAD:polvo/pr-fix", { ...env, POLVO_PR_REFUSED: closed });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes(`polvo: ${closed}`), r.stderr);
+  assert.equal(remote("polvo/pr-fix"), before);
+  // The hook checks the name too, whatever the env says.
+  git(dir, "push", "-q", "--no-verify", "origin", "HEAD~1:refs/heads/feature/pr");
+  const n = push(dir, "HEAD:feature/pr", { ...env, POLVO_PR_BRANCH: "feature/pr" });
+  assert.notEqual(n.status, 0);
+  assert.match(n.stderr, /not a polvo\/\* branch.*\(polvo\/\* rule\)/);
+});
+
+test("pre-push: a run with no pull request keeps the old rules", () => {
+  const dir = repoWithRemote("hook-pr-f", "main");
+  assert.equal(push(dir, "HEAD:polvo/anything").status, 0);
+});
+
 test("pre-push: refuses a push that changes .github/workflows/", () => {
   const dir = repoWithRemote("hook-d", "main");
   mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
