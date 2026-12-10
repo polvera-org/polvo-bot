@@ -460,7 +460,7 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
       title: `Review ${req.repo}#${req.prNumber}`,
       idempotencyKey: `${req.idempotencyKey}:github-review`,
       // The diff and meta.json are against the PR's own base, which may not be the repository's default.
-      checkout: { workspaceId, fetchRef: `refs/pull/${req.prNumber}/head`, sha: row.headSha, mode: "read", baseRef: pull.base.ref, ...(await stackedOnOf(s, req.repo, req.prNumber)) },
+      checkout: { workspaceId, fetchRef: `refs/pull/${req.prNumber}/head`, sha: row.headSha, mode: "read", baseRef: pull.base.ref, ...(await stackedOnOf(s, req.repo, { prNumber: req.prNumber, baseRef: pull.base.ref })) },
       profile: "untrusted",
     });
     return step(await settle(c, row.id, { state: "running", runId: started.runId, sessionId: started.sessionId, startedAt: s.deps.now() }));

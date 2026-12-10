@@ -119,7 +119,7 @@ export async function startAttempt(
       mode: "edit",
       branch,
       ...(pr?.baseRef ? { baseRef: pr.baseRef } : {}),
-      ...(await stackedOnOf(s, review.fullName, review.prNumber)),
+      ...(await stackedOnOf(s, review.fullName, { prNumber: review.prNumber, baseRef: pr?.baseRef })),
     },
     profile: "untrusted",
   });

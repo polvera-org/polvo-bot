@@ -18,6 +18,18 @@ export const MAX_MERGED_IN_LISTED = 20;
 export const SCOPE_ALL_NOTE =
   "This branch has other branches merged in; the diff includes their changes, which are not part of this pull request.";
 
+/** An open pull request of the repository, as the caller knows it: its number and head commit. */
+export interface OpenPullHead {
+  pr: number;
+  sha: string;
+}
+
+/** An open pull request this branch is stacked on: its commits are scoped out of the diff. */
+export interface StackedOn extends OpenPullHead {
+  /** Its commits on the branch (the base's excluded). */
+  commits: number;
+}
+
 export interface DiffScope {
   /** The tree-ish the diff starts from: `mergeBase`, or a tree with the foreign commits merged in. */
   from: string;
@@ -27,6 +39,8 @@ export interface DiffScope {
   mergedIn: string[];
   /** Set when `scope` is `all` because of `mergedIn`. */
   scopeNote?: string;
+  /** `scope` own: the open pull requests among `mergedIn` (#335). */
+  stackedOn?: StackedOn[];
 }
 
 // The objects made here are loose and nameless; the identity only satisfies `commit-tree`.
@@ -105,16 +119,17 @@ async function foreignOf(
 async function stackedHeads(
   hostGit: HostGit,
   mirror: string,
-  o: { baseRef: string; sha: string; heads: readonly string[] },
-): Promise<string[]> {
-  const out: string[] = [];
+  o: { baseRef: string; sha: string; heads: readonly OpenPullHead[] },
+): Promise<OpenPullHead[]> {
+  const out: OpenPullHead[] = [];
   const ancestor = async (a: string, b: string) =>
     (await hostGit(mirror, ["merge-base", "--is-ancestor", a, b], { ok: [0, 1] })).code === 0;
-  for (const c of new Set(o.heads)) {
+  for (const h of o.heads) {
+    const c = h.sha;
     if (!/^[0-9a-f]{40}$/.test(c) || c === o.sha) continue;
     const here = await hostGit(mirror, ["cat-file", "-e", `${c}^{commit}`], { ok: [0, 1, 128] });
     if (here.code !== 0) continue;
-    if ((await ancestor(c, o.sha)) && !(await ancestor(c, o.baseRef))) out.push(c);
+    if ((await ancestor(c, o.sha)) && !(await ancestor(c, o.baseRef))) out.push(h);
   }
   return out;
 }
@@ -130,9 +145,15 @@ export async function diffScopeOf(
   hostGit: HostGit,
   log: Logger,
   mirror: string,
-  o: { baseBranch: string; mergeBase: string; sha: string; stackedOn?: readonly string[] | undefined },
+  o: { baseBranch: string; mergeBase: string; sha: string; stackedOn?: readonly OpenPullHead[] | undefined },
 ): Promise<DiffScope> {
-  const own = (from: string, mergedIn: string[]): DiffScope => ({ from, scope: "own", mergedIn });
+  let stackedOn: StackedOn[] = [];
+  const own = (from: string, mergedIn: string[]): DiffScope => ({
+    from,
+    scope: "own",
+    mergedIn,
+    ...(stackedOn.length ? { stackedOn } : {}),
+  });
   const all = (mergedIn: string[]): DiffScope => ({
     from: o.mergeBase,
     scope: "all",
@@ -152,10 +173,15 @@ export async function diffScopeOf(
       mergeBase: o.mergeBase,
       sha: o.sha,
       limit: MAX_MERGED_IN_LISTED + 1,
-      stacked,
+      stacked: stacked.map((h) => h.sha),
     });
     const listed = foreign.slice(0, MAX_MERGED_IN_LISTED);
     if (!foreign.length) return own(o.mergeBase, []);
+    // Those of the listed commits that are open pull requests' heads: what the reviewer is told.
+    for (const h of stacked.filter((x) => listed.includes(x.sha))) {
+      const n = await hostGit(mirror, ["rev-list", "--count", h.sha, "--not", baseRef]);
+      stackedOn.push({ ...h, commits: Number(n.stdout.trim()) || 0 });
+    }
     if (foreign.length > MAX_MERGED_IN) return all(listed);
     let into = o.mergeBase;
     for (const [i, c] of foreign.entries()) {
@@ -175,6 +201,7 @@ export async function diffScopeOf(
       { err },
       "the pull request's own diff could not be told apart: the whole change is written",
     );
+    stackedOn = [];
     return all(foreign.slice(0, MAX_MERGED_IN_LISTED));
   }
 }

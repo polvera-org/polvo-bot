@@ -1,6 +1,6 @@
 // G3(b) and design §6.1.7: a checkout of a pull request pinned to one commit, with no way back to
 // the remote, no credentials, and no agent configuration from the repository.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { createMemoryLogger } from "@polvo/kernel/testing";
@@ -286,7 +286,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
   const allOf = (mergeBase: string, sha: string) =>
     `${sh(mirror, "diff", "--no-ext-diff", "--no-textconv", "--no-color", mergeBase, sha)}\n`;
 
-  const pinBoth = async (head: { sha: string; fetchRef: string }, stackedOn?: string[]) => {
+  const pinBoth = async (head: { sha: string; fetchRef: string }, stackedOn?: { pr: number; sha: string }[]) => {
     const out: { mode: string; diff: string; meta: Record<string, unknown> }[] = [];
     for (const mode of ["read", "edit"] as const) {
       const before = refs();
@@ -310,7 +310,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
         .map((l) => l.split(" ")[0])
         .sort();
       expect(added, mode).toEqual(
-        [...(branch ? [`refs/heads/${branch}`, `${r.pinRef}-from`] : []), r.pinRef].sort(),
+        [...(branch ? [`refs/heads/${branch}`, `refs/polvo/pin-from/${r.pinRef.slice("refs/polvo/pin/".length)}`] : []), r.pinRef].sort(),
       );
       const pr2 = path.join(r.checkoutPath, ".polvo", "pr");
       out.push({
@@ -518,22 +518,28 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
       // Told nothing about the other pull request: as before, its commit is part of the diff.
       for (const { mode, diff } of await pinBoth(upper)) expect(diff, mode).toContain("st1-lower.txt");
       expect(allOf(mergeBase, upper.sha)).toContain("st1-lower.txt");
-      for (const { mode, diff, meta } of await pinBoth(upper, [lowerSha])) {
+      for (const { mode, diff, meta } of await pinBoth(upper, [{ pr: 41, sha: lowerSha }])) {
         expect(diff, mode).toContain("+the upper pull request's work");
         expect(diff, mode).not.toContain("st1-lower.txt");
-        expect(meta, mode).toMatchObject({ mergeBase, scope: "own", mergedIn: [lowerSha] });
+        expect(meta, mode).toMatchObject({
+          mergeBase,
+          scope: "own",
+          mergedIn: [lowerSha],
+          stackedOn: [{ pr: 41, sha: lowerSha, commits: 1 }],
+        });
       }
       // The lower pull request itself, listing its own head or the upper one: nothing is left out.
-      for (const { mode, diff, meta } of await pinBoth(lower, [lower.sha, upper.sha])) {
+      for (const { mode, diff, meta } of await pinBoth(lower, [{ pr: 41, sha: lower.sha }, { pr: 42, sha: upper.sha }])) {
         expect(diff, mode).toContain("st1-lower.txt");
         expect(meta, mode).toMatchObject({ scope: "own", mergedIn: [] });
+        expect(meta, mode).not.toHaveProperty("stackedOn");
       }
     });
 
     test("a head the base holds, one the mirror lacks and one that is no commit are not stacked on", async () => {
       const { upper } = await stack("st2");
       const inBase = sh(g.remote, "rev-parse", "main");
-      for (const { mode, diff, meta } of await pinBoth(upper, [inBase, "2".repeat(40), "not a sha"])) {
+      for (const { mode, diff, meta } of await pinBoth(upper, [inBase, "2".repeat(40), "not a sha"].map((sha, i) => ({ pr: 50 + i, sha })))) {
         expect(diff, mode).toContain("st2-lower.txt");
         expect(meta, mode).toMatchObject({ scope: "own", mergedIn: [] });
       }
@@ -548,17 +554,18 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
       commit("st3-c.txt", "c\n");
       const c = publish();
       await share("st3-b");
-      for (const { mode, diff, meta } of await pinBoth(c, [a, b])) {
+      for (const { mode, diff, meta } of await pinBoth(c, [{ pr: 1, sha: a }, { pr: 2, sha: b }])) {
         expect(diff, mode).toContain("st3-c.txt");
         expect(diff, mode).not.toContain("st3-a.txt");
         expect(diff, mode).not.toContain("st3-b.txt");
         expect(meta, mode).toMatchObject({ scope: "own", mergedIn: [b] });
+        expect(meta.stackedOn, mode).toEqual([{ pr: 2, sha: b, commits: 2 }]);
       }
     });
   });
 
   describe("a fix that changes files outside the pull request's own diff (#335)", () => {
-    const pin = async (head: { sha: string; fetchRef: string }, stackedOn: string[], branch: string) => {
+    const pin = async (head: { sha: string; fetchRef: string }, stackedOn: { pr: number; sha: string }[], branch: string) => {
       const r = await g.ws.createPinnedCheckout({
         mirrorPath: mirror,
         checkoutPath: path.join(g.data, "checkouts", "space2", `pin${++n}`),
@@ -583,19 +590,22 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
       commit("out-upper.txt", "upper\n");
       const upper = publish();
       await share("out-lower");
-      const { r, ref } = await pin(upper, [lowerSha], "agent/fix-9-out");
+      const { r, ref } = await pin(upper, [{ pr: 41, sha: lowerSha }], "agent/fix-9-out");
       writeFileSync(path.join(r.checkoutPath, "out-upper.txt"), "upper, fixed\n");
       writeFileSync(path.join(r.checkoutPath, "out-lower.txt"), "lower, touched by the fix\n");
       writeFileSync(path.join(r.checkoutPath, "elsewhere.txt"), "new file\n");
+      // Files the fix adds (a new test, say) are not named; one it deletes is.
+      rmSync(path.join(r.checkoutPath, "out-upper.txt"));
+      writeFileSync(path.join(r.checkoutPath, "README.md"), "base file, edited\n");
       const done = await g.ws.commit(ref, { message, author, nameOutside: true });
-      expect(done.outside).toEqual(["elsewhere.txt", "out-lower.txt"]);
+      expect(done.outside).toEqual(["README.md", "out-lower.txt"]);
       expect(sh(mirror, "log", "-1", "--format=%B", done.sha!)).toBe(
-        "[auto-fix] findings in #9\n\nalso changed outside this PR: elsewhere.txt, out-lower.txt\n\nPolvo-Run: abc",
+        "[auto-fix] findings in #9\n\nalso changed outside this PR: README.md, out-lower.txt\n\nPolvo-Run: abc",
       );
       // A later read of the same commit says the same.
-      expect(await g.ws.branchOutside(ref)).toEqual(["elsewhere.txt", "out-lower.txt"]);
+      expect(await g.ws.branchOutside(ref)).toEqual(["README.md", "out-lower.txt"]);
       await g.ws.removePinnedCheckout({ mirrorPath: mirror, checkoutPath: r.checkoutPath, pinRef: r.pinRef, branch: "agent/fix-9-out", runAs: null });
-      expect(sh(mirror, "for-each-ref", "refs/polvo/pin")).not.toContain("-from");
+      expect(sh(mirror, "for-each-ref", "refs/polvo/pin-from")).toBe("");
     });
 
     test("a fix inside the own diff, and a commit made without asking, name nothing", async () => {

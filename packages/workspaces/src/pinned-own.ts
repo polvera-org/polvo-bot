@@ -19,22 +19,23 @@ export const pinNameOf = (checkoutPath: string) =>
   path.basename(checkoutPath).replace(/[^A-Za-z0-9_-]/g, "-");
 
 /** The ref holding where the pull request's own diff starts (a commit or a tree), edit pins only. */
-export const ownFromRef = (pinRef: string) => `${pinRef}-from`;
+export const ownFromRef = (pinName: string) => `refs/polvo/pin-from/${pinName}`;
 
 /** Keeps `from` under the pin's `-from` ref, for an edit pin (`wanted`) only. */
 export async function keepOwnFrom(
   hostGit: HostGit,
   mirror: string,
-  o: { pinRef: string; from: string; wanted: boolean },
+  o: { pinName: string; from: string; wanted: boolean },
 ): Promise<void> {
-  if (o.wanted) await hostGit(mirror, ["update-ref", ownFromRef(o.pinRef), o.from]);
+  if (o.wanted) await hostGit(mirror, ["update-ref", ownFromRef(o.pinName), o.from]);
 }
 
 const paths = (out: string) => out.split("\0").filter(Boolean);
 
 /**
- * The files `tree` changes against the pinned commit `baseSha` that the pull request's own diff
- * (from the pin's `-from` object to `baseSha`) does not touch, sorted. Empty when the pin has no
+ * The files `tree` modifies or deletes against the pinned commit `baseSha` (so they exist there;
+ * files it adds, a new test for one, are not named) that the pull request's own diff (from the
+ * pin's `pin-from` object to `baseSha`) does not touch, sorted. Empty when the pin has no
  * such object (not a pin of a fix, or no merge base), or when git cannot say.
  */
 export async function outsideOwn(
@@ -42,14 +43,23 @@ export async function outsideOwn(
   mirror: string,
   o: { checkoutPath: string; baseSha: string; tree: string },
 ): Promise<string[]> {
-  const from = ownFromRef(`refs/polvo/pin/${pinNameOf(o.checkoutPath)}`);
+  const from = ownFromRef(pinNameOf(o.checkoutPath));
   const known = await hostGit(mirror, ["rev-parse", "--verify", "-q", from], { ok: [0, 1] });
   if (known.code !== 0) return [];
-  const names = (a: string, b: string) =>
-    hostGit(mirror, ["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", a, b]);
+  const names = (a: string, b: string, filter = "ACDMRTUXB") =>
+    hostGit(mirror, [
+      "diff",
+      "--name-only",
+      "-z",
+      "--no-renames",
+      "--no-ext-diff",
+      `--diff-filter=${filter}`,
+      a,
+      b,
+    ]);
   try {
     const own = new Set(paths((await names(known.stdout.trim(), o.baseSha)).stdout));
-    return paths((await names(o.baseSha, o.tree)).stdout)
+    return paths((await names(o.baseSha, o.tree, "MDT")).stdout)
       .filter((f) => !own.has(f))
       .sort();
   } catch {

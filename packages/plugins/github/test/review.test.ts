@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { recordGhPoll } from "@polvo/db";
-import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, seeGhPr, setGhPrRerun } from "@polvo/db/github";
+import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, seeGhPr, setGhPrReady, setGhPrRerun } from "@polvo/db/github";
 import type { NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger, type MemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -121,15 +121,19 @@ describe.skipIf(!available)("github.review", () => {
     expect(w.emitted.filter((e) => e.key === "github.run.changed").length).toBeGreaterThanOrEqual(3);
   });
 
-  it("tells the checkout the heads of the repo's other open pull requests (#335)", async () => {
+  it("tells the checkout the reviewed open pull requests of the same base, none that is unreviewed (#335)", async () => {
     await setup();
-    await seeGhPr(
-      w.space,
-      { fullName: REPO, number: 7, headSha: sha("7"), headRef: "feature-7", baseRef: "main", fromFork: false, draft: false, title: "PR 7", url: `${w.gh.url}/${REPO}/pull/7`, authorLogin: "dev", labels: [] },
-      new Date(),
-    );
+    const see = (number: number) =>
+      seeGhPr(
+        w.space,
+        { fullName: REPO, number, headSha: sha(String(number)), headRef: `feature-${number}`, baseRef: "main", fromFork: false, draft: false, title: `PR ${number}`, url: `${w.gh.url}/${REPO}/pull/${number}`, authorLogin: "dev", labels: [] },
+        new Date(),
+      );
+    await see(7);
+    await see(8);
+    await setGhPrReady(w.space, REPO, 7, sha("7"));
     await review();
-    expect(w.fakes.runs.started[0]!.input.checkout!.stackedOn).toEqual([sha("7")]);
+    expect(w.fakes.runs.started[0]!.input.checkout!.stackedOn).toEqual([{ pr: 7, sha: sha("7") }]);
   });
 
   it("refuses Cursor with the design's words and starts nothing", async () => {

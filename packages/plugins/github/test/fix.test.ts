@@ -6,7 +6,7 @@
 // commit by the batch's `rev`.
 import { randomUUID } from "node:crypto";
 
-import { getGhChecks, getGhDaily, getGhRun, insertGhRun, listGhRuns, saveGhChecks, saveGhIdentity, seeGhPr, type GhRun } from "@polvo/db/github";
+import { getGhChecks, getGhDaily, getGhRun, insertGhRun, listGhRuns, saveGhChecks, saveGhIdentity, seeGhPr, setGhPrReady, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubFixBranch, githubFixCheckoutBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
@@ -243,20 +243,35 @@ describe.skipIf(!available)("github.fix", () => {
     expect(w.gh.openedPulls(REPO)).toHaveLength(1);
   });
 
-  const seeOpen = (number: number, o: { fromFork?: boolean; headSha?: string } = {}) =>
+  const seeOpen = (number: number, o: { fromFork?: boolean; headSha?: string; baseRef?: string } = {}) =>
     seeGhPr(
       w.space,
-      { fullName: REPO, number, headSha: o.headSha ?? sha(String(number)), headRef: `feature-${number}`, baseRef: "main", fromFork: o.fromFork ?? false, draft: false, title: `PR ${number}`, url: `${w.gh.url}/${REPO}/pull/${number}`, authorLogin: "dev", labels: [] },
+      { fullName: REPO, number, headSha: o.headSha ?? sha(String(number)), headRef: `feature-${number}`, baseRef: o.baseRef ?? "main", fromFork: o.fromFork ?? false, draft: false, title: `PR ${number}`, url: `${w.gh.url}/${REPO}/pull/${number}`, authorLogin: "dev", labels: [] },
       new Date(),
     );
+  /** A settled review of pull request `number` at `headSha`. */
+  const reviewedAt = (number: number, headSha: string) =>
+    insertGhRun(w.space, { kind: "review", source: "automation", harness: "claude", fullName: REPO, prNumber: number, prTitle: `PR ${number}`, prUrl: `${w.gh.url}/${REPO}/pull/${number}`, headSha, fromFork: false, state: "posted" });
 
-  it("tells the checkout the heads of the repo's other open pull requests, never its own or a fork's (#335)", async () => {
+  it("tells the checkout only the open pull requests that are reviewed at their head, on the same base, in the repo (#335)", async () => {
     const review = await setup();
     await seeOpen(7);
-    await seeOpen(8, { fromFork: true });
+    await reviewedAt(7, sha("7"));
+    await seeOpen(8); // never reviewed: its commits stay in the diff
+    await seeOpen(9); // reviewed at an older head only: the ledger's head is not what was reviewed
+    await reviewedAt(9, sha("e"));
+    await seeOpen(10, { baseRef: "dev" }); // another base
+    await reviewedAt(10, sha("a"));
+    await seeOpen(11, { fromFork: true });
+    await reviewedAt(11, sha("b"));
+    await seeOpen(12); // marked ready at its head, no review row needed
+    await setGhPrReady(w.space, REPO, 12, sha("12"));
     await fix(ctx({ reviewId: review.id }));
     const edit = w.fakes.runs.started.find((r) => r.input.checkout?.mode === "edit")!;
-    expect(edit.input.checkout!.stackedOn).toEqual([sha("7")]);
+    expect([...edit.input.checkout!.stackedOn!].sort((x, y) => x.pr - y.pr)).toEqual([
+      { pr: 7, sha: sha("7") },
+      { pr: 12, sha: sha("12") },
+    ]);
   });
 
   it("names the files the fix changed outside the pull request's own diff in the fix PR (#335)", async () => {

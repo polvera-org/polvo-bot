@@ -130,11 +130,12 @@ export interface PinnedCheckout {
    */
   baseRef?: string;
   /**
-   * The head commits of the repository's other open pull requests. A branch that holds one of them
-   * (stacked on it with plain commits) has its diff taken from there, and meta.json lists those
-   * commits as `mergedIn`.
+   * The other open pull requests of the repository that were reviewed at their current head: number
+   * and head commit. A branch that holds one of those heads (stacked on it with plain commits) has
+   * its diff taken from there; meta.json lists the commits as `mergedIn` and the pull requests as
+   * `stackedOn`.
    */
-  stackedOn?: string[];
+  stackedOn?: { pr: number; sha: string }[];
   /**
    * edit only, with `baseRef` (github-loop design §4.3): `baseRef` on the remote must be at `sha`
    * (else "stale"); it is merged into the checkout without a commit, conflicts left as markers.
