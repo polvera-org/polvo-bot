@@ -5,6 +5,7 @@ import { sql } from "../sql.js";
 import type { ChangeProposalKind, ChangeProposalState } from "../types.js";
 import { now, table, where } from "./rows.js";
 import { one } from "./util.js";
+import { writeAudit } from "./audit.js";
 
 export interface ChangeProposal {
   id: string;
@@ -84,4 +85,23 @@ export async function setChangeProposalState(db: Db, id: string, from: readonly 
   const updatedAt = now();
   const set = T.set({ ...patch, state, decidedAt: updatedAt, updatedAt }, db.kind);
   return T.one(db, sql`UPDATE ${T.ref} SET ${sql.join(set)} WHERE id = ${id} AND state IN ${sql.in([...from])} RETURNING *`);
+}
+
+/** Called in a space transaction. Serialize submissions so concurrent creates share the cap. */
+export async function submitChangeProposal(db: Db, input: Create, limit: number) {
+  if (db.kind === "pg") await db.all(sql`LOCK TABLE change_proposals IN SHARE ROW EXCLUSIVE MODE`);
+  const prior = input.supersedesId ? await getChangeProposal(db, input.supersedesId) : null;
+  if (input.supersedesId && (!input.proposerAgentId || prior?.proposerAgentId !== input.proposerAgentId ||
+      !["open", "changes_requested"].includes(prior.state))) return { refused: "invalid_supersedes" } as const;
+  if (await countOpenChangeProposals(db) - Number(prior?.state === "open") >= limit)
+    return { refused: "open_limit" } as const;
+  const actor = { kind: "agent" as const, ref: input.proposerAgentId };
+  if (prior?.state === "open") {
+    const moved = await setChangeProposalState(db, prior.id, ["open"], "withdrawn");
+    if (!moved) return { refused: "invalid_supersedes" } as const;
+    await writeAudit(db, { actor, action: "change_proposal.withdrawn", target: prior.id });
+  }
+  const proposal = await createChangeProposal(db, input);
+  await writeAudit(db, { actor, action: "change_proposal.proposed", target: proposal.id });
+  return { proposal } as const;
 }
