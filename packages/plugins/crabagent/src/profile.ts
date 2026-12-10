@@ -526,17 +526,14 @@ export function crabagentUsage(
   };
 }
 
-/**
- * One model request's tokens from crabagent's `usage_update`: it sends one after every model answer
- * (`EventKind::Usage`), with `used` the provider's count of that request and its answer
- * (`ContextUsage`, crates/sandcrab-agent/src/engine/context.rs). All of it is counted as read: the
- * update does not split the answer out. Null for a compaction's update (`_meta.sandcrab.compaction`):
- * it reports the shorter context, and the summary's own request sent its own update. Without these
- * the engine's guess read the whole context again on every tool call, and crabagent runs an
- * answer's calls in parallel (#402).
- */
-export function crabagentRequestUsage(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
-  if (sandcrabOf(update).compaction !== undefined) return null;
+/** Compaction only updates the context window. Older agents report just the combined count. */
+export function crabagentRequestUsage(update: Record<string, unknown>): ReturnType<typeof crabagentUsage> {
+  const meta = sandcrabOf(update);
+  if (meta.compaction !== undefined) return null;
+  if (isRecord(meta.usage)) {
+    const split = crabagentUsage(meta.usage);
+    if (split) return split;
+  }
   const used = tokenCount(update.used);
   return used === null ? null : { inputTokens: used, outputTokens: 0 };
 }
