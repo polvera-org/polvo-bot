@@ -54,6 +54,7 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
     // plugin off in this space: none.
     const github = ctx.deps.kernel.services.maybe(GitHubControl);
     const queue = createReviewQueue([
+      ctx.deps.changeProposals.queueSource,
       approvalSource(ctx.deps.engine.approvals),
       reviewItemSource(orch.review, () => items),
       childSource(orch.review, () => waiting, proposals),

@@ -17,6 +17,7 @@ it.skipIf(!await dbReachable())("requires explicit consent for drift and applies
       async apply(_,targetId,__,by) { expect(by.userId).toBe(userId); applied++; return {targetId:targetId!,appliedVersion:"three"}; },
     }]);
     const proposal = await service.propose(space,{kind:"agent_prompt",targetId:"agent",title:"Revise",reason:"Clarify",payload:{instructions:"New text"}});
+    expect(await service.queueSource.entries(space)).toMatchObject([{kind:"change",sourceId:proposal.id,state:"waiting"}]);
     version = "two";
     await expect(service.decide(space,proposal.id,{decision:"approve"},userId)).rejects.toMatchObject({details:{reason:"target_changed"}});
     const results = await Promise.allSettled([1,2].map(() => service.decide(space,proposal.id,{decision:"approve",force:true},userId)));
