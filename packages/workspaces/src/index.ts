@@ -41,6 +41,7 @@ export {
 export {
   assertPushable,
   assertRemoteBranch,
+  prPushTarget,
   classifyRemoteUrl,
   compareUrl,
   getPr,
@@ -65,6 +66,7 @@ export type {
   OpenPrInput,
   OpenPrResult,
   PrRef,
+  PrPushTarget,
   PrState,
   UpdatePrInput,
 } from "./remote.js";
