@@ -11,6 +11,7 @@ import type { HarnessCheck } from "@polvo/shared";
 import type { Workspaces } from "@polvo/workspaces";
 import type { Logger } from "pino";
 
+import type { ChangeProposalService } from "./change-proposals/index.js";
 import type { ApiConfig } from "./config.js";
 import type { PushNotifier } from "./push/index.js";
 import type { SandcrabRuns } from "./sandcrab.js";
@@ -18,8 +19,8 @@ import type { UpdateDeps } from "./updates.js";
 
 export type Assist = ReturnType<typeof createAssist>;
 
-import type { ChangeProposalService } from "./change-proposals/index.js";
 export interface ApiDeps {
+  /** Agent-proposed changes to skills, prompts and automations, decided by the space owner. */
   changeProposals: ChangeProposalService;
   config: ApiConfig;
   /** pino, built with `createApiLogger` so every line goes through the redactor. */

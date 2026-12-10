@@ -151,7 +151,9 @@ export function QueueItem({
             {entry.title}
           </h2>
           <p className="review-item__by">
-            {entry.kind === "change" ? `Proposed by ${agent?.name ?? "a deleted agent"}` : fromWords(entry.from)}
+            {entry.kind === "change"
+              ? `Proposed by ${agent?.name ?? "a deleted agent"}`
+              : fromWords(entry.from)}
             {entry.expiresAt ? ` · answer by ${formatStamp(entry.expiresAt)}` : ""}
           </p>
         </div>
@@ -161,7 +163,14 @@ export function QueueItem({
       <div className="review-item__body">
         <ProblemLine problem={entry.problem} />
         <p className="review-item__asks">{entry.asks}</p>
-        {entry.kind === "change" ? <ChangeProposalEntry key={entry.sourceId} entry={entry} onDecided={onDecided} fallback={<Facts details={entry.details} />} /> : entry.kind === "proposal" ? (
+        {entry.kind === "change" ? (
+          <ChangeProposalEntry
+            key={entry.sourceId}
+            entry={entry}
+            onDecided={onDecided}
+            fallback={<Facts details={entry.details} />}
+          />
+        ) : entry.kind === "proposal" ? (
           <ProposalEntry
             entry={entry}
             onDecided={onDecided}

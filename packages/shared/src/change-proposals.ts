@@ -14,6 +14,9 @@ export const CHANGE_PROPOSAL_TITLE_MAX = 140;
 export const CHANGE_PROPOSAL_REASON_MAX = 2000;
 export const CHANGE_PROPOSAL_NOTE_MAX = 4000;
 export const CHANGE_PROPOSAL_MAX_OPEN = 50;
+/** How many proposals one list returns when the caller names no `limit`, and at most. */
+export const CHANGE_PROPOSAL_LIST_LIMIT = 50;
+export const CHANGE_PROPOSAL_LIST_MAX = 200;
 
 const action = z.enum(["create", "update"]);
 export const changeProposalPayloads = {
@@ -55,6 +58,18 @@ export const changeProposalSummarySchema = z.object({
   createdAt: isoDate,
   updatedAt: isoDate,
 });
+
+/** `GET /api/change-proposals`: newest first, one state or all, never more than the limit. */
+export const changeProposalListQuery = z.object({
+  state: z.enum(CHANGE_PROPOSAL_STATES).optional(),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(CHANGE_PROPOSAL_LIST_MAX)
+    .default(CHANGE_PROPOSAL_LIST_LIMIT),
+});
+export type ChangeProposalListQuery = z.input<typeof changeProposalListQuery>;
 
 const detail = changeProposalSummarySchema.extend({
   current: z.json().nullable(),

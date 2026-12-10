@@ -68,6 +68,34 @@ it.skipIf(!(await dbReachable()))(
       expect(queue.json().entries).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: `change:${revised.id}` })]),
       );
+      // A proposal whose kind has no handler here (removed, or not wired yet) is still listed,
+      // and does not take the rest of the queue down with it.
+      const skills = createChangeProposals(w.deps, [
+        {
+          kind: "skill",
+          tools: [],
+          async validate() {},
+          readTarget: () => Promise.resolve(null),
+          describe: () => Promise.resolve({ summaryLines: [] }),
+          apply: () => Promise.resolve({ targetId: "skill", appliedVersion: "one" }),
+        },
+      ]);
+      const orphan = await skills.propose(space, {
+        kind: "skill",
+        title: "New skill",
+        reason: "Reuse",
+        payload: { action: "create", name: "notes", description: "Notes", body: "Write notes." },
+        proposerAgentId: agent.id,
+      });
+      const mixed = await w.call("GET", "/api/review", { cookie, space: spaceId });
+      expect(mixed.statusCode).toBe(200);
+      expect(mixed.json().entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: `change:${revised.id}` }),
+          expect.objectContaining({ id: `change:${orphan.id}` }),
+        ]),
+      );
+      await skills.withdraw(space, orphan.id, agent.id);
       await addMember({ spaceId, userId, role: "owner" });
       expect((await call({ decision: "request_changes", note: " " })).statusCode).toBe(400);
       const send = vi.spyOn(w.engine.threads, "send");
@@ -82,6 +110,22 @@ it.skipIf(!(await dbReachable()))(
       const rejected = await service.propose(space, input);
       await service.decide(space, rejected.id, { decision: "reject" }, userId);
       expect(send).toHaveBeenCalledTimes(1);
+      // The harness cannot take the note: the decision still stands and the owner sees it.
+      const unheard = await service.propose(space, input);
+      send.mockRejectedValueOnce(new Error("harness unavailable"));
+      const asked = await w.call("POST", `/api/change-proposals/${unheard.id}/decision`, {
+        space: spaceId,
+        cookie,
+        body: { decision: "request_changes", note: "Add tests" },
+      });
+      expect(asked.statusCode).toBe(200);
+      expect(asked.json().proposal).toMatchObject({ state: "changes_requested" });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(await service.get(space, unheard.id)).toMatchObject({
+        state: "changes_requested",
+        decisionNote: "Add tests",
+      });
+      await service.withdraw(space, unheard.id, agent.id);
       for (const tool of service.extension.hostTools ?? []) {
         const ctx = { scope: { untrusted: true } } as HostToolContext;
         expect(await tool.available?.(ctx.scope)).toBe(false);
@@ -122,8 +166,39 @@ it.skipIf(!(await dbReachable()))(
       expect(
         await listAudit(space, { target: proposal.id, action: "change_proposal.approved" }),
       ).toHaveLength(1);
-      for (let i = 0; i < 50; i++) await service.propose(space,input);
-      await expect(service.propose(space,input)).rejects.toMatchObject({details:{reason:"open_limit"}});
+      for (let i = 0; i < 50; i++) await service.propose(space, input);
+      await expect(service.propose(space, input)).rejects.toMatchObject({
+        details: { reason: "open_limit" },
+      });
+
+      // 56 proposals in all now: lists are capped, and the agent sees open work by default.
+      const listed = (query: string) =>
+        w.call("GET", `/api/change-proposals${query}`, { cookie, space: spaceId });
+      expect((await listed("")).json()).toHaveLength(50);
+      expect((await listed("?limit=2")).json()).toHaveLength(2);
+      expect((await listed("?limit=500")).statusCode).toBe(400);
+      const withdrawn = (await listed("?state=withdrawn")).json() as { state: string }[];
+      expect(withdrawn).toHaveLength(4);
+      expect(withdrawn.every((p) => p.state === "withdrawn")).toBe(true);
+      const tool = service.extension.hostTools?.find((t) => t.name === "list_change_proposals");
+      const trusted = { scope: { untrusted: false, space, agentId: agent.id } } as HostToolContext;
+      const output = async (input: unknown) => {
+        const res = await tool!.call(input, trusted);
+        expect(res).toMatchObject({ ok: true });
+        return (res as unknown as { output: { id: string; state: string }[] }).output;
+      };
+      const open = await output({});
+      expect(open).toHaveLength(50);
+      expect(open.every((p) => p.state === "open" || p.state === "changes_requested")).toBe(true);
+      expect(await output({ limit: 3 })).toHaveLength(3);
+      const decided = await output({ states: ["approved", "rejected"] });
+      expect(decided).toHaveLength(2);
+      expect(decided).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: proposal.id, state: "approved" }),
+          expect.objectContaining({ id: rejected.id, state: "rejected" }),
+        ]),
+      );
     } finally {
       await w.close();
     }

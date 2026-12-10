@@ -499,6 +499,12 @@ export type {
   SettingsErrorCode,
 } from "./usecases/settings.js";
 
-export const { createChangeProposal, getChangeProposal, listChangeProposals, countOpenChangeProposals, setChangeProposalState } = spaceFns(changeProposals);
+export const {
+  createChangeProposal,
+  getChangeProposal,
+  listChangeProposals,
+  countOpenChangeProposals,
+  setChangeProposalState,
+} = spaceFns(changeProposals);
 export type { ChangeProposal } from "./repos/change-proposals.js";
 export const { submitChangeProposal } = spaceTxFns(changeProposals);

@@ -25,6 +25,7 @@ export function useDecideChangeProposal() {
           invalidate(key),
         ),
       ),
-    onError: () => invalidate("change-proposals"),
+    // A refusal (decided elsewhere, target changed) means what is shown is stale: read both again.
+    onError: () => Promise.all(["review", "change-proposals"].map((key) => invalidate(key))),
   });
 }

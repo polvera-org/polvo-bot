@@ -23,7 +23,7 @@ import { ApiError, conflict, notFound } from "../http/errors.js";
 import type { ChangeProposalHandler } from "./types.js";
 
 export function proposalDecisions(
-  deps: Pick<ApiDeps, "kernel" | "engine">,
+  deps: Pick<ApiDeps, "kernel" | "engine" | "log">,
   handlers: ChangeProposalHandler<ChangeProposalKind>[],
 ) {
   const mutex = new KeyedMutex();
@@ -85,19 +85,22 @@ export function proposalDecisions(
       const current = await h.readTarget(space, targetId);
       if (targetId !== null && !current)
         throw conflict("The target was deleted.", { reason: "target_missing" });
-      const submit = () => submitChangeProposal(
-        space,
-        {
-          ...input,
-          title,
-          reason,
-          payload,
-          beforeSnapshot: current?.snapshot ?? null,
-          baseHash: current?.hash ?? null,
-        },
-        CHANGE_PROPOSAL_MAX_OPEN,
-      );
-      const result = input.supersedesId ? await mutex.run(input.supersedesId, submit) : await submit();
+      const submit = () =>
+        submitChangeProposal(
+          space,
+          {
+            ...input,
+            title,
+            reason,
+            payload,
+            beforeSnapshot: current?.snapshot ?? null,
+            baseHash: current?.hash ?? null,
+          },
+          CHANGE_PROPOSAL_MAX_OPEN,
+        );
+      const result = input.supersedesId
+        ? await mutex.run(input.supersedesId, submit)
+        : await submit();
       if (!result.proposal)
         throw conflict("The proposal could not be opened.", { reason: result.refused });
       deps.kernel.events.emit("change_proposal.created", {
@@ -150,7 +153,16 @@ export function proposalDecisions(
           action: `change_proposal.${state}`,
           target: id,
         });
-        if (state === "changes_requested") await wake(space, moved, userId);
+        // The decision and its audit are the consent record: a harness that cannot take the note
+        // now does not undo them or turn them into an error. The failure is logged; the note
+        // stays on the proposal (`decisionNote`), and nothing re-sends it on its own.
+        if (state === "changes_requested")
+          await wake(space, moved, userId).catch((err: unknown) =>
+            deps.log.warn(
+              { err, spaceId: space.id, proposalId: id },
+              "change proposals: could not tell the proposing agent about the requested changes",
+            ),
+          );
         return detail(space, moved);
       });
     },

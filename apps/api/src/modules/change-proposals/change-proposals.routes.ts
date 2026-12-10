@@ -2,6 +2,7 @@ import {
   changeProposalDecisionInput,
   changeProposalDecisionResult,
   changeProposalDetailSchema,
+  changeProposalListQuery,
   changeProposalSummarySchema,
 } from "@polvo/shared";
 import { z } from "zod";
@@ -12,8 +13,17 @@ export function changeProposalRoutes(app: ZApp, ctx: RouteContext) {
   const params = z.object({ id: z.uuid() });
   app.get(
     "/api/change-proposals",
-    { schema: { response: { 200: z.array(changeProposalSummarySchema) } } },
-    (req) => ctx.deps.changeProposals.list(spaceOf(req)),
+    {
+      schema: {
+        querystring: changeProposalListQuery,
+        response: { 200: z.array(changeProposalSummarySchema) },
+      },
+    },
+    (req) =>
+      ctx.deps.changeProposals.list(spaceOf(req), {
+        ...(req.query.state ? { states: [req.query.state] } : {}),
+        limit: req.query.limit,
+      }),
   );
   app.get(
     "/api/change-proposals/:id",

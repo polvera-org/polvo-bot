@@ -1,5 +1,6 @@
 import {
   changeProposalDecisionInput,
+  changeProposalListQuery,
   changeProposalSummarySchema,
   type ChangeProposalDetail,
   type QueueEntryDto,
@@ -40,9 +41,14 @@ export function changeEntries(ctx: MockContext): QueueEntryDto[] {
     }));
 }
 export const routes = [
-  route("GET", "/change-proposals", (ctx) =>
-    rows(ctx).map((r) => changeProposalSummarySchema.parse(r)),
-  ),
+  route("GET", "/change-proposals", (ctx) => {
+    const q = parse(changeProposalListQuery, Object.fromEntries(ctx.query.entries()));
+    return rows(ctx)
+      .filter((r) => !q.state || r.state === q.state)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, q.limit)
+      .map((r) => changeProposalSummarySchema.parse(r));
+  }),
   route("GET", "/change-proposals/:id", (ctx) => strip(one(ctx))),
   route("POST", "/change-proposals/:id/decision", (ctx) => {
     const row = one(ctx);

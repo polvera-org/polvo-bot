@@ -53,9 +53,9 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
     case "ready_child":
     case "child_pr":
       return <ChildActions entry={entry} onDecided={onDecided} />;
-    case "change": return null;
+    case "change":
     case "proposal":
-      // Its card brings its own buttons: `ProposalEntry`.
+      // Its card brings its own buttons: `ChangeProposalEntry`, `ProposalEntry`.
       return null;
     case "github":
       // A question is answered here; anything else that waits can be dismissed, and a stopped

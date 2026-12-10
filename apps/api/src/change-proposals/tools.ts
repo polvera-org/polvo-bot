@@ -1,4 +1,9 @@
 import type { EngineExtension, HostTool } from "@polvo/engine";
+import {
+  CHANGE_PROPOSAL_LIST_LIMIT,
+  CHANGE_PROPOSAL_LIST_MAX,
+  CHANGE_PROPOSAL_STATES,
+} from "@polvo/shared";
 import { z } from "zod";
 import type { proposalDecisions } from "./service.js";
 
@@ -7,13 +12,18 @@ export function proposalTools(
   handlers: HostTool[],
 ): EngineExtension {
   const id = z.object({ id: z.uuid() });
+  // The output goes into the model's context: open work by default, and never the whole history.
+  const list = z.object({
+    states: z.array(z.enum(CHANGE_PROPOSAL_STATES)).min(1).default(["open", "changes_requested"]),
+    limit: z.number().int().min(1).max(CHANGE_PROPOSAL_LIST_MAX).default(CHANGE_PROPOSAL_LIST_LIMIT),
+  });
   const tools: HostTool[] = [
     {
       name: "list_change_proposals",
-      description: "List change proposals in this space.",
-      input: z.object({}),
-      async call(_, { scope }) {
-        return { ok: true, output: await service.list(scope.space) };
+      description: `List change proposals in this space, newest first. By default the open ones and those with changes requested, at most ${CHANGE_PROPOSAL_LIST_LIMIT}.`,
+      input: list,
+      async call(input, { scope }) {
+        return { ok: true, output: await service.list(scope.space, list.parse(input ?? {})) };
       },
     },
     {

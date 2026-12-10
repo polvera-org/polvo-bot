@@ -1,4 +1,3 @@
-import { createChangeProposals } from "../../src/change-proposals/index.js";
 // One call builds the whole API over real packages and a real database, with only the harness
 // faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL; or SQLite
 // with POLVO_TEST_DB=sqlite), the
@@ -50,6 +49,7 @@ import { createApp } from "../../src/app.js";
 import { createAuth } from "../../src/auth.js";
 import type { PasswordHasher } from "../../src/auth.js";
 import type { App } from "../../src/app.js";
+import { createChangeProposals } from "../../src/change-proposals/index.js";
 import { loadConfig } from "../../src/config.js";
 import type { ApiDeps } from "../../src/deps.js";
 import { createApiLogger } from "../../src/logger.js";
@@ -313,7 +313,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   await engine.start();
 
   const opened: string[] = [];
-  const changeProposals = createChangeProposals({engine,kernel});
+  const changeProposals = createChangeProposals({ engine, kernel, log });
   engine.extend(changeProposals.extension);
   const deps: ApiDeps = {
     changeProposals,
