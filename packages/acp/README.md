@@ -33,7 +33,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/bridge.ts` | `session/request_permission` → the answer. |
 | `src/probe.ts` | the health check's conversation. |
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
-| `src/skills.ts` | the agent's skills as SKILL.md folders (`skillFiles`, `skillDirName`, `skillMarkdown`; Claude's plugin uses the same layout under `skills/`) and the hashed skills folder (`skillsRootOf`, `acpSkillsRoot`). Pure. |
+| `src/skills.ts` | the agent's skills as SKILL.md folders (`skillFiles`, `skillDirName`, `skillMarkdown`; Claude's plugin uses the same layout under `skills/`) and the hashed skills folder (`skillsRootOf`, `acpSkillsRoot`), and the skills index of an `index` agent (`skillsIndex`, `acpSkillsIndex`). Pure. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan, `readSignIn` (what the sign-in is, for billing before the first run). |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, |
@@ -48,7 +48,8 @@ One process per run; a run is one `session/prompt`.
    other version refuses the run (`retry: false`).
 2. `session/new` with the run's folder, its extra folders (then the skills folder, below), polvo's MCP server (`profile.mcpServer`;
    the bearer token travels only inside this message, never on argv or in env), `_meta` from
-   `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append).
+   `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append),
+   followed by the skills index for a `skills: "index"` profile ("Skills", below).
    A resume uses `session/resume`, or `session/load` when resume is not offered (the replayed
    updates are ignored); it carries the same `std` persona, byte-identical (`req.instructions`
    is the session's own, so the model's prompt cache holds). No MCP server for a summary run.
@@ -224,7 +225,7 @@ anything spawned, never retried. The health check is not a run and never asks it
   folder at cleanup, is emptied as the run user (`find -P … -delete`), then by the host (`find -P`,
   never following a link), then removed with `rmdir`; its parent is the runDir or a 2750 folder,
   which no run user can write. A cleanup error is logged, never fatal.
-- Skills (`profile.skills: "extraRoot"`, see "Skills" below): written after the homes.
+- Skills (`profile.skills: "extraRoot"` or `"index"`, see "Skills" below): written after the homes.
 - Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
   `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
   the homes' args; a secret on it refuses the run.
@@ -248,11 +249,26 @@ whose `refreshSkills` makes them Codex skill roots; Antigravity 1.5.17). Each li
 skill, read its SKILL.md and followed it, on `session/new` and on `session/resume`, and a folder
 left out on the next resume took its skill with it.
 
+For a profile with `skills: "index"` (crabagent, #488), an agent that loads no skills itself, the
+base stages the same folder and adds it to the session the same way, and gives the agent an index
+of it (`acpSkillsIndex`, `skillsIndex`). The index follows `req.instructions` in the `std`
+persona's `systemPrompt` append, separated by a `---` line (alone when there are no
+instructions): `SKILLS_INDEX_HEAD` (read a skill's SKILL.md with your file tool before using it),
+then one line per skill, `- <folder name> (<its SKILL.md path>): <description>`, in the order
+`skillFiles` writes them. The description is on one line and cut at
+`SKILLS_INDEX_DESCRIPTION_MAX` (300) characters with `…`, never inside a character. Bodies are not
+inlined: the agent reads a SKILL.md with its own file tool. The index depends only on the folder's
+path and the skills, so the same skills give the same bytes and the prompt cache holds. An
+`extraRoot` agent gets no index.
+
 - **What.** One folder per skill named by `skillDirName` (`-2`, `-3` for a repeat), its SKILL.md
   with `name` and `description` front matter (`skillMarkdown`), then its bundled files; a bundled
   file that escapes its folder refuses the run (`bad_path`). The layout of Claude's skills plugin.
-- **Where.** `<stateDir>/<profile id>/skills/<hash>/.agents/skills/…`, the hash of every file in
-  it: a run with the same skills gets the same path (the agent's skill list, and so the prompt
+- **Where.** `<stateDir>/<skillsStateDir ?? profile id>/skills/<hash>/.agents/skills/…`.
+  `profile.skillsStateDir` names another folder of the state folder than the profile's id, for an
+  agent that may write its own (crabagent's is `crabagent-skills`, beside `<stateDir>/crabagent`
+  where it makes its sessions folder), so the skills folder sits where the run can only read. The
+  hash is of every file in it: a run with the same skills gets the same path (the agent's skill list, and so the prompt
   cache, stay as they were); a changed or removed skill is a new folder without it; agents of one
   space with other skills never share one. Not in `req.runDir`: Codex reads a file with a shell
   command it asks the host about, and the bridge refuses any request that names the run's folder.
@@ -267,7 +283,8 @@ left out on the next resume took its skill with it.
 - **Kept, then swept.** Not removed at cleanup (another run may use it). A run marks its folder
   used (mtime) and removes the folders beside it unused for `SKILLS_KEEP_MS` (7 days), leftovers
   of an unfinished write included. A session idle longer gets its folder written again.
-- **None** for a summary or untrusted run, a run with no skills, or no `req.stateDir`.
+- **None** for a summary or untrusted run, a run with no skills, or no `req.stateDir`: no folder,
+  and for an `index` agent no index either.
 - Profiles without `skills` get nothing from the base. Claude does not write its own folder: its
   harness calls `placeSkillFiles` (exported, with `skillsRootOf`) with its own plugin layout, so
   its plugin lives at `<stateDir>/claude/skills/<hash>`, its `skills/` 2710 (`parentMode`).

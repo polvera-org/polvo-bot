@@ -255,10 +255,20 @@ export interface AcpProfile {
    * `<folder>/.agents/skills/<name>/SKILL.md` from every folder of the session's
    * `additionalDirectories` (Codex through its adapter, Antigravity). The base then writes them
    * into a folder of the space's state the run can read and not change, and adds it to the
-   * session (`skills.ts`). Never for a summary or untrusted run. Absent: the base gives none
-   * (Claude delivers its own as a plugin).
+   * session (`skills.ts`). `index`: for an agent that loads no skills itself (crabagent, #488):
+   * the same folder and session folder, and an index of the skills (name, SKILL.md path,
+   * description) after `req.instructions` in the `std` persona's systemPrompt append; the agent
+   * reads a SKILL.md with its own file tool. Never for a summary or untrusted run. Absent: the
+   * base gives none (Claude delivers its own as a plugin).
    */
-  skills?: "extraRoot";
+  skills?: "extraRoot" | "index";
+  /**
+   * The folder in `req.stateDir` that holds the skills folders (`<it>/skills/<hash>`). Default:
+   * the id. For an agent whose own folder of that name the run may write (crabagent's
+   * `<stateDir>/crabagent`, where it makes its sessions folder): the skills folder must sit where
+   * the run can only read.
+   */
+  skillsStateDir?: string;
 
   /** Paths (relative to a checkout root) removed before the run (design §7). */
   controlFiles: string[];

@@ -26,6 +26,17 @@ export { readOnlyCommand } from "./read-only.js";
 export { modeOf } from "./events.js";
 export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
 export { SKILLS_KEEP_MS, placeSkillFiles, removePerRunFolder, stripControlFiles, type LocalOps } from "./local.js";
-export { acpSkillsRoot, skillDirName, skillFiles, skillMarkdown, skillsRootOf, type SkillFile } from "./skills.js";
+export {
+  SKILLS_INDEX_DESCRIPTION_MAX,
+  SKILLS_INDEX_HEAD,
+  acpSkillsIndex,
+  acpSkillsRoot,
+  skillDirName,
+  skillFiles,
+  skillMarkdown,
+  skillsIndex,
+  skillsRootOf,
+  type SkillFile,
+} from "./skills.js";
 export { acpComputerRun, checkComputerLaunch, HARNESS_ROOT, type ComputerLaunch } from "./computer.js";
 export { loginEnv, plainText, type AcpLoginRecipe, type AcpLoginView } from "./login.js";
