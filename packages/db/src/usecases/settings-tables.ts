@@ -60,6 +60,7 @@ export const SETTINGS_TABLES = {
       pages: "published pages (content, not settings)",
       page_deployments: "published pages (content, not settings)",
       pr_proposals: "work history",
+      change_proposals: "work history",
       review_items: "work history",
       gh_identity: "cache: read again from the GitHub token",
       gh_prs: "GitHub state, polled again",

@@ -38,6 +38,8 @@ GET /api/calls private space -
 GET /api/calls/:id private space -
 GET /api/calls/:id/events private space -
 GET /api/calls/voices private space -
+GET /api/change-proposals private space -
+GET /api/change-proposals/:id private space -
 GET /api/credentials private space -
 GET /api/dictation private space -
 GET /api/harnesses private space -
@@ -137,6 +139,7 @@ POST /api/automations/bundled/install private space -
 POST /api/automations/validate private space -
 POST /api/calls private space -
 POST /api/calls/:id/end private space -
+POST /api/change-proposals/:id/decision private space -
 POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -
