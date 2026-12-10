@@ -145,13 +145,25 @@ export const SKILLS_INDEX_HEAD =
   "Your skills are below. Before you use one, read its SKILL.md with your file tool and follow it. A path a SKILL.md names is relative to its folder.";
 
 /**
+ * The longest description the index carries, in characters (code points): it is in the system
+ * prompt of every run, so a long one is cut there and read whole in its SKILL.md.
+ */
+export const SKILLS_INDEX_DESCRIPTION_MAX = 300;
+
+/** A description as the index carries it: one line, cut to the limit with `…`, never inside a character. */
+function indexedDescription(text: string): string {
+  const chars = Array.from(oneLine(text));
+  return chars.length <= SKILLS_INDEX_DESCRIPTION_MAX ? chars.join("") : `${chars.slice(0, SKILLS_INDEX_DESCRIPTION_MAX - 1).join("")}…`;
+}
+
+/**
  * The skills of the folder at `root` (`skillsRootOf`) for the run's instructions: one line per
- * skill, `- <folder name> (<its SKILL.md>): <description>`, in the order `skillFiles` writes them.
+ * skill, `- <folder name> (<its SKILL.md>): <description>` (`indexedDescription`), in the order `skillFiles` writes them.
  */
 export function skillsIndex(root: string, skills: RunSkill[]): string {
   const names = skillDirNames(skills);
   const lines = skills.map((skill, i) => {
-    const description = oneLine(skill.description);
+    const description = indexedDescription(skill.description);
     const path = join(root, SKILLS_IN_ROOT, names[i]!, "SKILL.md");
     return `- ${names[i]} (${path})${description ? `: ${description}` : ""}`;
   });

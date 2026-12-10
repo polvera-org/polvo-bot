@@ -27,6 +27,7 @@ export { modeOf } from "./events.js";
 export { ATTACHMENTS_LINE, MODE_REPORT_MS, SETUP_TIMEOUT_MS, promptText } from "./session.js";
 export { SKILLS_KEEP_MS, placeSkillFiles, removePerRunFolder, stripControlFiles, type LocalOps } from "./local.js";
 export {
+  SKILLS_INDEX_DESCRIPTION_MAX,
   SKILLS_INDEX_HEAD,
   acpSkillsIndex,
   acpSkillsRoot,

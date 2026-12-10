@@ -149,6 +149,24 @@ describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)"
     expect(JSON.stringify(opened.systemPrompt)).toContain(join(root, ".agents", "skills", "tidy", "SKILL.md"));
   });
 
+  it("a state folder with `:` leaves the allowed roots unset, and the skills folder still read-only and in the session", async () => {
+    const stateDir = join(temp(), "space:1");
+    mkdirSync(stateDir);
+    const profile = polvo();
+    const skill = { name: "Tidy", description: "Tidy the memory folder.", body: "Merge duplicates." };
+    const req = request(profile, { stateDir, skills: [skill] });
+    const { events } = await run(profile, req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    const root = crabagentSkillsRoot(req)!;
+    expect(root).toContain("space:1");
+    expect(existsSync(join(root, ".agents", "skills", "tidy", "SKILL.md"))).toBe(true);
+    // The list cannot carry the path: crabagent is bound by the session's own folders instead.
+    expect(launched(req).env).not.toHaveProperty("CRABAGENT_ALLOWED_ROOTS");
+    const opened = fakeAcpRecord(req).find((m) => m.method === "session/new")!.params as Record<string, unknown>;
+    expect(opened.additionalDirectories).toEqual([root]);
+    expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [root] } });
+  });
+
   it("launches `crabagent acp --host-sandbox`: no flag the mode refuses, whatever the settings say", async () => {
     const profile = polvo();
     const req = request(profile);

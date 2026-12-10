@@ -363,7 +363,7 @@ export const crabagentSkillsRoot = (req: RunRequest): string | null =>
 /** The git mirrors: session folders the sandbox may read and never write. */
 const readOnlyDirs = (req: RunRequest): string[] => [...new Set(req.mirrorDirs ?? [])];
 
-/** What crabagent's file tools may not write: the mirrors, then the skills folder. */
+/** What crabagent's file tools may not write: the mirrors, then the skills folder (listed even when `crabagentAllowedRoots` cannot carry them). */
 const readOnlyDirectories = (req: RunRequest): string[] => {
   const skills = crabagentSkillsRoot(req);
   return [...new Set([...readOnlyDirs(req), ...(skills ? [skills] : [])])];

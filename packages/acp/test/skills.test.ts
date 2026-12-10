@@ -21,6 +21,7 @@ import {
   acpSkillsIndex,
   acpSkillsRoot,
   createAcpHarness,
+  SKILLS_INDEX_DESCRIPTION_MAX,
   skillsIndex,
   placeSkillFiles,
   skillFiles,
@@ -177,6 +178,23 @@ describe("the `index` mode", () => {
     const written = new Set(skillFiles([RESEARCH, TIDY, TIDY]).map((f) => join(root, f.path)));
     for (const line of skillsIndex(root, [RESEARCH, TIDY, TIDY]).split("\n").slice(1))
       expect(written.has(/\((\/[^)]+)\)/.exec(line)![1]!)).toBe(true);
+  });
+
+  it("cuts a description at SKILLS_INDEX_DESCRIPTION_MAX characters, the same way every time", () => {
+    const long = `${"word ".repeat(100)}🦀🦀 tail`;
+    const line = (d: string) => skillsIndex("/s", [{ ...TIDY, description: d }]).split("\n")[1]!;
+    const shown = line(long).slice(line(long).indexOf("): ") + 3);
+    expect(Array.from(shown)).toHaveLength(SKILLS_INDEX_DESCRIPTION_MAX);
+    expect(shown.endsWith("…")).toBe(true);
+    expect(shown).toBe(`${Array.from("word ".repeat(100).trim()).slice(0, SKILLS_INDEX_DESCRIPTION_MAX - 1).join("")}…`);
+    expect(line(long)).toBe(line(long));
+    // A cut never splits a character in two (no lone surrogate).
+    const emoji = line("🦀".repeat(400));
+    expect(emoji).toMatch(/: (🦀)+…$/u);
+    expect(Array.from(emoji.slice(emoji.indexOf("): ") + 3))).toHaveLength(SKILLS_INDEX_DESCRIPTION_MAX);
+    // One at the limit stays whole.
+    const exact = "x".repeat(SKILLS_INDEX_DESCRIPTION_MAX);
+    expect(line(exact).endsWith(`: ${exact}`)).toBe(true);
   });
 
   it("is the same bytes for the same skills on every run; another set is another index", () => {
