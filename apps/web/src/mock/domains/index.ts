@@ -1,3 +1,4 @@
+import { routes as changes } from "./changeProposals";
 import { route, type MockRoute } from "../http";
 import { routes as agents } from "./agents";
 import { routes as agentProfile } from "./agentProfile";
@@ -32,6 +33,7 @@ export const allRoutes: MockRoute[] = [
   ...threads,
   ...orchestration,
   ...proposals,
+  ...changes,
   ...work,
   ...memory,
   ...office,

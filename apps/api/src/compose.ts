@@ -67,6 +67,7 @@ import type { App, CreateAppOptions } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
 import { callsLeft, writeUpCalls, type LeftCall } from "./call-write-up.js";
+import { createChangeProposals } from "./change-proposals/index.js";
 import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
@@ -434,6 +435,8 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   onEgressDecision = (d) => engine.runs.recordEgress(d);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);
+  const changeProposals = createChangeProposals({ engine, kernel, log });
+  engine.extend(changeProposals.extension);
   // Merging children uses `git merge-tree --write-tree`: below git 2.38 the API does not start.
   await workspaces.assertGit();
   const orchestration = createOrchestration(engine, opts.orchestration);
@@ -496,6 +499,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
   const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
   const deps: ApiDeps = {
+    changeProposals,
     config,
     log,
     push,

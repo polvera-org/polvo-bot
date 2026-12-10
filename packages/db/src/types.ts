@@ -245,3 +245,8 @@ export type EgressRefusal = (typeof EGRESS_REFUSALS)[number];
 
 export const PERMISSION_RULE_SCOPES = ["agent", "workspace"] as const;
 export type PermissionRuleScope = (typeof PERMISSION_RULE_SCOPES)[number];
+
+export const CHANGE_PROPOSAL_KINDS = ["skill", "agent_prompt", "automation"] as const;
+export const CHANGE_PROPOSAL_STATES = ["open", "approved", "changes_requested", "rejected", "withdrawn"] as const;
+export type ChangeProposalKind = typeof CHANGE_PROPOSAL_KINDS[number];
+export type ChangeProposalState = typeof CHANGE_PROPOSAL_STATES[number];

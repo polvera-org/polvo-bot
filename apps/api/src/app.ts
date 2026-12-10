@@ -39,6 +39,7 @@ import { dictationRoutes } from "./modules/calls/dictation.routes.js";
 import { voiceRoutes } from "./modules/calls/voice.routes.js";
 import { childrenRoutes } from "./modules/children/children.routes.js";
 import { reviewRoutes } from "./modules/review/review.routes.js";
+import { changeProposalRoutes } from "./modules/change-proposals/change-proposals.routes.js";
 import { githubRoutes } from "./modules/github/github.routes.js";
 import { instanceRoutes } from "./modules/instance/instance.routes.js";
 import { updateRoutes } from "./modules/instance/update.routes.js";
@@ -189,6 +190,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   threadWorkspaceRoutes(z, ctx);
   childrenRoutes(z, ctx);
   reviewRoutes(z, ctx);
+  changeProposalRoutes(z, ctx);
   proposalRoutes(z, ctx);
   sessionRoutes(z, ctx);
   runRoutes(z, ctx);

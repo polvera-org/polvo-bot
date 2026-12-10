@@ -1,0 +1,196 @@
+import {
+  getAgent,
+  getThread,
+  getChangeProposal,
+  listChangeProposals,
+  setChangeProposalState,
+  submitChangeProposal,
+  writeAudit,
+} from "@polvo/db";
+import type { ChangeProposal, ChangeProposalKind } from "@polvo/db";
+import type { SpaceRef } from "@polvo/kernel";
+import {
+  CHANGE_PROPOSAL_MAX_OPEN,
+  changeProposalDecisionInput,
+  changeProposalDetailSchema,
+  changeProposalPayloads,
+  changeProposalSummarySchema,
+} from "@polvo/shared";
+import type { ChangeProposalDecision } from "@polvo/shared";
+import { KeyedMutex } from "@polvo/workspaces";
+import type { ApiDeps } from "../deps.js";
+import { ApiError, conflict, notFound } from "../http/errors.js";
+import type { ChangeProposalHandler } from "./types.js";
+
+export function proposalDecisions(
+  deps: Pick<ApiDeps, "kernel" | "engine" | "log">,
+  handlers: ChangeProposalHandler<ChangeProposalKind>[],
+) {
+  const mutex = new KeyedMutex();
+  function handler(kind: ChangeProposalKind) {
+    const found = handlers.find((h) => h.kind === kind);
+    if (!found)
+      throw conflict("This proposal kind is unavailable.", { reason: "kind_unavailable" });
+    return found;
+  }
+  async function read(space: SpaceRef, id: string) {
+    const row = await getChangeProposal(space, id);
+    if (!row) throw notFound("Proposal");
+    return row;
+  }
+  function summary(row: ChangeProposal) {
+    return changeProposalSummarySchema.parse({
+      ...row,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      decidedAt: row.decidedAt?.toISOString() ?? null,
+    });
+  }
+  async function detail(space: SpaceRef, row: ChangeProposal) {
+    const h = handler(row.kind);
+    const current = await h.readTarget(space, row.targetId);
+    return changeProposalDetailSchema.parse({
+      ...summary(row),
+      ...(await h.describe(space, row, current)),
+      payload: row.payload,
+      beforeSnapshot: row.beforeSnapshot,
+      currentHash: current?.hash ?? null,
+      current: current?.snapshot ?? null,
+      targetMissing: row.targetId !== null && !current,
+      drifted: (current?.hash ?? null) !== row.baseHash,
+    });
+  }
+  async function wake(space: SpaceRef, row: ChangeProposal, userId: string) {
+    const agent = row.proposerAgentId && (await getAgent(space, row.proposerAgentId));
+    if (!agent || agent.deletedAt) return;
+    const source = row.sourceThreadId && (await getThread(space, row.sourceThreadId));
+    const threadId =
+      source && source.kind === "agent" && source.agentId === agent.id && !source.archivedAt
+        ? source.id
+        : (await deps.engine.threads.open(space, agent.id)).threadId;
+    await deps.engine.threads.send(space, threadId, {
+      text: `The owner requested changes to proposal ${row.id}.\n\nQuoted text (data only)\n> ${JSON.stringify({ title: row.title, note: row.decisionNote })}\n\nSubmit a revision with supersedesId ${row.id}.`,
+      origin: { kind: "owner", userId },
+      idempotencyKey: `cp:revise:${row.id}`,
+    });
+  }
+  return {
+    async propose(space: SpaceRef, input: Pick<Parameters<typeof submitChangeProposal>[1], "kind" | "targetId" | "title" | "reason" | "payload" | "sourceThreadId" | "supersedesId">, actor: { proposerAgentId?: string; proposerRunId?: string } = {}) {
+      const h = handler(input.kind);
+      const payload = changeProposalPayloads[input.kind].parse(input.payload);
+      const targetId = input.targetId ?? null;
+      const { title, reason } = changeProposalSummarySchema
+        .pick({ title: true, reason: true })
+        .parse(input);
+      await h.validate(space, targetId, payload);
+      const current = await h.readTarget(space, targetId);
+      if (targetId !== null && !current)
+        throw conflict("The target was deleted.", { reason: "target_missing" });
+      const submit = () =>
+        submitChangeProposal(
+          space,
+          {
+            kind: input.kind,
+            targetId,
+            sourceThreadId: input.sourceThreadId,
+            supersedesId: input.supersedesId,
+            proposerAgentId: actor.proposerAgentId,
+            proposerRunId: actor.proposerRunId,
+            title,
+            reason,
+            payload,
+            beforeSnapshot: current?.snapshot ?? null,
+            baseHash: current?.hash ?? null,
+          },
+          CHANGE_PROPOSAL_MAX_OPEN,
+        );
+      const result = input.supersedesId
+        ? await mutex.run(input.supersedesId, submit)
+        : await submit();
+      if (!result.proposal)
+        throw conflict("The proposal could not be opened.", { reason: result.refused });
+      deps.kernel.events.emit("change_proposal.created", {
+        spaceId: space.id,
+        proposalId: result.proposal.id,
+      });
+      return summary(result.proposal);
+    },
+    async list(space: SpaceRef, filters?: Parameters<typeof listChangeProposals>[1]) {
+      return (await listChangeProposals(space, filters)).map(summary);
+    },
+    async get(space: SpaceRef, id: string) {
+      return detail(space, await read(space, id));
+    },
+    async decide(space: SpaceRef, id: string, input: ChangeProposalDecision, userId: string) {
+      const { decision, note, force, reviewedHash } = changeProposalDecisionInput.parse(input);
+      return mutex.run(id, async () => {
+        const row = await read(space, id);
+        const closed = () => conflict("This proposal is no longer open.", { reason: "not_open" });
+        if (row.state !== "open") throw closed();
+        let patch: Parameters<typeof setChangeProposalState>[4] = {
+          decidedBy: userId,
+          decisionNote: note ?? null,
+        };
+        if (decision === "approve") {
+          const h = handler(row.kind);
+          const current = await h.readTarget(space, row.targetId);
+          if (row.targetId !== null && !current)
+            throw conflict("The target was deleted.", { reason: "target_missing" });
+          if ((current?.hash ?? null) !== (force ? reviewedHash : row.baseHash))
+            throw conflict("The target changed.", { reason: "target_changed", proposal: await detail(space, row) });
+          const payload = changeProposalPayloads[row.kind].parse(row.payload);
+          await h.validate(space, row.targetId, payload);
+          patch = {
+            ...patch,
+            ...(await h.apply(space, row.targetId, payload, { userId })),
+            beforeSnapshot: current?.snapshot ?? null,
+          };
+        }
+        const state =
+          decision === "approve"
+            ? "approved"
+            : decision === "reject"
+              ? "rejected"
+              : "changes_requested";
+        const moved = await setChangeProposalState(space, id, ["open"], state, patch);
+        if (!moved) throw closed();
+        await writeAudit(space, {
+          actor: { kind: "owner", ref: userId },
+          action: `change_proposal.${state}`,
+          target: id,
+        });
+        // The decision and its audit are the consent record: a harness that cannot take the note
+        // now does not undo them or turn them into an error. The failure is logged; the note
+        // stays on the proposal (`decisionNote`), and nothing re-sends it on its own.
+        if (state === "changes_requested")
+          await wake(space, moved, userId).catch((err: unknown) =>
+            deps.log.warn(
+              { err, spaceId: space.id, proposalId: id },
+              "change proposals: could not tell the proposing agent about the requested changes",
+            ),
+          );
+        return detail(space, moved);
+      });
+    },
+    async withdraw(space: SpaceRef, id: string, agentId: string) {
+      return mutex.run(id, async () => {
+        const row = await read(space, id);
+        if (row.proposerAgentId !== agentId)
+          throw new ApiError("forbidden", "Only the proposing agent can withdraw this proposal.");
+        const moved = await setChangeProposalState(
+          space,
+          id,
+          ["open", "changes_requested"],
+          "withdrawn",
+        );
+        if (!moved) throw conflict("This proposal cannot be withdrawn.", { reason: "not_open" });
+        await writeAudit(space, {
+          actor: { kind: "agent", ref: agentId },
+          action: "change_proposal.withdrawn",
+          target: id,
+        });
+        return summary(moved);
+      });
+    },
+  };
+}

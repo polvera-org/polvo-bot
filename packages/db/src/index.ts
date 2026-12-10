@@ -28,6 +28,7 @@ import * as audit from "./repos/audit.js";
 import * as permissionRules from "./repos/permission-rules.js";
 import * as orchestration from "./repos/orchestration.js";
 import * as review from "./repos/review.js";
+import * as changeProposals from "./repos/change-proposals.js";
 import * as proposals from "./repos/proposals.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
@@ -498,3 +499,13 @@ export type {
   SettingsBundle,
   SettingsErrorCode,
 } from "./usecases/settings.js";
+
+export const {
+  createChangeProposal,
+  getChangeProposal,
+  listChangeProposals,
+  countOpenChangeProposals,
+  setChangeProposalState,
+} = spaceFns(changeProposals);
+export type { ChangeProposal } from "./repos/change-proposals.js";
+export const { submitChangeProposal } = spaceTxFns(changeProposals);

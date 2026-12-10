@@ -34,4 +34,25 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
-export const hasChanges = (lines: DiffLine[]): boolean => lines.some((l) => l.kind !== "same");
+/** Most cells `lineDiff`'s table may hold; past it the diff is skipped rather than freeze the page. */
+export const MAX_DIFF_CELLS = 250_000;
+
+/** True when `lineDiff(before, after)` stays within `MAX_DIFF_CELLS`. */
+export const canDiff = (before: string, after: string): boolean =>
+  before.split("\n").length * after.split("\n").length <= MAX_DIFF_CELLS;
+
+export const hasChanges =(lines: DiffLine[]): boolean => lines.some((l) => l.kind !== "same");
+
+export function diffHunks(before: string, after: string, context = 3): DiffLine[][] {
+  const lines = lineDiff(before, after);
+  const ranges: { start: number; end: number }[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (line.kind === "same") continue;
+    const start = Math.max(0, index - context);
+    const end = index + context + 1;
+    const last = ranges.at(-1);
+    if (last && start <= last.end) last.end = end;
+    else ranges.push({ start, end });
+  }
+  return ranges.map(({ start, end }) => lines.slice(start, end));
+}

@@ -250,3 +250,10 @@ describe.skipIf(!reachable || pgOnly)("Postgres and SQLite schema parity", () =>
     expect(diff(pgSide, sqliteSide)).toEqual({ pgOnly: [], sqliteOnly: [] });
   });
 });
+
+it("keeps change proposal kinds and states in wire order", async () => {
+  const db = await import("../src/types.js");
+  const wire = await import("../../shared/src/change-proposals.js");
+  expect(db.CHANGE_PROPOSAL_KINDS).toEqual(wire.CHANGE_PROPOSAL_KINDS);
+  expect(db.CHANGE_PROPOSAL_STATES).toEqual(wire.CHANGE_PROPOSAL_STATES);
+});

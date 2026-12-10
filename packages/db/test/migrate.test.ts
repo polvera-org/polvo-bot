@@ -132,6 +132,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "automation_node_runs",
         "automation_runs",
         "automations",
+        "change_proposals",
         "channel_bindings",
         "channel_inbound",
         "children",

@@ -2,7 +2,7 @@
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
 import { addMember, getAutomation, listAgents, listAudit, listMembers, schemaNameForSpace, updateAutomation } from "@polvo/db";
-import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, seeGhPr } from "@polvo/db/github";
+import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, listGhRuns, seeGhPr } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
   automationRunSchema,
@@ -27,7 +27,7 @@ import type { AutomationPatch, GithubConnectInput, GithubPauseInput, GithubRepoP
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
+import { SKIP_MESSAGE, dbReachable, until } from "../e2e/support/stack.js";
 import { refusal, startManage } from "./support/manage.js";
 import type { Manage } from "./support/manage.js";
 
@@ -426,6 +426,10 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
       fromFork: false,
     });
     const queue = async () => reviewListSchema.parse((await m.c.call("GET", "/api/review")).json);
+    // The manual run on acme/app#1 above may still be under way: its loop is in progress, then waits
+    // on the owner once the run ends. Read the queue when nothing runs, so the count compares like with like.
+    const live = (r: { state: string }) => r.state === "queued" || r.state === "running";
+    await until(async () => !(await listGhRuns(space, { limit: 100 })).some(live), "GitHub runs to settle");
     const before = await queue();
     const entry = before.entries.find((e) => e.id === `github:${failed.id}`);
     expect(entry).toMatchObject({ kind: "github", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "queue", number: 3 } });

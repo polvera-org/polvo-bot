@@ -209,6 +209,10 @@ export function createPushNotifier(o: NotifierOptions): PushNotifier {
           "review.requested",
           handle("review.requested", (e) => o.source.review?.(e) ?? Promise.resolve(null)),
         ),
+        o.events.on(
+          "change_proposal.created",
+          handle("change_proposal.created", (e) => o.source.change?.(e) ?? Promise.resolve(null)),
+        ),
       ]
     : [];
 
