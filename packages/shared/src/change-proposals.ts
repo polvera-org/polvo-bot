@@ -87,6 +87,9 @@ export const changeProposalDecisionInput = z
   })
   .refine((v) => v.decision !== "request_changes" || !!v.note, {
     message: "A note is required to request changes.",
+  })
+  .refine((v) => !v.force || v.reviewedHash !== undefined, {
+    message: "A forced approval needs the reviewed target hash.",
   });
 export const changeProposalDecisionResult = z.object({ proposal: changeProposalDetailSchema });
 export type ChangeProposalDetail = z.infer<typeof changeProposalDetailSchema>;

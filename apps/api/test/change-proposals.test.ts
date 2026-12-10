@@ -77,6 +77,7 @@ it.skipIf(!(await dbReachable()))(
       );
       await addMember({ spaceId, userId, role: "owner" });
       expect((await call({ decision: "request_changes", note: " " })).statusCode).toBe(400);
+      expect((await call({ decision: "approve", force: true })).statusCode).toBe(400);
       const send = vi.spyOn(w.engine.threads, "send");
       expect((await call({ decision: "request_changes", note: "Add tests" })).statusCode).toBe(200);
       expect(send).toHaveBeenCalledWith(

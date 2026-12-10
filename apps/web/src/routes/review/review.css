@@ -6,6 +6,12 @@
   gap: var(--polvo-space-5);
 }
 
+/* A change proposal's diff: one box per hunk, a gap where unchanged lines are left out. */
+.review-change-diff {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+
 /* ---- the rhythm: streak, numbers, the matrix, this visit's progress ---- */
 .review-rhythm {
   display: grid;
