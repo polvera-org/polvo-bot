@@ -404,7 +404,7 @@ async function finish(
   if (await pauseOf(s, review.fullName)) return settle("skipped", "paused", "Paused before the fix was published.");
 
   // 1. Commit: the agent cannot, the host does, as the bot when it is known (contract §3.3).
-  let committed: { sha: string | null };
+  let committed: { sha: string | null; outside: string[] };
   try {
     const identity = await getGhIdentity(s.space);
     committed = await managed.commitFix(s.space, {
@@ -513,6 +513,7 @@ async function finish(
       ledgerId: row.id,
       redact: redactorOf(ctx.services),
       ...into(),
+      ...(committed.outside.length ? { outside: committed.outside } : {}),
       ...o,
     });
   const already = verdict?.alreadyFailing ?? [];

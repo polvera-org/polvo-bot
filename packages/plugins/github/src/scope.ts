@@ -1,7 +1,7 @@
 // What every node, tool and route call needs for one (space, plugin) while it is enabled: the
 // space context (secrets, config, events, log), the clock and where GitHub is. The token
 // is only ever touched inside `withApi`.
-import { getGhIdentity, getGhRepo, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhIdentity, getGhRepo, listOpenGhPrs, saveGhIdentity, type GhRun } from "@polvo/db/github";
 import { Redact, type ScopedServices, type SpaceContext, type SpaceRef } from "@polvo/kernel";
 
 import { createGithubApi, isGithubError, type GithubApi, type RateLimit } from "./api.js";
@@ -150,5 +150,21 @@ export function emitRun(s: Scope, row: GhRun): void {
     });
   } catch (err) {
     s.ctx.log.debug({ err, ledgerId: row.id }, "github: emit failed");
+  }
+}
+
+/**
+ * The head commits of the repo's other open pull requests, as the ledger last saw them (forks
+ * left out: their commits are not in the mirror): what a checkout is told so a branch stacked on
+ * one of them with plain commits is diffed from there (#335). Unreadable: none, the diff then
+ * holds the other pull request's commits, as it did before.
+ */
+export async function stackedOnOf(s: Scope, fullName: string, prNumber: number): Promise<{ stackedOn?: string[] }> {
+  try {
+    const heads = (await listOpenGhPrs(s.space, fullName)).filter((p) => p.number !== prNumber && !p.fromFork).map((p) => p.headSha);
+    return heads.length ? { stackedOn: heads } : {};
+  } catch (err) {
+    s.ctx.log.warn({ err, repo: fullName, pr: prNumber }, "github: the other open pull requests could not be read for the diff");
+    return {};
   }
 }

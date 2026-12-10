@@ -595,6 +595,8 @@ export function buildFixPr(o: {
   stopped?: string;
   /** The PR's head is one the loop may not push to: this fix PR goes into it instead. */
   into?: FixInto;
+  /** Files the fix changed that the pull request's own diff does not touch (#335): named, not held. */
+  outside?: string[];
 }): string {
   const review = webUrl(o.reviewUrl);
   const n = o.findings.length;
@@ -630,6 +632,7 @@ export function buildFixPr(o: {
     // One finding reads in place; more fold away under the table, which already says what they are.
     ...(n > 1 ? ["<details>", "<summary>What each finding said, and the suggested fix</summary>", "", ...blocks, "", "</details>"] : blocks),
     ...(decisions.length ? ["", "**Decisions**", ...decisions] : []),
+    ...(o.outside?.length ? ["", outsideSentence(o.outside, o.redact)] : []),
     "",
     "**Checks**",
     ...checks,
@@ -638,6 +641,10 @@ export function buildFixPr(o: {
     o.stopped ? stoppedMarker(o.ledgerId) : fixMarker(o.ledgerId),
   ].join("\n");
 }
+
+/** The fix touched files the pull request's own diff does not (#335): paths only, for the owner to look at. */
+const outsideSentence = (files: string[], redact: (s: string) => string) =>
+  `**Also changed outside this PR:** ${files.slice(0, 20).map((f) => code(redact(f), 300)).join(", ")}${files.length > 20 ? ` and ${files.length - 20} more` : ""}. These files are not in this pull request's own diff (for example, they belong to another open pull request this branch is stacked on).`;
 
 /**
  * The reply on the reviewed PR that links its fix PR. `into` (#226): the PR's head is one the loop

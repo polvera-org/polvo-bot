@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 
 import { recordGhPoll } from "@polvo/db";
-import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, setGhPrRerun } from "@polvo/db/github";
+import { getGhDaily, getGhPr, listGhQuestions, listOpenGhPrs, seeGhPr, setGhPrRerun } from "@polvo/db/github";
 import type { NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger, type MemoryLogger } from "@polvo/kernel/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -119,6 +119,17 @@ describe.skipIf(!available)("github.review", () => {
     const day = await getGhDaily(w.space, REPO, "2026-11-10");
     expect(day.reviews).toBe(1);
     expect(w.emitted.filter((e) => e.key === "github.run.changed").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("tells the checkout the heads of the repo's other open pull requests (#335)", async () => {
+    await setup();
+    await seeGhPr(
+      w.space,
+      { fullName: REPO, number: 7, headSha: sha("7"), headRef: "feature-7", baseRef: "main", fromFork: false, draft: false, title: "PR 7", url: `${w.gh.url}/${REPO}/pull/7`, authorLogin: "dev", labels: [] },
+      new Date(),
+    );
+    await review();
+    expect(w.fakes.runs.started[0]!.input.checkout!.stackedOn).toEqual([sha("7")]);
   });
 
   it("refuses Cursor with the design's words and starts nothing", async () => {

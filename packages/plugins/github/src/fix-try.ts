@@ -27,7 +27,7 @@ import { answer, isTerminal, startError } from "./fix-result.js";
 import { fixPrompt } from "./prompt.js";
 import { settleAnswers, type AnsweredFinding } from "./questions.js";
 import { unreadableAs } from "./reads.js";
-import { botIdOrNull, emitRun, pauseOf, withApi } from "./scope.js";
+import { botIdOrNull, emitRun, pauseOf, stackedOnOf, withApi } from "./scope.js";
 
 type Result = NodeResult<GithubFixNodeOutput>;
 type Patch = Parameters<typeof updateGhRun>[2];
@@ -119,6 +119,7 @@ export async function startAttempt(
       mode: "edit",
       branch,
       ...(pr?.baseRef ? { baseRef: pr.baseRef } : {}),
+      ...(await stackedOnOf(s, review.fullName, review.prNumber)),
     },
     profile: "untrusted",
   });

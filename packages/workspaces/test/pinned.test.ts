@@ -286,7 +286,7 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
   const allOf = (mergeBase: string, sha: string) =>
     `${sh(mirror, "diff", "--no-ext-diff", "--no-textconv", "--no-color", mergeBase, sha)}\n`;
 
-  const pinBoth = async (head: { sha: string; fetchRef: string }) => {
+  const pinBoth = async (head: { sha: string; fetchRef: string }, stackedOn?: string[]) => {
     const out: { mode: string; diff: string; meta: Record<string, unknown> }[] = [];
     for (const mode of ["read", "edit"] as const) {
       const before = refs();
@@ -299,15 +299,19 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
         mode,
         ...(branch ? { branch } : {}),
         baseBranch: "main",
+        ...(stackedOn ? { stackedOn } : {}),
         runAs: null,
       });
-      // Only the pin (and the edit branch) is added: the diff's merges leave no ref.
+      // Only the pin (and, for an edit pin, its branch and where the own diff starts): the diff's
+      // merges leave no ref.
       const added = refs()
         .split("\n")
         .filter((l) => !before.split("\n").includes(l))
         .map((l) => l.split(" ")[0])
         .sort();
-      expect(added, mode).toEqual([...(branch ? [`refs/heads/${branch}`] : []), r.pinRef].sort());
+      expect(added, mode).toEqual(
+        [...(branch ? [`refs/heads/${branch}`, `${r.pinRef}-from`] : []), r.pinRef].sort(),
+      );
       const pr2 = path.join(r.checkoutPath, ".polvo", "pr");
       out.push({
         mode,
@@ -493,6 +497,122 @@ describe("createPinnedCheckout: the diff holds the pull request's own change", (
     // Shared as a branch of its own: it is still the pull request's work.
     await share("feat-stack-sub");
     await expectWhole(head, ["own first", "cut from the pull request", "own second"]);
+  });
+
+  describe("a branch stacked on another open pull request's branch with plain commits (#335)", () => {
+    /** `base-pr` (one commit on main), then `top-pr` on it (one commit): two open PRs. */
+    const stack = async (name: string) => {
+      sh(g.owner, "checkout", "-q", "-b", `${name}-lower`, "main");
+      const lowerSha = commit(`${name}-lower.txt`, "the lower pull request's work\n");
+      const lower = publish();
+      sh(g.owner, "checkout", "-q", "-b", `${name}-upper`, `${name}-lower`);
+      commit(`${name}-upper.txt`, "the upper pull request's work\n");
+      const upper = publish();
+      await share(`${name}-lower`);
+      return { lowerSha, lower, upper };
+    };
+
+    test("the diff is taken from the other pull request's head, which mergedIn lists", async () => {
+      const { lowerSha, lower, upper } = await stack("st1");
+      const mergeBase = sh(g.remote, "rev-parse", "main");
+      // Told nothing about the other pull request: as before, its commit is part of the diff.
+      for (const { mode, diff } of await pinBoth(upper)) expect(diff, mode).toContain("st1-lower.txt");
+      expect(allOf(mergeBase, upper.sha)).toContain("st1-lower.txt");
+      for (const { mode, diff, meta } of await pinBoth(upper, [lowerSha])) {
+        expect(diff, mode).toContain("+the upper pull request's work");
+        expect(diff, mode).not.toContain("st1-lower.txt");
+        expect(meta, mode).toMatchObject({ mergeBase, scope: "own", mergedIn: [lowerSha] });
+      }
+      // The lower pull request itself, listing its own head or the upper one: nothing is left out.
+      for (const { mode, diff, meta } of await pinBoth(lower, [lower.sha, upper.sha])) {
+        expect(diff, mode).toContain("st1-lower.txt");
+        expect(meta, mode).toMatchObject({ scope: "own", mergedIn: [] });
+      }
+    });
+
+    test("a head the base holds, one the mirror lacks and one that is no commit are not stacked on", async () => {
+      const { upper } = await stack("st2");
+      const inBase = sh(g.remote, "rev-parse", "main");
+      for (const { mode, diff, meta } of await pinBoth(upper, [inBase, "2".repeat(40), "not a sha"])) {
+        expect(diff, mode).toContain("st2-lower.txt");
+        expect(meta, mode).toMatchObject({ scope: "own", mergedIn: [] });
+      }
+    });
+
+    test("a stack of three lists only the highest head it holds", async () => {
+      sh(g.owner, "checkout", "-q", "-b", "st3-a", "main");
+      const a = commit("st3-a.txt", "a\n");
+      sh(g.owner, "checkout", "-q", "-b", "st3-b");
+      const b = commit("st3-b.txt", "b\n");
+      sh(g.owner, "checkout", "-q", "-b", "st3-c");
+      commit("st3-c.txt", "c\n");
+      const c = publish();
+      await share("st3-b");
+      for (const { mode, diff, meta } of await pinBoth(c, [a, b])) {
+        expect(diff, mode).toContain("st3-c.txt");
+        expect(diff, mode).not.toContain("st3-a.txt");
+        expect(diff, mode).not.toContain("st3-b.txt");
+        expect(meta, mode).toMatchObject({ scope: "own", mergedIn: [b] });
+      }
+    });
+  });
+
+  describe("a fix that changes files outside the pull request's own diff (#335)", () => {
+    const pin = async (head: { sha: string; fetchRef: string }, stackedOn: string[], branch: string) => {
+      const r = await g.ws.createPinnedCheckout({
+        mirrorPath: mirror,
+        checkoutPath: path.join(g.data, "checkouts", "space2", `pin${++n}`),
+        fetchRef: head.fetchRef,
+        sha: head.sha,
+        mode: "edit",
+        branch,
+        baseBranch: "main",
+        stackedOn,
+        runAs: null,
+      });
+      const ref = { mirrorPath: mirror, checkoutPath: r.checkoutPath, branch, baseSha: head.sha, runAs: null };
+      return { r, ref };
+    };
+    const message = "[auto-fix] findings in #9\n\nPolvo-Run: abc";
+    const author = { name: "polvo", email: "p@x" };
+
+    test("the commit message names them, ahead of the trailer, and the commit says so", async () => {
+      sh(g.owner, "checkout", "-q", "-b", "out-lower", "main");
+      const lowerSha = commit("out-lower.txt", "lower\n");
+      sh(g.owner, "checkout", "-q", "-b", "out-upper");
+      commit("out-upper.txt", "upper\n");
+      const upper = publish();
+      await share("out-lower");
+      const { r, ref } = await pin(upper, [lowerSha], "agent/fix-9-out");
+      writeFileSync(path.join(r.checkoutPath, "out-upper.txt"), "upper, fixed\n");
+      writeFileSync(path.join(r.checkoutPath, "out-lower.txt"), "lower, touched by the fix\n");
+      writeFileSync(path.join(r.checkoutPath, "elsewhere.txt"), "new file\n");
+      const done = await g.ws.commit(ref, { message, author, nameOutside: true });
+      expect(done.outside).toEqual(["elsewhere.txt", "out-lower.txt"]);
+      expect(sh(mirror, "log", "-1", "--format=%B", done.sha!)).toBe(
+        "[auto-fix] findings in #9\n\nalso changed outside this PR: elsewhere.txt, out-lower.txt\n\nPolvo-Run: abc",
+      );
+      // A later read of the same commit says the same.
+      expect(await g.ws.branchOutside(ref)).toEqual(["elsewhere.txt", "out-lower.txt"]);
+      await g.ws.removePinnedCheckout({ mirrorPath: mirror, checkoutPath: r.checkoutPath, pinRef: r.pinRef, branch: "agent/fix-9-out", runAs: null });
+      expect(sh(mirror, "for-each-ref", "refs/polvo/pin")).not.toContain("-from");
+    });
+
+    test("a fix inside the own diff, and a commit made without asking, name nothing", async () => {
+      sh(g.owner, "checkout", "-q", "-b", "in-pr", "main");
+      commit("in-pr.txt", "own\n");
+      const head = publish();
+      const { r, ref } = await pin(head, [], "agent/fix-9-in");
+      writeFileSync(path.join(r.checkoutPath, "in-pr.txt"), "own, fixed\n");
+      const done = await g.ws.commit(ref, { message, author, nameOutside: true });
+      expect(done.outside).toEqual([]);
+      expect(sh(mirror, "log", "-1", "--format=%B", done.sha!)).toBe(message);
+      writeFileSync(path.join(r.checkoutPath, "other.txt"), "x\n");
+      const plain = await g.ws.commit(ref, { message, author });
+      expect(plain.outside).toEqual([]);
+      expect(sh(mirror, "log", "-1", "--format=%B", plain.sha!)).toBe(message);
+      await g.ws.removePinnedCheckout({ mirrorPath: mirror, checkoutPath: r.checkoutPath, pinRef: r.pinRef, branch: "agent/fix-9-in", runAs: null });
+    });
   });
 
   describe("a git step that fails: the diff from the merge base, scope all, and why is logged", () => {

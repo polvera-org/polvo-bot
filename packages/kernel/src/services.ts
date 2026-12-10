@@ -130,6 +130,12 @@ export interface PinnedCheckout {
    */
   baseRef?: string;
   /**
+   * The head commits of the repository's other open pull requests. A branch that holds one of them
+   * (stacked on it with plain commits) has its diff taken from there, and meta.json lists those
+   * commits as `mergedIn`.
+   */
+  stackedOn?: string[];
+  /**
    * edit only, with `baseRef` (github-loop design §4.3): `baseRef` on the remote must be at `sha`
    * (else "stale"); it is merged into the checkout without a commit, conflicts left as markers.
    * `commitFix` then makes the two-parent merge commit, and refuses while a marker is left in a
@@ -443,7 +449,9 @@ export interface ManagedWorkspaceService {
    * out. The session's workspace must be managed by `pluginId`. `sha: null`: nothing changed. A
    * repeat with nothing new answers the branch's existing fix commit. A checkout with a merge
    * brought in (`PinnedCheckout.merge`) gets the merge commit instead; refused (reason
-   * `conflict`) while a conflict marker is left.
+   * `conflict`) while a conflict marker is left. `outside`: the files the commit changes that the
+   * pull request's own diff does not touch (`PinnedCheckout.stackedOn` scopes it); the commit
+   * message names them ("also changed outside this PR: ..."). Nothing is held back for them.
    */
   commitFix(
     space: SpaceRef,
@@ -454,7 +462,7 @@ export interface ManagedWorkspaceService {
       /** Default: the space owner. */
       author?: { name: string; email: string };
     },
-  ): Promise<{ sha: string | null; files: number }>;
+  ): Promise<{ sha: string | null; files: number; outside: string[] }>;
   /**
    * What the session's agent/* branch changes against the commit its checkout was pinned to, as
    * one patch with no context lines and moves shown as renames (`git diff -U0 -M`): the plugin's

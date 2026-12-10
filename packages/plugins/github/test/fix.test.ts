@@ -6,7 +6,7 @@
 // commit by the batch's `rev`.
 import { randomUUID } from "node:crypto";
 
-import { getGhChecks, getGhDaily, getGhRun, insertGhRun, listGhRuns, saveGhChecks, saveGhIdentity, type GhRun } from "@polvo/db/github";
+import { getGhChecks, getGhDaily, getGhRun, insertGhRun, listGhRuns, saveGhChecks, saveGhIdentity, seeGhPr, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import { githubFixBranch, githubFixCheckoutBranch, githubPullRequestTriggerConfig, type GithubFixNodeOutput } from "@polvo/shared";
@@ -241,6 +241,39 @@ describe.skipIf(!available)("github.fix", () => {
     // A retry of the same node answers the same row and does nothing twice.
     expect(await nodes.get("github.fix")!.run!(c)).toMatchObject({ port: "fixed", output: { fixId: row.id } });
     expect(w.gh.openedPulls(REPO)).toHaveLength(1);
+  });
+
+  const seeOpen = (number: number, o: { fromFork?: boolean; headSha?: string } = {}) =>
+    seeGhPr(
+      w.space,
+      { fullName: REPO, number, headSha: o.headSha ?? sha(String(number)), headRef: `feature-${number}`, baseRef: "main", fromFork: o.fromFork ?? false, draft: false, title: `PR ${number}`, url: `${w.gh.url}/${REPO}/pull/${number}`, authorLogin: "dev", labels: [] },
+      new Date(),
+    );
+
+  it("tells the checkout the heads of the repo's other open pull requests, never its own or a fork's (#335)", async () => {
+    const review = await setup();
+    await seeOpen(7);
+    await seeOpen(8, { fromFork: true });
+    await fix(ctx({ reviewId: review.id }));
+    const edit = w.fakes.runs.started.find((r) => r.input.checkout?.mode === "edit")!;
+    expect(edit.input.checkout!.stackedOn).toEqual([sha("7")]);
+  });
+
+  it("names the files the fix changed outside the pull request's own diff in the fix PR (#335)", async () => {
+    const review = await setup();
+    w.workspaces.commitNext({ sha: sha("c"), files: 2, outside: ["packages/engine/src/egress/model-proxy.ts"] });
+    await fix(ctx({ reviewId: review.id }));
+    const body = (w.gh.openedPulls(REPO)[0]!.body as { body: string }).body;
+    expect(body).toContain("**Also changed outside this PR:** `packages/engine/src/egress/model-proxy.ts`.");
+    // Named, not held: the fix was still delivered.
+    expect(w.workspaces.published).toHaveLength(1);
+  });
+
+  it("says nothing about outside files when the fix stayed inside the pull request's diff (#335)", async () => {
+    const review = await setup();
+    await fix(ctx({ reviewId: review.id }));
+    const body = (w.gh.openedPulls(REPO)[0]!.body as { body: string }).body;
+    expect(body).not.toContain("Also changed outside this PR");
   });
 
   it("in development mode runs no checks and opens a draft that says so", async () => {
