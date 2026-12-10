@@ -1,6 +1,6 @@
 // A session's conversation in words: the engine's own summary of it, the record of its turns, the
 // hand-over note (CHAT-6), and a short ask of the session's own agent.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { clip } from "@polvo/base";
 import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
@@ -228,7 +228,6 @@ export function createSummaryOps(
     const fork = o.fork === true || (o.fork === "prefer" && harness.capabilities.fork === true);
 
     const runId = randomUUID();
-    const token = randomBytes(32).toString("hex");
     let lease: (() => void) | null = null;
     let closeNetwork = () => {};
     let runDir: string | null = null;
@@ -287,7 +286,6 @@ export function createSummaryOps(
           capMicrousd: plan.capMicrousd,
           billing,
           mcp: null,
-          token,
           priorCostMicrousd: priorCostOf(prior),
           summary: true,
         },

@@ -454,6 +454,7 @@ export const pluginManifests: PluginManifest[] = [
       "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). By default every file and command tool runs inside polvo's own isolation, like any other agent's: as the space's run user, or in the run's Sandcrab sandbox, strongest with Sandcrab isolation.",
       "Use the tools you give them.",
       "Read AGENTS.md and CLAUDE.md from the folders.",
+      "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code; its file tools stay limited to the agent's folders. With polvo's isolation only, not with libkrun or docker.",
     ],
     needs: [
       "crabagent 0.3.0, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
@@ -466,7 +467,7 @@ export const pluginManifests: PluginManifest[] = [
         {
           id: "crabagent",
           name: "crabagent",
-          reportsCost: false,
+          reportsCost: true,
           models: [
             { id: "openai/gpt-5.4-nano", name: "GPT-5.4 nano (OpenRouter)" },
             { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5 (OpenRouter)" },
@@ -484,7 +485,7 @@ export const pluginManifests: PluginManifest[] = [
           key: "provider",
           kind: "select",
           label: "Model provider",
-          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
+          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
           options: [
             { value: "openrouter", label: "OpenRouter" },
             { value: "openai", label: "OpenAI" },
@@ -505,7 +506,13 @@ export const pluginManifests: PluginManifest[] = [
           key: "models",
           kind: "text",
           label: "Models",
-          help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-5.4-mini` for OpenAI. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
+          help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-6.2-sol` for OpenAI. Empty: a short list for the provider, with its list prices (none for OpenAI-compatible).",
+        },
+        {
+          key: "modelPrices",
+          kind: "text",
+          label: "Model prices",
+          help: "What a model costs, in USD per million tokens, separated by `;`: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at $15 in / $75 out, so its budget stops early rather than late.",
         },
         {
           key: "baseUrl",
@@ -573,7 +580,7 @@ export const pluginManifests: PluginManifest[] = [
           "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools stay inside polvo's isolation, or crabagent's own sandbox, either way. A run that does not pass and a read-only run still ask or are refused.",
         ),
         ...billingFields(
-          "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. The cost is exact only with Anthropic, which crabagent prices itself; with OpenRouter, OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
+          "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. With OpenRouter the cost is what OpenRouter says it billed, and with Anthropic crabagent prices it itself; with OpenAI and the others polvo estimates it from the tokens used and each model's list price, or the price under Model prices.",
           "metered",
         ),
       ],
@@ -590,13 +597,14 @@ export const pluginManifests: PluginManifest[] = [
     icon: "terminal-window",
     summary: "Runs agents on the pi coding agent, for people who already use pi.",
     description:
-      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. Untrusted runs and the agent's own computer are not offered on pi.",
+      "Agents chat, read files, and change files or run commands through the pinned pi coding agent (1.8.0) on this machine, with polvo's own settings, never your `~/.pi`. pi asks for nothing itself: polvo's gate answers each command and change, by asking you or, with approvals set to automatic, by itself. Model traffic goes through polvo with the API key you paste here. pi's cost is estimated by polvo from the tokens a run uses. A `.pi` folder in the agent's folders is removed before each run. On a server with the agent's computer on (POLVO_COMPUTER=on), an agent set to Work without asking runs on pi in its own computer: its commands get the computer's HOME, PATH with the agent's tools first and its git settings, and are allowed and noted without a card. Untrusted runs are not offered on pi.",
     provides: ["harness", "ui"],
     abilities: [
       "Think, write and answer using Anthropic, OpenAI or OpenRouter models, with your API key.",
       "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does).",
       "Use the skills and tools you give them.",
       "Read AGENTS.md from the folder. polvo removes a `.pi` folder from it before each run: it can start programs.",
+      "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code.",
     ],
     needs: [
       "The pi coding agent 1.8.0, installed from this page.",

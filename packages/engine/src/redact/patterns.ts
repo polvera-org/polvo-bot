@@ -29,6 +29,10 @@ export const SHAPES: readonly RegExp[] = [
   /\bnpm_[A-Za-z0-9]{36}/dg,
   // Polvo's own voice-route keys (`@polvo/kernel`'s `createVoiceKey`).
   /\bpvk_[0-9a-f]{16}_[A-Za-z0-9_-]{43}/dg,
+  // The credential proxy's per-run tokens (`ModelProxy.grantCredential`, #392): short-lived, but a
+  // live one spends a saved key until the run ends. No boundaries: a token glued to other text
+  // (`TOKEN_x`, `x_TOKEN`, `aTOKEN0`) is still masked.
+  /polvo-cred-[0-9a-f]{64}/dg,
   // JWTs.
   /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/dg,
 ];

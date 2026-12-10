@@ -10,6 +10,35 @@ Considered: (a) one long settings page with anchors; (b) a home list that opens 
 section, like a messenger's settings. Chose (b): it matches `ux.md` (one thing per screen), every
 section is a real URL, and each page stays short enough for a phone.
 
+## The settings sidebar (tablet and desktop)
+
+From 768 px the sidebar beside the page belongs to the place you are in. In Settings (and on the
+screens tucked into it: Agents, Skills, Who can ask whom, Plugins, Marketplace) it lists the
+sections instead of the agents, a split of list and page like a desktop app's settings
+(`SettingsSidebar.tsx`, registered in `layout/sidebars.tsx`).
+
+- **Top to bottom:** the sidebar's band as everywhere (the space, Search), a "Search settings"
+  field, then Your account (and Spaces, with more than one space) and the four groups of the home
+  under their mono labels, in the home's words and glyphs. GitHub joins Connections while its
+  plugin is on, as on the home.
+- **The open section is lit** (the row's selected fill), and so is the row of the page it sits
+  under: an agent's editor lights Agents, the pages behind Advanced light Advanced.
+- **No back arrow** on a section's page while the sidebar is beside it: the list it would go back
+  to is on screen. A page deeper than a section (Helpers and merging, under Advanced) keeps its
+  arrow to that section.
+- **Search settings** narrows the rows by the words the jump sheet knows (old names included);
+  while it has words, the pages behind Advanced are listed too. Nothing matching says so in words.
+- **The one warning it carries:** a lime dot on "AI connection" while no program is ready, read out
+  as "Not connected". The other values (counts, this month's spend) stay on the home.
+- **`/settings` stays the overview** at every width: the rows with their values. Each section is
+  still its own address, so a link, a reload or turning a tablet lands on the same page.
+- **Phone, and a tablet screen that took the whole width:** no sidebar beside the page; the home
+  list → section page → back flow is unchanged.
+- **Width:** the sidebar's right edge can be dragged between 264 px and 480 px (at most 40% of the
+  window), or moved with the arrow keys once focused (Shift for bigger steps, Home and End for the
+  ends); a double-click, or Enter on the focused edge, goes back to the frame's width. Kept on this device. Rows keep one line
+  and end in an ellipsis at the narrow end.
+
 ## Screens
 
 | Route | First thing seen | Primary action | Tucked away |
@@ -24,7 +53,8 @@ section is a real URL, and each page stays short enough for a phone.
 | `/settings/github` (row under "Connections" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | per repo, one "Advanced · N changed": where fixes land, checks, who may answer, daily limits (counted against their defaults); while fixes land on any pull request's branch, the repo's row says so outside it; "Demo states" on the mock only |
 | `/settings/notifications` | this device: on, off, blocked, or "Add Polvo to your Home Screen first" on an iPhone in Safari | Turn on notifications (the permission prompt opens only from this click) | the per-kind switches and the device list sit below; "Send a test" at the end of the list |
 | `/settings/advanced` ("Advanced") | a menu of what most people never change: Helpers and merging (`/settings/leads`), Network and safety checks (`/settings/security`), Spaces (`/settings/spaces`) | none (it is a menu) | "Delete this space" last, in flame (the same dialog as before); Helpers and merging says "N changed" |
-| `/settings/about` | the version, where polvo runs and what that means for safety | none | the no-isolation warning stays here in flame, one tap from the home |
+| `/settings/about` | the version, where polvo runs and what that means for safety; Version links to Updates | none | the no-isolation warning stays here in flame, one tap from the home |
+| `/settings/updates` ("Updates", install owner only) | this install's version and channel, then the newest official release | "Update to <version>" (asks first); without the server's update helper, the `sudo polvo upgrade` command to run instead | pre-releases under Advanced, behind a flame warning, unticked unless the install runs one |
 
 **Advanced, everywhere.** A screen with settings most people never change has one disclosure,
 "Advanced · N changed" (or "nothing changed"), closed by default. It counts only settings with a

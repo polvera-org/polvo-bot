@@ -4,9 +4,11 @@
  *
  * With motion off it is a still picture: every line and every label, nothing travelling.
  */
-import { PolvoCharacter, usePolvoMotion } from "@polvo/ui";
+import { usePolvoMotion } from "@polvo/ui";
 import type { CSSProperties } from "react";
 
+import { CAST_SEEDS } from "../cast";
+import { Character } from "../Character";
 import { LOOP } from "../content";
 import { px } from "../lib/geometry";
 import { useInView, useScript, useWidth } from "../lib/hooks";
@@ -109,7 +111,12 @@ export function LoopDiagram() {
           ) : null}
 
           <div className="loop__centre" style={{ left: l.cx, top: l.cy }}>
-            <PolvoCharacter size={l.polvo} expression={now?.state ?? "idle"} label="" />
+            <Character
+              seed={CAST_SEEDS.polvo}
+              size={l.polvo}
+              expression={now?.state ?? "idle"}
+              label=""
+            />
             {now ? (
               <p className={now.gate ? "loop__now loop__now--gate" : "loop__now"}>
                 {now.gate ? LOOP.gateWaiting : now.label}

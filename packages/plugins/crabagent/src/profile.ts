@@ -17,6 +17,13 @@
 // - Keys: the state root (`SANDCRAB_HOME`) is a new empty per-run folder, so no key saved by
 //   `/login` is in it, and only the model proxy's token is in the environment: a provider the
 //   proxy cannot carry, or a run it was not granted, is refused (`crabagentKeyRefusal`).
+// - A computer run (#345): crabagent hands its `bash` and `process_start` commands its own
+//   environment less the model key variables (sandcrab v0.3.0, `acp/host.rs` `model_key_vars`,
+//   `sandcrab-guest` `tools/exec.rs`), and changes neither HOME nor PATH. Its process gets the
+//   engine's env unchanged (`@polvo/acp`'s `checkComputerLaunch`), so its commands see HOME, PATH
+//   with the agent's shims first, git and the broker's variables, as Claude Code's do. It reads
+//   nothing in HOME: its state root is `SANDCRAB_HOME`, the run's own. Its binary comes from the
+//   harness root, where the recipe installs it.
 //
 // `libkrun` and `docker` (for a computer one person owns, POLVO_ISOLATION=none):
 // `crabagent --template <template> acp`. The agent's process runs none of the run's work. Each
@@ -31,6 +38,12 @@
 //   The mirrors are read-only (`_meta.sandcrab.readOnlyDirectories`).
 // - Modes: `ask` for both run kinds. Every call that can change something is a request polvo
 //   answers; `auto` is never current.
+//
+// Skills (#488): crabagent loads none itself yet (sandcrab#38). The base stages the run's skills
+// as SKILL.md folders (`@polvo/acp`'s `skills: "index"`), in `CRABAGENT_SKILLS_STATE_DIR` of the
+// space's state folder, and appends an index of them to the instructions; the folder is a session
+// folder, read-only and an allowed root. When crabagent loads skills itself, `CRABAGENT_SKILLS`
+// is the one switch.
 //
 // Everything reaches the agent through the environment (no `.env` file is read in ACP mode, no
 // secret on argv):
@@ -48,8 +61,8 @@
 //   CRABAGENT_CONTEXT_WINDOW                                    optional, from the plugin settings
 import { isAbsolute, join } from "node:path";
 
-import { isRecord } from "@polvo/base";
-import { AcpError, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
+import { CREDENTIAL_PROXY_SPECS, isRecord } from "@polvo/base";
+import { AcpError, acpSkillsRoot, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
 import { CRABAGENT_PROVIDER_MODELS, type CrabagentProvider } from "./models.js";
@@ -265,13 +278,16 @@ export interface CrabagentProfileOptions {
   contextWindow?: number | null;
 }
 
+/** The providers whose runs crabagent gives a cost for (`_meta.sandcrab.runCostUsd`). */
+const costReported = (provider: CrabagentProvider): boolean => provider === "anthropic" || provider === "openrouter";
+
 export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities {
   return {
     resume: true,
     tools: true,
-    // crabagent prices Anthropic's models only (`usage_update.cost`); any other has no cost, and
-    // the engine estimates.
-    cost: provider === "anthropic" ? "exact" : "none",
+    // crabagent prices Anthropic's models itself and passes on what OpenRouter says it billed
+    // (`usage.cost`); any other provider has no cost, and the engine estimates.
+    cost: costReported(provider) ? "exact" : "none",
     usage: true,
     textDeltas: true,
     images: false,
@@ -328,8 +344,30 @@ export function crabagentHomes(req: RunRequest, backend: CrabagentBackend | null
   };
 }
 
+/**
+ * Where the skills folders live in the space's state folder: not under `crabagent`, which the run
+ * may write (crabagent makes its sessions folder there), so no run can change a skill.
+ */
+export const CRABAGENT_SKILLS_STATE_DIR = "crabagent-skills";
+
+/**
+ * How crabagent gets the agent's skills: the staged folder and an index in its instructions
+ * (`index`), until it loads them itself (sandcrab#38).
+ */
+export const CRABAGENT_SKILLS = { skills: "index", skillsStateDir: CRABAGENT_SKILLS_STATE_DIR } as const;
+
+/** The run's skills folder (`acpSkillsRoot`), or null: none for a summary or untrusted run. */
+export const crabagentSkillsRoot = (req: RunRequest): string | null =>
+  acpSkillsRoot(req, { id: CRABAGENT_HARNESS_ID, ...CRABAGENT_SKILLS });
+
 /** The git mirrors: session folders the sandbox may read and never write. */
 const readOnlyDirs = (req: RunRequest): string[] => [...new Set(req.mirrorDirs ?? [])];
+
+/** What crabagent's file tools may not write: the mirrors, then the skills folder (listed even when `crabagentAllowedRoots` cannot carry them). */
+const readOnlyDirectories = (req: RunRequest): string[] => {
+  const skills = crabagentSkillsRoot(req);
+  return [...new Set([...readOnlyDirs(req), ...(skills ? [skills] : [])])];
+};
 
 /** What the sandbox needs besides the workdir and the extra folders: memory, then the mirrors. */
 export function crabagentSessionDirs(req: RunRequest): string[] {
@@ -341,10 +379,11 @@ export function crabagentSessionDirs(req: RunRequest): string[] {
  * `CRABAGENT_ALLOWED_ROOTS`: every folder the session is given, so crabagent itself refuses any
  * other (`directory_not_allowed`), whatever a later request asks for. Null when a path cannot be
  * written in a `:`-separated list or is not absolute: then the variable stays unset, and the
- * session's own list is the bound as before. The profile gives no skills folder.
+ * session's own list is the bound as before. The skills folder (`crabagentSkillsRoot`) is one.
  */
 export function crabagentAllowedRoots(req: RunRequest): string | null {
-  const roots = [...new Set([req.workdir, ...(req.extraDirs ?? []), ...crabagentSessionDirs(req)])];
+  const skills = crabagentSkillsRoot(req);
+  const roots = [...new Set([req.workdir, ...(req.extraDirs ?? []), ...crabagentSessionDirs(req), ...(skills ? [skills] : [])])];
   return roots.every((r) => isAbsolute(r) && !r.includes(":")) ? roots.join(":") : null;
 }
 
@@ -462,6 +501,46 @@ export function crabagentCost(update: Record<string, unknown>): number | null {
   return typeof meta.runCostUsd === "number" && Number.isFinite(meta.runCostUsd) ? meta.runCostUsd : null;
 }
 
+const tokenCount = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+
+/**
+ * The run's tokens from crabagent's `session/prompt` answer (`usage_json`): `inputTokens` are the
+ * uncached prompt tokens, and the cache reads and writes (`cachedReadTokens`,
+ * `cachedWriteTokens`) are counted apart. Input is all three: every token the model read. The
+ * cache reads and writes go with it as such, for their own prices (#359). Null without the plain
+ * counts.
+ */
+export function crabagentUsage(
+  usage: Record<string, unknown>,
+): { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } | null {
+  const input = tokenCount(usage.inputTokens);
+  const output = tokenCount(usage.outputTokens);
+  if (input === null || output === null) return null;
+  const read = tokenCount(usage.cachedReadTokens);
+  const write = tokenCount(usage.cachedWriteTokens);
+  return {
+    inputTokens: input + (read ?? 0) + (write ?? 0),
+    outputTokens: output,
+    ...(read !== null ? { cacheReadTokens: read } : {}),
+    ...(write !== null ? { cacheWriteTokens: write } : {}),
+  };
+}
+
+/**
+ * One model request's tokens from crabagent's `usage_update`: it sends one after every model answer
+ * (`EventKind::Usage`), with `used` the provider's count of that request and its answer
+ * (`ContextUsage`, crates/sandcrab-agent/src/engine/context.rs). All of it is counted as read: the
+ * update does not split the answer out. Null for a compaction's update (`_meta.sandcrab.compaction`):
+ * it reports the shorter context, and the summary's own request sent its own update. Without these
+ * the engine's guess read the whole context again on every tool call, and crabagent runs an
+ * answer's calls in parallel (#402).
+ */
+export function crabagentRequestUsage(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null {
+  if (sandcrabOf(update).compaction !== undefined) return null;
+  const used = tokenCount(update.used);
+  return used === null ? null : { inputTokens: used, outputTokens: 0 };
+}
+
 /** Loopback (the model proxy, polvo's MCP server) never goes through the egress proxy. */
 const NO_PROXY = "127.0.0.1,localhost";
 
@@ -552,14 +631,26 @@ export function crabagentRunRefusal(o: CrabagentProfileOptions, req: RunRequest)
   return crabagentKeyRefusal(o, { ownSandbox: isOwnSandbox(o.backend), proxied: req.modelProxy != null });
 }
 
+/**
+ * The variables a run's credential proxy keys may not use (`Harness.reservedEnv`, #394). `polvo`:
+ * the active provider's key variable, which crabagent reads for its own model calls (the model
+ * proxy's token). Its own sandbox: every credential proxy variable, since its commands run in the
+ * sandbox, where the host's loopback proxy is not.
+ */
+export function crabagentReservedEnv(backend: CrabagentBackend | null, provider: CrabagentProvider): string[] {
+  if (backend === "polvo") return [CRABAGENT_KEY_ENV[provider]];
+  const proxied = Object.values(CREDENTIAL_PROXY_SPECS).flatMap((s) => [...s.baseUrlVars, s.apiKeyVar]);
+  return [...new Set([CRABAGENT_KEY_ENV[provider], ...proxied])];
+}
+
 export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
-  const anthropic = o.provider === "anthropic";
   const routed = crabagentRouteOf(o) !== null;
   const own = isOwnSandbox(o.backend);
   return {
     id: CRABAGENT_HARNESS_ID,
     name: "crabagent",
     modelHosts: modelHostsOf(o),
+    reservedEnv: crabagentReservedEnv(o.backend, o.provider),
     capabilities: capabilitiesOf(o.provider),
     models: o.models.length > 0 ? o.models.map((m) => ({ ...m })) : CRABAGENT_PROVIDER_MODELS[o.provider].map((m) => ({ ...m })),
     probeBin: CRABAGENT_BIN,
@@ -572,18 +663,20 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     sessionDirs: crabagentSessionDirs,
     // For runs only: the health check opens no session that runs a tool.
     runRefusal: (req) => crabagentRunRefusal(o, req),
-    // No `computer`: a computer run is refused. Its tools would run in crabagent's sandbox, not
-    // in the agent's computer; with `polvo` the computer is not checked with crabagent yet.
+    // `polvo` serves a computer run (top of this file): crabagent from the harness root, no host
+    // tool. crabagent's own sandbox does not: its commands would run there, not on the computer.
+    ...(o.backend === "polvo" ? { computer: { hostBins: [] } } : {}),
     modes: { ...CRABAGENT_MODES },
     forbiddenModes: [...CRABAGENT_FORBIDDEN_MODES],
     // crabagent sends `current_mode_update` after every `session/set_mode`, changed or not.
     modeReport: "always",
     modelOptions: () => [],
     sessionMeta: ({ req }) => {
-      const readOnly = readOnlyDirs(req);
+      const readOnly = readOnlyDirectories(req);
       return readOnly.length > 0 ? { sandcrab: { readOnlyDirectories: readOnly } } : undefined;
     },
     persona: "std",
+    ...CRABAGENT_SKILLS,
     mcpServer: (mcp) => ({
       type: "http",
       name: mcp.name,
@@ -592,7 +685,9 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     }),
     appTool: crabagentAppTool,
     describe: crabagentDescribe,
-    ...(anthropic ? { cost: crabagentCost } : {}),
+    usage: crabagentUsage,
+    requestUsage: crabagentRequestUsage,
+    ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
     stopMessage: crabagentStopMessage,
     classifyError: crabagentClassifyError,

@@ -119,3 +119,13 @@ describe("a profile's own refusal of a run (`runRefusal`)", () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe("reservedEnv (#394)", () => {
+  it("is the profile's list, copied onto the harness; absent when the profile has none", () => {
+    const listed = ["OWN_API_KEY", "OWN_BASE_URL"];
+    const h = createAcpHarness({ ...TEST_PROFILE, reservedEnv: listed }, testOptions());
+    expect(h.reservedEnv).toEqual(listed);
+    expect(h.reservedEnv).not.toBe(listed);
+    expect("reservedEnv" in createAcpHarness(TEST_PROFILE, testOptions())).toBe(false);
+  });
+});

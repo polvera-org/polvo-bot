@@ -18,6 +18,8 @@ const MEMORY = "/srv/memory/agents/ayan";
 const KNOWLEDGE = "/srv/memory/_shared";
 const EXTRA = "/srv/checkouts/s1/docs";
 const SKILLS = "/srv/state/s1/pi/skills/abc123";
+/** pi's HOME: a computer run's, outside the run folder (a run's own is in it, see below). */
+const HOME = "/srv/home/agent";
 
 interface Asked extends RunPermissionsService {
   asked: RunPermissionRequest[];
@@ -64,12 +66,14 @@ function input(
     perms?: Asked | null;
     ready?: boolean;
     skillsDir?: string | null;
+    home?: string;
   } = {},
 ): PiPermissionInput & { perms: Asked | null } {
   const perms = o.perms === undefined ? permissions() : o.perms;
   return {
     call: { toolCallId: "call-1", toolName, input: args },
     req: baseReq(o.req),
+    home: o.home ?? HOME,
     skillsDir: o.skillsDir === undefined ? SKILLS : o.skillsDir,
     permissions: perms,
     space: testSpace(),
@@ -124,7 +128,7 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
     ["read", { path: `${WORK}/sub/.pi` }],
     ["ls", { path: ".claude/" }],
     ["write", { path: ".claude/settings.json", content: "{}" }],
-    ["bash", { command: "cat .pi/agent/extensions/x.ts" }],
+    ["bash", { command: "cat a.ts > .pi/agent/extensions/x.ts" }],
     ["bash", { command: "rm -rf '.claude'" }],
     ["find", { pattern: "*.json", path: ".pi" }],
     ["read", { path: `${RUN}/pi-agent/mcp.json` }],
@@ -151,6 +155,71 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
       }),
     );
     expect(r.d).toEqual({ allow: true, notice: false });
+  });
+
+  // #365: a command that only reads, or grep's pattern, may name a control file; a write, move or
+  // delete of one, by a tool or a shell command, is refused as before. Names built from parts.
+  const PI = `.${"pi"}`;
+  const AG = `.${"agents"}`;
+  const CL = `.${"claude"}`;
+
+  it.each([
+    ["bash", { command: `grep -rn "\\${AG}\\|\\${CL}\\|\\${PI}" /opt/pi/dist` }],
+    ["bash", { command: `ls -la ${PI}/agent && cat ${PI}/agent/settings.json | head -20` }],
+    ["bash", { command: `find . -name '${PI}' -type d 2>/dev/null`, timeout: 30 }],
+  ])("%s %j is asked, not refused", async (tool, args) => {
+    const r = await decide(input(tool, args));
+    expect(r.d).toEqual({ allow: true, notice: false });
+    expect(r.asked).toBe(1);
+  });
+
+  it("grep's pattern may name one: inside the run's folders it reads without a card", async () => {
+    const r = await decide(input("grep", { pattern: `\\${PI}/skills|${CL}/`, path: "src" }));
+    expect(r.d).toEqual({ allow: true, notice: false });
+    expect(r.asked + r.recorded).toBe(0);
+    const outside = await decide(input("grep", { pattern: `\\${PI}/skills`, path: "/opt/pi/dist" }));
+    expect(outside.d).toEqual({ allow: true, notice: false });
+    expect(outside.asked).toBe(1);
+  });
+
+  it("with autonomy such a command is allowed and recorded", async () => {
+    const r = await decide(input("bash", { command: `grep -rn "\\${PI}" src` }, { req: { autonomy: true } }));
+    expect(r.d).toEqual({ allow: true, notice: true });
+    expect(r.recorded).toBe(1);
+  });
+
+  it.each([
+    ["bash", { command: `echo '{}' > ${PI}/settings.json` }],
+    ["bash", { command: `grep -rn x . >> ${CL}/settings.json` }],
+    ["bash", { command: `mv ext.ts ${PI}/extensions/ext.ts` }],
+    ["bash", { command: `rm -rf ${PI}` }],
+    ["bash", { command: `find ${PI} -delete` }],
+    ["bash", { command: `find ${PI} -exec rm {} +` }],
+    ["bash", { command: `cat a | tee ${PI}/x` }],
+    ["bash", { command: `grep $(rm -rf ${PI}) a` }],
+    ["bash", { command: `cat ${RUN}/pi-agent/auth.json` }],
+    ["write", { path: `${PI}/settings.json`, content: "{}" }],
+    ["write", { path: `${MEMORY}/${PI}/settings.json`, content: "{}" }],
+    ["edit", { path: `${CL}/settings.json`, edits: [{ oldText: "a", newText: "b" }] }],
+    ["grep", { pattern: "x", path: PI }],
+    ["grep", { pattern: "x", glob: `**/${PI}/*` }],
+    ["grep", { pattern: `${RUN}/x`, path: "." }],
+    ["grep", { pattern: "x", path: ".", nested: { pattern: `${PI}/x` } }],
+  ])("%s %j is still refused, even with autonomy", async (tool, args) => {
+    const r = await decide(input(tool, args, { req: { autonomy: true } }));
+    expect(r.d).toMatchObject({ allow: false });
+    expect(r.asked + r.recorded).toBe(0);
+  });
+
+  it("the agent's memory notes whose text names control files are written without a card", async () => {
+    for (const args of [
+      { path: `${MEMORY}/MEMORY.md`, content: `pi reads skills from ${AG}/skills and ${PI}/skills; Claude from ${CL}/` },
+      { path: `${MEMORY}/MEMORY.md`, edits: [{ oldText: `see ${PI}/`, newText: `see ${AG}/skills` }] },
+    ]) {
+      const r = await decide(input(args.content ? "write" : "edit", args, { req: { autonomy: true } }));
+      expect(r.d).toEqual({ allow: true, notice: false });
+      expect(r.asked + r.recorded).toBe(0);
+    }
   });
 
   it("a name that only contains .pi is no control file", async () => {
@@ -209,6 +278,27 @@ describe("decidePiPermission: 6, reads inside the run's folders need no card", (
     const r = await decide(input(tool, args));
     expect(r.asked).toBe(1);
   });
+
+  // Outside a computer run pi's HOME is the run's own, in polvo's run folder (`PiRunFiles.home`):
+  // a `~` path lands there, refused like the same path written out (#450).
+  it.each([
+    ["read", { path: "~/.ssh/id_ed25519" }],
+    ["write", { path: "~/notes.md", content: "x" }],
+  ])(
+    "refuses %s %j when pi's HOME is in the run folder, even with autonomy",
+    async (tool, args) => {
+      const r = await decide(
+        input(tool, args, { home: `${RUN}/pi-user`, req: { autonomy: true } }),
+      );
+      expect(r.d).toEqual({
+        allow: false,
+        message: expect.stringMatching(/run folder/) as unknown,
+      });
+      expect(r.asked + r.recorded).toBe(0);
+      const spelt = await decide(input(tool, { ...args, path: `${RUN}/pi-user/x` }));
+      expect(spelt.d).toMatchObject({ allow: false });
+    },
+  );
 
   it("a read of the skills folder is asked when the run has none", async () => {
     const r = await decide(

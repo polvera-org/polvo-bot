@@ -1,9 +1,10 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { SpaceRef } from "@polvo/kernel";
-import { getCredentialSecret, updateCredential } from "@polvo/db";
+import { getCredentialSecret, listAudit, updateCredential } from "@polvo/db";
+import type { CredentialMeta } from "@polvo/db";
 
 import {
   CredentialDecryptError,
@@ -18,7 +19,7 @@ import {
   createCredentialStore,
   createSecretRedactor,
 } from "../../src/index.js";
-import type { CredentialStore, SecretRedactor } from "../../src/index.js";
+import type { CredentialPatchInput, CredentialStore, SecretRedactor } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 
@@ -313,6 +314,116 @@ describe.skipIf(!reachable)("credential store", () => {
     expect(called).toBe(false);
   });
 
+  it("withProxyAuth hands a bearer header for one callback and stamps last-used", async () => {
+    const value = `fake-proxy-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, {
+      label: "Proxy key",
+      secret: { type: "api_key", value },
+      allowedHosts: ["openrouter.ai", "*.openrouter.ai"],
+    });
+    expect(meta.lastUsedAt).toBeNull();
+    const seen: string[] = [];
+    await store.withProxyAuth(space, meta.id, "eu.OpenRouter.ai", (auth) => {
+      seen.push(auth.headerName, auth.headerValue === `Bearer ${value}` ? "bearer-ok" : "bearer-wrong");
+      expect(Object.isFrozen(auth)).toBe(true);
+    });
+    expect(seen).toEqual(["authorization", "bearer-ok"]);
+    expect((await store.get(space, meta.id))!.lastUsedAt).not.toBeNull();
+    // The token types are one header value too.
+    for (const type of ["bearer", "token"] as const) {
+      const other = await store.create(space, {
+        label: `Proxy ${type}`,
+        secret: { type, value: `fake-proxy-${randomBytes(6).toString("hex")}` },
+        allowedHosts: ["api.openai.com"],
+      });
+      await expect(store.withProxyAuth(space, other.id, "api.openai.com", () => undefined)).resolves.toBeUndefined();
+    }
+  });
+
+  it("withProxyAuth refuses a callback that keeps the key, the header or the value", async () => {
+    const value = `fake-proxy-${randomBytes(6).toString("hex")}`;
+    const meta = await store.create(space, {
+      label: "Proxy leak",
+      secret: { type: "bearer", value },
+      allowedHosts: ["api.openai.com"],
+    });
+    const leak = (pick: (auth: { headerValue: string }) => unknown) =>
+      store.withProxyAuth(space, meta.id, "api.openai.com", (auth) => pick(auth) as void);
+    await expect(leak((a) => a.headerValue)).rejects.toBeInstanceOf(SecretLeakError);
+    await expect(leak((a) => ({ h: a.headerValue }))).rejects.toBeInstanceOf(SecretLeakError);
+    await expect(leak((a) => Promise.resolve(a.headerValue.slice("Bearer ".length)))).rejects.toBeInstanceOf(
+      SecretLeakError,
+    );
+  });
+
+  it("withProxyAuth refuses missing, plugin-owned, non-header and off-list keys before decrypting", async () => {
+    // A store with another master key cannot decrypt these rows: a refusal that came after the
+    // decrypt would surface as a decrypt error, and a stamp of last-used would show it too.
+    const blind = createCredentialStore({ masterKey: randomBytes(32).toString("hex") });
+    const make = (label: string, secret: Parameters<CredentialStore["create"]>[1]["secret"], allowedHosts?: string[] | null) =>
+      store.create(space, { label, secret, allowedHosts: allowedHosts ?? null });
+    const fake = () => `fake-proxy-${randomBytes(6).toString("hex")}`;
+    const basic = await make("Proxy basic", { type: "basic", username: "someone", password: fake() }, ["api.openai.com"]);
+    const ssh = await make("Proxy ssh", { type: "ssh_key", privateKey: fake() }, ["api.openai.com"]);
+    const scoped = await make("Proxy scoped", { type: "api_key", value: fake() }, ["openrouter.ai"]);
+    const open = await make("Proxy no list", { type: "api_key", value: fake() }, null);
+    const none = await make("Proxy empty list", { type: "api_key", value: fake() }, []);
+    const plugin = await store.setSlot(space, { pluginId: "research", slot: "proxyKey", secret: { type: "api_key", value: fake() } });
+    await store.update(space, plugin.id, { allowedHosts: ["api.openai.com"] });
+
+    let called = false;
+    const call = (id: string, host = "api.openai.com") =>
+      blind.withProxyAuth(space, id, host, () => {
+        called = true;
+      });
+    await expect(call(randomUUID())).rejects.toBeInstanceOf(CredentialNotFoundError);
+    await expect(call(plugin.id)).rejects.toBeInstanceOf(CredentialTypeError);
+    await expect(call(basic.id)).rejects.toBeInstanceOf(CredentialTypeError);
+    await expect(call(ssh.id)).rejects.toBeInstanceOf(CredentialTypeError);
+    await expect(call(scoped.id, "api.openai.com")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(scoped.id, "openrouter.ai.example.com")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(scoped.id, "")).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(open.id)).rejects.toBeInstanceOf(CredentialHostError);
+    await expect(call(none.id)).rejects.toBeInstanceOf(CredentialHostError);
+    expect(called).toBe(false);
+    for (const id of [plugin.id, basic.id, ssh.id, scoped.id, open.id, none.id])
+      expect((await store.get(space, id))!.lastUsedAt, id).toBeNull();
+    // And the same rows on the right host do reach the decrypt (which this store cannot do).
+    await expect(call(scoped.id, "openrouter.ai")).rejects.toBeInstanceOf(CredentialDecryptError);
+  });
+
+  it("withProxyAuth checks the host list again on the row it decrypts", async () => {
+    const meta = await store.create(space, {
+      label: "Proxy narrowed",
+      secret: { type: "api_key", value: `fake-proxy-${randomBytes(6).toString("hex")}` },
+      allowedHosts: ["api.openai.com"],
+    });
+    // A host that passes the check before the decrypt and fails every later one: what a request
+    // sees when the owner removes its domain between the two reads of the row.
+    let reads = 0;
+    const shifting = {
+      trim: () => (reads++ === 0 ? "api.openai.com" : "removed.example"),
+    } as unknown as string;
+    let called = false;
+    await expect(
+      store.withProxyAuth(space, meta.id, shifting, () => {
+        called = true;
+      }),
+    ).rejects.toBeInstanceOf(CredentialHostError);
+    expect(reads).toBe(2);
+    expect(called).toBe(false);
+
+    // The list the decrypt reads is the live one: narrowed after the first use, the key is refused.
+    await expect(store.withProxyAuth(space, meta.id, "api.openai.com", () => undefined)).resolves.toBeUndefined();
+    await store.update(space, meta.id, { allowedHosts: ["openrouter.ai"] });
+    await expect(
+      store.withProxyAuth(space, meta.id, "api.openai.com", () => {
+        called = true;
+      }),
+    ).rejects.toBeInstanceOf(CredentialHostError);
+    expect(called).toBe(false);
+  });
+
   it("updates metadata without touching the secret, and refuses a type change", async () => {
     const meta = await store.create(space, {
       label: "Meta",
@@ -329,6 +440,69 @@ describe.skipIf(!reachable)("credential store", () => {
     expect(
       await store.update(space, "00000000-0000-0000-0000-000000000000", { label: "x" }),
     ).toBeNull();
+  });
+
+  it("a plan sees the row as its write finds it: two updates at once keep both changes (#406)", async () => {
+    const meta = await store.create(space, {
+      label: "Planned",
+      secret: { type: "token", value: "fake-planned-value" },
+      config: { kept: true },
+    });
+    const add =
+      (key: string) =>
+      (current: CredentialMeta): CredentialPatchInput => ({
+        config: { ...(current.config as Record<string, unknown>), [key]: true },
+      });
+    const [a, b] = await Promise.all([
+      store.update(space, meta.id, add("a")),
+      store.update(space, meta.id, add("b")),
+    ]);
+    // Whichever wrote second built its config on the first one's.
+    expect([a!.config, b!.config]).toContainEqual({ kept: true, a: true, b: true });
+    expect((await store.get(space, meta.id))!.config).toEqual({ kept: true, a: true, b: true });
+  });
+
+  it("a plan's audit row is written in the update's transaction: a refused row undoes the update (#406)", async () => {
+    const meta = await store.create(space, {
+      label: "Audited",
+      secret: { type: "token", value: "fake-audited-value" },
+    });
+    const before = await getCredentialSecret(space, meta.id);
+    const audit = (kind: string) => ({
+      actor: { kind: kind as "owner" },
+      action: "credential.updated",
+      target: meta.id,
+      detail: { changedFields: ["name", "secret"] },
+    });
+    await expect(
+      store.update(space, meta.id, () => ({
+        label: "Audited 2",
+        secret: { type: "token", value: "fake-audited-next" },
+        audit: audit("nobody"),
+      })),
+    ).rejects.toThrow();
+    expect((await store.get(space, meta.id))!.label).toBe("Audited");
+    expect((await getCredentialSecret(space, meta.id))!.iv.equals(before!.iv)).toBe(true);
+    expect(await listAudit(space, { target: meta.id })).toEqual([]);
+
+    const after = await store.update(space, meta.id, () => ({
+      label: "Audited 2",
+      secret: { type: "token", value: "fake-audited-next" },
+      audit: audit("owner"),
+    }));
+    expect(after!.label).toBe("Audited 2");
+    const rows = await listAudit(space, { target: meta.id });
+    expect(rows.map((r) => [r.actorKind, r.action, r.detail])).toEqual([
+      ["owner", "credential.updated", { changedFields: ["name", "secret"] }],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("fake-audited");
+    // A plan that throws writes nothing at all.
+    await expect(
+      store.update(space, meta.id, () => {
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+    expect(await listAudit(space, { target: meta.id })).toHaveLength(1);
   });
 
   it("without a master key: metadata works, writes and decrypts answer not_configured", async () => {

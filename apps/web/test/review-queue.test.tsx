@@ -1,6 +1,6 @@
 import { ToastProvider } from "@polvo/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -436,6 +436,39 @@ describe("the Review page, entry by entry", () => {
     expect(screen.getByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/office");
   });
 
+  it("says how many pull requests wait on today's review limit, and nothing when none do (#451)", async () => {
+    const capped = (n: number, title: string) =>
+      entry({
+        id: `github:${sid(n)}`,
+        sourceId: sid(n),
+        kind: "github",
+        title: `In the loop: ${title}`,
+        actions: ["open"],
+        state: "in_progress",
+        dailyCap: { until: "2026-11-11T03:00:00.000Z" },
+      });
+    mount([
+      approval(1, "Apply the notes"),
+      capped(2, "Bump the engine"),
+      capped(3, "Fix the build"),
+    ]);
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    expect(screen.getByTestId("review-daily-cap")).toHaveTextContent(
+      "2 pull requests wait on today's review limit for their repo. Polvo reviews them after midnight; to review more a day, raise Reviews a day in Settings › GitHub.",
+    );
+    // They are under way, not waiting on the owner.
+    expect(screen.getByTestId("review-count")).toHaveTextContent("1 waits on you");
+    cleanup();
+    mount([capped(2, "Bump the engine")]);
+    expect(await screen.findByTestId("review-daily-cap")).toHaveTextContent(
+      "1 pull request waits on today's review limit for its repo. Polvo reviews it after midnight;",
+    );
+    cleanup();
+    mount([approval(1, "Apply the notes"), underWay(2, "Merge the glossary")]);
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    expect(screen.queryByTestId("review-daily-cap")).toBeNull();
+  });
+
   it("the list puts what is under way after the queue, under its own heading", async () => {
     mount([underWay(2, "Merge the glossary"), approval(1, "Apply the notes")]);
     await waitFor(() => expect(waiting()).toHaveLength(1));
@@ -525,6 +558,52 @@ describe("the Review page, entry by entry", () => {
     expect(checksOf("None")).toBe("None ran on this pull request");
     expect(checksOf("Passed")).toBe("pnpm test passed. GitHub CI passed.");
     expect(checksOf("Unread")).toBe(READ_REFUSED);
+  });
+
+  // #386: a sentence in the pill took the row's width and squeezed the title into one word.
+  it("a long problem under a long title: a short pill beside the title, the sentence in the body", async () => {
+    const PROBLEM =
+      "This pull request used its 3 fix rounds with 1 finding left, and the last try could not push its fix because the branch moved under it.";
+    const TITLE =
+      "Answered, not started: feat: agents work without asking by default on every creation path";
+    const answered = entry({
+      id: `github:${sid(1)}`,
+      sourceId: sid(1),
+      kind: "github",
+      title: TITLE,
+      asks: "Your answers wait for a fix that will not start: the fix rounds of this pull request are used.",
+      details: [{ label: "Answers", value: "1" }],
+      actions: ["dismiss", "open"],
+      problem: PROBLEM,
+      url: "https://github.com/acme/app/pull/1",
+    });
+    const check = (e: HTMLElement) => {
+      const head = e.querySelector(".review-item__head")!;
+      const body = e.querySelector(".review-item__body")!;
+      expect(within(e).getByRole("heading", { level: 2 })).toHaveTextContent(TITLE);
+      expect(head).toHaveTextContent("Stuck");
+      expect(head).not.toHaveTextContent(PROBLEM);
+      // The sentence, whole, on its own line above what the entry asks.
+      const line = within(body as HTMLElement)
+        .getByText(PROBLEM)
+        .closest("p");
+      expect(line).toHaveClass("review-item__problem");
+      expect(body.firstElementChild).toBe(line);
+      expect(e.className).toContain("review-item--problem");
+    };
+    mount([answered, approval(2, "Apply the notes")]);
+    await waitFor(() => expect(waiting()).toHaveLength(2));
+    check(waiting().find((x) => x.textContent?.includes(TITLE))!);
+    // The other entry, with no problem, has no problem line.
+    const other = waiting().find((x) => x.textContent?.includes("Apply the notes"))!;
+    expect(other.querySelector(".review-item__problem")).toBeNull();
+
+    // One by one draws the same entry in the consent card.
+    cleanup();
+    mount([answered], `/${focusOf(answered)}`);
+    await waitFor(() => expect(waiting()).toHaveLength(1));
+    expect(waiting()[0]!.querySelector(".review-item__card")).not.toBeNull();
+    check(waiting()[0]!);
   });
 
   it("an answer that came too late is not a decision: no count, no streak, no sound", async () => {

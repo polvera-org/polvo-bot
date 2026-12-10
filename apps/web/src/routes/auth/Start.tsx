@@ -4,11 +4,10 @@ import {
   FormStack,
   SkeletonList,
   Textarea,
-  agentAvatarSpec,
   useToast,
   type PolvoExpression,
 } from "@polvo/ui";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
 import { openAgentChat, sendThreadMessage } from "../../api";
@@ -52,10 +51,9 @@ export function Start() {
 
   const name = handoff?.agentName ?? "Your main agent";
   const seed = handoff?.avatarSeed ?? "";
-  const spec = useMemo(() => agentAvatarSpec(seed || "polvo"), [seed]);
   const who: HostWho =
     handoff && seed && !isPolvoLook(seed)
-      ? { name, spec, look: seed }
+      ? { name, look: seed }
       : { name: handoff ? name : "Polvo" };
 
   /** Its chat, with the first message sent when asked; the app either way. */

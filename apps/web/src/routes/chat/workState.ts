@@ -252,8 +252,10 @@ export function branchFactsOf(a: StatusLineInput): BranchFacts | null {
   const f = a.freshness;
   const git = f ? gitSummary(f.behind ?? 0, f.ahead ?? 0, f.baseBranch) : null;
   if (git) lines.push(git);
-  // Only once the branch is on GitHub: before that, "ahead" already counts the same commits.
-  if (work && work.remoteBranch !== null && work.unpushed > 0)
+  // Only once the branch is on GitHub: before that, "ahead" already counts the same commits. A
+  // branch with nothing beyond its base has nothing to push, whatever a row read earlier (#222).
+  const level = f?.ahead === 0;
+  if (work && work.remoteBranch !== null && work.unpushed > 0 && !level)
     lines.push(`${plural(work.unpushed, "commit")} not pushed yet`);
   else if (proposal?.state === "open" && proposal.unpushed) lines.push("New commits not sent yet");
   return {

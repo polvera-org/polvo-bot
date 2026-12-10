@@ -17,8 +17,14 @@ import { loginEnv, plainText, type AcpLoginRecipe, type AcpLoginView } from "@po
 
 import { CODEX_RECIPE_ID } from "./pin.js";
 
+/**
+ * The folder a space keeps its ChatGPT login in, relative to its harness state folder. Each run
+ * makes it its group's to write (profile.ts, `codexHomes`): Codex saves a refreshed login beside
+ * the link's target, with its lock file (#389).
+ */
+export const CODEX_LOGIN_DIR = "codex/login";
 /** Where a space keeps its ChatGPT login, relative to its harness state folder. */
-export const CODEX_LOGIN_STORE = "codex/login/auth.json";
+export const CODEX_LOGIN_STORE = `${CODEX_LOGIN_DIR}/auth.json`;
 /**
  * The space's persistent CODEX_HOME, relative to its harness state folder (profile.ts). Sign-out
  * empties it: its log database holds token-shaped strings (spike 3; review M3).
@@ -75,7 +81,8 @@ export function codexLoginRecipe(o: { node: string }): AcpLoginRecipe {
     hosts: CODEX_LOGIN_HOSTS,
     file: `${LOGIN_CODEX_HOME}/auth.json`,
     store: CODEX_LOGIN_STORE,
-    signOutRemoves: [CODEX_HOME_STATE],
+    // The store folder too: runs leave Codex's lock there, and a refresh cut short its temp file.
+    signOutRemoves: [CODEX_HOME_STATE, CODEX_LOGIN_DIR],
     command: ({ bin, home, proxyUrl }) => ({
       bin: "/bin/sh",
       args: ["-c", LOGIN_SCRIPT, o.node, codexCliOf(bin), "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth"],

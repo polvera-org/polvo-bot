@@ -515,3 +515,62 @@ describe("Postgres on request", () => {
     closeSync(reader);
   });
 });
+
+describe("the check host's mirror follows the default branch", () => {
+  // setup.sh (at setup) and polvo-checks (at each mirror fetch) point the mirror's HEAD at
+  // origin's default branch, the current version branch, which moves with every release. The
+  // block between the markers is run here as it is in each script, with the user switch stubbed.
+  // The check host is Linux, where coreutils' `timeout` runs for real; macOS has none (the macOS
+  // script tests run this file too), so there alone it is stood in for by a plain call.
+  const tmp = mkdtempSync(path.join(tmpdir(), "mirror-head-"));
+  after(() => rmSync(tmp, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const block = (file) => {
+    const text = readFileSync(new URL(`../deploy/checks/${file}`, import.meta.url), "utf8");
+    const m = text.match(/# >>> mirror HEAD\n([\s\S]*?)# <<< mirror HEAD\n/);
+    assert.ok(m, `${file}: no mirror HEAD block`);
+    return m[1];
+  };
+  let n = 0;
+  function mirror(originUrl) {
+    const dir = path.join(tmp, `m${n++}`);
+    const origin = path.join(dir, "origin");
+    execFileSync("git", ["init", "-q", "-b", "main", origin]);
+    git(origin, "-c", "user.email=ci@example.invalid", "-c", "user.name=ci", "-c", "commit.gpgsign=false",
+      "commit", "-q",
+      "--allow-empty", "-m", "one");
+    git(origin, "branch", "v0.6.0");
+    git(origin, "symbolic-ref", "HEAD", "refs/heads/v0.6.0");
+    const bare = path.join(dir, "mirror.git");
+    execFileSync("git", ["init", "-q", "--bare", bare]);
+    git(bare, "remote", "add", "origin", originUrl ?? origin);
+    git(bare, "symbolic-ref", "HEAD", "refs/heads/dev");
+    return { dir, bare };
+  }
+  const run = (file, dir) =>
+    execFileSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\nas() { shift; "$@"; }\nas_user() { shift; "$@"; }\n` +
+          `command -v timeout >/dev/null || timeout() { shift; "$@"; }\n` +
+          `BASE=${JSON.stringify(dir)}\nfetch_user=me\n${block(file)}`,
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+  for (const file of ["setup.sh", "polvo-checks"]) {
+    test(`${file}: the mirror's HEAD becomes origin's default branch`, () => {
+      const { dir, bare } = mirror();
+      run(file, dir);
+      assert.equal(git(bare, "symbolic-ref", "HEAD"), "refs/heads/v0.6.0");
+    });
+
+    test(`${file}: origin unreachable: HEAD is kept, with a warning, and the script goes on`, () => {
+      const { dir, bare } = mirror(path.join(tmp, "nowhere"));
+      const out = run(file, dir);
+      assert.match(out, /warning: origin's default branch is unknown/);
+      assert.equal(git(bare, "symbolic-ref", "HEAD"), "refs/heads/dev");
+    });
+  }
+});

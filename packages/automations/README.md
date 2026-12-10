@@ -310,8 +310,19 @@ stays off.
 In a bundled graph an agent is written by key (`"agentId": "agent:research/editor"`). On install
 the keys become ids through `deps.bundleDeps`, which `apps/api` provides to install the bundled
 agents and skills the automation lists. Without it, agents already in the space are matched by
-their source key. `previewUpdate` installs nothing: it only matches agents already in the space
-by source key, so a missing or deleted agent stays a key in the incoming graph.
+their source key, oldest first (as the API's install picks one). `previewUpdate` installs nothing:
+it asks `bundleDeps` with `install: false`, which finds the agents an install would use and writes
+nothing, so a missing or deleted agent stays a key in the incoming graph.
+
+An agent the owner deleted is never created again by an install, an update, a reset, a change of
+an instance's parameters or a plugin switched on (#100): only the owner's own add from the Market
+brings it back. `bundleDeps` names such agents in `deleted` (key to name) and leaves their keys
+without an id. When a step of the rendered graph needs one, the write throws `agent_deleted`
+(`deletedAgentsMessage`: who, and "Add it again from the Market first") before anything is
+written. A plugin switched on still installs its `installOnEnable` copy, off, with the key left
+in the step, which then reads "The agent it should ask no longer exists". A plugin's own step with
+an `agentId` (GitHub's review and fix) gets the same check on save as `core.prompt_agent`, so an
+automation that names a deleted agent cannot be switched on.
 
 `"main"` (`MAIN_AGENT_REF`) is not a key: it is never swapped, so the installed graph is the same
 in every space. When a prompt step holds it, `BundleDepsRequest.mainAgent` is true (`asksMainAgent`):

@@ -113,6 +113,7 @@ interface CredentialStore {
 
   withSecret(space, id, fn: (s: SecretValue) => Promise<T>): Promise<T>;   // THE decrypt path
   withGitAuth(space, id, fn: (a: GitAuth) => Promise<T>): Promise<T>;      // clone, fetch, push
+  withProxyAuth(space, id, host, fn: (a: ProxyAuth) => void): Promise<void>; // credential proxy, one request
   pluginSecrets(space, pluginId): PluginSecrets;                            // createKernel({ secrets })
   toolSecrets(space, pluginId, granted: string[] | "plugin_slots"): PluginSecrets;  // ToolCallContext.secrets
   checkGrant(space, { pluginId, slots, granted }): Promise<GrantCheck>;     // pipeline step 2
@@ -128,6 +129,11 @@ interface CredentialStore {
 - `checkGrant` resolves a tool's `credentialSlots` to credential ids and answers
   `{ ok: true, credentialIds, unset }` or `{ ok: false, missing, unset }`. `missing` names slots,
   never values. An unset slot is not a refusal; the tool fails on `use` if it needs it.
+- `withProxyAuth` (#330) re-reads the row on every call and checks before it decrypts: a plugin's
+  key, or one whose secret is not one header value (`basic`, an SSH key), is `wrong_type`; a host
+  the key's `allowedHosts` does not name (or no list) is `host_not_allowed`. After the decrypt it
+  checks the host again on the row it opened. `fn` gets `authorization: Bearer <key>` for one
+  request and returns nothing.
 - `toolSecrets(..., granted)`: `has` is false and `use` throws `CredentialNotGrantedError` for a
   slot whose credential is not granted. `"plugin_slots"` grants the plugin's own slots (a tool node).
 - Every write reloads the space's values into the redactor. Call `loadSpace` when a space opens.
@@ -216,10 +222,19 @@ describeRefusal(refusal, timezone, { estimated? }) -> "The space's weekly budget
   every turn re-reads the running character count ÷ 4, output = assistant characters ÷ 4, × price
   × the plugin's estimate factor; `estimated: true`). A model without a price uses the most
   expensive price the harness lists; a harness with no prices uses `FALLBACK_PRICE` ($15/$75 per
-  MTok). Every conversion rounds up. `snapshot().estimated` is the label to carry to `usage`
-  events, `runs.cost_estimated` and the report.
+  MTok). Every conversion rounds up. Until the harness shows the model at work (any event but
+  `conversation` and `error`), the `engine` tier counts 0 tokens: a run refused or failed before
+  it started costs nothing. `snapshot().estimated` is the label to carry to `usage` events,
+  `runs.cost_estimated` and the report. `snapshot().tier` says which tier the figure came from;
+  the usage tier is `requests` while only `usage` deltas (one per model request) have come, and
+  `tokens` once the harness sends its `total`, which replaces them.
 - **Run meter**: own + tool + delegated; fires `onCap` once with `BUDGET_END`, `onWarn` once at
-  80 %. Cost never goes down within a run.
+  80 %. `setOwn(microusd, estimated, tier)` ranks the sources `engine` < `requests` < `tokens` <
+  `reported`: a
+  better source replaces the run's own figure, lower or not; the same or a worse source only raises
+  it (a fresh-chat retry's new estimator on top of the first attempt's figure). A cap once reached
+  stays reached. `addDelegated` takes a negative change too: when a child's figure comes in lower,
+  the difference is taken off its ancestors (live meters stop at 0).
 - **Billing mode** (`src/budget/billing.ts`). Each harness plugin has a Billing setting, shown on
   its page in Settings › Plugins, as `Harness.billing`. Default and when unset: **pay per use**
   (`metered`), which works as everything above says. With **subscription**:
@@ -259,7 +274,7 @@ egressPolicy({ runId, network: "off" | "on", modelHosts, extraAllow? }): EgressP
 normalizeHostPattern(raw): string | null             // a host name or *.domain, normalized; null if neither
 ```
 
-Per CONNECT: a live run token in `Proxy-Authorization` (Basic `polvo:<token>` or Bearer), else 407;
+Per CONNECT: a live egress token in `Proxy-Authorization` (Basic `polvo:<token>` or Bearer), else 407;
 an allowed port, else 403; the name passes the policy (network off: `modelHosts` plus
 `POLVO_EGRESS_ALLOW`, `*.domain` for subdomains; network on: any name), and LAN or tailnet names
 (`localhost`, `*.local`, `*.internal`, `*.ts.net`, single labels, …) are refused in both modes;
@@ -275,6 +290,45 @@ nftables rule of `deploy/workspace/polvo.nft` that drops the harness users' traf
 4421 and 4422. On a Mac with `POLVO_ISOLATION=none` there is no such rule and no separate user: a
 harness that ignores `HTTPS_PROXY`, or a `curl --noproxy '*'` inside it, reaches the network
 directly. Starting the proxy there only exercises the code path; it is not a boundary.
+
+### Credential proxy (`src/egress/model-proxy.ts`, #330)
+
+An inference key granted to an agent (OpenRouter, OpenAI: `matchCredentialProxyProvider` and
+`CREDENTIAL_PROXY_SPECS` in `@polvo/base`) is attached host-side by the model proxy's listener on
+`127.0.0.1:4423` (`POLVO_MODEL_PROXY_PORT`); the run never holds it. The harnesses' own model grants
+(S-01, `polvo-run-…` tokens) stay on the root paths (`/v1/messages`, `/v1/chat/completions`,
+`/v1/responses`). A key's grant is mounted under `/cred/<grantId>/…`, and a second allowed domain
+under `/cred/<grantId>/@<host>/…`; `<grantId>` is 16 random hex characters and its token is
+`polvo-cred-<64 hex>`, bound to it.
+
+| Run env | Value |
+| --- | --- |
+| `OPENROUTER_BASE_URL`, `OPENROUTER_API_BASE` / `OPENAI_BASE_URL`, `OPENAI_API_BASE` | `http://127.0.0.1:<port>/cred/<grantId>/v1` |
+| `OPENROUTER_API_KEY` / `OPENAI_API_KEY` | the grant's `polvo-cred-…` token |
+
+Per request: the grant id and token (SHA-256, `timingSafeEqual`); no `..`, `%2e`, `%2f`, `\`, NUL
+or absolute URI; `withProxyAuth` for the host; `isProxyRouteAllowed` (account paths always refused
+with 403, then the key's `config.proxy.allowedRoutes` or the provider's defaults); the caps of
+`CREDENTIAL_PROXY_DEFAULTS` unless the key's `config.proxy` sets its own (200 requests a run, 60 a
+minute, 8 at a time, 32 MiB bodies, an optional OpenRouter spend cap); then the S-01 upstream rules
+(`https`, DNS once, public addresses only, pinned lookup, client auth headers dropped). Redirects are
+never followed. OpenRouter's `usage.cost` (JSON and SSE) goes to `RunMeter.addTool` and the run's
+`tool_cost_microusd`; a billed answer whose cost was not read reaches `onUsage` with a null cost
+(the chat says so once per key; a key with a spend cap then refuses). Each decision is an
+`EgressDecision` (`run_egress`); the first use per run, key and host is a `credential.proxy_use`
+audit row.
+
+`src/runs/credential-proxy.ts` issues a run's grants in `buildRequest` (`grantRunCredentials`):
+the keys of `scope.grants.credentials`, newest per provider, minus providers whose variables the
+harness keeps (`Harness.reservedEnv`) or the run's env already sets; never for an untrusted run or
+a short ask; nothing when the proxy is down. The variables go into the run's env but not its
+`extraEnv`, so a helper gets its own grant's, not its caller's. `req.credentialProxy` names the
+proxy for a sandbox's port forward; `runContext` gets one line per key (`proxiedKeysBlock`).
+`closeNetwork` revokes them (before a fresh-chat retry too): tokens refused at once, an OpenRouter
+answer in flight still read for its cost for at most `CREDENTIAL_REVOKE_GRACE_MS`, which the run's
+end waits for (`Active.credentialsSettled`) before its last checkpoint. `POLVO_MODEL_PROXY=off`
+still starts the listener for `/cred/…`. Which runs get it, and the residual risks:
+[docs/security.md](../../docs/security.md#the-credential-proxy-an-inference-key-used-never-held).
 
 ### Decisions made in implementation
 
@@ -305,7 +359,7 @@ directly. Starting the proxy there only exercises the code path; it is not a bou
 - Run start: `budget.planRun` (refusal → refuse with `describeRefusal`), `createRunMeter({ capMicrousd })`,
   `createCostEstimator({ models, model, estimateFactor })`, `seed` the prompt, instructions,
   context and skills; on every `HarnessEvent`: `estimator.observe`, then `meter.setOwn(snapshot.costMicrousd,
-snapshot.estimated)`; on `onCap` stop the harness and end with `BUDGET_END`. Pass
+  snapshot.estimated, snapshot.tier)`; on `onCap` stop the harness and end with `BUDGET_END`. Pass
   `RunLimits.maxCostMicrousd = plan.capMicrousd` for harnesses with `hardBudget`.
 - Run start and end: `redactor.refreshDotenv(checkoutPath)`.
 - Tool pipeline: step 2 `credentials.checkGrant`, step 4 `budget.check`, step 5
@@ -400,12 +454,14 @@ session outside any thread. Either way:
    of it changes. A delegated helper (`parent` + `shareParentWorkdir`) takes no slot and starts at
    once in its parent's slot, with exactly the parent's extra environment; if the parent has ended
    it ends `cancelled` / `parent`. The slot is freed in the `finally` of the run's task.
-   The harness gets `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and what each env
-   provider returns (`addEnvProvider`; a provider that throws adds nothing).
+   The harness gets `POLVO_RUN_ID`, `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and
+   what each env provider returns (`addEnvProvider`; a provider that throws adds nothing).
 5. `execute`: `budget.planRun` (a refusal ends the run `capped` / `budget` with the plain
    sentence), working folder (below), the run lease on the folder, meter, estimator, watchdog, a
-   64-hex run token for the MCP proxy and the egress proxy, then `harness.start` or
-   `harness.resume` when the segment has a conversation id.
+   64-hex run token for the MCP proxy, then `harness.start` or `harness.resume` when the segment
+   has a conversation id. Under isolation, `buildRequest` grants the egress proxy a separate
+   64-hex token for each attempt and puts it in `HTTPS_PROXY`. It is never the MCP token: every
+   process of the run can read `HTTPS_PROXY`, so that token opens the network and nothing else.
 6. Harness events are mapped to run events, cost is observed on every event, `usage` is emitted
    at most every `usageEveryMs`, and the run row is checkpointed every `checkpointEveryMs`.
 
@@ -429,8 +485,9 @@ extra environment the harness got), `onSlot(fn)`, `capacity()` (`{ max, running,
 
 `finalize`, in order: abort the run's signal and revoke its lease on its copy, so no new leased
 action starts (`workspaces.revokeLease`); extensions' `onRunEnding`; kill the process group; revoke
-the run token;
-drop held calls; cancel the run's pending approvals (`approval.resolved cancelled`);
+the run token; drop held calls; close the browser the run left open and remove its socket dir, as
+the run user (`closeRunBrowser`, which needs no token; not for a helper: its browser is its
+caller's); cancel the run's pending approvals (`approval.resolved cancelled`);
 **`foldAgentCommits` while still holding the lease** (`notice commits_folded`); read the diff stat
 for the report; commit agent memory; final `usage`; `report`; terminal `run.status`; `finishRun`
 (compare-and-set on an active row); release the lease; refresh presence; `run.finished`.

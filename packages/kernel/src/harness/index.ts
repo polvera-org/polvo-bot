@@ -6,6 +6,7 @@
 
 export {
   AGENT_BIN_DIR,
+  browserSocketDir,
   buildHarnessEnv,
   type ComputerEnvOptions,
   type HarnessEnvOptions,

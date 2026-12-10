@@ -802,7 +802,7 @@ export function createKernel(deps: KernelDeps): Kernel {
       ledger.clear(spaceId);
     },
 
-    async enable(spaceId, pluginId) {
+    async enable(spaceId, pluginId, o = {}) {
       assertUsable();
       const state = stateOf(spaceId);
       await locked(state, async () => {
@@ -819,7 +819,7 @@ export function createKernel(deps: KernelDeps): Kernel {
           await save(state, slot);
         }
         if (!(await startPlugin(state, slot))) return;
-        events.emit("plugin.enabled", { spaceId, pluginId });
+        events.emit("plugin.enabled", { spaceId, pluginId, ...(o.by ? { by: { ...o.by } } : {}) });
         await startDependents(state, pluginId);
       });
     },

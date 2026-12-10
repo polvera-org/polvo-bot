@@ -1,6 +1,8 @@
 // What a run is given: its environment (design 8.4), the extensions' guides, its HOME and run
 // folder, and the request the harness starts from. `buildRequest` also decides the work-without-
-// asking gate (design 9.3) and the agent's computer (design 2) and opens the run's network.
+// asking gate (design 9.3) and the agent's computer (design 2) and opens the run's network, its
+// granted keys' credential proxy grants included (#394).
+import { randomBytes } from "node:crypto";
 import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -24,6 +26,7 @@ import { egressPolicy } from "../egress/index.js";
 import type { RunScope } from "../tools/scope.js";
 import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
+import { NO_CREDENTIAL_PROXY, grantRunCredentials } from "./credential-proxy.js";
 import type { Active, BuiltRequest, RequestInput, RunCtx, RunOps } from "./ctx.js";
 import { ensureHarnessState } from "./harness-state.js";
 import {
@@ -58,6 +61,8 @@ export function createRequestOps(
     }
     const slot = a.slot!;
     const extra: Record<string, string> = {
+      // The browser's socket dir is per run (#373): the run's end closes what is in it.
+      POLVO_RUN_ID: a.run.id,
       POLVO_RUN_SLOT: String(slot),
       POLVO_PORT_BASE: String(portBaseOf(slot)),
     };
@@ -436,6 +441,7 @@ export function createRequestOps(
         autonomy: gate,
         refused: refusedMessage(claimed.why, x.harness.name),
         computerReason: null,
+        credentialsSettled: () => Promise.resolve(),
       };
     }
     const autonomy = claimed.autonomy;
@@ -475,8 +481,12 @@ export function createRequestOps(
       let proxyUrl: string | undefined;
       if (deps.egress && config.isolation !== "none") {
         const egress = deps.egress;
+        // A token of the grant's own (#485): the proxy URL is in the env of every process of the
+        // run, so it must open the network and nothing else, never the run's polvo tools token
+        // (`req.mcp.token`), which only the harness's MCP client holds.
+        const token = randomBytes(32).toString("hex");
         egress.grant(
-          x.token,
+          token,
           egressPolicy({
             runId: x.runId,
             network,
@@ -486,9 +496,9 @@ export function createRequestOps(
             extraAllow: config.egressAllow,
           }),
         );
-        proxyUrl = egress.proxyUrl(x.token);
+        proxyUrl = egress.proxyUrl(token);
         closeNetwork = () => {
-          egress.revoke(x.token);
+          egress.revoke(token);
           closeModel();
         };
       }
@@ -515,6 +525,27 @@ export function createRequestOps(
         }
       }
 
+      // Granted keys (#394): through the credential proxy only, never for an untrusted run or a
+      // short ask. Its variables are the run's own, never in `extraEnv`, which a helper takes over:
+      // a helper gets the keys of its own (narrowed) grant, from its own call here. Network off
+      // or on: the loopback proxy is the only way to the key's domains then (owner's decision).
+      const creds =
+        untrusted || x.summary || !x.credentials
+          ? NO_CREDENTIAL_PROXY
+          : await grantRunCredentials({
+              ...x.credentials,
+              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log, space,
+              runId: x.runId, agentId: a.agent.id, redact: (text) => redactor.redact(text),
+              reserved: [...(x.harness.reservedEnv ?? []), ...Object.keys(x.extraEnv ?? {})],
+            });
+      if (creds.url) req.credentialProxy = { url: creds.url };
+      const closeBefore = closeNetwork;
+      closeNetwork = () => {
+        creds.revoke();
+        closeBefore();
+      };
+      const extra = { ...x.extraEnv, ...creds.env };
+
       req.network = network === "on";
       req.env = buildHarnessEnv({
         home,
@@ -525,7 +556,7 @@ export function createRequestOps(
         ...(computer
           ? { computer: { gitUser: await c.ops.gitUserOf(space, a.agent), broker } }
           : {}),
-        ...(x.extraEnv ? { extra: x.extraEnv } : {}),
+        ...(Object.keys(extra).length > 0 ? { extra } : {}),
       });
       // Instructions: the same bytes on every run of the session (the system prompt, cached).
       // Context: what changes per run (the time, the memory index, a carried summary, the
@@ -568,8 +599,9 @@ export function createRequestOps(
             ...indexes,
             // On the box grant, as the tools it says are not offered (`hiddenFromComputer`).
             ...(computer?.box ? { computer: true } : {}),
+            proxiedKeys: creds.keys,
           });
-      return { req, closeNetwork, autonomy, refused: null, computerReason };
+      return { req, closeNetwork, autonomy, refused: null, computerReason, credentialsSettled: () => creds.settled() };
     } catch (err) {
       closeNetwork();
       throw err;

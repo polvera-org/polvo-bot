@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -158,6 +159,8 @@ case $1 in
         case "$*" in
           *verify*) if [ -f "$S/verify-fail" ] && [ "$(grep -c '^POLVO_VERSION=0.9.0' "$STUB_DIR_ENV" 2>/dev/null)" != 0 ]; then echo "FAIL a pool uid reached 1.1.1.1:443"; exit 1; fi; echo "ok  every wall"; exit 0 ;;
           *pg_dump*) printf 'PGDMP-stub'; exit 0 ;;
+          # The dump's table of contents: $S/pg-list, when a test writes one (its space schemas).
+          *"pg_restore --list"*) cat >/dev/null; cat "$S/pg-list" 2>/dev/null; exit 0 ;;
           *db-backup*) exit 0 ;;
           *"select count"* | *db-user-count*)
             if [ -f "$S/accounts-fail" ]; then cat "$S/accounts-fail" >&2; exit 2; fi
@@ -248,9 +251,12 @@ case $1 in
         exit 0 ;;
       *"-C /var/lib/polvo/tmp/db-backup."*)
         # What polvo db-backup leaves in the volume's tmp/, as tar streams it out.
-        d="$S/sqlite-copy"; rm -rf "$d"; mkdir -p "$d/spaces"
+        # $S/sqlite-no-spaces: a copy without spaces/ (a database with no space, or a format change).
+        d="$S/sqlite-copy"; rm -rf "$d"; mkdir -p "$d"
         echo '{}' >"$d/manifest.json"; printf 'SQLite format 3' >"$d/polvo.db"
-        printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
+        if [ ! -f "$S/sqlite-no-spaces" ]; then
+          mkdir -p "$d/spaces"; printf 'SQLite format 3' >"$d/spaces/space_0123456789abcdef0123456789abcdef.db"
+        fi
         COPYFILE_DISABLE=1 tar -cf - -C "$d" .; exit 0 ;;
       *"--entrypoint sh"*"tar --extract --file - --no-same-owner"*)
         # restore.sh staging the SQLite copy: its own script, run for real over $S/volume with the
@@ -263,13 +269,26 @@ case $1 in
         case $script in *"stat -c"*) echo "stub: the staging script's owner lookup changed" >&2; exit 99 ;; esac
         umask 022
         sh -c "$script" sh "$S/volume${"${d#/var/lib/polvo}"}"; exit ;;
-      *"--entrypoint sh"*"find /var/lib/polvo -mindepth 1"*)
-        # restore.sh replacing the volume's contents: its own script, run for real over $S/volume.
-        script=""; prev=""
-        for a in "$@"; do [ "$prev" = -c ] && [ -z "$script" ] && script=$a; prev=$a; done
+      *"--entrypoint sh"*"find /var/lib/polvo -mindepth 1"* | *"--entrypoint sh"*"tar --create"*)
+        # restore.sh replacing the volume's contents, or backup.sh archiving the user data: its own
+        # script and arguments, run for real over $S/volume.
+        script=""; prev=""; args=()
+        for a in "$@"; do
+          if [ -n "$script" ]; then args+=("$a"); elif [ "$prev" = -c ]; then script=$a; fi
+          prev=$a
+        done
         mkdir -p "$S/volume"
-        script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g")
-        sh -c "$script"; exit ;;
+        # Only root may give a folder to root: here it stays this user's.
+        script=$(printf '%s' "$script" | sed -e "s|/var/lib/polvo|$S/volume|g" -e 's|chown 0:0 |: chown 0:0 |g')
+        # The container's tar is GNU tar, and the archive step uses its options. Where this
+        # machine's tar is another (bsdtar on a Mac), its GNU tar (gtar) runs that step (#475).
+        case $script in *"tar --create"*)
+          if ! tar --version 2>/dev/null | grep -q 'GNU tar'; then
+            command -v gtar >/dev/null || { echo "stub: the archive step needs GNU tar, as in the container; this machine has neither GNU tar nor gtar" >&2; exit 99; }
+            PATH=$S/gnu-tar:$PATH
+          fi ;;
+        esac
+        sh -c "$script" "${"${args[@]}"}"; exit ;;
       *"--entrypoint rm"*)
         for a in "$@"; do d=$a; done
         # stage-rm-fail-once: the first removal of a staged copy fails (cut short, say).
@@ -353,6 +372,19 @@ case $2 in hw.memsize) echo 17179869184 ;; hw.ncpu) echo 8 ;; esac
 `,
 };
 
+/**
+ * `tar` for the archive step where this machine's tar is not GNU tar (#475): gtar, Homebrew's GNU
+ * tar on a Mac. That build has no xattr support (it needs Linux's lgetxattr; the container's has
+ * it) and says so once: that notice is about this machine, so it is dropped. Its other messages
+ * and its exit code are the script's to read.
+ */
+const GNU_TAR = String.raw`#!/bin/bash
+exec 3>&1
+gtar "$@" 2>&1 >&3 3>&- | grep -vE '^[^ :]*tar: (XATTR|POSIX ACL) support is not available$' >&2
+s=("${"${PIPESTATUS[@]}"}")
+exit "${"${s[0]}"}"
+`;
+
 const REAL_TOOLS = [
   "bash",
   "sh",
@@ -378,6 +410,8 @@ const REAL_TOOLS = [
   "shasum",
   "sha256sum",
   "tar",
+  // GNU tar on a Mac (Homebrew), for the archive step (#475).
+  "gtar",
   "df",
   "id",
   "dirname",
@@ -444,6 +478,8 @@ function world({
   if (compose || runtime === "podman")
     symlinkSync(path.join(brewable, "docker-compose"), path.join(bin, "docker-compose"));
   if (!brew) rmSync(path.join(bin, "brew"));
+  mkdirSync(path.join(state, "gnu-tar"));
+  writeFileSync(path.join(state, "gnu-tar", "tar"), GNU_TAR, { mode: 0o755 });
   writeFileSync(path.join(state, "mode"), mode);
   writeFileSync(path.join(state, "os"), os);
   writeFileSync(path.join(state, "log"), "");
@@ -1061,7 +1097,7 @@ test("M3: a release's own install.sh pins its digest, checks its built-in sums a
   const rel = release(w);
   const stamped = readFileSync(path.join(rel, "install.sh"), "utf8");
   assert.match(stamped, new RegExp(`^DEFAULT_DIGEST=${DIGEST}$`, "m"));
-  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){14}[0-9a-f]{64}:\S+"$/m);
+  assert.match(stamped, /^RELEASE_SUMS="([0-9a-f]{64}:\S+ ){16}[0-9a-f]{64}:\S+"$/m);
   const [p1, p2] = await ports();
   const r = run(w, ["--yes", "--no-open", "--port", String(p1), "--pages-port", String(p2)], {
     cmd: path.join(rel, "install.sh"),
@@ -2032,10 +2068,24 @@ test("backup: one 0600 archive, no secrets by default; --include-secrets adds ex
   const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
   assert.match(manifest, /^includes_secrets=no$/m);
   assert.match(manifest, /^master_key_fingerprint=[0-9a-f]{16}$/m);
+  // #342: the user data only, named one by one, read-only.
+  assert.match(
+    log(w),
+    /^docker run --rm --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 -c /m,
+  );
+  assert.match(log(w), / sh memory pages policy harness-state known_hosts scratch$/m);
+  assert.doesNotMatch(log(w), /--entrypoint tar .*--create/);
+  // --full: the whole volume, as before #342.
+  clearLog(w);
+  r = polvo(w, ["backup", path.join(w.base, "full.tar"), "--full"]);
+  assert.equal(r.code, 0, r.all);
   assert.match(
     log(w),
     /^docker run --rm --network none --entrypoint tar -v polvo-ws_data:\/var\/lib\/polvo:ro pgvector\/pgvector:0\.8\.0-pg17 --create --gzip --file - --numeric-owner --acls --xattrs --exclude=\.\/runs --exclude=\.\/tmp /m,
   );
+  r = polvo(w, ["backup", "--bogus"]);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /usage: polvo backup \[file\] \[--include-secrets\] \[--full\]/);
   const b = path.join(w.base, "b.tar");
   r = polvo(w, ["backup", b, "--include-secrets"]);
   assert.equal(r.code, 0, r.all);
@@ -2051,7 +2101,7 @@ test("backup: one 0600 archive, no secrets by default; --include-secrets adds ex
   assert.match(r.all, /holds CREDENTIALS_MASTER_KEY/);
 });
 
-test("M2: a default backup leaves out the agents' sign-in files; --include-secrets keeps them", async () => {
+test("M2: a full backup leaves out the agents' sign-in files; --include-secrets keeps them", async () => {
   const w = await installed();
   const vol = path.join(w.state, "volume");
   const signIns = [
@@ -2100,17 +2150,20 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
       .stdout.split("\n")
       .map((l) => l.replace(/^\.\//, "").replace(/\/$/, ""));
   const a = path.join(w.base, "a.tar");
-  let r = polvo(w, ["backup", a]);
+  let r = polvo(w, ["backup", a, "--full"]);
   assert.equal(r.code, 0, r.all);
   let names = inside(a);
   for (const f of [...signIns, ...toolHomes])
-    assert.ok(!names.includes(f), `${f} is in a default backup`);
+    assert.ok(!names.includes(f), `${f} is in a full backup without --include-secrets`);
   for (const f of kept) assert.ok(names.includes(f), `${f} is missing`);
   const manifest = spawnSync("tar", ["-xOf", a, "manifest"], { encoding: "utf8" }).stdout;
   assert.match(manifest, /^agent_sign_ins=left-out$/m);
+  // A full backup keeps the format restore.sh has always read (#342).
+  assert.match(manifest, /^format=polvo-volume-backup\/1$/m);
+  assert.match(manifest, /^scope=full$/m);
   assert.match(r.all, /treat it as sensitive/);
   const b = path.join(w.base, "b.tar");
-  r = polvo(w, ["backup", b, "--include-secrets"]);
+  r = polvo(w, ["backup", b, "--include-secrets", "--full"]);
   assert.equal(r.code, 0, r.all);
   names = inside(b);
   for (const f of signIns) assert.ok(names.includes(f), `${f} is missing with --include-secrets`);
@@ -2125,7 +2178,7 @@ test("M2: a default backup leaves out the agents' sign-in files; --include-secre
   );
 });
 
-test("#130: backups leave out the pull-request review caches; a restore works without them", async () => {
+test("#130: full backups leave out the pull-request review caches; a restore works without them", async () => {
   const w = await installed({ postgres: false });
   const vol = path.join(w.state, "volume");
   const cache = "untrusted-cache/0a1b2c/turbo/entry";
@@ -2142,8 +2195,8 @@ test("#130: backups leave out the pull-request review caches; a restore works wi
       .map((l) => l.replace(/^\.\//, "").replace(/\/$/, ""));
   const a = path.join(w.base, "a.tar");
   const b = path.join(w.base, "b.tar");
-  assert.equal(polvo(w, ["backup", a]).code, 0);
-  assert.equal(polvo(w, ["backup", b, "--include-secrets"]).code, 0);
+  assert.equal(polvo(w, ["backup", a, "--full"]).code, 0);
+  assert.equal(polvo(w, ["backup", b, "--include-secrets", "--full"]).code, 0);
   for (const file of [a, b]) {
     const names = inside(file);
     assert.deepEqual(
@@ -2161,6 +2214,484 @@ test("#130: backups leave out the pull-request review caches; a restore works wi
   assert.match(r.all, /data volume restored/);
   for (const f of kept) assert.ok(existsSync(path.join(vol, f)), `${f} was not restored`);
   assert.ok(!existsSync(path.join(vol, "untrusted-cache")), "a review cache outlived the restore");
+});
+
+/** The files (not folders) in a backup's data archive, without the leading ./, sorted. */
+const dataFiles = (file) =>
+  spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", file], { encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((l) => l && !l.endsWith("/"))
+    .map((l) => l.replace(/^\.\//, ""))
+    .sort();
+const manifestOf = (file) => spawnSync("tar", ["-xOf", file, "manifest"], { encoding: "utf8" }).stdout;
+/** Writes each file into the stub's data volume, its own path as its content. */
+function plant(w, files) {
+  for (const f of files) {
+    const p = path.join(w.state, "volume", f);
+    mkdirSync(path.dirname(p), { recursive: true });
+    writeFileSync(p, f);
+  }
+}
+/** The space the stub's SQLite copy holds (spaces/space_<LIVE>.db), and one it does not. */
+const LIVE = "0123456789abcdef0123456789abcdef";
+const GONE = "fedcba9876543210fedcba9876543210";
+/** #342: what a default backup keeps (the user data that cannot be rebuilt)... */
+const USER_DATA_FILES = [
+  `memory/${LIVE}/ori/notes.md`,
+  `memory/${LIVE}/shared/team.md`,
+  `pages/spaces/${LIVE}/site/v1/index.html`,
+  `policy/${LIVE}/permission-rules.json`,
+  `harness-state/${LIVE}/cursor/chats.json`,
+  "known_hosts",
+  `scratch/${LIVE}/s2/report.md`,
+  `scratch/${LIVE}/s2/app/src/main.rs`,
+  `checkouts/${LIVE}/s1/.polvo/attachments/m1/a.png`,
+];
+/** ...the build output and caches in scratch folders it leaves out... */
+const SCRATCH_BUILD_FILES = [
+  `scratch/${LIVE}/s2/app/node_modules/x/index.js`,
+  `scratch/${LIVE}/s2/app/target/debug/app`,
+  `scratch/${LIVE}/s2/.cache/pip/x`,
+  `scratch/${LIVE}/s2/.npm/_cacache/x`,
+  `scratch/${LIVE}/s2/.venv/bin/python`,
+  `scratch/${LIVE}/s2/py/__pycache__/m.pyc`,
+];
+/** ...and the rest it leaves out: rebuilt, fetched again, or about this disk only. */
+const LEFT_OUT_FILES = [
+  `agent-home/${LIVE}/agents/ori/app/target/debug/app`,
+  `agent-home/${LIVE}/agents/ori/app/node_modules/x/index.js`,
+  `agent-home/${LIVE}/agents/ori/download.zip`,
+  `agent-home/${LIVE}/.cache/pip/x`,
+  `agent-home/${LIVE}/.npm/_cacache/x`,
+  `agent-home/${LIVE}/.rustup/toolchains/x`,
+  `agent-home/${LIVE}/.claude/projects/x.jsonl`,
+  `checkouts/${LIVE}/s1/README.md`,
+  `repos/${LIVE}/w.git/HEAD`,
+  "untrusted-cache/0a1b2c/turbo/x",
+  "untrusted/r1/home/x",
+  "runs/r1/x",
+  "tools/polvo-site/bin/polvo-site",
+  "harness-login/l1/x",
+  "ops/upgrade/request.json",
+  "pages/staging/u1/x",
+  "held-uids.jsonl",
+];
+const orphanedDirs = (w) => readdirSync(path.join(w.state, "volume")).filter((f) => f.startsWith("orphaned-before-restore-"));
+
+test("#342: a default backup holds the database and the user data only; build output, caches, agent homes, checkouts and mirrors are left out", async () => {
+  const w = await installed();
+  plant(w, [...USER_DATA_FILES, ...SCRATCH_BUILD_FILES, ...LEFT_OUT_FILES]);
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  assert.deepEqual(members(a), ["data.tar.gz", "db.dump", "manifest"]);
+  assert.deepEqual(dataFiles(a), [...USER_DATA_FILES].sort());
+  const manifest = manifestOf(a);
+  assert.match(manifest, /^format=polvo-volume-backup\/2$/m);
+  assert.match(manifest, /^scope=data$/m);
+  // Hard links are stored as the files they are (a restore refuses a link entry).
+  assert.match(log(w), /--hard-dereference/);
+  // An attachments folder reached through a link is not followed.
+  const vol = path.join(w.state, "volume");
+  mkdirSync(path.join(vol, "elsewhere/attachments"), { recursive: true });
+  writeFileSync(path.join(vol, "elsewhere/attachments/secret"), "x");
+  mkdirSync(path.join(vol, `checkouts/${LIVE}/s4`), { recursive: true });
+  symlinkSync(path.join(vol, "elsewhere"), path.join(vol, `checkouts/${LIVE}/s4/.polvo`));
+  const linked = path.join(w.base, "linked.tar");
+  assert.equal(polvo(w, ["backup", linked]).code, 0);
+  assert.deepEqual(dataFiles(linked), [...USER_DATA_FILES].sort());
+  // --full keeps the rest, as before #342, but never a restore's leftovers.
+  plant(w, [`orphaned-before-restore-20260101T000000Z/agent-home/${GONE}/x`, "restore-stage.20260101T000000Z.1/memory/x"]);
+  const full = path.join(w.base, "full.tar");
+  assert.equal(polvo(w, ["backup", full, "--full"]).code, 0);
+  const inFull = dataFiles(full);
+  for (const f of [...USER_DATA_FILES, `agent-home/${LIVE}/agents/ori/app/target/debug/app`, `checkouts/${LIVE}/s1/README.md`, `repos/${LIVE}/w.git/HEAD`, "held-uids.jsonl"])
+    assert.ok(inFull.includes(f), `${f} is missing from a full backup`);
+  assert.deepEqual(inFull.filter((f) => /^(orphaned-before-restore-|restore-stage\.)/.test(f)), []);
+  // A new install has none of the user data yet: the backup works, its data archive empty.
+  for (const top of ["memory", "pages", "policy", "harness-state", "known_hosts", "scratch", "checkouts"])
+    rmSync(path.join(vol, top), { recursive: true });
+  const empty = path.join(w.base, "empty.tar");
+  r = polvo(w, ["backup", empty]);
+  assert.equal(r.code, 0, r.all);
+  assert.deepEqual(dataFiles(empty), []);
+});
+
+test("#342: restoring a default backup puts the database and the user data back and leaves agent homes, checkouts and mirrors as they are", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  const extra = [`checkouts/${LIVE}/s3/.polvo/attachments/m/c.png`, `checkouts/${LIVE}/s9/.polvo/attachments/m/d.png`];
+  plant(w, [...USER_DATA_FILES, ...SCRATCH_BUILD_FILES, ...LEFT_OUT_FILES, ...extra]);
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  // After the backup: memory changed and added to, a new page version, a new attachment, new
+  // build output, a new checkout, known_hosts gone, the checkout s9 removed, and in s3 an agent
+  // swapped .polvo for a link to a folder outside it.
+  writeFileSync(path.join(vol, `memory/${LIVE}/ori/notes.md`), "changed");
+  writeFileSync(path.join(vol, `checkouts/${LIVE}/s1/README.md`), "changed");
+  const laterData = [`memory/${LIVE}/ori/later.md`, `pages/spaces/${LIVE}/site/v2/index.html`, `checkouts/${LIVE}/s1/.polvo/attachments/m2/b.png`];
+  const laterRest = [`agent-home/${LIVE}/agents/ori/app/target/debug/app2`, `checkouts/${LIVE}/s5/x`];
+  plant(w, [...laterData, ...laterRest]);
+  rmSync(path.join(vol, "known_hosts"));
+  rmSync(path.join(vol, `checkouts/${LIVE}/s9`), { recursive: true });
+  rmSync(path.join(vol, `checkouts/${LIVE}/s3/.polvo`), { recursive: true });
+  mkdirSync(path.join(vol, "elsewhere"));
+  symlinkSync(path.join(vol, "elsewhere"), path.join(vol, `checkouts/${LIVE}/s3/.polvo`));
+  writeFileSync(path.join(w.state, "accounts"), "1\n");
+  const r = polvo(w, ["restore", a, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /Restored 2 database files/);
+  assert.match(r.all, /agent homes, checkouts, mirrors and the rest of the volume stay as they are/);
+  assert.doesNotMatch(r.all, /must be signed in again/);
+  // The user data is as it was at the backup, the attachments in their checkout included.
+  for (const f of USER_DATA_FILES)
+    assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} is not as it was at the backup`);
+  for (const f of laterData) assert.ok(!existsSync(path.join(vol, f)), `${f} outlived the restore`);
+  // Scratch folders are replaced like the rest of the user data: their build output goes.
+  for (const f of SCRATCH_BUILD_FILES) assert.ok(!existsSync(path.join(vol, f)), `${f} outlived the restore`);
+  // The rest of the volume is as it was before the restore, what came after the backup included
+  // (unfinished page uploads go with pages/).
+  for (const f of [...LEFT_OUT_FILES.filter((f) => !f.startsWith("pages/")), ...laterRest])
+    assert.ok(existsSync(path.join(vol, f)), `${f} was removed by the restore`);
+  assert.equal(readFileSync(path.join(vol, `checkouts/${LIVE}/s1/README.md`), "utf8"), "changed");
+  // Attachments whose checkout is gone, or reached through a link, are not written there: they
+  // are kept in the orphaned folder, root's alone.
+  assert.deepEqual(readdirSync(path.join(vol, "elsewhere")), []);
+  assert.ok(!existsSync(path.join(vol, `checkouts/${LIVE}/s9`)), "a removed checkout came back");
+  const [orph] = orphanedDirs(w);
+  assert.ok(orph, "no orphaned folder");
+  assert.equal(mode(path.join(vol, orph)), 0o700);
+  assert.ok(existsSync(path.join(vol, orph, `attachments/${LIVE}/s3/m/c.png`)));
+  assert.ok(existsSync(path.join(vol, orph, `attachments/${LIVE}/s9/m/d.png`)));
+  assert.match(r.all, new RegExp(`kept: attachments/${LIVE}/s9`));
+  assert.ok(!readdirSync(vol).some((f) => f.startsWith("restore-stage.")), "the staging folder was left");
+  // The safety backup taken first is of the same scope: it holds what the restore replaces.
+  const safety = spawnSync("/bin/sh", ["-c", `ls "$1"/backups/pre-restore-*.tar`, "sh", w.dir], { encoding: "utf8" }).stdout.trim();
+  assert.ok(safety, "no safety backup");
+  assert.match(manifestOf(safety), /^scope=data$/m);
+});
+
+test("#342: a default restore moves the folders of spaces the restored database does not have out of reach", async () => {
+  for (const postgres of [false, true]) {
+    const w = await installed({ postgres });
+    const vol = path.join(w.state, "volume");
+    // On Postgres the spaces are the dump's schemas (pg_restore --list).
+    writeFileSync(path.join(w.state, "pg-list"), `;\n; Archive created at x\n212; 2615 16386 SCHEMA - space_${LIVE} polvo\n`);
+    const gone = [`agent-home/${GONE}/.ssh/id_ed25519`, `repos/${GONE}/w.git/HEAD`, `checkouts/${GONE}/s/a.txt`];
+    const kept = [`agent-home/${LIVE}/notes.txt`, `repos/${LIVE}/w.git/HEAD`, `checkouts/${LIVE}/s/a.txt`, "agent-home/not-a-space/x"];
+    plant(w, [...gone, ...kept]);
+    const a = path.join(w.base, "a.tar");
+    assert.equal(polvo(w, ["backup", a]).code, 0);
+    const r = polvo(w, ["restore", a, "--yes"]);
+    assert.equal(r.code, 0, `${postgres}: ${r.all}`);
+    assert.match(r.all, /folders in repos\/, checkouts\/ and agent-home\/ of spaces the backup's database does not have/);
+    const [orph] = orphanedDirs(w);
+    assert.ok(orph, `${postgres}: no orphaned folder`);
+    assert.equal(mode(path.join(vol, orph)), 0o700);
+    for (const f of gone) {
+      assert.ok(!existsSync(path.join(vol, f)), `${postgres}: ${f} stayed in place`);
+      assert.ok(existsSync(path.join(vol, orph, f)), `${postgres}: ${f} is not in ${orph}`);
+    }
+    for (const f of kept) assert.ok(existsSync(path.join(vol, f)), `${postgres}: ${f} was moved`);
+    assert.match(r.all, new RegExp(`folders of spaces the restored database does not have, /var/lib/polvo/${orph}`));
+  }
+});
+
+test("#342: when the restored database lists no space, a default restore moves nothing aside and names what it left; a killed restore's stage folder goes", async () => {
+  for (const postgres of [false, true]) {
+    const w = await installed({ postgres });
+    const vol = path.join(w.state, "volume");
+    // Postgres: a table of contents without SCHEMA lines. SQLite: a copy without spaces/.
+    writeFileSync(path.join(w.state, "pg-list"), ";\n; Archive created at x\n3; 2615 16386 TABLE public user polvo\n");
+    writeFileSync(path.join(w.state, "sqlite-no-spaces"), "");
+    const left = [`agent-home/${GONE}/notes.txt`, `repos/${LIVE}/w.git/HEAD`, `checkouts/${GONE}/s/a.txt`];
+    plant(w, [...left, "restore-stage.20200101T000000Z.1/memory/x"]);
+    const a = path.join(w.base, "a.tar");
+    assert.equal(polvo(w, ["backup", a]).code, 0);
+    const r = polvo(w, ["restore", a, "--yes"]);
+    assert.equal(r.code, 0, `${postgres}: ${r.all}`);
+    for (const f of left) assert.ok(existsSync(path.join(vol, f)), `${postgres}: ${f} was moved`);
+    assert.deepEqual(orphanedDirs(w), [], `${postgres}: something was moved aside`);
+    assert.match(r.all, /the restored database lists no space, so nothing was moved aside/);
+    assert.match(r.all, /move them out of the volume by hand before you create a space/);
+    for (const f of [`agent-home/${GONE}`, `repos/${LIVE}`, `checkouts/${GONE}`])
+      assert.ok(r.all.includes(`left in place: ${f}`), `${postgres}: ${f} not named\n${r.all}`);
+    assert.ok(!readdirSync(vol).some((f) => f.startsWith("restore-stage.")), `${postgres}: a stage folder was left`);
+  }
+});
+
+test("#342: a default backup leaves out what a restore refuses (a fifo, a link in attachments or at the top) and says so; it still restores", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  plant(w, USER_DATA_FILES);
+  // What an agent can leave: a fifo in its memory, a link in a chat's attachments, a link at the
+  // top of the user data; a link inside memory is fine and kept.
+  assert.equal(spawnSync("mkfifo", [path.join(vol, `memory/${LIVE}/ori/pipe`)]).status, 0);
+  symlinkSync("/etc/passwd", path.join(vol, `checkouts/${LIVE}/s1/.polvo/attachments/m1/link`));
+  symlinkSync("notes.md", path.join(vol, `memory/${LIVE}/ori/alias.md`));
+  mkdirSync(path.join(vol, "elsewhere"));
+  rmSync(path.join(vol, "policy"), { recursive: true });
+  symlinkSync(path.join(vol, "elsewhere"), path.join(vol, "policy"), "dir");
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  for (const f of [`memory/${LIVE}/ori/pipe`, `checkouts/${LIVE}/s1/.polvo/attachments/m1/link`, "policy"])
+    assert.ok(r.all.includes(`left out ./${f}`), `${f} not named\n${r.all}`);
+  const names = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tvzf -`, "sh", a], { encoding: "utf8" }).stdout;
+  assert.match(names, /^l.* \.\/memory\/0123456789abcdef0123456789abcdef\/ori\/alias\.md -> notes\.md$/m);
+  assert.doesNotMatch(names, /pipe|attachments\/m1\/link|\.\/policy/);
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  for (const f of USER_DATA_FILES.filter((f) => !f.startsWith("policy/")))
+    assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} not restored`);
+  assert.equal(readlinkSync(path.join(vol, `memory/${LIVE}/ori/alias.md`)), "notes.md");
+});
+
+test("#342: a left-out name is printed on one line without control bytes; a file that cannot be read makes the backup say it is incomplete", async (t) => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  plant(w, USER_DATA_FILES);
+  // An agent's fifo whose name would move the cursor, set the title and forge a line.
+  const evil = "bad\u001b[2K\u001b]0;pwned\u0007\npolvo-backup: backup ok";
+  assert.equal(spawnSync("mkfifo", [path.join(vol, `memory/${LIVE}/ori`, evil)]).status, 0);
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  const lines = r.all.split("\n");
+  const named = lines.filter((l) => l.includes("WARN: left out"));
+  assert.equal(named.length, 1, r.all);
+  assert.equal(named[0], `polvo-backup: WARN: left out ./memory/${LIVE}/ori/bad[2K]0;pwned?polvo-backup: backup ok`);
+  const control = [...r.all].filter((c) => {
+    const n = c.codePointAt(0);
+    return (n < 0x20 && n !== 0x09 && n !== 0x0a) || n === 0x7f;
+  });
+  assert.deepEqual(control, [], "a control byte reached the terminal");
+  assert.ok(!lines.some((l) => l.trim() === "polvo-backup: backup ok"), "a line was forged");
+  assert.match(r.all, /^polvo-backup: backup ok: /m);
+  // A file tar cannot open (a run user's, unreadable here): the backup still ends with 0, so an
+  // upgrade goes on, but says it is incomplete and names the file. Root reads it anyway.
+  if (process.getuid?.() === 0) return t.skip("root reads a mode 000 file");
+  const locked = path.join(vol, `memory/${LIVE}/ori/locked.md`);
+  writeFileSync(locked, "x");
+  chmodSync(locked, 0o000);
+  r = polvo(w, ["backup", path.join(w.base, "b.tar")]);
+  chmodSync(locked, 0o600);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, new RegExp(`^polvo-backup: WARN: could not read: .*memory/${LIVE}/ori/locked\\.md: (Warning: )?Cannot open`, "m"));
+  assert.match(r.all, /^polvo-backup: WARN: backup INCOMPLETE: /m);
+  assert.doesNotMatch(r.all, /^polvo-backup: backup ok/m);
+  // A folder find cannot read (a run user's, unreadable here) loses all it holds: it is named the
+  // same way, on its own makes the backup incomplete, and the file inside is not in the archive.
+  const sealed = path.join(vol, `memory/${LIVE}/ori/sealed`);
+  mkdirSync(sealed);
+  writeFileSync(path.join(sealed, "inside.md"), "x");
+  chmodSync(sealed, 0o000);
+  const c = path.join(w.base, "c.tar");
+  r = polvo(w, ["backup", c]);
+  chmodSync(sealed, 0o700);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, new RegExp(`^polvo-backup: WARN: could not read: .*memory/${LIVE}/ori/sealed.*Permission denied`, "m"));
+  assert.doesNotMatch(r.all, /locked\.md/);
+  assert.match(r.all, /^polvo-backup: WARN: backup INCOMPLETE: /m);
+  assert.doesNotMatch(r.all, /^polvo-backup: backup ok/m);
+  assert.ok(!r.all.split("\n").some((l) => /Permission denied/.test(l) && !l.startsWith("polvo-backup: WARN: could not read: ")), r.all);
+  assert.ok(!dataFiles(c).includes(`memory/${LIVE}/ori/sealed/inside.md`), "the unreadable folder's file is in the archive");
+});
+
+/** This machine's GNU tar: `tar` on Linux, Homebrew's `gtar` on a Mac. */
+function gnuTar() {
+  for (const t of ["tar", "gtar"]) {
+    const p = path.join(realTools(), t);
+    if (/GNU tar/.test(spawnSync(p, ["--version"], { encoding: "utf8" }).stdout ?? "")) return p;
+  }
+  throw new Error("no GNU tar on this machine (tar or gtar)");
+}
+
+/**
+ * #475: a Mac's tools in the world's bin, ahead of the real ones. `tar` answers as bsdtar does and
+ * refuses the long options bsdtar 3.5 lacks (GNU tar's own); `find` refuses GNU find's own
+ * primaries; `gtar` is GNU tar as Homebrew builds it for macOS, without xattr support (it needs
+ * Linux's lgetxattr), which it says once. Anything else reaches this machine's tools.
+ */
+function asMac(w) {
+  const real = realTools();
+  const bin = (name, body) => writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
+  bin(
+    "tar",
+    String.raw`#!/bin/bash
+for a; do
+  case $a in
+    --version) echo "bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12 liblzma/5.4.3 bz2lib/1.0.8"; exit 0 ;;
+    --acls | --create | --exclude=* | --extract | --file | --files-from | --gzip | --list | --no-recursion | --no-same-owner | --no-same-permissions | --null | --numeric-owner | --same-permissions | --to-stdout | --verbose | --xattrs) ;;
+    --*) echo "tar: Option $a is not supported" >&2; exit 1 ;;
+  esac
+done
+exec "${real}/tar" "$@"
+`,
+  );
+  bin(
+    "find",
+    String.raw`#!/bin/bash
+for a; do
+  case $a in
+    -fprint | -fprint0 | -fprintf | -fls | -printf | -readable | -writable | -executable | -regextype | -ignore_readdir_race | -noignore_readdir_race | -warn | -nowarn | -files0-from | -wholename | -iwholename | -context)
+      echo "find: $a: unknown primary or operator" >&2; exit 1 ;;
+  esac
+done
+exec "${real}/find" "$@"
+`,
+  );
+  bin(
+    "gtar",
+    String.raw`#!/bin/bash
+for a; do [ "$a" = --xattrs ] && { echo "gtar: XATTR support is not available" >&2; break; }; done
+exec "${gnuTar()}" "$@"
+`,
+  );
+}
+
+test("#475: on a Mac (bsdtar and BSD find on the host) the default backup's archive step runs with GNU tar, as in the container, and holds what it holds on Linux", async () => {
+  const w = await installed({ postgres: false });
+  asMac(w);
+  const vol = path.join(w.state, "volume");
+  plant(w, [...USER_DATA_FILES, ...SCRATCH_BUILD_FILES, ...LEFT_OUT_FILES]);
+  assert.equal(spawnSync("mkfifo", [path.join(vol, `memory/${LIVE}/ori/pipe`)]).status, 0);
+  const a = path.join(w.base, "a.tar");
+  let r = polvo(w, ["backup", a]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /not supported|unknown primary|XATTR support/);
+  assert.match(r.all, new RegExp(`^polvo-backup: WARN: left out \\./memory/${LIVE}/ori/pipe$`, "m"));
+  assert.match(r.all, /^polvo-backup: backup ok: /m);
+  assert.deepEqual(members(a), ["data.tar.gz", "manifest", "sqlite.tar"]);
+  assert.deepEqual(dataFiles(a), [...USER_DATA_FILES].sort());
+  // The host's own tar reads it back.
+  writeFileSync(path.join(vol, `memory/${LIVE}/ori/notes.md`), "changed");
+  r = polvo(w, ["restore", a, "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  for (const f of USER_DATA_FILES) assert.equal(readFileSync(path.join(vol, f), "utf8"), f, `${f} not restored`);
+});
+
+test("#342: a full backup restores the whole volume as before, and its safety backup is full too", async () => {
+  const w = await installed({ postgres: false });
+  const vol = path.join(w.state, "volume");
+  plant(w, [...USER_DATA_FILES, `agent-home/${LIVE}/agents/ori/notes.txt`, `checkouts/${LIVE}/s1/README.md`]);
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a, "--full"]).code, 0);
+  plant(w, [`agent-home/${LIVE}/agents/ori/later.txt`]);
+  rmSync(path.join(vol, "checkouts"), { recursive: true });
+  writeFileSync(path.join(w.state, "accounts"), "1\n");
+  const r = polvo(w, ["restore", a, "--force", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /EMPTY the volume/);
+  for (const f of [...USER_DATA_FILES, `agent-home/${LIVE}/agents/ori/notes.txt`, `checkouts/${LIVE}/s1/README.md`])
+    assert.ok(existsSync(path.join(vol, f)), `${f} was not restored`);
+  assert.ok(!existsSync(path.join(vol, `agent-home/${LIVE}/agents/ori/later.txt`)), "a full restore kept a file the backup does not have");
+  const safety = spawnSync("/bin/sh", ["-c", `ls "$1"/backups/pre-restore-*.tar`, "sh", w.dir], { encoding: "utf8" }).stdout.trim();
+  assert.ok(safety, "no safety backup");
+  assert.match(manifestOf(safety), /^scope=full$/m);
+  assert.ok(dataFiles(safety).includes(`agent-home/${LIVE}/agents/ori/later.txt`), "the safety backup of a full restore is not full");
+});
+
+test("#342: restore refuses a default backup whose data archive holds more than the user data, a link, the volume's top, or a scope its format never has", async () => {
+  const w = await installed({ postgres: false });
+  plant(w, USER_DATA_FILES);
+  const a = path.join(w.base, "a.tar");
+  assert.equal(polvo(w, ["backup", a]).code, 0);
+  const list = ["manifest", "sqlite.tar", "data.tar.gz"];
+  /** The backup with its data archive packed from `build(inner)`, which returns tar's paths. */
+  const craft = (name, build) =>
+    repack(
+      w,
+      a,
+      name,
+      (d) => {
+        const inner = path.join(d, "inner");
+        mkdirSync(inner);
+        spawnSync("tar", ["-xzf", path.join(d, "data.tar.gz"), "-C", inner]);
+        const paths = build(inner);
+        const t = spawnSync("tar", ["-czf", path.join(d, "data.tar.gz"), "-C", inner, ...paths], {
+          env: { ...process.env, COPYFILE_DISABLE: "1" },
+        });
+        assert.equal(t.status, 0, t.stderr?.toString());
+      },
+      list,
+    );
+  const put = (inner, f, body = "x") => {
+    mkdirSync(path.dirname(path.join(inner, f)), { recursive: true });
+    writeFileSync(path.join(inner, f), body);
+  };
+  const cases = [
+    ["home", (i) => (put(i, `agent-home/${LIVE}/.bashrc`), ["./memory", "./agent-home"]), /holds "agent-home", which a backup of the database and user data does not have/],
+    ["checkout", (i) => (put(i, `checkouts/${LIVE}/s1/README.md`), ["./memory", `./checkouts/${LIVE}/s1/README.md`]), /holds "checkouts", which a backup of the database and user data does not have/],
+    ["top", () => ["."], /holds the volume's top folder/],
+    [
+      "top-link",
+      (i) => {
+        rmSync(path.join(i, "scratch"), { recursive: true, force: true });
+        symlinkSync("/etc", path.join(i, "scratch"));
+        return ["./memory", "./scratch"];
+      },
+      /holds a hard link, a device or a link where none belongs/,
+    ],
+    [
+      "hardlink",
+      (i) => {
+        put(i, "memory/h1");
+        spawnSync("ln", [path.join(i, "memory/h1"), path.join(i, "memory/h2")]);
+        return ["./memory"];
+      },
+      /holds a hard link, a device or a link where none belongs/,
+    ],
+    [
+      "attachment-link",
+      (i) => {
+        const d = path.join(i, `checkouts/${LIVE}/s1/.polvo/attachments`);
+        symlinkSync("/etc/passwd", path.join(d, "l"));
+        return ["./memory", `./checkouts/${LIVE}/s1/.polvo/attachments`];
+      },
+      /holds a hard link, a device or a link where none belongs/,
+    ],
+  ];
+  for (const [name, build, re] of cases) {
+    const r = polvo(w, ["restore", craft(name, build), "--yes"]);
+    assert.equal(r.code, 1, `${name}: ${r.all}`);
+    assert.match(r.all, re, name);
+  }
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+  const scope = (name, from, to) =>
+    repack(
+      w,
+      a,
+      name,
+      (d) => {
+        const m = path.join(d, "manifest");
+        writeFileSync(m, readFileSync(m, "utf8").replace(from, to));
+      },
+      list,
+    );
+  for (const [name, from, to] of [
+    ["full2", /^scope=data$/m, "scope=full"],
+    ["none2", /^scope=data\n/m, ""],
+    ["data1", /^format=polvo-volume-backup\/2$/m, "format=polvo-volume-backup/1"],
+  ]) {
+    const r = polvo(w, ["restore", scope(name, from, to), "--yes"]);
+    assert.equal(r.code, 1, `${name}: ${r.all}`);
+    assert.match(r.all, /which no polvo backup has; not using it/, name);
+  }
+  assert.doesNotMatch(log(w), /stop workspace test-db/);
+});
+
+test("#342: backup.sh and restore.sh name the same user data", () => {
+  const list = (f) => readFileSync(path.join(ROOT, "deploy/workspace", f), "utf8").match(/^USER_DATA="([^"]*)"$/m)?.[1];
+  assert.equal(list("backup.sh"), "memory pages policy harness-state known_hosts scratch");
+  assert.equal(list("restore.sh"), list("backup.sh"));
+});
+
+test("#342: the warnings before data is deleted point at polvo backup --full, which keeps all of it", () => {
+  const text = (f) => readFileSync(path.join(ROOT, "deploy/workspace", f), "utf8");
+  assert.match(text("install.sh"), /cannot be used again; a backup file made with polvo backup --full/);
+  assert.doesNotMatch(text("install.sh"), /made with polvo backup is the way to keep the data/);
+  assert.equal((text("polvo").match(/^Backups made with polvo backup are files and are not touched\. A default one holds the database and user data; to keep\nthe agent homes, checkouts and mirrors too, take polvo backup --full first\.$/gm) ?? []).length, 2);
 });
 
 test("restore: refuses onto an install with an account without --force; with --force backs it up first", async () => {
@@ -2329,7 +2860,7 @@ test("m6: an account count that fails for any reason but a missing table stops t
 test("SQLite backup: the database is copied by polvo db-backup, the data archive leaves db/ out", async () => {
   const w = await installed({ postgres: false });
   const vol = path.join(w.state, "volume");
-  for (const f of ["db/polvo.db", "db/spaces/space_0123456789abcdef0123456789abcdef.db", "db.before-restore-20260101T000000Z/polvo.db", "db-restore-copy.20260101T000000Z.1/polvo.db", "repos/s/w.git/HEAD"]) {
+  for (const f of ["db/polvo.db", "db/spaces/space_0123456789abcdef0123456789abcdef.db", "db.before-restore-20260101T000000Z/polvo.db", "db-restore-copy.20260101T000000Z.1/polvo.db", "memory/s/ori/notes.md"]) {
     mkdirSync(path.dirname(path.join(vol, f)), { recursive: true });
     writeFileSync(path.join(vol, f), "x");
   }
@@ -2351,7 +2882,7 @@ test("SQLite backup: the database is copied by polvo db-backup, the data archive
   const data = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" data.tar.gz | tar -tzf -`, "sh", a], {
     encoding: "utf8",
   }).stdout;
-  assert.match(data, /repos\/s\/w\.git\/HEAD/);
+  assert.match(data, /memory\/s\/ori\/notes\.md/);
   assert.doesNotMatch(data, /(^|\/)db(\.before-restore-[^/]*|-restore-copy\.[^/]*)?\/polvo\.db/m);
   const copied = spawnSync("/bin/sh", ["-c", `tar -xOf "$1" sqlite.tar | tar -tf -`, "sh", a], {
     encoding: "utf8",
@@ -2389,7 +2920,9 @@ test("SQLite restore: db-user-count guards an install in use; db-restore loads t
     l,
     /compose .* run --rm --no-deps -T workspace node \/opt\/polvo\/current\/apps\/api\/bin\/polvo\.mjs db-restore \/var\/lib\/polvo\/db-restore-copy\.\S+$/m,
   );
-  assert.match(l, /find \/var\/lib\/polvo -mindepth 1 -maxdepth 1 ! -name db ! -name "db\.before-restore-\*"/);
+  // #342: a default backup replaces the user data it holds, nothing else of the volume.
+  assert.match(l, /^docker run --rm -i --network none --entrypoint sh -v polvo-ws_data:\/var\/lib\/polvo \S+ -c /m);
+  assert.match(l, / sh data restore-stage\.\S+ orphaned-before-restore-\S+ memory pages policy harness-state known_hosts scratch -- 0123456789abcdef0123456789abcdef$/m);
   assert.match(r.all, /the database as it was, \/var\/lib\/polvo\/db\.before-restore-20261125T000000Z in the volume polvo-ws_data/);
   assert.ok(
     spawnSync("/bin/sh", ["-c", `ls ${w.dir}/backups/pre-restore-*.tar`]).status === 0,
@@ -2430,7 +2963,7 @@ test("#83: a SQLite backup restores, the one polvo upgrade takes first too, afte
   writeFileSync(path.join(w.state, "accounts"), "1\n");
   writeFileSync(path.join(w.state, "verify-fail"), "");
   r = polvo(w, ["upgrade", "0.9.0"]);
-  assert.equal(r.code, 1, r.all);
+  assert.equal(r.code, 12, r.all); // rolled back
   assert.match(r.all, /\(polvo restore --force\)/);
   rmSync(path.join(w.state, "verify-fail"));
   const first = pre(w);
@@ -2577,9 +3110,11 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
   const bad = polvo(w, ["upgrade", "0.9.0", "--digest", `sha256:a${"@".repeat(63)}`]);
   assert.equal(bad.code, 1, bad.all);
   assert.match(bad.all, /--digest is sha256:<64 hex>/);
+  plant(w, ["memory/0a1b/ori/notes.md", "agent-home/0a1b/agents/ori/app/target/debug/app"]);
   writeFileSync(path.join(w.state, "verify-fail"), "");
   const r = polvo(w, ["upgrade", "0.9.0"]);
-  assert.equal(r.code, 1, r.all);
+  // 12: the new version failed its checks; rolled back, and the old one runs, verified.
+  assert.equal(r.code, 12, r.all);
   assert.match(r.all, new RegExp(String.raw`rolling back to ${VERSION_RX}`));
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, VERSION);
   assert.ok(
@@ -2587,6 +3122,19 @@ test("upgrade: backup first; a failed wall check rolls back to the previous vers
       0,
   );
   rmSync(path.join(w.state, "verify-fail"));
+  // #342: that backup is the database and the user data, not the build output; restored, it brings
+  // the database back to before the migration.
+  const first = pre(w);
+  assert.match(manifestOf(first), /^scope=data$/m);
+  assert.deepEqual(members(first), ["data.tar.gz", "db.dump", "manifest"]);
+  assert.deepEqual(dataFiles(first), ["memory/0a1b/ori/notes.md"]);
+  writeFileSync(path.join(w.state, "accounts"), "1\n");
+  const before = log(w).length;
+  const back = polvo(w, ["restore", first, "--force", "--yes"]);
+  assert.equal(back.code, 0, back.all);
+  assert.match(back.all, /database restored/);
+  assert.match(log(w).slice(before), /compose .* exec -T db pg_restore -U polvo -d polvo --no-owner --exit-on-error --single-transaction$/m);
+  assert.ok(existsSync(path.join(w.state, "volume/agent-home/0a1b/agents/ori/app/target/debug/app")), "the restore removed build output");
   const ok = polvo(w, ["upgrade", "0.9.0"]);
   assert.equal(ok.code, 0, ok.all);
   const env = envOf(path.join(w.dir, ".env"));
@@ -2850,6 +3398,8 @@ function serverWorld({
     hostname: `#!/bin/bash\n[ "$1" = -I ] && cat "$STUB_STATE/addrs"\n`,
     getent: `#!/bin/bash\nprintf 'getent %s\\n' "$*" >>"$STUB_STATE/log"\n[ -f "$STUB_STATE/dns/$2" ] || exit 2\ncat "$STUB_STATE/dns/$2"\n`,
     df: `#!/bin/bash\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/vda1 209715200 1 $(cat "$STUB_STATE/df-kb") 1% /"\n`,
+    // $STUB_STATE/systemctl-fail: the next systemctl call with those arguments fails.
+    systemctl: `#!/bin/bash\nprintf 'systemctl %s\\n' "$*" >>"$STUB_STATE/log"\n[ "$(cat "$STUB_STATE/systemctl-fail" 2>/dev/null)" = "$*" ] && { echo "Failed to $1" >&2; exit 1; }\nexit 0\n`,
   };
   for (const [name, body] of Object.entries(stubs))
     writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
@@ -3636,6 +4186,33 @@ test("version_newer: install.sh's, polvo's and restore.sh's copies are the same,
   }
 });
 
+test("version_newer agrees with the app's compareVersions on the shared table (scripts/fixtures/version-order.json)", () => {
+  const ours = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8").match(/^version_newer\(\) \{\n[\s\S]*?\n\}\n/m)?.[0];
+  assert.ok(ours, "no version_newer in polvo");
+  const { cases } = JSON.parse(readFileSync(path.join(ROOT, "scripts/fixtures/version-order.json"), "utf8"));
+  assert.ok(cases.length > 20);
+  // One bash for the whole table: a line of 1 (newer) or 0 per case.
+  const script = `${ours}\n${cases.map((c) => `if version_newer ${JSON.stringify(c.a)} ${JSON.stringify(c.b)}; then echo 1; else echo 0; fi`).join("\n")}`;
+  const r = spawnSync("/bin/bash", ["-c", script], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    r.stdout.trim().split("\n").map((l, i) => `${cases[i].a} ${cases[i].b} ${l === "1"}`),
+    cases.map((c) => `${c.a} ${c.b} ${c.newer}`),
+  );
+});
+
+test("polvo has what Settings › Updates tells the owner to run: upgrade --branch/--sha and the polvo-update units", () => {
+  // apps/web's UpdatesSettings.tsx (cliFor, the stuck hints) and apps/api's update.routes.ts
+  // (cliOf) give these to an install; they must not drift from the CLI.
+  const text = readFileSync(path.join(ROOT, "deploy/workspace/polvo"), "utf8");
+  // The usage has one `polvo upgrade` line per form; the pre-release form names both flags.
+  const usage = text.match(/^#\s+polvo upgrade --branch .*$/m)?.[0];
+  assert.ok(usage, "no `polvo upgrade --branch` line in polvo's usage");
+  assert.match(usage, /--sha\b/);
+  for (const unit of ["polvo-update.path", "polvo-update.service"])
+    assert.ok(existsSync(path.join(ROOT, "deploy/workspace", unit)), `deploy/workspace/${unit} is missing`);
+});
+
 test("restore.sh's version_ge orders release candidates and the final release as polvo does", () => {
   const text = readFileSync(path.join(ROOT, "deploy/workspace/restore.sh"), "utf8");
   const fns = ["version_newer", "version_ge"].map((n) => {
@@ -3917,4 +4494,368 @@ test("S5: the user install is unchanged: the server flags are refused there, and
   const r = run(w, ["--yes", "--no-open"]);
   assert.equal(r.code, 2, r.all);
   assert.match(r.all, /do not run this as root or with sudo/);
+});
+
+// ── Pre-releases: prerelease-<version>, its signature, and the update helper ─────────────────
+
+/** The branch a pre-release build is of in these tests: newer than this clone's VERSION. */
+const PRE_XYZ = "9.0.0";
+/** A pre-release build of this clone at <name> (polvo optionally replaced), committed in a git repository of its own, as prerelease.yml makes it: { root, version, out }. */
+function preRelease(w, { name = "pre", polvoBody, n = 7, digest = DIGEST } = {}) {
+  const root = path.join(w.state, `${name}-clone`);
+  cpSync(path.join(ROOT, "deploy/workspace"), path.join(root, "deploy/workspace"), { recursive: true });
+  cpSync(path.join(ROOT, "deploy/sandcrab"), path.join(root, "deploy/sandcrab"), { recursive: true });
+  mkdirSync(path.join(root, "apps/api/src"), { recursive: true });
+  cpSync(path.join(ROOT, "apps/api/src/compose.ts"), path.join(root, "apps/api/src/compose.ts"));
+  if (polvoBody) writeFileSync(path.join(root, "deploy/workspace/polvo"), polvoBody, { mode: 0o755 });
+  const git = (...a) => {
+    const r = spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "build");
+  const version = `${PRE_XYZ}-pre.${n}.g${git("rev-parse", "--short=12", "HEAD")}`;
+  const out = path.join(w.state, "release", `prerelease-${version}`);
+  mkdirSync(path.dirname(out), { recursive: true });
+  const r = releaseAssets([version, digest, SANDBOX_DIGEST, out], root);
+  assert.equal(r.status, 0, r.stderr);
+  return { root, version, out };
+}
+
+test("release-assets takes a pre-release version only when its commit is the checkout's HEAD", () => {
+  const w = world();
+  const { root, version, out } = preRelease(w);
+  assert.equal(keyValues(path.join(out, "install.sh")).DEFAULT_VERSION, version);
+  const other = version.replace(/g[0-9a-f]{12}$/, "g0123456789ab");
+  let r = releaseAssets([other, DIGEST, SANDBOX_DIGEST, path.join(w.base, "o1")], root);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /names commit 0123456789ab, but this checkout is at [0-9a-f]{12}/);
+  assert.ok(!existsSync(path.join(w.base, "o1")));
+  // Not a pre-release of the right shape, nor the API's version: refused as before.
+  for (const v of [`${PRE_XYZ}-pre.0.g${version.slice(-12)}`, `${PRE_XYZ}-rc.1`, `${PRE_XYZ}-pre.7.g${version.slice(-12).toUpperCase()}`]) {
+    r = releaseAssets([v, DIGEST, SANDBOX_DIGEST, path.join(w.base, "o2")], root);
+    assert.equal(r.status, 1, `${v}: ${r.stderr}`);
+    assert.match(r.stderr, /is not the clone's API_VERSION/);
+  }
+  // A copy that is no git checkout cannot prove its commit.
+  const copy = path.join(w.base, "nogit");
+  cpSync(root, copy, { recursive: true, filter: (p) => !p.includes(`${path.sep}.git`) });
+  r = releaseAssets([version, DIGEST, SANDBOX_DIGEST, path.join(w.base, "o3")], copy);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /not a git checkout/);
+});
+
+test("a pre-release's install.sh fetches prerelease-<version>/ and checks its signature against prerelease.yml on its branch", async () => {
+  const w = world();
+  gh(w);
+  const { version, out } = preRelease(w);
+  writeFileSync(path.join(out, "SHA256SUMS.sigstore.json"), "{}");
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--no-start", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(out, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(log(w), new RegExp(`^curl .*https://example\\.test/rel/prerelease-${esc(version)}/SHA256SUMS$`, "m"));
+  assert.match(log(w), new RegExp(`^curl .*https://example\\.test/rel/prerelease-${esc(version)}/SHA256SUMS\\.sigstore\\.json$`, "m"));
+  assert.doesNotMatch(log(w), /example\.test\/rel\/v9\.0\.0/);
+  assert.match(
+    log(w),
+    /^gh attestation verify \S+\/SHA256SUMS --repo polvera-org\/polvo-bot --bundle \S+ --signer-workflow polvera-org\/polvo-bot\/\.github\/workflows\/prerelease\.yml --source-ref refs\/heads\/v9\.0\.0 --deny-self-hosted-runners$/m,
+  );
+  assert.match(r.all, /signature verified: SHA256SUMS was signed by \.github\/workflows\/prerelease\.yml on the branch v9\.0\.0 of polvera-org\/polvo-bot/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+  // A release still checks image.yml on its tag (the M3 test covers it in full).
+  assert.ok(existsSync(path.join(w.dir, "polvo-update.path")) && existsSync(path.join(w.dir, "polvo-update.service")));
+});
+
+test("a pre-release this install.sh does not anchor (an upgrade, --version) is refused when gh cannot check its signature, unless --allow-unverified", () => {
+  // Anyone who can write to the repository can publish a prerelease-* release: no tag ruleset
+  // covers it, so its signature is what tells a build of the branch from one made up.
+  const w = world();
+  const { version } = preRelease(w);
+  const args = ["--yes", "--no-open", "--no-start", "--source", "release", "--version", version, "--digest", DIGEST];
+  // No gh, then a gh with no attestation command: refused, nothing installed.
+  let r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /a pre-release is installed only with its signature checked, and this machine cannot check it: gh 2\.49 or newer is needed/);
+  assert.match(r.all, /give install\.sh --allow-unverified/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  oldGh(w);
+  r = run(w, args, { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /a pre-release is installed only with its signature checked/);
+  assert.ok(!existsSync(path.join(w.dir, "compose.yaml")));
+  // --allow-unverified: installed on the sums of its own install.sh, saying the signature was not checked.
+  r = run(w, [...args, "--allow-unverified"], { extraEnv: RELEASE_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: this gh \(gh version 2\.45\.0\) has no attestation command/);
+  assert.match(r.all, /match the checksums built into the release's own install\.sh and SHA256SUMS/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+});
+
+test("a pre-release's own install.sh, the file the owner checked, installs without gh, saying the signature was not checked", async () => {
+  const w = world();
+  const { version, out } = preRelease(w);
+  const [p1, p2] = await ports();
+  const r = run(w, ["--yes", "--no-open", "--no-start", "--port", String(p1), "--pages-port", String(p2)], {
+    cmd: path.join(out, "install.sh"),
+    extraEnv: RELEASE_ENV,
+  });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /NOT verified: the GitHub CLI \(gh\) is not installed/);
+  assert.match(r.all, /match the checksums built into this install\.sh and SHA256SUMS/);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_VERSION, version);
+});
+
+test("a server install puts the polvo-update units in place, enables the path unit, and writes helper.env; a repair changes nothing", async () => {
+  const w = serverWorld();
+  const pa = await portArgs();
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  for (const u of ["polvo-update.path", "polvo-update.service"]) {
+    const f = path.join(w.root, "etc/systemd/system", u);
+    assert.deepEqual(readFileSync(f), readFileSync(path.join(ROOT, "deploy/workspace", u)), u);
+    assert.equal(mode(f), 0o644, u);
+  }
+  const l = log(w);
+  assert.ok(l.indexOf("systemctl daemon-reload\n") >= 0 && l.indexOf("systemctl daemon-reload\n") < l.indexOf("systemctl enable --now polvo-update.path\n"), l);
+  // The service at boot too (no --now: it runs when the path unit starts it).
+  assert.match(l, /^systemctl enable polvo-update\.service$/m);
+  const helperEnv = path.join(w.root, "var/lib/polvo-update/helper.env");
+  assert.equal(readFileSync(helperEnv, "utf8"), "schema=1\nchannel=1\nrepo=polvera-org/polvo-bot\n");
+  assert.equal(mode(helperEnv), 0o644);
+  assert.equal(mode(path.join(w.root, "var/lib/polvo-update")), 0o755);
+  // Before the start: polvo update-request would read a stack's install that exists.
+  assert.ok(l.indexOf("systemctl enable --now polvo-update.path") < l.indexOf("polvo start"), l);
+  clearLog(w);
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^systemctl daemon-reload$/m);
+  assert.match(log(w), /^systemctl enable --now polvo-update\.path$/m);
+  // A unit that cannot be enabled: no helper.env, one warning; the install goes on.
+  writeFileSync(path.join(w.state, "systemctl-fail"), "enable --now polvo-update.path");
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the polvo-update units could not be enabled .*updating from the app is off/);
+  assert.ok(!existsSync(helperEnv));
+});
+
+test("a server without systemd gets no units and no helper.env, with one warning; a dry run changes nothing", async () => {
+  const w = serverWorld({ systemd: false });
+  const pa = await portArgs();
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /no systemd here, so updating from the app is off; upgrade on the server: sudo polvo upgrade/);
+  assert.ok(!existsSync(path.join(w.root, "etc/systemd/system/polvo-update.path")));
+  assert.ok(!existsSync(path.join(w.root, "var/lib/polvo-update/helper.env")));
+  assert.doesNotMatch(log(w), /^systemctl /m);
+  const d = serverWorld();
+  r = srv(d, ["--dry-run", ...pa]);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(path.join(d.root, "etc/systemd/system/polvo-update.path")));
+  assert.doesNotMatch(log(d), /^systemctl /m);
+});
+
+test("a status folder on another filesystem than /var/lib/polvo gets no units and no helper.env, with one warning: update-request would refuse every request", async () => {
+  const w = serverWorld();
+  // stat -c %d: /var/lib/polvo on device 1, /var/lib/polvo-update on the device in stat-upd-dev.
+  writeFileSync(
+    path.join(w.bin, "stat"),
+    `#!/bin/bash\n[ "$1 $2 $3" = "-c %d --" ] || exit 1\ncase $4 in\n  */var/lib/polvo) echo 1 ;;\n  */var/lib/polvo-update) cat "$STUB_STATE/stat-upd-dev" ;;\n  *) exit 1 ;;\nesac\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "2\n");
+  const pa = await portArgs();
+  const helperEnv = path.join(w.root, "var/lib/polvo-update/helper.env");
+  let r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /\/var\/lib\/polvo-update is on another filesystem than \/var\/lib\/polvo, so updating from the app is off; upgrade on the server: sudo polvo upgrade/);
+  assert.ok(!existsSync(helperEnv));
+  assert.ok(!existsSync(path.join(w.root, "etc/systemd/system/polvo-update.path")));
+  assert.doesNotMatch(log(w), /^systemctl enable .*polvo-update/m);
+  // On the same filesystem: the units and helper.env, as on any server.
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "1\n");
+  clearLog(w);
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^systemctl enable --now polvo-update\.path$/m);
+  assert.ok(existsSync(helperEnv));
+  // Moved to a disk of its own later: the helper.env of before is removed.
+  writeFileSync(path.join(w.state, "stat-upd-dev"), "2\n");
+  r = srv(w, pa);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /is on another filesystem than \/var\/lib\/polvo, so updating from the app is off/);
+  assert.ok(!existsSync(helperEnv));
+});
+
+/** The server stand-in as a polvo that knows pre-releases (release_tag), logging how it was run. */
+const POLVO_STANDIN_PRE = POLVO_STANDIN.replace(
+  "case $1 in\n",
+  'release_tag() { :; }\n[ "$1" != upgrade ] || printf \'bridge self=%s home=%s installer=%s\\n\' "$0" "${POLVO_HOME-}" "${POLVO_UPGRADE_INSTALLER-}" >>"$S/log"\ncase $1 in\n',
+);
+
+test("first switch: a 0.4.0-style server (its polvo predates pre-releases) runs the pre-release's install.sh, which hands the upgrade to its own checked polvo and install.sh", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  assert.ok(!readFileSync(path.join(w.dir, "bin/polvo"), "utf8").includes("release_tag() {"), "the installed stand-in must look old");
+  const { version, out } = preRelease(w, { polvoBody: POLVO_STANDIN_PRE });
+  clearLog(w);
+  let r = srv(w, [], { cmd: path.join(out, "install.sh") });
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(l, new RegExp(`^polvo upgrade ${esc(version)} --digest ${DIGEST}$`, "m"));
+  const m = l.match(/^bridge self=(\S+) home=(\S+) installer=(\S+)$/m);
+  assert.ok(m, l);
+  assert.equal(m[2], w.dir);
+  assert.equal(path.dirname(m[1]), path.dirname(m[3]));
+  assert.match(path.basename(path.dirname(m[1])), /^\.bridge\./);
+  assert.equal(path.dirname(path.dirname(m[1])), w.dir);
+  assert.match(l, new RegExp(`^curl .*example\\.test/rel/prerelease-${esc(version)}/polvo$`, "m"));
+  assert.deepEqual(readdirSync(w.dir).filter((f) => f.startsWith(".bridge.")), [], "the bridge folder was left");
+  assert.match(r.all, /the installed polvo predates pre-releases/);
+  // A changed polvo on the release is refused before anything runs.
+  writeFileSync(path.join(out, "polvo"), `${POLVO_STANDIN_PRE}\n# changed\n`);
+  clearLog(w);
+  r = srv(w, [], { cmd: path.join(out, "install.sh") });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /polvo does not match the checksum built into this install\.sh/);
+  assert.doesNotMatch(log(w), /^polvo upgrade/m);
+  // An installed polvo that knows pre-releases runs the upgrade itself, as for a release.
+  writeFileSync(path.join(w.dir, "bin/polvo"), POLVO_STANDIN_PRE, { mode: 0o700 });
+  const fresh = preRelease(w, { name: "pre2", polvoBody: POLVO_STANDIN_PRE, n: 8 });
+  clearLog(w);
+  r = srv(w, [], { cmd: path.join(fresh.out, "install.sh") });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), new RegExp(`^bridge self=${esc(path.join(w.dir, "bin/polvo"))} home=\\S* installer=$`, "m"));
+});
+
+/** A `run: |` block of a named step in prerelease.yml, run as GitHub runs a `shell: bash` step, with a stub gh. */
+function preStep(name, { gh, env }) {
+  const yml = readFileSync(path.join(ROOT, ".github/workflows/prerelease.yml"), "utf8");
+  const m = yml.match(new RegExp(`- name: ${name}\\n[\\s\\S]*?\\n {8}run: \\|\\n((?: {10}.*\\n|\\n)+)`));
+  assert.ok(m, `the step ${name} has no run block`);
+  const script = m[1]
+    .split("\n")
+    .map((l) => l.slice(10))
+    .join("\n");
+  const base = mkdtempSync(path.join(TMP, "pre-step-"));
+  const bin = path.join(base, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "gh"), gh(base), { mode: 0o755 });
+  const r = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+    env: {
+      PATH: `${bin}:${realTools()}`,
+      RUNNER_TEMP: base,
+      GITHUB_STEP_SUMMARY: path.join(base, "summary"),
+      GITHUB_REPOSITORY: "polvera-org/polvo-bot",
+      IMAGE: "ghcr.io/polvera-org/polvo",
+      TEMPLATE: "ghcr.io/polvera-org/polvo-isolation",
+      ...env(base),
+    },
+    encoding: "utf8",
+  });
+  const logFile = path.join(base, "gh.log");
+  return { ...r, base, gh: existsSync(logFile) ? readFileSync(logFile, "utf8") : "" };
+}
+
+test("prerelease.yml creates prerelease-<version> on the commit, as a pre-release that is never latest, with the warning and both install commands", () => {
+  const version = "0.5.0-pre.1287.g3f2a9c1b7d04";
+  const sha = "3f2a9c1b7d04" + "0".repeat(28);
+  const r = preStep("Create the pre-release", {
+    gh: (base) => `#!/bin/bash\nprintf '%s\\n' "$*" >>"${base}/gh.log"\nfor a; do [ "$p" = --notes-file ] && cp "$a" "${base}/notes"; p=$a; done\n`,
+    env: (base) => {
+      mkdirSync(path.join(base, "release"));
+      writeFileSync(path.join(base, "release/SHA256SUMS"), `${"0".repeat(64)}  install.sh\n`);
+      writeFileSync(path.join(base, "release/install.sh"), "");
+      return { VERSION: version, BUILD: "3f2a9c1b7d04", BRANCH: "v0.5.0", SHA: sha, DIGEST, SANDBOX_DIGEST, BUNDLE: "" };
+    },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const call = r.gh.trim();
+  assert.match(call, new RegExp(`^release create prerelease-${version.replace(/\./g, "\\.")} --repo polvera-org/polvo-bot --target ${sha} --prerelease --latest=false `));
+  assert.doesNotMatch(call, /--draft|--verify-tag/);
+  const notes = readFileSync(path.join(r.base, "notes"), "utf8");
+  assert.match(notes, /Pre-releases contain in-flight features that are guaranteed to introduce more bugs to your experience\. Stick to the official releases if you want the most stable version of Polvo\./);
+  assert.ok(notes.includes("sudo polvo upgrade --branch v0.5.0 --sha 3f2a9c1b7d04"), notes);
+  assert.ok(notes.includes(`releases/download/prerelease-${version}/install.sh`), notes);
+  assert.ok(notes.includes("--signer-workflow polvera-org/polvo-bot/.github/workflows/prerelease.yml --source-ref refs/heads/v0.5.0"), notes);
+  assert.ok(notes.includes(DIGEST) && notes.includes(SANDBOX_DIGEST), notes);
+});
+
+// The step runs on the job's ubuntu-24.04 runner: bash 5 (a Mac's /bin/bash 3.2 cannot parse its
+// `case` inside `$(…)`) and GNU date (`date -d`).
+test("prerelease.yml's prune keeps the newest 5 builds per branch, none 14 days after the release, and deletes their images", { skip: process.platform !== "linux" && "a step of an ubuntu-24.04 job (bash 5, GNU date)" }, () => {
+  const day = 86_400_000;
+  const iso = (ms) => new Date(Date.now() - ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const pre = (xyz, n) => `prerelease-${xyz}-pre.${n}.g${n.toString(16).padStart(12, "0")}`;
+  // 0.5.0: 7 builds, not released; 0.4.0: 2 builds, released 20 days ago; 0.6.0: 1, released 3 days ago.
+  const tags = [
+    ...[11, 3, 9, 5, 7, 2, 10].map((n) => pre("0.5.0", n)),
+    pre("0.4.0", 1),
+    pre("0.4.0", 4),
+    pre("0.6.0", 1),
+    "v0.4.0",
+    "v0.4.0-rc.1",
+    "prerelease-junk",
+  ];
+  const gh = (base) => String.raw`#!/bin/bash
+printf '%s\n' "$*" >>"${base}/gh.log"
+case "$*" in
+  "api --paginate repos/polvera-org/polvo-bot/releases?per_page=100 --jq .[].tag_name") printf '%s\n' ${tags.join(" ")} ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/v0.4.0 --jq .published_at") echo "${iso(20 * day)}" ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/v0.6.0 --jq .published_at") echo "${iso(3 * day)}" ;;
+  "api repos/polvera-org/polvo-bot/releases/tags/"*) echo '{"message":"Not Found"}' >&2; exit 1 ;;
+  "release delete "*) exit 0 ;;
+  "api --paginate orgs/polvera-org/packages/container/polvo/versions"*) echo 101 ;;
+  "api --paginate orgs/polvera-org/packages/container/polvo-isolation/versions"*) echo "denied" >&2; exit 1 ;;
+  "api -X DELETE "*) exit 0 ;;
+esac
+`;
+  const r = preStep("Prune old pre-releases", { gh, env: () => ({ GH_TOKEN: "x", OWNER: "polvera-org", KEEP: "5", FINAL_DAYS: "14" }) });
+  assert.equal(r.status, 0, r.stderr);
+  const deleted = [...r.gh.matchAll(/^release delete (\S+) --repo polvera-org\/polvo-bot --cleanup-tag --yes$/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(deleted, [pre("0.4.0", 1), pre("0.4.0", 4), pre("0.5.0", 2), pre("0.5.0", 3)].sort());
+  assert.match(r.gh, /^api -X DELETE orgs\/polvera-org\/packages\/container\/polvo\/versions\/101$/m);
+  // A package that does not grant the repository Admin: a warning, the image kept, the step green.
+  assert.match(r.stdout, /::warning::cannot list the versions of the package polvo-isolation/);
+});
+
+test("first switch: the bridge runs the very install.sh the owner checked and ran, never a second download; piped, it asks for the file first", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  const { version, out } = preRelease(w, { polvoBody: POLVO_STANDIN_PRE });
+  // The checked file, run from disk; the release's install.sh on the server is then changed, its
+  // stamped lines kept: the bridge never fetches it.
+  const checked = path.join(w.base, "checked-install.sh");
+  cpSync(path.join(out, "install.sh"), checked);
+  writeFileSync(path.join(out, "install.sh"), `${readFileSync(checked, "utf8")}\nprintf 'TAMPERED %s\\n' "$*" >>"$STUB_STATE/log"\n`);
+  clearLog(w);
+  let r = srv(w, [], { cmd: checked });
+  assert.equal(r.code, 0, r.all);
+  const l = log(w);
+  assert.doesNotMatch(l, /^TAMPERED /m);
+  assert.doesNotMatch(l, new RegExp(`^curl .*prerelease-${version.replace(/[.]/g, "\\.")}/install\\.sh$`, "m"));
+  const m = l.match(/^bridge self=\S+ home=\S+ installer=(\S+)$/m);
+  assert.ok(m, l);
+  // Piped (curl … | sudo bash): no file to hand over, so it stops and says to download it first.
+  clearLog(w);
+  r = srv(w, [], { cmd: checked, piped: true, cwd: w.base });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /download install\.sh first \(curl -fsSLO \S+\/prerelease-\S+\/install\.sh\) and run sudo bash install\.sh/);
+  assert.doesNotMatch(log(w), /^polvo upgrade|^bridge /m);
+});
+
+test("install.sh runs with no HOME, as under the polvo-update service: it takes the user's home", () => {
+  const r = spawnSync("/bin/bash", [INSTALL, "--help"], {
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LANG: "C" },
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.doesNotMatch(r.stderr, /HOME: unbound variable/);
+  assert.equal(r.status, 0, r.stderr);
 });

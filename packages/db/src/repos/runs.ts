@@ -292,15 +292,22 @@ export async function addRunToolCost(db: Db, id: string, microusd: number): Prom
 /**
  * DEL-5: adds a child's cost increment to `delegated_cost_microusd` of every ancestor of
  * `runId` (not the run itself), in one statement. Returns the ancestors updated.
+ *
+ * The increment is signed: a better cost source can lower a child's cost (#346). The sum stops at
+ * 0, as the in-memory meter does, so an ancestor the engine no longer holds (after a restart) never
+ * falls below it (#366).
  */
 export async function addDelegatedCost(db: Db, runId: string, microusd: number): Promise<number> {
+  // Postgres has greatest(), SQLite the multi-argument max().
+  const greatest = db.kind === "pg" ? sql`GREATEST` : sql`MAX`;
   const res = await db.run(sql`
     WITH RECURSIVE anc(id) AS (
       SELECT parent_run_id FROM runs WHERE id = ${runId} AND parent_run_id IS NOT NULL
       UNION ALL
       SELECT r.parent_run_id FROM runs r JOIN anc ON r.id = anc.id WHERE r.parent_run_id IS NOT NULL
     )
-    UPDATE runs SET delegated_cost_microusd = delegated_cost_microusd + ${Math.round(microusd)},
+    UPDATE runs
+    SET delegated_cost_microusd = ${greatest}(0, delegated_cost_microusd + ${Math.round(microusd)}),
       updated_at = ${stamp(db.kind)}
     WHERE id IN (SELECT id FROM anc)`);
   return res.changes;

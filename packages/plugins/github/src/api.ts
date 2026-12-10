@@ -179,6 +179,7 @@ const actionsJob = z.object({
 });
 const actionsJobs = z.object({ jobs: z.array(actionsJob) });
 const updateBranchAnswer = z.object({ message: z.string().optional() });
+const gitRef = z.object({ ref: z.string(), object: z.object({ sha: z.string() }) });
 const commitStatus = z.object({ state: z.string(), context: z.string().optional(), target_url: z.string().nullable().optional() });
 const combinedStatus = z.object({ statuses: z.array(commitStatus) });
 
@@ -507,6 +508,14 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `a comment on ${fullName}#${n}`,
         })
       ).data,
+    /** Rewrites one of the token's own issue comments (`id` from `comments`). */
+    editComment: async (fullName: string, id: number, body: string) =>
+      (
+        await json("PATCH", `${repoPath(fullName)}/issues/comments/${id}`, comment, {
+          body: { body },
+          what: `a comment on ${fullName}`,
+        })
+      ).data,
     addLabels: async (fullName: string, n: number, labels: string[]) =>
       (
         await json("POST", `${repoPath(fullName)}/issues/${n}/labels`, z.array(label), {
@@ -618,6 +627,22 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `an update of ${fullName}#${n} from its base`,
         })
       ).data,
+    /** A new branch at a commit already on GitHub (#414). GitHub answers 422 when it exists. */
+    createBranch: async (fullName: string, name: string, sha: string) =>
+      void (await json("POST", `${repoPath(fullName)}/git/refs`, gitRef, {
+        body: { ref: `refs/heads/${name}`, sha },
+        what: `a new branch ${name} in ${fullName}`,
+      })),
+    /** Moves a branch to `sha`, never forced: GitHub answers 422 when that is no fast-forward. */
+    moveBranch: async (fullName: string, name: string, sha: string) =>
+      void (await json("PATCH", `${repoPath(fullName)}/git/refs/heads/${name.split("/").map(enc).join("/")}`, gitRef, {
+        body: { sha, force: false },
+        what: `a move of the branch ${name} in ${fullName}`,
+      })),
+    /** Opens a pull request from `head`, a branch of this repository, into `base`. */
+    openPull: async (fullName: string, o: { title: string; head: string; base: string; body: string }) =>
+      (await json("POST", `${repoPath(fullName)}/pulls`, pull, { body: { ...o, draft: false }, what: `a pull request into ${o.base} of ${fullName}` }))
+        .data,
     /** A reply in a review thread (GraphQL id), github-loop design §5. */
     async replyToThread(threadId: string, body: string): Promise<{ id: number | null; url: string | null }> {
       const what = "a reply in a review thread";

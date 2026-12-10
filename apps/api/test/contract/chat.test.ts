@@ -538,6 +538,29 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(page.items).toEqual([]);
   });
 
+  it("/clear: clearedAt stays put through later activity and moves on the next /clear (#157)", async () => {
+    const { threadId } = await agentWithThread("Steady clear");
+    await say(threadId, "Before the clear", fakeScripts.reply("Hidden soon."));
+    const cleared = threadSchema.parse(await web.resetThread(threadId, "clear"));
+    const first = cleared.clearedAt;
+    expect(first).not.toBeNull();
+
+    // A message, its run, and the read mark all touch the chat after the clear.
+    await say(threadId, "After the clear", fakeScripts.reply("Still here."));
+    threadSchema.parse(await web.markThreadRead(threadId));
+    const later = threadSchema.parse(await web.getThread(threadId));
+    expect(later.updatedAt > first!).toBe(true);
+    expect(later.clearedAt).toBe(first);
+    expect((await web.listThreads()).find((t) => t.id === threadId)?.clearedAt).toBe(first);
+    expect(parsePage(await web.getThreadTranscript(threadId)).thread.clearedAt).toBe(first);
+
+    const again = threadSchema.parse(await web.resetThread(threadId, "clear"));
+    expect(again.clearedAt).not.toBeNull();
+    expect(again.clearedAt! > first!).toBe(true);
+    await say(threadId, "After the second clear", fakeScripts.reply("Fresh."));
+    expect((await web.getThread(threadId)).clearedAt).toBe(again.clearedAt);
+  });
+
   it("/clear while a run is going is refused as busy", async () => {
     const { threadId } = await agentWithThread("Busy");
     const { runId, approval } = await askingRun(threadId);

@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAutomation, fireAutomation } from "@polvo/db";
 
-import { createReviewQueue, githubEntry, githubSource, waitingCount, waitsOnOwner } from "../../src/index.js";
+import { createReviewQueue, DAILY_CAP_ASKS, DAILY_CAP_WAIT_WORDS, githubEntry, githubSource, waitingCount, waitsOnOwner } from "../../src/index.js";
 import type { GithubQueueItem, QueueSource } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
@@ -81,7 +81,11 @@ describe("github entries", () => {
     expect(entries.slice(1).every((e) => e.question === undefined)).toBe(true);
     // A failed fix and used rounds name the pull request to run again; the rest have nothing to retry.
     expect(entries.map((e) => e.retry)).toEqual([undefined, undefined, undefined, undefined, { owner: "acme", repo: "app", number: 4 }, { owner: "acme", repo: "app", number: 4 }]);
-    expect(answered!.problem).toBe("Answered, not started: Today's 5 fix runs for this repo are used. More tomorrow.");
+    // The title says "Answered, not started"; the problem says why, once (#386).
+    expect(answered!.problem).toBe("Today's 5 fix runs for this repo are used. More tomorrow.");
+    expect(answered!.details.map((d) => d.label)).toEqual(["Answers", "Repository", "Pull request"]);
+    expect(githubEntry(item({ kind: "answered", count: 1, reason: "rounds_used" }), null).problem).toBe("The fix was refused.");
+    expect(githubEntry(item({ kind: "answered", count: 1, reason: "rounds_used", message: "" }), null).problem).toBe("The fix was refused.");
     expect(answered!.asks).toContain("starts it again by itself");
     expect(ready!.asks).toContain("Polvo never merges");
     expect(ready!.details).toContainEqual({ label: "Checks", value: "pnpm lint passed, pnpm test passed" });
@@ -172,6 +176,22 @@ describe("github entries", () => {
     );
     const stopped = githubEntry(item({ kind: "loop", loop: { waitingOn: "owner", round: { used: 0, of: null }, tries: null, ci: null, lastStop: null } }), null);
     expect(waitsOnOwner(stopped)).toBe(true);
+  });
+
+  it("a loop whose review today's cap held back says it waits on midnight, under way, and carries when (#451)", () => {
+    const until = new Date("2026-11-11T03:00:00Z");
+    const idle = { waitingOn: "idle" as const, round: { used: 0, of: null }, tries: null, ci: null, lastStop: null };
+    const capped = githubEntry(item({ kind: "loop", loop: idle, dailyCap: { until } }), null);
+    expect(capped).toMatchObject({ state: "in_progress", actions: ["open"], dailyCap: { until } });
+    expect(waitsOnOwner(capped)).toBe(false);
+    expect(capped.asks).toBe(DAILY_CAP_ASKS);
+    expect(capped.details).toContainEqual({ label: "Waiting on", value: DAILY_CAP_WAIT_WORDS });
+    // Without it, the same loop waits on a new commit and carries nothing.
+    const plain = githubEntry(item({ kind: "loop", loop: idle }), null);
+    expect(plain.dailyCap).toBeUndefined();
+    expect(plain.details).toContainEqual({ label: "Waiting on", value: "A new commit" });
+    // Only a loop entry carries it.
+    expect(githubEntry(item({ kind: "rounds", dailyCap: { until } }), null).dailyCap).toBeUndefined();
   });
 
   it("a loop held because the workflow runs could not be read names the permission only when GitHub named it; other waits on CI say nothing", () => {
@@ -283,7 +303,7 @@ describe("github entries", () => {
     // Answers whose fix waits for CI go on by themselves once it runs.
     const answered = githubEntry(item({ kind: "answered", count: 1, reason: "ci_not_run", message: `Fixes are paused until CI runs. ${notRun}` }), null);
     expect(answered.asks).toContain("starts it again by itself");
-    expect(answered.problem).toBe(`Answered, not started: Fixes are paused until CI runs. ${notRun}`);
+    expect(answered.problem).toBe(`Fixes are paused until CI runs. ${notRun}`);
   });
 
   it("every stopped loop and stopped fix, rounds or sync carries retry; work under way and the rest do not", () => {

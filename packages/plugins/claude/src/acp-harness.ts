@@ -14,6 +14,7 @@ import type {
   Harness,
   HarnessHealth,
   Logger,
+  Redactor,
   RunHandle,
   RunPermissionsService,
   RunRequest,
@@ -51,6 +52,8 @@ export interface ClaudeAcpHarnessOptions {
   bins: Record<string, string>;
   approvals: ApprovalMode;
   permissions?: RunPermissionsService | null;
+  /** `ctx.services.maybe(Redact)`: a failed call's cause is redacted with it for the card. */
+  redact?: Redactor | null;
   space?: SpaceRef;
   log: Logger;
   profile: ClaudeAcpProfileOptions;
@@ -132,6 +135,7 @@ export function createClaudeAcpHarness(o: ClaudeAcpHarnessOptions): Harness {
     ...(acpLend ? { auth: acpLend } : {}),
     approvals: o.approvals,
     permissions: o.permissions ?? null,
+    redact: o.redact ?? null,
     ...(o.space ? { space: o.space } : {}),
     log: o.log,
     ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}),

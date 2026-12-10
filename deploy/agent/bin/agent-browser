@@ -7,7 +7,8 @@
 # - The engine: Chrome for Testing's chrome-headless-shell (~200 MB PSS a page, about half of full
 #   Chrome), pinned in deploy/agent/browser.pin.
 # - The socket dir: short (the default under $HOME can pass the 103-byte Unix socket limit), 0700,
-#   one per uid and run slot on the shared /tmp.
+#   one per uid and run (POLVO_RUN_ID; outside a run, per run slot) on the shared /tmp. The engine
+#   closes the browser in a run's dir and removes the dir when the run ends (#373).
 # - No version check: it would call out to chromereleases.googleblog.com on every start.
 # - --disable-dev-shm-usage: the box's /dev/shm is 64 MB, which Chrome outgrows.
 # - --no-sandbox: deploy/workspace/seccomp.json refuses clone(CLONE_NEWPID), so Chromium's own
@@ -23,7 +24,15 @@ refuse() {
   exit 1
 }
 
-default_sock=/tmp/ab-$(id -u)-${POLVO_RUN_SLOT:-0}
+# One socket dir per run (#373): the engine closes the browser in it and removes it when the run
+# ends, so a later run never finds this run's page, cookies or storage. Outside a run: per slot.
+me=$(id -u)
+if [[ -n ${POLVO_RUN_ID:-} ]]; then
+  [[ $POLVO_RUN_ID =~ ^[A-Za-z0-9_-]{1,64}$ ]] || refuse "POLVO_RUN_ID is not a run id."
+  default_sock=/tmp/ab-$me-$POLVO_RUN_ID
+else
+  default_sock=/tmp/ab-$me-${POLVO_RUN_SLOT:-0}
+fi
 export AGENT_BROWSER_EXECUTABLE_PATH="${AGENT_BROWSER_EXECUTABLE_PATH:-$AGENT/libexec/chrome-headless-shell/chrome-headless-shell}"
 export AGENT_BROWSER_SOCKET_DIR="${AGENT_BROWSER_SOCKET_DIR:-$default_sock}"
 export AGENT_BROWSER_NO_VERSION_CHECK="${AGENT_BROWSER_NO_VERSION_CHECK:-1}"
@@ -38,10 +47,12 @@ sock=$AGENT_BROWSER_SOCKET_DIR
 # shellcheck disable=SC2174 # Only the socket dir itself is to be private; its parents (/tmp) are not ours.
 mkdir -p -m 0700 "$sock" 2>/dev/null
 if [[ $sock == "$default_sock" ]]; then
-  # On the shared /tmp: only a real dir of this uid, no one else's and no symlink.
-  if [[ -d $sock && ! -L $sock && -O $sock ]]; then
-    chmod 0700 "$sock"
-  else
+  # On the shared /tmp, where anyone may have made it first (#400): only a real dir (no symlink) of
+  # this uid, mode 0700, else refused and left as it is. `ls -ldn` for the mode and the uid, the same
+  # on Linux and macOS: a trailing . or @ (SELinux context, extended attributes) is fine, a + (an
+  # ACL) is not.
+  read -r mode _ owner _ < <(ls -ldn -- "$sock" 2>/dev/null)
+  if [[ -L $sock || ! ${mode:-} =~ ^drwx------[.@]?$ || ${owner:-} != "$me" ]]; then
     refuse "the socket dir $sock is not a private dir of this user. Remove it, or set AGENT_BROWSER_SOCKET_DIR to a short dir of your own."
   fi
 fi

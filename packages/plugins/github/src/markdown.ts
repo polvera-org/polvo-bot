@@ -278,7 +278,7 @@ const ICON = { minor: "🟡", major: "🟠", needs_human: "🔴" } as const;
  * A host or owner value shown as inline code: no backticks inside, one line, and no hidden marker
  * (a finding's path is the agent's, and the schema lets `<!-- polvo:… -->` through).
  */
-const code = (text: string, max = 200) => `\`${noMarker(clean(text).replace(/[`\n]/g, " ").slice(0, max))}\``;
+export const code = (text: string, max = 200) => `\`${noMarker(clean(text).replace(/[`\n]/g, " ").slice(0, max))}\``;
 
 /** Where a finding points, `path:line` as inline code, or "". */
 const where = (f: GithubFinding): string => (f.path ? code(`${f.path}${f.line ? `:${f.line}` : ""}`, 400) : "");
@@ -551,6 +551,22 @@ export function buildChecksTable(o: { rows: CheckRow[]; tries: number; brokenAft
   return lines;
 }
 
+/** The findings as a table, the word with the mark: the marks differ only by colour. */
+const findingTable = (findings: GithubFinding[], redact: (s: string) => string) => [
+  "| Severity | Finding | Where |",
+  "| --- | --- | --- |",
+  ...findings.map((f) => `| ${ICON[f.severity]} ${SEVERITY[f.severity]} | ${agentInline(redact(f.title), 120, { table: true })} | ${f.path ? where(f).replace(/\|/g, "\\|") : "the whole pull request"} |`),
+];
+
+/**
+ * A fix PR into a head the loop may not push to (#226): its branch, and why in words
+ * (`HOLD_WORDS`: "a version branch").
+ */
+export interface FixInto {
+  branch: string;
+  held: string;
+}
+
 export type FixPrChecks =
   | { kind: "ran"; rows: CheckRow[]; tries: number; brokenAfterTries: boolean }
   | { kind: "none" }
@@ -577,6 +593,8 @@ export function buildFixPr(o: {
   landed?: { sha: string; branch: string; opened: boolean };
   /** The fix stopped without a PR (`landFixes: "same_repo"`): why, host text. A comment, not a PR body. */
   stopped?: string;
+  /** The PR's head is one the loop may not push to: this fix PR goes into it instead. */
+  into?: FixInto;
 }): string {
   const review = webUrl(o.reviewUrl);
   const n = o.findings.length;
@@ -603,12 +621,11 @@ export function buildFixPr(o: {
       ? `[auto-fix] added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}${o.landed.opened ? ", a branch it opened," : ""} ${o.checks.kind === "ci" ? "for GitHub CI to check" : "after its checks passed"}. It fixes ${from}.`
       : o.stopped
         ? `[auto-fix] made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run it, or push a fix.`
-        : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
+        : o.into
+          ? `Fixes ${from}. This pull request goes into ${code(o.into.branch)}, the branch of #${o.prNumber}, which is ${o.into.held}: [auto-fix] does not push to it. Merging this adds the fix there.`
+          : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
     "",
-    // The word with the mark: the marks differ only by colour.
-    "| Severity | Finding | Where |",
-    "| --- | --- | --- |",
-    ...o.findings.map((f) => `| ${ICON[f.severity]} ${SEVERITY[f.severity]} | ${agentInline(o.redact(f.title), 120, { table: true })} | ${f.path ? where(f).replace(/\|/g, "\\|") : "the whole pull request"} |`),
+    ...findingTable(o.findings, o.redact),
     "",
     // One finding reads in place; more fold away under the table, which already says what they are.
     ...(n > 1 ? ["<details>", "<summary>What each finding said, and the suggested fix</summary>", "", ...blocks, "", "</details>"] : blocks),
@@ -622,15 +639,38 @@ export function buildFixPr(o: {
   ].join("\n");
 }
 
-/** The reply on the reviewed PR that links its fix PR. */
-export const buildFixReply = (o: { fixPrNumber: number | null; draft: boolean; ledgerId: string }) =>
-  [
-    o.fixPrNumber
-      ? `[auto-fix] opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} with fixes for this review's findings.`
-      : "[auto-fix] pushed fixes for this review's findings to a branch; the pull request could not be opened.",
-    "",
-    fixMarker(o.ledgerId),
-  ].join("\n");
+/**
+ * The reply on the reviewed PR that links its fix PR. `into` (#226): the PR's head is one the loop
+ * may not push to, so the reply says so and lists the findings the fix PR takes.
+ */
+export const buildFixReply = (o: {
+  fixPrNumber: number | null;
+  draft: boolean;
+  ledgerId: string;
+  into?: FixInto & { findings: GithubFinding[]; redact: (s: string) => string };
+}) =>
+  (o.into
+    ? [
+        "### [auto-fix]",
+        "",
+        `[auto-fix] does not push to ${code(o.into.branch)}, this pull request's branch: it is ${o.into.held}. ${
+          o.fixPrNumber
+            ? `It opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} into ${code(o.into.branch)} with the fixes for this review's findings. Merging it adds them to this pull request.`
+            : `It pushed the fixes for this review's findings to a branch, but the pull request into ${code(o.into.branch)} could not be opened.`
+        }`,
+        "",
+        ...findingTable(o.into.findings, o.into.redact),
+        "",
+      ]
+    : [
+        o.fixPrNumber
+          ? `[auto-fix] opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} with fixes for this review's findings.`
+          : "[auto-fix] pushed fixes for this review's findings to a branch; the pull request could not be opened.",
+        "",
+      ]
+  )
+    .concat(fixMarker(o.ledgerId))
+    .join("\n");
 
 export const readyMarker = (ledgerId: string) => `<!-- polvo:ready run=${ledgerId} -->`;
 export const READY_MARKER_RE = /<!-- polvo:ready run=[0-9a-f-]{36} -->/;

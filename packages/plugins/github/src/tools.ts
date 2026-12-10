@@ -209,6 +209,10 @@ export function buildTools(scopeOf: ScopeOf): ToolDef[] {
     async execute(_input, ctx) {
       const s = scoped(scopeOf, ctx);
       const b = bound(reviewBinding, ctx);
+      // Brings the core reviewer when it is missing, on the host's older rule (on for a core chat
+      // agent, no audit row), not the acting person's as a routine's install does (#390): the
+      // owner switched GitHub on, and every GitHub run is untrusted, which never works without
+      // asking. The owner's decision on #390; changing it is a change of that decision.
       const { agentId } = await ctx.services
         .get(BundledAgents)
         .ensure(ctx.space, { pluginId: GITHUB_AGENT_SOURCE, key: GITHUB_BUNDLE_KEYS.reviewer });

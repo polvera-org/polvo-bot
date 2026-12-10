@@ -201,12 +201,12 @@ protection.
 ### The diff a review sees
 
 A review run reads the pull request's diff against the pull request's **own base branch**, which
-may not be the repository's default (a pull request into `dev` is not diffed against `main`). If
-the base branch's name is one Polvo's checks refuse, the diff is against the folder's base branch
-and the run's `meta.json` carries a `baseNote` saying so.
+may not be the repository's default (a stacked pull request into `feat/x` is not diffed against
+the default branch, `v0.5.0`). If the base branch's name is one Polvo's checks refuse, the diff is
+against the folder's base branch and the run's `meta.json` carries a `baseNote` saying so.
 
 The diff holds only the pull request's **own commits**. When the pull request's branch has another
-branch merged in that its base does not have (a branch into `main` with `dev` merged in), that
+branch merged in that its base does not have (a branch into `main` with `v0.5.0` merged in), that
 branch's work is left out, but only when another branch of the repository holds it: a branch
 Polvo's copy of the repository has fetched (the last "update base"), other than the base, the
 pull request's own head branch (any branch holding the pull request's own commits) and Polvo's
@@ -237,6 +237,13 @@ A fix that ends in an escalation counts as a fix. The counts start again at midn
 space's time zone. Under the switches the row says, for example, "Today: 6 of 20 reviews, 2 of
 5 fixes", or that today's reviews are used.
 
+When a limit holds back an automation's review or fix, the pull request gets one short comment
+that names the limit and when it is tried again (midnight in your space's time zone). The same
+day adds nothing more; another day edits that comment instead of adding one. A review you or an
+agent asked for, which nothing tries again, and a fork's pull request get no comment. The Review
+page says how many pull requests wait on today's review limit, for example "2 pull requests wait
+on today's review limit for their repo".
+
 There are also limits per pull request, set inside the automation (see
 [Automations](#it-is-all-automations)): at most 10 reviews of one pull request, over all its
 commits, and at most 3 fix pull requests into one pull request.
@@ -263,6 +270,9 @@ Switching a repository on is your consent for these posts. Polvo does not ask ag
   needs a person.
 - **One fix pull request** (Auto fix only), from a branch named `polvo/fix-<pr number>-<commit>`
   into the pull request's own branch, and a short comment on the pull request that links to it.
+- **One daily-limit comment per pull request** when the day's reviews or fixes for the repository
+  hold back an automation's review or fix of it ([Daily limits](#daily-limits)). It is edited on
+  a later day, never repeated, and never posted on a pull request from a fork.
 
 Anything else needs your approval each time, in the app: a comment of another kind, another
 label, or a review an agent asks for in a chat.
@@ -293,6 +303,8 @@ waiting on CI starts with `[auto-fix]`. A question's recommended option ends in 
 | A fix pull request, or a fix added to a pull request | `### [auto-fix]` |
 | A fix that stopped | `### [auto-fix] stopped`, then `[auto-fix] stopped: <why>` |
 | A fix that waits for CI | `### [auto-fix] waiting for CI` |
+| A review held back by the day's reviews | `### Review waits for tomorrow`, then `[auto-review] waits for tomorrow: today's <n> reviews for this repo are used. …` |
+| A fix held back by the day's fixes | `### Fix waits for tomorrow`, then `[auto-fix] waits for tomorrow: …` when it is tried again; `### Fix did not run`, then `[auto-fix] did not run: …` when a new commit starts it again |
 | The fix pull request's title, and its commit's first line | `[auto-fix] findings in #<pr>` |
 | The last line of a fix commit, and of a base merge | `Auto-Run: <run id> <mark>` |
 | An answer given on the Review page | `Answer from the owner: <answer>` |
@@ -405,6 +417,34 @@ name and "opened through Polvo" rules above no longer apply. These still do:
 next push is rejected as not a fast-forward. Leave the select on "Pull requests polvo opened" (the
 default) if that is not what you want. Switching the repository to "Small things" turns landing off.
 
+### Fixes on a release pull request
+
+A pull request whose head is a branch fixes are never pushed onto gets its fix as a pull request
+into that head, whatever **Land fixes** says. That is a head that is the repository's default
+branch, a branch GitHub reports as protected, or a version branch (`v` and two or three numbers,
+such as `v0.5.0`): the case of a release pull request from a version branch into `main`. A landing
+push GitHub refuses as protected (`GH006`, `GH013`, a ruleset) goes the same way. The fix branch
+is cut from the reviewed head and holds every fix of that review; the fix pull request goes into
+the head branch and names the release pull request, which gets one comment with the findings and
+a link to the fix pull request. That is no stop: no `needs-human` comment or label, unless the
+fix still breaks a check, as anywhere else. With GitHub CI as the check
+(`checksMode: "ci"`) the fix pull request opens ready for review, so CI runs on it. Polvo never
+merges it: once you merge it, the release pull request has the fixes.
+
+The base sync treats such a head the same way. When the base of a release pull request moves on (a
+hotfix on `main`), nothing is merged onto the head: the sync creates the branch `polvo/sync_<number>`
+at the base commit and opens a pull request from it into the head, then comments once on the
+release pull request with a link to it. The underscore keeps it apart from a chat's branch, such as
+`polvo/sync-2`, which is reviewed like any other. If that pull request is still open the next time,
+no second one opens: its branch moves forward to the new base commit, never forced (if it cannot, it
+is left as it is). If the branch is still there from a merge pull request merged or closed before,
+it moves forward the same way and a new pull request opens; if it cannot move without a force, the
+sync fails and opens nothing. Merge it with a merge commit, so the base's commits keep their history in the head;
+Polvo never merges it and does not review it. If the base conflicts with the head, no pull request
+opens: the release pull request gets one comment naming the two branches and their commits, once
+per head, and you merge and resolve it yourself. Neither is a stop: no "Base not merged" comment
+and no `needs-human` label.
+
 ## The review loop ("Review and fix issues")
 
 Under "Review and fix issues", one pull request goes round a loop until it is ready to merge or
@@ -416,7 +456,8 @@ needs you. Each step is a run you can see on the GitHub screen.
    conflict markers in a merge commit, keeping both sides' intent. A conflict in a lockfile, a
    manifest, CI settings, git hooks or agent settings is never resolved by an agent: it stops and
    comes to you. A merge that lands changes nothing under `.github/` or in dependencies except
-   what the base already had.
+   what the base already had. A head fixes are never pushed onto gets a merge pull request into it
+   instead ([release pull requests](#fixes-on-a-release-pull-request)).
 2. **Review** by Vero, one complete pass ([rounds](#review-rounds-on-one-pull-request)).
 3. **Fix** by Ayan, of every finding it can, landed according to **Fixes go onto**
    ([own pull requests](#fixes-on-pull-requests-polvo-opened) or
@@ -668,7 +709,9 @@ with its history. A question is answered instead, here or on GitHub.
 **Skips that pass by themselves.** A review skipped because the day's reviews or the budget were
 used is tried again on the same commit after the next midnight (in the space's time zone), once a
 day until it runs. One skipped while the repository was paused is tried again on the next poll
-after you resume it. You do not need to push a new commit.
+after you resume it. You do not need to push a new commit. A review held back by the day's reviews
+says so on the pull request, once a day ([Daily limits](#daily-limits)), and the Review page counts it:
+"N pull requests wait on today's review limit for their repo".
 
 ## It is all automations
 
@@ -750,7 +793,7 @@ run (and before a merge or check reads the branch), not undone into unsaved chan
 **The status line and the Changes sheet.** Under the message box, one line says the folder's
 state: the branch (a menu of the folders the agent may work in; picking another starts a new
 conversation, after a question), the branch it goes into, how far it is from there ("2 commits
-behind, 2 commits ahead of dev"), uncommitted files with their added and removed lines, and the
+behind, 2 commits ahead of v0.5.0"), uncommitted files with their added and removed lines, and the
 open pull request as a link. The middle of the line opens the **Changes** sheet: one row per
 folder with pushed or unpushed work, and its helpers' rows, with the pull request and its state,
 the checks on its head, **View changes**, **Open on GitHub**, keeping and discarding, and **Fetch

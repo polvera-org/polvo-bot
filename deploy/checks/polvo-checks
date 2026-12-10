@@ -352,6 +352,18 @@ if [ -n "$fetch_user" ] && [ -d "$BASE/mirror.git" ]; then
   owned_dir "$BASE/mirror.git" "$fetch_user"
   as_user "$fetch_user" timeout 300 git --git-dir="$BASE/mirror.git" fetch --quiet --prune origin ||
     echo "warning: the mirror fetch failed: checking what it already has"
+  # >>> mirror HEAD
+  # The mirror's HEAD follows origin's default branch, the current version branch (it moves with
+  # every release), so a clone of the mirror checks that out. Kept when origin cannot say.
+  head=$(as_user "$fetch_user" timeout 60 git --git-dir="$BASE/mirror.git" \
+    ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" { print $2; exit }') ||
+    head=""
+  if [[ $head =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]; then
+    as_user "$fetch_user" git --git-dir="$BASE/mirror.git" symbolic-ref HEAD "$head"
+  else
+    echo "warning: origin's default branch is unknown: the mirror's HEAD is kept"
+  fi
+  # <<< mirror HEAD
 fi
 
 # Git as the checks user, in the slot's clone, with its hooks and fsmonitor off: what a branch's

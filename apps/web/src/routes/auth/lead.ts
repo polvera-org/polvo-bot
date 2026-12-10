@@ -1,5 +1,5 @@
 import { GITHUB_BUNDLE_KEYS } from "@polvo/shared";
-import { agentAvatarSpec } from "@polvo/ui";
+import { silhouetteSpecForSeed } from "@polvo/character";
 
 import type { StarterAgent } from "../../api";
 
@@ -89,26 +89,19 @@ export function nextName(current: string, taken: string[] = []): string {
 }
 
 /*
- * Looks. An agent's look is what the character engine draws for its avatar seed: one crayon, one
- * head, at most one accessory (`agentAvatarSpec`). Setup saves the seed, so the look picked here
- * is the same drawing on every screen.
+ * Looks. An agent's look is what the character engine draws for its avatar seed: one familiar
+ * silhouette in one muted colour, the shared ink face (`silhouetteSpecForSeed`). Setup saves the
+ * seed, so the look picked here is the same drawing on every screen.
  */
 
 export const LOOK_COUNT = 6;
 
 /**
- * The looks offered first, after the template's own (Polvo: sky, no accessory). Fixed seeds, so
- * a reload offers the same ones; each draws a different crayon with a different accessory, and
- * none is a crayon the ready-made team wears:
- * coral + sprout, moss + beret, sand + pencil, stone + glasses, lilac + cap.
+ * The looks offered first, after the template's own. Fixed seeds, so a reload offers the same
+ * ones; each a shape and a colour of its own, and none a shape the ready-made team wears:
+ * an oat cactus, a moss sprout, a stone drop, a slate mushroom, a rose heart.
  */
-export const FIRST_LOOKS = [
-  "lead-coral-3",
-  "lead-moss-2",
-  "lead-sand-4",
-  "lead-stone-14",
-  "lead-lilac",
-];
+export const FIRST_LOOKS = ["lead-0", "lead-2", "lead-3", "lead-7", "lead-11"];
 
 /** The looks offered first: the chosen one, the template's own, then the fixed ones. */
 export function initialLooks(templateSeed: string, chosen: string | null): string[] {
@@ -117,7 +110,7 @@ export function initialLooks(templateSeed: string, chosen: string | null): strin
 
 /**
  * Shuffle: the chosen look stays first, the ones in `keep` stay on offer (the template's own, so
- * Polvo's look is never lost), and new ones are dealt beside them.
+ * its look is never lost), and new ones are dealt beside them.
  */
 export function shuffledLooks(
   chosen: string,
@@ -132,42 +125,34 @@ export function shuffledLooks(
 }
 
 /**
- * The first `LOOK_COUNT` seeds, one per crayon while there are enough to choose from: two
- * octopuses in the same colour read as the same one.
+ * The first `LOOK_COUNT` seeds, one per shape and colour while there are enough to choose from:
+ * two of the same shape or the same colour read as the same agent.
  */
 function distinct(seeds: (string | null)[]): string[] {
   const all = seeds.filter((s, i): s is string => !!s && seeds.indexOf(s) === i);
   const colors = new Set<string>();
+  const shapes = new Set<string>();
   const out = all.filter((seed) => {
-    const { color } = agentAvatarSpec(seed);
-    if (colors.has(color) || colors.size >= LOOK_COUNT) return false;
+    const { color, shape } = silhouetteSpecForSeed(seed);
+    if (colors.has(color) || shapes.has(shape) || colors.size >= LOOK_COUNT) return false;
     colors.add(color);
+    shapes.add(shape);
     return true;
   });
   for (const seed of all) if (out.length < LOOK_COUNT && !out.includes(seed)) out.push(seed);
   return out;
 }
 
-const ACCESSORY_WORDS: Record<string, string> = {
-  glasses: "glasses",
-  cap: "a cap",
-  beret: "a beret",
-  visor: "a visor",
-  headset: "a headset",
-  pencil: "a pencil",
-  sprout: "a sprout",
-};
-
-/** A look in words, for a screen reader: "Polvo's own", "moss with a beret", "sand". */
+/** A look in words, for a screen reader: "Polvo's own", "a moss sprout", "an oat cactus". */
 export function lookName(seed: string): string {
-  const { color, accessory } = agentAvatarSpec(seed);
-  const wears = ACCESSORY_WORDS[accessory];
-  if (color === "sky" && !wears) return "Polvo's own";
-  return wears ? `${color} with ${wears}` : color;
+  const { color, shape } = silhouetteSpecForSeed(seed);
+  if (shape === "octopus") return "Polvo's own";
+  return `${/^[aeiou]/.test(color) ? "an" : "a"} ${color} ${shape}`;
 }
 
-/** True when the seed draws Polvo itself: sky, no accessory. */
-export const isPolvoLook = (seed: string): boolean => lookName(seed) === "Polvo's own";
+/** True when the seed draws Polvo itself: the lagoon octopus. */
+export const isPolvoLook = (seed: string): boolean =>
+  silhouetteSpecForSeed(seed).shape === "octopus";
 
 /** The template's first message, addressed to the name the owner chose ("Hi." -> "Hi Mara."). */
 export const leadMessage = (template: string, name: string): string =>

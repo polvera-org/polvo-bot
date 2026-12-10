@@ -1,5 +1,5 @@
 // What the guard puts on a request, and the small helpers every route uses to read it.
-import { getMembership } from "@polvo/db";
+import { getBootstrap, getMembership } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import type { FastifyRequest } from "fastify";
 
@@ -49,8 +49,23 @@ export function spaceOf(req: FastifyRequest): SpaceRef {
  * review) are the owner's, not any member's (orchestration review m3).
  */
 export async function requireSpaceOwner(req: FastifyRequest, message: string): Promise<void> {
+  if (!(await isSpaceOwner(req))) throw new ApiError("forbidden", message);
+}
+
+/** Whether the signed-in person owns the request's space: the test `requireSpaceOwner` makes. */
+export async function isSpaceOwner(req: FastifyRequest): Promise<boolean> {
   const user = userOf(req);
-  const space = spaceOf(req);
-  const member = await getMembership(space.id, user.id);
-  if (member?.role !== "owner") throw new ApiError("forbidden", message);
+  const member = await getMembership(spaceOf(req).id, user.id);
+  return member?.role === "owner";
+}
+
+/**
+ * Refuses (403) unless the signed-in person owns this install: the account first-run setup made
+ * (the bootstrap row's owner), whoever that is. Host-level acts (updating the server, its walls'
+ * report) are the install owner's, not a space owner's.
+ */
+export async function requireInstanceOwner(req: FastifyRequest, message: string): Promise<void> {
+  const user = userOf(req);
+  const claim = await getBootstrap();
+  if (!claim?.ownerUserId || claim.ownerUserId !== user.id) throw new ApiError("forbidden", message);
 }

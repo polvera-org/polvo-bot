@@ -22,6 +22,7 @@ import {
 import {
   createAutomations,
   type Automations,
+  type AutomationsDeps,
   type Timers,
   type Transition,
 } from "../../src/index.js";
@@ -153,6 +154,8 @@ export async function createWorld(
     onTransition?: (t: Transition) => void;
     /** Passed to `createAutomations`: a short trigger `arm` deadline. */
     armTimeoutMs?: number;
+    /** Passed to `createAutomations`: what installs a bundled automation's agents. */
+    bundleDeps?: AutomationsDeps["bundleDeps"];
     /** Leave the space closed, so the test decides when recovery and arming happen. */
     open?: boolean;
     /**
@@ -176,6 +179,7 @@ export async function createWorld(
       now: clock.now,
       timers: noTimers,
       ...(o.armTimeoutMs !== undefined ? { armTimeoutMs: o.armTimeoutMs } : {}),
+      ...(o.bundleDeps ? { bundleDeps: o.bundleDeps } : {}),
       onTransition: (t) => {
         transitions.push(t);
         onTransition?.(t);

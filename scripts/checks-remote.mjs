@@ -4,9 +4,9 @@
 // starts the launcher there detached, and prints the run id and where its result is. Nothing is
 // built or tested on this machine.
 //
-//   node scripts/checks-remote.mjs --scope step [--ref HEAD] [--base origin/dev]
-//   node scripts/checks-remote.mjs --scope full --ref feat/x --base origin/dev --wait
-//   node scripts/checks-remote.mjs --all --ref origin/dev       everything (by hand only)
+//   node scripts/checks-remote.mjs --scope step [--ref HEAD] [--base origin/v0.5.0]
+//   node scripts/checks-remote.mjs --scope full --ref feat/x --base origin/v0.5.0 --wait
+//   node scripts/checks-remote.mjs --all --ref origin/v0.5.0    everything (by hand only)
 //   node scripts/checks-remote.mjs result <run-id> [--wait]     exit code and summary of a run
 //   node scripts/checks-remote.mjs status                       the host's slots and runs
 //   node scripts/checks-remote.mjs isolation [--ref HEAD] [--wait]
@@ -15,7 +15,7 @@
 //
 //   --ref REF      the commit to check (default HEAD): a branch, a remote branch or a commit,
 //                  pushed or not; local changes that are not committed are not checked
-//   --base REF     what it changed since (default origin/dev): the merge base with it
+//   --base REF     what it changed since (default origin/<default branch>, the version branch)
 //   --scope S      step (a flow step: changed packages' tests on SQLite, narrowed in engine, api
 //                  and web) or full (default: both databases, every test file of the changed
 //                  packages; once on the merged flow branch)
@@ -49,6 +49,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { defaultBranch, gitIn } from "./default-branch.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 /** Where the launcher keeps the mirror and the runs (deploy/checks/setup.sh). */
@@ -251,7 +252,7 @@ async function main() {
     allowPositionals: true,
     options: {
       ref: { type: "string", default: "HEAD" },
-      base: { type: "string", default: "origin/dev" },
+      base: { type: "string" },
       scope: { type: "string", default: "full" },
       host: { type: "string" },
       limit: { type: "string" },
@@ -323,7 +324,11 @@ async function main() {
     throw new Error(`--limit ${values.limit}: a share like 50%, or priority`);
 
   const sha = git("rev-parse", "--verify", "--end-of-options", `${values.ref}^{commit}`);
-  const base = values.all ? null : git("rev-parse", "--verify", "--end-of-options", `${values.base}^{commit}`);
+  // The default base is the current version branch (scripts/default-branch.mjs).
+  const baseRef = values.all
+    ? null
+    : (values.base ?? `origin/${defaultBranch({ git: gitIn(process.cwd()), env: process.env })}`);
+  const base = values.all ? null : git("rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`);
   if (scope === "step" && !knowsScope(git("show", `${sha}:scripts/checks.mjs`)))
     throw new Error(
       `${values.ref}'s scripts/checks.mjs has no --scope (older than step checks): merge the branch that brought it, or run --scope full`,
@@ -349,7 +354,7 @@ async function main() {
   }
   const subject = git("log", "--format=%h %s", "-1", sha);
   process.stdout.write(
-    `checks ${id} on ${name}: ${values.ref} (${subject}), scope ${scope}${values.all ? " (--all)" : `, base ${values.base} (${base.slice(0, 12)})`}\n` +
+    `checks ${id} on ${name}: ${values.ref} (${subject}), scope ${scope}${values.all ? " (--all)" : `, base ${baseRef} (${base.slice(0, 12)})`}\n` +
       `  result:   node scripts/checks-remote.mjs result ${id} --host ${name} [--wait]\n` +
       `  or:       ssh ${host.ssh} cat ${RUNS}/${id}/exit-code ${RUNS}/${id}/summary.txt\n` +
       `  follow:   ssh ${host.ssh} tail -f ${RUNS}/${id}/output.txt\n`,

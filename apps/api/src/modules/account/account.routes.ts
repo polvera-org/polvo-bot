@@ -3,7 +3,7 @@
 // the whole account with every space (`DELETE /api/account`). Each needs a session (the guard), a
 // same-origin request (the guard's CSRF check) and the user's password; a delete also needs the
 // phrase `sudo delete <space name>`. All are checked here whatever the client did. Tries are
-// limited per address, as sign-in is, and wrong passwords per user.
+// limited per address, as sign-in is, and wrong passwords per user; each limit says which it is.
 import { getBootstrap, getMembership, getSpace } from "@polvo/db";
 import type { Space } from "@polvo/db";
 import {
@@ -28,6 +28,8 @@ import { ApiError, notFound } from "../../http/errors.js";
 import {
   ACCOUNT_FAILURE_LIMIT,
   ACCOUNT_FAILURE_WINDOW_MS,
+  TOO_MANY_TRIES,
+  accountLocked,
   createFailureLimiter,
   createRateLimiter,
 } from "../../http/rate-limit.js";
@@ -37,7 +39,6 @@ const idParam = z.object({ id: z.uuid() });
 
 export const WRONG_PASSWORD = "That password isn't right.";
 const NEW_PASSWORD_LENGTH = `Use ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters for the new password. Nothing changed.`;
-const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
 
 export function accountRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps, auth } = ctx;
@@ -53,8 +54,14 @@ export function accountRoutes(app: ZApp, ctx: RouteContext): void {
   const limitTries = (req: FastifyRequest, reply: FastifyReply, bucket: "delete" | "password" = "delete"): void => {
     const hit = limiter.hit(`${bucket} ${req.ip}`);
     const user = req.authUser ? failures.check(req.authUser.id) : ({ ok: true } as const);
-    if (hit.ok && user.ok) return;
-    void reply.header("retry-after", String(hit.ok ? (user.ok ? 1 : user.retryAfterS) : hit.retryAfterS));
+    if (!user.ok) {
+      // The user's lock (up to 15 minutes, on every address) outlasts the address's minute: say it.
+      const waitS = Math.max(user.retryAfterS, hit.ok ? 0 : hit.retryAfterS);
+      void reply.header("retry-after", String(waitS));
+      throw new ApiError("rate_limited", accountLocked(waitS));
+    }
+    if (hit.ok) return;
+    void reply.header("retry-after", String(hit.retryAfterS));
     throw new ApiError("rate_limited", TOO_MANY_TRIES);
   };
 

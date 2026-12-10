@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { WorkspaceCheckDto } from "@polvo/shared";
-import { hostGit, isWorkspaceError } from "@polvo/workspaces";
+import { EMPTY_REPOSITORY, hostGit, isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 
 /**
  * The host's HOME and PATH (`ApiConfig.hostEnv`). Unset: the user's home directory, and git looked
@@ -83,18 +83,37 @@ export async function folderProblem(dir: string, env: HostDirs = {}): Promise<Wo
   return null;
 }
 
+/** The fix for a clone that failed for no reason polvo knows better than git does. */
+export const CLONE_FIX = "Check the address and your connection, or remove this workspace.";
+
+/**
+ * A repository with no commits yet (one just created on GitHub, #125): there is nothing to start a
+ * chat's copy from, and no base branch for a pull request to go into, so polvo waits for a first
+ * commit rather than making one in the owner's repository.
+ */
+const emptyRepository = (branch: string): WorkspaceCheckDto => ({
+  ok: false,
+  message: "This repository has no commits yet.",
+  fix: `Add a first commit to its ${branch} branch (on GitHub, adding a README is enough), then check it again.`,
+});
+
+type ProblemSource = { sourceKind: string; sourcePath: string | null; cloneUrl: string | null; baseBranch: string | null; statusDetail: string | null };
+
 /** What a failed prepare left in `status_detail`, in the screen's words. */
-export function problemOf(w: { sourceKind: string; sourcePath: string | null; cloneUrl: string | null; statusDetail: string | null }): WorkspaceCheckDto {
+export function problemOf(w: ProblemSource): WorkspaceCheckDto {
   const detail = w.statusDetail ?? "";
-  if (w.sourceKind === "clone")
+  if (w.sourceKind === "clone") {
+    // Ends with: the engine may put the error's class name first (#232).
+    if (detail.endsWith(EMPTY_REPOSITORY)) return emptyRepository(w.baseBranch ?? "main");
+    // The cause git gave, in plain words when polvo knows them (#227); git's own output stays in the log.
+    const cause = remoteFailureCause(detail);
     return {
       ok: false,
-      message: `Couldn't copy it from ${w.cloneUrl ?? "that address"}.`,
+      message: `Couldn't copy it from ${w.cloneUrl ?? "that address"}${cause ? `: ${cause}` : ""}.`,
       // GitHub's refusals were put in the owner's words when the clone failed (engine `cloneProblem`).
-      fix: /^(Your GitHub token can't read|polvo can't read)/.test(detail)
-        ? detail
-        : "Check the address and your connection, or remove this workspace.",
+      fix: /^(Your GitHub token can't read|polvo can't read)/.test(detail) ? detail : CLONE_FIX,
     };
+  }
   if (/not a git repository/i.test(detail)) return notGit;
   if (/not readable by the service|permission/i.test(detail))
     return { ok: false, message: "polvo can't read that folder.", fix: "Check who may read it, or pick another folder." };
@@ -104,6 +123,13 @@ export function problemOf(w: { sourceKind: string; sourcePath: string | null; cl
     return { ok: false, message: `There is no folder at ${w.sourcePath ?? "that path"}.`, fix: "Check the path, or remove this workspace." };
   if (/HEAD|commit|branch/i.test(detail)) return noCommits;
   return { ok: false, message: "polvo couldn't open that folder.", fix: "Check the folder, or remove this workspace." };
+}
+
+/** A folder's `problem` for the list: why its last prepare failed, or null while ready or copying. */
+export function folderProblemOf(w: ProblemSource & { status: string }): { message: string; fix: string | null } | null {
+  if (w.status !== "error" && w.status !== "missing") return null;
+  const { message, fix } = problemOf(w);
+  return { message: message ?? "polvo couldn't open it.", fix };
 }
 
 /**

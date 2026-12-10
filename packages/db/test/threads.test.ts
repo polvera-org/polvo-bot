@@ -19,20 +19,24 @@ import { createRun, finishRun } from "../src/repos/runs.js";
 import { listThreadSegments } from "../src/repos/sessions.js";
 import {
   clearThread,
+  createThread,
   ensureCurrentSegment,
   getCurrentSegment,
   getOrCreateAgentThread,
   getOrCreateRoutineThread,
   getThread,
+  getThreadByOriginKey,
   listThreads,
   markThreadRead,
   newSegment,
   pageThread,
   recordThreadActivity,
+  releaseThreadOriginKey,
   setThreadState,
   startSegment,
 } from "../src/repos/threads.js";
 import { createWorkspace } from "../src/repos/workspaces.js";
+import { lastClearTimes } from "../src/usecases/api.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
@@ -322,6 +326,37 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
     });
   });
 
+  it("lastClearTimes: when each chat was last cleared, unmoved by later activity (#157)", async () => {
+    const space = { id: S.spaceId, schemaName: S.schemaName };
+    const cleo = await withSpaceDb(S, (db) => createAgent(db, { name: "Cleo", slug: "cleo" }));
+    const thread = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, cleo.id));
+    await withSpaceDb(S, (db) => ensureCurrentSegment(db, thread.id));
+    expect(await lastClearTimes(space, [thread.id])).toEqual(new Map());
+
+    const cleared = await withSpaceDb(S, (db) => clearThread(db, thread.id));
+    const first = (await lastClearTimes(space, [thread.id])).get(thread.id);
+    expect(first).toEqual(cleared!.createdAt);
+
+    // Later activity moves the thread's updated_at, not the clear time; /new is not a clear.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, { sessionId: cleared!.id, author: { kind: "owner", ref: "u1" }, text: "after" });
+      await markThreadRead(db, thread.id);
+      await newSegment(db, thread.id);
+    });
+    const after = await withSpaceDb(S, (db) => getThread(db, thread.id));
+    expect(after!.updatedAt.getTime()).toBeGreaterThan(first!.getTime());
+    expect((await lastClearTimes(space, [thread.id])).get(thread.id)).toEqual(first);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const again = await withSpaceDb(S, (db) => clearThread(db, thread.id));
+    const second = (await lastClearTimes(space, [thread.id, "00000000-0000-4000-8000-000000000000"]));
+    expect([...second.keys()]).toEqual([thread.id]);
+    expect(second.get(thread.id)).toEqual(again!.createdAt);
+    expect(second.get(thread.id)!.getTime()).toBeGreaterThan(first!.getTime());
+    expect(await lastClearTimes(space, [])).toEqual(new Map());
+  });
+
   it("a missing thread yields null / empty, not an error", async () => {
     const missing = "00000000-0000-4000-8000-000000000000";
     expect(await withSpaceDb(S, (db) => startSegment(db, missing, { reason: "new" }))).toBeNull();
@@ -329,6 +364,27 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
       items: [],
       nextBefore: null,
       segments: [],
+    });
+  });
+
+  it("releasing a channel chat's key keeps the chat and lets a new chat take the key", async () => {
+    const key = "slack:dm:D102";
+    await withSpaceDb(S, async (db) => {
+      const old = await createThread(db, { agentId: ada.id, origin: "channel", originKey: key });
+      expect(await releaseThreadOriginKey(db, old.id, key)).toBe(true);
+      // Already released: nothing more to do.
+      expect(await releaseThreadOriginKey(db, old.id, key)).toBe(false);
+      expect(await getThreadByOriginKey(db, key)).toBeNull();
+      expect(await getThread(db, old.id)).toMatchObject({
+        agentId: ada.id,
+        origin: "channel",
+        originKey: `${key}#released:${old.id}`,
+      });
+      const next = await createThread(db, { agentId: bob.id, origin: "channel", originKey: key });
+      expect((await getThreadByOriginKey(db, key))?.id).toBe(next.id);
+      // Only the chat holding the key releases it.
+      expect(await releaseThreadOriginKey(db, old.id, key)).toBe(false);
+      expect((await getThreadByOriginKey(db, key))?.id).toBe(next.id);
     });
   });
 });

@@ -7,6 +7,7 @@ import type {
   HarnessDiff,
   HarnessModel,
   Logger,
+  Redactor,
   RunPermissionsService,
   RunRequest,
   SpaceRef,
@@ -44,6 +45,13 @@ export interface AcpAuthProfile {
   metered(auth: AcpAuth): boolean;
   /** The sentence for health and for a sign-in refusal (-32000) on session/new. */
   notSignedIn: string;
+  /**
+   * What the launch said on stderr about the sign-in it was lent, read when the agent then
+   * answered "not signed in": a sentence that replaces `notSignedIn`, or null. For a sign-in the
+   * agent reads from a file, a file that is stored but cannot be read where the run is (#389).
+   * The base stops the agent first, so the whole of stderr is there; it redacts the sentence.
+   */
+  signInProblem?: (stderr: string) => string | null;
 }
 
 /**
@@ -116,6 +124,11 @@ export interface AcpProfile {
   id: string;
   name: string;
   modelHosts: string[];
+  /**
+   * Env names the agent reads for its own sign-in or removes from its commands (`Harness.reservedEnv`,
+   * #394): the engine sets none of them for the run's own use. Absent: none.
+   */
+  reservedEnv?: readonly string[];
   capabilities: HarnessCapabilities;
   /** A static list; the ids are what `session/set_config_option` takes for `model`. */
   models: HarnessModel[];
@@ -199,6 +212,26 @@ export interface AcpProfile {
    */
   stepKind?(call: ToolCallView): StepKind | null;
 
+  /**
+   * The run's input and output tokens from a `session/prompt` answer's `usage`, for an agent whose
+   * `inputTokens` leaves out part of what the model read (cache reads and writes counted apart);
+   * null: none. Absent: `inputTokens` and `outputTokens` as they are. `cacheReadTokens` and
+   * `cacheWriteTokens`: the part of the input read from and written to the prompt cache, which
+   * the engine prices apart (#359).
+   */
+  usage?(usage: Record<string, unknown>): {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  } | null;
+  /**
+   * The tokens of one model request from a `usage_update`, for an agent that sends one per request;
+   * null for an update that is no request (a compaction). Each becomes a `usage` delta, so the run's
+   * tokens count while it works, once per request; the `session/prompt` answer's total then
+   * replaces them. Absent: the run's tokens come with the answer only.
+   */
+  requestUsage?(update: Record<string, unknown>): { inputTokens: number; outputTokens: number } | null;
   /** USD cost of the run so far from a `usage_update`, or null. Absent: capability cost "none". */
   cost?(update: Record<string, unknown>, req: RunRequest): number | null;
   /** Agent text that is the adapter talking, not the model. Dropped. */
@@ -222,13 +255,30 @@ export interface AcpProfile {
    * `<folder>/.agents/skills/<name>/SKILL.md` from every folder of the session's
    * `additionalDirectories` (Codex through its adapter, Antigravity). The base then writes them
    * into a folder of the space's state the run can read and not change, and adds it to the
-   * session (`skills.ts`). Never for a summary or untrusted run. Absent: the base gives none
-   * (Claude delivers its own as a plugin).
+   * session (`skills.ts`). `index`: for an agent that loads no skills itself (crabagent, #488):
+   * the same folder and session folder, and an index of the skills (name, SKILL.md path,
+   * description) after `req.instructions` in the `std` persona's systemPrompt append; the agent
+   * reads a SKILL.md with its own file tool. Never for a summary or untrusted run. Absent: the
+   * base gives none (Claude delivers its own as a plugin).
    */
-  skills?: "extraRoot";
+  skills?: "extraRoot" | "index";
+  /**
+   * The folder in `req.stateDir` that holds the skills folders (`<it>/skills/<hash>`). Default:
+   * the id. For an agent whose own folder of that name the run may write (crabagent's
+   * `<stateDir>/crabagent`, where it makes its sessions folder): the skills folder must sit where
+   * the run can only read.
+   */
+  skillsStateDir?: string;
 
   /** Paths (relative to a checkout root) removed before the run (design §7). */
   controlFiles: string[];
+  /**
+   * Keys of the agent's raw input whose value is text its tools write or match, never a path or a
+   * command, that the bridge's own key rules do not read as text (agy's `Target` and
+   * `Replacement`, #365): the control-file check skips them and the memory-folder rule does not
+   * take them for paths. Matched exactly, at any depth. Absent: none.
+   */
+  textKeys?: string[];
   /**
    * Set for an agent that changes files in its folder without a permission request (Antigravity's
    * `default` mode), so the bridge never sees those changes (review H2). Then a `permission:
@@ -275,6 +325,11 @@ export interface AcpPluginOptions {
   billing?: HarnessBilling;
   /** `ctx.services.maybe(RunPermissions)`. Absent: what would be asked is refused. */
   permissions?: RunPermissionsService | null;
+  /**
+   * `ctx.services.maybe(Redact)`. A failed call's cause is redacted with it before it is cut to
+   * one line for the owner's card. Absent: only the run's own MCP token is taken out.
+   */
+  redact?: Redactor | null;
   space?: SpaceRef;
   log: Logger;
   /** Profile-specific options (Claude: extraAllowedTools, sandbox). */
@@ -283,4 +338,10 @@ export interface AcpPluginOptions {
   settleMs?: number;
   /** Where a computer run's pinned artifacts must lie. Default `/opt/polvo-harness`; tests only. */
   harnessRoot?: string;
+  /**
+   * Told whether the agent took the sign-in a run was lent: `accepted` once it opened (or
+   * continued) the conversation, false when it answered "not signed in" before the prompt. Lets a
+   * plugin remember a stored login the agent refused, for its health check (#389). Must not throw.
+   */
+  onSignIn?: (o: { req: RunRequest; auth: AcpAuth["kind"]; accepted: boolean }) => void;
 }

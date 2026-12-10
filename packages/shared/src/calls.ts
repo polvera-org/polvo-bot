@@ -182,7 +182,7 @@ export const callAgentSchema = z.object({
   id: z.string(),
   name: z.string(),
   avatarSeed: z.string().nullable(),
-  /** Null: the `polvo` style. */
+  /** As saved. Null, `polvo`, `dither` or an unknown id: drawn as `silhouette`. */
   characterStyle: z.string().nullable(),
   /** The style's stored look. Null: the look from the seed (else the name). */
   characterLook: z.record(z.string(), z.unknown()).nullable(),

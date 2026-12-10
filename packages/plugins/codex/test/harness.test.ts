@@ -1,16 +1,16 @@
 // The Codex harness on the scripted ACP agent: the launch (env, argv, the per-run layout and the
 // sign-in link), what is removed before a run, the mode it is held in, and how its requests are
 // answered. No real adapter, no Codex CLI, no network.
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { acpSkillsRoot } from "@polvo/acp";
-import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
+import { FAKE_ACP_PATH, FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest } from "@polvo/acp/testing";
 import type { Harness, RunRequest } from "@polvo/kernel";
-import { collectRun, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
+import { collectRun, createMemoryLogger, createTestHost, removeRunDirs } from "@polvo/kernel/testing";
 
-import { CANCEL_WITH_RUN_USER, CANCEL_WITHOUT_RUN_USER, createCodexPlugin } from "../src/index.js";
+import { CANCEL_WITH_RUN_USER, CANCEL_WITHOUT_RUN_USER, SIGN_IN_REFUSED_HEALTH, createCodexPlugin } from "../src/index.js";
 
 import {
   API_KEY_AUTH_REQUEST,
@@ -18,6 +18,8 @@ import {
   CODEX_BASE_CONFIG,
   CODEX_HOME_CONTROL,
   CODEX_SANDBOX_NOTE,
+  NOT_SIGNED_IN,
+  SIGN_IN_REFUSED,
 } from "../src/profile.js";
 import {
   API_KEY,
@@ -293,6 +295,124 @@ describe("the codex harness", () => {
     await run(space, request());
     expect(space.billing?.mode).toBe("subscription");
   });
+
+  it("a conversation Codex could not start says why, in the card and the server log (#389)", async () => {
+    // The adapter's answer to any error inside session/new (codex-acp 2.12.0 `errorToResult`).
+    const error = { code: -32603, message: "Internal error", data: { details: "Codex did not return any models" } };
+    const log = createMemoryLogger();
+    const req = request({ script: { errors: { "session/new": error } } });
+    const { events } = await run(harness({ over: { log } }), req);
+    expect(events).toEqual([
+      { kind: "error", message: "Codex could not start a conversation (Internal error: Codex did not return any models).", fatal: true },
+    ]);
+    const failed = log.entries.filter((e) => e.msg === "an agent call failed");
+    expect(failed).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        data: { runId: req.runId, harness: "codex", method: "session/new", code: -32603, error: "Internal error", details: error.data },
+      }),
+    ]);
+    expect(log.text()).not.toContain(MCP.token);
+  });
+});
+
+// #389: the plugin page said signed in (the stored file is there) while the run's Codex could not
+// open it through the link (real Codex 0.171.0 answers a missing or unreadable `auth.json` with
+// -32000, like no login at all). The launch step checks it as the run's own user, where the run
+// is, and the card and the log say what it saw.
+describe("a space sign-in the run cannot read (#389)", () => {
+  const NOT_SIGNED_IN_ANSWER = { "session/new": { code: -32000, message: "Authentication required" } };
+  const spaceRun = (over: Partial<RunRequest>) => request({ request: over, script: { errors: NOT_SIGNED_IN_ANSWER } });
+  const uid = process.getuid?.() ?? -1;
+  const gid = process.getgid?.() ?? -1;
+
+  it("missing in the run: the card says Codex could not read the space's sign-in, as which user, and where", async () => {
+    const { stateDir, over } = withState();
+    const log = createMemoryLogger();
+    const req = spaceRun(over);
+    const { events } = await run(harness({ auth: { kind: "space" }, over: { log } }), req);
+    const stored = join(stateDir, "codex", "login", "auth.json");
+    const error = events.find((e) => e.kind === "error");
+    expect(error).toMatchObject({ kind: "error", fatal: true, retry: false });
+    const message = (error as { message: string }).message;
+    expect(message).toMatch(/^Codex found no ChatGPT sign-in it could read for this space in the run/);
+    expect(message).toContain(`${stored} as ${uid}:${gid}`);
+    expect(message).toContain("the sign-in file's owner or mode does not match the space's run user");
+    expect(message).not.toBe(NOT_SIGNED_IN);
+    const said = log.entries.filter((e) => e.msg === "the run could not read its sign-in");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ level: "warn", data: { runId: req.runId, harness: "codex" } });
+    expect(JSON.stringify(said[0]!.data)).toContain(stored);
+  });
+
+  it("never signed in (no stored file): the card still says to sign in or paste a key, before any owner or mode advice", async () => {
+    const { stateDir, over } = withState();
+    expect(existsSync(join(stateDir, "codex", "login", "auth.json"))).toBe(false);
+    const { events } = await run(harness({ auth: { kind: "space" } }), spaceRun(over));
+    const message = (events.find((e) => e.kind === "error") as { message: string }).message;
+    const signIn = message.indexOf("If nobody has signed in here, sign in with ChatGPT or paste an OpenAI API key on the Codex plugin page.");
+    expect(signIn).toBeGreaterThan(0);
+    expect(signIn).toBeLessThan(message.indexOf("owner or mode does not match"));
+    expect(message).not.toContain("Sign in again");
+  });
+
+  it.skipIf(uid === 0)("unreadable in the run: the card shows the owner and mode of each step of the path", async () => {
+    const { stateDir, over } = withState();
+    const login = join(stateDir, "codex", "login");
+    mkdirSync(login, { recursive: true });
+    const file = join(login, "auth.json");
+    writeFileSync(file, "{}", { mode: 0o600 });
+    chmodSync(file, 0o000);
+    const { events } = await run(harness({ auth: { kind: "space" } }), spaceRun(over));
+    const message = (events.find((e) => e.kind === "error") as { message: string }).message;
+    expect(message).toMatch(/^Codex found no ChatGPT sign-in it could read for this space in the run/);
+    // `ls -lnd` of the file: its numeric owner, group and mode, as the run saw them.
+    expect(message).toMatch(new RegExp(`----------[@+.]? +\\d+ +${uid} +${gid} .*${file.replaceAll("/", "\\/")}`));
+  });
+
+  it("a readable stored sign-in Codex refuses: expired or refused, sign in again (not the fresh-install sentence)", async () => {
+    const space = withState();
+    mkdirSync(join(space.stateDir, "codex", "login"), { recursive: true });
+    writeFileSync(join(space.stateDir, "codex", "login", "auth.json"), "{}", { mode: 0o600 });
+    const log = createMemoryLogger();
+    const readable = await run(harness({ auth: { kind: "space" }, over: { log } }), spaceRun(space.over));
+    expect(readable.events.find((e) => e.kind === "error")).toMatchObject({ message: SIGN_IN_REFUSED, fatal: true, retry: false });
+    expect(SIGN_IN_REFUSED).toMatch(/expired or was refused.*Sign in again with ChatGPT on the Codex plugin page/);
+    expect(log.entries.filter((e) => e.msg === "the run could not read its sign-in")).toHaveLength(1);
+  });
+
+  it("an API key or a developer login: no check, the plain not-signed-in sentence", async () => {
+    const keyed = await run(harness(), spaceRun(withState().over));
+    expect(keyed.events.find((e) => e.kind === "error")).toMatchObject({ message: NOT_SIGNED_IN });
+    const dev = await run(harness({ auth: { kind: "login", home: "/nonexistent-home", user: "dev" } }), spaceRun(withState().over));
+    expect(dev.events.find((e) => e.kind === "error")).toMatchObject({ message: NOT_SIGNED_IN });
+  });
+});
+
+// #389, the cause: Codex 0.171.0 saves a refreshed ChatGPT login by following the link and writing
+// a temp file beside its target, then renaming it over the target. The store folder was polvo's
+// 2750, so the run could not write there: the refresh was lost after the token service had
+// rotated the refresh token, and the stored login was dead (reproduced with the real Codex and a
+// rotating fake token service). Each run now makes the store folder its group's to write (2770,
+// still polvo's), which also mends a store an older version made.
+describe("the store folder of the space's sign-in (#389)", () => {
+  const modeOf = (p: string) => lstatSync(p).mode & 0o7777;
+
+  it("every run on a state folder leaves the store folder writable by the run's group, polvo's own", async () => {
+    const { stateDir, over } = withState();
+    const login = join(stateDir, "codex", "login");
+    // As the sign-in leaves it (engine `storeLoginFile`): 2750, the run's group may not write.
+    mkdirSync(login, { recursive: true, mode: 0o750 });
+    chmodSync(login, 0o2750);
+    writeFileSync(join(login, "auth.json"), "{}", { mode: 0o600 });
+    for (const auth of [{ kind: "space" as const }, { kind: "secret" as const, value: API_KEY }]) {
+      chmodSync(login, 0o2750);
+      await run(harness({ auth }), request({ request: over }));
+      expect(modeOf(login)).toBe(0o2770);
+      expect(lstatSync(login).uid).toBe(process.getuid?.());
+    }
+    expect(readFileSync(join(login, "auth.json"), "utf8")).toBe("{}");
+  });
 });
 
 describe("the codex plugin's health", () => {
@@ -304,6 +424,48 @@ describe("the codex plugin's health", () => {
       await host.dispose();
     }
   };
+
+  // #389: the page said signed in while every run was refused. A run that finds the stored
+  // sign-in refused is remembered against that very file; a new sign-in (a new file) or an
+  // accepted run ends it.
+  it("says the stored sign-in was refused on a run, until a new sign-in replaces it or a run is accepted (#389)", async () => {
+    const { stateDir } = withState();
+    const login = join(stateDir, "codex", "login");
+    mkdirSync(login, { recursive: true });
+    const file = join(login, "auth.json");
+    writeFileSync(file, "{}", { mode: 0o600 });
+    const host = await createTestHost({
+      plugins: [createCodexPlugin()],
+      env: { POLVO_BUILD_PATH: dirname(process.execPath) },
+      secrets: { codex: {} },
+      config: { codex: { binaryPath: FAKE_ACP_PATH } },
+    });
+    try {
+      const h = host.registry.harness("codex")!;
+      const check = () => host.kernel.health(host.space.id, "codex");
+      const refusedRun = () => request({ request: { stateDir }, script: { errors: { "session/new": { code: -32000, message: "Authentication required" } } } });
+      expect((await check()).message).not.toContain(SIGN_IN_REFUSED_HEALTH);
+
+      await run(h, refusedRun());
+      const refused = await check();
+      expect(refused.status).toBe("unavailable");
+      expect(refused.message).toContain(SIGN_IN_REFUSED_HEALTH);
+      expect(SIGN_IN_REFUSED_HEALTH).toMatch(/Sign in again with ChatGPT on this page/);
+
+      // A new sign-in: the engine renames a new file over the stored one.
+      writeFileSync(`${file}.new`, "{}", { mode: 0o600 });
+      renameSync(`${file}.new`, file);
+      expect((await check()).message).not.toContain(SIGN_IN_REFUSED_HEALTH);
+
+      await run(h, refusedRun());
+      expect((await check()).message).toContain(SIGN_IN_REFUSED_HEALTH);
+      const accepted = request({ request: { stateDir } });
+      expect((await run(h, accepted)).events.at(-1)).toMatchObject({ kind: "result", ok: true });
+      expect((await check()).message).not.toContain(SIGN_IN_REFUSED_HEALTH);
+    } finally {
+      await host.dispose();
+    }
+  });
 
   it("states the cancel gap with a run user too, not only in development (review L4)", async () => {
     expect(await health({})).toContain(CANCEL_WITH_RUN_USER);

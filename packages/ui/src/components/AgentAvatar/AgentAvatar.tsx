@@ -1,13 +1,22 @@
-import { PolvoParts, polvoStillFrame, usePolvoMotion, type PolvoSpec } from "@polvo/character";
+import {
+  silhouetteSpecOfLook,
+  silhouetteStyle,
+  styleIdFor,
+  usePolvoMotion,
+  type CharacterState,
+  type Emotion,
+  type Look,
+  type PolvoSpec,
+} from "@polvo/character";
 import { forwardRef, useMemo, type CSSProperties, type HTMLAttributes } from "react";
 
 import { cx } from "../../internal/cx.js";
-import { PolvoCharacter } from "../PolvoCharacter/PolvoCharacter.js";
+import { AgentCharacter } from "./AgentCharacter.js";
 import { useCharacterStyle, useStyleLook } from "./useCharacterStyle.js";
 import {
   agentAvatarDetail,
   agentAvatarExpression,
-  agentAvatarSpec,
+  agentAvatarSeed,
   type AgentAvatarDetail,
   type AgentAvatarMood,
   type AgentAvatarState,
@@ -19,37 +28,45 @@ export type { AgentAvatarMood, AgentAvatarState } from "./traits.js";
 export type AgentAvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
 
 export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
-  /** Drives the whole look. Pass `avatarSeed ?? name`; empty is Polvo itself. */
+  /**
+   * Drives the whole look. Pass the agent's `avatarSeed` (the API fills it with the agent's slug
+   * when none was chosen). It is normalised, so "Mila" and "mila" are one agent; empty or `polvo`
+   * is Polvo itself, the lagoon octopus.
+   */
   seed: string;
   /** Accessible name. Without it the avatar is decorative (`aria-hidden`). */
   name?: string;
   /** Named size, or a pixel size (square). */
   size?: AgentAvatarSize | number;
   /**
-   * Breathing, blinking and the motion of a state. Default: on from 45px up, off below, so a
-   * list of small avatars stays still. Always off under "reduce motion"; the face, the pose and
-   * the glyph of the state stay.
+   * Live (`AgentCharacter`): it blinks, bobs and shows its state moving. Off unless passed, since
+   * each live character runs its own animation loop: pass it where one character is the focus
+   * (an editor or profile hero), and in a list only while that agent is busy (not idle or
+   * sleeping). Always off under "reduce motion"; the face of the state stays.
    */
   animated?: boolean;
   /**
    * What the agent is doing: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`,
-   * `sleeping` or `talking`. Each is a face, a pose and a glyph beside the head (no glyph at
-   * 28px and under; only needs-you, done and failed keep one up to 44px).
+   * `sleeping` or `talking`. Each is a face; above 28px `needs-you`, `done` and `failed` also get a
+   * badge (lime, a check, flame).
    */
   state?: AgentAvatarState;
   /** Resting-face override while `idle` (the other states take precedence). */
   mood?: AgentAvatarMood;
-  /** Level of detail. Default: picked from `size` (≤28px tiny, ≤44px small, ≤79px mid, else full). */
+  /** Kept for callers of the octopus engine's tiers; written as `data-detail` only. */
   detail?: AgentAvatarDetail;
-  /** Override what the seed draws: a preset (`"polvo"` for the main agent) or parts of a spec. */
+  /**
+   * Override what the seed draws: `"polvo"` for Polvo itself, or a bundled team preset id
+   * (`scout`, `quill`, ...). Parts of an octopus spec are no longer drawn.
+   */
   look?: PolvoPresetId | Partial<PolvoSpec>;
   /**
-   * The agent's character style (`agent.characterStyle`). Null, absent or `polvo`: the octopus,
-   * as always. Another style draws its still picture (`avatar()`): no state, mood or motion. A
-   * style that loads on first use shows the octopus until it has loaded, and if it cannot.
+   * The agent's character style (`agent.characterStyle`). Null, absent, `polvo`, `dither` or one
+   * this build does not have: the default, `silhouette`. Another registered style draws its own
+   * still picture (and the silhouette while it loads, or if it cannot).
    */
   characterStyle?: string | null;
-  /** That style's stored look (`agent.characterLook`); null or another style's: from the seed. */
+  /** That style's stored look. Ignored for `silhouette`: the seed is the one source of the look. */
   characterLook?: Record<string, unknown> | null;
 }
 
@@ -62,12 +79,74 @@ const SIZE_PX: Record<AgentAvatarSize, number> = {
   "2xl": 128,
 };
 
-/** Up to this size an avatar is a list item, and stays still unless asked to move. */
-const STILL_UP_TO = 44;
+/** Up to this size no badge: the face carries the state. */
+const BADGE_FROM = 29;
+
+type Badge = "needs" | "done" | "failed";
+
+/** An avatar state as the style contract's state and feeling. */
+export function agentAvatarFeeling(
+  state: AgentAvatarState = "idle",
+  mood?: AgentAvatarMood,
+): { state: CharacterState; emotion: Emotion | null } {
+  switch (state) {
+    case "thinking":
+    case "talking":
+      return { state, emotion: null };
+    case "working":
+    case "done":
+    case "sleeping":
+      return { state: "idle", emotion: state };
+    case "needs-you":
+    case "waiting":
+      return { state: "idle", emotion: "needs" };
+    case "failed":
+    case "error":
+      return { state: "idle", emotion: "failed" };
+    default:
+      if (mood === "happy" || mood === "playful") return { state: "idle", emotion: "happy" };
+      if (mood === "sleepy") return { state: "idle", emotion: "sleeping" };
+      if (mood === "surprised") return { state: "listening", emotion: null };
+      return { state: "idle", emotion: null };
+  }
+}
+
+const BADGE_OF: Partial<Record<AgentAvatarState, Badge>> = {
+  "needs-you": "needs",
+  waiting: "needs",
+  done: "done",
+  failed: "failed",
+  error: "failed",
+};
+
+/** The state's badge, drawn over the top right of the picture with the kit's character tokens. */
+function StateBadge({ badge }: { badge: Badge }) {
+  return (
+    <svg className="polvo-agent-avatar__badge" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-badge={badge}>
+      {badge === "needs" ? (
+        <>
+          <circle cx="12" cy="12" r="10" style={{ fill: "var(--polvo-char-lime)", stroke: "var(--polvo-char-lime-rim)" }} strokeWidth="2" />
+          <path d="M12 7v6M12 17v0.01" style={{ stroke: "var(--polvo-char-ink)" }} strokeWidth="3" strokeLinecap="round" />
+        </>
+      ) : badge === "failed" ? (
+        <>
+          <circle cx="12" cy="12" r="10" style={{ fill: "var(--polvo-char-flame)" }} />
+          <path d="M8.5 8.5l7 7M15.5 8.5l-7 7" style={{ stroke: "var(--polvo-char-ink)" }} strokeWidth="2.6" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <circle cx="12" cy="12" r="10" style={{ fill: "var(--polvo-char-bg)", stroke: "var(--polvo-char-fg)" }} strokeWidth="2" />
+          <path d="M7.5 12.5l3 3 6-6.5" style={{ fill: "none", stroke: "var(--polvo-char-fg)" }} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 /**
- * An agent, drawn by the Polvo character engine: Polvo's grammar with the agent's own crayon,
- * head and accessory. Same seed → same agent, on every render and every screen.
+ * An agent, drawn in its character style: by default a familiar flat silhouette in one muted
+ * colour with the ink face every agent shares (`@polvo/character`'s `silhouette`). Same seed →
+ * same agent, on every render and every screen.
  */
 export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(function AgentAvatar(
   {
@@ -90,26 +169,27 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
   const px = typeof size === "number" ? size : SIZE_PX[size];
   const tier = detail ?? agentAvatarDetail(px);
   const expression = agentAvatarExpression(state, mood);
-  /* callers pass a fresh `look` object each render; only a real change of look counts */
-  const lookKey = typeof look === "string" ? look : JSON.stringify(look ?? null);
-  const spec = useMemo(
-    () => agentAvatarSpec(seed, look),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `lookKey` stands for `look`
-    [seed, lookKey],
-  );
+  const drawSeed = agentAvatarSeed(seed, look);
+  const feeling = agentAvatarFeeling(state, mood);
   const motion = usePolvoMotion();
-  const moving = (animated ?? px > STILL_UP_TO) && motion;
-  const still = useMemo(
-    () => (moving ? null : polvoStillFrame(spec, tier, expression)),
-    [moving, spec, tier, expression],
-  );
+  const moving = animated === true && motion;
 
-  const styled = useCharacterStyle(characterStyle);
-  const styledLook = useStyleLook(styled, characterLook, seed);
-  const picture = useMemo(
-    () => (styled && styledLook ? styled.avatar(styledLook, px) : null),
-    [styled, styledLook, px],
+  const styleId = styleIdFor(characterStyle);
+  const loaded = useCharacterStyle(styleId);
+  const drawWith = loaded ?? silhouetteStyle;
+  /* the seed is the one source of a silhouette: a stored look counts only for another style */
+  const own = drawWith.id === silhouetteStyle.id ? null : characterLook;
+  const drawLook = useStyleLook(drawWith, own, drawSeed) as Look;
+  const spec = useMemo(
+    () => (drawWith.id === silhouetteStyle.id ? silhouetteSpecOfLook(drawLook) : null),
+    [drawWith, drawLook],
   );
+  const picture = useMemo(
+    () => (moving ? null : drawWith.avatar(drawLook, px, feeling)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `feeling` is derived from these
+    [moving, drawWith, drawLook, px, feeling.state, feeling.emotion],
+  );
+  const badge = px >= BADGE_FROM ? BADGE_OF[state] : undefined;
 
   const box: CSSProperties | undefined =
     typeof size === "number" ? { width: size, height: size } : undefined;
@@ -129,51 +209,41 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
       role={name ? "img" : undefined}
       aria-label={name}
       aria-hidden={name ? undefined : true}
-      data-color={spec.color}
+      data-color={spec?.color}
+      data-shape={spec?.shape}
       data-detail={tier}
       data-state={state}
       data-expression={expression}
       data-mood={mood}
-      data-style={picture ? styled?.id : undefined}
+      data-style={drawWith.id}
     >
-      {picture ? (
-        picture.kind === "image" ? (
-          <img
-            className="polvo-agent-avatar__picture"
-            src={picture.url}
-            width={px}
-            height={px}
-            alt=""
-            draggable={false}
-          />
-        ) : (
-          // The style builds this markup from numbers and token names only.
-          <span
-            className="polvo-agent-avatar__picture"
-            dangerouslySetInnerHTML={{ __html: picture.markup }}
-          />
-        )
-      ) : still ? (
-        <svg
-          className="polvo-character"
-          viewBox="0 0 100 100"
-          aria-hidden="true"
-          focusable="false"
-          data-expression={expression}
-          data-tier={tier}
-        >
-          <PolvoParts frame={still} />
-        </svg>
-      ) : (
-        <PolvoCharacter
-          spec={spec}
+      {moving ? (
+        <AgentCharacter
+          className="polvo-agent-avatar__picture"
+          seed={drawSeed}
+          characterStyle={drawWith.id}
+          characterLook={own}
           size={px}
-          detail={tier}
-          expression={expression}
-          label=""
-          focusable="false"
+          state={feeling.state}
+          emotion={feeling.emotion}
         />
-      )}
+      ) : picture?.kind === "image" ? (
+        <img
+          className="polvo-agent-avatar__picture"
+          src={picture.url}
+          width={px}
+          height={px}
+          alt=""
+          draggable={false}
+        />
+      ) : picture ? (
+        // The style builds this markup from numbers and token names only.
+        <span
+          className="polvo-agent-avatar__picture"
+          dangerouslySetInnerHTML={{ __html: picture.markup }}
+        />
+      ) : null}
+      {badge ? <StateBadge badge={badge} /> : null}
     </span>
   );
 });

@@ -79,6 +79,8 @@ export interface FakeHarnessOptions {
   defaultScript?: FakeScript;
   /** `Harness.billing`. Absent: metered. */
   billing?: HarnessBilling;
+  /** `Harness.reservedEnv`. Absent: none. */
+  reservedEnv?: string[];
 }
 
 export interface FakeHarness extends Harness {
@@ -518,6 +520,7 @@ export function createFakeHarness(o: FakeHarnessOptions = {}): FakeHarness {
     name: o.name ?? "Fake harness",
     capabilities,
     ...(o.billing ? { billing: o.billing } : {}),
+    ...(o.reservedEnv ? { reservedEnv: [...o.reservedEnv] } : {}),
     modelHosts: o.modelHosts ?? ["fake.invalid"],
     models: () => Promise.resolve(o.models ?? FAKE_MODELS),
     probe(opts) {

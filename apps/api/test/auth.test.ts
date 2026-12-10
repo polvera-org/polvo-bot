@@ -2,8 +2,8 @@
 // `x-space-id` rule, CSRF), and space isolation.
 import { randomUUID } from "node:crypto";
 
-import { addDelegationEdge } from "@polvo/db";
-import { setupResult, setupStatusSchema, spaceSchema } from "@polvo/shared";
+import { addDelegationEdge, listAudit } from "@polvo/db";
+import { agentSchema, setupResult, setupStatusSchema, spaceSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ConfigError, loadConfig } from "../src/config.js";
@@ -167,6 +167,7 @@ describe.skipIf(!reachable)("auth and setup", () => {
     // Host-level routes need no space.
     expect((await w.call("GET", "/api/about", { cookie })).json()).toEqual({
       version: "0.0.0-test",
+      build: null,
       isolation: "none",
       host: "The test runner",
       demo: false,
@@ -274,6 +275,16 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     }>().items;
     expect(threads.map((t) => t.agentId).sort()).toEqual(agents.map((a) => a.id).sort());
     expect(threads[0]!.agentId).toBe(lead.id);
+
+    // Setup is the owner's own act: every agent it makes works without asking, audited as the
+    // owner's (#372).
+    const ref = await w.spaceRef(space);
+    for (const a of agents) {
+      expect(agentSchema.parse((await w.call("GET", `/api/agents/${a.id}`, { cookie, space })).json()).autonomy).toBe(true);
+      expect(await listAudit(ref, { action: "agent.autonomy", target: a.id })).toEqual([
+        expect.objectContaining({ actorKind: "owner", actorRef: result.user.id, detail: { on: true, harness: null } }),
+      ]);
+    }
   });
 });
 
@@ -295,7 +306,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
       if (key === "core/scout") {
         // Before the main agent is shaped: it exists already, and Mila (core/scout) can ask it for help.
         const scout = await real(space, key, o);
-        const lead = await real(space, "core/lead", { allowExisting: true });
+        const lead = await real(space, "core/lead", { ...o, allowExisting: true });
         await addDelegationEdge(space, scout.id, lead.id);
         return scout;
       }

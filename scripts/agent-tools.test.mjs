@@ -587,6 +587,41 @@ test("agent-browser shim: sets the engine, a short private socket dir, no versio
   assert.equal(seen(r0.stdout).sock, `/tmp/ab-${uid}-0`);
 });
 
+/**
+ * A run's own socket dir (#373): from POLVO_RUN_ID, which beats the slot, private like the slot's,
+ * so the engine's close at the run's end reaches this run's browser and no later run's. An id that
+ * is not one is refused: it would name another dir.
+ */
+async function assertRunSocketDir(cmd, env) {
+  const id = `r${process.pid}-0b9c`;
+  const sock = `/tmp/ab-${uid}-${id}`;
+  sockDirs.push(sock);
+  const r = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_ID: id } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(seen(r.stdout).sock, sock);
+  assert.equal(statSync(sock).mode & 0o777, 0o700);
+  // A run id's dir planted as a link is refused, as the slot's is.
+  rmSync(sock, { recursive: true });
+  symlinkSync(TMP, sock);
+  const planted = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_ID: id } });
+  assert.equal(planted.code, 1);
+  assert.match(planted.stderr, /^polvo: .*socket dir/);
+  rmSync(sock);
+  for (const bad of ["../x", "a/b", "a b", "x".repeat(65)]) {
+    const r2 = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_ID: bad } });
+    assert.equal(r2.code, 1, bad);
+    assert.equal(r2.stdout, "");
+    assert.match(r2.stderr, /^polvo: POLVO_RUN_ID is not a run id/);
+  }
+  // Empty: as unset, the slot's.
+  const empty = await run(cmd, ["get", "title"], { env: { ...env, POLVO_RUN_ID: "" } });
+  assert.equal(seen(empty.stdout).sock, `/tmp/ab-${uid}-${env.POLVO_RUN_SLOT}`);
+}
+
+test("agent-browser shim: a run's own socket dir, from POLVO_RUN_ID", async () => {
+  await assertRunSocketDir(BROWSER, browserEnv());
+});
+
 test("agent-browser shim: the caller's own values win, an empty AGENT_BROWSER_ARGS too", async () => {
   const own = path.join(TMP, "own-sock");
   const r = await run(BROWSER, ["snapshot"], {
@@ -609,23 +644,66 @@ test("agent-browser shim: the caller's own values win, an empty AGENT_BROWSER_AR
   assert.equal(seen(empty.stdout).abargs, "");
 });
 
-test("agent-browser shim: tightens its own socket dir, refuses a planted symlink", async () => {
-  const sock = `/tmp/ab-${uid}-${SLOT}l`;
+/**
+ * The default socket dir is on the shared /tmp, where anyone may have made it first (#400): the
+ * shim and the wrapper use it only if it is a real dir, of this uid, mode 0700, and leave anything
+ * else as it is. Another uid's dir: a stand-in `id` says this user is another uid, so the dir this
+ * test made is someone else's to the command.
+ */
+async function assertPrivateSocketDir(cmd, env) {
+  const slot = `${SLOT}p`;
+  const refused = async (extra = {}) => {
+    const r = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_SLOT: slot, ...extra } });
+    assert.equal(r.code, 1, r.stderr);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /^polvo: the socket dir .* is not a private dir of this user/);
+  };
+  const sock = `/tmp/ab-${uid}-${slot}`;
   sockDirs.push(sock);
-  mkdirSync(sock, { recursive: true });
-  chmodSync(sock, 0o777);
-  const r = await run(BROWSER, ["open", "x"], { env: browserEnv({ POLVO_RUN_SLOT: `${SLOT}l` }) });
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(statSync(sock).mode & 0o777, 0o700);
-  rmSync(sock, { recursive: true });
-  symlinkSync(TMP, sock);
-  const bad = await run(BROWSER, ["open", "x"], {
-    env: browserEnv({ POLVO_RUN_SLOT: `${SLOT}l` }),
-  });
-  assert.equal(bad.code, 1);
-  assert.equal(bad.stdout, "");
-  assert.match(bad.stderr, /^polvo: .*socket dir/);
+  // A wider mode: refused, and not tightened (another user may already be inside).
+  for (const mode of [0o755, 0o770, 0o701]) {
+    rmSync(sock, { recursive: true, force: true });
+    mkdirSync(sock);
+    chmodSync(sock, mode);
+    await refused();
+    assert.equal(statSync(sock).mode & 0o777, mode);
+  }
+  // A symlink, even to a private dir of this user: refused and left in place.
+  rmSync(sock, { recursive: true, force: true });
+  const target = path.join(TMP, `link-target-${slot}`);
+  mkdirSync(target, { mode: 0o700, recursive: true });
+  symlinkSync(target, sock);
+  await refused();
   assert.ok(lstatSync(sock).isSymbolicLink());
+  rmSync(sock);
+  // Another uid's dir, mode 0700.
+  const otherUid = String(Number(uid) + 1);
+  const ids = path.join(TMP, "other-id");
+  mkdirSync(ids, { recursive: true });
+  writeFileSync(
+    path.join(ids, "id"),
+    `#!/bin/sh\n[ "$1" = -u ] && [ $# -eq 1 ] && { echo ${otherUid}; exit 0; }\nexec /usr/bin/id "$@"\n`,
+    { mode: 0o755 },
+  );
+  const foreign = `/tmp/ab-${otherUid}-${slot}`;
+  sockDirs.push(foreign);
+  rmSync(foreign, { recursive: true, force: true });
+  mkdirSync(foreign, { mode: 0o700 });
+  chmodSync(foreign, 0o700);
+  await refused({ PATH: `${ids}:${env.PATH}` });
+  // Its own dir, as it made it: used.
+  rmSync(foreign, { recursive: true, force: true });
+  const ok = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_SLOT: slot } });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(seen(ok.stdout).sock, sock);
+  assert.equal(statSync(sock).mode & 0o777, 0o700);
+  // And again: an existing private dir of its own is fine.
+  const again = await run(cmd, ["open", "x"], { env: { ...env, POLVO_RUN_SLOT: slot } });
+  assert.equal(again.code, 0, again.stderr);
+}
+
+test("agent-browser shim: refuses a socket dir that is not its own private dir", async () => {
+  await assertPrivateSocketDir(BROWSER, browserEnv());
 });
 
 test("agent-browser shim: no binary or no engine is a clear polvo: error naming the installer", async () => {
@@ -999,6 +1077,8 @@ test(
     const s = assertDefaults(w, engine, { noSandbox: false });
     assert.equal(s.ld, "<unset>");
     assert.equal(s.fc, "<unset>");
+    await assertRunSocketDir(b.wrapper, b.env);
+    await assertPrivateSocketDir(b.wrapper, b.env);
 
     // Again: already installed, nothing fetched.
     mirrorHits = [];

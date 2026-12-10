@@ -29,19 +29,45 @@ import {
 } from "../src/files.js";
 
 const chowns = vi.hoisted(() => new Map<string, { uid: number; gid: number }>());
+/** Every mode set by path, in order: what a folder was while the next file was written. */
+const chmods = vi.hoisted(() => [] as { path: string; mode: number }[]);
+/**
+ * The files given to another uid, by inode and change time (the mocked chown changes neither): a
+ * file made again at the same path, even on a reused inode, is the host's.
+ */
+const given = vi.hoisted(() => new Set<string>());
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const fileOf = async (path: string) => {
+    const st = await fs.lstat(path, { bigint: true });
+    return `${st.dev}:${st.ino}:${st.ctimeNs}`;
+  };
   return {
     ...fs,
-    chown: (path: string, uid: number, gid: number) => {
+    chown: async (path: string, uid: number, gid: number) => {
       chowns.set(path, { uid, gid });
-      return Promise.resolve();
+      const file = await fileOf(path);
+      if (uid !== (process.getuid?.() ?? 0)) given.add(file);
+      else given.delete(file);
+    },
+    // As the kernel does for a host without CAP_FOWNER (the workspace container, #478): only a
+    // file's owner may change its mode, so a chmod after the chown to the run user is refused.
+    chmod: async (path: string, mode: number) => {
+      if (given.has(await fileOf(path)))
+        return Promise.reject(
+          Object.assign(new Error(`EPERM: operation not permitted, chmod '${path}'`), {
+            code: "EPERM",
+          }),
+        );
+      chmods.push({ path, mode });
+      return fs.chmod(path, mode);
     },
   };
 });
 
 const HOST_UID = process.getuid?.() ?? 0;
-const RUN_AS = { uid: 61001, gid: process.getgid?.() ?? 0 };
+/** Another uid than the host's, whatever user the tests run as. */
+const RUN_AS = { uid: HOST_UID === 61001 ? 61002 : 61001, gid: process.getgid?.() ?? 0 };
 const MCP = {
   name: "polvo" as const,
   url: "http://127.0.0.1:4410/mcp",
@@ -49,6 +75,8 @@ const MCP = {
   tools: ["wait"],
 };
 const PROXY = { url: "http://127.0.0.1:4423", token: "proxy-token" };
+/** The headers the gate sets (#367), as the harness hands them over. */
+const KEY = { "x-api-key": "sk-ant-run-key" };
 const REVIEW = {
   name: "Review a change",
   description: "Use when asked to review a diff.",
@@ -60,6 +88,7 @@ const made: RunRequest[] = [];
 afterAll(() => made.forEach(removeRunDirs));
 beforeEach(() => {
   chowns.clear();
+  chmods.length = 0;
   owners.length = 0;
   deletes.length = 0;
   rmFails = null;
@@ -116,8 +145,10 @@ function req(over: Partial<RunRequest> = {}, o: { state?: boolean } = {}): RunRe
   return r;
 }
 const mode = (p: string) => statSync(p).mode & 0o7777;
-const write = (r: RunRequest, o: { provider?: "anthropic" | "openai" | "openrouter" } = {}) =>
-  writePiRunFiles(r, { provider: o.provider ?? "anthropic", log, ops });
+const write = (
+  r: RunRequest,
+  o: { provider?: "anthropic" | "openai" | "openrouter"; key?: Record<string, string> } = {},
+) => writePiRunFiles(r, { provider: o.provider ?? "anthropic", log, ops, key: o.key ?? null });
 
 async function refusal(p: Promise<unknown>): Promise<PiError> {
   const err = await p.then(
@@ -134,16 +165,44 @@ describe("writePiRunFiles: the run's own folders", () => {
     const f = await write(r);
     expect(f.home).toBe(join(r.runDir, "pi-user"));
     expect(f.agentDir).toBe(join(r.runDir, "pi-agent"));
-    for (const d of [f.home, f.agentDir]) {
+    for (const d of [f.home!, f.agentDir]) {
       expect({ d, mode: mode(d) & 0o2777 }).toEqual({ d, mode: 0o2770 });
       expect({ d, owner: chowns.get(d) }).toEqual({ d, owner: { uid: HOST_UID, gid: RUN_AS.gid } });
     }
-    expect(readdirSync(f.home)).toEqual([]);
+    expect(readdirSync(f.home!)).toEqual([]);
   });
 
   it("the agent dir is sticky: the run user cannot remove or replace the host's files in it", async () => {
     const f = await write(req());
     expect(mode(f.agentDir)).toBe(0o3770);
+  });
+
+  it("pi's bin folder (`<agent dir>/bin`, first on its commands' PATH): empty, the host's, the run's group reading only", async () => {
+    const r = req({ mcp: MCP, modelProxy: PROXY });
+    const f = await write(r);
+    const bin = join(f.agentDir, "bin");
+    expect(readdirSync(bin)).toEqual([]);
+    expect(mode(bin)).toBe(0o2750);
+    expect(chowns.get(bin)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    expect(mode(f.agentDir)).toBe(0o3770);
+  });
+
+  it("the agent dir opens to the run's group only once bin and the host's files are in it", async () => {
+    const f = await write(req({ mcp: MCP, modelProxy: PROXY, instructions: "Be brief." }));
+    const at = (path: string, m: number) =>
+      chmods.findIndex((c) => c.path === path && c.mode === m);
+    const opened = at(f.agentDir, 0o3770);
+    expect(opened).toBeGreaterThan(-1);
+    // Before it opens, the agent dir is the host's alone: nothing of the run's group can make
+    // `bin` first, or put anything beside the host's files.
+    expect(chmods.filter((c) => c.path === f.agentDir).map((c) => c.mode)).toEqual([0o3770]);
+    for (const [path, m] of [
+      [join(f.agentDir, "bin"), 0o2750],
+      [f.modelsFile!, 0o640],
+      [f.mcpFile!, 0o600],
+      [f.systemFile!, 0o640],
+    ] as const)
+      expect({ path, before: at(path, m) < opened }).toEqual({ path, before: true });
   });
 
   it("the extension folder: the host's, the run's group reading only, with the gate in it", async () => {
@@ -167,15 +226,27 @@ describe("writePiRunFiles: the run's own folders", () => {
     expect(chowns.get(f.modelsFile!)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
     const text = readFileSync(f.modelsFile!, "utf8");
     expect(JSON.parse(text)).toEqual({
-      providers: { anthropic: { baseUrl: PROXY.url, apiKey: "$POLVO_MODEL_PROXY_TOKEN" } },
+      providers: { anthropic: { baseUrl: PROXY.url, apiKey: "polvo-gate-sets-the-key" } },
     });
     expect(text).not.toContain(PROXY.token);
   });
 
-  it("no proxy, no models.json", async () => {
+  it("no proxy and no key, no models.json", async () => {
     const f = await write(req());
     expect(f.modelsFile).toBeNull();
     expect(existsSync(join(f.agentDir, "models.json"))).toBe(false);
+  });
+
+  it("no proxy, a key: models.json gives pi's built-in provider the placeholder key, never the key", async () => {
+    const r = req();
+    const f = await write(r, { key: KEY });
+    expect(f.modelsFile).toBe(join(r.runDir, "pi-agent", "models.json"));
+    expect(mode(f.modelsFile!)).toBe(0o640);
+    const text = readFileSync(f.modelsFile!, "utf8");
+    expect(JSON.parse(text)).toEqual({
+      providers: { anthropic: { apiKey: "polvo-gate-sets-the-key" } },
+    });
+    expect(text).not.toContain("sk-ant");
   });
 
   it("a proxy run without a provider is refused before anything is written", async () => {
@@ -251,11 +322,47 @@ describe("writePiRunFiles: the run's own folders", () => {
   it("never touches the user's ~/.pi", async () => {
     const r = req({ mcp: MCP, modelProxy: PROXY, skills: [REVIEW] });
     const f = await write(r);
-    for (const p of [f.home, f.agentDir, f.extDir, f.sessionsDir, f.skillsDir!])
+    for (const p of [f.home!, f.agentDir, f.extDir, f.sessionsDir, f.skillsDir!])
       expect(
         resolve(p).startsWith(resolve(r.runDir)) || resolve(p).startsWith(resolve(r.stateDir!)),
       ).toBe(true);
     expect(existsSync(join(r.home, ".pi"))).toBe(false);
+  });
+});
+
+describe("writePiRunFiles: a computer run", () => {
+  const computer = (over: Partial<RunRequest> = {}) =>
+    req({ computer: { box: true, credential: true }, autonomy: true, mcp: MCP, ...over });
+
+  it("keeps the computer's HOME: no `pi-user`, and cleanup leaves HOME as it was", async () => {
+    const r = computer();
+    writeFileSync(join(r.home, ".gitconfig"), "[user]\n");
+    const f = await write(r);
+    expect(f.home).toBeNull();
+    expect(existsSync(join(r.runDir, "pi-user"))).toBe(false);
+    deletes.length = 0;
+    await f.cleanup();
+    expect(readFileSync(join(r.home, ".gitconfig"), "utf8")).toBe("[user]\n");
+    expect(deletes.flatMap((d) => d.args)).not.toContain(r.home);
+    expect(existsSync(f.agentDir)).toBe(false);
+  });
+
+  it("the same empty bin folder, the host's, in the sticky agent dir", async () => {
+    const f = await write(computer());
+    const bin = join(f.agentDir, "bin");
+    expect(readdirSync(bin)).toEqual([]);
+    expect(mode(bin)).toBe(0o2750);
+    expect(chowns.get(bin)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    expect(mode(f.agentDir)).toBe(0o3770);
+  });
+
+  it("a summary or untrusted run with `computer.box` is not a computer run: its own HOME", async () => {
+    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }]) {
+      const r = computer(over);
+      const f = await write(r);
+      expect(f.home).toBe(join(r.runDir, "pi-user"));
+      await f.cleanup();
+    }
   });
 });
 
@@ -293,7 +400,9 @@ describe("writePiRunFiles: sessions", () => {
   it("no fork, or no state folder: no fork folder", async () => {
     expect((await write(req({ conversationId: "earlier.jsonl" }))).forkSessionsDir).toBeNull();
     expect((await write(req({ fork: true }))).forkSessionsDir).toBeNull();
-    const none = await write(req({ conversationId: "earlier.jsonl", fork: true }, { state: false }));
+    const none = await write(
+      req({ conversationId: "earlier.jsonl", fork: true }, { state: false }),
+    );
     expect(none.forkSessionsDir).toBeNull();
   });
 
@@ -483,14 +592,65 @@ describe("writePiRunFiles: control files", () => {
   });
 });
 
+describe("writePiRunFiles: the key file (#367)", () => {
+  it("the run user's alone (0600), in a folder of the host's the run's group may write in (not sticky), so the gate can remove it", async () => {
+    const r = req({ modelProxy: PROXY });
+    const f = await write(r, { key: KEY });
+    expect(f.keyFile).toBe(join(r.runDir, "pi-key", "key.json"));
+    const dir = join(r.runDir, "pi-key");
+    expect(readdirSync(dir)).toEqual(["key.json"]);
+    expect(mode(dir)).toBe(0o2770);
+    expect(chowns.get(dir)).toEqual({ uid: HOST_UID, gid: RUN_AS.gid });
+    expect(mode(f.keyFile!)).toBe(0o600);
+    expect(chowns.get(f.keyFile!)).toEqual(RUN_AS);
+    expect(JSON.parse(readFileSync(f.keyFile!, "utf8"))).toEqual({ headers: KEY });
+  });
+
+  it("nowhere else: not in the agent dir, the extension folder or HOME", async () => {
+    const r = req({ modelProxy: PROXY, mcp: MCP, instructions: "Be brief." });
+    const f = await write(r, { key: KEY });
+    for (const d of [f.agentDir, f.extDir, f.home!])
+      for (const name of readdirSync(d, { recursive: true }) as string[]) {
+        const p = join(d, name);
+        if (statSync(p).isFile())
+          expect({ p, key: readFileSync(p, "utf8").includes("sk-ant-run-key") }).toEqual({
+            p,
+            key: false,
+          });
+      }
+  });
+
+  it("without a key, no key file", async () => {
+    const r = req({ modelProxy: PROXY });
+    const f = await write(r);
+    expect(f.keyFile).toBeNull();
+    expect(existsSync(join(r.runDir, "pi-key"))).toBe(false);
+  });
+
+  it("removed by cleanup when the gate never took it", async () => {
+    const r = req({ modelProxy: PROXY });
+    const f = await write(r, { key: KEY });
+    await f.cleanup();
+    expect(existsSync(join(r.runDir, "pi-key"))).toBe(false);
+  });
+
+  it("one an earlier attempt left is removed first, never reused", async () => {
+    const r = req({ modelProxy: PROXY });
+    mkdirSync(join(r.runDir, "pi-key"));
+    writeFileSync(join(r.runDir, "pi-key", "key.json"), '{"headers":{"x-api-key":"old"}}');
+    const f = await write(r, { key: KEY });
+    expect(JSON.parse(readFileSync(f.keyFile!, "utf8"))).toEqual({ headers: KEY });
+  });
+});
+
 describe("cleanup", () => {
   it("removes the run's folders only, and a second call is a no-op", async () => {
     const r = req({ mcp: MCP, modelProxy: PROXY, skills: [REVIEW] });
     const f = await write(r);
-    writeFileSync(join(f.home, "note"), "x");
+    writeFileSync(join(f.home!, "note"), "x");
     writeFileSync(join(f.extDir, "gate.mjs"), "export default () => {}");
     await f.cleanup();
-    for (const p of [f.home, f.agentDir, f.extDir])
+    for (const p of [f.home!, f.agentDir, join(f.agentDir, "bin"), f.extDir])
       expect({ p, there: existsSync(p) }).toEqual({ p, there: false });
     expect(existsSync(f.sessionsDir)).toBe(true);
     expect(existsSync(f.skillsDir!)).toBe(true);
@@ -501,10 +661,10 @@ describe("cleanup", () => {
   it("what an earlier attempt of the run left is replaced, not reused", async () => {
     const r = req({ mcp: MCP });
     const first = await write(r);
-    writeFileSync(join(first.home, "planted"), "x");
+    writeFileSync(join(first.home!, "planted"), "x");
     writeFileSync(join(first.extDir, "gate.mjs"), "old");
     const again = await write(r);
-    expect(readdirSync(again.home)).toEqual([]);
+    expect(readdirSync(again.home!)).toEqual([]);
     expect(readdirSync(again.extDir)).toEqual(["gate.mjs"]);
     expect(readFileSync(again.gateFile, "utf8")).toBe(gateExtensionSource());
   });
@@ -513,20 +673,20 @@ describe("cleanup", () => {
     const r = req({ mcp: MCP });
     const f = await write(r);
     // The agent's shell, as the run user: folders the host cannot write in under users isolation.
-    mkdirSync(join(f.home, ".npm", "_cacache"), { recursive: true });
-    writeFileSync(join(f.home, ".npm", "_cacache", "index"), "x");
+    mkdirSync(join(f.home!, ".npm", "_cacache"), { recursive: true });
+    writeFileSync(join(f.home!, ".npm", "_cacache", "index"), "x");
     mkdirSync(join(f.agentDir, "sessions-cache"));
     deletes.length = 0;
     await f.cleanup();
     const finds = deletes.filter((d) => d.bin === "/usr/bin/find");
     const empty = (p: string) => ["-P", p, "-xdev", "-mindepth", "1", "-delete"];
     expect(finds).toEqual(
-      [f.home, f.agentDir, f.extDir].flatMap((p) => [
+      [f.home!, f.agentDir, f.extDir].flatMap((p) => [
         { bin: "/usr/bin/find", args: empty(p), runAs: RUN_AS },
         { bin: "/usr/bin/find", args: empty(p), runAs: null },
       ]),
     );
-    for (const p of [f.home, f.agentDir, f.extDir])
+    for (const p of [f.home!, f.agentDir, f.extDir])
       expect({ p, there: existsSync(p) }).toEqual({ p, there: false });
     expect(warns).toEqual([]);
   });
@@ -534,43 +694,44 @@ describe("cleanup", () => {
   it("an earlier attempt's folder emptied as the run user before the run, the same way", async () => {
     const r = req();
     const first = await write(r);
-    mkdirSync(join(first.home, ".cache", "pi"), { recursive: true });
+    mkdirSync(join(first.home!, ".cache", "pi"), { recursive: true });
     deletes.length = 0;
     const again = await write(r);
-    const args = ["-P", first.home, "-xdev", "-mindepth", "1", "-delete"];
+    const args = ["-P", first.home!, "-xdev", "-mindepth", "1", "-delete"];
     expect(deletes.filter((d) => d.bin === "/usr/bin/find").slice(0, 2)).toEqual([
       { bin: "/usr/bin/find", args, runAs: RUN_AS },
       { bin: "/usr/bin/find", args, runAs: null },
     ]);
-    expect(readdirSync(again.home)).toEqual([]);
+    expect(readdirSync(again.home!)).toEqual([]);
   });
 
   it("an earlier attempt's folder that cannot be removed refuses the run", async () => {
     const r = req();
     const first = await write(r);
-    mkdirSync(join(first.home, ".npm"));
+    mkdirSync(join(first.home!, ".npm"));
     findInert = true;
     const err = await refusal(write(r));
     expect(err.code).toBe("refused_run");
-    expect(err.message).toContain(first.home);
-    expect(existsSync(join(first.home, ".npm"))).toBe(true);
+    expect(err.message).toContain(first.home!);
+    expect(existsSync(join(first.home!, ".npm"))).toBe(true);
   });
 
   it("a cleanup that cannot remove a folder resolves, logs it and still removes the others", async () => {
-    // No instructions: the agent dir holds no file; without its gate the extension folder holds
-    // none either, so only HOME is left to the inert find.
+    // No instructions: the agent dir holds only its empty bin, taken out here; without its gate
+    // the extension folder holds nothing either, so only HOME is left to the inert find.
     const r = req({ instructions: "" });
     const f = await write(r);
+    rmSync(join(f.agentDir, "bin"), { recursive: true });
     rmSync(f.gateFile);
-    mkdirSync(join(f.home, ".npm"));
+    mkdirSync(join(f.home!, ".npm"));
     findInert = true;
     await expect(f.cleanup()).resolves.toBeUndefined();
-    expect(existsSync(join(f.home, ".npm"))).toBe(true);
+    expect(existsSync(join(f.home!, ".npm"))).toBe(true);
     expect(existsSync(f.agentDir)).toBe(false);
     expect(existsSync(f.extDir)).toBe(false);
     expect(warns).toHaveLength(1);
     expect(warns[0]!.msg).toBe("pi per-run folder not removed");
-    expect(warns[0]!.obj).toMatchObject({ runId: r.runId, path: f.home });
+    expect(warns[0]!.obj).toMatchObject({ runId: r.runId, path: f.home! });
     expect((warns[0]!.obj as { err?: unknown }).err).toBeInstanceOf(Error);
   });
 
@@ -591,11 +752,11 @@ describe("cleanup", () => {
   it("without a run user, the host removes the folders itself", async () => {
     const r = req({ runAs: null });
     const f = await write(r);
-    mkdirSync(join(f.home, ".npm"));
+    mkdirSync(join(f.home!, ".npm"));
     deletes.length = 0;
     await f.cleanup();
     expect(deletes).toEqual([]);
-    expect(existsSync(f.home)).toBe(false);
+    expect(existsSync(f.home!)).toBe(false);
   });
 
   it("a write that fails half way leaves none of the run's folders behind", async () => {

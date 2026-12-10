@@ -4,9 +4,10 @@
 //
 // Rules this file keeps:
 // - Plaintext exists only inside a callback (`withSecret`, `PluginSecrets.use`, `withGitAuth`,
-//   `lendToken`). Nothing here returns a secret, and a callback that returns its own secret is refused.
+//   `lendToken`, `withProxyAuth`). Nothing here returns a secret, and a callback that returns its own secret is refused.
 // - Metadata reads never select ciphertext (the db repos guarantee it).
 // - Every write refreshes the redactor's copy of the space's secret values.
+import { PROXYABLE_CREDENTIAL_TYPES } from "@polvo/base";
 import {
   carriesSecret,
   SECRET_LEAK_MIN_LENGTH,
@@ -26,7 +27,7 @@ import {
   updateSealedCredential,
   upsertSealedSlotCredential,
 } from "@polvo/db";
-import type { CredentialMeta, CredentialSeal } from "@polvo/db";
+import type { AuditInput, CredentialMeta, CredentialSeal } from "@polvo/db";
 import type { GitAuth } from "@polvo/workspaces";
 
 import { forget, openSecrets, parseMasterKey, sealSecrets, secretFieldsOf } from "./crypto.js";
@@ -63,6 +64,15 @@ export interface CredentialPatchInput {
   secret?: SecretValue;
 }
 
+/**
+ * A credential patch decided on the row as the update's transaction holds it (#406): a change built
+ * on `current` (a config field) loses nothing another write saved meanwhile, and a throw refuses it
+ * with nothing written. `audit` is appended in the same transaction; it must not carry the secret.
+ */
+export type CredentialPlan = (
+  current: CredentialMeta,
+) => CredentialPatchInput & { audit?: AuditInput | undefined };
+
 export interface SlotInput {
   pluginId: string;
   slot: string;
@@ -75,6 +85,13 @@ export interface SlotInput {
 export interface LentToken {
   username: string;
   token: string;
+}
+
+/** The header the credential proxy adds to one forwarded request (#330). */
+export interface ProxyAuth {
+  headerName: "authorization";
+  /** `Bearer <secret>`. */
+  headerValue: string;
 }
 
 /** Result of checking a tool's credential slots against a caller's grant (pipeline step 2). */
@@ -99,7 +116,11 @@ export interface CredentialStore {
 
   // Writes.
   create(space: SpaceKey, input: CredentialInput): Promise<CredentialMeta>;
-  update(space: SpaceKey, id: string, patch: CredentialPatchInput): Promise<CredentialMeta | null>;
+  update(
+    space: SpaceKey,
+    id: string,
+    patch: CredentialPatchInput | CredentialPlan,
+  ): Promise<CredentialMeta | null>;
   delete(space: SpaceKey, id: string): Promise<boolean>;
   /** Stores a plugin's secret settings field (PLG-9): one credential per (plugin, slot). */
   setSlot(space: SpaceKey, input: SlotInput): Promise<CredentialMeta>;
@@ -124,6 +145,19 @@ export interface CredentialStore {
     id: string,
     host: string,
     fn: (lent: LentToken) => Promise<void>,
+  ): Promise<void>;
+  /**
+   * The credential proxy's header (#330): a saved key as `Authorization: Bearer <secret>`, for `fn`
+   * to put on one request to `host`. `fn` returns nothing; a result that carries the key is refused.
+   * Checked before anything is decrypted: a key that belongs to a plugin, or whose secret is not one
+   * header value (`basic`, an SSH key), is refused with `wrong_type`; a `host` the key's
+   * `allowedHosts` does not name, or a key with no list, with `host_not_allowed`.
+   */
+  withProxyAuth(
+    space: SpaceKey,
+    id: string,
+    host: string,
+    fn: (auth: ProxyAuth) => Promise<void> | void,
   ): Promise<void>;
 
   /** Secret settings of one (space, plugin), by slot. What `createKernel({ secrets })` takes. */
@@ -322,6 +356,45 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     }
   }
 
+  const proxyable = (type: string) =>
+    (PROXYABLE_CREDENTIAL_TYPES as readonly string[]).includes(type);
+  const NOT_PROXYABLE =
+    "only an API key or token that belongs to no plugin can be used through the proxy";
+
+  async function withProxyAuth(
+    space: SpaceKey,
+    id: string,
+    host: string,
+    fn: (auth: ProxyAuth) => Promise<void> | void,
+  ): Promise<void> {
+    // Unlike `lendToken`, no list means no host: a key reaches only the domains its owner named.
+    const meta = await getCredential(space, id);
+    if (!meta) throw new CredentialNotFoundError();
+    if (meta.pluginId !== null || !proxyable(meta.type))
+      throw new CredentialTypeError(NOT_PROXYABLE);
+    if (!meta.allowedHosts || !hostAllowed(meta.allowedHosts, host))
+      throw new CredentialHostError();
+    const { type, allowedHosts, bag } = await open(space, id);
+    const strings = secretStrings(bag);
+    try {
+      // The row could have changed between the read and the decrypt: check the type and the host
+      // list again on the row that was decrypted, so a list the owner just narrowed applies.
+      if (!proxyable(type)) throw new CredentialTypeError(NOT_PROXYABLE);
+      if (!allowedHosts || !hostAllowed(allowedHosts, host)) throw new CredentialHostError();
+      const secret = secretOf(type, bag);
+      if (!("value" in secret)) throw new CredentialTypeError(NOT_PROXYABLE);
+      const headerValue = `Bearer ${secret.value}`;
+      strings.push(headerValue);
+      guard(
+        await fn(Object.freeze({ headerName: "authorization" as const, headerValue })),
+        strings,
+      );
+    } finally {
+      forget(bag);
+      strings.length = 0;
+    }
+  }
+
   const slotId = async (space: SpaceKey, pluginId: string, slot: string) =>
     (await getCredentialBySlot(space, pluginId, slot))?.id ?? null;
 
@@ -352,9 +425,14 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
       return meta;
     },
 
-    async update(space, id, patch) {
-      if (patch.secret) key();
+    async update(space, id, patchOrPlan) {
+      if (typeof patchOrPlan !== "function" && patchOrPlan.secret) key();
+      const plan: CredentialPlan =
+        typeof patchOrPlan === "function" ? patchOrPlan : () => patchOrPlan;
+      let rotated = false;
       const meta = await updateSealedCredential(space, id, (current) => {
+        const { audit, ...patch } = plan(current);
+        if (patch.secret) key();
         if (patch.secret && patch.secret.type !== current.type) {
           throw new Error(
             `a "${current.type}" credential cannot take a "${patch.secret.type}" secret`,
@@ -366,10 +444,11 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
           ...(patch.config !== undefined ? { config: patch.config } : {}),
           ...(patch.allowedHosts !== undefined ? { allowedHosts: patch.allowedHosts } : {}),
         };
+        rotated = patch.secret !== undefined;
         // A fresh IV every time the secret is written, even when it did not change.
-        return { patch: rest, seal: patch.secret ? sealFor(space, patch.secret) : undefined };
+        return { patch: rest, seal: patch.secret ? sealFor(space, patch.secret) : undefined, audit };
       });
-      if (meta && patch.secret) await reload(space);
+      if (meta && rotated) await reload(space);
       return meta;
     },
 
@@ -405,6 +484,7 @@ export function createCredentialStore(opts: CredentialStoreOptions): CredentialS
     withSecret,
     withGitAuth,
     lendToken,
+    withProxyAuth,
 
     pluginSecrets(space, pluginId) {
       return store.toolSecrets(space, pluginId, "plugin_slots");

@@ -1,10 +1,11 @@
 // node scripts/app-icons.mjs [--check]: draws the app's icons from the character engine, so the
 // favicon and the install icons are the same Polvo the app draws (issue #137).
 //
-// The drawing is PolvoIcon's bare one: Polvo's still idle frame at the `tiny` tier, with its
-// mouth and no glyph (packages/ui/src/components/PolvoCharacter/PolvoLogo.tsx). A file icon cannot
-// read CSS tokens, so the `--polvo-char-*` colours are written out with their light-theme values
-// from packages/ui/src/theme/tokens.css, the one file that holds raw colours.
+// The drawing is PolvoIcon's bare one: the seed `polvo` in the `silhouette` style, the lagoon
+// octopus with the ink face every agent shares, at rest, with the chunky eyes of a small picture
+// (packages/ui/src/components/PolvoCharacter/PolvoLogo.tsx). A file icon cannot read CSS tokens,
+// so the `--polvo-char-*` colours are written out with their light-theme values from
+// packages/ui/src/theme/tokens.css, the one file that holds raw colours.
 //
 //   apps/web/public/icon.svg, apps/www/public/favicon.svg  Polvo alone, cropped to its drawing
 //   apps/web/public/icon-maskable.svg                      an ink tile, Polvo in the 80% safe zone
@@ -40,8 +41,15 @@ registerHooks({
   },
 });
 
-const { POLVO, polvoStillFrame } = await import(pathToFileURL(path.join(ENGINE_SRC, "engine.ts")).href);
-const { polvoPartsMarkup } = await import(pathToFileURL(path.join(ENGINE_SRC, "svg.ts")).href);
+const { silhouetteSpecForSeed } = await import(
+  pathToFileURL(path.join(ENGINE_SRC, "silhouette/look.ts")).href
+);
+const { silhouetteParts, silhouettePartsMarkup } = await import(
+  pathToFileURL(path.join(ENGINE_SRC, "silhouette/frame.ts")).href
+);
+
+/** The size the icon's face is drawn for: a small picture's chunky eyes read at 16 px. */
+export const ICON_PX = 32;
 
 /** `--polvo-char-<name>` to its light-theme hex value, for every one that is a hex in tokens.css. */
 export function charPalette(css = readFileSync(TOKENS, "utf8")) {
@@ -51,12 +59,24 @@ export function charPalette(css = readFileSync(TOKENS, "utf8")) {
   return out;
 }
 
-/** Polvo as the icon draws it: upright and still, so its box is the drawing's own. */
+/**
+ * Polvo as the icon draws it: the seed `polvo` at rest, upright, so its box is the drawing's own.
+ * `spec` and `parts` are the silhouette style's; `eyes` the two ink strokes.
+ */
 export function iconFrame() {
-  const frame = polvoStillFrame(POLVO, "tiny", "idle", { mouth: true, glyph: false });
-  if (!/^translate\(0 0\) rotate\(0 /.test(frame.transform))
-    throw new Error(`app-icons: Polvo's still frame moved (${frame.transform}); crop it again`);
-  return frame;
+  const spec = silhouetteSpecForSeed("polvo");
+  const parts = silhouetteParts(spec, ICON_PX);
+  const still = (t) => /^translate\(0 0\) rotate\(0 /.test(t) || /skewX\(0\)/.test(t);
+  if (
+    spec.shape !== "octopus" ||
+    !still(parts.root) ||
+    !still(parts.body) ||
+    !/scale\(1\)/.test(parts.face)
+  )
+    throw new Error(
+      `app-icons: Polvo's still drawing moved (${parts.root} ${parts.body}); crop it again`,
+    );
+  return { spec, parts, eyes: [parts.eye0, parts.eye1].map((e) => ({ d: e.d, sw: Number(e.sw) })) };
 }
 
 const f = (n) => String(Math.round(n * 100) / 100);
@@ -131,13 +151,7 @@ const binom = (n, k) => (k === 0 || k === n ? 1 : n);
 
 /** The square box around what a frame paints, strokes included, centred on the drawing. */
 export function frameBox(frame) {
-  const parts = [
-    { d: frame.arms, sw: frame.sw },
-    { d: frame.head, sw: 0 },
-    { d: frame.tone, sw: 0 },
-    ...frame.eyes,
-    ...(frame.mouth ? [frame.mouth] : []),
-  ];
+  const parts = [{ d: frame.parts.shape, sw: 0 }, ...frame.eyes];
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const { d, sw } of parts)
     for (const [x, y] of d ? pathPoints(d) : []) {
@@ -152,10 +166,11 @@ export function frameBox(frame) {
 
 /** The engine's markup for a frame, its tokens written out and its empty parts left out. */
 export function paintedParts(frame, palette) {
-  const markup = polvoPartsMarkup(frame)
+  const markup = silhouettePartsMarkup(frame.spec, ICON_PX)
     .replace(/<path data-part="[A-Za-z0-9]+" d=""[^>]*\/>/g, "")
     .replace(/var\(--polvo-char-([a-z-]+)\)/g, (all, name) => {
-      if (!palette[name]) throw new Error(`app-icons: --polvo-char-${name} has no hex value in tokens.css`);
+      if (!palette[name])
+        throw new Error(`app-icons: --polvo-char-${name} has no hex value in tokens.css`);
       return palette[name];
     });
   if (/var\(|color-mix\(/.test(markup))
@@ -197,16 +212,17 @@ export function maskableIcon(frame, palette) {
 export function badgeIcon(frame) {
   const b = frameBox(frame);
   const round = 'stroke-linecap="round" stroke-linejoin="round"';
-  const cut = [...frame.eyes, ...(frame.mouth ? [frame.mouth] : [])]
-    .map(({ d, sw }) => `<path d="${d}" fill="black" stroke="black" stroke-width="${f(sw)}" ${round}/>`)
+  const cut = frame.eyes
+    .map(
+      ({ d, sw }) => `<path d="${d}" fill="none" stroke="black" stroke-width="${f(sw)}" ${round}/>`,
+    )
     .join("");
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(b.x)} ${f(b.y)} ${f(b.side)} ${f(b.side)}">` +
     `<mask id="face" maskUnits="userSpaceOnUse" x="-50" y="-50" width="200" height="200">` +
     `<rect x="-50" y="-50" width="200" height="200" fill="white"/>${cut}</mask>` +
-    `<g mask="url(#face)" transform="${frame.transform}">` +
-    `<path d="${frame.arms}" fill="none" stroke="white" stroke-width="${f(frame.sw)}" ${round}/>` +
-    `<path d="${frame.head}" fill="white"/></g></svg>\n`
+    `<g mask="url(#face)">` +
+    `<path d="${frame.parts.shape}" fill="white" fill-rule="nonzero"/></g></svg>\n`
   );
 }
 

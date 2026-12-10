@@ -8,7 +8,8 @@ import type { MarketContent, MarketEntryDto, MarketRemoval } from "@polvo/shared
 
 import type { ApiDeps } from "../deps.js";
 import { graphToDto, readGraphLoose } from "../dto/automation.js";
-import { skillNameOf, versionNewer } from "./hashes.js";
+import { agentSeedOf } from "../dto/map.js";
+import { agentSlugOf, skillNameOf, versionNewer } from "./hashes.js";
 import { MARKET_PLUGIN } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -28,6 +29,18 @@ export interface Installed {
   automations: Map<string, { id: string; name: string; sourceVersion: string | null; edited: boolean; graph: unknown }>;
   /** The space's main agent (`getMainAgent`), or null when it has none. */
   mainAgent: Agent | null;
+}
+
+/**
+ * The seed the market draws a catalog agent from: the space's copy once it is added (its own seed,
+ * or its slug when it has none), else the bundled one, which is what an add saves. So the market
+ * shows the face every other screen shows, before and after the add.
+ */
+export function agentSeedIn(src: Source, have: Installed, key: string): string {
+  const own = have.agents.get(key);
+  if (own) return agentSeedOf(own);
+  const e = src.agents.get(key);
+  return e?.avatarSeed.trim() || agentSlugOf(e?.name ?? key);
 }
 
 export async function installed(c: MarketCtx, space: SpaceRef): Promise<Installed> {
@@ -135,14 +148,15 @@ export function entryDto(
   const skill = l.kind === "skill" ? src.skills.get(l.key) : undefined;
   const auto = l.kind === "automation" ? src.automations.get(l.key) : undefined;
   const summary = agent?.summary ?? skill?.summary ?? auto?.summary ?? l.pitch;
-  const adds = l.adds.map((a) => ({ kind: a.kind, entryId: a.key, name: a.name, inSpace: recordOf(have, a.kind, a.key) !== null }));
+  const seedOf = (kind: string, key: string) => (kind === "agent" ? agentSeedIn(src, have, key) : null);
+  const adds = l.adds.map((a) => ({ kind: a.kind, entryId: a.key, name: a.name, inSpace: recordOf(have, a.kind, a.key) !== null, avatarSeed: seedOf(a.kind, a.key) }));
   let addsText = l.addsText;
   // An entry already in the space adds nothing more when added again: only a first add brings the lead.
   const withLead = rec === null ? leadAdds(src, have, leadKey) : null;
   if (withLead) {
-    adds.push({ kind: "agent", entryId: withLead.agent.key, name: withLead.agent.name, inSpace: false });
+    adds.push({ kind: "agent", entryId: withLead.agent.key, name: withLead.agent.name, inSpace: false, avatarSeed: seedOf("agent", withLead.agent.key) });
     for (const s of withLead.skills)
-      if (!adds.some((a) => a.kind === "skill" && a.entryId === s.key)) adds.push({ kind: "skill", entryId: s.key, name: s.name, inSpace: false });
+      if (!adds.some((a) => a.kind === "skill" && a.entryId === s.key)) adds.push({ kind: "skill", entryId: s.key, name: s.name, inSpace: false, avatarSeed: null });
     addsText = `${addsText} Your space has no main agent, so it also adds ${withLead.agent.name} as your main agent.`;
   }
   return {
@@ -156,7 +170,7 @@ export function entryDto(
     pluginId: src.pluginId,
     needsPlugins: l.needsPlugins,
     tags: l.tags,
-    avatarSeed: agent?.avatarSeed ?? null,
+    avatarSeed: agent ? agentSeedIn(src, have, l.key) : null,
     adds,
     addsText,
     needs: l.needsPlugins.map((id) => ({
@@ -195,7 +209,7 @@ export const kindOf = (c: MarketCtx, space: SpaceRef) => {
   return (type: string) => types.get(type) ?? (type === "core.schedule" || type === "core.manual" ? "trigger" : "action");
 };
 
-export function catalogContent(c: MarketCtx, space: SpaceRef, src: Source, l: Listing): MarketContent {
+export function catalogContent(c: MarketCtx, space: SpaceRef, src: Source, l: Listing, have: Installed): MarketContent {
   if (l.kind === "agent") {
     const a = src.agents.get(l.key)!;
     return {
@@ -215,7 +229,7 @@ export function catalogContent(c: MarketCtx, space: SpaceRef, src: Source, l: Li
     kind: "automation",
     nodes: g.nodes,
     edges: g.edges,
-    agents: (x.agents ?? []).map((k) => ({ entryId: k, name: src.agents.get(k)?.name ?? k, avatarSeed: src.agents.get(k)?.avatarSeed ?? k })),
+    agents: (x.agents ?? []).map((k) => ({ entryId: k, name: src.agents.get(k)?.name ?? k, avatarSeed: agentSeedIn(src, have, k) })),
   };
 }
 
@@ -248,7 +262,7 @@ export async function yoursOf(c: MarketCtx, space: SpaceRef, src: Source, l: Lis
     kind: "automation",
     nodes: g.nodes,
     edges: g.edges,
-    agents: agentsUsed.map((a) => ({ entryId: a.sourceKey ?? a.id, name: a.name, avatarSeed: a.avatarSeed ?? a.name })),
+    agents: agentsUsed.map((a) => ({ entryId: a.sourceKey ?? a.id, name: a.name, avatarSeed: agentSeedOf(a) })),
   };
 }
 

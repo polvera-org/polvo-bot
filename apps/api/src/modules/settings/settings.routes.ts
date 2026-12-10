@@ -19,6 +19,7 @@ import {
   updateWorkspace,
   writeAudit,
 } from "@polvo/db";
+import { CREDENTIAL_PROXY_PROVIDERS, CREDENTIAL_PROXY_SPECS, isBlockedManagementPath, isRecord, matchCredentialProxyProvider } from "@polvo/base";
 import type { SpaceRef } from "@polvo/kernel";
 import type { Workspace } from "@polvo/db";
 import type { SecretValue } from "@polvo/kernel";
@@ -36,17 +37,18 @@ import {
   workspaceCheckSchema,
   workspaceCreateInput,
   workspacePatchInput,
+  workspaceSavedSchema,
   workspaceSchema,
 } from "@polvo/shared";
-import type { BudgetDto, WorkspaceCheckDto } from "@polvo/shared";
+import type { BudgetDto, CredentialProxyConfig, CredentialUpdateInput, WorkspaceCheckDto } from "@polvo/shared";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
-import { credentialDto, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
+import { credentialDto, credentialProxyOf, microusd, spaceSettingsDto, workspaceDto } from "../../dto/map.js";
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { conflict, invalid, notFound } from "../../http/errors.js";
-import { checkOk, expandHome, folderProblem, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
+import { CLONE_FIX, checkOk, expandHome, folderProblem, folderProblemOf, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
 import { spaceRefOf } from "../../spaces.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -108,6 +110,9 @@ async function checkTimezone(space: SpaceRef, tz: string): Promise<void> {
   if (!known) throw invalid("That time zone is not known. Pick one from the list.");
 }
 
+/** A folder as the screen gets it: with why its last prepare failed, in plain words. */
+const folderDto = (w: Workspace) => workspaceDto(w, folderProblemOf(w));
+
 /** Can polvo open this workspace now? A failed or missing one is prepared again first. */
 async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspace): Promise<WorkspaceCheckDto> {
   const { engine, log } = ctx.deps;
@@ -121,7 +126,10 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
       void engine.sessions.prepareWorkspace(space, w.id).catch((err: unknown) => {
         log.warn({ err, workspaceId: w.id }, "workspace clone failed");
       });
-      return { ...problemOf(w), message: `${problemOf(w).message} polvo is trying again.`, fix: "Give it a minute and check again. If it still fails, check the address and your connection." };
+      const p = problemOf(w);
+      // A known cause keeps its own fix ("add a first commit"); git's own failures get the generic one.
+      const fix = p.fix === CLONE_FIX ? "Give it a minute and check again. If it still fails, check the address and your connection." : p.fix;
+      return { ...p, message: `${p.message} polvo is trying again.`, fix };
     }
     const again = await engine.sessions.prepareWorkspace(space, w.id);
     if (!again || again.status !== "ready") return problemOf(again ?? w);
@@ -130,6 +138,85 @@ async function checkWorkspace(ctx: RouteContext, req: FastifyRequest, w: Workspa
   if (w.sourceKind === "path" && w.sourcePath)
     return (await folderProblem(w.sourcePath, ctx.deps.config.hostEnv)) ?? checkOk;
   return checkOk;
+}
+
+/** "OpenRouter or OpenAI": the providers the proxy serves, by name. */
+const PROXIED_PROVIDERS = CREDENTIAL_PROXY_PROVIDERS.map((p) => CREDENTIAL_PROXY_SPECS[p].label).join(" or ");
+
+/**
+ * A new target branch is checked against the folder's remote before it is saved (#227): one the
+ * remote does not have is refused, as a chat's own target is, since every new conversation there
+ * would fail to start. One polvo cannot check (the remote cannot be read: offline, a login refused;
+ * or the folder is still being copied over) is saved with the returned warning, so a folder can
+ * still be set up without the network. A plain folder has no branches to check.
+ */
+async function targetBranchWarning(ctx: RouteContext, space: SpaceRef, w: Workspace, branch: string): Promise<string | null> {
+  if (branch === w.baseBranch) return null;
+  if (w.status === "ready" && !w.baseBranch) return null;
+  const unchecked = (cause: string) =>
+    `Saved, but polvo could not check that "${branch}" exists: ${cause}. If it does not, new conversations in "${w.name}" will not start.`;
+  if (w.status !== "ready") return unchecked("the folder is not ready yet");
+  const check = await ctx.deps.engine.sessions.checkBaseBranch(space, w.id, branch);
+  if (check.state === "found") return null;
+  if (check.state === "missing")
+    throw invalid(`"${w.name}" has no branch "${branch}" on its remote. Make the branch there first, or pick one it has.`, {
+      reason: "branch_not_found",
+    });
+  return unchecked(check.cause);
+}
+
+/**
+ * Refuses proxy settings a key must not have (#330): any on a plugin's key (only free keys are ever
+ * proxied); any on a key whose type and domains match no provider, which no run is ever handed
+ * (#406: stored, they would show as limits that limit nothing); and, on a key of a provider, a
+ * listed route that manages the account or its billing. The proxy refuses those paths anyway; the
+ * screen should never show them as enabled. `kept`: the settings are the stored ones, so the way
+ * out is to remove them.
+ */
+function proxyRefusal(
+  key: { pluginId: string | null; type: string; allowedHosts: readonly string[] | null },
+  proxy: CredentialProxyConfig | null | undefined,
+  o: { kept?: boolean } = {},
+): void {
+  if (!proxy) return;
+  if (key.pluginId !== null) throw invalid("A plugin's key is used by its plugin only, so it takes no proxy settings.");
+  const provider = matchCredentialProxyProvider(key);
+  if (!provider)
+    throw invalid(
+      `Only a key for ${PROXIED_PROVIDERS} goes through polvo's proxy, and this key's type or domains are not one: ` +
+        (o.kept ? "remove its proxy settings first (proxy: null)." : "it takes no proxy settings."),
+    );
+  const blocked = (proxy.allowedRoutes ?? []).filter((r) => isBlockedManagementPath(provider, r.slice(r.indexOf(" ") + 1)));
+  if (blocked.length > 0)
+    throw invalid(
+      `Routes that manage the account or its billing cannot be enabled on a ${CREDENTIAL_PROXY_SPECS[provider].label} key: ${blocked.join(", ")}.`,
+    );
+}
+
+/** A credential's config with `proxy` replaced (or removed, for null); every other field kept. */
+function configWithProxy(config: unknown, proxy: CredentialProxyConfig | null): Record<string, unknown> {
+  const { proxy: _old, ...rest } = isRecord(config) ? config : {};
+  return proxy ? { ...rest, proxy } : rest;
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The fields whose change writes a `credential.updated` audit row (a new name alone does not). */
+const AUDITED_FIELDS: ReadonlySet<string> = new Set(["allowedHosts", "proxy", "secret"]);
+
+/** The fields a credential PATCH changes, by their wire names (a given secret always counts). */
+function changedFieldsOf(
+  current: { label: string; allowedHosts: string[] | null },
+  b: CredentialUpdateInput,
+  proxyBefore: CredentialProxyConfig | null,
+): string[] {
+  const changed = {
+    name: b.name !== undefined && b.name !== current.label,
+    allowedHosts: b.allowedHosts !== undefined && !sameJson(b.allowedHosts, current.allowedHosts ?? []),
+    proxy: b.proxy !== undefined && !sameJson(b.proxy, proxyBefore),
+    secret: b.secret !== undefined,
+  };
+  return Object.entries(changed).filter(([, on]) => on).map(([field]) => field);
 }
 
 /** The space's settings as the wire has them, with the main agent resolved. */
@@ -176,7 +263,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   // ── Workspaces ────────────────────────────────────────────────────────────
 
   app.get("/api/workspaces", { schema: { response: { 200: z.object({ items: z.array(workspaceSchema) }) } } }, async (req) => ({
-    items: (await listWorkspaces(spaceOf(req))).map(workspaceDto),
+    items: (await listWorkspaces(spaceOf(req))).map((w) => folderDto(w)),
   }));
 
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
@@ -224,10 +311,10 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
         log.warn({ err, workspaceId: id }, "workspace clone failed");
       });
     }
-    return reply.code(201).send(workspaceDto(row));
+    return reply.code(201).send(folderDto(row));
   });
 
-  app.patch("/api/workspaces/:id", { schema: { params: idParam, body: workspacePatchInput, response: { 200: workspaceSchema } } }, async (req) => {
+  app.patch("/api/workspaces/:id", { schema: { params: idParam, body: workspacePatchInput, response: { 200: workspaceSavedSchema } } }, async (req) => {
     try {
       const space = spaceOf(req);
       const w = await getWorkspace(space, req.params.id);
@@ -238,6 +325,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
       const unaskedChanged = unasked !== undefined && unasked !== w.openPrsUnasked;
       if (unaskedChanged)
         await requireSpaceOwner(req, "Only the space's owner can change whether pull requests open without asking.");
+      const warning =
+        req.body.defaultBranch !== undefined ? await targetBranchWarning(ctx, space, w, req.body.defaultBranch) : null;
       const row = await updateWorkspace(space, w.id, {
         ...(req.body.name !== undefined ? { name: req.body.name } : {}),
         ...(req.body.defaultBranch !== undefined ? { baseBranch: req.body.defaultBranch } : {}),
@@ -252,7 +341,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
           target: w.id,
           detail: { on: unasked },
         });
-      return workspaceDto(row!);
+      return { ...folderDto(row!), warning };
     } catch (err) {
       if (isUniqueViolation(err)) throw conflict("A workspace with that name exists already.");
       throw err;
@@ -281,6 +370,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/credentials", { schema: { body: credentialCreateInput, response: { 201: credentialSchema } } }, async (req, reply) => {
     const b = req.body;
     const space = spaceOf(req);
+    proxyRefusal({ pluginId: b.pluginId, type: b.type, allowedHosts: b.allowedHosts }, b.proxy);
     try {
       // A plugin's login preset (Slack's bot token) fills the same slot as its own plugin page.
       const loginSlot = b.pluginId !== null ? ctx.deps.kernel.facts(b.pluginId)?.loginSlot : undefined;
@@ -300,6 +390,7 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
         label: b.name,
         secret: secretValueOf(b.type, b.secret),
         allowedHosts: b.allowedHosts,
+        ...(b.proxy ? { config: { proxy: b.proxy } } : {}),
       });
       return reply.code(201).send(credentialDto(meta));
     } catch (err) {
@@ -314,11 +405,39 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
     if (!current) throw notFound("That login");
     // The GitHub bot token is the owner's alone, as on the GitHub page (its secret, its hosts, its name).
     if (current.pluginId === GITHUB_PLUGIN_ID) await requireSpaceOwner(req, GITHUB_TOKEN_OWNER_ONLY);
+    const b = req.body;
+    const actor = { kind: "owner" as const, ref: userOf(req).id };
     try {
-      const meta = await credentials.update(space, current.id, {
-        ...(req.body.name !== undefined ? { label: req.body.name } : {}),
-        ...(req.body.allowedHosts !== undefined ? { allowedHosts: req.body.allowedHosts } : {}),
-        ...(req.body.secret !== undefined ? { secret: secretValueOf(current.type, req.body.secret) } : {}),
+      // Decided on the row as the update's transaction holds it (#406): the checks see the domains
+      // it is written with, and the config keeps every field another write saved since `current`.
+      const meta = await credentials.update(space, current.id, (row) => {
+        // Proxy settings and domains are checked together: moving a key onto a provider's domains
+        // checks the routes it already lists against that provider.
+        const proxyBefore = credentialProxyOf(row);
+        const proxy = b.proxy !== undefined ? b.proxy : proxyBefore;
+        if (b.allowedHosts !== undefined || b.proxy !== undefined)
+          proxyRefusal({ pluginId: row.pluginId, type: row.type, allowedHosts: b.allowedHosts ?? row.allowedHosts }, proxy, {
+            kept: b.proxy === undefined,
+          });
+        const changed = changedFieldsOf(row, b, proxyBefore);
+        return {
+          ...(b.name !== undefined ? { label: b.name } : {}),
+          ...(b.allowedHosts !== undefined ? { allowedHosts: b.allowedHosts } : {}),
+          ...(b.proxy !== undefined ? { config: configWithProxy(row.config, b.proxy) } : {}),
+          ...(b.secret !== undefined ? { secret: secretValueOf(row.type, b.secret) } : {}),
+          // A new secret, where a key may be sent and how agents may use it are the owner's record:
+          // the names of the fields changed and the domains, never the secret.
+          ...(changed.some((f) => AUDITED_FIELDS.has(f))
+            ? {
+                audit: {
+                  actor,
+                  action: "credential.updated",
+                  target: row.id,
+                  detail: { credentialId: row.id, changedFields: changed, allowedHosts: b.allowedHosts ?? row.allowedHosts ?? [] },
+                },
+              }
+            : {}),
+        };
       });
       if (!meta) throw notFound("That login");
       return credentialDto(meta);

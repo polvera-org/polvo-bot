@@ -165,7 +165,7 @@ describe.skipIf(!reachable)("who saved and who switched on a routine", () => {
     await w.call("PATCH", `/api/automations/${id}`, { cookie, space, body: { enabled: true } });
     const ref = await w.spaceRef(space);
     // One run at a time per routine (a second Run now is refused), so the row alone is asked here.
-    await w.automations.updateFromSource(ref, id, { force: true, by: { userId: "member-1" } });
+    await w.automations.updateFromSource(ref, id, { force: true, by: { userId: "member-1", owner: false } });
     expect(await row(id)).toMatchObject({ updatedBy: "member-1", enabledBy: userId });
     expect(isOwnerRoutine(await row(id), userId)).toBe(false);
     await w.automations.updateFromSource(ref, id, { force: true });

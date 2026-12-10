@@ -303,7 +303,7 @@ sees it: it is not on the mount allowlist.
 ## Tests
 
 ```sh
-pnpm test:affected                # what you changed (vs dev) and what depends on it
+pnpm test:affected                # what you changed (vs the default branch) and its dependents
 pnpm --filter @polvo/api test     # unit, contract and end-to-end tests, in one run
 pnpm test                         # every package (turbo; unchanged packages come from cache)
 ```
@@ -332,10 +332,14 @@ From the laptop, one command sends a commit and starts its check there:
 
 ```sh
 node scripts/checks-remote.mjs --scope step --ref HEAD --base origin/feat/x   # end of implementation
-node scripts/checks-remote.mjs --scope full --ref feat/x --base origin/dev    # the merged flow branch
+node scripts/checks-remote.mjs --scope full --ref feat/x                      # the merged flow branch
 node scripts/checks-remote.mjs result <run-id> --wait                         # its summary and exit code
 node scripts/checks-remote.mjs status                                         # the host's slots
 ```
+
+Without `--base` the base is `origin/<default branch>`, the current version branch
+(`scripts/default-branch.mjs`; after a release moves the default, `git remote set-head origin -a`
+updates a clone's `origin/HEAD`, which it reads when offline).
 
 It pushes the commit and its base over ssh into the host's mirror (`refs/polvo-checks/<sha>`;
 the commit need not be on GitHub, and the host holds no GitHub credential), starts the launcher
@@ -387,15 +391,19 @@ the script as `POLVO_ISOLATION_SUBNET`.
 ## CI on GitHub
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs install, build, lint, typecheck
-and test on Blacksmith's `blacksmith-4vcpu-ubuntu-2404` runner, with the database suites on Postgres 17 with pgvector and again on
+and test on GitHub's `ubuntu-24.04` runner, with the database suites on Postgres 17 with pgvector and again on
 SQLite. The full guide is
 "Continuous integration" in [CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration); in short:
 
-- **PRs into `dev` or `main`, and pushes to them:** only the changed packages are tested (a file
-  under the package changed); their dependents are typechecked, not tested. A change outside the
-  packages runs the script tests. The full suite only when someone runs the workflow by hand with
-  "Check everything". **Docs only** (root Markdown, `docs/` except `docs/design/`): CI does not
-  run. Drafts and the `dev` to `main` PR are skipped.
+- **PRs into a version branch (`v0.5.0`) or `main`, drafts included, and pushes to `main`:** only
+  the changed packages are tested (a file under the package changed); their dependents are
+  typechecked, not tested. A change outside the packages runs the script tests. PRs into the
+  default version branch get the light tier (SQLite only unless `@polvo/db` changed, no image, no
+  audit); the branch is merge-queued, and the merge group runs the full suite with image and audit
+  before anything lands. A nightly run checks everything on the default branch. Otherwise the full
+  suite only when someone runs the workflow by hand with "Check everything". **Docs only** (root
+  Markdown, `docs/` except `docs/design/`): CI does not run. The release PR from a version branch
+  into `main`, and PRs into any other branch (except polvo's fix PRs) are skipped.
 - **The app image:** the `image (prod)` job builds `deploy/workspace/Dockerfile` to its `prod`
   stage for linux/amd64 (the build, the production install, and the page kit with its smoke step),
   no layer cache, when a PR or push changes a path in `IMAGE_PATHS` (`scripts/ci-scope.mjs`):
@@ -420,12 +428,15 @@ SQLite. The full guide is
   files (`.github/`, `deploy/`, `scripts/`, `package.json`, `turbo.json`, vitest and eslint
   configs, lockfile, test support files) in the job summary with a warning. It never fails the
   run. Read those files before merging.
-- **Time and cost** (measured 2026-11-12 on the old GitHub-hosted `ubuntu-24.04` 2 vCPU runner,
-  not yet re-measured on Blacksmith): first run, cold cache, about 15 minutes; warm push to `dev`,
-  8 minutes (lint 2.5, tests 3.7). The 2,000 free minutes a month were GitHub's budget for its
-  hosted runners; Blacksmith runners are billed by Blacksmith.
-- **No branch protection** on the Free plan: "do not merge red" is a habit. Polvo's PR review and
-  the CI status both show on the PR.
+- **Time and cost** (measured 2026-11-12 on GitHub-hosted `ubuntu-24.04`, 2 vCPU at the time):
+  first run, cold cache, about 15 minutes; warm push to `dev` (the integration branch then),
+  8 minutes (lint 2.5, tests 3.7). The Linux jobs are free on a public repository. Only
+  `scripts (macos-15)` runs on `blacksmith-6vcpu-macos-15` and is billed by Blacksmith, which is
+  why `macosAllowed` in `scripts/ci-scope.mjs` holds it to the way to `main`.
+- **Rulesets:** `ci ok` is required on `main` and the integration branch, `main` changes only by
+  pull request, neither branch can be deleted or force-pushed, and `v*` tags are locked
+  ([CONTRIBUTING.md](../CONTRIBUTING.md#continuous-integration) has the details). Polvo's PR
+  review and the CI status both show on the PR.
 
 Deploys are not automated. See [deploy/workspace/README.md](../deploy/workspace/README.md#upgrade).
 

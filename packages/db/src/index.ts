@@ -224,6 +224,7 @@ export const {
   getOrCreateDefaultThread,
   createThread,
   getThreadByOriginKey,
+  releaseThreadOriginKey,
   listAgentThreads,
   countOtherThreads,
   archiveAgentThreads,
@@ -411,7 +412,7 @@ export const {
 export type { Page, PageDeployment, DeploymentCreate } from "./repos/pages.js";
 
 export const { writeAudit, listAudit } = spaceFns(audit);
-export type { AuditRow } from "./repos/audit.js";
+export type { AuditInput, AuditRow } from "./repos/audit.js";
 
 export const { listPermissionRules, addPermissionRule, removePermissionRule } =
   spaceFns(permissionRules);
@@ -459,8 +460,13 @@ export const {
 export { PROPOSAL_LIVE_UQ } from "./repos/proposals.js";
 export type { Proposal, ProposalCreate, ProposalPatch } from "./repos/proposals.js";
 
-export const { upsertSessionWork, getSessionWork, listSessionWork, listDueSessionWork } =
-  spaceFns(work);
+export const {
+  upsertSessionWork,
+  getSessionWork,
+  listSessionWork,
+  listDueSessionWork,
+  markSessionWorkTried,
+} = spaceFns(work);
 export type { SessionWork, SessionWorkPatch } from "./repos/work.js";
 
 export const { addRunEgress, listRunEgress, listSpaceEgress, deleteRunEgressBefore } =

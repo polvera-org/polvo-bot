@@ -19,6 +19,7 @@ import {
   LOAD_PX,
   scrollTopAfter,
   STICK_PX,
+  stillAtEnd,
   wasPrepended,
   wasReplaced,
 } from "../src/routes/chat/scrollLogic";
@@ -100,6 +101,22 @@ describe("thread history: pages into one scroll", () => {
     expect(cleared.clearedAt).toBe(at(5));
     // And an earlier page that was still in flight when the chat was cleared is dropped.
     expect(mergeOlder(cleared, page(range(0, 20), null)).items).toEqual([]);
+  });
+
+  it("after a /clear, pages read since stay while clearedAt stays; the next /clear drops them (#157)", () => {
+    // The API keeps clearedAt at the clear's time through later messages and runs.
+    const once = at(5);
+    let h = mergeTail(null, page(range(60, 100), "c60", once));
+    h = mergeOlder(h, page(range(20, 60), "c20", once));
+    h = mergeTail(h, page(range(61, 101), "c61", once));
+    expect(idsOf(h)).toEqual(range(20, 101).map((i) => i.id));
+    expect(h.prevCursor).toBe("c20");
+    h = mergeOlder(h, page(range(10, 20), null, once));
+    expect(idsOf(h)).toEqual(range(10, 101).map((i) => i.id));
+
+    const twice = mergeTail(h, page(range(200, 210), null, at(50)));
+    expect(idsOf(twice)).toEqual(range(200, 210).map((i) => i.id));
+    expect(twice.clearedAt).toBe(at(50));
   });
 
   it("keeps a finished run's events as they were, so its turn is not replayed again", () => {
@@ -287,6 +304,21 @@ describe("scroll: sticking, anchoring, loading", () => {
     const after = { scrollHeight: 3200, clientHeight: 600 };
     expect(scrollTopAfter({ before: view(2400), after, prepended: false, stuck: true })).toBe(2600);
     expect(scrollTopAfter({ before: view(900), after, prepended: false, stuck: false })).toBeNull();
+  });
+
+  it("leaves the end only when you scroll up, not when content grows under a scroll event", () => {
+    // A picture loaded (+280) between the end being kept and the scroll event of keeping it: the
+    // event finds the end further away, but nobody scrolled up.
+    expect(stillAtEnd(view(1262, 1908, 646), view(1262, 2188, 646), true)).toBe(true);
+    // Scrolling up past the margin leaves the end.
+    expect(stillAtEnd(view(2400), view(2000), true)).toBe(false);
+    // Within the margin it is still the end; at the end is the end, whatever came before.
+    expect(stillAtEnd(view(2400), view(2400 - STICK_PX), true)).toBe(true);
+    expect(stillAtEnd(view(900), view(2400), false)).toBe(true);
+    // Reading something older: content growing does not bring you back to the end.
+    expect(stillAtEnd(view(900), view(900, 3200), false)).toBe(false);
+    // Nothing measured yet: only the place itself says.
+    expect(stillAtEnd(null, view(900), true)).toBe(false);
   });
 
   it("tells rows added above from a different scroll altogether", () => {

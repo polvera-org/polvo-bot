@@ -3,7 +3,7 @@
 // stops new work: a chat message, and work handed over by another agent, are both refused with
 // the reason, and resuming lets work in again.
 import { schemaNameForSpace } from "@polvo/db";
-import { countRows } from "@polvo/db/testing";
+import { countRows, updateRows } from "@polvo/db/testing";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { agentEditorOptions, agentProfileSchema, agentSchema, agentSkillSchema, agentStatusSchema, skillSchema, spaceSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, AgentPauseInput } from "@polvo/shared";
@@ -25,6 +25,7 @@ interface ProfileClient {
 }
 interface AgentsClient {
   createAgent(body: AgentCreateInput): Promise<unknown>;
+  getAgent(id: string): Promise<unknown>;
   updateAgent(id: string, body: AgentPatch): Promise<unknown>;
 }
 
@@ -75,6 +76,18 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     expect((await profile(bea)).askedBy.map((x) => x.id)).toEqual([ada]);
     // No program of its own: polvo picks, and the profile says nothing about one.
     expect((await profile(bea)).thinksWith).toBeNull();
+  });
+
+  // #329: the helpers are drawn from the seed the agent's own DTO sends, never its name or Polvo.
+  it("people: one with no seed of its own, or a blank one, comes with its slug, as the agent itself does", async () => {
+    const { slug } = agentSchema.parse(await agents.getAgent(bea));
+    // rows saved before seeds were validated: none, or a blank one
+    for (const seed of [null, "  "]) {
+      await updateRows(space(), "agents", { id: bea }, { avatar_seed: seed });
+      expect(agentSchema.parse(await agents.getAgent(bea)).avatarSeed).toBe(slug);
+      expect((await profile(ada)).canAsk).toEqual([{ id: bea, name: "Bea", job: "Looks things up", avatarSeed: slug }]);
+    }
+    await agents.updateAgent(bea, { avatarSeed: "bea-1" });
   });
 
   it("spend: this week against the space's per-agent limit, then its own", async () => {

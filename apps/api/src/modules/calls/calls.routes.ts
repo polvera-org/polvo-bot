@@ -51,6 +51,7 @@ import type { RouteContext, ZApp } from "../../app.js";
 import type { ApiDeps } from "../../deps.js";
 import { callOriginOf, writeUpCall } from "../../call-write-up.js";
 import { callDetailDto, callRowDto } from "../../dto/calls.js";
+import { agentSeedOf } from "../../dto/map.js";
 import { spaceOf, userOf } from "../../http/context.js";
 import { ApiError, conflict, invalid, notFound } from "../../http/errors.js";
 import { createRateLimiter } from "../../http/rate-limit.js";
@@ -317,7 +318,7 @@ export function callsRoutes(app: ZApp, ctx: RouteContext): void {
         agent: {
           id: agent.id,
           name: agent.name,
-          avatarSeed: agent.avatarSeed,
+          avatarSeed: agentSeedOf(agent),
           characterStyle: agent.characterStyle,
           characterLook: agent.characterLook,
         },

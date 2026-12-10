@@ -1,6 +1,7 @@
 import { CurrencyDollarIcon } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
 import { Button, Icon, Input, RowGroup, Select, Switch, FormField } from "@polvo/ui";
+import { CREDENTIAL_PROXY_SPECS, matchCredentialProxyProvider } from "@polvo/shared";
 
 import {
   useAgentEditorOptions,
@@ -8,6 +9,7 @@ import {
   useCredentials,
   useHarnesses,
   useWorkspaces,
+  type Credential,
 } from "../../../api";
 import { AdvancedDisclosure } from "../../../components/Disclosure";
 import { LinkRow } from "../../../components/LinkRow";
@@ -18,6 +20,29 @@ import { AUTONOMY_GUARANTEE, autonomyBlock } from "./form";
 import type { EditorForm, FormErrors } from "./form";
 
 const AUTO = "Let polvo choose";
+
+/**
+ * Where a key may go, and for an inference key the names its runs get from polvo's proxy (#330):
+ * a per-run token, never the key. Some harnesses keep those names to themselves
+ * (`Harness.reservedEnv`, #394): Codex its own OpenAI sign-in (owner, 2026-12-08), crabagent on
+ * its own sandbox both, and on polvo's the provider it uses itself; pi keeps none (its gate lets
+ * the proxy's token through, #417). Said for that harness, and as a caveat while none is chosen.
+ */
+function keyLine(c: Credential, harness: string): string {
+  const where = `Only for ${c.allowedHosts.join(", ")}`;
+  const provider = matchCredentialProxyProvider(c);
+  if (!provider) return where;
+  const { baseUrlVars, apiKeyVar } = CREDENTIAL_PROXY_SPECS[provider];
+  if (provider === "openai" && harness === "codex") return `${where}. Codex runs don't get OPENAI_* yet.`;
+  const line = `${where}. Its runs get ${baseUrlVars[0]} and ${apiKeyVar}: a token, never the key.`;
+  if (harness === "crabagent")
+    return `${line} Not on crabagent's own sandbox, or when crabagent uses this provider itself.`;
+  if (harness !== "") return line;
+  const crabagent = "crabagent runs on their own sandbox or on this provider";
+  return provider === "openai"
+    ? `${line} Codex runs don't get them yet, nor ${crabagent}.`
+    : `${line} ${crabagent} don't get them yet.`;
+}
 
 /**
  * Advanced, closed unless asked for. Every row has a default that works and one line of help.
@@ -186,7 +211,7 @@ export function AdvancedSection({
 
         <RowGroup
           title="Keys & logins it may use"
-          note="It can ask for these to be used on its behalf. It never sees the secret itself."
+          note="polvo's tools and proxy use these for it. It never sees the secret itself."
         >
           {credentials.length === 0 ? (
             <p className="agent-editor__muted agent-editor__pad">No keys or logins saved yet.</p>
@@ -195,7 +220,7 @@ export function AdvancedSection({
               <Switch
                 key={c.id}
                 label={c.name}
-                description={`Only for ${c.allowedHosts.join(", ")}`}
+                description={keyLine(c, form.harness)}
                 checked={form.credentialIds.includes(c.id)}
                 onCheckedChange={(on) =>
                   onChange({ credentialIds: toggle(form.credentialIds, c.id, on) })

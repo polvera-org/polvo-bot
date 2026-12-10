@@ -340,7 +340,7 @@ describe("schedule builder model", () => {
     expect(fromGrammar("every morning")).toBeNull();
   });
 
-  it("the four ready-made schedules read well", () => {
+  it("the ready-made schedules read well", () => {
     const at = bundledAutomations
       .map((b) => b.graph.nodes.find((n) => n.type === "core.schedule")?.config.at)
       .filter((a): a is string => typeof a === "string")
@@ -348,6 +348,8 @@ describe("schedule builder model", () => {
     expect(at.sort()).toEqual([
       "Every Friday at 16:00",
       "Every Sunday at 18:00",
+      "Every day at 08:00",
+      "Every hour",
       "Every weekday at 08:00",
     ]);
   });
@@ -383,14 +385,20 @@ describe("references as chips", () => {
   });
 });
 
-describe("the four ready-made automations", () => {
+describe("the ready-made automations", () => {
+  // Three steps in a row, but the Work loop: its status read branches, one arm going on.
+  const shapes: Record<string, { kinds: string[]; ys: number[] }> = {
+    "core/hourly-work-loop": { kinds: ["step", "step", "branch"], ys: [0, 156, 312, 468] },
+  };
+  const straight = { kinds: ["step", "step", "step"], ys: [0, 156, 312] };
   for (const b of bundledAutomations)
     it(`${b.name} reads as a tidy flow`, () => {
+      const shape = shapes[b.key] ?? straight;
       const g: Graph = { nodes: b.graph.nodes, edges: b.graph.edges };
       const s = structure(g);
       expect(s.loose).toEqual([]);
-      expect(s.blocks.map((x) => x.kind)).toEqual(["step", "step", "step"]);
+      expect(s.blocks.map((x) => x.kind)).toEqual(shape.kinds);
       const laid = layout(g);
-      expect(laid.nodes.map((n) => n.position.y)).toEqual([0, 156, 312]);
+      expect(laid.nodes.map((n) => n.position.y)).toEqual(shape.ys);
     });
 });

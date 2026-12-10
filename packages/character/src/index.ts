@@ -5,7 +5,8 @@
  * data; `runtime.ts` moves it; `idle.ts` picks what an idle character plays; `parts.tsx` holds the
  * SVG parts and paints a frame into them, and `svg.ts` writes the same parts as markup;
  * `motion.tsx` is the motion switch; `looks.ts` turns a seed into a look and `style.ts` puts it
- * all behind the contract. React is a peer: the kit (`@polvo/ui`) wraps this in
+ * all behind the contract. Style `silhouette` (`silhouette/`) draws each agent as a familiar flat
+ * shape with one ink face. `pointer.ts` is the pointer as something a character attends to. React is a peer: the kit (`@polvo/ui`) wraps this in
  * `PolvoCharacter`, `PolvoIcon` and `AgentAvatar`.
  */
 export * from "./contract.js";
@@ -18,3 +19,5 @@ export * from "./svg.js";
 export * from "./motion.js";
 export * from "./looks.js";
 export * from "./style.js";
+export * from "./pointer.js";
+export * from "./silhouette/index.js";

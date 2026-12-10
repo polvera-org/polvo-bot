@@ -7,7 +7,7 @@ import {
   listAutomationInstances,
   type Automation,
 } from "@polvo/db";
-import { canonicalJson, type SpaceRef } from "@polvo/kernel";
+import { canonicalJson, type ActingPerson, type SpaceRef } from "@polvo/kernel";
 
 import { sourceStatus } from "../bundles.js";
 import { AutomationError } from "../errors.js";
@@ -83,7 +83,13 @@ export async function installInstance(
   const find = () => findBundledCopy(space, q.pluginId, q.key, q.instance);
   const existing = await find();
   if (existing) return instanceView(c, space, existing, await fullLookup(c, space));
-  const source = await c.ops.sourceOf(space, q.pluginId, q.key, { instance: q.instance, params });
+  const source = await c.ops.sourceOf(
+    space,
+    q.pluginId,
+    q.key,
+    { instance: q.instance, params },
+    q.by,
+  );
   const env = await fullLookup(c, space);
   const facts = graphFacts(source.graph, env);
   let automation: Automation;
@@ -119,6 +125,7 @@ export async function updateInstanceParams(
   space: SpaceRef,
   automationId: string,
   params: Record<string, unknown>,
+  o: { by?: ActingPerson } = {},
 ): Promise<InstanceView> {
   const next = paramsFrom(params);
   const automation = await mustGetInstance(space, automationId);
@@ -130,7 +137,7 @@ export async function updateInstanceParams(
   // Nothing changed: nothing is written, and its trigger keeps listening undisturbed.
   if (canonicalJson(next) === canonicalJson(paramsOf(automation)))
     return instanceView(c, space, automation, await fullLookup(c, space));
-  const { saved, env } = await c.ops.replaceWithSource(space, automation, next);
+  const { saved, env } = await c.ops.replaceWithSource(space, automation, next, o.by);
   return instanceView(c, space, saved, env);
 }
 
@@ -138,11 +145,11 @@ export async function resetInstance(
   c: AutomationsCtx,
   space: SpaceRef,
   automationId: string,
-  o: { params?: Record<string, unknown> } = {},
+  o: { params?: Record<string, unknown>; by?: ActingPerson } = {},
 ): Promise<InstanceView> {
   const params = o.params !== undefined ? paramsFrom(o.params) : undefined;
   const automation = await mustGetInstance(space, automationId);
-  const { saved, env } = await c.ops.replaceWithSource(space, automation, params);
+  const { saved, env } = await c.ops.replaceWithSource(space, automation, params, o.by);
   return instanceView(c, space, saved, env);
 }
 

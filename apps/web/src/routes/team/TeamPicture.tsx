@@ -347,7 +347,13 @@ export function TeamPicture({
               onOpen(m.id);
             }}
           >
-            <AgentAvatar seed={m.seed} size={size} state={now.state} mood={happy} />
+            <AgentAvatar
+              seed={m.seed}
+              size={size}
+              state={now.state}
+              mood={happy}
+              animated={now.state !== "idle" && now.state !== "sleeping"}
+            />
             {running >= 2 ? (
               // Printed by the octopus, in the label's mono: how many of it run at once.
               <span

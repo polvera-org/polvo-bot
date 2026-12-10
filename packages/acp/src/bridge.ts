@@ -1,13 +1,14 @@
 // `session/request_permission` → the answer (design §4.3). The host answers every request itself,
 // in a fixed order: polvo's own tools are gated by polvo's tool pipeline; summary and untrusted
 // runs refuse everything; a read run refuses changes and commands; anything naming a control file
-// is refused; a file change wholly inside the agent's own memory folder is allowed (agent memory
+// is refused, and so is a path that lands in one once resolved (#446); a file change wholly inside the agent's own memory folder is allowed (agent memory
 // design 2.6); an unasked run allows and records it; otherwise the owner is asked through the
 // `RunPermissions` service, and without it the answer is no.
 //
 // Options are picked by `kind` only, never by id, and an "always" option is never chosen: polvo
 // keeps its own rules, the agent must not keep one.
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isRecord } from "@polvo/base";
@@ -15,6 +16,7 @@ import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
+import { argvOutsideText, readOnlyArgv, readOnlyCommand, wordsOutsideText } from "./read-only.js";
 
 /** Kinds that change something: a read run refuses them. */
 const CHANGING_KINDS = new Set(["edit", "delete", "move", "execute"]);
@@ -52,10 +54,13 @@ export function unasked(req: RunRequest, o: AcpPluginOptions, profile: AcpProfil
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** True when `text` names `name` as a path segment: `.codex`, `a/.codex/x`, `"rm -rf .codex"`. */
+/**
+ * True when `text` names `name` as a path segment: `.codex`, `a/.codex/x`, `"rm -rf .codex"`. In
+ * any case: macOS's default file system takes `.CODEX` for the same folder.
+ */
 function namesPath(text: string, name: string): boolean {
   const bare = name.replace(/\/+$/, "");
-  return new RegExp(`(^|[\\\\/\\s"'=:(\`])${escape(bare)}($|[\\\\/\\s"';)\`])`).test(text);
+  return new RegExp(`(^|[\\\\/\\s"'=:(\`])${escape(bare)}($|[\\\\/\\s"';)\`])`, "i").test(text);
 }
 
 /** How deep, and over how many values, the walks below look before they give up (and fail closed). */
@@ -93,6 +98,8 @@ const rawCall = (i: BridgeInput): Record<string, unknown> =>
  * `output_body_file` and `diffPath` name files. Not `pattern` nor `query`: a glob names paths.
  */
 const TEXT_END = /(text|contents?|string|body|summary|description|title|reason|message)$/i;
+/** A key whose value is text: `TEXT_END`, or one of the profile's own text keys (#365). */
+const textKey = (profile: AcpProfile, key: string): boolean => TEXT_END.test(key) || !!profile.textKeys?.includes(key);
 /** Keys that end in a patch or a diff: a one-line value under one is a path (review F1). */
 const PATCH_END = /(patch|diff)$/i;
 /**
@@ -102,24 +109,28 @@ const PATCH_END = /(patch|diff)$/i;
 const isPatch = (key: string, v: string): boolean =>
   /patch|diff/i.test(key) && (v.includes("\n") || /^(@@|\*\*\* |--- |\+\+\+ |diff --git )/.test(v));
 
+/** Where a string of a request sits: its title, a path the view names, or the key it is under. */
+const TITLE = "#title";
+const VIEW_PATH = "#path";
+
 /**
- * Every string a request carries that names a path or a command, at any depth (review S1, B1): its
- * title, locations and diff paths; every object key; the file headers and move targets of a patch;
- * every other string value except text (`TEXT_END`), so a change whose text mentions a control
- * file is not refused for it. Commands (`command`, `CommandLine`) and their folder are kept. Null
- * when a walk hit its bounds before seeing everything.
+ * Every string a request carries that names a path or a command, at any depth (review S1, B1), with
+ * where it sits: its title, locations and diff paths; every object key (under `""`); the file
+ * headers and move targets of a patch; every other string value except text (`textKey`), so a
+ * change whose text mentions a control file is not refused for it. Commands (`command`,
+ * `CommandLine`) and their folder are kept. Null when a walk hit its bounds before seeing
+ * everything.
  */
-function stringsOf(view: ToolCallView, input: Record<string, unknown>, raw: unknown): string[] | null {
-  const out: string[] = [view.title];
-  for (const l of view.locations ?? []) out.push(l.path);
-  if (view.diff) out.push(view.diff.path);
-  out.push(...(view.diffPaths ?? []));
+function stringsOf(profile: AcpProfile, view: ToolCallView, input: Record<string, unknown>, raw: unknown): { key: string; s: string }[] | null {
+  const out: { key: string; s: string }[] = [{ key: TITLE, s: view.title }];
+  const viewPaths = [...(view.locations ?? []).map((l) => l.path), ...(view.diff ? [view.diff.path] : []), ...(view.diffPaths ?? [])];
+  out.push(...viewPaths.map((s) => ({ key: VIEW_PATH, s })));
   for (const source of [view.rawInput ?? {}, input, raw]) {
     const whole = walk(source, (k, v) => {
       if (typeof v !== "string") return;
-      if (k === "") out.push(v);
-      else if (isPatch(k, v)) out.push(...patchPaths(v).names);
-      else if (!TEXT_END.test(k)) out.push(v);
+      if (k === "") out.push({ key: k, s: v });
+      else if (isPatch(k, v)) out.push(...patchPaths(v).names.map((s) => ({ key: k, s })));
+      else if (!textKey(profile, k)) out.push({ key: k, s: v });
     });
     if (!whole) return null;
   }
@@ -140,7 +151,8 @@ function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
 
 /**
  * What is wrong with a tool call an agent that writes without asking reported (`unaskedWrites`),
- * or null: a file change whose path names a control file, or one that changes something in a read
+ * or null: a file change whose path names a control file (the profile's, or Claude's settings
+ * folder, as for a request), or one that changes something in a read
  * run (review H2). Paths only, of the kinds it does not ask about: never the new content, a
  * summary, a command or a search (review N1); commands are asked, so the bridge checks those.
  */
@@ -149,18 +161,84 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
   if (!UNASKED_KINDS.has(view.kind)) return null;
   const paths = pathsOf(profile, view);
-  const hit = profile.controlFiles.find((n) => paths.some((s) => namesPath(s, n)));
-  return hit ? `it touched ${hit}, which can start programs` : null;
+  const names = [...profile.controlFiles, ...ALWAYS_CONTROL];
+  const hit = names.find((n) => paths.some((s) => namesPath(s, n)));
+  const landed = hit ?? landedIn(names, paths, req);
+  if (landed === UNFOLLOWABLE) return `it went through ${UNFOLLOWABLE}`;
+  return landed ? `it touched ${landed}, which can start programs` : null;
 }
 
-/** The control file a request names, or null (design §4.3 step 4: a string check, nothing more). */
-function controlFileNamed(i: BridgeInput, view: ToolCallView, input: Record<string, unknown>): string | null {
+/** Keys of a command's raw input that hold the command it runs (Claude, Codex, crabagent; agy). */
+const COMMAND_KEY = /^(command|commandline)$/i;
+/** A shell run on one script: Codex's `["bash", "-lc", "<script>"]`. */
+const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
+
+/**
+ * A command call whose command fields are read as words, not as text: the values of its command
+ * fields as the agent sent them (a string, an argv's words and their joined form, which the
+ * profile's `describe` may show), whether its title quotes the command, and the words the
+ * control-file check reads instead (`named`). A command that only reads (#365) names nothing; any
+ * other names its words outside a known text option's value (#387, `wordsOutsideText`), so a
+ * comment's body may name a control file but a path it writes may not. Every command field of its
+ * raw input (`COMMAND_KEY`) must split whole: a string or a shell's script as a line, any other
+ * argv by its words as the program receives them, never joined and parsed again. Null when one
+ * does not, or there is no command field (a title alone is never taken for one).
+ */
+function commandCall(view: ToolCallView): { commands: Set<string>; title: boolean; named: string[] } | null {
+  if (view.kind !== "execute") return null;
+  const fields = Object.entries(view.rawInput ?? {}).filter(([k]) => COMMAND_KEY.test(k));
+  if (fields.length === 0) return null;
+  const commands = new Set<string>();
+  const named: string[] = [];
+  // What the title may quote for each field: the string, a shell's script, or the words joined.
+  const shown: string[] = [];
+  const line = (l: string): boolean => {
+    if (readOnlyCommand(l)) return true;
+    const words = wordsOutsideText(l);
+    if (words) named.push(...words);
+    return !!words;
+  };
+  for (const [, v] of fields) {
+    if (typeof v === "string") {
+      if (!line(v)) return null;
+      shown.push(v);
+      commands.add(v);
+    } else if (Array.isArray(v) && v.length > 0 && v.every((x): x is string => typeof x === "string")) {
+      const viaShell = v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!);
+      const words = viaShell || readOnlyArgv(v) ? [] : argvOutsideText(v);
+      if ((viaShell && !line(v[2]!)) || !words) return null;
+      named.push(...words);
+      shown.push(viaShell ? v[2]! : v.join(" "));
+      for (const x of v) commands.add(x);
+      commands.add(v.join(" "));
+    } else return null;
+  }
+  return { commands, title: shown.some((l) => view.title.includes(l)), named };
+}
+
+/** Kinds that change a file: their control-file check reads paths, not a title (#365). */
+const FILE_KINDS = new Set(["edit", "delete", "move"]);
+
+/**
+ * The control file a request names, or null (design §4.3 step 4: a string check, nothing more).
+ * Polvo's run folder is refused wherever it is named. A command whose fields split whole
+ * (`commandCall`) is read by its words, not its text: the command fields, and its title when that
+ * quotes the command, are skipped, and its words outside a text option's value are read instead
+ * (#365, #387). The title of a file change that names its paths elsewhere (`rootedPaths`) is
+ * skipped too, since its paths decide. Skipped by where a string sits, never by its value alone.
+ */
+function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];
-  const strings = stringsOf(view, input, rawCall(i));
+  const strings = stringsOf(i.profile, view, request.input, rawCall(i));
   // A request too big or too deep to read whole is refused, as if it named a control file.
   if (!strings) return "more than polvo can read";
-  for (const s of strings) {
+  const command = commandCall(view);
+  const pathsNamed = FILE_KINDS.has(view.kind) && !!rootedPaths(i, view, request)?.some((p) => p !== "");
+  const skipped = (key: string, s: string): boolean =>
+    key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
+  for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
     if (s.includes(i.req.runDir)) return "polvo's run folder";
+    if (skipped(key, s)) continue;
     const hit = names.find((n) => namesPath(s, n));
     if (hit) return hit;
   }
@@ -299,6 +377,15 @@ function asPath(s: string): string {
  * move key set to anything but null, false, 0 or ""): never allowed unasked.
  */
 function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string[] | null {
+  const named = namedPaths(i, view, request);
+  return named.moves ? null : named.paths.map(asPath);
+}
+
+/**
+ * Every path `rootedPaths` reads, as the request writes it (`asPath` not applied, so a `~` path or
+ * a `file:` URI is still itself), and whether the request moves or renames a file anywhere.
+ */
+function namedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): { paths: string[]; moves: boolean } {
   const raw = rawCall(i);
   const out = pathsOf(i.profile, view);
   let moves = false;
@@ -307,17 +394,17 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
       if (v === null || v === undefined || v === "" || v === false || v === 0) return;
       // An object's key: a path when it looks like one; every key of a `changes` map (`changesKeys`).
       if (key === "") {
-        if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(asPath(v));
+        if (typeof v === "string" && LOOKS_PATH.test(v)) out.push(v);
         return;
       }
-      const text = TEXT_END.test(key);
+      const text = textKey(i.profile, key);
       if (MOVE_KEY.test(key) && !text) moves = true;
       if (typeof v !== "string") return;
       if (isPatch(key, v)) {
         const named = patchPaths(v);
         if (named.moves) moves = true;
-        out.push(...named.paths.map(asPath));
-      } else if (!text && (PATH_KEY.test(key) || PATCH_END.test(key) || LOOKS_PATH.test(v))) out.push(asPath(v));
+        out.push(...named.paths);
+      } else if (!text && (PATH_KEY.test(key) || PATCH_END.test(key) || LOOKS_PATH.test(v))) out.push(v);
     });
     if (!whole) out.push("");
     out.push(...changesKeys(source));
@@ -328,9 +415,9 @@ function rootedPaths(i: BridgeInput, view: ToolCallView, request: RunPermissionR
   if (Array.isArray(raw.locations))
     for (const l of raw.locations) {
       const at = isRecord(l) ? (typeof l.path === "string" ? l.path : l.uri) : undefined;
-      out.push(typeof at === "string" ? asPath(at) : "");
+      out.push(typeof at === "string" ? at : "");
     }
-  return moves ? null : out;
+  return { paths: out, moves };
 }
 
 /** The keys of every `changes` map under `source`, at any depth: each is a file the patch touches. */
@@ -343,7 +430,7 @@ function changesKeys(source: unknown): string[] {
     if (Array.isArray(v)) v.forEach((x) => go(x, depth + 1));
     else if (isRecord(v))
       for (const [k, x] of Object.entries(v)) {
-        if (k === "changes" && isRecord(x)) out.push(...Object.keys(x).map(asPath));
+        if (k === "changes" && isRecord(x)) out.push(...Object.keys(x));
         go(x, depth + 1);
       }
   };
@@ -351,23 +438,153 @@ function changesKeys(source: unknown): string[] {
   return out;
 }
 
+/** Links followed in one path before polvo gives up, as Linux does (`ELOOP`). */
+const LINK_MAX_HOPS = 40;
+
+/** What `landsAt` reads of the disk: `lstat` and `readlink`, so a test can stand in a folder it may not read. */
+export interface LinkReader {
+  lstat(path: string): { isSymbolicLink(): boolean };
+  readlink(path: string): string;
+}
+
+const DISK: LinkReader = { lstat: lstatSync, readlink: (p) => readlinkSync(p) };
+
+/**
+ * Where `path` lands once resolved (#446): against `cwd` (`~` against `home`), each part in turn
+ * as the kernel walks it on open, so a link is followed before a `..` after it, and the last part
+ * too, so a write to a link writes where it points. What does not exist yet is kept as written,
+ * until a `..` pops back to a folder that exists: links are followed again from there, so
+ * `nope/../link` counts as `link` (the kernel would fail; a tool that folds `..` first would not).
+ * Null when polvo cannot follow it: a loop or too many links, a folder it may not read.
+ */
+export function landsAt(path: string, cwd: string, home: string, disk: LinkReader = DISK): string | null {
+  const whole = path === "~" || path.startsWith("~/") ? `${home}/${path.slice(1)}` : isAbsolute(path) ? path : `${cwd}/${path}`;
+  const todo = whole.split("/");
+  let at = "/";
+  let hops = 0;
+  let missing = false;
+  // Whether `p` is there to walk through: false where it is missing, null where polvo cannot tell.
+  const exists = (p: string): boolean | null => {
+    try {
+      disk.lstat(p);
+      return true;
+    } catch (err) {
+      const code = isRecord(err) ? err.code : undefined;
+      // ENOTDIR: a file in the way, so the write fails there; nothing past it exists either.
+      return code === "ENOENT" || code === "ENOTDIR" ? false : null;
+    }
+  };
+  while (todo.length > 0) {
+    const part = todo.shift()!;
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      at = dirname(at);
+      if (missing) {
+        const back = exists(at);
+        if (back === null) return null;
+        missing = !back;
+      }
+      continue;
+    }
+    const next = join(at, part);
+    let link: string | null = null;
+    if (!missing)
+      try {
+        if (disk.lstat(next).isSymbolicLink()) link = disk.readlink(next);
+      } catch (err) {
+        const code = isRecord(err) ? err.code : undefined;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+        missing = true;
+      }
+    if (link === null) {
+      at = next;
+      continue;
+    }
+    if (++hops > LINK_MAX_HOPS) return null;
+    todo.unshift(...link.split("/"));
+    if (isAbsolute(link)) at = "/";
+  }
+  return at;
+}
+
+/**
+ * The two places `path` may land (review of #446): as the kernel walks it (`landsAt`), and as a
+ * tool that folds `..` in the string before it opens the file (Node's `path.resolve`) would, its
+ * links then followed. Null for either when polvo cannot follow it.
+ */
+function readingsOf(path: string, cwd: string, home: string): (string | null)[] {
+  const folded = path === "~" || path.startsWith("~/") ? resolve(home, `.${path.slice(1)}`) : resolve(cwd, path);
+  return [landsAt(path, cwd, home), landsAt(folded, cwd, home)];
+}
+
+/** `s` as a path `landsAt` can follow: a `~` or `~/` path as is, a `file:` URI's path; else null. */
+function followable(s: string): string | null {
+  if (s === "~" || s.startsWith("~/")) return s.includes("\0") ? null : s;
+  const p = asPath(s);
+  return p === "" ? null : p;
+}
+
+/** What `landedIn` says of a path it cannot follow. */
+export const UNFOLLOWABLE = "a path polvo cannot follow";
+
+/** `path` is `root` or lies inside it. */
+const atOrInside = (root: string, path: string): boolean => path === root || insideRoot(root, path);
+
+/**
+ * The control file one of `paths` lands in once resolved (`readingsOf`, both readings): through a link, a `..` or a
+ * `~`; "polvo's run folder"; `UNFOLLOWABLE` for one it cannot follow; or null. Paths only, never a
+ * change's text (#446). The lexical check (`controlFileNamed`) has read the paths as written
+ * already, so one this cannot resolve (another URI scheme, a Windows drive) is left to it.
+ * Exported for the gates that do not go through this bridge (pi, #450): `req` is only where paths
+ * resolve from (`workdir`, `~` against `home`) and the run folder that is refused.
+ */
+export function landedIn(names: string[], paths: string[], req: Pick<RunRequest, "workdir" | "home" | "runDir">): string | null {
+  const runDirs = [req.runDir, realOr(req.runDir)];
+  for (const s of new Set(paths)) {
+    const p = followable(s);
+    if (p === null) continue;
+    for (const real of readingsOf(p, req.workdir, req.home)) {
+      if (real === null) return UNFOLLOWABLE;
+      if (runDirs.some((d) => atOrInside(d, real))) return "polvo's run folder";
+      const hit = names.find((n) => namesPath(real, n));
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** `path` with its links followed, or itself when that fails. */
+function realOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    // ignore: a run folder that cannot be resolved is compared as written
+    return path;
+  }
+}
+
 /**
  * Whether a file change touches only the agent's own folders (agent memory design 2.6): an edit or
  * delete, not a polvo tool, whose every path is inside `req.memoryDir` or the space's shared
  * folder `req.knowledgeDir` (design 3.1). Fails closed (review S1): every path the request names,
  * at any depth, must be inside, a move or rename anywhere is asked, and so is anything path-like
- * that cannot be resolved. A lexical check: paths are resolved against the session's cwd
- * (`req.workdir`) with `..` folded, nothing read from the disk (this layer never touches it), so a
- * link inside the folder is not followed. The memory link in the checkout
- * (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's slug, so such a
- * path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted run): never.
+ * that cannot be resolved. Two checks, both needed: each path as written, resolved against the
+ * session's cwd (`req.workdir`) with `..` folded, is inside a folder as written; and where it
+ * lands (`readingsOf`, both readings, links followed) is inside where one of the folders lands
+ * (#449), so a link in the folder to a file of the checkout is asked, and a folder under a linked
+ * path still holds its own files. A path polvo cannot follow is asked. The memory link in the
+ * checkout (`.polvo/memory/<agent>/`) is not mapped: the request does not carry the agent's slug,
+ * so such a path is asked as before. Null `memoryDir` and `knowledgeDir` (an untrusted run): never.
  */
 function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
   if (!ROOTED_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
+  const { workdir, home } = i.req;
   const roots = [i.req.memoryDir, i.req.knowledgeDir].filter((d): d is string => !!d);
   if (roots.length === 0) return false;
   const paths = rootedPaths(i, view, request);
-  return paths !== null && insideAny(paths, roots, i.req.workdir);
+  if (paths === null || !insideAny(paths, roots, workdir)) return false;
+  const landed = roots.map((r) => landsAt(r, workdir, home)).filter((r): r is string => r !== null);
+  return paths.every((p) => readingsOf(p, workdir, home).every((at) => at !== null && landed.some((r) => insideRoot(r, at))));
 }
 
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {
@@ -378,8 +595,12 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   if (req.profile === "untrusted") return { allow: false, message: "this run may not use that tool" };
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind))
     return { allow: false, message: "this run may read only, so it may not change files or run commands" };
-  const control = controlFileNamed(i, view, request.input);
+  const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  // A command is read by its words (`commandCall`); every other request by where its paths land.
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, req);
+  if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
+  if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   if (ownFoldersOnly(i, view, request)) return { allow: true, notice: false };
   return null;
 }

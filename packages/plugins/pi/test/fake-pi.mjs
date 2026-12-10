@@ -8,7 +8,9 @@
 //   FAKE_PI_SCENARIO  reply (default) | tool | error | crash | hang | mcp_error | dialog | handled
 //                     | refuse_prompt | compacted | no_state
 //   FAKE_PI_TOOL      tool scenario: the tool name (default bash); FAKE_PI_TOOL_INPUT its input (JSON)
-//   FAKE_PI_RECORD    a JSON-lines file: `{ argv, env, cwd }` first, then what happened
+//   FAKE_PI_RECORD    a JSON-lines file: `{ argv, env, cwd }` first, then what happened (after the
+//                     extensions load: `{ loaded: { commandEnv, requestHeaders, keyFileLeft } }`;
+//                     each prompt's text: `{ prompt }`)
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -87,11 +89,26 @@ const piApi = {
     handlers.get(event).push(handler);
   },
 };
+const keyFile = env.POLVO_GATE_KEY_FILE;
 for (const ext of all("-e")) {
   if (ext.startsWith("builtin:")) continue;
   const mod = await import(pathToFileURL(resolve(ext)).href);
   mod.default(piApi);
 }
+
+// What pi 1.8.0 does next with the gate loaded: its commands get `process.env` as it is now
+// (`getShellEnv`), and a model request carries models.json's key, then the gate's headers
+// (`before_provider_headers`, handlers mutate the headers in place).
+const requestHeaders = { "x-api-key": "polvo-gate-sets-the-key" };
+for (const handler of handlers.get("before_provider_headers") ?? [])
+  await handler({ type: "before_provider_headers", headers: requestHeaders }, {});
+record({
+  loaded: {
+    commandEnv: { ...process.env },
+    requestHeaders,
+    keyFileLeft: keyFile ? existsSync(keyFile) : null,
+  },
+});
 
 let uiId = 0;
 const dialogs = new Map();
@@ -174,6 +191,7 @@ async function prompt(cmd) {
   for (const h of handlers.get("before_agent_start") ?? [])
     await h({ type: "before_agent_start", systemPromptOptions: options }, ctx);
   record({ cwdInPrompt: options.cwd });
+  record({ prompt: cmd.message });
   out({ type: "agent_start" });
   out({ type: "turn_start" });
   out({

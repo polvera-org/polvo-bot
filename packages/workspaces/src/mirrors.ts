@@ -4,7 +4,7 @@ import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { localSourceDirs, type WsCore } from "./core.js";
-import { WorkspaceError } from "./errors.js";
+import { EMPTY_REPOSITORY, WorkspaceError } from "./errors.js";
 import { POLVO_EXCLUDES, assertBranchName, isBranchName, newPath, realDir } from "./paths.js";
 import { git, uploadPackFor } from "./proc.js";
 import { classifyRemoteUrl, stripUserInfo, withRemoteEnv, type GitAuth } from "./remote.js";
@@ -135,8 +135,15 @@ export function createMirrorOps(core: WsCore) {
             "--format=%(refname:short)",
             "refs/heads/",
           ]);
-          if (!first.stdout.trim())
-            throw new WorkspaceError("base", "the repository has no branches");
+          if (!first.stdout.trim()) {
+            // A repository just created on GitHub clones fine and holds nothing: say that, so the
+            // owner knows a first commit is all it needs (#125).
+            const any = await hostGit(target, ["for-each-ref", "--count=1", "--format=%(refname)"]);
+            throw new WorkspaceError(
+              "base",
+              any.stdout.trim() ? "the repository has no branches" : EMPTY_REPOSITORY,
+            );
+          }
           return { defaultBranch: first.stdout.trim(), remoteUrl };
         } catch (e) {
           await rm(target, { recursive: true, force: true });

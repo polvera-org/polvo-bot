@@ -1,6 +1,12 @@
-import type { AgentCreateInput, AgentPatch } from "@polvo/shared";
+import {
+  normalizeAvatarSeed,
+  randomAvatarSeed,
+  type AgentCreateInput,
+  type AgentPatch,
+} from "@polvo/shared";
 
 import type { Agent } from "../../../api";
+import { agentSeed } from "../../../lib/agents";
 import { monthlyOf, weeklyOf } from "../../settings/shared";
 import { lineDiff, hasChanges } from "../../../lib/diff";
 import { TRAITS, traitById, traitLines } from "./traits";
@@ -9,7 +15,10 @@ import { TRAITS, traitById, traitLines } from "./traits";
 export interface EditorForm {
   name: string;
   job: string;
-  /** Null = the look follows the name while the owner types. Set once they shuffle or pick. */
+  /**
+   * The avatar seed as typed: the one source of the agent's look on every screen. A new agent
+   * starts on a random one; renaming never changes it. Null only in drafts from older builds.
+   */
   seed: string | null;
   traits: string[];
   instructions: string;
@@ -43,7 +52,7 @@ export const DEFAULT_TOOLS = ["read_file", "search"];
 export const blankForm = (): EditorForm => ({
   name: "",
   job: "",
-  seed: null,
+  seed: randomAvatarSeed(),
   traits: [],
   instructions: "",
   skills: [],
@@ -67,7 +76,8 @@ const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
 export const formFromAgent = (a: Agent): EditorForm => ({
   name: a.name,
   job: a.job,
-  seed: a.avatarSeed?.trim() || a.slug,
+  // the seed every other view draws it from, so the editor opens on the face chat shows
+  seed: agentSeed(a),
   traits: a.traits ?? [],
   instructions: a.instructions,
   skills: a.skills,
@@ -85,9 +95,22 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   voiceId: a.voiceId ?? "",
 });
 
-/** The seed the avatar is drawn from, and the one saved. */
-export const seedOf = (f: Pick<EditorForm, "seed" | "name">): string =>
-  f.seed ?? (f.name.trim() || "new-agent");
+/**
+ * What an empty seed field stands for: the saved agent's slug (an edit saves no seed, and every
+ * view draws it from the slug), or for a new agent the slug of its name (what Create saves).
+ */
+export const blankSeedOf = (f: Pick<EditorForm, "name">, slug?: string | null): string =>
+  slug || normalizeAvatarSeed(f.name) || "new-agent";
+
+/** The seed the avatar is drawn from: the field, or what an empty field stands for. */
+export const seedOf = (f: Pick<EditorForm, "seed" | "name">, slug?: string | null): string =>
+  f.seed?.trim() || blankSeedOf(f, slug);
+
+/** The seed as the form saves it: normalised, or null for an empty field. */
+const savedSeed = (f: Pick<EditorForm, "seed">): string | null => {
+  const typed = f.seed?.trim();
+  return typed ? normalizeAvatarSeed(typed) || typed : null;
+};
 
 const sameList = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
@@ -96,7 +119,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
   return (
     a.name.trim() === b.name.trim() &&
     a.job.trim() === b.job.trim() &&
-    seedOf(a) === seedOf(b) &&
+    savedSeed(a) === savedSeed(b) &&
     sameList(a.traits, b.traits) &&
     a.instructions === b.instructions &&
     sameList(a.skills, b.skills) &&
@@ -120,7 +143,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
  * beside the switch, on or off.
  */
 export const AUTONOMY_GUARANTEE =
-  "It runs commands and changes files without asking you first. Damage stays inside this space's files on this server, plus whatever its folders' network setting lets out; the nightly backup is how you get them back. Spending limits and polvo's own approvals still apply. Its deny list holds only in part: it still stops the harness's own file tools, but a shell command gets past it. While one of its runs works, a run of this space that would hold a sign-in or key, such as a Cursor run with a stored key, is not started. Turning it on or off reaches every run that has not started yet, including runs still waiting; a run already working keeps it until it ends.";
+  "On by default for a new agent. It runs commands and changes files without asking you first, and only where this server has proved its walls: otherwise its runs ask as usual. Damage stays inside this space's files on this server, plus whatever its folders' network setting lets out; the nightly backup is how you get them back. Spending limits and polvo's own approvals still apply. Its deny list holds only in part: it still stops the harness's own file tools, but a shell command gets past it. While one of its runs works, a run of this space that would hold a sign-in or key, such as a Cursor run with a stored key, is not started. Turning it on or off reaches every run that has not started yet, including runs still waiting; a run already working keeps it until it ends.";
 
 /**
  * Why "Work without asking" cannot be turned on for this form, or null when it can. Turning it
@@ -153,6 +176,7 @@ export interface FormErrors {
   perRunLimit?: string;
   monthlyLimit?: string;
   instructions?: string;
+  seed?: string;
 }
 
 /**
@@ -172,6 +196,8 @@ export function validate(f: EditorForm, takenNames: string[], savedName?: string
   const job = f.job.trim();
   if (!job) e.job = "Say in one sentence what it is for. polvo starts its instructions from this.";
   else if (job.length > 200) e.job = "Shorten it to one sentence (200 letters at most).";
+  if (f.seed?.trim() && !normalizeAvatarSeed(f.seed))
+    e.seed = "Use at least one letter or digit, or leave it empty for the default.";
   if (parseUsd(f.perRunLimit) === undefined)
     e.perRunLimit = "Use a number of dollars, like 5 or 2.50.";
   if (parseUsd(f.monthlyLimit) === undefined)
@@ -197,7 +223,7 @@ function fields(f: EditorForm) {
     ],
     allowedTools: f.tools,
     skills: f.skills,
-    avatarSeed: seedOf(f),
+    avatarSeed: savedSeed(f),
     directChat: f.directChat,
     canLead: f.canLead,
     autonomy: f.autonomy,
@@ -214,7 +240,9 @@ function fields(f: EditorForm) {
  * owner creates the agent, so a member's save is not refused for a toggle they never touched.
  */
 export function toCreateInput(f: EditorForm): AgentCreateInput {
-  const { autonomy, ...rest } = fields(f);
+  const { autonomy, ...all } = fields(f);
+  // a new agent's empty seed field is the slug of its name, as the hero shows it
+  const rest = { ...all, avatarSeed: all.avatarSeed ?? blankSeedOf(f) };
   return autonomy ? rest : { ...rest, autonomy };
 }
 
@@ -291,7 +319,7 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
   };
   add("name", "Name", base.name.trim(), f.name.trim());
   add("job", "What it is for", base.job.trim(), f.job.trim());
-  if (seedOf(base) !== seedOf(f))
+  if (savedSeed(base) !== savedSeed(f))
     out.push({ key: "look", label: "Look", before: "Old look", after: "New look" });
   add(
     "traits",

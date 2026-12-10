@@ -29,15 +29,15 @@ const toAudit = (r: Raw, d: Dialect): AuditRow => ({
   createdAt: at(r.created_at),
 });
 
-export async function writeAudit(
-  db: Db,
-  row: {
-    actor: { kind: ActorKind; ref?: string | null };
-    action: string;
-    target?: string | null;
-    detail?: Record<string, unknown>;
-  },
-): Promise<AuditRow> {
+/** One row to append. `detail` must already be redacted. */
+export interface AuditInput {
+  actor: { kind: ActorKind; ref?: string | null };
+  action: string;
+  target?: string | null;
+  detail?: Record<string, unknown>;
+}
+
+export async function writeAudit(db: Db, row: AuditInput): Promise<AuditRow> {
   const values = insertValues({
     id: newId(),
     actor_kind: row.actor.kind,

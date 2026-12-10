@@ -3,6 +3,7 @@ import {
   collectPolvoNodes,
   createPolvoIdle,
   createPolvoLive,
+  followPointer,
   normalizePolvoSpec,
   paintPolvoParts,
   PolvoParts,
@@ -161,33 +162,20 @@ export const PolvoCharacter = forwardRef<PolvoCharacterHandle, PolvoCharacterPro
       if (!alive || !moving || !svg) return;
       const idle = createPolvoIdle(Math.random);
       const seconds = () => performance.now() / 1000;
-      let pointer: { x: number; y: number } | null = null;
       let pointerAt = -Infinity;
-      let frame = 0;
-
-      const follow = () => {
-        frame = 0;
-        const box = svg.getBoundingClientRect();
-        if (!pointer || box.width === 0 || box.height === 0) return;
-        liveRef.current?.attend([
-          ((pointer.x - box.left) / box.width) * 100,
-          ((pointer.y - box.top) / box.height) * 100,
-        ]);
-      };
-      const queue = () => {
-        if (!frame && pointer) frame = requestAnimationFrame(follow);
-      };
-      const onMove = (event: PointerEvent) => {
-        /* a finger is not a cursor: there is nothing to follow between taps */
-        if (event.pointerType === "touch") return;
-        pointer = { x: event.clientX, y: event.clientY };
-        pointerAt = seconds();
-        queue();
-      };
-      const release = () => {
-        pointer = null;
-        liveRef.current?.attend(null);
-      };
+      let following = false;
+      const pointer = followPointer(
+        svg,
+        (point) => {
+          following = point !== null;
+          liveRef.current?.attend(point);
+        },
+        {
+          onMove: () => {
+            pointerAt = seconds();
+          },
+        },
+      );
       const onTap = () => {
         const live = liveRef.current;
         if (!live) return;
@@ -196,28 +184,20 @@ export const PolvoCharacter = forwardRef<PolvoCharacterHandle, PolvoCharacterPro
         idle.defer(seconds(), 3);
       };
 
-      window.addEventListener("pointermove", onMove, { passive: true });
-      window.addEventListener("scroll", queue, { passive: true });
-      window.addEventListener("blur", release);
-      document.documentElement.addEventListener("pointerleave", release);
       svg.addEventListener("pointerdown", onTap);
       const timer = window.setInterval(() => {
         const live = liveRef.current;
         if (!live?.active) return;
         const now = seconds();
-        if (pointer && now - pointerAt > STARE_SECONDS) release();
+        if (following && now - pointerAt > STARE_SECONDS) pointer.release();
         const action = idle.next(now, live.busy || now - pointerAt < QUIET_AFTER_POINTER);
         if (action) perform(live, action);
       }, 200);
 
       return () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("scroll", queue);
-        window.removeEventListener("blur", release);
-        document.documentElement.removeEventListener("pointerleave", release);
+        pointer.dispose();
         svg.removeEventListener("pointerdown", onTap);
         window.clearInterval(timer);
-        if (frame) cancelAnimationFrame(frame);
         liveRef.current?.attend(null);
       };
     }, [alive, moving]);

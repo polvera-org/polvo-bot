@@ -4,15 +4,26 @@
 // --offline`, pi's built-in tools limited by `--tools`, polvo's tools through pi's MCP client
 // (`-e builtin:mcp`), and polvo's gate (`-e gate.mjs`) asking the host about every other call.
 //
-// pi has no sandbox and no approval gate of its own, so it cannot honour an untrusted run or a
-// computer run (the agent's own box, shell and network): those are refused up front, never run
-// as something else.
+// pi has no sandbox and no approval gate of its own, so it cannot honour an untrusted run: that is
+// refused up front, never run as something else. A computer run (the agent's own box, shell and
+// network, #345) is launched as `@polvo/acp` launches one (`checkComputerLaunch`): the engine's
+// env unchanged (the computer's HOME, PATH with the agent's shims first, git, proxy and broker
+// variables), pi's pinned entry from the harness root and `node` from outside the run's folders.
+// pi's own `<agent dir>/bin`, which it puts first on its commands' PATH, is the host's empty
+// folder (files.ts).
 import { accessSync, constants } from "node:fs";
 import { mkdtemp, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { promptText, type LocalOps } from "@polvo/acp";
+import {
+  AcpError,
+  HARNESS_ROOT,
+  acpComputerRun,
+  checkComputerLaunch,
+  promptText,
+  type LocalOps,
+} from "@polvo/acp";
 import { errorMessage, isCodedError } from "@polvo/base";
 import {
   HARNESS_CONTRACT_VERSION,
@@ -38,14 +49,14 @@ import {
 } from "./auth.js";
 import { PiError } from "./errors.js";
 import { PI_HARNESS_ID, resolveSessionPath, writePiRunFiles, type PiRunFiles } from "./files.js";
-import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV } from "./gate-extension.js";
+import { GATE_ALLOWED_TOOLS_ENV, GATE_CWD_ENV, GATE_DROPPED_ENV, GATE_KEY_FILE_ENV } from "./gate-extension.js";
 import { PI_DEFAULT_MODELS, PI_MODELS, piModelRef } from "./models.js";
 import { PI_NODE_MIN, PI_PIN } from "./pin.js";
 import {
   PI_MODEL_HOSTS,
   PI_PROVIDERS,
-  PI_PROXY_TOKEN_ENV,
   directEnvOf,
+  keyHeadersOf,
   type PiProviderId,
 } from "./providers.js";
 import { createPiDriver, promptImages, type PiDriverOptions } from "./rpc.js";
@@ -100,6 +111,8 @@ export interface PiHarnessOptions {
   permissions?: RunPermissionsService | null;
   space?: SpaceRef | null;
   log?: Logger;
+  /** Where a computer run's pinned pi entry must lie. Default `/opt/polvo-harness`; tests only. */
+  harnessRoot?: string;
   /** Tests. */
   settleMs?: number;
   setupTimeoutMs?: number;
@@ -111,10 +124,12 @@ export interface PiHarnessOptions {
 export function piRefusal(req: RunRequest): string | null {
   if (req.profile === "untrusted")
     return "pi has no sandbox for an untrusted run, so this run was not started.";
-  if (req.computer?.box === true)
-    return "pi cannot run as the agent's own computer, so this run was not started.";
   if (req.permission !== "edit" && req.permission !== "read")
     return `pi does not know the permission "${String(req.permission)}", so this run was not started.`;
+  // Without the proxy the provider key sits in pi's env, which its commands get, and a computer
+  // run's commands have open https and run without asking.
+  if (acpComputerRun(req) && !req.modelProxy)
+    return "pi takes computer runs only through polvo's model proxy, so the provider key never reaches its commands. The proxy is off for this run, so it was not started.";
   return null;
 }
 
@@ -125,6 +140,37 @@ interface Prepared {
   files: PiRunFiles;
   session: Session;
   mcpOn: boolean;
+}
+
+/** What a computer run needs of pi: its host tool is `node`; pi's entry is pinned. */
+const PI_COMPUTER = { name: "pi", computer: { hostBins: ["node"] } };
+
+/**
+ * A computer run's launch keeps the computer's guarantees (`checkComputerLaunch`), or a `PiError`
+ * with the same code: `bad_path` (an entry from elsewhere) or `refused_run` (a changed variable).
+ */
+function checkPiComputerLaunch(
+  o: PiHarnessOptions,
+  req: RunRequest,
+  argv: string[],
+  env: Record<string, string>,
+): void {
+  try {
+    checkComputerLaunch({
+      req,
+      profile: PI_COMPUTER,
+      bins: { pi: o.bin, node: o.node },
+      argv,
+      env,
+      root: o.harnessRoot ?? HARNESS_ROOT,
+    });
+  } catch (err) {
+    if (err instanceof AcpError)
+      throw new PiError(err.code === "bad_path" ? "bad_path" : "refused_run", err.message, {
+        cause: err,
+      });
+    throw err;
+  }
 }
 
 /** `node`'s `vX.Y.Z` is at least `min`. */
@@ -198,6 +244,43 @@ function piArgs({ req, files, provider: p, session, from, mcpOn }: ArgsInput): s
     args.push("--tools", [...tools, ...(mcpOn ? [APP_TOOLS_PATTERN] : [])].join(","));
   }
   return args;
+}
+
+/**
+ * pi's env: the engine's, with pi offline, the gate's grant, cwd and key file
+ * (`POLVO_GATE_KEY_FILE`; never the credential itself, #367), and the run's own HOME, except for a
+ * computer run, which keeps the computer's (`files.home` null).
+ */
+function piEnv(i: { req: RunRequest; files: PiRunFiles; mcpOn: boolean }): Record<string, string> {
+  const { req, files, mcpOn } = i;
+  return {
+    ...req.env,
+    // A computer run keeps the computer's HOME (`files.home` null).
+    ...(files.home ? { HOME: files.home } : {}),
+    PI_OFFLINE: "1",
+    PI_SKIP_VERSION_CHECK: "1",
+    // The model proxy and polvo's tools are on loopback: never through the egress proxy.
+    NO_PROXY: req.env.NO_PROXY ?? "127.0.0.1,localhost",
+    [GATE_ALLOWED_TOOLS_ENV]: mcpOn
+      ? req.mcp!.tools.filter((t) => t !== "permission").join(",")
+      : "",
+    [GATE_CWD_ENV]: req.workdir,
+    // The model credential never: the gate takes it from the key file (#367).
+    ...(files.keyFile ? { [GATE_KEY_FILE_ENV]: files.keyFile } : {}),
+  };
+}
+
+/**
+ * The run's model credential as the gate sets it on pi's requests: the proxy's per-run token, else
+ * the lent key; null without either.
+ */
+function keyOf(
+  req: RunRequest,
+  provider: PiProviderId,
+  auth: PiAuth,
+): Record<string, string> | null {
+  if (req.modelProxy) return keyHeadersOf(provider, req.modelProxy.token);
+  return auth.kind === "key" && auth.value ? keyHeadersOf(provider, auth.value) : null;
 }
 
 /** The session file a resume opens, or a refusal. */
@@ -309,6 +392,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       throw new PiError("provider", "The pi plugin has no model provider. Choose one on its page.");
     const files = await writePiRunFiles(req, {
       provider,
+      key: keyOf(req, provider, auth),
       ...(o.log ? { log: o.log } : {}),
       ...(o.ops ? { ops: o.ops } : {}),
     });
@@ -318,24 +402,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       const from = await sessionFrom(req, files);
       const session: Session = !req.stateDir ? "none" : from && req.fork ? "fork" : "report";
       const argv = [o.node, o.bin, ...piArgs({ req, files, provider, session, from, mcpOn })];
-      const credential = req.modelProxy
-        ? { [PI_PROXY_TOKEN_ENV]: req.modelProxy.token }
-        : auth.kind === "key" && auth.value
-          ? directEnvOf(provider, auth.value)
-          : {};
-      const env: Record<string, string> = {
-        ...req.env,
-        HOME: files.home,
-        PI_OFFLINE: "1",
-        PI_SKIP_VERSION_CHECK: "1",
-        // The model proxy and polvo's tools are on loopback: never through the egress proxy.
-        NO_PROXY: req.env.NO_PROXY ?? "127.0.0.1,localhost",
-        [GATE_ALLOWED_TOOLS_ENV]: mcpOn
-          ? req.mcp!.tools.filter((t) => t !== "permission").join(",")
-          : "",
-        [GATE_CWD_ENV]: req.workdir,
-        ...credential,
-      };
+      const env = piEnv({ req, files, mcpOn });
       const secrets = [
         req.mcp?.token,
         req.modelProxy?.token,
@@ -347,6 +414,18 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
           "refused_run",
           "A secret would have reached pi's command line, so the run was not started.",
         );
+      // pi's env is what its commands get (and can read from /proc all run long): no secret there.
+      // The refusal names the variables, never a value (#485).
+      const carrying = Object.entries(env)
+        .filter(([, v]) => secrets.some((s) => s && v.includes(s)))
+        .map(([k]) => k)
+        .sort();
+      if (carrying.length > 0)
+        throw new PiError(
+          "refused_run",
+          `A secret would have reached pi's environment (in ${carrying.join(", ")}), so the run was not started.`,
+        );
+      if (acpComputerRun(req)) checkPiComputerLaunch(o, req, argv, env);
       return { prepared: { argv, env, cleanup: () => files.cleanup() }, files, session, mcpOn };
     } catch (err) {
       await files.cleanup();
@@ -373,6 +452,17 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
         return failedHandle(`pi: ${message}`, undefined, { retry: false });
       return failedHandle(`pi: ${message}`);
     }
+    // Which runs pi served, as the ACP base logs its own: after every refusal, before the spawn.
+    o.log?.info(
+      {
+        runId: req.runId,
+        harness: PI_HARNESS_ID,
+        transport: "rpc",
+        computer: acpComputerRun(req),
+        autonomy: req.autonomy === true,
+      },
+      "harness run start",
+    );
     let forkFile: string | null = null;
     const cleanup = async () => {
       // A fork's copy of the session is the run's alone: it goes with it, at once when pi named it,
@@ -390,7 +480,13 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       message: promptText(req),
       images,
       mcpOn: p.mcpOn,
-      permissions: { skillsDir: p.files.skillsDir, permissions: o.permissions, space: o.space },
+      permissions: {
+        // pi's HOME, where its tools expand `~`: the run's own, or the computer's (`piEnv`).
+        home: p.files.home ?? req.home,
+        skillsDir: p.files.skillsDir,
+        permissions: o.permissions,
+        space: o.space,
+      },
       onSessionFile: (f) => {
         if (p.session === "fork") forkFile = f;
       },
@@ -417,6 +513,9 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     contractVersion: HARNESS_CONTRACT_VERSION,
     capabilities: PI_CAPABILITIES,
     modelHosts: [...PI_MODEL_HOSTS],
+    // What the gate always removes from pi's env, so its commands never see it. A granted
+    // OpenRouter or OpenAI key's variables are not here: the gate keeps their proxy token (#417).
+    reservedEnv: [...GATE_DROPPED_ENV],
     billing: { mode: "metered" },
     approvals: o.approvals ?? "ask",
     models: () => Promise.resolve([...PI_MODELS[provider ?? "anthropic"]]),

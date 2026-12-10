@@ -140,6 +140,16 @@ export async function getCredential(db: Db, id: string): Promise<CredentialMeta 
   return row ? toMeta(row, db.kind) : null;
 }
 
+/**
+ * `getCredential` for a read-modify-write: inside a transaction, the row stays as read until it
+ * ends. Postgres takes the row lock; a SQLite transaction already holds the whole file.
+ */
+export async function lockCredential(db: Db, id: string): Promise<CredentialMeta | null> {
+  const lock = db.kind === "pg" ? sql` FOR UPDATE` : sql``;
+  const row = await db.one(sql`SELECT ${META} FROM credentials WHERE id = ${id}${lock}`);
+  return row ? toMeta(row, db.kind) : null;
+}
+
 /** The encrypted bag. Only the engine's secrets module calls this. */
 export async function getCredentialSecret(db: Db, id: string): Promise<CredentialSecret | null> {
   const row = await db.one(

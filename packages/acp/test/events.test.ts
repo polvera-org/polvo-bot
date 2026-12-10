@@ -82,6 +82,19 @@ describe("mapUpdate", () => {
     ]);
   });
 
+  it("usage_update is one request's tokens, as a delta, when the profile reads them", () => {
+    const update = { sessionUpdate: "usage_update", used: 1200, size: 200_000 };
+    expect(mapper().map(update).filter((e) => e.kind === "usage")).toEqual([]);
+    const counted = mapper({ ...TEST_PROFILE, requestUsage: (u) => (u.skip ? null : { inputTokens: u.used as number, outputTokens: 7 }) });
+    expect(counted.map(update)).toEqual([
+      { kind: "context", usedTokens: 1200, limitTokens: 200_000 },
+      { kind: "usage", inputTokens: 1200, outputTokens: 7, mode: "delta" },
+    ]);
+    expect(counted.map({ ...update, skip: true })).toEqual([{ kind: "context", usedTokens: 1200, limitTokens: 200_000 }]);
+    const bad = mapper({ ...TEST_PROFILE, requestUsage: () => ({ inputTokens: -1, outputTokens: 2 }) });
+    expect(bad.map(update).filter((e) => e.kind === "usage")).toEqual([]);
+  });
+
   it("a usage_update the profile reads a compaction from is `compacted` first, only with compaction self", () => {
     const compaction = (u: Record<string, unknown>) => (u.compacted === true ? { trigger: "auto" as const, preTokens: 900 } : null);
     const update = { sessionUpdate: "usage_update", used: 100, size: 1000, compacted: true };
@@ -288,5 +301,35 @@ describe("closeOpenTools and usageOfPrompt", () => {
     expect(usageOfPrompt({ usage: { inputTokens: 3, outputTokens: 4 } })).toEqual([{ kind: "usage", inputTokens: 3, outputTokens: 4, mode: "total" }]);
     expect(usageOfPrompt({ usage: { input_tokens: 3, output_tokens: 4 } })).toHaveLength(1);
     expect(usageOfPrompt({ stopReason: "end_turn" })).toEqual([]);
+  });
+
+  it("a profile that counts its tokens apart reads them itself", () => {
+    const usage = (u: Record<string, unknown>) => {
+      const n = (k: string) => (typeof u[k] === "number" ? u[k] : 0);
+      return { inputTokens: n("inputTokens") + n("cachedReadTokens"), outputTokens: n("outputTokens") };
+    };
+    const profile = { ...TEST_PROFILE, usage };
+    expect(usageOfPrompt({ usage: { inputTokens: 8, outputTokens: 4, cachedReadTokens: 900 } }, profile)).toEqual([
+      { kind: "usage", inputTokens: 908, outputTokens: 4, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: { inputTokens: 8, outputTokens: 4, cachedReadTokens: 900 } }, TEST_PROFILE)).toEqual([
+      { kind: "usage", inputTokens: 8, outputTokens: 4, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: { inputTokens: 8 } }, { ...profile, usage: () => null })).toEqual([]);
+    expect(usageOfPrompt({ stopReason: "end_turn" }, profile)).toEqual([]);
+  });
+
+  it("passes on the cache reads and writes a profile splits out (#359), and only well-formed ones", () => {
+    const split = (cacheReadTokens: unknown, cacheWriteTokens: unknown) => ({
+      ...TEST_PROFILE,
+      usage: () => ({ inputTokens: 1000, outputTokens: 4, cacheReadTokens, cacheWriteTokens }) as never,
+    });
+    expect(usageOfPrompt({ usage: {} }, split(900, 50))).toEqual([
+      { kind: "usage", inputTokens: 1000, outputTokens: 4, cacheReadTokens: 900, cacheWriteTokens: 50, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: {} }, split(900, undefined))).toEqual([
+      { kind: "usage", inputTokens: 1000, outputTokens: 4, cacheReadTokens: 900, mode: "total" },
+    ]);
+    expect(usageOfPrompt({ usage: {} }, split(-1, "3"))).toEqual([{ kind: "usage", inputTokens: 1000, outputTokens: 4, mode: "total" }]);
   });
 });

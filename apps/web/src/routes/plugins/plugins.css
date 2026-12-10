@@ -123,6 +123,10 @@
   min-width: 32px;
   min-height: 32px;
 }
+/* help and status text from the server: no word, however long, pushes the page sideways */
+.plugin__rich {
+  overflow-wrap: anywhere;
+}
 .plugin__code {
   padding: 0 var(--polvo-space-1);
   border-radius: var(--polvo-radius-sm);

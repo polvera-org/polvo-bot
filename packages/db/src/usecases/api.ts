@@ -72,6 +72,12 @@ export interface AgentOps {
   findAgentBySource(plugin: string, key: string): Promise<Agent | null>;
   /** A live agent added under `key` from any bundle. */
   findAgentByKey(key: string): Promise<Agent | null>;
+  /**
+   * The agent from `plugin`'s bundle under `key` the owner deleted, when no live agent has that
+   * source: the latest deleted. Null when one is live, or none was ever deleted. An install that
+   * is not the owner's own add leaves such an agent deleted (#100).
+   */
+  findDeletedAgentBySource(plugin: string, key: string): Promise<Agent | null>;
   /** Runs of the agent that have not ended (queued or running). */
   countActiveRuns(agentId: string): Promise<number>;
   getSkill(id: string): Promise<Skill | null>;
@@ -129,6 +135,14 @@ function agentOps(db: Db): AgentOps {
         SELECT id FROM agents
         WHERE source_plugin = ${plugin} AND source_key = ${key} AND deleted_at IS NULL
         ORDER BY created_at, id LIMIT 1`);
+      return row ? getAgent(db, row.id) : null;
+    },
+    async findDeletedAgentBySource(plugin, key) {
+      const row = await db.one<{ id: string }>(sql`
+        SELECT id FROM agents d
+        WHERE d.source_plugin = ${plugin} AND d.source_key = ${key} AND d.deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.source_plugin = ${plugin} AND a.source_key = ${key} AND a.deleted_at IS NULL)
+        ORDER BY d.deleted_at DESC, d.id LIMIT 1`);
       return row ? getAgent(db, row.id) : null;
     },
     async findAgentByKey(key) {
@@ -279,6 +293,7 @@ export interface AgentPerson {
   id: string;
   name: string;
   description: string;
+  /** Its avatar seed, else (none or blank) its slug: the seed it is drawn from. */
   avatarSeed: string | null;
 }
 
@@ -291,11 +306,11 @@ export async function listAgentPeople(space: SpaceRef, agentId: string): Promise
       description: string;
       avatar_seed: string | null;
     }>(sql`
-      SELECT 'to' AS dir, a.id, a.name, a.description, a.avatar_seed
+      SELECT 'to' AS dir, a.id, a.name, a.description, COALESCE(NULLIF(TRIM(a.avatar_seed), ''), a.slug) AS avatar_seed
         FROM delegation_edges e JOIN agents a ON a.id = e.to_agent_id AND a.deleted_at IS NULL
         WHERE e.from_agent_id = ${agentId}
       UNION ALL
-      SELECT 'from' AS dir, a.id, a.name, a.description, a.avatar_seed
+      SELECT 'from' AS dir, a.id, a.name, a.description, COALESCE(NULLIF(TRIM(a.avatar_seed), ''), a.slug) AS avatar_seed
         FROM delegation_edges e JOIN agents a ON a.id = e.from_agent_id AND a.deleted_at IS NULL
         WHERE e.to_agent_id = ${agentId}
       ORDER BY name`),
@@ -450,6 +465,23 @@ export function lastOwnerMessageTimes(
     const rows = await db.all<{ thread_id: string | null; at: unknown }>(sql`
       SELECT thread_id, max(created_at) AS at FROM messages
       WHERE thread_id IN ${sql.in(threadIds)} AND author_kind = 'owner'
+      GROUP BY thread_id`);
+    return new Map(
+      rows.filter((r) => r.thread_id).map((r) => [r.thread_id!, ts.dec(r.at, db.kind)]),
+    );
+  });
+}
+
+/**
+ * When each of the threads was last cleared: the start of its newest `clear` segment. Unlike the
+ * thread's `updated_at` it moves only on the next `/clear`. Threads never cleared are absent.
+ */
+export function lastClearTimes(space: SpaceRef, threadIds: string[]): Promise<Map<string, Date>> {
+  if (threadIds.length === 0) return Promise.resolve(new Map());
+  return onSpace(space, async (db) => {
+    const rows = await db.all<{ thread_id: string | null; at: unknown }>(sql`
+      SELECT thread_id, max(created_at) AS at FROM sessions
+      WHERE thread_id IN ${sql.in(threadIds)} AND started_reason = 'clear'
       GROUP BY thread_id`);
     return new Map(
       rows.filter((r) => r.thread_id).map((r) => [r.thread_id!, ts.dec(r.at, db.kind)]),

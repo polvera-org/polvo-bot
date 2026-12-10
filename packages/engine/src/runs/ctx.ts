@@ -90,6 +90,11 @@ export interface Active {
   extraEnv: Record<string, string> | null;
   /** What the harness was given as environment. */
   env: Record<string, string> | null;
+  /**
+   * Resolves once no answer of the run's credential proxy grants is still read for its cost
+   * (#394): every attempt's, so a fresh-chat retry's first grants count too. Absent: none issued.
+   */
+  credentialsSettled?: () => Promise<void>;
   /** Grants an extension's `planRun` chose (used when the caller passed none). */
   planGrants: Grants | null;
   runDir: string | null;
@@ -248,7 +253,6 @@ export interface RequestInput {
   model: string | null;
   capMicrousd: number;
   mcp: RunRequest["mcp"];
-  token: string;
   priorCostMicrousd: number;
   /** The run's limits (`runLimitsFor`). Default: the engine's. */
   limits?: EngineLimits;
@@ -279,6 +283,15 @@ export interface RequestInput {
    * learns its grants, and the extensions' guides are asked again for it.
    */
   onComputer?: (computer: RunComputer) => Promise<string[]>;
+  /**
+   * The run's granted keys for the credential proxy (#394): its own grant, its meter, and where
+   * the chat is told a cost could not be read. Absent or null: none (a short ask, an untrusted run).
+   */
+  credentials?: {
+    granted: Grants["credentials"];
+    meter: RunMeter;
+    notice: (message: string) => void;
+  } | null;
 }
 
 /** What `buildRequest` gives back. */
@@ -290,6 +303,8 @@ export interface BuiltRequest {
   refused: string | null;
   /** Why the run is not a computer run though it works without asking; null otherwise. */
   computerReason: string | null;
+  /** Resolves once its credential proxy grants have nothing in flight (after `closeNetwork`). */
+  credentialsSettled: () => Promise<void>;
 }
 
 /** The runner's mutable state: one object, so every module sees the same values. */

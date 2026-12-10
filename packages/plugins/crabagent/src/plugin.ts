@@ -18,6 +18,7 @@ import {
 } from "@polvo/acp";
 import {
   definePlugin,
+  Redact,
   RunPermissions,
   type Plugin,
   type PluginFacts,
@@ -29,6 +30,7 @@ import {
   CRABAGENT_DEFAULT_PROVIDER,
   CRABAGENT_PROVIDER_MODELS,
   CRABAGENT_PROVIDERS,
+  modelPriceProblems,
   modelsFromSetting,
   type CrabagentProvider,
 } from "./models.js";
@@ -43,6 +45,7 @@ import {
   NO_BACKEND,
   NO_RUN_USER,
   UNROUTABLE_PROVIDER,
+  capabilitiesOf,
   crabagentProfile,
   crabagentSettleMs,
   crabagentRouteOf,
@@ -70,6 +73,7 @@ export const CRABAGENT_FACTS: PluginFacts = {
     "Read the files in the folders you give them, and change them or run commands once you approve (or, with approvals set to automatic, once polvo does). By default every file and command tool runs inside polvo's own isolation, like any other agent's: as the space's run user, or in the run's Sandcrab sandbox, strongest with Sandcrab isolation.",
     "Use the tools you give them.",
     "Read AGENTS.md and CLAUDE.md from the folders.",
+    "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code; its file tools stay limited to the agent's folders. With polvo's isolation only, not with libkrun or docker.",
   ],
   needs: [
     `crabagent ${CRABAGENT_CLI_PIN.version}, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).`,
@@ -82,7 +86,8 @@ export const CRABAGENT_FACTS: PluginFacts = {
         id: CRABAGENT_HARNESS_ID,
         name: "crabagent",
         models: CRABAGENT_PROVIDER_MODELS[CRABAGENT_DEFAULT_PROVIDER].map((m) => ({ id: m.id, name: m.name })),
-        reportsCost: false,
+        // As the plugins route says it while on: the default provider (OpenRouter) gives its cost.
+        reportsCost: capabilitiesOf(CRABAGENT_DEFAULT_PROVIDER).cost !== "none",
       },
     ],
     channels: [],
@@ -135,7 +140,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
     baseUrl: provider !== "anthropic" && hostOf(baseUrl) ? baseUrl : null,
     backend: unset(config.backend) ? CRABAGENT_DEFAULT_BACKEND : oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
     template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
-    models: modelsFromSetting(config.models, provider),
+    models: modelsFromSetting(config.models, provider, config.modelPrices),
     sandcrabHome: absolute(config.sandcrabHome),
     crabd: absolute(config.crabdPath),
     templatesDir: absolute(config.templatesDir),
@@ -241,6 +246,7 @@ export function createCrabagentPlugin(): Plugin {
       ...(crabagentRouteOf(options) ? {} : { ownLoginAutonomy: true }),
       billing: billingFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
+      redact: ctx.services.maybe(Redact),
       space: ctx.space,
       log: ctx.log,
       // Time for crabagent to destroy its own sandbox after the result, before the group is
@@ -260,7 +266,7 @@ export function createCrabagentPlugin(): Plugin {
       // OpenAI-compatible base URL are the owner's own and cannot be listed here; a run's egress
       // follows the harness's `modelHosts`, which has them.
       uses: {
-        services: [RunPermissions.id],
+        services: [RunPermissions.id, Redact.id],
         secrets: [CRABAGENT_API_KEY_SLOT],
         hosts: [...new Set(Object.values(CRABAGENT_PROVIDER_HOSTS).flat())],
       },
@@ -276,7 +282,7 @@ export function createCrabagentPlugin(): Plugin {
             key: "provider",
             kind: "select",
             label: "Model provider",
-            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-5.4-mini; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
+            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
             options: [
               { value: "openrouter", label: "OpenRouter" },
               { value: "openai", label: "OpenAI" },
@@ -297,7 +303,13 @@ export function createCrabagentPlugin(): Plugin {
             key: "models",
             kind: "text",
             label: "Models",
-            help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-5.4-mini` for OpenAI. Empty: a short list for the provider (none for OpenAI-compatible and OpenAI).",
+            help: "Model ids as the provider names them, separated by commas, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` for OpenRouter or `gpt-6.2-sol` for OpenAI. Empty: a short list for the provider, with its list prices (none for OpenAI-compatible).",
+          },
+          {
+            key: "modelPrices",
+            kind: "text",
+            label: "Model prices",
+            help: "What a model costs, in USD per million tokens, separated by `;`: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at $15 in / $75 out, so its budget stops early rather than late.",
           },
           {
             key: "baseUrl",
@@ -321,7 +333,7 @@ export function createCrabagentPlugin(): Plugin {
           ...ADVANCED_FIELDS,
           approvalsSettingsField(APPROVALS_HELP),
           ...billingSettingsFields(
-            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. The cost is exact only with Anthropic, which crabagent prices itself; with OpenRouter, OpenAI and the others polvo estimates it from the tokens used, and the estimate errs high.",
+            "An API key is always pay per use, so Subscription changes nothing here: crabagent always bills per use. The cost counts against your budgets and a run stops at its budget. With OpenRouter the cost is what OpenRouter says it billed, and with Anthropic crabagent prices it itself; with OpenAI and the others polvo estimates it from the tokens used and each model's list price, or the price under Model prices.",
           ),
         ],
       },
@@ -352,9 +364,10 @@ export function createCrabagentPlugin(): Plugin {
       await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
       const note = { polvo: POLVO_BACKEND_NOTE, docker: DOCKER_BACKEND_NOTE, libkrun: LIBKRUN_BACKEND_NOTE }[options.backend];
+      const prices = modelPriceProblems(ctx.config.modelPrices, options.models);
       return {
         status: health.status,
-        message: `${health.message} ${note}`,
+        message: [health.message, note, ...prices].join(" "),
         ...(health.version ? { detail: { version: health.version } } : {}),
       };
     },

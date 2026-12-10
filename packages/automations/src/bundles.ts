@@ -52,23 +52,39 @@ export function withAgentIds(
   graph: AutomationGraph,
   agents: Readonly<Record<string, string>>,
 ): AutomationGraph {
+  return {
+    nodes: graph.nodes.map((n) => ({
+      ...n,
+      config: mapAgentRefs(n.config, (key, value) =>
+        Object.hasOwn(agents, key) ? agents[key]! : value,
+      ) as Record<string, unknown>,
+    })),
+    edges: graph.edges.map((e) => ({ ...e })),
+  };
+}
+
+/** The bundle keys among `keys` that a step of the graph names, where `withAgentIds` swaps them. */
+export function agentKeysIn(graph: AutomationGraph, keys: readonly string[]): string[] {
+  const named = new Set<string>();
+  for (const n of graph.nodes)
+    mapAgentRefs(n.config, (key, value) => {
+      named.add(key);
+      return value;
+    });
+  return keys.filter((k) => named.has(k));
+}
+
+/** Calls `fn` on each string in a field whose name mentions an agent (`agent:` prefix dropped). */
+function mapAgentRefs(config: unknown, fn: (key: string, value: string) => string): unknown {
   const swap = (value: unknown, field: string): unknown => {
-    if (typeof value === "string" && /agent/i.test(field)) {
-      const key = value.startsWith("agent:") ? value.slice("agent:".length) : value;
-      return Object.hasOwn(agents, key) ? agents[key] : value;
-    }
+    if (typeof value === "string" && /agent/i.test(field))
+      return fn(value.startsWith("agent:") ? value.slice("agent:".length) : value, value);
     if (Array.isArray(value)) return value.map((v) => swap(v, field));
     if (value !== null && typeof value === "object")
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swap(v, k)]));
     return value;
   };
-  return {
-    nodes: graph.nodes.map((n) => ({
-      ...n,
-      config: swap(n.config, "") as Record<string, unknown>,
-    })),
-    edges: graph.edges.map((e) => ({ ...e })),
-  };
+  return swap(config, "");
 }
 
 /** Whether a prompt step of the graph asks the space's main agent (`MAIN_AGENT_REF`). */

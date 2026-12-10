@@ -82,7 +82,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
         } catch (err) {
           return refused(`${profile.id}: could not prepare the run (${errorMessage(err)})`);
         }
-        const driver = createAcpDriver({ req: prepared.req, profile, options: o, mode });
+        const driver = createAcpDriver({ req: prepared.req, profile, options: o, mode, auth: auth.kind });
         return launchAcp({ req: r, prepared: prepared.prepared, name: profile.id, driver, ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(profile.placement ? { placement: profile.placement } : {}) });
       });
     } catch (err) {
@@ -111,6 +111,7 @@ export function createAcpHarness(profile: AcpProfile, o: AcpPluginOptions): AcpH
     // guarded summary run (`permission: "edit"`, every request refused), never a read run.
     capabilities: { ...profile.capabilities, ...(profile.unaskedWrites ? { unaskedWrites: true } : {}) },
     modelHosts: [...profile.modelHosts],
+    ...(profile.reservedEnv ? { reservedEnv: [...profile.reservedEnv] } : {}),
     // Getters: the plugin's settings and the sign-in can change without the plugin restarting.
     get billing() {
       return acpBilling(o.billing, metered);

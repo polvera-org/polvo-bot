@@ -864,6 +864,23 @@ describe("requires", () => {
     ]);
     await host.dispose();
   });
+
+  it("`plugin.enabled` names the person who switched it on, and nobody when none is given (#390)", async () => {
+    const sample = createSamplePlugin({ id: "sample" });
+    const other = createSamplePlugin({ id: "other" });
+    const host = await createTestHost({ plugins: [sample.plugin, other.plugin], enable: [] });
+    const { kernel, space } = host;
+    const seen: unknown[] = [];
+    kernel.events.on("plugin.enabled", (e) => void seen.push(e));
+    await kernel.enable(space.id, "sample", { by: { userId: "u1", owner: false } });
+    await kernel.enable(space.id, "other");
+    await tick();
+    expect(seen).toStrictEqual([
+      { spaceId: space.id, pluginId: "sample", by: { userId: "u1", owner: false } },
+      { spaceId: space.id, pluginId: "other" },
+    ]);
+    await host.dispose();
+  });
 });
 
 describe("reconfigure", () => {

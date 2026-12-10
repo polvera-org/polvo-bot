@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { getAgent, recordSpend, schemaNameForSpace } from "@polvo/db";
+import { getAgent, getCredential, listAudit, recordSpend, schemaNameForSpace, updateCredential } from "@polvo/db";
 import {
   aboutSchema,
   agentSchema,
@@ -245,6 +245,168 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
     expect((await refusal(web.deleteCredential(cred.id))).status).toBe(404);
   });
 
+  it("credentials: proxy settings persist in config beside other fields, and come back on the DTO", async () => {
+    const made = credentialSchema.parse(
+      await web.createCredential({
+        name: "OpenRouter proxied",
+        type: "api_key",
+        allowedHosts: ["openrouter.ai"],
+        secret: "sk-or-NEVER-ECHOED-1",
+        proxy: { allowedRoutes: ["POST /v1/chat/completions"], maxRequestsPerRun: 50 },
+      }),
+    );
+    expect(made.proxy).toEqual({ allowedRoutes: ["POST /v1/chat/completions"], maxRequestsPerRun: 50 });
+    const plain = credentialSchema.parse(
+      await web.createCredential({ name: "OpenAI plain", type: "api_key", allowedHosts: ["api.openai.com"], secret: "sk-NEVER-ECHOED-2" }),
+    );
+    expect(plain.proxy).toBeNull();
+    expect((await getCredential(space(), plain.id))!.config).toEqual({});
+
+    // Another config field (a git user name, set by host code) survives every proxy change.
+    await updateCredential(space(), made.id, { config: { username: "bot", proxy: { maxRequestsPerRun: 50 } } });
+    const changed = credentialSchema.parse(
+      await web.updateCredential(made.id, { proxy: { maxRequestsPerMinute: 30, maxRunSpendMicrousd: null } }),
+    );
+    expect(changed.proxy).toEqual({ maxRequestsPerMinute: 30, maxRunSpendMicrousd: null });
+    expect((await getCredential(space(), made.id))!.config).toEqual({
+      username: "bot",
+      proxy: { maxRequestsPerMinute: 30, maxRunSpendMicrousd: null },
+    });
+    // Leaving proxy out leaves it; null removes it and only it.
+    expect(credentialSchema.parse(await web.updateCredential(made.id, { name: "OpenRouter key" })).proxy).toEqual({
+      maxRequestsPerMinute: 30,
+      maxRunSpendMicrousd: null,
+    });
+    const hosts = credentialSchema.parse(await web.updateCredential(made.id, { allowedHosts: ["openrouter.ai", "*.openrouter.ai"] }));
+    expect(hosts).toMatchObject({ allowedHosts: ["openrouter.ai", "*.openrouter.ai"], proxy: { maxRequestsPerMinute: 30 } });
+    expect(credentialSchema.parse(await web.updateCredential(made.id, { proxy: null })).proxy).toBeNull();
+    expect((await getCredential(space(), made.id))!.config).toEqual({ username: "bot" });
+    expect(z.array(credentialSchema).parse(await web.listCredentials()).find((c) => c.id === made.id)!.proxy).toBeNull();
+
+    // A stored value the schema no longer takes reads as no settings, not as a broken list.
+    await updateCredential(space(), plain.id, { config: { proxy: { maxRequestsPerRun: 999_999 } } });
+    expect(z.array(credentialSchema).parse(await web.listCredentials()).find((c) => c.id === plain.id)!.proxy).toBeNull();
+  });
+
+  it("credentials: account and billing paths cannot be enabled on a proxied key", async () => {
+    const blocked = async (p: Promise<unknown>) => {
+      const err = await refusal(p);
+      expect(err.status).toBe(400);
+      expect(err.message).toMatch(/manage the account or its billing/);
+      expect(err.message).toContain("/v1/keys");
+    };
+    await blocked(
+      web.createCredential({
+        name: "Router blocked",
+        type: "api_key",
+        allowedHosts: ["openrouter.ai"],
+        secret: "sk-or-NEVER-ECHOED-3",
+        proxy: { allowedRoutes: ["POST /v1/chat/completions", "GET /v1/keys"] },
+      }),
+    );
+    expect(z.array(credentialSchema).parse(await web.listCredentials()).some((c) => c.name === "Router blocked")).toBe(false);
+
+    const key = credentialSchema.parse(
+      await web.createCredential({ name: "Router ok", type: "api_key", allowedHosts: ["openrouter.ai"], secret: "sk-or-NEVER-ECHOED-4" }),
+    );
+    await blocked(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /api/v1/keys/*", "GET /v1/keys"] } }));
+    expect((await refusal(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/Credits"] } }))).status).toBe(400);
+    // A wildcard below two segments is fine: the proxy itself never forwards a blocked path.
+    expect(credentialSchema.parse(await web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/models/*"] } })).proxy).toEqual({
+      allowedRoutes: ["GET /v1/models/*"],
+    });
+    // A wildcard over a whole API version would reach account paths no list names.
+    expect((await refusal(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/*"] } }))).status).toBe(400);
+    // OpenAI's account paths, on an OpenAI key.
+    const openai = credentialSchema.parse(
+      await web.createCredential({ name: "OpenAI ok", type: "bearer", allowedHosts: ["api.openai.com"], secret: "sk-NEVER-ECHOED-5" }),
+    );
+    expect(
+      (await refusal(web.updateCredential(openai.id, { proxy: { allowedRoutes: ["GET /v1/organization/costs"] } }))).status,
+    ).toBe(400);
+    // Moving a key onto a provider's hosts checks the routes it already has (stored before #406, when
+    // a key for no provider still took them) against that provider.
+    const other = credentialSchema.parse(
+      await web.createCredential({ name: "Elsewhere", type: "api_key", allowedHosts: ["api.elsewhere.example"], secret: "sk-NEVER-ECHOED-6" }),
+    );
+    await updateCredential(space(), other.id, { config: { proxy: { allowedRoutes: ["GET /v1/keys"] } } });
+    expect((await refusal(web.updateCredential(other.id, { allowedHosts: ["openrouter.ai"] }))).status).toBe(400);
+    expect((await getCredential(space(), other.id))!.allowedHosts).toEqual(["api.elsewhere.example"]);
+    // Bad routes are refused by the schema.
+    expect((await refusal(web.updateCredential(key.id, { proxy: { allowedRoutes: ["GET /v1/../keys"] } }))).status).toBe(400);
+    expect((await refusal(web.updateCredential(key.id, { proxy: { maxRequestsPerRun: 2001 } }))).status).toBe(400);
+  });
+
+  it("credentials: proxy settings only on a key of a provider the proxy serves (#406)", async () => {
+    const providers = /OpenRouter or OpenAI/;
+    const made = await refusal(
+      web.createCredential({
+        name: "Nowhere",
+        type: "api_key",
+        allowedHosts: ["api.nowhere.example"],
+        secret: "sk-NEVER-ECHOED-10",
+        proxy: { maxRequestsPerRun: 5 },
+      }),
+    );
+    expect(made.status).toBe(400);
+    expect(made.message).toMatch(providers);
+    expect(z.array(credentialSchema).parse(await web.listCredentials()).some((c) => c.name === "Nowhere")).toBe(false);
+
+    const key = credentialSchema.parse(
+      await web.createCredential({ name: "Nowhere", type: "api_key", allowedHosts: ["api.nowhere.example"], secret: "sk-NEVER-ECHOED-11" }),
+    );
+    const patched = await refusal(web.updateCredential(key.id, { proxy: { maxRequestsPerRun: 5 } }));
+    expect(patched.status).toBe(400);
+    expect(patched.message).toMatch(providers);
+    expect((await getCredential(space(), key.id))!.config).toEqual({});
+    expect(credentialSchema.parse(await web.updateCredential(key.id, { proxy: null })).proxy).toBeNull();
+
+    // A provider's key with settings keeps a provider's domains, or drops its settings in the same PATCH.
+    const router = credentialSchema.parse(
+      await web.createCredential({
+        name: "Router capped",
+        type: "api_key",
+        allowedHosts: ["openrouter.ai"],
+        secret: "sk-or-NEVER-ECHOED-12",
+        proxy: { maxRequestsPerRun: 5 },
+      }),
+    );
+    const moved = await refusal(web.updateCredential(router.id, { allowedHosts: ["api.nowhere.example"] }));
+    expect(moved.status).toBe(400);
+    expect(moved.message).toMatch(/remove its proxy settings/);
+    expect((await getCredential(space(), router.id))!.allowedHosts).toEqual(["openrouter.ai"]);
+    const both = credentialSchema.parse(await web.updateCredential(router.id, { allowedHosts: ["api.nowhere.example"], proxy: null }));
+    expect(both).toMatchObject({ allowedHosts: ["api.nowhere.example"], proxy: null });
+  });
+
+  it("credentials: a new secret, domains or proxy settings are audited, without the secret", async () => {
+    const key = credentialSchema.parse(
+      await web.createCredential({ name: "Audited", type: "api_key", allowedHosts: ["openrouter.ai"], secret: "sk-or-NEVER-ECHOED-7" }),
+    );
+    const audits = () => listAudit(space(), { action: "credential.updated", target: key.id });
+    await web.updateCredential(key.id, { name: "Audited key" });
+    expect(await audits()).toEqual([]);
+    await web.updateCredential(key.id, { allowedHosts: ["openrouter.ai"] });
+    expect(await audits()).toEqual([]);
+
+    await web.updateCredential(key.id, { name: "Audited key 2", secret: "sk-or-NEVER-ECHOED-8" });
+    await web.updateCredential(key.id, { allowedHosts: ["openrouter.ai", "eu.openrouter.ai"], secret: "sk-or-NEVER-ECHOED-9" });
+    await web.updateCredential(key.id, { proxy: { maxRequestsPerRun: 10 } });
+    await web.updateCredential(key.id, { proxy: { maxRequestsPerRun: 10 } });
+    await web.updateCredential(key.id, { proxy: null });
+    const rows = await audits();
+    expect(rows).toHaveLength(4);
+    expect(JSON.stringify(rows)).not.toContain("NEVER-ECHOED");
+    // Two PATCHes can share a timestamp: the order of the rows is not the point.
+    expect(rows.map((r) => r.detail)).toEqual(expect.arrayContaining([
+      { credentialId: key.id, changedFields: ["name", "secret"], allowedHosts: ["openrouter.ai"] },
+      { credentialId: key.id, changedFields: ["proxy"], allowedHosts: ["openrouter.ai", "eu.openrouter.ai"] },
+      { credentialId: key.id, changedFields: ["proxy"], allowedHosts: ["openrouter.ai", "eu.openrouter.ai"] },
+      { credentialId: key.id, changedFields: ["allowedHosts", "secret"], allowedHosts: ["openrouter.ai", "eu.openrouter.ai"] },
+    ]));
+    expect(rows.every((r) => r.actorKind === "owner")).toBe(true);
+  });
+
   it("credentials: the Slack preset fills the Slack plugin's bot token", async () => {
     const cred = credentialSchema.parse(
       await web.createCredential({ name: "Slack", type: "bearer", allowedHosts: ["slack.com"], pluginId: "slack", secret: "xoxb-NEVER-ECHOED" }),
@@ -255,5 +417,12 @@ describe.skipIf(!reachable)("settings contract (web client against the composed 
     );
     expect(slack.state.secretsSet).toEqual(["botToken"]);
     expect((await refusal(web.createCredential({ name: "R", type: "api_key", allowedHosts: ["x.example.com"], pluginId: "research", secret: "s" }))).status).toBe(400);
+    // A plugin's key is never proxied to agents, so it takes no proxy settings.
+    const plugged = refusal(
+      web.createCredential({ name: "Slack 2", type: "bearer", allowedHosts: ["slack.com"], pluginId: "slack", secret: "xoxb-NEVER-ECHOED-2", proxy: {} }),
+    );
+    expect((await plugged).status).toBe(400);
+    expect((await refusal(web.updateCredential(cred.id, { proxy: { maxRequestsPerRun: 5 } }))).status).toBe(400);
+    expect(credentialSchema.parse(await web.updateCredential(cred.id, { proxy: null })).proxy).toBeNull();
   });
 });

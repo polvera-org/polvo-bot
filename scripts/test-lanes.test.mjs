@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   SERIAL,
   excludeGlob,
+  hasNonIsolationSerial,
   hasSerial,
   inSerial,
   parallelArgs,
@@ -48,6 +49,28 @@ describe("lane arguments", () => {
     assert.equal(inSerial("test/clock.test.ts", "b", LIST), false);
     assert.equal(inSerial("test/clock.test.ts", undefined, LIST), true);
     assert.equal(inSerial("test/slower/x.test.ts", "a", LIST), false);
+  });
+
+  test("a serial lane outside the workspace container: only paths other than test/isolation/", () => {
+    const list = {
+      walls: ["test/isolation/"],
+      mixed: ["test/sandbox/", "test/isolation/"],
+      file: ["test/clock.test.ts"],
+      none: [],
+    };
+    assert.equal(hasNonIsolationSerial("walls", list), false);
+    assert.equal(hasNonIsolationSerial("mixed", list), true);
+    assert.equal(hasNonIsolationSerial("file", list), true);
+    assert.equal(hasNonIsolationSerial("none", list), false);
+    assert.equal(hasNonIsolationSerial("unknown", list), false);
+    // The repository's list: the api's and cursor's lanes hold only the walls, which skip outside
+    // the container; the engine's sandbox tests and web's settings screens still need the lane.
+    assert.equal(hasNonIsolationSerial("@polvo/api"), false);
+    assert.equal(hasNonIsolationSerial("@polvo/plugin-cursor"), false);
+    assert.equal(hasNonIsolationSerial("@polvo/engine"), true);
+    assert.equal(hasNonIsolationSerial("@polvo/web"), true);
+    // The parallel lane still leaves the walls out everywhere (pnpm checks runs them alone).
+    assert.deepEqual(parallelArgs("@polvo/api"), ["--exclude=test/isolation/**"]);
   });
 });
 

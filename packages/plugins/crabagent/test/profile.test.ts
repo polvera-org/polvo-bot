@@ -1,17 +1,18 @@
 // The crabagent profile against the scripted agent: the exact command line and environment, no
-// secret on argv, the refusals before a spawn (no backend, no model, no base URL, a computer run),
-// the session's folders with the read-only ones named, hardening to `ask`, the model set verbatim,
-// permissions, cost, the model-proxy route of every provider with a fixed address, what is refused
-// when the key would sit beside the tools, and the launch on the host.
+// secret on argv, the refusals before a spawn (no backend, no model, no base URL, a computer run in
+// crabagent's own sandbox), the session's folders with the read-only ones named, hardening to
+// `ask`, the model set verbatim, permissions, cost, the model-proxy route of every provider with a
+// fixed address, what is refused when the key would sit beside the tools, and the launch on the
+// host.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { AcpProfile } from "@polvo/acp";
+import { SKILLS_INDEX_HEAD, type AcpProfile } from "@polvo/acp";
 import { asComputerRun, fakeAcpRecord, fakeAcpRequest, fakeAcpScript, FAKE_ACP_TURNS } from "@polvo/acp/testing";
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import type { HarnessEvent, RunRequest, RunSkill } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
@@ -38,6 +39,9 @@ import {
   crabagentClassifyError,
   crabagentCompaction,
   crabagentCost,
+  crabagentUsage,
+  crabagentRequestUsage,
+  crabagentSkillsRoot,
   crabagentDescribe,
   crabagentProfile,
   crabagentStopMessage,
@@ -62,6 +66,12 @@ const temp = (): string => {
 
 const TOKEN = "t".repeat(64);
 const MCP = { name: "polvo" as const, url: "http://127.0.0.1:1/mcp", token: TOKEN, tools: ["page_publish"] };
+const SKILL: RunSkill = {
+  name: "Review a pull request",
+  description: "Review a pull request.\nUse when asked for a review.",
+  body: "Read the diff first.",
+};
+const OTHER: RunSkill = { name: "Write release notes", description: "Write the release notes.", body: "List the changes." };
 const profileOf = (over: Partial<CrabagentProfileOptions> = {}): AcpProfile => crabagentProfile(options(over));
 
 function request(o: { profile?: AcpProfile; turn?: unknown[]; request?: Partial<RunRequest> } = {}) {
@@ -203,7 +213,7 @@ describe("refused before anything starts", () => {
   it("no model, for a provider that has no default", () =>
     refusedWith(profileOf({ provider: "openai-compatible", baseUrl: "https://llm.example/v1" }), NO_MODEL, { model: null }));
 
-  it("a computer run", async () => {
+  it("a computer run in crabagent's own sandbox (libkrun here; the polvo backend takes one: host-sandbox.test.ts)", async () => {
     const req = asComputerRun(request());
     const { events } = await run(req);
     expect(last(events)).toMatchObject({ kind: "error", fatal: true, retry: false });
@@ -238,6 +248,63 @@ describe("the session", () => {
       _meta: { sandcrab: { readOnlyDirectories: ["/data/repos/app.git", "/data/repos/lib.git"] } },
       systemPrompt: { mode: "append", content: [{ type: "text", text: "Be brief." }] },
     });
+  });
+
+  it("gives the agent its skills: the folder staged, read-only and allowed, and the index after the instructions (#488)", async () => {
+    const stateDir = temp();
+    const mirror = "/data/repos/app.git";
+    const req = request({ request: { stateDir, instructions: "Be brief.", skills: [SKILL, OTHER], mirrorDirs: [mirror] } });
+    await run(req);
+    const root = crabagentSkillsRoot(req)!;
+    // Beside crabagent's own folder, which the run may write (its sessions), never inside it.
+    expect(dirname(dirname(root))).toBe(join(stateDir, "crabagent-skills"));
+    const skillMd = join(root, ".agents", "skills", "review-a-pull-request", "SKILL.md");
+    expect(readFileSync(skillMd, "utf8")).toContain("Read the diff first.");
+    expect(readdirSync(join(root, ".agents", "skills")).sort()).toEqual(["review-a-pull-request", "write-release-notes"]);
+    const opened = sent(req, "session/new")[0]!;
+    expect(opened.additionalDirectories).toEqual([root, mirror]);
+    expect(opened._meta).toEqual({ sandcrab: { readOnlyDirectories: [mirror, root] } });
+    expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe([req.workdir, mirror, root].join(":"));
+    const text = (opened.systemPrompt as { content: { text: string }[] }).content[0]!.text;
+    expect(text).toBe(
+      [
+        "Be brief.",
+        "---",
+        [
+          SKILLS_INDEX_HEAD,
+          `- review-a-pull-request (${skillMd}): Review a pull request. Use when asked for a review.`,
+          `- write-release-notes (${join(root, ".agents", "skills", "write-release-notes", "SKILL.md")}): Write the release notes.`,
+        ].join("\n"),
+      ].join("\n\n"),
+    );
+    // Bodies stay in the files.
+    expect(text).not.toContain("Read the diff first.");
+  });
+
+  it("the same skills are the same folder and the same index on the next run, resumed or not", async () => {
+    const stateDir = temp();
+    const first = request({ request: { stateDir, skills: [SKILL] } });
+    await run(first);
+    const again = request({ request: { stateDir, skills: [SKILL], conversationId: "sess-1" } });
+    await run(again);
+    const prompt = (r: RunRequest, m: string) => JSON.stringify(sent(r, m)[0]!.systemPrompt);
+    expect(crabagentSkillsRoot(again)).toBe(crabagentSkillsRoot(first));
+    expect(prompt(again, "session/resume")).toBe(prompt(first, "session/new"));
+  });
+
+  it("a summary or untrusted run gets no skills folder, no allowed root for it and no index", async () => {
+    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }]) {
+      const stateDir = temp();
+      const req = request({ request: { stateDir, instructions: "Be brief.", skills: [SKILL], ...over } });
+      await run(req);
+      expect(crabagentSkillsRoot(req)).toBeNull();
+      const opened = sent(req, "session/new")[0]!;
+      expect(opened.additionalDirectories).toBeUndefined();
+      expect(opened).not.toHaveProperty("_meta");
+      expect(launched(req).env.CRABAGENT_ALLOWED_ROOTS).toBe(req.workdir);
+      expect(opened.systemPrompt).toEqual({ mode: "append", content: [{ type: "text", text: "Be brief." }] });
+      expect(existsSync(join(stateDir, "crabagent-skills"))).toBe(false);
+    }
   });
 
   it("without mirrors no folder is read-only and no _meta is sent", async () => {
@@ -460,12 +527,90 @@ describe("cost", () => {
     expect(crabagentCost({ cost: { amount: 0.75, currency: "USD" } })).toBeNull();
   });
 
-  it("any other provider reports none, so the engine estimates", async () => {
-    expect(capabilitiesOf("opencode").cost).toBe("none");
-    expect(capabilitiesOf("anthropic").cost).toBe("exact");
-    const req = request({ turn: [usage({ sessionUsd: 0.75, runUsd: 0.25 }), ...FAKE_ACP_TURNS.reply] });
+  it("OpenRouter: what OpenRouter billed the run (crabagent reads its `usage.cost`)", async () => {
+    expect(capabilitiesOf("openrouter").cost).toBe("exact");
+    const req = request({ turn: [usage({ sessionUsd: 0.75, runUsd: 0.031 }), ...FAKE_ACP_TURNS.reply] });
     const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "cost")).toEqual([{ kind: "cost", microusd: 31_000, mode: "total", estimated: false }]);
+  });
+
+  it("any other provider reports none, so the engine estimates", async () => {
+    for (const provider of ["opencode", "openai", "openai-compatible"] as const) expect(capabilitiesOf(provider).cost).toBe("none");
+    expect(capabilitiesOf("anthropic").cost).toBe("exact");
+    const profile = profileOf({ provider: "opencode" });
+    const req = request({ profile, request: { model: "kimi-k3" }, turn: [usage({ sessionUsd: 0.75, runUsd: 0.25 }), ...FAKE_ACP_TURNS.reply] });
+    const { events } = await run(req, { profile });
     expect(events.filter((e) => e.kind === "cost")).toEqual([]);
+  });
+});
+
+describe("tokens", () => {
+  // What crabagent answers `session/prompt` with (`usage_json`, crates/sandcrab-agent/src/acp/map.rs):
+  // `inputTokens` are the uncached prompt tokens; cache reads and writes are counted apart.
+  const answer = { inputTokens: 8, outputTokens: 2033, cachedReadTokens: 41_500, cachedWriteTokens: 9_300, totalTokens: 52_841 };
+
+  it("input is every token the model read: uncached, cache reads and cache writes", async () => {
+    const req = request({ turn: [say("Done."), { stop: "end_turn", usage: answer }] });
+    const { events } = await run(req);
+    // The cache reads and writes inside it are split out, for their own prices (#359).
+    expect(events.filter((e) => e.kind === "usage")).toEqual([
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, cacheReadTokens: 41_500, cacheWriteTokens: 9_300, mode: "total" },
+    ]);
+  });
+
+  it("reads an answer without the cache counts, and none without the plain ones", () => {
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2 })).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: -1, cachedWriteTokens: "3" })).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(crabagentUsage({ inputTokens: 10, outputTokens: 2, cachedReadTokens: 5 })).toEqual({ inputTokens: 15, outputTokens: 2, cacheReadTokens: 5 });
+    expect(crabagentUsage({ outputTokens: 2, cachedReadTokens: 5 })).toBeNull();
+    expect(crabagentUsage({ inputTokens: 10 })).toBeNull();
+  });
+
+  // #402: crabagent sends one `usage_update` per model request (`EventKind::Usage`), then runs that
+  // answer's tool calls in parallel. The engine's own guess reads the whole context again on every
+  // tool call (ACP's only "turn"), so three parallel searches were charged three reads of one
+  // request, and the run's tokens only came with the answer, after the cap had stopped it.
+  it("counts each model request once, as it happens, whatever its tool calls", async () => {
+    const window = (used: number, extra: Record<string, unknown> = {}) => ({ update: { sessionUpdate: "usage_update", used, size: 128_000, ...extra } });
+    const call = (id: string) => [
+      { update: { sessionUpdate: "tool_call", toolCallId: id, title: `search ${id}`, kind: "search", status: "in_progress" } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: id, status: "completed" } },
+    ];
+    const compaction = { reason: "auto", tokensBefore: 30_000, tokensAfter: 9_000 };
+    const profile = profileOf({ provider: "opencode" });
+    const req = request({
+      profile,
+      request: { model: "kimi-k3" },
+      turn: [
+        window(20_000),
+        ...call("a"),
+        ...call("b"),
+        ...call("c"),
+        window(30_000),
+        ...call("d"),
+        ...call("e"),
+        // A compaction is no request of its own: its summary request sent its own update.
+        window(9_000, { _meta: { sandcrab: { compaction } } }),
+        window(12_000),
+        say("Done."),
+        { stop: "end_turn", usage: answer },
+      ],
+    });
+    const { events } = await run(req, { profile });
+    expect(events.filter((e) => e.kind === "turn")).toHaveLength(5);
+    expect(events.filter((e) => e.kind === "usage")).toEqual([
+      { kind: "usage", inputTokens: 20_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 30_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 12_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 8 + 41_500 + 9_300, outputTokens: 2033, cacheReadTokens: 41_500, cacheWriteTokens: 9_300, mode: "total" },
+    ]);
+  });
+
+  it("reads a request's tokens from `used`, never from a compaction or a bad count", () => {
+    expect(crabagentRequestUsage({ used: 1200, size: 200_000 })).toEqual({ inputTokens: 1200, outputTokens: 0 });
+    expect(crabagentRequestUsage({ used: 0 })).toEqual({ inputTokens: 0, outputTokens: 0 });
+    expect(crabagentRequestUsage({ used: 9000, _meta: { sandcrab: { compaction: { reason: "auto" } } } })).toBeNull();
+    for (const used of [-1, "1200", Number.NaN, undefined]) expect(crabagentRequestUsage({ used })).toBeNull();
   });
 });
 
@@ -669,5 +814,20 @@ describe("where the process starts", () => {
       unbindLocal();
       unbindRuns();
     }
+  });
+});
+
+describe("reservedEnv (#394)", () => {
+  it("polvo backend: only the active provider's key variable", () => {
+    expect(crabagentProfile(options({ backend: "polvo", provider: "openrouter" })).reservedEnv).toEqual(["OPENROUTER_API_KEY"]);
+    expect(crabagentProfile(options({ backend: "polvo", provider: "openai" })).reservedEnv).toEqual(["OPENAI_API_KEY"]);
+    expect(crabagentProfile(options({ backend: "polvo", provider: "anthropic" })).reservedEnv).toEqual(["ANTHROPIC_API_KEY"]);
+  });
+
+  it("its own sandbox: every credential proxy variable, since its commands run where the host's loopback is not", () => {
+    for (const backend of ["libkrun", "docker"] as const)
+      expect(crabagentProfile(options({ backend, provider: "anthropic" })).reservedEnv).toEqual(
+        expect.arrayContaining(["OPENROUTER_BASE_URL", "OPENROUTER_API_BASE", "OPENROUTER_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE", "OPENAI_API_KEY"]),
+      );
   });
 });

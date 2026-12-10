@@ -9,13 +9,14 @@ The design is `docs/plans/acp.design.md`.
 
 ```ts
 import { approvalsFromSettings, createAcpHarness } from "@polvo/acp";
-import { RunPermissions } from "@polvo/kernel";
+import { Redact, RunPermissions } from "@polvo/kernel";
 
 const harness = createAcpHarness(codexProfile, {
   bins: { codex: "/opt/polvo-harness/codex/current/node_modules/@agentclientprotocol/codex-acp/dist/index.js", node },
   auth: lender,                                   // lends the stored key for one call
   approvals: approvalsFromSettings(ctx.config),   // "ask" | "auto"
   permissions: ctx.services.maybe(RunPermissions),
+  redact: ctx.services.maybe(Redact),             // a failed call's cause, redacted before it is cut
   space: ctx.space,
   log: ctx.log,
 });
@@ -32,7 +33,7 @@ const harness = createAcpHarness(codexProfile, {
 | `src/bridge.ts` | `session/request_permission` → the answer. |
 | `src/probe.ts` | the health check's conversation. |
 | `src/local.ts` | **the only file that touches the host**: pinned artifacts, homes, the control-file strip, argv and env, and the kernel's duplex launcher. Sandcrab replaces this file and the transport. |
-| `src/skills.ts` | the agent's skills as SKILL.md folders (`skillFiles`, `skillDirName`, `skillMarkdown`; Claude's plugin uses the same layout under `skills/`) and the hashed skills folder (`skillsRootOf`, `acpSkillsRoot`). Pure. |
+| `src/skills.ts` | the agent's skills as SKILL.md folders (`skillFiles`, `skillDirName`, `skillMarkdown`; Claude's plugin uses the same layout under `skills/`) and the hashed skills folder (`skillsRootOf`, `acpSkillsRoot`), and the skills index of an `index` agent (`skillsIndex`, `acpSkillsIndex`). Pure. |
 | `src/computer.ts` | a computer run's checks: pinned artifacts under the harness root, the engine's env unchanged. Pure. |
 | `src/harness.ts` | `createAcpHarness`: start, resume, prepare, probe, models, billing, approvals, `withUpstreamAuth`, the sign-in loan, `readSignIn` (what the sign-in is, for billing before the first run). |
 | `src/settings.ts` | the `approvals` plugin setting, shared by every ACP plugin, |
@@ -47,7 +48,8 @@ One process per run; a run is one `session/prompt`.
    other version refuses the run (`retry: false`).
 2. `session/new` with the run's folder, its extra folders (then the skills folder, below), polvo's MCP server (`profile.mcpServer`;
    the bearer token travels only inside this message, never on argv or in env), `_meta` from
-   `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append).
+   `profile.sessionMeta`, and for `persona: "std"` the instructions as `systemPrompt` (append),
+   followed by the skills index for a `skills: "index"` profile ("Skills", below).
    A resume uses `session/resume`, or `session/load` when resume is not offered (the replayed
    updates are ignored); it carries the same `std` persona, byte-identical (`req.instructions`
    is the session's own, so the model's prompt cache holds). No MCP server for a summary run.
@@ -77,7 +79,7 @@ result follows. Before the prompt, a request unanswered for 60 s ends the run.
 
 | Error | Event |
 | --- | --- |
-| `-32000` (sign-in) on a session call or the prompt | fatal, `retry: false`, `profile.auth.notSignedIn` (or `profile.classifyError`) |
+| `-32000` (sign-in) on a session call or the prompt | fatal, `retry: false`, `profile.auth.notSignedIn` (or `profile.classifyError`); before the prompt, a profile with `auth.signInProblem` stops the agent and may replace the sentence from what its launch wrote on stderr (#389); `options.onSignIn` hears `accepted: false` here and `accepted: true` once a session opens |
 | resume or load refused | fatal, retry allowed: the engine starts a fresh chat |
 | protocol, hardening, a missing artifact, a control file that would not go | fatal, `retry: false` |
 | another JSON-RPC error on the prompt | `result { ok: false, stopReason: "error" }` |
@@ -112,21 +114,60 @@ before hardening finished, or after the run failed or was cancelled, is refused 
 2. a summary or untrusted run → reject;
 3. a read run and a kind that changes something (`edit`, `delete`, `move`, `execute`) → reject;
 4. a title, path, diff or input that names a control file (`profile.controlFiles`, `.claude/`)
-   or the run's folder → reject (a string check, nothing more). It reads paths, keys, patch
-   headers and commands at any depth, never the text of a change; a request too deep or too big
-   to read whole is refused;
-5. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
+   or the run's folder → reject (a string check, nothing more, in any case: macOS's default file
+   system takes an upper-case spelling for the same folder). It reads paths, keys, patch
+   headers and commands at any depth, never the text of a change (`TEXT_END` keys and the
+   profile's own `textKeys`, such as agy's `Target` and `Replacement`); a request too deep or too
+   big to read whole is refused. Two exceptions, for a control file only, never the run's folder
+   (#365): an `execute` call whose every command field (`command`, `CommandLine`, a string or an
+   argv) only reads (`readOnlyCommand`: `grep`, `egrep`, `fgrep`, `rg`, `ls`, `cat`, `find`,
+   `head`, `tail`, `wc`, joined by `|`, `&&`, `||`, `;`, with no expansion, glob, write
+   redirection, `find -exec`/`-delete`/`-fprint*`, `rg --pre` or `rg --hostname-bin`; an argv
+   not run through a shell is judged by its own words, `readOnlyArgv`) may name one in those fields and
+   in a title that quotes the command; and a file change (`edit`, `delete`, `move`) that names a
+   path elsewhere is not judged by its title, since its paths decide. Any other `execute` call
+   whose every command field splits the same way is read by its words, redirection targets
+   included, instead of its text (#387, `wordsOutsideText`, `argvOutsideText`): the value of a
+   known text option of a built-in subcommand is left out (`TEXT_OPTIONS`: `--body`/`-b` and
+   `--title`/`-t` of `gh pr comment`/`create`/`edit`/`review`/`merge` and
+   `gh issue comment`/`create`/`edit` (the title only where the subcommand has one;
+   `gh pr merge`'s is `--subject`/`-t`); `--notes` and `--title` of `gh release create`/`edit`;
+   `gh api --raw-field`; `git commit -m`/`--message` and a flag cluster ending in `m` such as
+   `-am`; never for a `gh` alias or extension, never an attached `-bx`, nothing after `--`). That
+   value may be Claude Code's quoted heredoc (`"$(cat <<'EOF'` … `EOF` `)"`), which expands
+   nothing; any other substitution is not split. A value attached to a short option is read as a
+   word of its own (`-o'.claude/x'` names `.claude/x`). So a comment's body or a commit's message
+   may name a control file, while every path the command names is still read; a line it cannot
+   split is read as text, as before;
+5. any request but an `execute` call whose path lands in a control file or the run's folder once
+   resolved → reject (#446, `landsAt`): each path is resolved against `req.workdir` (`~` against
+   `req.home`) part by part as the kernel opens it, every link followed (the last one too, so a
+   write to a link that points into the folder counts; a link before a `..` first), and what does
+   not exist yet kept as written until a `..` steps back to a folder that does. The path is also
+   read with its `..` folded first, as a tool that cleans the string before it opens the file
+   would, and its links followed: either reading landing there refuses. A path polvo cannot
+   follow (a loop, more than 40 links, a folder it may not read) is refused too. Only paths are
+   resolved, never the text of a change; a path it cannot resolve (another URI scheme) is left to
+   the string check above. It reads the disk when the request comes, so a link the agent changes
+   after the answer is not seen. A hard link to a control file, and a bind mount or any other
+   mount of one, cannot be seen by walking a path: the run user and the sandbox are the wall, this
+   check is not. pi's gate, which does not go through this bridge, calls the same resolver
+   (`landedIn`, exported) for the paths of pi's own tools (#450);
+6. an `edit` or `delete` (not a polvo tool) whose every path is inside `req.memoryDir` or
    `req.knowledgeDir` → allow, not recorded (agent memory). Fails closed: every path the request
    names, at any depth, must be inside; a move or rename anywhere, or a path it cannot resolve,
-   falls through. Lexical, nothing read from disk, so the link in the checkout
-   (`.polvo/memory/<agent>/`) is not mapped and still asks;
-6. no `RunPermissions` service → reject;
-7. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
+   falls through. Two checks: each path as written is inside a folder as written (so the link in
+   the checkout, `.polvo/memory/<agent>/`, is not mapped and still asks), and where it lands
+   (`landsAt`, both readings as in rule 5) is inside where a folder lands (#449). A link in the
+   folder to a file elsewhere asks, as any other change; a folder under a linked path still holds
+   its own files. A path it cannot follow asks (rule 5 has refused it already);
+7. no `RunPermissions` service → reject;
+8. `unasked` (the engine's gate set `req.autonomy`, or `approvals: "auto"` on an agent with no
    model-proxy route, for a run with its own non-root user, unless the plugin declares
    `ownLoginAutonomy`: then the engine's gate is asked for `auto` too and only `req.autonomy`
    counts) → allow,
    recorded with `RunPermissions.allowed`;
-8. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
+9. otherwise `RunPermissions.ask`: the owner's card or a stored rule.
 
 Options are picked by kind: `allow_once` to allow (none offered: reject), `reject_once` to reject
 (none offered: `cancelled`). Never an "always" option, never by option id.
@@ -137,7 +178,9 @@ a `permission: "read"` run is refused before the spawn (`unaskedWrites.readOnly`
 the harness reports `capabilities.unaskedWrites` so the engine knows; a summary run with
 `permission: "edit"`, the engine's guarded ask, starts, and the order above refuses its every request),
 and every `tool_call`/`tool_call_update` it reports is checked as it comes: a file change (kind
-`edit`, `delete` or `move`; not a polvo tool) whose path names a control file, or a change in a
+`edit`, `delete` or `move`; not a polvo tool) whose path names a control file (the profile's or
+Claude's settings folder, as for a request) or lands in one once resolved (as in step 5, #446),
+or a change in a
 read run, ends the run (fatal, never retried; its tool entry, and any other open one, is closed
 with `ok: false` first). Paths only:
 `locations[].path`, the diff's path and the profile's `unaskedWrites.paths` — never the new
@@ -182,7 +225,7 @@ anything spawned, never retried. The health check is not a run and never asks it
   folder at cleanup, is emptied as the run user (`find -P … -delete`), then by the host (`find -P`,
   never following a link), then removed with `rmdir`; its parent is the runDir or a 2750 folder,
   which no run user can write. A cleanup error is logged, never fatal.
-- Skills (`profile.skills: "extraRoot"`, see "Skills" below): written after the homes.
+- Skills (`profile.skills: "extraRoot"` or `"index"`, see "Skills" below): written after the homes.
 - Env: `req.env`, then the homes' env, then the sign-in (`profile.auth.env`, or
   `profile.proxyEnv` through the model proxy), then `launch().env`. argv is `launch().argv` plus
   the homes' args; a secret on it refuses the run.
@@ -206,11 +249,26 @@ whose `refreshSkills` makes them Codex skill roots; Antigravity 1.5.17). Each li
 skill, read its SKILL.md and followed it, on `session/new` and on `session/resume`, and a folder
 left out on the next resume took its skill with it.
 
+For a profile with `skills: "index"` (crabagent, #488), an agent that loads no skills itself, the
+base stages the same folder and adds it to the session the same way, and gives the agent an index
+of it (`acpSkillsIndex`, `skillsIndex`). The index follows `req.instructions` in the `std`
+persona's `systemPrompt` append, separated by a `---` line (alone when there are no
+instructions): `SKILLS_INDEX_HEAD` (read a skill's SKILL.md with your file tool before using it),
+then one line per skill, `- <folder name> (<its SKILL.md path>): <description>`, in the order
+`skillFiles` writes them. The description is on one line and cut at
+`SKILLS_INDEX_DESCRIPTION_MAX` (300) characters with `…`, never inside a character. Bodies are not
+inlined: the agent reads a SKILL.md with its own file tool. The index depends only on the folder's
+path and the skills, so the same skills give the same bytes and the prompt cache holds. An
+`extraRoot` agent gets no index.
+
 - **What.** One folder per skill named by `skillDirName` (`-2`, `-3` for a repeat), its SKILL.md
   with `name` and `description` front matter (`skillMarkdown`), then its bundled files; a bundled
   file that escapes its folder refuses the run (`bad_path`). The layout of Claude's skills plugin.
-- **Where.** `<stateDir>/<profile id>/skills/<hash>/.agents/skills/…`, the hash of every file in
-  it: a run with the same skills gets the same path (the agent's skill list, and so the prompt
+- **Where.** `<stateDir>/<skillsStateDir ?? profile id>/skills/<hash>/.agents/skills/…`.
+  `profile.skillsStateDir` names another folder of the state folder than the profile's id, for an
+  agent that may write its own (crabagent's is `crabagent-skills`, beside `<stateDir>/crabagent`
+  where it makes its sessions folder), so the skills folder sits where the run can only read. The
+  hash is of every file in it: a run with the same skills gets the same path (the agent's skill list, and so the prompt
   cache, stay as they were); a changed or removed skill is a new folder without it; agents of one
   space with other skills never share one. Not in `req.runDir`: Codex reads a file with a shell
   command it asks the host about, and the bridge refuses any request that names the run's folder.
@@ -225,7 +283,8 @@ left out on the next resume took its skill with it.
 - **Kept, then swept.** Not removed at cleanup (another run may use it). A run marks its folder
   used (mtime) and removes the folders beside it unused for `SKILLS_KEEP_MS` (7 days), leftovers
   of an unfinished write included. A session idle longer gets its folder written again.
-- **None** for a summary or untrusted run, a run with no skills, or no `req.stateDir`.
+- **None** for a summary or untrusted run, a run with no skills, or no `req.stateDir`: no folder,
+  and for an `index` agent no index either.
 - Profiles without `skills` get nothing from the base. Claude does not write its own folder: its
   harness calls `placeSkillFiles` (exported, with `skillsRootOf`) with its own plugin layout, so
   its plugin lives at `<stateDir>/claude/skills/<hash>`, its `skills/` 2710 (`parentMode`).
@@ -246,7 +305,8 @@ guarantees one (`src/computer.ts`), or is not started:
   `shell_environment_policy` inherit all, default excludes off, the API key excluded, so the
   broker's, proxy and git variables reach `git` and `gh`. agy passes its whole env on (spike 3,
   A4).
-- With `computer: { hostBins }` (Claude, Codex: node; Antigravity: none): every pinned artifact must resolve under
+- With `computer: { hostBins }` (Claude, Codex: node; Antigravity and crabagent's `polvo` backend: none;
+  crabagent's own sandbox backends leave `computer` unset, so they refuse one): every pinned artifact must resolve under
   `/opt/polvo-harness` (`HARNESS_ROOT`, as `computerBin` on `cli`; `..` folded), except the
   `hostBins` (node from the build path), which must lie outside every folder the run can write
   (workdir, extra folders, memory, HOME, the run's folder, the state folder, TMPDIR); the program

@@ -1,6 +1,8 @@
 import { BookOpenTextIcon } from "@phosphor-icons/react/dist/csr/BookOpenText";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { ImagesIcon } from "@phosphor-icons/react/dist/csr/Images";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
@@ -18,9 +20,11 @@ import {
   ToolRows,
   type IconGlyph,
 } from "@polvo/ui";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { useRunImage } from "../../api";
 import { skillTitle } from "../../lib/skills";
+import { Picture } from "./cards";
 import { layoutCommand } from "./command";
 import { useChatEnv } from "./env";
 import type { WorkStep } from "./run";
@@ -29,14 +33,18 @@ import {
   diffTotals,
   foldMeta,
   foldWords,
+  imagePathOf,
   liveTime,
   pathOf,
+  pictureLabel,
   stepTime,
   type FoldEntry,
+  type ImagesEntry,
   type RowEntry,
   type RowState,
   type StepEntry,
 } from "./toolRows";
+import { plural } from "./words";
 
 import "./tool-calls.css";
 
@@ -118,17 +126,24 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The quiet last line: "Exit 0 · 15 min · in polvo-bot · Bash". Bad facts are flame. */
+/**
+ * The quiet last line: "Exit 0 · 15 min · in polvo-bot · Bash". Bad facts are flame. Each dot
+ * stays with the fact before it, so a line that wraps starts with a fact, not a dot.
+ */
 function Facts({ items }: { items: readonly (readonly [ReactNode, boolean?] | null)[] }) {
   const shown = items.filter((i): i is readonly [ReactNode, boolean?] => i !== null && i[0] !== "");
   if (shown.length === 0) return null;
   return (
     <p className="tool-facts" data-testid="tool-facts">
       {shown.map(([fact, bad], i) => (
-        <Fragment key={i}>
-          {i > 0 ? <span aria-hidden="true">·</span> : null}
+        <span key={i}>
           <span className={bad ? "tool-facts__bad" : undefined}>{fact}</span>
-        </Fragment>
+          {i < shown.length - 1 ? (
+            <span className="tool-facts__sep" aria-hidden="true">
+              ·
+            </span>
+          ) : null}
+        </span>
       ))}
     </p>
   );
@@ -382,20 +397,24 @@ function StepDetails({ step, state, now }: { step: WorkStep; state: RowState; no
 
 /* ---- the rows ---- */
 
-/** Which rows of a turn are open: kept by the turn, so a row folded while open stays open. */
+/**
+ * Which rows of a turn are open: kept by the turn, so a row folded while open stays open. A row is
+ * closed at first unless it says otherwise (`byDefault`: pictures are open at first); what is kept
+ * is only the rows the owner turned the other way.
+ */
 export interface OpenRows {
-  isOpen: (id: string) => boolean;
-  setOpen: (id: string, open: boolean) => void;
+  isOpen: (id: string, byDefault?: boolean) => boolean;
+  setOpen: (id: string, open: boolean, byDefault?: boolean) => void;
 }
 
 export function useOpenRows(): OpenRows {
-  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const [turned, setTurned] = useState<ReadonlySet<string>>(() => new Set());
   return {
-    isOpen: (id) => opened.has(id),
-    setOpen: (id, open) =>
-      setOpened((now) => {
+    isOpen: (id, byDefault = false) => turned.has(id) !== byDefault,
+    setOpen: (id, open, byDefault = false) =>
+      setTurned((now) => {
         const next = new Set(now);
-        if (open) next.add(id);
+        if (open !== byDefault) next.add(id);
         else next.delete(id);
         return next;
       }),
@@ -449,6 +468,122 @@ function FoldRow({ entry, now, rows }: { entry: FoldEntry; now: number; rows: Op
   );
 }
 
+/* ---- pictures the agent read ---- */
+
+const fileName = (path: string): string => path.split(/[/\\]/).at(-1) ?? path;
+
+/**
+ * A picture the agent read, from its run's folders: a thumbnail that opens full size in the
+ * app's dialog, with its name under it there. Words in its place when it cannot be shown.
+ */
+function ReadPicture({
+  runId,
+  step,
+  label,
+  className,
+}: {
+  runId: string;
+  step: WorkStep;
+  label: string;
+  className?: string;
+}) {
+  const path = imagePathOf(step) ?? "";
+  const { src, failed } = useRunImage(runId, path);
+  const [broken, setBroken] = useState(false);
+  if (failed || broken)
+    return (
+      <p className="tool-image__missing" data-testid="tool-image-missing">
+        Couldn't show this picture.
+      </p>
+    );
+  // While it comes (the mock fetches it first), a thumbnail keeps its cell's shape. A single
+  // picture takes no room yet: a stand-in of another height would shrink the chat when the picture
+  // replaces it, and the scroll would lose the end it was keeping.
+  if (!src)
+    return className ? <span className={`tool-image__wait ${className}`} aria-hidden="true" /> : null;
+  return (
+    <Picture
+      url={src}
+      alt={label}
+      className={className}
+      onError={() => setBroken(true)}
+      details={<PictureFacts step={step} path={path} />}
+    />
+  );
+}
+
+/**
+ * Under a picture: its name (`pictureLabel`, never the server's folders) with its full path on
+ * hover, its time and the tool's name.
+ */
+function PictureFacts({ step, path }: { step: WorkStep; path: string }) {
+  return (
+    <Facts
+      items={[
+        [
+          <span className="tool-image__name" title={path}>
+            {pictureLabel(path)}
+          </span>,
+        ],
+        step.durationMs === null ? null : [stepTime(step.durationMs)],
+        toolName(step),
+      ]}
+    />
+  );
+}
+
+/**
+ * Pictures the agent read one after another, open at first: one is drawn as itself with its name
+ * and time under it; more are a grid of thumbnails, each named. A tap on the row closes it like any.
+ */
+function ImagesRow({ entry, rows }: { entry: ImagesEntry; rows: OpenRows }) {
+  const steps = entry.steps.map((s) => s.step);
+  const key = `images:${entry.id}`;
+  const one = steps.length === 1 ? steps[0]! : null;
+  const meta = foldMeta(steps);
+  return (
+    <ToolRow
+      icon={one ? ImageIcon : ImagesIcon}
+      words={one ? `Looked at ${fileName(imagePathOf(one) ?? "")}` : `Looked at ${steps.length} pictures`}
+      meta={
+        one ? (
+          rowMeta(one, "done", 0)
+        ) : (
+          <>
+            {plural(steps.length, "picture")}
+            {meta.time ? <span className="tool-fold__time"> · {meta.time}</span> : null}
+          </>
+        )
+      }
+      open={rows.isOpen(key, true)}
+      onOpenChange={(open) => rows.setOpen(key, open, true)}
+      data-testid="tool-images"
+      data-count={steps.length}
+    >
+      {one ? (
+        <div className="tool-image">
+          <ReadPicture runId={entry.runId} step={one} label={fileName(imagePathOf(one) ?? "")} />
+          <PictureFacts step={one} path={imagePathOf(one) ?? ""} />
+        </div>
+      ) : (
+        <ul className="tool-images">
+          {steps.map((s) => {
+            const name = fileName(imagePathOf(s) ?? "");
+            return (
+              <li key={s.id} className="tool-images__item">
+                <ReadPicture runId={entry.runId} step={s} label={name} className="tool-images__thumb" />
+                <span className="tool-images__name" title={imagePathOf(s) ?? undefined}>
+                  {name}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </ToolRow>
+  );
+}
+
 /**
  * Tool calls made in a row, each a line of the turn; a long finished run of them folded into one
  * line (`foldRun`). Running calls tick their time once a second.
@@ -461,6 +596,8 @@ export function ToolCallRows({ rows, open }: { rows: readonly RowEntry[]; open: 
       {rows.map((r) =>
         r.kind === "fold" ? (
           <FoldRow key={`fold:${r.id}`} entry={r} now={now} rows={open} />
+        ) : r.kind === "images" ? (
+          <ImagesRow key={`images:${r.id}`} entry={r} rows={open} />
         ) : (
           <StepRow key={r.step.id} entry={r} now={now} rows={open} />
         ),

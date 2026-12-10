@@ -107,6 +107,7 @@ const AUTOMATION_CODES: Record<AutomationError["code"], ErrorCode> = {
   wrong_state: "conflict",
   plugin_disabled: "conflict",
   edited: "conflict",
+  agent_deleted: "conflict",
   space_closed: "service_unavailable",
   invalid_input: "validation_error",
 };

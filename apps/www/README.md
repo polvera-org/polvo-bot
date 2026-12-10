@@ -28,6 +28,13 @@ build has four pages: `index.html`, `waitlist.html`, `terms.html` and `privacy.h
 with each page's own title, description and canonical. The host has to serve `<name>.html` for
 `/<name>` (the dev server and `vite preview` do), so link previews and search see the right page.
 
+Every character on the site is drawn as in the app, in the `silhouette` style
+(`@polvo/character`), from the seed its agent is saved with (`src/cast.ts`): Ori, the main agent,
+is Polvo's lagoon octopus, the same drawing as the favicon; `src/Character.tsx` draws one with an
+octopus-engine expression name. `/waitlist?characters` adds a gallery under the form
+(`page/CharacterGallery.tsx`): the team live (they notice the pointer), each shape, every shape in
+every colour, and agents picked only by name. Nothing links to it; it is for review.
+
 `/terms` and `/privacy` are rendered at build time: the `polvo-www:legal` plugin in
 `vite.config.ts` renders `prerender.tsx` into the `<!--legal-page-->` slot of `terms.html` and
 `privacy.html` (the dev server does the same on each request), so the pages read without

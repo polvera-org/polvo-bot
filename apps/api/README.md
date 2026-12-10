@@ -116,7 +116,7 @@ with code 3, "polvo could not start".
 | `POLVO_AUTONOMY` | unset, empty or `on`: each agent's own setting decides. Anything else: off for every agent | |
 | `POLVO_COMPUTER` | only `on` turns the agent's computer on | |
 | `POLVO_MIN_FREE_GB` | number of GB left free on the data disk, default `5`; `0` turns it off | problem |
-| `POLVO_MODEL_PROXY` | `off` turns the model proxy off | |
+| `POLVO_MODEL_PROXY` | `off` turns off only the harnesses' model route (S-01); the listener on 4423 still starts and serves granted keys' `/cred/…` routes | |
 | `POLVO_MODEL_PROXY_PORT` | whole number ≥ 0, default `4423` | warning, the default |
 | `POLVO_SANDBOX_REGISTRY` | hosts a sandboxed check may reach for packages, separated by commas or white space. Unset: `registry.npmjs.org`. Set but empty: none | |
 | `POLVO_SANDBOX_CONCURRENCY` | whole number ≥ 1. Unset: the container's memory limit / 2.5 GB, at least 1 | warning, the default |
@@ -131,6 +131,8 @@ with code 3, "polvo could not start".
 | `POLVO_HARNESS_AUTO_INSTALL` | harness recipe ids, comma-separated: `claude`, `claude-acp`, `cursor`, `codex`, `antigravity`, `crabagent`, `pi`. Container only | not an id's shape: problem. An id no recipe has: warning at start |
 | `POLVO_SANDBOX_DOMAINS` | passed to the plugins as written (the Claude plugin parses it) | |
 | `POLVO_PLUGIN_STRICT` | `1`: a plugin's undeclared service use is refused, not only audited | not `1`/`0`: warning, off |
+| `POLVO_IMAGE_VERSION` | the version the image was built as (`deploy/workspace/Dockerfile` sets it from its build argument), reported by `/health` and `/api/about` in place of the API's own version; a pre-release's is `X.Y.Z-pre.<N>.g<commit>`. Unset or empty: the API's own version | |
+| `POLVO_BUILD` | the commit the image was built from, 12 hex (`deploy/workspace/Dockerfile` sets it from its build argument), reported as `/api/about`'s `build`. Unset or empty: `null` | |
 | `POLVO_SLACK_API_BASE` | the Slack plugin's API base (tests: its fake). Unset: slack.com | |
 | `POLVO_ELEVENLABS_API_BASE` | the Voice calls plugin's ElevenLabs API base (dev and tests: its fake). Unset: api.elevenlabs.io. The plugin is also handed `POLVO_VOICE_URL` | |
 | `POLVO_GITHUB_API_BASE`, `POLVO_GITHUB_GIT_BASE` | `http(s)://` URL, trailing `/` removed. Dev and test setups only (a fake GitHub); never set them on an install. Plain http to the git base is allowed only to a loopback address outside production | not an `http(s)://` URL: problem |
@@ -169,11 +171,11 @@ missing acknowledgement is not an error.
 
 | Domain | Routes |
 | --- | --- |
-| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/capacity` (run slot counts), `GET /api/instance/isolation` (owner only: the boot self-test), `POST /api/account/password` (change the signed-in user's password; signs out other sessions; wrong tries limited per address and per user), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
+| Instance | `GET /health`, `GET /api/about`, `GET /api/me`, `GET/POST /api/setup`, `POST /api/auth/sign-in`, `POST /api/auth/sign-out`, `/api/auth/*`, `GET /api/harnesses`, `GET /api/programs`, `GET /api/instance/capacity` (run slot counts), `GET /api/instance/isolation` (owner only: the boot self-test), `GET /api/instance/update`, `GET /api/instance/update/prereleases`, `POST /api/instance/update` (install owner only: what runs and what is out, and asking the host's `polvo-update` helper to upgrade; see `src/updates.ts`), `POST /api/account/password` (change the signed-in user's password; signs out other sessions; wrong tries limited per address and per user), `DELETE /api/account` (hard delete, see [docs/deleting-data.md](../../docs/deleting-data.md)) |
 | Spaces | `GET/POST /api/spaces`, `PATCH /api/spaces/:id`, `POST /api/spaces/:id/archive`, `DELETE /api/spaces/:id` (hard delete), `GET/PATCH /api/space/settings` |
 | Threads | `GET /api/threads`, `GET/PATCH/DELETE /api/threads/:id`, `GET/POST /api/threads/:id/messages`, `DELETE /api/threads/:id/messages/:messageId`, `POST /api/threads/:id/attachments`, `GET /api/threads/:id/attachments/:attachmentId`, `POST /api/threads/:id/reset`, `POST /api/threads/:id/read`, `GET /api/threads/:id/children`, `GET/POST /api/threads/:id/proposals` |
 | Sessions | `GET/POST /api/sessions`, `GET/PATCH /api/sessions/:id`, `POST /api/sessions/:id/messages`, `GET /api/sessions/:id/diff`, `GET /api/sessions/:id/freshness`, `GET /api/sessions/:id/work/diff`, `POST /api/sessions/:id/commit`, `POST /api/sessions/:id/discard`, `POST /api/sessions/:id/sync`, `POST /api/sessions/:id/pr` |
-| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts), `GET /api/runs/:id/memory` (what the run changed in its agent's memory, with diffs), `POST /api/runs/:id/memory/undo` (owner only; see [docs/memory-and-sandbox.md](../../docs/memory-and-sandbox.md#api)) |
+| Runs | `GET /api/runs/:id`, `POST /api/runs/:id/cancel`, `GET /api/runs/:id/events` (SSE), `GET /api/runs/:id/egress` (the run's hosts), `GET /api/runs/:id/image?path=` (a picture the agent read: only a path a `read` call of that run named and finished with `ok`, as its events record it, so it never browses the run's folders; from the run's folders only (its checkout and its extra folders' checkouts; not its `<runDir>/tmp`, which the API cannot read and the run deletes): an image type, no link out of the run's folders and no run folder that is itself a link, checked on the open file through `/proc/self/fd` so a host without procfs serves none, at most 20 MB, SVG sandboxed), `GET /api/runs/:id/memory` (what the run changed in its agent's memory, with diffs), `POST /api/runs/:id/memory/undo` (owner only; see [docs/memory-and-sandbox.md](../../docs/memory-and-sandbox.md#api)) |
 | Work | `GET /api/threads/:id/work` (the chat's Work strip, its children's rows after), `GET /api/space/egress?days=7&refused=false` (the space's hosts, 30 days at most), `GET /api/work-loop/goals` (the Work loop's goals from `work-loop.md`, read-only, for the routine's page) |
 | Office | `GET /api/office` (who is working now in this space, plus instance run capacity) |
 | Children | `POST /api/children/:id/merge`, `POST /api/children/:id/stop` |
@@ -184,7 +186,7 @@ missing acknowledgement is not an error.
 | Skills | `GET/POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `POST /api/skill-editor/draft` |
 | Team | `GET/POST/PUT /api/team/edges`, `DELETE /api/team/edges/:id`, `GET /api/team/suggested` |
 | Workspaces | `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`, `POST /api/workspaces/:id/check` |
-| Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets) |
+| Credentials | `GET/POST /api/credentials`, `PATCH/DELETE /api/credentials/:id` (write-only secrets; `allowedHosts` 1 to 20 names, and `proxy`, an inference key's credential proxy settings, below) |
 | Budget | `GET/PATCH /api/budget` |
 | Plugins | `GET /api/plugins`, `GET/PATCH /api/plugins/:id`, `POST /api/plugins/:id/health`, `POST /api/plugins/:id/actions/:action`, `GET/POST /api/plugins/:id/install`, `GET/POST /api/plugins/:id/sign-in`, `POST /api/plugins/:id/sign-in/code`, `POST /api/plugins/:id/sign-in/cancel`, `POST /api/plugins/:id/sign-out` (a sign-in kept as a file: Codex, Antigravity) |
 | GitHub | `GET/POST/DELETE /api/plugins/github/connection`, `POST /api/plugins/github/connection/check`, `GET /api/plugins/github/overview`, `GET /api/plugins/github/limits`, `POST /api/plugins/github/pause`, `GET /api/plugins/github/repos`, `PATCH /api/plugins/github/repos/:owner/:repo`, `POST /api/plugins/github/repos/:owner/:repo/pause`, `POST /api/plugins/github/repos/:owner/:repo/automation/reset`, `GET /api/plugins/github/repos/:owner/:repo/check-suggestions`, `POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run`, `GET /api/plugins/github/runs`, `GET /api/plugins/github/runs/:id`, `POST /api/plugins/github/questions/:id/answer`, `POST /api/plugins/github/questions/:id/answer/post` |
@@ -237,3 +239,15 @@ as the style block of the instructions (`traitsInInstructions` in shared reads t
 `pluginId: "slack"` credential fills the Slack plugin's bot-token slot, other plugin keys go
 through `PATCH /plugins/:id { secrets }`; plugin health `checkedAt` lives in memory per process;
 team lines have a composite key, and their `id` is a stable uuid derived from the pair.
+
+Credential proxy settings (#330, `settings.routes.ts`): `proxy` on `POST /api/credentials` and
+`PATCH /api/credentials/:id` is `credentialProxyConfigSchema` from `@polvo/shared`
+(`allowedRoutes`, `maxRequestsPerRun` 1 to 2,000, `maxRequestsPerMinute` 1 to 600,
+`maxRunSpendMicrousd` or null). It is stored in the credential's `config.proxy`; on PATCH it
+replaces the old settings, null removes them and absent leaves them. Unset caps are
+`CREDENTIAL_PROXY_DEFAULTS`. The answer is 400 for proxy settings on a plugin's key, for a route
+that manages the provider account or its billing, and (schema) for a `/*` route with fewer than
+two segments before it (`/v1/*`). Every credential DTO carries `proxy` (null when unset). A PATCH
+that changes the domains or the proxy settings writes one `credential.updated` audit row (the
+changed fields and the key's domains, never a secret). Keys & logins
+edits domains and caps in its **Domains & limits** sheet.

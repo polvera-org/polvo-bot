@@ -121,6 +121,15 @@ describe("a run's sandbox", () => {
     });
   });
 
+  it("the sandbox runs in the run's group, with the state folder read-write (group-writable state works)", () => {
+    // `codex/login` in the state folder is polvo:<run gid> 2770 at run start (#389): Codex saves a
+    // refreshed sign-in there through its group. A uid and gid that differ show which one is sent.
+    const runAs = { uid: 61001, gid: 61500 };
+    const sb = sandboxOf(launchSpecOf({ ...request(0), runAs }, prepared, { stdin: "end" }));
+    expect(sb.user).toEqual(runAs);
+    expect(sb.mounts).toContainEqual({ path: `${DATA}/harness-state/${HEX}`, mode: "rw" });
+  });
+
   it("two extra folders: each its checkout read-write and its mirror read-only, 12 mounts", () => {
     const sb = sandboxOf(specOf(2));
     expect(sb.mounts).toEqual([

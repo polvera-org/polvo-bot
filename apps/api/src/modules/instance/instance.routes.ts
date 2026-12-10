@@ -44,11 +44,13 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../../app.js";
 import { authHeaders } from "../../auth.js";
 import { DEFAULT_AUTH_RATE_LIMIT } from "../../config.js";
-import { spaceOf, userOf } from "../../http/context.js";
+import { requireInstanceOwner, spaceOf, userOf } from "../../http/context.js";
 import { ApiError, errorBody } from "../../http/errors.js";
 import {
   ACCOUNT_FAILURE_LIMIT,
   ACCOUNT_FAILURE_WINDOW_MS,
+  TOO_MANY_TRIES,
+  accountLocked,
   createFailureLimiter,
   createRateLimiter,
 } from "../../http/rate-limit.js";
@@ -63,10 +65,6 @@ const SIGN_IN_FAILED = "That email and password don't match.";
 
 /** `GET /api/setup?recheck=1` probes every harness again; honoured at most this often. */
 export const SETUP_RECHECK_MIN_MS = 5_000;
-
-const TOO_MANY_TRIES = "Too many tries from this address. Wait a minute and try again.";
-
-const ACCOUNT_LOCKED = "Too many wrong passwords for this account. Wait a few minutes and try again.";
 
 const accountKey = (email: string): string => email.trim().toLowerCase();
 
@@ -180,7 +178,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     const hit = accountFailures.check(accountKey(email));
     if (hit.ok) return;
     void reply.header("retry-after", String(hit.retryAfterS));
-    throw new ApiError("rate_limited", ACCOUNT_LOCKED);
+    throw new ApiError("rate_limited", accountLocked(hit.retryAfterS));
   };
   let lastRecheck = 0;
 
@@ -199,6 +197,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.get("/api/about", { config: none, schema: { response: { 200: aboutSchema } } }, (): AboutDto => ({
     version: deps.version,
+    build: deps.config.build,
     isolation: deps.config.sandcrab ? "sandcrab" : deps.config.isolation === "users" ? "user" : "none",
     host: deps.hostLabel ?? "This computer",
     demo: false,
@@ -224,9 +223,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
     "/api/instance/isolation",
     { config: none, schema: { response: { 200: isolationReportSchema } } },
     async (req): Promise<IsolationReportDto> => {
-      const user = userOf(req);
-      const claim = await getBootstrap();
-      if (claim?.ownerUserId !== user.id) throw new ApiError("forbidden", "Only the owner can see this.");
+      await requireInstanceOwner(req, "Only the owner can see this.");
       const report = deps.isolation?.report() ?? ISOLATION_NOT_RUN;
       return deps.sandcrab ? { ...report, sandcrab: await deps.sandcrab.status() } : report;
     },
@@ -311,6 +308,8 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
 
       const space = await createSpace(ctx, { name: input.spaceName, ownerUserId: owner.id, timeZone: input.timeZone });
       const ref = spaceRefOf(space);
+      // Setup is the owner's own act: its agents follow the owner's default (`autonomyByDefault`).
+      const creator = { userId: owner.id, owner: true };
       // The owner and the space exist now: from here a failed step is logged and skipped, never
       // the end of setup. The owner lands in what was made and can add the rest from the app.
       const attempt = async <T>(step: string, fn: () => Promise<T>): Promise<T | null> => {
@@ -327,7 +326,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       // the chat list (newest activity first), and it is the chat the app opens.
       const teamIds: string[] = [];
       for (const key of team) {
-        const installed = await attempt(`install ${key}`, () => ctx.market.install(ref, key, { allowExisting: true }));
+        const installed = await attempt(`install ${key}`, () => ctx.market.install(ref, key, { allowExisting: true, by: creator }));
         if (!installed) continue;
         teamIds.push(installed.id);
         await attempt(`open the chat of ${key}`, () => deps.engine.threads.open(ref, installed.id));
@@ -336,7 +335,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       if (input.lead && leadPick) {
         const lead = input.lead;
         const installed = await attempt("install the main agent", () =>
-          ctx.market.install(ref, leadPick.agent, { allowExisting: true }),
+          ctx.market.install(ref, leadPick.agent, { allowExisting: true, by: creator }),
         );
         if (installed) {
           await attempt("shape the main agent", () => shapeLead(ref, installed.id, lead));

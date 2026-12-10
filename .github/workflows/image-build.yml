@@ -1,0 +1,416 @@
+# Image build: the workspace image (deploy/workspace/Dockerfile, target `app`) for linux/amd64 and
+# linux/arm64, and the sandbox template image (target `base`) for linux/amd64, each built on a
+# native runner, pushed BY DIGEST ONLY (untagged), pulled back and tested. Nothing here tags a
+# version, publishes a release or signs anything: the caller does, after both jobs pass.
+#
+#   build (amd64, arm64)   digests as artifacts digest-<arch>, for the caller's publish job
+#   template               output template_digest
+#
+# Called by .github/workflows/image.yml (releases, environment release-push) and
+# .github/workflows/prerelease.yml (pre-release builds of version branches, environment
+# prerelease). These jobs were image.yml's `build` and `template`, moved here unchanged but for
+# their inputs and the build argument POLVO_IMAGE_VERSION, the version the API reports (for a
+# release it equals API_VERSION, which image.yml checks; for a pre-release it is
+# X.Y.Z-pre.<N>.g<commit>). image.yml's header says what each step tests and why.
+#
+# Rule: no attestation step ever lives in this file. A reusable workflow's file becomes the signing
+# certificate's workflow, and install.sh checks the signer by file name (image.yml for a release,
+# prerelease.yml for a pre-release). Every action is pinned by full commit SHA.
+name: Image build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The version the images are built as: X.Y.Z (a release) or X.Y.Z-pre.N.g<sha12>."
+        required: true
+        type: string
+      build:
+        description: "The commit, 12 hex (POLVO_BUILD)."
+        required: true
+        type: string
+      environment:
+        description: "The GitHub environment the pushing jobs run in."
+        required: true
+        type: string
+    outputs:
+      template_digest:
+        description: "The sandbox template's tested digest (sha256:...), pushed untagged."
+        value: ${{ jobs.template.outputs.digest }}
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/polvera-org/polvo
+  # The sandbox template (DEFAULT_SANDBOX_IMAGE in deploy/workspace/install.sh).
+  TEMPLATE: ghcr.io/polvera-org/polvo-isolation
+
+jobs:
+  build:
+    name: build ${{ matrix.arch }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            uname: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            uname: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    # It pushes (by digest), so it runs in the caller's environment (image.yml: release-push, tags
+    # v* only, no reviewers; prerelease.yml: prerelease, version branches only).
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      # The pulled candidate's local name while it is tested; never pushed under this name.
+      CANDIDATE: polvo-smoke:candidate
+      # The pools the smoke stack runs with, inside the image's baked ranges (Dockerfile).
+      AGENT_POOL: 61001-61008
+      UNTRUSTED_POOL: 62001-62004
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Runner
+        env:
+          WANT: ${{ matrix.uname }}
+        run: |
+          uname -a
+          docker version --format 'Docker client {{.Client.Version}}, server {{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}'
+          docker compose version
+          if [ "$(uname -m)" != "$WANT" ]; then
+            echo "::error::this job builds $WANT natively, but the runner is $(uname -m)"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pushed by digest only: nothing is tagged until both architectures passed their tests.
+      # No layer cache from earlier runs: a release builds from scratch.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/workspace/Dockerfile
+          target: app
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            POLVO_BUILD=${{ inputs.build }}
+            POLVO_IMAGE_VERSION=${{ inputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ inputs.version }}
+          pull: true
+          no-cache: true
+          provenance: mode=max
+          sbom: true
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Pull the candidate back
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from the build: \"$DIGEST\""; exit 1; }
+          docker pull --platform "$PLATFORM" "$IMAGE@$DIGEST"
+          docker tag "$IMAGE@$DIGEST" "$CANDIDATE"
+          got=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$CANDIDATE")
+          [ "$got" = "linux/$ARCH" ] || { echo "::error::the pulled image is $got, not linux/$ARCH"; exit 1; }
+          docker image inspect --format 'size {{.Size}} bytes' "$CANDIDATE"
+
+      # As scripts/test-isolation.mjs does for the `base` target: the entrypoint alone, with the
+      # capabilities, seccomp profile and tmpfs mounts compose.yaml gives it.
+      - name: Smoke, the entrypoint
+        run: |
+          tmpfs=$(sed -n 's#^[[:space:]]*-[[:space:]]*\(/run/polvo-tmp:[^[:space:]]*\)[[:space:]]*$#\1#p' deploy/workspace/compose.yaml)
+          [ -n "$tmpfs" ] || { echo "::error::compose.yaml mounts no /run/polvo-tmp tmpfs"; exit 1; }
+          full=(SETUID SETGID SETPCAP KILL CHOWN NET_ADMIN)
+          # ep <caps...> -- <docker run args...> -- <command...>
+          ep() {
+            local a=(run --rm --init --cap-drop=ALL)
+            while [ "$1" != -- ]; do a+=("--cap-add=$1"); shift; done; shift
+            a+=(--security-opt no-new-privileges:true --security-opt "seccomp=deploy/workspace/seccomp.json")
+            a+=(--tmpfs /run:size=16m --tmpfs "$tmpfs")
+            while [ "$1" != -- ]; do a+=("$1"); shift; done; shift
+            docker "${a[@]}" "$CANDIDATE" "$@"
+          }
+          # Expanded inside the container, past the entrypoint: nothing expands here.
+          probe=$(cat <<'EOF'
+          echo "started as $(id -un) POLVO_WORKSPACE=$POLVO_WORKSPACE"
+          EOF
+          )
+          failed=0
+          check() { # name, want-exit (0 or nonzero), pattern, output, exit
+            local ok=1
+            if [ "$2" = 0 ]; then [ "$5" = 0 ] || ok=0; else [ "$5" != 0 ] || ok=0; fi
+            grep -qE "$3" <<<"$4" || ok=0
+            if [ "$1" != "starts with the firewall loaded" ] && grep -q 'started as' <<<"$4"; then ok=0; fi
+            if [ $ok = 1 ]; then echo "pass  $1 (exit $5)"; else echo "::error::FAIL $1 (exit $5)"; printf '%s\n' "$4" | sed 's/^/      /'; failed=1; fi
+          }
+
+          code=0; out=$(ep "${full[@]}" -- -e "POLVO_AGENT_POOL=$AGENT_POOL" -- /bin/sh -c "$probe" 2>&1) || code=$?
+          check "starts with the firewall loaded" 0 'started as polvo POLVO_WORKSPACE=container' "$out" "$code"
+
+          code=0; out=$(ep SETUID SETGID SETPCAP KILL CHOWN -- -e "POLVO_AGENT_POOL=$AGENT_POOL" -- /bin/sh -c "$probe" 2>&1) || code=$?
+          check "refuses to start without NET_ADMIN (no firewall)" 1 'nft -c failed|could not load the table' "$out" "$code"
+
+          code=0; out=$(ep "${full[@]}" -- -- /bin/sh -c "$probe" 2>&1) || code=$?
+          check "refuses to start without POLVO_AGENT_POOL" 1 'POLVO_AGENT_POOL must look like' "$out" "$code"
+
+          # The API itself, past a loaded firewall: none is refused in the container even with the
+          # acknowledgement (apps/api/src/config.ts). Exit 2 is a configuration problem.
+          code=0; out=$(ep "${full[@]}" -- -e "POLVO_AGENT_POOL=$AGENT_POOL" -e POLVO_ISOLATION=none -e POLVO_UNSAFE_NO_ISOLATION=1 \
+            -e DATABASE_URL=postgres://smoke@127.0.0.1:1/smoke -e POLVO_PUBLIC_URL=http://localhost:4420 \
+            -e "BETTER_AUTH_SECRET=$(openssl rand -hex 32)" -- node /opt/polvo/current/apps/api/dist/main.js 2>&1) || code=$?
+          check "the API refuses POLVO_ISOLATION=none in the container" 1 'POLVO_ISOLATION=none is refused inside the workspace container' "$out" "$code"
+          if [ "$code" != 2 ]; then
+            echo "::error::FAIL the API exited $code, not 2 (a configuration problem)"
+            failed=1
+          fi
+          exit "$failed"
+
+      # The whole stack on its default database (SQLite in the data volume, no `db` service):
+      # compose.yaml with this image, its own project, volumes and throwaway secrets.
+      # POLVO_REQUIRE_ISOLATION=1: the API starts (and turns healthy) only when its boot self-test
+      # of the walls passed.
+      - name: Smoke, the stack
+        timeout-minutes: 15
+        run: |
+          cfg=$(mktemp -d)
+          chmod 700 "$cfg"
+          testpg=$(openssl rand -hex 24)
+          (
+            umask 077
+            printf 'POSTGRES_PASSWORD=%s\n' "$testpg" > "$cfg/test-postgres.env"
+            {
+              echo "POLVO_TEST_PG_URL=postgres://postgres:$testpg@127.0.0.1:5442/postgres"
+              echo "POLVO_PUBLIC_URL=http://localhost:4420"
+              echo "POLVO_PAGES_URL=http://localhost:4430"
+              echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)"
+              echo "CREDENTIALS_MASTER_KEY=$(openssl rand -hex 32)"
+              echo "POLVO_SETUP_TOKEN=$(openssl rand -hex 16)"
+              echo "POLVO_MAX_RUNS=4"
+              echo "POLVO_AGENT_POOL=$AGENT_POOL"
+              echo "POLVO_UNTRUSTED_POOL=$UNTRUSTED_POOL"
+              echo "POLVO_REQUIRE_ISOLATION=1"
+              echo "POLVO_LOG_LEVEL=info"
+            } > "$cfg/polvo.env"
+          )
+          export POLVO_IMAGE=${CANDIDATE%:*} POLVO_VERSION=${CANDIDATE#*:} POLVO_CONFIG_DIR=$cfg
+          export POLVO_DATA_VOLUME=polvo-smoke_data POLVO_HARNESS_VOLUME=polvo-smoke_harness
+          export POLVO_MEMORY=3g
+          unset POLVO_IMAGE_DIGEST
+          vols=("$POLVO_DATA_VOLUME" "$POLVO_HARNESS_VOLUME")
+          for v in "${vols[@]}"; do docker volume create "$v" >/dev/null; done
+          dc() { docker compose -p polvo-smoke -f deploy/workspace/compose.yaml "$@"; }
+
+          status=0
+          dc up -d --wait --wait-timeout 300 || { echo "::error::the stack did not become healthy"; status=1; }
+          if [ "$status" = 0 ]; then
+            health=$(curl -fsS --max-time 10 http://127.0.0.1:4420/health) || status=1
+            echo "/health: $health"
+            if [ "$(jq -r .version <<<"$health" 2>/dev/null)" != "$VERSION" ]; then
+              echo "::error::/health does not report version $VERSION"
+              status=1
+            fi
+            # Asks the running API over its ops socket: exit 0 only when every wall held.
+            dc exec -T -u polvo workspace node /opt/polvo/current/apps/api/bin/polvo.mjs verify || {
+              echo "::error::polvo verify did not pass"
+              status=1
+            }
+          fi
+          if [ "$status" != 0 ]; then
+            dc ps -a || true
+            dc exec -T -u root workspace /usr/sbin/nft list ruleset || true
+            dc logs --no-color --tail 200 || true
+          fi
+          dc down --timeout 10 --remove-orphans || true
+          docker volume rm "${vols[@]}" >/dev/null || true
+          rm -rf "$cfg"
+          exit "$status"
+
+      # Nothing secret in any layer (design 4.3): the image's whole filesystem, as an install gets
+      # it. Fails on .env files (not the .env.example, .env.sample, .env.template, .env.defaults
+      # and .env.dist that packages ship), a .git folder, SSH keys by name, credential files by
+      # name (.netrc, .pgpass, .git-credentials, .aws/credentials, .docker/config.json, Cursor's
+      # and Claude's sign-in files), any .pem or .key file holding a private key (CA certificates
+      # are .pem too, so the content decides), and an .npmrc with a credential in it. It reads
+      # names and those files only: a secret inside another file is not found.
+      - name: No secrets in the image
+        run: |
+          dir=$RUNNER_TEMP/rootfs
+          mkdir -p "$dir"
+          cid=$(docker create "$CANDIDATE")
+          docker export "$cid" > "$RUNNER_TEMP/rootfs.tar"
+          docker rm "$cid" >/dev/null
+          tar -tf "$RUNNER_TEMP/rootfs.tar" > "$RUNNER_TEMP/files.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/files.txt") paths in the image"
+          found=$(grep -E '(^|/)\.env(\.[^/]*)?$|(^|/)\.git(/|$)|(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$|(^|/)\.(netrc|pgpass|git-credentials)$|(^|/)\.aws/credentials$|(^|/)\.docker/config\.json$|(^|/)\.config/cursor/auth\.json$|(^|/)\.cursor/auth\.json$|(^|/)\.claude/\.credentials\.json$' "$RUNNER_TEMP/files.txt" |
+            grep -vE '(^|/)\.env\.(example|sample|template|defaults|dist)$' || true)
+          tar -xf "$RUNNER_TEMP/rootfs.tar" -C "$dir" --wildcards --no-anchored '.npmrc' '*.pem' '*.key' 2>/dev/null || true
+          keys=$(find "$dir" -type f \( -name '*.pem' -o -name '*.key' \) -exec grep -l 'PRIVATE KEY' {} + 2>/dev/null || true)
+          npmrc=$(find "$dir" -type f -name '.npmrc' -exec grep -lE '_authToken|_auth[[:space:]]*=|_password|//[^[:space:]]*:_' {} + 2>/dev/null || true)
+          rm -rf "$dir" "$RUNNER_TEMP/rootfs.tar"
+          bad=$(printf '%s\n' "$found" "${keys//$dir\//}" "${npmrc//$dir\//}" | sed '/^$/d')
+          if [ -n "$bad" ]; then
+            echo "::error::secret-looking files in the image"
+            printf '%s\n' "$bad" | sed 's/^/  /'
+            exit 1
+          fi
+          echo "no .env, .git, SSH key, credential file, private key or .npmrc credential found"
+
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+          echo "- $ARCH: \`$IMAGE@$DIGEST\` built, tested, not tagged yet" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # The sandbox template: the `base` target (the runtime without the app), linux/amd64 only. A
+  # Sandcrab sandbox runs it by digest (deploy/sandcrab/templates/polvo/sandcrab.toml), as polvo's
+  # uid or a pool uid, with its own entrypoint rather than the image's, so the smoke test runs the
+  # tools as those users and leaves the firewall entrypoint to `build`.
+  template:
+    name: template
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # It pushes (by digest), so it runs in the caller's environment, like build.
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.report.outputs.digest }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      CANDIDATE: polvo-template-smoke:candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Runner
+        run: |
+          uname -a
+          if [ "$(uname -m)" != x86_64 ]; then
+            echo "::error::the template is built natively for x86_64, but the runner is $(uname -m)"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pushed by digest only; publish tags it once build passed too. No layer cache.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/workspace/Dockerfile
+          target: base
+          platforms: linux/amd64
+          labels: |
+            org.opencontainers.image.title=polvo-isolation
+            org.opencontainers.image.description=Polvo's sandbox template: the workspace runtime without the app
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ inputs.build }}
+          pull: true
+          no-cache: true
+          provenance: mode=max
+          sbom: true
+          outputs: type=image,name=${{ env.TEMPLATE }},push-by-digest=true,name-canonical=true,push=true
+
+      # What was pushed: one linux/amd64 image and its attestation manifest (provenance and SBOM).
+      - name: Pull the candidate back
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest from the build: \"$DIGEST\""; exit 1; }
+          raw=$(docker buildx imagetools inspect --raw "$TEMPLATE@$DIGEST")
+          platforms=$(jq -r '[.manifests[]? | select(.platform.os == "linux") | "\(.platform.os)/\(.platform.architecture)"] | join(" ")' <<<"$raw")
+          attestations=$(jq '[.manifests[]? | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length' <<<"$raw")
+          echo "platforms: $platforms; attestation manifests: $attestations"
+          status=0
+          [ "$platforms" = linux/amd64 ] || { echo "::error::the pushed index lists \"$platforms\", not linux/amd64 alone"; status=1; }
+          [ "$attestations" = 1 ] || { echo "::error::$attestations attestation manifests, not 1 (provenance and SBOM)"; status=1; }
+          [ "$status" = 0 ] || exit 1
+          docker pull --platform linux/amd64 "$TEMPLATE@$DIGEST"
+          docker tag "$TEMPLATE@$DIGEST" "$CANDIDATE"
+          got=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$CANDIDATE")
+          [ "$got" = linux/amd64 ] || { echo "::error::the pulled image is $got, not linux/amd64"; exit 1; }
+          docker image inspect --format 'size {{.Size}} bytes' "$CANDIDATE"
+
+      # As a sandbox runs it: no network, the image's entrypoint replaced, as polvo (60999) and as
+      # the first agent pool user (61000), the numbers baked in the Dockerfile's `base` stage.
+      - name: Smoke, the tools
+        run: |
+          # Runs inside the container, so the heredoc is quoted: nothing expands here.
+          probe=$(cat <<'EOF'
+          set -eu
+          echo "uid $(id -u) is $(id -un)"
+          [ "$(id -un)" = "$WANT" ] || { echo "expected user $WANT" >&2; exit 1; }
+          echo "node $(node --version), npm $(npm --version), pnpm $(pnpm --version), $(git --version)"
+          if [ -e /opt/polvo/current/apps/api/dist ]; then echo "the app is in the image: not the base target" >&2; exit 1; fi
+          EOF
+          )
+          failed=0
+          for who in 60999:polvo 61000:polvo-agent-61000; do
+            uid=${who%%:*}
+            code=0
+            out=$(docker run --rm --network none --user "$uid:$uid" -e HOME=/tmp -e "WANT=${who#*:}" -w /tmp \
+              --entrypoint /bin/sh "$CANDIDATE" -c "$probe" 2>&1) || code=$?
+            if [ "$code" = 0 ]; then
+              echo "pass  uid $uid runs the tools"
+              printf '%s\n' "$out" | sed 's/^/      /'
+            else
+              echo "::error::FAIL uid $uid (exit $code)"
+              printf '%s\n' "$out" | sed 's/^/      /'
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Report
+        id: report
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "- sandbox template, linux/amd64: \`$TEMPLATE@$DIGEST\` built, tested, not tagged yet" >> "$GITHUB_STEP_SUMMARY"

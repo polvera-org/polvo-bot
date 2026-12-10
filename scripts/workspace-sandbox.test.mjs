@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -58,6 +59,7 @@ case $1 in
   ps | network) exit 0 ;;
   image) [ -f "$S/img-$(key "$3")" ]; exit ;;
   pull)
+    [ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\n' "$(sed -n 's/^  "step": "\(.*\)",$/\1/p' "$POLVO_STATUS_FILE")" >>"$S/log"
     case $2 in *polvo-isolation*) [ -f "$S/template-pull-fail" ] && { echo "denied" >&2; exit 1; } ;; esac
     touch "$S/img-$(key "$2")"; exit 0 ;;
   compose)
@@ -68,6 +70,7 @@ case $1 in
     ver=$(sed -n 's/^POLVO_VERSION=//p' "$dir/.env" | tail -n 1)
     case $1 in
       up)
+        [ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\n' "$(sed -n 's/^  "step": "\(.*\)",$/\1/p' "$POLVO_STATUS_FILE")" >>"$S/log"
         # Under sandcrab the API does not start without the server's socket.
         if [ "$iso" = sandcrab ] && [ ! -e "$STUB_ROOT/run/sandcrab-server/server.sock" ]; then exit 1; fi
         # users-up-fail, users-verify-fail: Polvo does not start, or fails its walls, on users;
@@ -81,6 +84,7 @@ case $1 in
       exec)
         case "$*" in
           *verify*)
+            [ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\n' "$(sed -n 's/^  "step": "\(.*\)",$/\1/p' "$POLVO_STATUS_FILE")" >>"$S/log"
             [ -f "$S/up" ] || exit 2
             if [ -f "$S/verify-fail-$ver" ]; then echo "  FAIL  a pool uid reached 1.1.1.1:443"; exit 1; fi
             if [ "$(cat "$S/up")" = users ] && [ -f "$S/users-verify-fail" ]; then echo "  FAIL  a pool uid reached 1.1.1.1:443"; exit 1; fi
@@ -120,6 +124,8 @@ case "$*" in
   "enable sandcrab-server") touch "$S/svc-enabled"; exit 0 ;;
   "restart sandcrab-server") start; exit ;;
   "disable --now sandcrab-server") rm -f "$S/svc-active" "$S/svc-enabled"; exit 0 ;;
+  "disable --now polvo-update.path") exit 0 ;;
+  "disable polvo-update.service") exit 0 ;;
 esac
 echo "stub systemctl: $* not expected" >&2
 exit 99
@@ -212,7 +218,7 @@ const REAL_TOOLS = [
   "bash", "sh", "env", "cat", "sed", "awk", "grep", "tr", "cut", "head", "tail", "mkdir",
   "mktemp", "chmod", "mv", "cp", "rm", "ls", "date", "sleep", "shasum", "sha256sum", "tar",
   "gzip", "dirname", "basename", "wc", "sort", "readlink", "cmp", "find", "touch", "printf",
-  "kill",
+  "kill", "tee", "stat", "iconv",
 ];
 let toolsDir;
 function realTools() {
@@ -281,6 +287,8 @@ SANDCRAB_ARCHIVE=${scVersion ? `sandcrab-${scVersion}-x86_64-unknown-linux-gnu.t
 SANDCRAB_SHA256=${scSha ?? ""}
 }
 printf 'install.sh %s\\n' "$*" >>"$STUB_STATE/log"
+[ ! -f "$STUB_STATE/install-says" ] || cat "$STUB_STATE/install-says"
+[ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\\n' "$(sed -n 's/^  "step": "\\(.*\\)",$/\\1/p' "$POLVO_STATUS_FILE")" >>"$STUB_STATE/log"
 dir="" v="" d="" fr=0
 while [ $# -gt 0 ]; do
   case $1 in --dir) dir=$2; shift ;; --version) v=$2; shift ;; --digest) d=$2; shift ;; --digest-from-release) fr=1 ;; esac
@@ -1517,7 +1525,8 @@ test("upgrade: when the new version fails its checks, the automatic rollback pin
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
   writeFileSync(path.join(w.state, "verify-fail-0.3.0"), "");
   const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
-  assert.equal(r.code, 1, r.all);
+  // 12: the new version failed its checks; back on the old one, running and verified.
+  assert.equal(r.code, 12, r.all);
   assert.match(r.all, /rolling back to 0\.2\.0/);
   assert.equal(env(w).POLVO_VERSION, "0.2.0");
   assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
@@ -1548,6 +1557,500 @@ test("upgrade: when the old version fails its wall check after the automatic rol
   assert.ok(lastStop > l.lastIndexOf("polvo.mjs verify"), l);
   assert.equal(count(l, /polvo\.mjs verify/g), 2);
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
+});
+
+// ── Pre-releases: polvo upgrade --branch/--sha, forward only, exit codes ─────────────────────
+
+/** A pre-release version of branch v<xyz>: <xyz>-pre.<n>.g<sha12>. */
+const preV = (xyz, n, sha12) => `${xyz}-pre.${n}.g${sha12}`;
+const SHA_A = "aaaaaaa11111";
+const SHA_B = "bbbbbbb22222";
+const SHA_C = "ccccccc33333";
+/**
+ * GitHub's list of releases with these tag names as they are (`v0.2.0`, `prerelease-0.3.0-pre.…`),
+ * as POLVO_RELEASE_LIST_URL serves it.
+ */
+function tagList(w, tags) {
+  const f = path.join(w.state, "www/list.json");
+  mkdirSync(path.dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify(tags.map((t) => ({ tag_name: t, prerelease: !t.startsWith("v"), draft: false })), null, 2));
+}
+/** A release (a pre-release too) published where it can be fetched and installed: its install.sh at POLVO_RELEASE_BASE_URL/<tag>/, its files for the stub installer. */
+function publishedAt(w, tag, rel) {
+  const f = path.join(w.state, "www/rel", tag, "install.sh");
+  mkdirSync(path.dirname(f), { recursive: true });
+  writeFileSync(f, installSh(rel));
+  release(w, { scVersion: "0.1.0", scSha: w.scSha, sandboxDigest: D1, ...rel });
+}
+/** A server world with three v0.3.0 builds, one v0.2.0 build (older than the 0.2.0 installed) and the 0.2.0 release listed. */
+function preWorld(opts) {
+  const w = world(opts);
+  const builds = [
+    [preV("0.3.0", 10, SHA_A), POLVO_D1],
+    [preV("0.3.0", 12, SHA_B), POLVO_D2],
+    [preV("0.3.0", 11, SHA_C), POLVO_D1],
+    [preV("0.2.0", 5, "ddddddd44444"), POLVO_D1],
+  ];
+  tagList(w, ["v0.2.0", ...builds.map(([v]) => `prerelease-${v}`), "prerelease-not-a-version", "prerelease-0.3.0-pre.9.gXYZ"]);
+  for (const [version, digest] of builds) publishedAt(w, `prerelease-${version}`, { version, digest });
+  return w;
+}
+
+test("upgrade --branch: the newest build of that branch by N, from its own install.sh, through the same upgrade", () => {
+  const w = preWorld();
+  const r = polvo(w, ["upgrade", "--branch", "v0.3.0", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  const v = preV("0.3.0", 12, SHA_B);
+  assert.match(log(w), /^curl .*example\.test\/list\.json$/m);
+  assert.match(log(w), new RegExp(`^curl .*example\\.test/rel/prerelease-${esc(v)}/install\\.sh$`, "m"));
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version ${esc(v)} --digest ${POLVO_D2} --digest-from-release `, "m"));
+  assert.equal(env(w).POLVO_VERSION, v);
+  assert.match(r.out, new RegExp(`upgraded to ${esc(v)}`));
+});
+
+test("upgrade --branch --sha: a commit prefix (any case, 7 to 40 hex) picks that build; two matches are ambiguous; none is exit 13", () => {
+  let w = preWorld();
+  let r = polvo(w, ["upgrade", "--branch", "v0.3.0", "--sha", "AAAAAAA", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, preV("0.3.0", 10, SHA_A));
+  // A full 40-hex commit: its first 12 are the build's.
+  w = preWorld();
+  r = polvo(w, ["upgrade", "--branch", "v0.3.0", "--sha", `${SHA_C}${"9".repeat(28)}`, "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, preV("0.3.0", 11, SHA_C));
+  // Two builds whose commits start alike.
+  w = preWorld();
+  tagList(w, [`prerelease-${preV("0.3.0", 20, "abcdef011111")}`, `prerelease-${preV("0.3.0", 21, "abcdef022222")}`]);
+  r = polvo(w, ["upgrade", "--branch", "v0.3.0", "--sha", "abcdef0", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /ambiguous/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // No build of that commit, or of that branch: 13, nothing changed.
+  for (const args of [["--branch", "v0.3.0", "--sha", "1234567"], ["--branch", "v0.9.0"]]) {
+    w = preWorld();
+    r = polvo(w, ["upgrade", ...args, "--no-backup"], { extraEnv: LIST_ENV });
+    assert.equal(r.code, 13, `${args}: ${r.all}`);
+    assert.match(r.err, /no pre-release build/);
+    assert.doesNotMatch(log(w), /^install\.sh /m);
+    assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  }
+  // The list cannot be read: exit 1, nothing changed.
+  w = world();
+  r = polvo(w, ["upgrade", "--branch", "v0.3.0"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /cannot read the list of releases/);
+});
+
+test("upgrade --branch refuses, exit 1 and before any download: a bad branch or sha, --sha alone, a version too, --digest, --allow-unpinned, a clone", () => {
+  const cases = [
+    [["--branch", "0.3.0"], /is not a version branch like v0\.5\.0/],
+    [["--branch", "v0.3"], /is not a version branch like v0\.5\.0/],
+    [["--branch", "v01.3.0"], /is not a version branch like v0\.5\.0/],
+    [["--branch", "v0.3.0", "--sha", "abc"], /--sha is 7 to 40 hex/],
+    [["--branch", "v0.3.0", "--sha", "zzzzzzz"], /--sha is 7 to 40 hex/],
+    [["--sha", "aaaaaaa"], /--sha needs --branch/],
+    [["0.3.0", "--branch", "v0.3.0"], /a version or --branch, not both/],
+    [["--branch", "v0.3.0", "--digest", POLVO_D2], /--digest and --allow-unpinned do not go with --branch/],
+    [["--branch", "v0.3.0", "--allow-unpinned"], /--digest and --allow-unpinned do not go with --branch/],
+    [["--branch"], /--branch needs a value/],
+  ];
+  for (const [args, re] of cases) {
+    const w = preWorld();
+    const r = polvo(w, ["upgrade", ...args, "--no-backup"], { extraEnv: LIST_ENV });
+    assert.equal(r.code, 1, `${args}: ${r.all}`);
+    assert.match(r.err, re, `${args}`);
+    assert.doesNotMatch(log(w), /^curl |^install\.sh /m, `${args}`);
+  }
+  const w = preWorld();
+  writeFileSync(path.join(w.dir, ".env"), readFileSync(path.join(w.dir, ".env"), "utf8").replace("POLVO_SOURCE=release", `POLVO_SOURCE=${w.base}`));
+  const r = polvo(w, ["upgrade", "--branch", "v0.3.0"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /a clone upgrades from its own checkout/);
+});
+
+test("upgrade forward only: a pre-release older than the install is refused with exit 14 and the backup sentence; the same version is a no-op", () => {
+  let w = preWorld();
+  const old = preV("0.2.0", 5, "ddddddd44444");
+  const sentence = (target, installed, dir) =>
+    `${target} is older than the installed ${installed}. Database changes cannot be undone, so polvo only moves forward. To go back, restore the backup taken before the upgrade: sudo polvo restore --force ${dir}/backups/pre-upgrade-…tar`;
+  for (const args of [["--branch", "v0.2.0"], [old]]) {
+    const r = polvo(w, ["upgrade", ...args, "--no-backup"], { extraEnv: LIST_ENV });
+    assert.equal(r.code, 14, `${args}: ${r.all}`);
+    assert.ok(r.err.includes(sentence(old, "0.2.0", w.dir)), r.err);
+    assert.doesNotMatch(log(w), /^install\.sh /m);
+    assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  }
+  // On a pre-release: an older build, and an older release, are refused too; the same build is a no-op.
+  const v12 = preV("0.3.0", 12, SHA_B);
+  w = preWorld({ install: { version: v12, digest: POLVO_D2 } });
+  let r = polvo(w, ["upgrade", "--branch", "v0.3.0", "--sha", SHA_A, "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 14, r.all);
+  assert.ok(r.err.includes(sentence(preV("0.3.0", 10, SHA_A), v12, w.dir)), r.err);
+  publishedAt(w, "v0.2.0", { version: "0.2.0", digest: POLVO_D1 });
+  r = polvo(w, ["upgrade", "0.2.0", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 14, r.all);
+  assert.ok(r.err.includes(sentence("0.2.0", v12, w.dir)), r.err);
+  r = polvo(w, ["upgrade", "--branch", "v0.3.0", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.3\.0-pre\.12\.gbbbbbbb22222; nothing to do/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+});
+
+test("upgrade <pre-release version> fetches that build's own install.sh from prerelease-<version>", () => {
+  const w = preWorld();
+  const v = preV("0.3.0", 11, SHA_C);
+  const r = polvo(w, ["upgrade", v, "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), new RegExp(`^curl .*example\\.test/rel/prerelease-${esc(v)}/install\\.sh$`, "m"));
+  assert.doesNotMatch(log(w), /example\.test\/rel\/v0\.3\.0-pre/);
+  assert.equal(env(w).POLVO_VERSION, v);
+});
+
+test("plain upgrade on a pre-release install ignores every prerelease-* build and takes the final release once it is published", () => {
+  const v12 = preV("0.3.0", 12, SHA_B);
+  const w = preWorld({ install: { version: v12, digest: POLVO_D2 } });
+  // A newer build of its own branch is listed: still only v… tags count.
+  tagList(w, [`prerelease-${preV("0.3.0", 30, "eeeeeee55555")}`, `prerelease-${v12}`, "v0.2.0"]);
+  let r = polvo(w, ["upgrade", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already on 0\.3\.0-pre\.12\.gbbbbbbb22222; the newest published release \(pre-releases included\) is 0\.2\.0/);
+  assert.ok(
+    r.out.includes(
+      `This install runs a pre-release. The official releases catch up with it at 0.3.0; to go back to 0.2.0 now, restore the pre-upgrade backup (polvo restore --force ${w.dir}/backups/pre-upgrade-…tar).`,
+    ),
+    r.out,
+  );
+  assert.doesNotMatch(log(w), /^install\.sh |prerelease-0\.3\.0-pre\.30/m);
+  // 0.3.0 ships: the way back to the official channel.
+  tagList(w, ["v0.3.0", `prerelease-${preV("0.3.0", 30, "eeeeeee55555")}`, "v0.2.0"]);
+  publishedAt(w, "v0.3.0", { version: "0.3.0", digest: POLVO_D1 });
+  r = polvo(w, ["upgrade", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+});
+
+/** The status file as polvo update-request writes it, for a test that sets POLVO_STATUS_FILE itself. */
+function statusFixture(w) {
+  const f = path.join(w.base, "status.json");
+  writeFileSync(
+    f,
+    [
+      "{",
+      '  "schema": 1,',
+      '  "id": "0b8f6d0e-1111-4222-8333-444455556666",',
+      '  "kind": "prerelease",',
+      '  "state": "running",',
+      '  "step": "resolve",',
+      '  "from": "0.2.0",',
+      '  "to": null,',
+      '  "branch": "v0.3.0",',
+      `  "sha": "${SHA_B}",`,
+      '  "backup": null,',
+      '  "verified": null,',
+      '  "message": "Updating.",',
+      '  "log": [],',
+      '  "exitCode": null,',
+      '  "startedAt": "2026-12-07T10:15:00Z",',
+      '  "updatedAt": "2026-12-07T10:15:00Z",',
+      '  "finishedAt": null',
+      "}",
+      "",
+    ].join("\n"),
+  );
+  return f;
+}
+/** A backup.sh that writes the archive it is asked for (the sandbox world has none). */
+function stubBackup(w) {
+  writeFileSync(
+    path.join(w.dir, "backup.sh"),
+    `#!/bin/bash\nprintf 'backup.sh %s\\n' "$*" >>"$STUB_STATE/log"\nwhile [ $# -gt 0 ]; do [ "$1" = --out ] && : >"$2"; shift; done\n`,
+    { mode: 0o700 },
+  );
+}
+
+test("POLVO_STATUS_FILE: each step of the upgrade lands in the file, with the target and the backup's file name; a rollback says so", () => {
+  const w = preWorld();
+  stubBackup(w);
+  const f = statusFixture(w);
+  let r = polvo(w, ["upgrade", "--branch", "v0.3.0"], { extraEnv: { ...LIST_ENV, POLVO_STATUS_FILE: f } });
+  assert.equal(r.code, 0, r.all);
+  const steps = [...log(w).matchAll(/^status (\S+)$/gm)].map((m) => m[1]);
+  assert.deepEqual([...new Set(steps)], ["fetch", "pull", "start", "verify"], log(w));
+  const st = JSON.parse(readFileSync(f, "utf8"));
+  assert.equal(st.to, preV("0.3.0", 12, SHA_B));
+  assert.match(st.backup, /^pre-upgrade-0\.2\.0-to-0\.3\.0-pre\.12\.gbbbbbbb22222-\d{8}T\d{6}Z\.tar$/);
+  assert.equal(st.state, "running", "the state is the helper's to write");
+  assert.match(st.updatedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.notEqual(st.updatedAt, "2026-12-07T10:15:00Z");
+  assert.equal(mode(f), 0o644);
+  // A failed check: rollback, then exit 12.
+  const w2 = preWorld();
+  stubBackup(w2);
+  const f2 = statusFixture(w2);
+  writeFileSync(path.join(w2.state, `verify-fail-${preV("0.3.0", 12, SHA_B)}`), "");
+  r = polvo(w2, ["upgrade", "--branch", "v0.3.0"], { extraEnv: { ...LIST_ENV, POLVO_STATUS_FILE: f2 } });
+  assert.equal(r.code, 12, r.all);
+  assert.ok([...log(w2).matchAll(/^status (\S+)$/gm)].map((m) => m[1]).includes("rollback"), log(w2));
+  // Unset: nothing is written anywhere.
+  const w3 = preWorld();
+  r = polvo(w3, ["upgrade", "--branch", "v0.3.0", "--no-backup"], { extraEnv: LIST_ENV });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w3), /^status /m);
+});
+
+// ── polvo update-request: the polvo-update service's body ────────────────────────────────────
+
+const REQ_ID = "0b8f6d0e-1111-4222-8333-444455556666";
+const reqDir = (w) => at(w, "var/lib/polvo/ops/upgrade");
+const statusPath = (w) => at(w, "var/lib/polvo-update/status.json");
+const statusOf = (w) => JSON.parse(readFileSync(statusPath(w), "utf8"));
+/** Drops a request as the app would (its lines joined by \n). */
+function request(w, lines, { id = REQ_ID } = {}) {
+  mkdirSync(reqDir(w), { recursive: true });
+  const body = [...(id ? [`id=${id}`] : []), ...lines].join("\n");
+  writeFileSync(path.join(reqDir(w), "request"), `${body}\n`);
+}
+/** A server world ready for the helper: the builds of preWorld, a backup.sh, the status folder. */
+function helperWorld(opts) {
+  const w = preWorld(opts);
+  stubBackup(w);
+  return w;
+}
+const helper = (w, extraEnv = {}) => polvo(w, ["update-request"], { extraEnv: { ...LIST_ENV, ...extraEnv } });
+
+test("update-request: a valid pre-release request runs polvo upgrade --branch --sha with a backup, and the status follows it to succeeded", () => {
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  const r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(path.join(reqDir(w), "request")), "the request was not consumed");
+  const v = preV("0.3.0", 12, SHA_B);
+  assert.equal(env(w).POLVO_VERSION, v);
+  // A backup, always: never --no-backup, --digest or --allow-unpinned from the helper.
+  assert.match(log(w), /^backup\.sh --volume --out \S+\/backups\/pre-upgrade-0\.2\.0-to-/m);
+  assert.match(log(w), new RegExp(`^install\\.sh --dir \\S+ --version ${esc(v)} --digest ${POLVO_D2} --digest-from-release --yes `, "m"));
+  const st = statusOf(w);
+  assert.deepEqual(
+    { schema: st.schema, id: st.id, kind: st.kind, state: st.state, step: st.step, from: st.from, to: st.to, branch: st.branch, sha: st.sha, exitCode: st.exitCode },
+    { schema: 1, id: REQ_ID, kind: "prerelease", state: "succeeded", step: "done", from: "0.2.0", to: v, branch: "v0.3.0", sha: SHA_B, exitCode: 0 },
+  );
+  assert.match(st.backup, /^pre-upgrade-0\.2\.0-to-.*\.tar$/);
+  assert.equal(st.message, `Updated to ${v}.`);
+  assert.ok(Array.isArray(st.log) && st.log.length > 0 && st.log.length <= 40, st.log);
+  assert.match(st.log.at(-1), /upgraded to/);
+  for (const k of ["startedAt", "updatedAt", "finishedAt"]) assert.match(st[k], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, k);
+  assert.equal(st.verified, null, "the stub installer says nothing of the signature");
+  assert.equal(mode(statusPath(w)), 0o644);
+  assert.equal(mode(at(w, "var/lib/polvo-update")), 0o755);
+  // While it ran, the status said running at each step (the stubs read it).
+  assert.ok(log(w).includes("status fetch"), log(w));
+});
+
+test("update-request: a release request runs polvo upgrade <version>, or plain polvo upgrade without one", () => {
+  let w = helperWorld();
+  publishedAt(w, "v0.3.0", { version: "0.3.0", digest: POLVO_D1 });
+  request(w, ["schema=1", "kind=release", "version=0.3.0"]);
+  let r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+  assert.equal(statusOf(w).state, "succeeded");
+  assert.equal(statusOf(w).to, "0.3.0");
+  w = helperWorld();
+  latest(w, { version: "0.3.0", digest: POLVO_D1, sandboxDigest: D1 });
+  publishedAt(w, "v0.3.0", { version: "0.3.0", digest: POLVO_D1 });
+  request(w, ["schema=1", "kind=release"]);
+  r = polvo(w, ["update-request"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(env(w).POLVO_VERSION, "0.3.0");
+  assert.equal(statusOf(w).state, "succeeded");
+});
+
+test("update-request maps polvo's exit: 12 rolled_back, 13 and 14 refused, anything else failed; the message is polvo's own sentence", () => {
+  // 12: the build fails its checks.
+  let w = helperWorld();
+  writeFileSync(path.join(w.state, `verify-fail-${preV("0.3.0", 12, SHA_B)}`), "");
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  let r = helper(w);
+  assert.equal(r.code, 12, r.all);
+  let st = statusOf(w);
+  assert.equal(st.state, "rolled_back");
+  assert.equal(st.exitCode, 12);
+  assert.equal(st.message, `${preV("0.3.0", 12, SHA_B)} failed its checks, so Polvo went back to 0.2.0.`);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  // 13: no build of that commit.
+  w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", "sha=123456789abc"]);
+  r = helper(w);
+  assert.equal(r.code, 13, r.all);
+  st = statusOf(w);
+  assert.equal(st.state, "refused");
+  assert.match(st.message, /no pre-release build/);
+  // 14: older than the install.
+  w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.2.0", "sha=ddddddd44444"]);
+  r = helper(w);
+  assert.equal(r.code, 14, r.all);
+  st = statusOf(w);
+  assert.equal(st.state, "refused");
+  assert.match(st.message, /only moves forward/);
+  // 1: another polvo command holds the lock.
+  w = helperWorld();
+  mkdirSync(path.join(w.dir, ".polvo.lock"));
+  writeFileSync(path.join(w.dir, ".polvo.lock/pid"), String(process.pid));
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  r = helper(w);
+  assert.equal(r.code, 1, r.all);
+  st = statusOf(w);
+  assert.equal(st.state, "failed");
+  assert.equal(st.exitCode, 1);
+  assert.match(st.message, /another polvo command/);
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+});
+
+test("update-request refuses, never echoing the request: a link, a linked folder, the wrong owner, too big, an unknown or doubled key, a bad value, a release with a branch", () => {
+  const CANARY = "zqCANARYzq";
+  const good = ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`];
+  const cases = [
+    ["unknown key", (w) => request(w, [...good, `color=${CANARY}`])],
+    ["doubled key", (w) => request(w, [...good, "kind=prerelease"])],
+    ["sha of 11", (w) => request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", "sha=bbbbbbb2222"])],
+    ["branch not a version branch", (w) => request(w, ["schema=1", "kind=prerelease", `branch=${CANARY}`, `sha=${SHA_B}`])],
+    ["a value with a space", (w) => request(w, ["schema=1", "kind=release", `version=0.3.0 ${CANARY}`])],
+    ["schema 2", (w) => request(w, ["schema=2", "kind=release"])],
+    ["id not a UUID", (w) => request(w, ["schema=1", "kind=release"], { id: CANARY })],
+    ["no id", (w) => request(w, ["schema=1", "kind=release"], { id: null })],
+    ["kind unknown", (w) => request(w, ["schema=1", `kind=${CANARY}`])],
+    ["release with a branch", (w) => request(w, ["schema=1", "kind=release", "branch=v0.3.0"])],
+    ["release with a sha", (w) => request(w, ["schema=1", "kind=release", `sha=${SHA_B}`])],
+    ["release with a pre-release version", (w) => request(w, ["schema=1", "kind=release", `version=${preV("0.3.0", 12, SHA_B)}`])],
+    ["prerelease with a version", (w) => request(w, [...good, "version=0.3.0"])],
+    ["prerelease without a sha", (w) => request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0"])],
+    ["an empty line", (w) => request(w, [...good.slice(0, 2), "", ...good.slice(2)])],
+    ["too big", (w) => request(w, [...good, ...Array.from({ length: 100 }, () => `x${CANARY}`)])],
+    [
+      "a link",
+      (w) => {
+        mkdirSync(reqDir(w), { recursive: true });
+        const target = path.join(w.base, "elsewhere");
+        writeFileSync(target, `${[`id=${REQ_ID}`, ...good].join("\n")}\n`);
+        symlinkSync(target, path.join(reqDir(w), "request"));
+      },
+    ],
+    [
+      "a linked folder",
+      (w) => {
+        const other = path.join(w.base, "other-upgrade");
+        mkdirSync(other, { recursive: true });
+        writeFileSync(path.join(other, "request"), `${[`id=${REQ_ID}`, ...good].join("\n")}\n`);
+        mkdirSync(at(w, "var/lib/polvo/ops"), { recursive: true });
+        symlinkSync(other, reqDir(w));
+      },
+    ],
+    [
+      "a linked ops folder",
+      (w) => {
+        const other = path.join(w.base, "other-ops");
+        mkdirSync(path.join(other, "upgrade"), { recursive: true });
+        writeFileSync(path.join(other, "upgrade/request"), `${[`id=${REQ_ID}`, ...good].join("\n")}\n`);
+        symlinkSync(other, at(w, "var/lib/polvo/ops"));
+      },
+    ],
+  ];
+  const RESET = "sudo systemctl reset-failed polvo-update.path && sudo systemctl start polvo-update.path";
+  for (const [name, make] of cases) {
+    const w = helperWorld();
+    make(w);
+    const r = helper(w);
+    assert.equal(r.code, 1, `${name}: ${r.all}`);
+    const st = statusOf(w);
+    assert.equal(st.state, "refused", name);
+    assert.deepEqual([st.id, st.kind], [null, null], name);
+    if (/linked/.test(name)) {
+      // A linked folder is never followed, so its request stays: the message says how to start
+      // the path unit again once it is fixed (it stops after too many starts).
+      assert.equal(st.message, `The update request was refused: its folder is a link, which this server does not follow. Nothing was changed. Remove the link, then run: ${RESET}`, name);
+      continue;
+    }
+    assert.equal(st.message, "The update request was refused: it is not one this server accepts. Nothing was changed.", name);
+    // Consumed: the path unit does not start the service again and again.
+    assert.ok(!existsSync(path.join(reqDir(w), "request")), `${name}: the request stayed`);
+    assert.ok(!readFileSync(statusPath(w), "utf8").includes(CANARY), `${name}: the status echoes the request`);
+    assert.ok(!r.all.includes(CANARY), `${name}: the output echoes the request`);
+    assert.doesNotMatch(log(w), /^install\.sh |^backup\.sh /m, name);
+    assert.equal(env(w).POLVO_VERSION, "0.2.0", name);
+  }
+  // The wrong owner: a request owned by any uid but the data folder's.
+  const w = helperWorld();
+  request(w, good);
+  const r = helper(w, { POLVO_UPDATE_OWNER_UID: "12345" });
+  assert.equal(r.code, 1, r.all);
+  assert.equal(statusOf(w).state, "refused");
+  assert.ok(!existsSync(path.join(reqDir(w), "request")), "a request in a folder of the wrong owner stayed");
+  assert.match(r.all, /update request refused: the folder or the file is not owned by uid 12345/);
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+  // A link is consumed without its target being touched.
+  const l = helperWorld();
+  mkdirSync(reqDir(l), { recursive: true });
+  const target = path.join(l.base, "precious");
+  writeFileSync(target, "keep me\n");
+  symlinkSync(target, path.join(reqDir(l), "request"));
+  helper(l);
+  assert.equal(readFileSync(target, "utf8"), "keep me\n");
+});
+
+test("update-request: the same id twice runs once; no request does nothing; only root on a server install runs it", () => {
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_A}`]);
+  let r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  const first = readFileSync(statusPath(w), "utf8");
+  clearLog(w);
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /already handled/);
+  assert.ok(!existsSync(path.join(reqDir(w), "request")));
+  assert.equal(readFileSync(statusPath(w), "utf8"), first);
+  assert.doesNotMatch(log(w), /^install\.sh |^curl /m);
+  assert.equal(env(w).POLVO_VERSION, preV("0.3.0", 10, SHA_A));
+  // No request: nothing happens, no status is written.
+  const n = helperWorld();
+  r = helper(n);
+  assert.equal(r.code, 0, r.all);
+  assert.ok(!existsSync(statusPath(n)));
+  // Not root, or not a server install: exit 1, the request left alone.
+  const u = helperWorld();
+  writeFileSync(path.join(u.state, "uid"), "1000");
+  request(u, ["schema=1", "kind=release"]);
+  r = helper(u);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /runs as root/);
+  assert.ok(existsSync(path.join(reqDir(u), "request")));
+  const v = helperWorld();
+  writeFileSync(path.join(v.dir, ".env"), readFileSync(path.join(v.dir, ".env"), "utf8").replace("POLVO_LAYOUT=host-folders\n", ""));
+  request(v, ["schema=1", "kind=release"]);
+  r = helper(v);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /for a server install/);
+});
+
+test("update-request: a release older than the install is refused, though polvo upgrade by hand allows it", () => {
+  const w = helperWorld();
+  publishedAt(w, "v0.1.0", { version: "0.1.0", digest: POLVO_D1 });
+  request(w, ["schema=1", "kind=release", "version=0.1.0"]);
+  const r = helper(w);
+  assert.equal(r.code, 1, r.all);
+  const st = statusOf(w);
+  assert.equal(st.state, "refused");
+  assert.match(st.message, /0\.1\.0 is older than the installed 0\.2\.0\. Database changes cannot be undone, so polvo only moves forward/);
+  assert.doesNotMatch(log(w), /^install\.sh |^backup\.sh /m);
+});
+
+test("polvo update-request is listed in polvo help, for the polvo-update service", () => {
+  const w = world();
+  const r = polvo(w, ["help"]);
+  assert.match(r.out, /polvo update-request .*polvo-update service/);
+  assert.match(r.out, /polvo upgrade --branch vX\.Y\.Z \[--sha <commit>\]/);
 });
 
 // ── uninstall ───────────────────────────────────────────────────────────────────────────────
@@ -1600,4 +2103,258 @@ test("uninstall removes the Sandcrab service and files only when polvo installed
   assert.ok(existsSync(at(f, "usr/local/bin/sandcrab")));
   assert.ok(existsSync(at(f, "etc/systemd/system/sandcrab-server.service")));
   assert.doesNotMatch(log(f), /^systemctl /m);
+});
+
+test("uninstall removes the polvo-update units and the status folder install.sh made; without them it does nothing of the kind", () => {
+  const w = world();
+  for (const u of ["polvo-update.path", "polvo-update.service"]) writeFileSync(at(w, `etc/systemd/system/${u}`), "[Unit]\n");
+  mkdirSync(at(w, "var/lib/polvo-update"), { recursive: true });
+  writeFileSync(at(w, "var/lib/polvo-update/helper.env"), "schema=1\n");
+  let r = polvo(w, ["uninstall", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w), /^systemctl disable --now polvo-update\.path$/m);
+  assert.match(log(w), /^systemctl daemon-reload$/m);
+  for (const p of ["etc/systemd/system/polvo-update.path", "etc/systemd/system/polvo-update.service", "var/lib/polvo-update"])
+    assert.ok(!existsSync(at(w, p)), `${p} is still there`);
+  assert.ok(existsSync(at(w, "var/lib/polvo/repos")), "polvo's data is never touched");
+  const n = world();
+  r = polvo(n, ["uninstall", "--yes"]);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(n), /polvo-update/);
+});
+
+test("upgrade uses POLVO_UPGRADE_INSTALLER only when it is an install.sh in a .bridge folder of the install dir", () => {
+  const w = world();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  const bridged = path.join(w.dir, ".bridge.abc123", "install.sh");
+  mkdirSync(path.dirname(bridged), { recursive: true });
+  const body = installSh({ version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 }).replace("printf 'install.sh %s", "printf 'bridged install.sh %s");
+  writeFileSync(bridged, body, { mode: 0o700 });
+  const outside = path.join(w.base, "install.sh");
+  writeFileSync(outside, body, { mode: 0o700 });
+  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv: { POLVO_UPGRADE_INSTALLER: outside } });
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^bridged install\.sh /m);
+  assert.match(log(w), /^install\.sh --dir /m);
+  const w2 = world();
+  release(w2, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w2.scSha });
+  const b2 = path.join(w2.dir, ".bridge.abc123", "install.sh");
+  mkdirSync(path.dirname(b2), { recursive: true });
+  writeFileSync(b2, body, { mode: 0o700 });
+  r = polvo(w2, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv: { POLVO_UPGRADE_INSTALLER: b2 } });
+  assert.equal(r.code, 0, r.all);
+  assert.match(log(w2), /^bridged install\.sh --dir /m);
+  assert.equal(env(w2).POLVO_VERSION, "0.3.0");
+  // The snapshot holds the installed install.sh, not the bridged one: a rollback goes back to it.
+  assert.doesNotMatch(readFileSync(path.join(w2.dir, "rollback/install.sh"), "utf8"), /bridged/);
+});
+
+/** A status a helper left at `running` (killed mid-run), with the holder file naming <pid> <start>. */
+function staleRunning(w, holder) {
+  mkdirSync(at(w, "var/lib/polvo-update"), { recursive: true });
+  const st = {
+    schema: 1, id: REQ_ID, kind: "prerelease", state: "running", step: "pull", from: "0.2.0", to: preV("0.3.0", 12, SHA_B),
+    branch: "v0.3.0", sha: SHA_B, backup: null, verified: null, message: "Updating.", log: [], exitCode: null,
+    startedAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:01Z", finishedAt: null,
+  };
+  const keys = Object.keys(st);
+  writeFileSync(statusPath(w), `{\n${keys.map((k, i) => `  "${k}": ${JSON.stringify(st[k])}${i < keys.length - 1 ? "," : ""}`).join("\n")}\n}\n`);
+  if (holder !== undefined) writeFileSync(at(w, "var/lib/polvo-update/.holder"), holder);
+}
+
+test("update-request --recover: a status left running by a helper that is gone becomes failed, the rest of it kept; a finished one is never touched", () => {
+  // Gone: a pid that no longer runs (or no holder file at all).
+  for (const holder of ["999999999 1\n", undefined]) {
+    const w = helperWorld();
+    staleRunning(w, holder);
+    const r = polvo(w, ["update-request", "--recover"]);
+    assert.equal(r.code, 0, r.all);
+    const st = statusOf(w);
+    assert.equal(st.state, "failed");
+    assert.match(st.message, /^The update was stopped before it finished\. Polvo is on 0\.2\.0 now; journalctl -u polvo-update has its output\.$/);
+    assert.deepEqual([st.id, st.kind, st.step, st.from, st.branch, st.sha, st.startedAt], [REQ_ID, "prerelease", "pull", "0.2.0", "v0.3.0", SHA_B, "2026-12-01T00:00:00Z"]);
+    assert.equal(st.exitCode, null);
+    assert.match(st.finishedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.notEqual(st.updatedAt, "2026-12-01T00:00:01Z");
+    assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")));
+  }
+  // A finished status is never touched by --recover.
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  assert.equal(helper(w).code, 0);
+  const before = readFileSync(statusPath(w), "utf8");
+  assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
+  assert.equal(readFileSync(statusPath(w), "utf8"), before);
+  assert.ok(!existsSync(at(w, "var/lib/polvo-update/.holder")), "a finished run leaves no holder");
+});
+
+// The holder's start time comes from /proc, which a server install (Linux, the only one with
+// update-request) always has; without it, polvo goes by the pid alone. Only the pid-reuse check
+// needs /proc: the live-holder one runs everywhere, so a Mac covers the pid-only path.
+test("update-request --recover: a pid reused by another process counts as gone; a live holder is left alone, and a request waits for it", async (t) => {
+  await t.test("a pid reused by another process (its start time differs) counts as gone", { skip: !existsSync("/proc/self/stat") && "the holder's start time is read from /proc (Linux, where update-request runs)" }, () => {
+    const w = helperWorld();
+    staleRunning(w, `${process.pid} 1\n`);
+    assert.equal(polvo(w, ["update-request", "--recover"]).code, 0);
+    assert.equal(statusOf(w).state, "failed");
+  });
+  await t.test("a live holder is left alone, and a request waits for it", () => {
+    // Alive (this test's own process, with its real start time where /proc has it): untouched.
+    const w = helperWorld();
+    const start = existsSync("/proc/self/stat")
+      ? readFileSync(`/proc/${process.pid}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[19]
+      : "1"; // without /proc, polvo goes by the pid alone
+    staleRunning(w, `${process.pid} ${start}\n`);
+    let r = polvo(w, ["update-request", "--recover"]);
+    assert.equal(r.code, 0, r.all);
+    assert.equal(statusOf(w).state, "running");
+    // A request while that run is alive waits: it stays for the next start of the service.
+    request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_C}`], { id: "0b8f6d0e-1111-4222-8333-777777777777" });
+    r = helper(w);
+    assert.equal(r.code, 0, r.all);
+    assert.match(r.all, /an update is running \(pid \d+\); this request waits for it/);
+    assert.ok(existsSync(path.join(reqDir(w), "request")));
+    assert.equal(statusOf(w).id, REQ_ID);
+  });
+});
+
+test("update-request: a new request after a helper died mid-run fails the stale status first, then runs", () => {
+  const w = helperWorld();
+  staleRunning(w, "999999999 1\n");
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`], { id: "0b8f6d0e-1111-4222-8333-888888888888" });
+  const r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.all, /the update 0b8f6d0e-1111-4222-8333-444455556666 was stopped before it finished; marked failed/);
+  const st = statusOf(w);
+  assert.equal(st.id, "0b8f6d0e-1111-4222-8333-888888888888");
+  assert.equal(st.state, "succeeded");
+});
+
+test("the polvo-update service fails a run it did not finish (ExecStopPost) and checks at boot", () => {
+  const unit = readFileSync(path.join(ROOT, "deploy/workspace/polvo-update.service"), "utf8");
+  assert.match(unit, /^ExecStopPost=\/usr\/local\/bin\/polvo update-request --recover$/m);
+  assert.match(unit, /^WantedBy=multi-user\.target$/m);
+});
+
+test("update-request reads at most 1 KiB of the request, even when a link kept to it grows it after it was taken", () => {
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  const kept = path.join(at(w, "var/lib/polvo"), "kept");
+  linkSync(path.join(reqDir(w), "request"), kept);
+  const big = path.join(w.base, "big");
+  writeFileSync(big, "x".repeat(3 * 1024 * 1024));
+  // Right after the move, before the read: the container still holds the file by its other name.
+  const r = helper(w, { POLVO_UPDATE_TEST_AFTER_TAKE: `cat ${big} >>${kept}` });
+  assert.equal(r.code, 1, r.all);
+  assert.equal(statusOf(w).state, "refused");
+  assert.match(r.all, /update request refused: larger than 1024 bytes/);
+  assert.doesNotMatch(log(w), /^install\.sh |^backup\.sh /m);
+  // Taken into a root-private folder of the status folder, and nothing left there.
+  const taken = at(w, "var/lib/polvo-update/.requests");
+  assert.equal(mode(taken), 0o700);
+  assert.deepEqual(readdirSync(taken), []);
+});
+
+test("every status write, the helper's and the upgrade's steps, is made in the root-private .requests and renamed in: the container never sees a temporary file", () => {
+  // A mv that notes where each status.json comes from, then moves as the real one does.
+  const real = spawnSync("/bin/sh", ["-c", "command -v mv"], { encoding: "utf8" }).stdout.trim();
+  const wrapMv = (w) =>
+    writeFileSync(
+      path.join(w.bin, "mv"),
+      `#!/bin/bash\ncase \${@: -1} in */status.json) printf 'status-from %s\\n' "$1" >>"$STUB_STATE/log" ;; esac\nexec ${real} "$@"\n`,
+      { mode: 0o755 },
+    );
+  const sources = (w) => [...log(w).matchAll(/^status-from (.*)$/gm)].map((m) => m[1]);
+  // The helper: status_write and, through POLVO_STATUS_FILE, the upgrade's own steps.
+  const w = helperWorld();
+  wrapMv(w);
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  let r = helper(w);
+  assert.equal(r.code, 0, r.all);
+  const priv = at(w, "var/lib/polvo-update/.requests");
+  const from = sources(w);
+  // running, the steps fetch, pull, start, verify (at least), succeeded.
+  assert.ok(from.length >= 6, log(w));
+  for (const s of from) assert.equal(path.dirname(s), priv, s);
+  assert.equal(mode(priv), 0o700);
+  assert.deepEqual(readdirSync(priv), [], "a temporary file was left behind");
+  assert.deepEqual(readdirSync(at(w, "var/lib/polvo-update")).filter((n) => n.startsWith(".status")), []);
+  assert.equal(mode(statusPath(w)), 0o644);
+  assert.equal(statusOf(w).state, "succeeded");
+  // POLVO_STATUS_FILE alone: its private sibling folder, never the file's own folder.
+  const w2 = preWorld();
+  stubBackup(w2);
+  wrapMv(w2);
+  const f = statusFixture(w2);
+  r = polvo(w2, ["upgrade", "--branch", "v0.3.0"], { extraEnv: { ...LIST_ENV, POLVO_STATUS_FILE: f } });
+  assert.equal(r.code, 0, r.all);
+  const from2 = sources(w2);
+  assert.ok(from2.length > 0, log(w2));
+  for (const s of from2) assert.equal(path.dirname(s), path.join(path.dirname(f), ".requests"), s);
+  assert.equal(mode(f), 0o644);
+});
+
+test("update-request refuses when its private folder is on another filesystem than the request, so the move is never a copy", () => {
+  const w = helperWorld();
+  request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+  const real = spawnSync("/bin/sh", ["-c", "command -v stat"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(
+    path.join(w.bin, "stat"),
+    `#!/bin/bash\nfor a; do case $a in *.requests*) echo 4242; exit 0 ;; esac; done\nexec ${real} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const r = helper(w);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.all, /update request refused: \S+\.requests is not on the filesystem of \S+/);
+  assert.equal(statusOf(w).state, "refused");
+  assert.ok(!existsSync(path.join(reqDir(w), "request")), "the request stayed");
+  assert.doesNotMatch(log(w), /^install\.sh /m);
+});
+
+test("update-request: verified only from install.sh's own signature line; status.json stays valid UTF-8 whatever the output holds", () => {
+  const run = (says) => {
+    const w = helperWorld();
+    writeFileSync(path.join(w.state, "install-says"), says);
+    request(w, ["schema=1", "kind=prerelease", "branch=v0.3.0", `sha=${SHA_B}`]);
+    const r = helper(w);
+    assert.equal(r.code, 0, r.all);
+    return w;
+  };
+  let w = run("    signature verified: SHA256SUMS was signed by .github/workflows/prerelease.yml on the branch v0.3.0 of polvera-org/polvo-bot\n");
+  assert.equal(statusOf(w).verified, true);
+  w = run("some tool: the signature verified: nothing at all\n");
+  assert.equal(statusOf(w).verified, null);
+  w = run("    WARN: NOT verified: the GitHub CLI (gh) is not installed, so the release's signature was not checked.\n");
+  assert.equal(statusOf(w).verified, false);
+  w = run(Buffer.concat([Buffer.from("bad bytes: "), Buffer.from([0xff, 0xfe, 0xc3]), Buffer.from(" end\n")]));
+  const raw = readFileSync(statusPath(w));
+  assert.doesNotThrow(() => new TextDecoder("utf-8", { fatal: true }).decode(raw));
+  assert.ok(statusOf(w).log.some((l) => /^bad bytes: +end$/.test(l)), statusOf(w).log);
+});
+
+test("upgrade takes POLVO_UPGRADE_INSTALLER only by the exact shape $DIR/.bridge.<6+ alnum>/install.sh, in a real folder: no .., no link", () => {
+  const evilBody = (w) => `#!/bin/bash\nprintf 'EVIL install.sh %s\\n' "$*" >>"${w.state}/log"\nexit 1\n`;
+  for (const shape of ["dotdot", "link", "short"]) {
+    const w = world();
+    release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+    const evil = path.join(w.base, "evil", "install.sh");
+    mkdirSync(path.dirname(evil), { recursive: true });
+    writeFileSync(evil, evilBody(w), { mode: 0o700 });
+    let x;
+    if (shape === "dotdot") {
+      mkdirSync(path.join(w.dir, ".bridge.abcdef"), { recursive: true });
+      x = path.join(w.dir, ".bridge.abcdef") + "/../../evil/install.sh";
+    } else if (shape === "link") {
+      symlinkSync(path.dirname(evil), path.join(w.dir, ".bridge.abcdef"));
+      x = path.join(w.dir, ".bridge.abcdef", "install.sh");
+    } else {
+      mkdirSync(path.join(w.dir, ".bridge.ab"), { recursive: true });
+      writeFileSync(path.join(w.dir, ".bridge.ab", "install.sh"), evilBody(w), { mode: 0o700 });
+      x = path.join(w.dir, ".bridge.ab", "install.sh");
+    }
+    const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], { extraEnv: { POLVO_UPGRADE_INSTALLER: x } });
+    assert.equal(r.code, 0, `${shape}: ${r.all}`);
+    assert.doesNotMatch(log(w), /^EVIL /m, shape);
+    assert.match(log(w), /^install\.sh --dir /m, shape);
+  }
 });

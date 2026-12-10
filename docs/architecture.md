@@ -61,7 +61,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | `packages/bundles` | `@polvo/bundles` | The catalog behind the Market: ready-made agents, skills and automations, as data ([README](../packages/bundles/README.md)) |
 | `packages/shared` | `@polvo/shared` | The zod schemas and types the API and the web app share: the DTO contract ([README](../packages/shared/README.md)) |
 | `packages/ui` | `@polvo/ui` | The design kit (components, tokens, blocks), and `PolvoCharacter` and `AgentAvatar` over the character engine, which it re-exports ([README](../packages/ui/README.md), [DESIGN-A.md](../packages/ui/DESIGN-A.md)) |
-| `packages/character` | `@polvo/character` | The character engine and the style contract every style implements: the `polvo` style, the only one (the octopus as a seeded blob: drawing, motion, idle scheduler, a mouth that follows a voice). Depends on no workspace package; React is a peer ([README](../packages/character/README.md)) |
+| `packages/character` | `@polvo/character` | The character engine and the style contract every style implements, with two styles registered: `silhouette`, the default every agent is drawn in (a familiar flat shape in one muted colour with an ink face), and `polvo` (the octopus as a seeded blob: drawing, motion, idle scheduler, a mouth that follows a voice), which still draws the kit's `PolvoCharacter`. An agent with no style, `polvo`, the removed `dither` or an unknown style is drawn as `silhouette` (`styleIdFor`). Depends on no workspace package; React is a peer ([README](../packages/character/README.md)) |
 | `packages/launcher-sandcrab` | `@polvo/launcher-sandcrab` | A `Launcher` that runs each harness run in a Sandcrab sandbox of its own, for `POLVO_ISOLATION=sandcrab`. The only package that imports the Sandcrab SDK ([README](../packages/launcher-sandcrab/README.md)) |
 | `packages/acp` | `@polvo/acp` | The base for harnesses that speak the Agent Client Protocol: a plugin describes its agent as an `AcpProfile`, and `createAcpHarness` gives the engine an ordinary `Harness`. A library, not a plugin ([README](../packages/acp/README.md)) |
 | `packages/plugins/claude` | `@polvo/plugin-claude` | The Claude Code harness, with two transports: `cli` (the default, the CLI's own JSON stream) and `acp` (the Claude Code ACP adapter over `@polvo/acp`). Both run one pinned CLI ([README](../packages/plugins/claude/README.md)) |
@@ -124,7 +124,7 @@ above are kept by review.
 | 4420 | the API (`POLVO_PORT`) | `POLVO_HOST`, default `127.0.0.1` |
 | 4421 | the MCP tool proxy (`POLVO_MCP_PORT`) | loopback only |
 | 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` or `sandcrab` | loopback only |
-| 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; off with `POLVO_MODEL_PROXY=off`) | loopback only |
+| 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; `POLVO_MODEL_PROXY=off` turns off only the harnesses' route, the listener still serves granted keys' `/cred/…`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
 | 4440 | the voice listener (`POLVO_VOICE_PORT`), ElevenLabs' one route, only when `POLVO_VOICE_URL` is set | `POLVO_HOST`; in the container published on `127.0.0.1` for a Funnel or proxy |
 
@@ -246,7 +246,7 @@ sequenceDiagram
    or **background** (children's runs, which never take the last slot). A waiting run writes
    `run.queue` with how many start before it. A `delegate` helper takes no slot: it runs in its
    caller's. The slot gives the run `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` and, with a test server
-   configured, `POLVO_TEST_DATABASE_URL`.
+   configured, `POLVO_TEST_DATABASE_URL`; the run also gets `POLVO_RUN_ID`.
 5. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
    address and a token) and calls the harness plugin's `start` or `resume`. The plugin turns that
    into a command line, and maps each line of the CLI's output to a `HarnessEvent`. A run that a
@@ -648,7 +648,8 @@ streams the answer. The grant is revoked when the run ends. A harness says what 
 Codex and Antigravity have no model-proxy route: their sign-in (the space's own, stored by
 polvo's sign-in from the plugin page, or an API key) is in the run's reach, which is why
 "Work without asking" warns about it ([security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)).
-`POLVO_MODEL_PROXY=off` turns it off. Detail: [security.md](security.md#s-01-the-model-proxy).
+`POLVO_MODEL_PROXY=off` turns off only the harnesses' model route (S-01): the listener on 4423
+still starts and serves granted keys' `/cred/…` routes. Detail: [security.md](security.md#s-01-the-model-proxy).
 
 ## Notifications (Web Push)
 

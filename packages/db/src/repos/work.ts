@@ -38,7 +38,10 @@ export interface SessionWork {
   checksState: string;
   checksUrl: string | null;
   rewrittenAt: Date | null;
+  /** The watcher's last read that worked. */
   seenAt: Date | null;
+  /** The watcher's last try at a read, whether it worked or not (never before `seenAt`). */
+  triedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -65,12 +68,15 @@ const toWork = (r: Raw): SessionWork => ({
   checksUrl: strN(r.checks_url),
   rewrittenAt: atN(r.rewritten_at),
   seenAt: atN(r.seen_at),
+  triedAt: atN(r.tried_at),
   createdAt: at(r.created_at),
   updatedAt: at(r.updated_at),
 });
 
 function workColumns(db: Db, p: SessionWorkPatch): Raw {
   const t = (v: Date | null | undefined) => (v ? ts.enc(v, db.kind) : v);
+  // A read is also a try: `seenAt` without `triedAt` stamps both.
+  const tried = p.triedAt !== undefined ? p.triedAt : (p.seenAt ?? undefined);
   return {
     remote_branch: p.remoteBranch,
     remote_sha: p.remoteSha,
@@ -86,6 +92,7 @@ function workColumns(db: Db, p: SessionWorkPatch): Raw {
     checks_url: p.checksUrl,
     rewritten_at: t(p.rewrittenAt),
     seen_at: t(p.seenAt),
+    tried_at: t(tried),
   };
 }
 
@@ -139,19 +146,52 @@ export async function listSessionWork(db: Db, sessionIds: string[]): Promise<Ses
 }
 
 /**
- * Rows the work watcher reads again on its own: pushed, with no pull request or an open one, not
- * read since `seenBefore`; least recently read first.
+ * `session_work w` rows of a folder its chat still has: the segment's default folder (with its
+ * branch) or one of its other folders, the folders the work watcher reads (`foldersOf`). A row of
+ * a folder removed from the chat is never read again.
+ */
+export const workFolderKept = sql`(
+  EXISTS (SELECT 1 FROM sessions fs WHERE fs.id = w.session_id
+    AND fs.workspace_id = w.workspace_id AND fs.branch IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM session_workspaces fw WHERE fw.session_id = w.session_id
+    AND fw.workspace_id = w.workspace_id))`;
+
+/**
+ * Notes a try at reading the row of this chat and folder that did not write it (nothing to read,
+ * or an error): `tried_at` only, so the row waits its turn again, while `seen_at` keeps saying
+ * when it was last read. A chat and folder with no row get none.
+ */
+export async function markSessionWorkTried(
+  db: Db,
+  sessionId: string,
+  workspaceId: string,
+  at: Date,
+): Promise<void> {
+  await db.run(
+    sql`UPDATE session_work SET tried_at = ${ts.enc(at, db.kind)}
+        WHERE session_id = ${sessionId} AND workspace_id = ${workspaceId}`,
+  );
+}
+
+/**
+ * Rows the work watcher reads again on its own: pushed, with no pull request or an open one (or an
+ * ended one while the row still counts commits not pushed, so a count taken against a stale
+ * upstream heals without another run of the chat, #222), not tried since `triedBefore`, of a
+ * folder the chat still has (any other row would come back every round, first, and fill the
+ * batch); least recently tried first. Tried, not read: a row whose read keeps failing goes to the
+ * back like any other, and never fills the batch.
  */
 export async function listDueSessionWork(
   db: Db,
-  o: { seenBefore: Date; limit: number },
+  o: { triedBefore: Date; limit: number },
 ): Promise<SessionWork[]> {
   const rows = await db.all(
-    sql`SELECT * FROM session_work
-        WHERE remote_branch IS NOT NULL
-          AND (pr_state IS NULL OR pr_state = 'open')
-          AND (seen_at IS NULL OR seen_at <= ${ts.enc(o.seenBefore, db.kind)})
-        ORDER BY seen_at ASC NULLS FIRST, session_id LIMIT ${o.limit}`,
+    sql`SELECT w.* FROM session_work w
+        WHERE w.remote_branch IS NOT NULL
+          AND (w.pr_state IS NULL OR w.pr_state = 'open' OR w.unpushed > 0)
+          AND (w.tried_at IS NULL OR w.tried_at <= ${ts.enc(o.triedBefore, db.kind)})
+          AND ${workFolderKept}
+        ORDER BY w.tried_at ASC NULLS FIRST, w.session_id LIMIT ${o.limit}`,
   );
   return rows.map(toWork);
 }

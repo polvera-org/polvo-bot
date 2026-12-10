@@ -182,6 +182,10 @@ function mountPolvo(el: HTMLElement, look: Look): CharacterHandle {
       if (disposed) return;
       live.setLevel(level);
     },
+    attend(point) {
+      if (disposed) return;
+      live.attend(point && Number.isFinite(point[0]) && Number.isFinite(point[1]) ? point : null);
+    },
     resize() {
       if (disposed) return;
       const next = tierOf(el);

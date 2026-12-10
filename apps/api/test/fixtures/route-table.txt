@@ -43,6 +43,8 @@ GET /api/dictation private space -
 GET /api/harnesses private space -
 GET /api/instance/capacity private no-space -
 GET /api/instance/isolation private no-space -
+GET /api/instance/update private no-space -
+GET /api/instance/update/prereleases private no-space -
 GET /api/market private space -
 GET /api/market/:id private space -
 GET /api/market/extras private space -
@@ -71,6 +73,7 @@ GET /api/review private space -
 GET /api/runs/:id private space -
 GET /api/runs/:id/egress private space -
 GET /api/runs/:id/events private space -
+GET /api/runs/:id/image private space -
 GET /api/runs/:id/memory private space -
 GET /api/sessions private space -
 GET /api/sessions/:id private space -
@@ -138,6 +141,7 @@ POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -
 POST /api/dictation private space -
+POST /api/instance/update private no-space -
 POST /api/market/:id/install private space -
 POST /api/market/:id/undo private space -
 POST /api/market/:id/update private space -

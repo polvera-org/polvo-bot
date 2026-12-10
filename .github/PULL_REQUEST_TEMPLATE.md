@@ -26,7 +26,7 @@
 - [ ] Follows `docs/coding-standards.md`: kit components and tokens only in the UI, no secrets in
       logs, transcripts, fixtures or git
 - [ ] A changed API shape is changed in `packages/shared`, the route, the web mock and the tests
-- [ ] Docs updated where behaviour changed, and a line added to `CHANGELOG.md` under "Unreleased"
+- [ ] Docs updated where behaviour changed, and a user-visible change has a file in `changes/`
 - [ ] First contribution: I added the CLA statement from the end of `CLA.md` below
 
 <!-- First contribution only: paste the CLA statement here. -->

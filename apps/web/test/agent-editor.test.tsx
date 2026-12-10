@@ -81,22 +81,66 @@ describe("agent editor: new agent", () => {
     expect(screen.getByText("Harness")).toBeInTheDocument();
     expect(screen.queryByText("Program")).toBeNull();
     expect(await screen.findByText("Read files")).toBeInTheDocument();
+    // Keys reach it through polvo's tools and proxy; it never holds one (#330, #393).
+    expect(screen.getByText(/It never sees the secret itself/)).toBeInTheDocument();
   });
 
-  it("the shuffle and the looks change the saved look", async () => {
+  it("a look from the strip or Randomize changes the drawn look", async () => {
     const user = userEvent.setup();
     renderApp("/agents/new", polvera);
     await screen.findByRole("textbox", { name: "Name" });
     const looks = screen.getByRole("group", { name: "Pick a look" });
     const chosen = () => within(looks).getAllByRole("button", { pressed: true });
     expect(chosen()).toHaveLength(1);
-    const second = within(looks).getByRole("button", { name: /^Look 2/ });
-    await user.click(second);
-    // "Chosen" is said once, by aria-pressed; the name says what the look is.
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    // A new agent starts on a random seed, so naming it never changes its look.
+    const first = (seedField as HTMLInputElement).value;
+    expect(first).toMatch(/^[a-z0-9]{8}$/);
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Night Owl");
+    expect(seedField).toHaveValue(first);
+
+    await user.click(within(looks).getByRole("button", { name: /^Look 2/ }));
     expect(within(looks).getByRole("button", { name: /^Look 2: / })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    expect(seedField).not.toHaveValue(first);
+
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    const rolled = (seedField as HTMLInputElement).value;
+    expect(rolled).toMatch(/^[a-z0-9]{8}$/);
+    expect(screen.getByTestId("agent-character")).toHaveAttribute("data-seed", rolled);
+  });
+
+  it("a typed seed draws its character live; Reset goes back to the name", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/agents/new", polvera);
+    await fillBasics(user, "Night Owl", "Watches the logs");
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    await user.clear(seedField);
+    await user.type(seedField, "Polvo");
+    // normalised, so "Polvo" is the lagoon octopus, Polvo itself
+    expect(screen.getByTestId("agent-character")).toHaveAttribute("data-seed", "polvo");
+    expect(screen.getByRole("img", { name: "Night Owl: Polvo's own" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reset to name" }));
+    expect(seedField).toHaveValue("night-owl");
+    expect(screen.getByRole("button", { name: "Reset to name" })).toBeDisabled();
+
+    await user.clear(seedField);
+    await user.type(seedField, "!!!");
+    await user.click(screen.getByRole("button", { name: "Create Night Owl" }));
+    expect(await screen.findByText(/Use at least one letter or digit/)).toBeInTheDocument();
+
+    await user.clear(seedField);
+    await user.type(seedField, "Moon Moth");
+    await user.click(screen.getByRole("button", { name: "Create Night Owl" }));
+    await screen.findByRole("button", { name: "Say hello" }, { timeout: 3000 });
+    const res = await server.fetch("/api/agents", { headers: { "x-space-id": SPACE.polvera } });
+    const made = (
+      (await res.json()) as { items: { name: string; avatarSeed: string | null }[] }
+    ).items.find((a) => a.name === "Night Owl");
+    expect(made?.avatarSeed).toBe("moon-moth");
   });
 
   it("traits write a line into the instructions and take it out again", async () => {
@@ -267,6 +311,83 @@ describe("agent editor: drafts and leaving", () => {
 });
 
 describe("agent editor: editing", () => {
+  it("renaming keeps the look; a new seed is saved and listed as a change", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    const before = (seedField as HTMLInputElement).value;
+    expect(before).toBeTruthy();
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Zine Maker");
+    expect(seedField).toHaveValue(before);
+
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    const after = (seedField as HTMLInputElement).value;
+    expect(after).not.toBe(before);
+    await user.click(await screen.findByRole("button", { name: /2 changes/ }));
+    const sheet = await screen.findByRole("dialog", { name: "What you changed" });
+    expect(within(sheet).getByText("Look")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Back to editing" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    const res = await server.fetch(`/api/agents/${AGENT.polZine}`, {
+      headers: { "x-space-id": SPACE.polvera },
+    });
+    expect(await res.json()).toMatchObject({ name: "Zine Maker", avatarSeed: after });
+  });
+
+  it("an emptied seed field draws and saves the slug, not the new name", async () => {
+    const user = userEvent.setup();
+    const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    const read = async () =>
+      (await (
+        await server.fetch(`/api/agents/${AGENT.polZine}`, { headers: { "x-space-id": SPACE.polvera } })
+      ).json()) as { slug: string; avatarSeed: string | null };
+    const { slug } = await read();
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Night Owl");
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    await user.clear(seedField);
+    expect(seedField).toHaveAttribute("placeholder", slug);
+    expect(screen.getByTestId("agent-character")).toHaveAttribute("data-seed", slug);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/agents/${AGENT.polZine}`));
+    // saved as no seed of its own, so every view draws it from the slug
+    expect((await read()).avatarSeed ?? slug).toBe(slug);
+  });
+
+  it("a saved agent's Reset says default and goes back to the slug, not the new name", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
+    const { slug } = (await (
+      await server.fetch(`/api/agents/${AGENT.polZine}`, { headers: { "x-space-id": SPACE.polvera } })
+    ).json()) as { slug: string };
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Night Owl");
+    expect(screen.queryByRole("button", { name: "Reset to name" })).toBeNull();
+    const seedField = screen.getByRole("textbox", { name: "Look seed" });
+    await user.click(screen.getByRole("button", { name: "Randomize" }));
+    await user.click(screen.getByRole("button", { name: "Reset to default" }));
+    expect(seedField).toHaveValue(slug);
+    expect(screen.getByRole("button", { name: "Reset to default" })).toBeDisabled();
+
+    await user.clear(seedField);
+    await user.type(seedField, "!!!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(
+        "Use at least one letter or digit, or leave it empty for the default.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("opens on the instructions, shows what changed, saves", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
@@ -531,5 +652,80 @@ describe("agent editor: work without asking", () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText(warning)).toBeInTheDocument();
+  });
+});
+
+describe("agent editor: keys it may use (#393)", () => {
+  it("says polvo's tools and proxy use them, and names the proxy's variables for an inference key", async () => {
+    const user = userEvent.setup();
+    renderApp(`/agents/${AGENT.mavuBuilder}/edit`, { spaceId: SPACE.mavu });
+    await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    const keys = await screen.findByRole("region", { name: /Keys & logins it may use/ });
+    expect(
+      within(keys).getByText("polvo's tools and proxy use these for it. It never sees the secret itself."),
+    ).toBeInTheDocument();
+    const openai = within(keys).getByRole("switch", { name: /^OpenAI/ });
+    expect(openai).toHaveAccessibleDescription(
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key.",
+    );
+    expect(within(keys).getByRole("switch", { name: /^Package registry/ })).toHaveAccessibleDescription(
+      "Only for registry.example.com",
+    );
+  });
+
+  it("a Codex agent is told its runs don't get OPENAI_*; with no harness chosen, the caveat stays", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/", { spaceId: SPACE.mavu });
+    const on = await server.fetch("/api/plugins/codex", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.mavu, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(on.status).toBe(200);
+    cleanup();
+    mountApp(`/agents/${AGENT.mavuBuilder}/edit`);
+    await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name: /^Codex/ }));
+    const keys = await screen.findByRole("region", { name: /Keys & logins it may use/ });
+    expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(
+      "Only for api.openai.com. Codex runs don't get OPENAI_* yet.",
+    );
+    await user.click(screen.getByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name: "Let polvo choose" }));
+    expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key. Codex runs don't get them yet, nor crabagent runs on their own sandbox or on this provider.",
+    );
+  });
+
+  it.each([
+    // pi's gate lets a granted key's proxy token through (#417).
+    [
+      "pi",
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key.",
+    ],
+    [
+      "crabagent",
+      "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key. Not on crabagent's own sandbox, or when crabagent uses this provider itself.",
+    ],
+  ])("a %s agent is told which of its runs get a proxied key (#394, #417)", async (id, line) => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/", { spaceId: SPACE.mavu });
+    const on = await server.fetch(`/api/plugins/${id}`, {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.mavu, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(on.status).toBe(200);
+    cleanup();
+    mountApp(`/agents/${AGENT.mavuBuilder}/edit`);
+    await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name: new RegExp(`^${id}`) }));
+    const keys = await screen.findByRole("region", { name: /Keys & logins it may use/ });
+    expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(line);
   });
 });

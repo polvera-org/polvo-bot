@@ -286,6 +286,43 @@ describe.skipIf(!reachable)("sessions", () => {
     expect(readFileSync(path.join(dir, "feature.md"), "utf8")).toBe("v2\n");
   });
 
+  it("a failed approved push says its reason in plain words, without the error's class name", async () => {
+    const { ws, remote } = await withRemote();
+    const agent = await t.agent({ name: "Lost", defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(ref.threadId, "write", [
+      { writeFile: { path: "lost.md", content: "x\n" } },
+      ...fakeScripts.reply("x"),
+    ]);
+    await t.engine.sessions.commit(t.space, ref.sessionId, { message: "x", by: by() });
+    const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
+      pushOnly: true,
+      by: by(),
+    });
+    // The remote is gone by the time the owner approves.
+    renameSync(remote, `${remote}-gone`);
+    try {
+      await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
+        userId: t.ownerId,
+        via: "app",
+      });
+      const said = await until(async () => {
+        const texts = (await listSessionMessages(t.space, ref.sessionId)).map((m) => m.text);
+        return texts.find((x) => x.startsWith("The push did not go through: ")) ?? null;
+      }, "the failure");
+      const reason = said.slice("The push did not go through: ".length);
+      expect(reason).toBeTruthy();
+      expect(reason).not.toMatch(/^\w*Error: /);
+      const audit = await until(async () => {
+        const rows = await listAudit(t.space, { target: ref.sessionId, action: "session.push" });
+        return rows[0] ?? null;
+      }, "the audit");
+      expect(audit).toMatchObject({ detail: { ok: false, error: reason } });
+    } finally {
+      renameSync(`${remote}-gone`, remote);
+    }
+  });
+
   it("refuses to push without a remote, and discards only when the owner confirms", async () => {
     const ws = await t.workspace();
     const agent = await t.agent({ name: "Local", defaultWorkspaceId: ws.id });

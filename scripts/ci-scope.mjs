@@ -2,7 +2,12 @@
 // it; it decides once, and every other job reads its outputs.
 //
 //   node scripts/ci-scope.mjs                  base and event from the GitHub Actions environment
-//   node scripts/ci-scope.mjs --base dev       compare HEAD with its merge base with dev (local use)
+//   node scripts/ci-scope.mjs --base v0.5.0    compare HEAD with its merge base with v0.5.0
+//   node scripts/ci-scope.mjs --light-pr       a pull request's light tier (as CI_MERGE_QUEUE=1)
+//
+// Branches (docs/plans/prerelease-channel.design.md, section 8): feature branches go by pull
+// request into the current version branch (`vX.Y.Z`, the repository's default), and a version
+// branch goes to main by its release pull request. There is no dev branch.
 //
 // Only what changed is tested (owner decision, 2026-11-25): a package is changed when a file
 // under it changed. Its tests run (on Postgres and SQLite when it has database suites), it is
@@ -14,9 +19,17 @@
 // Three modes:
 //   - skip:     every changed file is documentation (D5), or nothing changed. No code check runs.
 //   - affected: the changed packages, their test groups, their dependents' typecheck, and the
-//               side jobs whose paths changed.
+//               side jobs whose paths changed. Documentation with changelog entries (changes/,
+//               CHANGELOG.md) runs the root lint alone, which checks them.
 //   - full:     everything. Only when asked for (a manual run with "full"), or when the base
 //               cannot be found or anything fails: an error never makes a run smaller.
+//
+// Merge queue (issue #423): a merge group (event merge_group) compares with the group's base commit
+// and runs everything unless only documentation changed, so what lands on the version branch passed
+// the whole suite. With CI_MERGE_QUEUE=1 (ci.yml sets it once the queue is live), a pull request
+// into the default version branch gets the light tier: its tests on SQLite only unless @polvo/db
+// changed, no image build, no audit; the merge queue runs the rest. Without it a pull request is
+// checked as before. The nightly schedule runs everything but macOS.
 //
 // The decision is pure (`decide`), and the git and turbo calls around it are thin and
 // replaceable in tests.
@@ -35,18 +48,20 @@
 //              serial } (`id` is `name` made safe for a cache key: "engine-1", "api"; `db` is
 //              "pg", "sqlite" or false: a group with database suites runs once on each backend;
 //              `serial` the turbo filters of the entry's packages with a serial test lane,
-//              scripts/test-lanes.mjs, "" when none: the first shard runs that lane, after the rest)
+//              scripts/test-lanes.mjs, "" when none: the first shard runs that lane, after the rest;
+//              a lane of test/isolation/ alone is left out, as those skip outside the container)
 //   lint_root  true when the root files' lint runs (`pnpm lint:root`)
 //   isolation  true when the isolation suites run
 //   scripts    true when the script tests run on Linux
 //   macos      true when the script tests run on macOS (only on the way to main: macosAllowed)
 //   image      true when the app image's `prod` stage is built
+//   audit      true when the production dependencies' audit runs (never on pull requests)
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { SERIAL } from "./test-lanes.mjs";
+import { SERIAL, hasNonIsolationSerial } from "./test-lanes.mjs";
 
 /**
  * Paths outside every package that a package's own tests read (its turbo `inputs`): a change there
@@ -153,11 +168,11 @@ export const MACOS_PATHS =
  */
 export const GROUPS = [
   { name: "engine", packages: ["@polvo/engine"], shards: 2, db: true },
-  { name: "api", packages: ["@polvo/api"], shards: 1, db: true },
+  { name: "api", packages: ["@polvo/api"], shards: 2, db: true },
   {
     name: "frontend",
     packages: ["@polvo/web", "@polvo/ui", "@polvo/character", "@polvo/www"],
-    shards: 1,
+    shards: 2,
     db: false,
   },
   { name: "rest", packages: null, shards: 1, db: true },
@@ -172,6 +187,20 @@ export const ROOT_CONFIG =
 
 const PACKAGE_AREAS = ["apps/", "packages/"];
 const ZERO_SHA = /^0+$/;
+/** A version branch's name, `vX.Y.Z` without leading zeros (VERSION_BRANCH_RE in the design). */
+const VERSION_BRANCH_RE = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
+/** Whether a branch name (not a ref) is a version branch: v0.5.0, never v0.5 or v0.5.0-rc.1. */
+export function isVersionBranch(name) {
+  return typeof name === "string" && VERSION_BRANCH_RE.test(name);
+}
+
+/** Whether a push ref is one CI compares with the commit before it: main or a version branch. */
+function isCheckedBranchRef(ref) {
+  if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return false;
+  const name = ref.slice("refs/heads/".length);
+  return name === "main" || isVersionBranch(name);
+}
 
 /** A list of folders ("x/": everything under it) and files (only itself) as one anchored regex. */
 export function pathsRegex(paths) {
@@ -202,6 +231,11 @@ function isDocs(file) {
   );
 }
 
+/** The changelog's entries and the changelog (scripts/changelog.mjs checks both). */
+function isChangelog(file) {
+  return file.startsWith("changes/") || file === "CHANGELOG.md";
+}
+
 /** The package that owns a file, by the longest matching package path; undefined when none. */
 export function ownerOf(file, packages) {
   let best;
@@ -211,8 +245,11 @@ export function ownerOf(file, packages) {
   return best;
 }
 
-/** Test-matrix entries for a set of affected package names (all packages in full mode). */
-export function groupsFor(affected, { full = false } = {}) {
+/**
+ * Test-matrix entries for a set of affected package names (all packages in full mode). A group
+ * with database suites runs on each of `dbBackends`.
+ */
+export function groupsFor(affected, { full = false, dbBackends = ["pg", "sqlite"] } = {}) {
   const named = GROUPS.flatMap((g) => g.packages ?? []);
   const entries = [];
   for (const g of GROUPS) {
@@ -227,11 +264,12 @@ export function groupsFor(affected, { full = false } = {}) {
       ? members.map((n) => `--filter=${n}`).join(" ")
       : named.map((n) => `--filter=!${n}`).join(" ");
     const serial = (members ?? Object.keys(SERIAL).filter((n) => !named.includes(n)))
-      .filter((n) => SERIAL[n]?.length > 0)
+      // Not a lane of test/isolation/ alone: those skip outside the workspace container.
+      .filter((n) => hasNonIsolationSerial(n))
       .sort()
       .map((n) => `--filter=${n}`)
       .join(" ");
-    for (const db of g.db ? ["pg", "sqlite"] : [false]) {
+    for (const db of g.db ? dbBackends : [false]) {
       for (let i = 1; i <= g.shards; i++) {
         const shard = g.shards > 1 ? `${i}/${g.shards}` : "";
         const name = shard ? `${g.name} ${shard}` : g.name;
@@ -280,6 +318,17 @@ export function decide({ base, files, packages }) {
   const byKind = { docs: [], package: [], cross: [], side: [] };
   for (const f of files) byKind[classify(f).kind].push(f);
   if (byKind.package.length + byKind.cross.length + byKind.side.length === 0) {
+    // Changelog entries are Markdown that a check reads (`changelog.mjs check`, in the root lint).
+    const entries = byKind.docs.filter(isChangelog);
+    if (entries.length > 0) {
+      return {
+        ...fullScope(base, []),
+        ...SKIPPED,
+        mode: "affected",
+        reasons: [`changelog entries (the root lint checks them): ${list(entries)}`],
+        lint_root: true,
+      };
+    }
     return { ...fullScope(base, ["documentation only: no code check"]), ...SKIPPED };
   }
 
@@ -353,10 +402,22 @@ function list(files) {
  * The commit to compare with (D3), or `{ base: null, reason }` for a full run.
  * `git` holds `mergeBase(ref)` and `isAncestor(sha)`; either may throw.
  */
-export function resolveBase({ event, ref, baseRef, before, base }, git) {
+export function resolveBase({ event, ref, baseRef, before, base, mergeGroupBase }, git) {
   try {
     if (base) {
       return { base: git.mergeBase(base), reason: `merge base with ${base}` };
+    }
+    if (event === "merge_group") {
+      if (!mergeGroupBase || ZERO_SHA.test(mergeGroupBase)) {
+        return { base: null, reason: "merge group without a base commit: everything" };
+      }
+      if (!git.isAncestor(mergeGroupBase)) {
+        return {
+          base: null,
+          reason: `merge group whose base ${mergeGroupBase} is not an ancestor: everything`,
+        };
+      }
+      return { base: mergeGroupBase, reason: `merge group: base ${mergeGroupBase}` };
     }
     if (event === "pull_request") {
       if (!baseRef) return { base: null, reason: "pull request without a base branch: everything" };
@@ -365,7 +426,7 @@ export function resolveBase({ event, ref, baseRef, before, base }, git) {
         reason: `merge base with origin/${baseRef}`,
       };
     }
-    if (event === "push" && (ref === "refs/heads/dev" || ref === "refs/heads/main")) {
+    if (event === "push" && isCheckedBranchRef(ref)) {
       if (!before || ZERO_SHA.test(before)) {
         return { base: null, reason: "push without a previous commit (new branch): everything" };
       }
@@ -438,23 +499,121 @@ export function parseTurboLs(out) {
 }
 
 /**
- * The macOS script tests are slow to get a runner and billed at 10x, so they run only on the way to
- * main: pushes to dev and main, pull requests into main, and manual runs. A push to dev stays in:
- * the dev to main pull request runs no scope of its own (its head commit already carries dev's push
- * run), and main only fast-forwards from dev, so dev's push run is the last check before main moves.
- * Pull requests into dev (or any other base) keep the Linux script tests alone.
+ * The macOS script tests are billed per minute on Blacksmith (GitHub often had no macOS runner free), so they run only on the way to
+ * main: pushes to a version branch and to main, pull requests into main, and manual runs. A push to
+ * the version branch stays in: its release pull request into main checks nothing of its own (scope
+ * mode skip: its head commit already carries the version branch's push run), so that push run is
+ * the last check before main moves. Pull requests into a version branch (or any other base) keep the Linux script
+ * tests alone. A merge group is on the way to main (it runs them when the installer changed); the
+ * nightly schedule only keeps the caches warm and is not.
  */
 export function macosAllowed({ event, ref, baseRef }) {
   if (event === "pull_request") return baseRef === "main";
-  if (event === "push") return ref === "refs/heads/dev" || ref === "refs/heads/main";
+  if (event === "push") return isCheckedBranchRef(ref);
+  if (event === "schedule") return false;
   return true;
 }
 
-/** `scopeFor` with the macOS job held to `macosAllowed`, the reason said once. */
+/**
+ * Whether a pull request goes through the merge queue: one into the repository's default branch
+ * when that is a version branch (the queue's ruleset targets the default branch). Pull requests
+ * into main or into a patch branch that is not the default have no queue: their own checks are
+ * the last before they land, so they keep the full pull request checks.
+ */
+export function isQueuedPr({ event, baseRef, defaultBranch }) {
+  return event === "pull_request" && baseRef === defaultBranch && isVersionBranch(baseRef);
+}
+
+/**
+ * The release pull request: this repository's own default branch (the current version branch)
+ * into main. Its head's push run already checked that commit, so its scope is mode skip and `ci ok`
+ * reports success. All of it must be known and match: a fork's branch of the same name, another
+ * version branch (a patch branch while the default is the next version) or any other head into
+ * main is checked. ci.yml's `if:` lets every pull request into main through; this is the only
+ * place the rule lives.
+ */
+export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBranch }) {
+  return (
+    baseRef === "main" &&
+    Boolean(headRef && defaultBranch && headRepo && repository) &&
+    headRef === defaultBranch &&
+    headRepo === repository
+  );
+}
+
+/**
+ * Whether a pull request is checked: one into a version branch or main (but the release pull
+ * request, isReleasePr), or polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes).
+ * ci.yml's `if:` can only test that the base starts with "v" (expressions have no regex); this is
+ * the exact rule.
+ */
+export function prChecked(input) {
+  const { baseRef, headRef } = input;
+  if (baseRef === "main") return !isReleasePr(input);
+  if (isVersionBranch(baseRef)) return true;
+  return typeof headRef === "string" && headRef.startsWith("polvo/fix-");
+}
+
+/**
+ * The decision for an event: `scopeFor`, widened for a merge group, narrowed for a light pull
+ * request, with the macOS job held to `macosAllowed` (the reason said once) and the audit added.
+ */
 export function scope(input, r) {
+  let s;
+  if (input.event === "pull_request" && !prChecked(input)) {
+    const why =
+      input.baseRef === "main"
+        ? `the release pull request ${input.headRef} into main: its push run checked it, ` +
+          "not checked again"
+        : `pull request into ${input.baseRef || "no base"}, not a version branch or main ` +
+          "(nor a polvo fix PR): not checked";
+    s = { ...fullScope(null, [why]), ...SKIPPED };
+  } else if (input.event === "merge_group") {
+    s = mergeGroupScope(input, r);
+  } else {
+    s = scopeFor(input, r);
+    if (input.lightPr === true && isQueuedPr(input)) s = lightPrScope(s);
+  }
+  if (s.macos && !macosAllowed(input)) {
+    const why =
+      input.event === "schedule"
+        ? "macOS script tests: not on the nightly schedule"
+        : "macOS script tests: only on the way to main";
+    s = { ...s, macos: false, reasons: [...s.reasons, why] };
+  }
+  // Report only (ci.yml), and not on pull requests: the merge queue, pushes and the nightly run.
+  return { ...s, audit: s.mode !== "skip" && input.event !== "pull_request" };
+}
+
+/**
+ * A merge group: documentation only (or nothing) skips; anything else runs the whole suite on both
+ * database backends, macOS only when the installer's files changed. Any failure is a full run.
+ */
+function mergeGroupScope(input, r) {
   const s = scopeFor(input, r);
-  if (!s.macos || macosAllowed(input)) return s;
-  return { ...s, macos: false, reasons: [...s.reasons, "macOS script tests: only on the way to main"] };
+  if (s.mode !== "affected") return s;
+  const full = fullScope(s.base, [...s.reasons, "merge group: the whole suite before it lands"]);
+  if (s.macos) return full;
+  return {
+    ...full,
+    macos: false,
+    reasons: [...full.reasons, "macOS script tests: the installer did not change"],
+  };
+}
+
+/**
+ * A pull request's light tier (the merge queue runs the rest): its tests on SQLite only unless
+ * @polvo/db changed, no image build. A skip stays a skip, and a full run (a failure) stays full.
+ */
+function lightPrScope(s) {
+  if (s.mode !== "affected") return s;
+  const db = s.packages.includes("@polvo/db");
+  const groups = groupsFor(s.packages, { dbBackends: db ? ["pg", "sqlite"] : ["sqlite"] });
+  const reasons = [...s.reasons];
+  if (!db && s.groups.some((g) => g.db))
+    reasons.push("database tests: sqlite only on PR (postgres runs in the merge queue)");
+  if (s.image) reasons.push("app image: deferred to the merge queue");
+  return { ...s, reasons, groups, image: false, macos: false };
 }
 
 /** The whole decision for a checkout; never throws. `r` replaces the git and turbo calls in tests. */
@@ -485,23 +644,44 @@ export function inputFrom(argv, env) {
       event: { type: "string" },
       ref: { type: "string" },
       "base-ref": { type: "string" },
+      "head-ref": { type: "string" },
+      "head-repo": { type: "string" },
+      repository: { type: "string" },
+      "default-branch": { type: "string" },
       before: { type: "string" },
+      "merge-group-base": { type: "string" },
+      "light-pr": { type: "boolean" },
     },
   });
-  let before = values.before;
-  if (before === undefined && env.GITHUB_EVENT_PATH && existsSync(env.GITHUB_EVENT_PATH)) {
-    try {
-      before = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).before;
-    } catch {
-      before = undefined; // no base: a full run
+  let event;
+  const fromEvent = () => {
+    if (event === undefined && env.GITHUB_EVENT_PATH && existsSync(env.GITHUB_EVENT_PATH)) {
+      try {
+        event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")) ?? {};
+      } catch {
+        event = {}; // no base: a full run
+      }
     }
-  }
+    return event ?? {};
+  };
+  const before = values.before ?? fromEvent().before;
+  // Empty counts as unset: ci.yml sets MERGE_GROUP_BASE from an expression empty off merge_group.
+  const mergeGroupBase =
+    values["merge-group-base"] || env.MERGE_GROUP_BASE || fromEvent().merge_group?.base_sha;
   return {
     base: values.base,
     event: values.event ?? env.GITHUB_EVENT_NAME,
     ref: values.ref ?? env.GITHUB_REF,
     baseRef: values["base-ref"] ?? env.GITHUB_BASE_REF,
+    headRef: values["head-ref"] ?? env.GITHUB_HEAD_REF,
+    // Set by ci.yml's scope step: the PR head's repository and the repository's default branch.
+    headRepo: values["head-repo"] ?? env.HEAD_REPO,
+    repository: values.repository ?? env.GITHUB_REPOSITORY,
+    defaultBranch: values["default-branch"] ?? env.DEFAULT_BRANCH,
     before,
+    mergeGroupBase: mergeGroupBase || undefined,
+    // Exactly "1": anything else keeps a pull request's full checks.
+    lightPr: values["light-pr"] === true || env.CI_MERGE_QUEUE === "1",
   };
 }
 
@@ -521,6 +701,7 @@ export function outputLines(s) {
     "scripts",
     "macos",
     "image",
+    "audit",
   ];
   return (
     keys.map((k) => `${k}=${value(s[k])}\n`).join("") + `reasons=${JSON.stringify(s.reasons)}\n`
@@ -535,7 +716,7 @@ export function summary(s) {
     `- Mode: **${s.mode}**${s.base ? ` (base ${s.base})` : ""}`,
     ...s.reasons.map((r) => `- ${r}`),
     `- Test groups: ${s.groups.map((g) => g.name).join(", ") || "none"}`,
-    `- Root lint: ${yes(s.lint_root)}; isolation: ${yes(s.isolation)}; scripts: ${yes(s.scripts)}; macOS: ${yes(s.macos)}; image: ${yes(s.image)}`,
+    `- Root lint: ${yes(s.lint_root)}; isolation: ${yes(s.isolation)}; scripts: ${yes(s.scripts)}; macOS: ${yes(s.macos)}; image: ${yes(s.image)}; audit: ${yes(s.audit)}`,
     "",
   ].join("\n");
 }

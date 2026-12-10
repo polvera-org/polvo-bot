@@ -19,6 +19,7 @@ import { routes as skills } from "./skills";
 import { routes as spaces } from "./spaces";
 import { routes as team } from "./team";
 import { routes as threads } from "./threads";
+import { routes as updates } from "./updates";
 import { routes as work } from "./work";
 
 /**
@@ -45,6 +46,7 @@ export const allRoutes: MockRoute[] = [
   ...github,
   ...market,
   ...settings,
+  ...updates,
   ...push,
   ...calls,
   // Mock-only: Settings → General → Reset demo data. Back to a fresh install, so the first run

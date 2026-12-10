@@ -50,7 +50,7 @@ import { answersWaitForCi, pausedWork } from "./ci-pause.js";
 import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
-import { dayOf, nextMidnight } from "./store.js";
+import { dayOf, nextMidnight, skippedAt } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
@@ -217,7 +217,7 @@ async function retryDue(s: Scope, pr: GhPr, automationId: string, now: Date): Pr
   const newest = runs.find((r) => r.kind === "review" && r.headSha === pr.headSha && r.automationId === automationId);
   const when = newest?.state === "skipped" && newest.reason ? REVIEW_RETRIES[newest.reason] : undefined;
   if (!newest || !when) return null;
-  const from = when === "midnight" ? nextMidnight(newest.createdAt, s.space.timezone) : newest.createdAt;
+  const from = when === "midnight" ? nextMidnight(skippedAt(newest), s.space.timezone) : newest.createdAt;
   return now.getTime() >= from.getTime() ? newest : null;
 }
 
@@ -313,9 +313,11 @@ async function baseWatch(s: Scope, pr: GhPr, armed: Armed): Promise<BaseWatch> {
   const synced = runs.filter((r) => r.kind === "sync" && r.headSha === pr.headSha);
   const live = (r: GhRun) => r.headSha === pr.headSha && (r.state === "queued" || r.state === "running");
   if (runs.some((r) => (r.kind === "sync" || r.kind === "fix") && live(r))) return { kind: "wait" };
-  // GitHub's update-branch answers before it moves the head: give it a while.
+  // GitHub's update-branch answers before it moves the head: give it a while. A merge pull request
+  // into a held head (#414, `delivered: "stacked"`) leaves the head as it is: nothing to wait for.
   const now = s.deps.now().getTime();
-  if (synced.some((r) => r.state === "fixed" && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };
+  const moving = (r: GhRun) => r.state === "fixed" && r.delivered !== "stacked";
+  if (synced.some((r) => moving(r) && now - (r.finishedAt ?? r.createdAt).getTime() < SYNC_SETTLE_MS)) return { kind: "wait" };
   if (synced.length) return { kind: "review" };
   let pull: GhPull;
   try {

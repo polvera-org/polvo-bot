@@ -269,6 +269,53 @@ describe.skipIf(!reachable)("delegation over time", () => {
     });
   });
 
+  it("takes a helper's guess off its caller again when the helper's own figure comes in lower", async () => {
+    const lead = await t.member("Lead");
+    const wren = await t.member("Wren");
+    await t.line(lead, wren);
+    t.script(lead, handOff(wren, "guess high, bill low"));
+    t.script(wren, [
+      // The engine's guess: 10,000 tokens of context read on each of two turns.
+      { emit: { kind: "context", usedTokens: 10_000, limitTokens: 200_000 } },
+      { emit: { kind: "turn", n: 1 } },
+      { emit: { kind: "turn", n: 2 } },
+      // Long enough for a checkpoint (every 100 ms here) to roll the guess up to the caller.
+      { sleepMs: 2000 },
+      // Then the harness's own tokens, far fewer: a better source, so the figure drops.
+      { emit: { kind: "usage", inputTokens: 500, outputTokens: 50, mode: "total" } },
+      { emit: { kind: "text", messageId: "m1", text: "counted", delta: false } },
+      { emit: { kind: "result", ok: true, text: "counted", stopReason: "end_turn", numTurns: 2 } },
+    ]);
+    const sent = await t.ask(lead);
+
+    // While the helper works, its caller carries the guess.
+    const child = await childOf(t, sent.runId);
+    const guessed = await until(async () => {
+      const parent = (await getRun(t.space, sent.runId))!;
+      return parent.delegatedCostMicrousd > 10_000 ? parent.delegatedCostMicrousd : null;
+    }, "the helper's guess on its caller");
+
+    const outcome = await t.done(sent.runId);
+    expect(outcome.state).toBe("succeeded");
+    const own = (r: { costMicrousd: number; toolCostMicrousd: number }) =>
+      r.costMicrousd + r.toolCostMicrousd;
+    const done = (await getRun(t.space, child.id))!;
+    expect(done.status).toBe("succeeded");
+    expect(done.costMicrousd).toBeGreaterThan(0);
+    expect(own(done)).toBeLessThan(guessed);
+    // The caller's stored figure and its live meter both end at the helper's final cost.
+    const parent = (await getRun(t.space, sent.runId))!;
+    expect(parent.delegatedCostMicrousd).toBe(own(done));
+    expect(outcome.costMicrousd).toBe(own(parent) + own(done));
+    const events = await t.events(sent.runId);
+    assertRunLog(events);
+    expect(ofType(events, "report")[0]!.report.costMicrousd).toBe(own(parent) + own(done));
+    expect(ofType(events, "delegation.finished")[0]).toMatchObject({
+      state: "succeeded",
+      costMicrousd: own(done),
+    });
+  });
+
   it("shows a helper's approval in the parent's thread, says who asked, and takes the answer there", async () => {
     posted.length = 0;
     const tools = { allowedTools: ["test_post"] };

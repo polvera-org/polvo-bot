@@ -24,6 +24,7 @@ import {
 import type { AutomationDto, AutomationRunDto, BundledAutomationDto, EditorCatalog } from "@polvo/shared";
 import { z } from "zod";
 
+import { creatorOf } from "../../agent-autonomy.js";
 import type { RouteContext, ZApp } from "../../app.js";
 import { automationDto, automationRunDto, graphFromDto, graphToDto } from "../../dto/automation.js";
 import type { AutomationFacts, NodeKindOf } from "../../dto/automation.js";
@@ -184,8 +185,9 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
         throw conflict("This one is set up per repository. Switch it on for a repository in the plugin's settings.", {
           reason: "needs_setup",
         });
-      // Installs the agents and skills it needs too (`bundleDeps`), and the copy switched off.
-      const v = await automations.install(space, offered[0]!.pluginId, offered[0]!.key);
+      // Installs the agents and skills it needs too (`bundleDeps`), and the copy switched off. The
+      // agents it adds follow the installing person's rule for working without asking (#390).
+      const v = await automations.install(space, offered[0]!.pluginId, offered[0]!.key, { by: await creatorOf(req) });
       return reply.code(201).send(await dtoOf(space, v));
     },
   );
@@ -274,7 +276,8 @@ export function automationRoutes(app: ZApp, ctx: RouteContext): void {
       const space = spaceOf(req);
       const v = await automations.updateFromSource(space, req.params.id, {
         force: req.body?.force === true,
-        by: { userId: userOf(req).id },
+        // An agent the update brings back follows the updating person's rule (#390).
+        by: await creatorOf(req),
       });
       return dtoOf(space, v);
     },

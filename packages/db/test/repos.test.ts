@@ -410,12 +410,13 @@ describe.skipIf(!reachable)("repositories", () => {
       expect(await withSpaceDb(S, (db) => markRunRunning(db, r1.run.id))).toBeNull();
     });
 
-    it("delegated cost rolls up to every ancestor", async () => {
-      const ids = await withSpaceTx(S, async (db) => {
+    /** A delegation chain root → … → leaf, `length` runs long. */
+    const delegationChain = (length: number) =>
+      withSpaceTx(S, async (db) => {
         const chain: string[] = [];
         let parentSession = session.id;
         let parentRun: string | null = null;
-        for (let depth = 0; depth < 3; depth++) {
+        for (let depth = 0; depth < length; depth++) {
           const s =
             depth === 0
               ? await createSession(db, { agentId: agent.id, title: "root" })
@@ -440,6 +441,9 @@ describe.skipIf(!reachable)("repositories", () => {
         }
         return chain;
       });
+
+    it("delegated cost rolls up to every ancestor", async () => {
+      const ids = await delegationChain(3);
       const n = await withSpaceDb(S, (db) => addDelegatedCost(db, ids[2]!, 500));
       expect(n).toBe(2);
       const [root, mid, leaf] = await Promise.all(
@@ -452,6 +456,25 @@ describe.skipIf(!reachable)("repositories", () => {
       ]).toEqual([500, 500, 0]);
       expect(leaf!.rootRunId).toBe(ids[0]);
       expect(runSpend(root!)).toBe(500);
+    });
+
+    it("delegated cost never goes below 0 in the database (#366)", async () => {
+      const ids = await delegationChain(3);
+      const delegated = async () =>
+        Promise.all(
+          ids.map(
+            async (id) => (await withSpaceDb(S, (db) => getRun(db, id)))!.delegatedCostMicrousd,
+          ),
+        );
+      // A negative delta on ancestors at 0 leaves them at 0.
+      expect(await withSpaceDb(S, (db) => addDelegatedCost(db, ids[2]!, -300))).toBe(2);
+      expect(await delegated()).toEqual([0, 0, 0]);
+      // Above 0 a negative delta still subtracts, down to 0 and no further.
+      await withSpaceDb(S, (db) => addDelegatedCost(db, ids[2]!, 500));
+      await withSpaceDb(S, (db) => addDelegatedCost(db, ids[1]!, 200));
+      expect(await delegated()).toEqual([700, 500, 0]);
+      await withSpaceDb(S, (db) => addDelegatedCost(db, ids[2]!, -600));
+      expect(await delegated()).toEqual([100, 0, 0]);
     });
 
     it("lastRunCompacted: only the session's newest other run counts", async () => {

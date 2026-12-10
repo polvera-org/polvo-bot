@@ -180,7 +180,15 @@ export function sidePorts(env: Env): SidePorts {
   return ports;
 }
 
-const API_VERSION = "0.4.0";
+const API_VERSION = "0.5.0";
+
+/**
+ * The version /health and /api/about report: the one given (tests), else the one the image was
+ * built as (`POLVO_IMAGE_VERSION`: a pre-release's image is not `API_VERSION`), else `API_VERSION`.
+ */
+export function runningVersion(config: Pick<ApiConfig, "imageVersion">, given?: string): string {
+  return given ?? config.imageVersion ?? API_VERSION;
+}
 
 /**
  * Opens the configured database, migrated. Postgres: the landlord and every space schema first,
@@ -379,10 +387,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const automations = createAutomations({
     kernel: () => kernel,
     log: log.child({ area: "automations" }),
-    bundleDeps: async (space, req) => {
-      const fromCatalog = await market.bundleDeps(space, req);
-      return { agents: await installPluginBundleDeps(kernel, space, req, fromCatalog.agents) };
-    },
+    bundleDeps: async (space, req) => installPluginBundleDeps(kernel, space, req, await market.bundleDeps(space, req)),
     ...opts.automations,
   });
   kernel = createKernel({
@@ -470,9 +475,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       createBundledAgents(
         kernel,
         // Asked by a plugin's tool: a core agent it adds joins the team under the main agent.
-        async (space, key) =>
-          (await market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] }, { forPlugin: true }))
-            .agents[key],
+        (space, key) => market.bundleDeps(space, { pluginId: MARKET_PLUGIN, key, agents: [key], skills: [] }, { forPlugin: true }),
       ),
     );
 
@@ -512,7 +515,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     harnessInstaller,
     harnessLogin,
     harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),
-    version: opts.version ?? API_VERSION,
+    version: runningVersion(config, opts.version),
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);

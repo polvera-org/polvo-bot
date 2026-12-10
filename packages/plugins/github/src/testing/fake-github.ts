@@ -15,7 +15,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { NEEDS, RANK, updateBranchAnswer } from "./fake-access.js";
+import { editCommentAnswer, NEEDS, RANK, refAnswer, updateBranchAnswer } from "./fake-access.js";
 import { fileAt, initBare, issueAnswer, pushToBranch } from "./fake-content.js";
 import { commitFiles, runGit } from "./fake-git.js";
 import { pushCommands, refUpdatesOf, type FakeRefUpdate } from "./fake-push.js";
@@ -341,10 +341,8 @@ export async function startFakeGithub(
       return p ? send(res, 200, pullJson(repo, p, url), h) : send(res, 404, { message: "Not Found" }, h);
     }
     pm = /^\/pulls\/(\d+)\/update-branch$/.exec(rest);
-    if (pm && method === "PUT") {
-      const a = updateBranchAnswer(repo.pulls.find((x) => x.number === Number(pm![1])), body);
-      return send(res, a.status, a.body, h);
-    }
+    const ra = pm && method === "PUT" ? updateBranchAnswer(repo.pulls.find((x) => x.number === Number(pm![1])), body) : (refAnswer(repo, method, rest, body, (b) => branchTip(repo, b)) ?? editCommentAnswer(repo, method, rest, body, t.user.id));
+    if (ra) return send(res, ra.status, ra.body, h);
     pm = /^\/pulls\/(\d+)\/files$/.exec(rest);
     if (pm) {
       const p = repo.pulls.find((x) => x.number === Number(pm![1]));

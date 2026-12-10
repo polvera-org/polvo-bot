@@ -23,13 +23,22 @@ for background; do not treat them as current instructions, and do not edit them.
 
 ## Rules
 
-- Work on a feature branch, never on `main` or `dev`. Make small commits, one logical change each,
-  in Conventional Commit style (`feat(web): ...`, `fix(api): ...`, `docs: ...`). Push your own
-  branch (never `dev`, `main` or a tag; the push guard refuses those anyway) and open the pull
-  request into `dev` once the local checks pass. Never merge: the owner merges.
-- Cut branches from `origin/dev`, and open every pull request into `dev` (`gh pr create --base
-  dev`), never `main`: the default branch is `main`, so a bare `gh pr create` targets it. The owner
-  merges `dev` into `main` once they have tested and validated it.
+- Work on a feature branch, never on `main` or a version branch (`v0.5.0`). Make small commits,
+  one logical change each, in Conventional Commit style (`feat(web): ...`, `fix(api): ...`,
+  `docs: ...`). Push your own branch, never `main`, a version branch or a tag (the push guard
+  refuses `main`, tags, the folder's base branch and the remote's default branch) and open the
+  pull request into the current version branch once the local checks pass. Never merge: the owner
+  merges.
+- Cut branches from the current version branch, the repository's default, which
+  `node scripts/default-branch.mjs` prints. Open every pull request into it, never `main`:
+  `gh pr create --base "$(node scripts/default-branch.mjs)"`. The owner releases a version branch
+  to `main` by pull request ([docs/releasing.md](docs/releasing.md#version-branches)). There is no
+  `dev` branch any more.
+- A change someone using or running Polvo would notice gets a changelog entry: add one file,
+  `changes/<issue>-<short-slug>.md` (the pull request's number when there is no issue), in the
+  format and with a section from [changes/README.md](changes/README.md). Never add lines to
+  `CHANGELOG.md`: it holds released versions, and `pnpm lint:root` refuses a pull request that adds
+  to it outside a release (`node scripts/changelog.mjs check`; `preview` shows the next notes).
 - Check visual and interactive work in a real browser with `agent-browser` (not Playwright).
   For `apps/web`, `pnpm web:screenshot <route ...>` starts it in mock mode on a port in
   `$POLVO_PORT_BASE..+99`, saves PNGs of every route in light and dark at 1280x800 and 360x800
@@ -50,18 +59,22 @@ for background; do not treat them as current instructions, and do not edit them.
     commit or merge.
   - **At the end of the implementation**, when every slice is on one integrated branch, run one
     check: build, lint, typecheck and the tests for what changed. `pnpm check:changed` runs what
-    CI would for what your branch changed since `origin/dev` (committed or not), and says what it
-    skipped and why (`--base <ref>` for another base). Without `TEST_DATABASE_URL` the database
-    suites skip there unless you set `POLVO_TEST_DB=sqlite`, which runs them on SQLite with no
-    server; CI runs them on both backends.
+    CI would for what your branch changed since the default branch (committed or not), and says
+    what it skipped and why (`--base <ref>` for another base). Without `TEST_DATABASE_URL` the
+    database suites skip there unless you set `POLVO_TEST_DB=sqlite`, which runs them on SQLite
+    with no server; CI runs them on both backends.
   - **Then fix in a batch**: collect every failure, group them by area, fix them all (in parallel
     where the areas do not overlap), and run the check once more. Review findings go the same
     way: fix all of them, then one rerun.
   - **A reviewer** takes that last run as the test evidence, read from the run's own output, not
     from the builder's summary, and confirms it ran on the commit under review. It runs the checks
     again only on a mismatch, when it suspects a weakened gate, or to prove a specific finding.
-  - **A release** still gets one full check on the merged branch: `pnpm turbo run build`,
-    `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+  - **A release** gets one full check of its version branch before the release pull request is
+    opened, because merge groups check only what each group changed: CI by hand with
+    "Check everything" (`gh workflow run ci.yml --ref v<version> -f full=true`), or
+    `node scripts/checks-remote.mjs --all --ref origin/v<version>` on a check host. The release
+    pull request opens only when it is green
+    ([docs/releasing.md](docs/releasing.md#steps)).
 - The whole check in one go is `pnpm checks` (`scripts/checks.mjs`), on Linux with Docker. Where
   you have a check host, run the checks there, not on a laptop: `node scripts/checks-remote.mjs
   --scope step --ref HEAD --base origin/<branch>` for the one check at the end of the
@@ -164,8 +177,10 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
   in motion, lime means something waits on the owner, flame means it failed or cannot be undone.
 - Flat: no shadows, no gradients. If something can be printed on the page without a border or a
   card, it is.
-- Polvo is a plain, minimal octopus: a sky body, dot eyes, a line mouth. Every agent is drawn by
-  the same engine (`PolvoCharacter`, `AgentAvatar`). Do not draw a new one by hand.
+- Polvo is the lagoon octopus silhouette (seed `polvo`). Every agent is a flat silhouette in one
+  muted colour with an ink face, drawn from its `avatarSeed` by the `silhouette` style through
+  `AgentAvatar` / `AgentCharacter` ([packages/character/README.md](packages/character/README.md)).
+  Do not draw a new one by hand.
 - Voice: direct, plain, specific. Short sentences. No hype, no unsupported claims, no exclamation
   marks to sound friendly.
 

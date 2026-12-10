@@ -58,8 +58,25 @@ What crabagent cannot enforce in this mode, polvo does:
   needs a key to be there.
 
 After the result the base waits its own default (2 s) before the group is killed: there is no
-sandbox of crabagent's to take down. A computer run is refused, as with the other backends: not
-checked with crabagent yet.
+sandbox of crabagent's to take down.
+
+A computer run (an agent that works without asking, on a server with `POLVO_COMPUTER=on`) is
+taken here, as on Claude Code and Codex (#345). crabagent hands its `bash` and `process_start`
+commands its own environment less the model key variables (Sandcrab v0.3.0,
+`crates/sandcrab-agent/src/acp/host.rs` `model_key_vars`, `crates/sandcrab-guest/src/tools/exec.rs`),
+and changes neither HOME nor PATH. The process gets the engine's env unchanged (`@polvo/acp`'s
+`checkComputerLaunch`: HOME, PATH with the agent's shims first, git, the egress proxy and the
+broker's variables), and starts from the harness root only (`/opt/polvo-harness`, where the recipe
+installs it; a `binaryPath` or `POLVO_CRABAGENT_BIN` elsewhere refuses a computer run). crabagent
+reads nothing in HOME: its state root is `SANDCRAB_HOME`, the run's own. Under the engine's gate
+every request is allowed and noted (`auto_approved`), never asked. Checked against the pinned
+v0.3.0 binary: `test/live/computer.test.ts` (set `CRABAGENT_HOST_SANDBOX_BIN`) runs a real
+`bash` call through a loopback model and reads what the command saw.
+
+A computer run can use the browser: `agent-browser` is the shim in `/opt/polvo/agent/bin`, first on
+the PATH crabagent's commands get ([docs/security.md](../../../docs/security.md#the-browser)).
+`test/live/browser.test.ts` (the same variable, plus the shim installed) has the agent's `bash` open
+a loopback page in one call and screenshot it in the next, and reads the PNG.
 
 ## crabagent's own sandbox (`libkrun`, `docker`)
 
@@ -133,7 +150,8 @@ The template (`template`, default `ts-dev`; `libkrun` and `docker` only) needs t
 | --- | --- |
 | `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
 | `apiKey` | secret: the provider's key |
-| `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-5.4-mini` (OpenAI). Empty: a short list per provider (`src/models.ts`; OpenRouter's is those two) |
+| `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
+| `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
 | `baseUrl` | required for `openai-compatible`; another address for the presets; ignored for `anthropic` |
 | `backend` | Advanced: `polvo` (default), `libkrun` or `docker` |
 | `template` | Sandcrab template, default `ts-dev` (`libkrun`, `docker`) |
@@ -228,10 +246,11 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
 ## The session
 
-- `cwd` is the workdir. `additionalDirectories`: the extra folders, then the agent's memory folder
-  and the shared folder, then the git mirrors (`sessionDirs`). The sandbox sees only these, so
-  without them the links in the checkout (`.polvo/memory/...`) and `git` point nowhere.
-- The mirrors are read-only: `_meta.sandcrab.readOnlyDirectories`.
+- `cwd` is the workdir. `additionalDirectories`: the extra folders, then the skills folder (below),
+  then the agent's memory folder and the shared folder, then the git mirrors (`sessionDirs`). The
+  sandbox sees only these, so without them the links in the checkout (`.polvo/memory/...`) and
+  `git` point nowhere.
+- The mirrors and the skills folder are read-only: `_meta.sandcrab.readOnlyDirectories`.
 - polvo's MCP server is an `http` entry with the bearer token in a header; crabagent calls it from
   its own process, so a sandbox without network still has the app's tools.
 - Instructions go as `systemPrompt` (append), the same on new, resume and load.
@@ -268,8 +287,19 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
   The class is read from `data`, never from words in the message.
 - A computer run is refused: its tools would run in crabagent's sandbox, not in the agent's
-  computer.
-- The agent's skills are not delivered: crabagent has no skill loader.
+  computer. Use the `polvo` backend for one.
+- Skills (#488): crabagent loads none itself yet (sandcrab#38), so the profile sets `@polvo/acp`'s
+  `skills: "index"` (its README, "Skills"). The run's skills are staged as `SKILL.md` folders in
+  `<stateDir>/crabagent-skills/skills/<hash>` (`CRABAGENT_SKILLS_STATE_DIR`), beside
+  `<stateDir>/crabagent`, which the run may write, never inside it. That folder is the host's
+  (2750, files 0640), and it is in `additionalDirectories`, in `_meta.sandcrab.readOnlyDirectories`
+  and in `CRABAGENT_ALLOWED_ROOTS` (`crabagentSkillsRoot`). An index follows the instructions in
+  the `systemPrompt` append, after a `---` line: one line saying to read a skill's `SKILL.md`
+  before using it, then per skill its folder name, the path of its `SKILL.md` and its description
+  on one line, cut at 300 characters (`SKILLS_INDEX_DESCRIPTION_MAX`). Bodies are not inlined. The
+  same skills give the same folder and the same index, so the prompt cache holds across runs. A
+  summary or untrusted run gets neither. `CRABAGENT_SKILLS` in `src/profile.ts` is the one switch
+  to change when crabagent loads skills itself.
 
 ## The key
 
@@ -336,26 +366,108 @@ it.
 
 ## Cost
 
-With `anthropic` crabagent prices the model from its own table: the profile reads the run's cost
-from `usage_update._meta.sandcrab.runCostUsd` (`cost.amount` is the whole session's, which the
-engine must not add twice) and declares `cost: "exact"`, the only kind the base's events can carry;
-it is crabagent's list-price figure, not a bill. For any other provider the profile declares
-`cost: "none"` and the engine estimates. crabagent does price some of their models
-(`openai/gpt-5.4-nano` came with a cost in a live run) and not others, and a harness that declares
-a cost and then reports none for an unpriced model would count as free; so the figure is not read
-for them yet.
+crabagent gives the cost of a run itself for two providers, and the profile reads it from
+`usage_update._meta.sandcrab.runCostUsd` (`cost.amount` is the whole session's, which the engine
+must not add twice) and declares `cost: "exact"`, the only kind the base's events can carry:
+
+- `openrouter`: what OpenRouter says it billed. OpenRouter puts `usage.cost` in the last chunk of
+  every streamed answer, and crabagent takes it over its own price table. polvo's model proxy
+  is meant to pass the answer through unchanged; that `usage.cost` arrives through it has not been
+  seen on a live run yet (below).
+- `anthropic`: crabagent's list-price figure from its own table, not a bill.
+
+crabagent sends `runCostUsd` only while every request of the session has a cost (`costKnown`);
+without one the run has no cost event and the engine estimates it from the tokens below, as it
+does for every other provider (`cost: "none"`). A run that never reached the model (refused before
+it started) costs nothing and stores no tokens.
+
+Where each provider's figure comes from:
+
+| Provider | Run's cost |
+| --- | --- |
+| `openrouter` | what OpenRouter billed (`runCostUsd`); without it, the estimate at the list prices below |
+| `anthropic` | crabagent's own list-price figure (`runCostUsd`); without it, the estimate |
+| `openai`, `opencode` | the engine's estimate from the run's tokens and the model's list price |
+| `openai-compatible` | the engine's estimate at the price in `modelPrices`, else $15 in / $75 out; no list price |
+
+### Prices
+
+The models in `src/models.ts` carry the provider's list price in USD per million tokens, read
+from its public pricing page on 2026-12-08 (`CRABAGENT_PRICED_AT`, `price.pricedAt`); each list
+names its page in a comment. Cache writes are at the shortest cache's price (OpenAI 30 minutes,
+Anthropic 5 minutes).
+
+| Provider | Model | Input | Cache read | Cache write | Output | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| `openai` | `gpt-6.2-sol` | 2.00 | 0.10 | 2.50 | 10.00 | developers.openai.com/api/docs/pricing |
+| `openai` | `gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 | same |
+| `openai` | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 | same |
+| `opencode` | `kimi-k3` | 3.00 | 0.30 | 3.00 | 15.00 | opencode.ai/docs/zen |
+| `openrouter` | `openai/gpt-5.4-nano` | 0.20 | 0.02 | (input) | 1.25 | OpenAI's pricing page |
+| `openrouter` | `anthropic/claude-haiku-5.5` | 0.10 | 0.01 | 0.125 | 0.50 | platform.claude.com/docs/en/about-claude/pricing |
+| `anthropic` | `claude-sonnet-5-5` | 2.00 | 0.10 | 2.50 | 10.00 | same |
+| `anthropic` | `claude-opus-5-5` | 4.00 | 0.20 | 5.00 | 20.00 | same |
+| `anthropic` | `claude-haiku-5-5` | 0.10 | 0.01 | 0.125 | 0.50 | same |
+| `anthropic` | `claude-fable-5-2` | 8.00 | 0.20 | 10.00 | 40.00 | same |
+
+They are the base tier. Known gaps, where the estimate comes in low: OpenAI's models cost twice
+as much for input (1.5 times for output) in a request over 272K input tokens, and Haiku 5.5 five
+times in a request over 100K; the estimate sees the run's tokens, not each request's size. On
+OpenRouter some hosts charge less than the vendor's list price (there the estimate is high, and
+OpenRouter's own figure replaces it whenever it comes).
+
+The owner gives a price for any model in `modelPrices`: it replaces a listed price, and prices an
+id typed in `models` (an OpenAI-compatible server's, a fine-tune). Its `pricedAt` is
+`plugin setting`. A line that does not read as a price, or names a model not in `models`, is not
+used, and health lists it.
+
+A model with neither gets $15 in, $75 out per million tokens (the engine's `FALLBACK_PRICE`,
+packages/engine), with `pricedAt` `no price known`. It carries that price itself, so the engine's
+rule (`priceFor`: the most expensive model of the list) never estimates an unpriced id at a
+cheaper listed neighbour's price. That stays deliberately high: a budget for a model whose price
+polvo does not know stops early rather than late. A run started with no model (`model` null) is
+priced at the dearest model of the list, while crabagent runs the first one.
+
+### Tokens
+
+crabagent answers `session/prompt` with `usage.inputTokens` (the uncached prompt tokens),
+`cachedReadTokens` and `cachedWriteTokens` counted apart, and `outputTokens`. The run stores as
+its input all three (`crabagentUsage`): every token the model read, with the cache reads and
+writes in it passed on as `cacheReadTokens` and `cacheWriteTokens` of the `usage` event. The
+engine's estimate prices those stored tokens at the model's price (Prices above), the cache reads
+and writes at theirs (`cacheReadMicrousdPerMTok`, `cacheWriteMicrousdPerMTok`; the input price
+where the model has none). That total comes at the end of the turn. While the
+run works, each `usage_update` (one per model answer) adds that request's `used` as a `usage`
+delta (`crabagentRequestUsage`): the provider's count of the request and its answer, all of it
+counted as read, since the update does not split the answer out; a compaction's update adds
+nothing. The first one replaces the engine's guess from the context's growth, which read the whole
+context again on every tool call: crabagent runs an answer's calls in parallel, so a research run
+was charged several reads per request, and reached its budget on that (#402). The answer's total
+then replaces the deltas, lower or not, and the run's cost is that of the total's tokens. The
+deltas carry no cache split, so while the run works its requests are priced at the full input
+price: the cost the budget sees errs high until the total comes (sandcrab#55 asks crabagent for
+the split per request). `apps/api/test/crabagent-cost.test.ts` runs one prompt on OpenAI through
+the engine and checks the stored cost against the list price.
+
+### Checked against OpenRouter
+
+Not checked against a live run yet. The fix for #346 is tested only against the fake ACP backend;
+a live OpenRouter run is still to do: its stored tokens and cost, beside OpenRouter's generation
+stats for the same requests, go here once one is.
 
 ## Tests
 
 `pnpm --filter @polvo/plugin-crabagent test`: the harness conformance suite for the default
-provider and for Anthropic, the plugin conformance suite, the launch's exact argv and environment,
-the refusals, the session's folders and allowed roots, hardening, permissions, how a turn ends
-(limits, a full context, model failures by class), compaction, cost, the model-proxy route of
+provider (OpenRouter), for Anthropic and for OpenCode (no cost), the plugin conformance suite, the launch's exact argv and environment,
+the refusals, the session's folders and allowed roots, the skills folder and its index, hardening, permissions, how a turn ends
+(limits, a full context, model failures by class), compaction, cost and tokens, the model-proxy route of
 each routed provider (the key absent from argv, the environment and every run file), the refusals
 where the tools would share the process with a key, and that a launcher bound for harness runs
 never sees the process of crabagent's own sandbox. `test/host-sandbox.test.ts`: the `polvo`
 backend on the run launcher, its argv, environment and per-run state root, the mirrors `ro` in the
-launch spec, the key never in an environment, and the refusals (no run user, no proxy grant).
+launch spec, the key never in an environment, and the refusals (no run user, no proxy grant); a
+computer run: the engine's env unchanged, crabagent from the harness root only, under the gate a
+command allowed and noted without a card, and still refused on `libkrun` and `docker`.
 `test/recipe.test.ts`: the install recipe against archives made in the release's layout (both
 platforms' URLs and folders, an archive or a binary off its pin refused with nothing installed,
 `versionMatches`).
@@ -370,6 +482,12 @@ kit; in the API's tests, the only package that may list a plugin) and `test/live
 also skipped when no test database answers (Postgres through `TEST_DATABASE_URL`, or SQLite with
 `POLVO_TEST_DB=sqlite`). They start real
 sandboxes and spend about ten model requests each.
+
+`test/live/computer.test.ts` is skipped unless `CRABAGENT_HOST_SANDBOX_BIN` names a crabagent
+binary. It spends nothing and starts no sandbox: a loopback stand-in for Anthropic's streaming
+API, given as the model proxy, asks for one `bash` call that prints HOME, PATH, the broker's
+variables, the egress proxy and the key's variable; the test reads the output from the next
+model request.
 
 ## Checked against
 
@@ -477,10 +595,36 @@ same results (health `crabagent 0.3.0, signed in.`; the run ended `ok`). Not che
 `--version` check as the check user (no second uid on that computer: it ran as the caller). aarch64:
 both digests checked through the recipe's own `fetch`; never run.
 
+### A computer run (`polvo` backend, #345)
+
+8 December 2026, the pinned release binary (`crabagent 0.3.0`, x86_64 musl, both digests equal to
+`src/pin.ts`), Linux x86_64, `test/live/computer.test.ts`: a computer run as the engine builds one
+(`asComputerRun`), the run launcher starting crabagent as the caller (no second uid there). The
+`bash` call was allowed by polvo's bridge with no card, and it printed `HOME` = the run's HOME,
+`PATH` = the engine's PATH unchanged (`/opt/polvo/agent/bin` first), `POLVO_BROKER_URL`,
+`POLVO_BROKER_TOKEN_FILE` and `HTTPS_PROXY` as the engine set them, and no `ANTHROPIC_API_KEY`
+(the model proxy's token is not in its commands' environment; a command running as the same user can still read crabagent's own environment, as with every agent CLI). Both model requests carried the token.
+
+### The browser in a computer run (#371)
+
+8 December 2026, the same binary, Linux x86_64 with the agent-browser shim installed in
+`/opt/polvo/agent/bin` (agent-browser 0.45.0, chrome-headless-shell 158, as `deploy/agent/browser.pin`
+pins), `test/live/browser.test.ts`: the loopback model asked for two `bash` calls, both allowed with
+no card. The first printed `command -v agent-browser` = `/opt/polvo/agent/bin/agent-browser` and
+opened a page the test served on 127.0.0.1, then returned while the browser kept running; the
+second read the page's title, wrote `browser-shot.png` in the run's working directory and closed
+the browser. The page was fetched by `HeadlessChrome`, the shim's socket dir was
+`/tmp/ab-<uid>-<slot>` with the run's `POLVO_RUN_SLOT`, mode 0700, and the PNG was the page: over
+80% of its pixels the page's colour, the heading drawn on it. With the browser engine's path
+broken, the shim's refusal came back as the command's error and the test failed. Not checked: a run user (`setpriv`) and the container's
+seccomp profile (the image's build checks those with its own smoke test, #303), a public page
+(#374), a browser left open (#373).
+
 ## Not verified
 
 - The `polvo` backend under a real run user and under `POLVO_ISOLATION=sandcrab`, end to end
-  (#297). The two isolation suites above run in CI's workspace container, not on the computer
+  (#297), computer runs included: `git` and `gh` through the agent's shims and the broker were
+  not run from a crabagent command. The two isolation suites above run in CI's workspace container, not on the computer
   this was written on.
 - The `libkrun` backend, and macOS.
 - A run with a run user (`runAs`): that it can reach Docker or start a libkrun microVM, and who
@@ -502,7 +646,7 @@ both digests checked through the recipe's own `fetch`; never run.
   `/v1/responses` and `/inference/openai/v1/chat/completions` with the key as the bearer, and the
   process's `/proc/<pid>/environ`, stderr and session files held the run's token only. The OpenRouter ids (`openai/gpt-5.4-nano`,
   `anthropic/claude-haiku-5.5`) were checked live by crabagent's gateway probe, not through this
-  plugin; `gpt-5.4-mini` for OpenAI is an example, not checked; `opencode` is built from docs only.
+  plugin; the OpenAI ids are from OpenAI's pricing page, not checked against an account; `opencode` is built from docs only.
 - The cost figures (`cost` is not read for the provider that was run).
 - Health against the real binary: `session/new` starts a sandbox in the background, which the
   check then ends with the process.
@@ -517,6 +661,8 @@ both digests checked through the recipe's own `fetch`; never run.
   source, not provoked in the real one. Nor a run long enough to compact.
 - `CRABAGENT_ALLOWED_ROOTS` refusing a folder: every live run had it set and worked; no run asked
   for a folder outside it.
+- Skills against the real agent: that it lists its skills from the index, reads a `SKILL.md` in
+  the read-only skills folder and follows it. Checked against the scripted agent only.
 - polvo's egress proxy URL carries a user and a password; that crabagent's clients send them was
   not tried.
 - Tools the measured list lacks (`delegate`, proposals, the `permission` tool, tools of plugins

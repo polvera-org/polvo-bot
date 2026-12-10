@@ -13,6 +13,7 @@ import { NotificationsSettings } from "./NotificationsSettings";
 import { SecuritySettings } from "./SecuritySettings";
 import { SettingsHome } from "./SettingsHome";
 import { SpacesSettings } from "./SpacesSettings";
+import { UpdatesSettings } from "./UpdatesSettings";
 import { WorkspacesSettings } from "./WorkspacesSettings";
 
 /**
@@ -27,6 +28,7 @@ export const settingsRoutes: RouteObject[] = [
   { path: "settings/credentials", element: <CredentialsSettings /> },
   { path: "settings/budgets", element: <BudgetSettings /> },
   { path: "settings/about", element: <AboutSettings /> },
+  { path: "settings/updates", element: <UpdatesSettings /> },
   { path: "settings/github", element: <GithubSettings /> },
   { path: "settings/notifications", element: <NotificationsSettings /> },
   { path: "settings/leads", element: <LeadsSettings /> },

@@ -20,6 +20,7 @@ import { DEFERRED_REFUSALS } from "./questions.js";
 import { loopOf, type LoopState } from "./loop.js";
 import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
 import { redactorOf, type Scope } from "./scope.js";
+import { nextMidnight, skippedAt } from "./store.js";
 
 /**
  * - `question`: a `needs_human` thread is open ("Question for you").
@@ -77,6 +78,8 @@ export interface GithubQueueItem {
   draft?: boolean;
   /** `loop`: where the loop stands. */
   loop?: LoopState;
+  /** `loop`: today's review cap for the repo holds the head's review back; tried again from `until` (#451). */
+  dailyCap?: { until: Date };
 }
 
 /** GitHub CI on the PR's head as `gh_prs` keeps it; nothing known when the watch read another head. */
@@ -149,6 +152,24 @@ async function fixPrOpen(s: Scope, repo: string, url: string | null): Promise<bo
 /** The owner took the row's entry off the queue (#153). */
 const dismissed = (r: GhRun | null | undefined): boolean => Boolean(r?.dismissedAt);
 const live = (r: GhRun) => r.state === "queued" || r.state === "running";
+
+/**
+ * Today's review cap held the head back, and nothing has run on the PR since: the trigger tries
+ * the review again after the next local midnight (`REVIEW_RETRIES`). Null otherwise, and for a
+ * review no automation asked for (a tool's, the owner's): the trigger retries only its own rows
+ * (`retryDue`), so nothing tries it again. A fork's pull request never gets here (`githubQueue`).
+ */
+function cappedReview(f: PrFacts, timezone: string): { until: Date } | null {
+  if (f.runs.some(live)) return null;
+  const done = f.runs.find((r) => r.reason !== "duplicate");
+  const capped =
+    done?.kind === "review" &&
+    done.state === "skipped" &&
+    done.reason === "daily_cap" &&
+    done.headSha === f.pr.headSha &&
+    done.automationId !== null;
+  return capped ? { until: nextMidnight(skippedAt(done), timezone) } : null;
+}
 /** The later of two times, either possibly unset. */
 const latest = (a: Date | null, b: Date | null): Date | null => (a && b ? (a > b ? a : b) : a ?? b);
 
@@ -222,8 +243,9 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
     const liveRun = f.runs.find(live);
     const anchor = liveRun ?? f.runs.find((r) => r.reason !== "duplicate") ?? f.runs[0]!;
     const newer = suppressedAt === null || anchor.createdAt > suppressedAt;
+    const capped = cappedReview(f, s.space.timezone);
     if (liveRun || (!dismissed(anchor) && newer))
-      out.push({ ...base(f, anchor, anchor.createdAt), kind: "loop", id: anchor.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions), ci: ciOfPr(f.pr) });
+      out.push({ ...base(f, anchor, anchor.createdAt), kind: "loop", id: anchor.id, url: f.pr.url, loop: loopOf(f.pr, f.runs, f.questions), ci: ciOfPr(f.pr), ...(capped ? { dailyCap: capped } : {}) });
   }
   return out;
 }

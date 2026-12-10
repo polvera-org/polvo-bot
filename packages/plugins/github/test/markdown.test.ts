@@ -24,6 +24,7 @@ import {
   CI_CHECKS,
   diffIndex,
   fixCommitMessage,
+  fixMarker as fixMarkerOf,
   fixTitle,
   POLVO_MARKER_RE,
 } from "../src/markdown.js";
@@ -190,6 +191,9 @@ describe("no product name on GitHub (#234)", () => {
       buildFixPr({ ...fix, checks: { kind: "none" }, stopped: "The fix was not added." }),
       buildFixReply({ fixPrNumber: 4, draft: true, ledgerId: ID }),
       buildFixReply({ fixPrNumber: null, draft: false, ledgerId: ID }),
+      buildFixReply({ fixPrNumber: 4, draft: false, ledgerId: ID, into: { branch: "v0.5.0", held: "a version branch", findings: [minor], redact: same } }),
+      buildFixReply({ fixPrNumber: null, draft: false, ledgerId: ID, into: { branch: "v0.5.0", held: "the default branch", findings: [minor], redact: same } }),
+      buildFixPr({ ...fix, checks: { kind: "ci" }, into: { branch: "v0.5.0", held: "a version branch" } }),
       buildReady({
         fixed: 1,
         decisions: 0,
@@ -717,5 +721,23 @@ describe("the layout", () => {
     expect(text).toContain("Rename it.\n\n</details>\n\n**Decisions**\n- A fatal error before the `get_state` answer does not stop `run()`: Chose a guard over a rewrite because it is local.\n");
     // One finding reads in place, with no fold.
     expect(buildFixPr({ prNumber: 3, reviewUrl: null, findings: [minor], checks: { kind: "none" }, ledgerId: ID, redact: same })).not.toContain("<details>");
+  });
+
+  // #226: a head the loop may not push to gets a fix PR into it, and the reviewed PR is told why.
+  it("a fix PR into a held head: the reply names the head, why, the fix PR and each finding", () => {
+    const into = { branch: "v0.5.0", held: "a version branch", findings: [minor, { ...minor, title: "Second `one`", path: null, line: null }], redact: same };
+    const reply = buildFixReply({ fixPrNumber: 12, draft: false, ledgerId: ID, into });
+    expect(reply).toContain("[auto-fix] does not push to `v0.5.0`, this pull request's branch: it is a version branch. It opened #12 into `v0.5.0`");
+    expect(reply).toContain("Merging it adds them to this pull request.");
+    expect(reply).toContain("| Severity | Finding | Where |");
+    expect(reply).toContain("the whole pull request");
+    expect(reply).toContain(fixMarkerOf(ID));
+    expect(buildFixReply({ fixPrNumber: 12, draft: true, ledgerId: ID, into })).toContain("opened #12 as a draft into `v0.5.0`");
+    expect(buildFixReply({ fixPrNumber: null, draft: false, ledgerId: ID, into })).toContain("the pull request into `v0.5.0` could not be opened.");
+    // A branch name is host text from GitHub: one line of inline code, no backtick breaks out.
+    const odd = buildFixReply({ fixPrNumber: 12, draft: false, ledgerId: ID, into: { ...into, branch: "v1`x\nmore" } });
+    expect(odd).not.toContain("v1`x");
+    const body = buildFixPr({ prNumber: 1, reviewUrl: null, findings: [minor], checks: { kind: "ci" }, ledgerId: ID, redact: same, into: { branch: "v0.5.0", held: "the default branch" } });
+    expect(body).toContain("This pull request goes into `v0.5.0`, the branch of #1, which is the default branch: [auto-fix] does not push to it.");
   });
 });

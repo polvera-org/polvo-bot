@@ -43,6 +43,8 @@ export interface GithubQueueItem {
   ci?: GithubCi;
   draft?: boolean;
   loop?: GithubLoop;
+  /** `loop`: today's review cap for the repo holds the head's review back; tried again from `until` (#451). */
+  dailyCap?: { until: Date };
 }
 
 /**
@@ -88,18 +90,23 @@ const plainReason = (reason: string | null): string => {
   return words ? words[0]!.toUpperCase() + words.slice(1) : "";
 };
 
+/** A loop whose review today's cap held back (the plugin's `dailyCap`): it waits on midnight. */
+export const DAILY_CAP_WAIT_WORDS = "Midnight: today's reviews for this repo are used";
+export const DAILY_CAP_ASKS =
+  "Today's reviews for this repo are used, so this pull request is reviewed after midnight. To review more pull requests a day, raise Reviews a day for the repo in Settings › GitHub.";
+
 /** What a loop held on CI it cannot read waits on: the owner, who alone can let the token read it. */
 const WAIT_UNREAD_WORDS = "You: Polvo cannot read GitHub CI";
 
 /** `unread`: CI on the head could not be read (the plugin's `unknown`). */
-function loopDetails(l: GithubLoop | undefined, unread = false): { label: string; value: string }[] {
+function loopDetails(l: GithubLoop | undefined, unread = false, capped = false): { label: string; value: string }[] {
   if (!l) return [];
   const of = (n: number | null) => (n === null ? "" : ` of ${n}`);
   // The stop's own sentence. Its reason is a code for the ledger, shown (in plain words) only
   // when the run left no sentence.
   const stop = l.lastStop ? (l.lastStop.message ?? plainReason(l.lastStop.reason)) : "";
   return [
-    { label: "Waiting on", value: unread && l.waitingOn === "ci" ? WAIT_UNREAD_WORDS : WAIT_WORDS[l.waitingOn] },
+    { label: "Waiting on", value: capped ? DAILY_CAP_WAIT_WORDS : unread && l.waitingOn === "ci" ? WAIT_UNREAD_WORDS : WAIT_WORDS[l.waitingOn] },
     { label: "Round", value: `${l.round.used}${of(l.round.of)}` },
     ...(l.tries ? [{ label: "Try", value: `${l.tries.k}${of(l.tries.of)}` }] : []),
     ...detail("CI", l.ci),
@@ -244,6 +251,14 @@ const heldUnread = (i: GithubQueueItem): boolean => i.loop?.waitingOn === "ci" &
 const heldForActions = (i: GithubQueueItem): boolean =>
   heldUnread(i) && !!i.ci?.unread.some((u) => u.source === "workflow runs" && u.needs === "actions");
 
+/** What a `loop` entry asks: why it stopped, what holds it on CI, or that it is under way. */
+function loopAsks(i: GithubQueueItem, stopped: boolean): string {
+  if (stopped) return stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null);
+  if (heldForActions(i)) return LOOP_NEEDS_ACTIONS_WORDS;
+  if (heldUnread(i)) return LOOP_CI_UNREAD_WORDS;
+  return i.dailyCap ? DAILY_CAP_ASKS : "Polvo is still working on this pull request. Nothing to do yet.";
+}
+
 /** What each kind is called, says and shows. */
 function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details" | "problem"> {
   const pr = [{ label: "Pull request", value: i.prUrl }];
@@ -266,8 +281,10 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
         asks: passes
           ? "Your answers wait for a fix that could not start yet. Polvo starts it again by itself once that passes."
           : "Your answers wait for a fix that will not start: the fix rounds of this pull request are used.",
-        details: [{ label: "Answers", value: String(i.count ?? 0) }, ...detail("Why", i.message), repo, ...pr],
-        problem: `Answered, not started: ${i.message ?? "the fix was refused"}`,
+        // The title says it did not start; the problem says why, once (no "Why" fact beside it, #386).
+        details: [{ label: "Answers", value: String(i.count ?? 0) }, repo, ...pr],
+        // `||`, not `??`: an empty reason still marks the entry as stuck (the web app tests `problem` by truthiness).
+        problem: i.message || "The fix was refused.",
       };
     }
     case "ready":
@@ -315,14 +332,8 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
       const stopped = i.loop?.waitingOn === "owner";
       return {
         title: stopped ? `Stopped: ${i.prTitle}` : heldUnread(i) ? `Waiting on you: ${i.prTitle}` : `In the loop: ${i.prTitle}`,
-        asks: stopped
-          ? stopWords(i.loop?.lastStop?.reason ?? null, i.loop?.ci ?? null)
-          : heldForActions(i)
-            ? LOOP_NEEDS_ACTIONS_WORDS
-            : heldUnread(i)
-              ? LOOP_CI_UNREAD_WORDS
-              : "Polvo is still working on this pull request. Nothing to do yet.",
-        details: [...loopDetails(i.loop, i.ci?.state === "unknown"), repo, ...pr],
+        asks: loopAsks(i, stopped),
+        details: [...loopDetails(i.loop, i.ci?.state === "unknown", i.dailyCap !== undefined), repo, ...pr],
         problem: null,
       };
     }
@@ -360,6 +371,7 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     actions: actionsOf(i, waiting, retry !== null),
     ...(i.kind === "question" && i.question ? { question: i.question } : {}),
     ...(retry ? { retry } : {}),
+    ...(i.kind === "loop" && i.dailyCap ? { dailyCap: i.dailyCap } : {}),
     link: i.automationId && i.automationRunId ? `/automations/${i.automationId}/runs/${i.automationRunId}` : "/settings/github",
     url: i.url,
     blocking: false,

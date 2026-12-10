@@ -1,12 +1,16 @@
 // The permission bridge, in its decision order (design §4.3), without a process: options picked by
 // kind only, never "always"; polvo's granted tools pass; summary, untrusted and read runs refuse;
 // control files refuse; `unasked` runs allow and record; the rest asks the owner.
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { answerPermission } from "../src/bridge.js";
+import { answerPermission, landsAt, unaskedCallProblem } from "../src/bridge.js";
 import { createEventState } from "../src/events.js";
 import { answerFor, unasked, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, fakePermissions, testOptions, type FakePermissions } from "./support.js";
@@ -39,13 +43,14 @@ async function ask(o: {
   permissions?: FakePermissions | null;
   over?: Partial<AcpPluginOptions>;
   ready?: () => boolean;
+  profile?: AcpProfile;
 }) {
   const permissions = o.permissions === undefined ? fakePermissions() : o.permissions;
   const state = createEventState();
   const answer = await answerPermission({
     params: { sessionId: "s", toolCall: o.toolCall, options: o.options ?? ALL },
     state,
-    profile: TEST_PROFILE,
+    profile: o.profile ?? TEST_PROFILE,
     req: req(o.request),
     options: testOptions({ permissions, ...o.over }),
     ...(o.ready ? { ready: o.ready } : {}),
@@ -308,6 +313,94 @@ describe("the agent's own memory folder", () => {
     }
   });
 
+  // #449: the rule compares where a path lands with where the folders are, links followed.
+  describe("links, followed", () => {
+    const root = mkdtempSync(join(tmpdir(), "polvo-acp-449-"));
+    afterAll(() => rmSync(root, { recursive: true, force: true }));
+    const work = join(root, "work");
+    const home = join(root, "home");
+    const mem = join(root, "mem");
+    const shared = join(root, "shared");
+    for (const d of [join(work, "src"), home, join(mem, "notes"), shared]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(work, "src", "app.ts"), "");
+    writeFileSync(join(mem, "MEMORY.md"), "");
+    symlinkSync(join(work, "src", "app.ts"), join(mem, "x.md"));
+    symlinkSync(join("..", "work", "src", "app.ts"), join(mem, "rel.md"));
+    symlinkSync("x.md", join(mem, "chain.md"));
+    symlinkSync(join(work, "src"), join(mem, "sub"));
+    symlinkSync(join(mem, "nope.md"), join(mem, "later.md"));
+    symlinkSync(join(work, "src", "new.ts"), join(mem, "new.md"));
+    symlinkSync("MEMORY.md", join(mem, "same.md"));
+    symlinkSync(join(shared, "a.md"), join(mem, "to-shared.md"));
+    symlinkSync(".", join(mem, "self"));
+    // The whole tree again under a linked path, as a checkout or a mount may name it.
+    symlinkSync(root, join(home, "via"));
+    const at = { workdir: work, home, memoryDir: mem, knowledgeDir: shared };
+    const write = (path: string) => ({
+      toolCallId: "l1",
+      kind: "edit",
+      title: `Write ${path}`,
+      locations: [{ path }],
+      rawInput: { file_path: path, content: "x" },
+    });
+
+    it.each([
+      ["a memory file that links to a file of the checkout", write(join(mem, "x.md"))],
+      ["a memory file that links out by a relative link", write(join(mem, "rel.md"))],
+      ["a memory file that links out through a chain of links", write(join(mem, "chain.md"))],
+      ["a file under a memory folder that links into the checkout", write(join(mem, "sub", "app.ts"))],
+      ["a new file under a memory folder that links into the checkout", write(join(mem, "sub", "made.ts"))],
+      ["a memory link to a checkout file not made yet", write(join(mem, "new.md"))],
+      // The kernel walks sub first, so this lands in work/x.md; lexically it is mem/x.md.
+      ["a .. after a memory link into the checkout", write(`${mem}/sub/../MEMORY.md`)],
+      ["a relative path to a memory link", write(join("..", "mem", "x.md"))],
+      ["a memory file that links out, the folder named through a linked path", write(join(home, "via", "mem", "x.md"))],
+      ["a link that lands on the memory folder itself", { toolCallId: "l2", kind: "delete", title: "Delete", locations: [{ path: join(mem, "self") }] }],
+    ])("%s is asked", async (_name, toolCall) => {
+      const { answer, permissions } = await ask({ toolCall, request: at });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toHaveLength(1);
+    });
+
+    it("a memory link that loops is refused, never allowed unasked", async () => {
+      symlinkSync("loop-b.md", join(mem, "loop-a.md"));
+      symlinkSync("loop-a.md", join(mem, "loop-b.md"));
+      const { answer, permissions, state } = await ask({ toolCall: write(join(mem, "loop-a.md")), request: at });
+      expect(answer).toEqual(REJECT);
+      expect(permissions!.asked).toEqual([]);
+      expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
+    });
+
+    it.each([
+      ["an ordinary memory file", write(join(mem, "MEMORY.md")), at],
+      ["a memory file not made yet", write(join(mem, "notes", "b.md")), at],
+      ["a memory link to another memory file", write(join(mem, "same.md")), at],
+      ["a memory link to a memory file not made yet", write(join(mem, "later.md")), at],
+      ["a memory link into the shared folder", write(join(mem, "to-shared.md")), at],
+      ["a relative path to an ordinary memory file", write(join("..", "mem", "MEMORY.md")), at],
+      [
+        "an ordinary memory file, the folder under a linked path",
+        write(join(home, "via", "mem", "MEMORY.md")),
+        { ...at, memoryDir: join(home, "via", "mem") },
+      ],
+      [
+        "a memory file not made yet, the folder under a linked path",
+        write(join(home, "via", "mem", "notes", "c.md")),
+        { ...at, memoryDir: join(home, "via", "mem") },
+      ],
+      [
+        "a file of a memory folder not made yet, under a linked path",
+        write(join(home, "via", "fresh", "MEMORY.md")),
+        { ...at, memoryDir: join(home, "via", "fresh") },
+      ],
+    ])("%s is allowed without a question", async (_name, toolCall, request) => {
+      const { answer, permissions } = await ask({ toolCall, request });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+      expect(permissions!.allowedLog).toEqual([]);
+    });
+  });
+
   // Review S1: the rule fails closed. Every path the request names, at any depth, must be inside.
   const failClosed: [string, Record<string, unknown>][] = [
     [
@@ -477,7 +570,7 @@ describe("the agent's own memory folder", () => {
       edit(["/w/a.md"], { rawInput: { diff: "@@ -1 +1 @@\n-a\n+b\n+++ b/.testagent/x\n" } }),
       edit(["/w/a.md"], { rawInput: { diffPath: "/w/.testagent/x" } }),
       edit(["/w/a.md"], { rawInput: { output_body_file: "/w/.testagent/x" } }),
-      { toolCallId: "b2", kind: "execute", title: "Run", rawInput: { command: ["sh", "-c", "cat .testagent/config.toml"] } },
+      { toolCallId: "b2", kind: "execute", title: "Run", rawInput: { command: ["sh", "-c", "cat a > .testagent/config.toml"] } },
       { toolCallId: "b3", kind: "execute", title: "Run", rawInput: { CommandLine: "rm -rf .claude", Cwd: "/w" } },
       { toolCallId: "b4", kind: "execute", title: "Run", rawInput: { command: "ls", cwd: "/w/.testagent" } },
       { toolCallId: "b5", kind: "search", title: "Find", rawInput: { pattern: "**/.claude/*" } },
@@ -506,5 +599,391 @@ describe("unasked", () => {
     expect(unasked(req(user), testOptions(), TEST_PROFILE)).toBe(false);
     expect(unasked(req(user), o, { ...TEST_PROFILE, proxyEnv: () => ({}) })).toBe(false);
     expect(unasked(req({ autonomy: true }), testOptions(), TEST_PROFILE)).toBe(true);
+  });
+});
+
+// #365: a command that only reads may name a control file in its text (a search pattern, a folder
+// it lists); a file change is judged by its paths, never its text or title. Writes, moves and
+// deletes of a control file are refused as before.
+describe("control file names in a read-only command or a change's text", () => {
+  const MEM = "/mem/agent";
+  const CT = ".testagent";
+  const CL = `.${"claude"}`;
+  const run = (rawInput: Record<string, unknown>, title = "Run") => ({ toolCallId: "r1", kind: "execute", title, rawInput });
+
+  it.each([
+    ["a grep for the names", run({ command: `grep -rn "\\${CT}\\|\\${CL}\\|\\.pi" /opt/pi/dist` })],
+    ["agy's CommandLine, titled with it", run({ CommandLine: `grep -rn ${CT} /w`, Cwd: "/w" }, `grep -rn ${CT} /w`)],
+    ["a title quoting the command", run({ command: `ls -la ${CT}/skills`, description: "list" }, `\`ls -la ${CT}/skills\``)],
+    ["Codex's argv through a shell", run({ command: ["bash", "-lc", `find . -name '${CL}' -type d | head`], cwd: "/w" })],
+    ["an argv of the reader itself", run({ command: ["cat", `${CT}/config.toml`] })],
+    ["a pipeline with stderr dropped", run({ command: `grep -rln ${CT} . 2>/dev/null | wc -l` })],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("a run working without asking allows it and records it", async () => {
+    const { answer, permissions } = await ask({ toolCall: run({ command: `grep -rn "\\${CT}" /w` }), request: { autonomy: true } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it.each([
+    ["a redirect into it", run({ command: `echo '{}' > ${CT}/hooks.json` })],
+    ["an append into it", run({ command: `grep -rn x . >> ${CL}/settings.json` })],
+    ["a move into it", run({ command: `mv hooks.json ${CT}/hooks.json` })],
+    ["a copy into it", run({ command: `cp a ${CL}/settings.json` })],
+    ["a delete", run({ CommandLine: `rm -rf ${CT}` })],
+    ["find deleting", run({ command: `find ${CT} -delete` })],
+    ["find running a program", run({ command: `find ${CT} -name x -exec rm {} +` })],
+    ["a reader piped into a writer", run({ command: `cat a | tee ${CT}/x` })],
+    ["a substitution", run({ command: `grep $(rm -rf ${CT}) a` })],
+    ["a shell argv that writes", run({ command: ["sh", "-c", `cat a > ${CT}/x`] })],
+    ["a read-only command under a title that names a control file otherwise", run({ command: "ls" }, `rm -rf ${CT}`)],
+    ["a read-only command beside a second command field that writes", run({ command: `ls ${CT}`, CommandLine: `rm -rf ${CT}` })],
+    ["a read-only command in a control folder", run({ command: "grep -rn x .", cwd: `/w/${CT}` })],
+    ["a read-only command with a control file in another field", run({ command: "grep -rn x .", env: { F: `${CT}/x` } })],
+    ["a read-only command whose argv word is also its control cwd", run({ command: ["cat", `/w/${CT}`], cwd: `/w/${CT}` })],
+    ["a direct argv whose quote words would hide find deleting", run({ command: ["find", CT, "'", "-delete", "-o", "-name", "'"] })],
+    ["a direct argv of rg running a program", run({ command: ["rg", `--hostname-bin=${CT}/x`, "--hyperlink-format=default", "x", "."] })],
+    ["a nested command field that writes", run({ command: "ls", options: { command: `rm -rf ${CT}` } })],
+    ["a read-only command given only as the title", { toolCallId: "r2", kind: "execute", title: `grep -rn ${CT} .` }],
+  ])("%s is refused without asking", async (_name, toolCall) => {
+    const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("a read-only command naming the run's folder is still refused", async () => {
+    const r = req();
+    const permissions = fakePermissions();
+    const answer = await answerPermission({
+      params: { toolCall: run({ command: `cat ${r.runDir}/x` }), options: ALL },
+      state: createEventState(),
+      profile: TEST_PROFILE,
+      req: r,
+      options: testOptions({ permissions }),
+    });
+    expect(answer).toEqual(REJECT);
+    expect(permissions.asked).toEqual([]);
+  });
+
+  const AGY_LIKE: AcpProfile = { ...TEST_PROFILE, textKeys: ["Target", "Replacement"] };
+  const agyEdit = (path: string, over: Record<string, unknown> = {}) => ({
+    toolCallId: "e1",
+    kind: "edit",
+    title: `File ${path}`,
+    locations: [{ path }],
+    rawInput: { Path: path, Target: "old line", Replacement: `pi reads skills from ${CT}/skills too` },
+    args: { Path: path, Target: "old line", Replacement: `pi reads skills from ${CT}/skills too` },
+    ...over,
+  });
+
+  it("an edit of the memory notes whose text names a control file is allowed without a question", async () => {
+    for (const toolCall of [
+      agyEdit(`${MEM}/MEMORY.md`),
+      agyEdit(`${MEM}/MEMORY.md`, { rawInput: { Path: `${MEM}/MEMORY.md`, Target: `see ${CT}/skills`, Replacement: "x" } }),
+      agyEdit(`${MEM}/MEMORY.md`, { title: `File ${MEM}/MEMORY.md: note where ${CT}/skills is` }),
+      agyEdit(`${MEM}/MEMORY.md`, { kind: "edit", rawInput: { Content: `pi: ${CT}/skills, ${CL}/`, Path: `${MEM}/MEMORY.md`, toolSummary: `note ${CT}` } }),
+    ]) {
+      const { answer, permissions } = await ask({ toolCall, profile: AGY_LIKE, request: { memoryDir: MEM } });
+      expect(answer).toEqual(ALLOW);
+      expect(permissions!.asked).toEqual([]);
+    }
+  });
+
+  it("outside the memory folder such an edit is asked, not refused", async () => {
+    const { answer, permissions } = await ask({ toolCall: agyEdit("/w/notes.md"), profile: AGY_LIKE, request: { memoryDir: MEM } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("without the profile's text keys the same edit is refused (they are what makes it text)", async () => {
+    const { answer, permissions } = await ask({ toolCall: agyEdit(`${MEM}/MEMORY.md`), request: { memoryDir: MEM } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+  });
+
+  it.each([
+    ["an edit whose Path is one", agyEdit(`/w/${CT}/hooks.json`)],
+    ["an edit inside the memory folder whose Path is one", agyEdit(`${MEM}/${CT}/hooks.json`)],
+    ["a write whose path is one, with no locations", { toolCallId: "e2", kind: "edit", title: "Write", rawInput: { file_path: `${CL}/settings.json`, content: "{}" } }],
+    ["a delete of one", { toolCallId: "e3", kind: "delete", title: "Delete", locations: [{ path: `/w/${CT}` }] }],
+    ["a move into one", { toolCallId: "e4", kind: "move", title: "Move", locations: [{ path: "/w/hooks.json" }], rawInput: { source: "/w/hooks.json", destination: `/w/${CT}/hooks.json` } }],
+    ["a move by an unknown key", { toolCallId: "e5", kind: "move", title: "Move", locations: [{ path: "/w/a" }], rawInput: { new_name: `${CT}` } }],
+    ["a change whose only path is its title", { toolCallId: "e6", kind: "edit", title: `Write ${CT}/hooks.json` }],
+    ["a change whose title is the same control path as its location", { toolCallId: "e7", kind: "edit", title: `/w/${CT}/hooks.json`, locations: [{ path: `/w/${CT}/hooks.json` }] }],
+    ["a change whose title is the same control path as its raw path", agyEdit(`/w/${CT}/x`, { title: `/w/${CT}/x`, locations: [] })],
+    ["a change naming one under a key that is not text", agyEdit(`${MEM}/MEMORY.md`, { rawInput: { Path: `${MEM}/MEMORY.md`, Other: `${CT}/hooks.json` } })],
+  ])("%s is still refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall, profile: AGY_LIKE, request: { memoryDir: MEM, autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+  });
+});
+
+// #387: a command may carry a control file's name as the text of a known text option (a comment's
+// body, a commit's message) without being refused for it; every other word of it is still read,
+// so writes, moves and deletes of a control file are refused as before.
+describe("control file names in a command's text arguments", () => {
+  const CT = ".testagent";
+  const CL = `.${"claude"}`;
+  // As Claude's adapter sends a Bash call: the command quoted in the title, a description beside it.
+  const bash = (command: string | string[], title = `\`${String(command)}\``) => ({
+    toolCallId: "b1",
+    kind: "execute",
+    title,
+    rawInput: { command, description: "Comment on the pull request" },
+  });
+
+  it.each([
+    ["a comment body", bash(`gh pr comment 387 --body "Fixed: commands naming ${CL}/ or ${CT}/hooks.json are no longer refused."`)],
+    ["a body over several lines", bash(`gh pr comment 387 --body 'Before:\n  touch ${CL}/x (refused)\nAfter: the same.'`)],
+    ["a title and a body", bash(`gh issue create --title "${CL} folder" --body '${CT}'`)],
+    ["a commit message", bash(`git add -A && git commit -m "acp: let text name ${CL}/"`)],
+    ["Codex's argv through a shell", bash(["bash", "-lc", `gh pr comment 1 -b '${CT}'`])],
+    ["a direct argv", bash(["gh", "pr", "comment", "1", "--body", `${CL}/settings.json`])],
+    ["a title that only describes the command", bash(`gh pr comment 1 --body '${CL}'`, "Comment on #1")],
+    ["a commit message after `-am`", bash(`git commit -am "acp: let text name ${CL}/"`)],
+    // Claude Code's own forms for a commit and a pull request: a quoted heredoc expands nothing.
+    [
+      "Claude's heredoc commit",
+      bash(`git add -A && git commit -m "$(cat <<'EOF'\nfix(acp): skip ${CL}/ in text\n\nCo-Authored-By: Claude <noreply@example.com>\nEOF\n)"`),
+    ],
+    [
+      "Claude's heredoc pull request",
+      bash(`gh pr create --base v1 --title "acp: ${CL} in text" --body "$(cat <<'EOF'\n## Summary\n- \`${CT}/hooks.json\` $(x)\nEOF\n)"`),
+    ],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  it("a run working without asking allows it and records it", async () => {
+    const { answer, permissions } = await ask({ toolCall: bash(`gh pr comment 1 --body "${CL}"`), request: { autonomy: true } });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it.each([
+    ["a body beside a redirect into it", bash(`gh pr comment 1 --body x > ${CL}/settings.json`)],
+    ["a redirect into it right after a body option", bash(`gh pr comment 1 --body > ${CL}/settings.json x`)],
+    ["a body read from a file in it", bash(`gh pr comment 1 --body-file ${CL}/x`)],
+    ["a body before a delete", bash(`gh pr comment 1 --body ok && rm -rf ${CL}`)],
+    ["a body before a move into it", bash(`gh pr comment 1 --body ok; mv a ${CT}/hooks.json`)],
+    ["a body piped into a write", bash(`gh pr comment 1 --body ok | tee ${CL}/x`)],
+    ["a substitution in the body", bash(`gh pr comment 1 --body "$(rm -rf ${CL})"`)],
+    ["a backquote in the body", bash(`gh pr comment 1 --body "\`rm -rf ${CT}\`"`)],
+    ["a body option after `--`", bash(`gh pr comment 1 -- --body ${CL}`)],
+    ["a text option of another program", bash(`cp --body ${CL}/x a`)],
+    ["a program by a path", bash(`./gh pr comment 1 --body ${CL}`)],
+    ["a commit of a file in it", bash(`git commit -m x ${CL}/settings.json`)],
+    ["a shell argv that writes", bash(["sh", "-c", `gh pr comment 1 --body x > ${CT}/x`])],
+    ["a direct argv that deletes", bash(["rm", "-rf", CL])],
+    ["a body in a control cwd", { ...bash(`gh pr comment 1 --body x`), rawInput: { command: "gh pr comment 1 --body x", cwd: `/w/${CT}` } }],
+    ["a body beside a second command field that writes", { ...bash("gh pr comment 1 --body x"), rawInput: { command: `gh pr comment 1 --body ${CL}`, CommandLine: `rm -rf ${CL}` } }],
+    ["a title naming it beside a command that does not quote it", bash(`gh pr comment 1 --body x`, `rm -rf ${CL}`)],
+    // A value attached to a short option, quoted or escaped, is read on its own.
+    ["a quoted attached output file", bash(`curl -o'${CL}/settings.json' u`)],
+    ["a quoted attached target folder", bash(`cp -t'${CL}/' a`)],
+    ["a double-quoted attached folder", bash(`tar -xf x.tar -C"${CL}"`)],
+    ["an escaped attached output file", bash(`curl -o\\${CL}/settings.json u`)],
+    ["an attached output file in a direct argv", bash(["curl", `-o${CT}/hooks.json`, "u"])],
+    // A `gh` alias or extension gives `-b` any meaning.
+    ["a body option of an unknown gh subcommand", bash(`gh w -b ${CL}/settings.json`)],
+    ["a branch option of gh pr checkout", bash(`gh pr checkout 1 -b ${CT}`)],
+    // A heredoc anywhere but a text option's value is not read as text.
+    ["a heredoc given to an unknown gh subcommand", bash(`gh w -b "$(cat <<'EOF'\n${CL}/settings.json\nEOF\n)"`)],
+    ["commands after a heredoc's delimiter", bash(`git commit -m "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`)],
+    ["commands after a body line that ends the substitution", bash(`gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"\nrm -rf ${CL}\nEOF\n)"`)],
+    ["a commit cluster whose letter takes a value", bash(`git commit -um ${CL}/settings.json`)],
+  ])("%s is refused without asking", async (_name, toolCall) => {
+    const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+});
+
+// #446: a file change is judged by where it lands, its target resolved against the session's
+// folder with `..` folded and links followed, never by its text. A link into a control folder from
+// an ordinary-looking name is refused like the folder itself.
+describe("a file change's target, resolved", () => {
+  const CT = ".testagent";
+  const CL = `.${"claude"}`;
+  const root = mkdtempSync(join(tmpdir(), "polvo-acp-446-"));
+  afterAll(() => {
+    chmodSync(join(root, "work", "shut"), 0o755);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const work = join(root, "work");
+  const home = join(root, "home");
+  mkdirSync(join(work, CL, "hooks"), { recursive: true });
+  mkdirSync(join(work, CT));
+  mkdirSync(join(work, "docs"));
+  mkdirSync(join(home, CL), { recursive: true });
+  mkdirSync(join(work, "shut"), { mode: 0o755 });
+  symlinkSync(join("..", CL), join(work, "docs", "cfg"));
+  symlinkSync(join(work, CT), join(work, "docs", "agent"));
+  symlinkSync(join(CL, "settings.json"), join(work, "notes.md"));
+  symlinkSync("notes.md", join(work, "notes2.md"));
+  symlinkSync(join(home, CL), join(home, "cfg"));
+  symlinkSync("loop-b", join(work, "loop-a"));
+  symlinkSync("loop-a", join(work, "loop-b"));
+  symlinkSync(join(work, "docs"), join(work, "plain"));
+  symlinkSync(join("..", CL, "hooks"), join(work, "docs", "hooks"));
+  symlinkSync(join(CL, "settings.json"), join(work, "shut", "x.md"));
+  // A link into the folder at the top, and one to an ordinary folder that has no such link.
+  symlinkSync(CL, join(work, "lnk"));
+  mkdirSync(join(work, "docs", "sub"));
+  symlinkSync(join(work, "docs", "sub"), join(work, "deep"));
+  chmodSync(join(work, "shut"), 0o000);
+  const at = { workdir: work, home, autonomy: true };
+  const write = (path: string, content = "{}") => ({
+    toolCallId: "w1",
+    kind: "edit",
+    title: `Write ${path}`,
+    locations: [{ path }],
+    rawInput: { file_path: path, content },
+  });
+
+  it.each([
+    ["a write through a linked folder", write(join(work, "docs", "cfg", "settings.json"))],
+    ["a relative write through a linked folder", write("docs/cfg/settings.json")],
+    ["a write through a link to a profile's control folder", write("docs/agent/hooks.json")],
+    ["a write to a link that points into it, its file not made yet", write("notes.md")],
+    ["a write through a chain of links", write(join(work, "notes2.md"))],
+    ["a write by .. from an ordinary folder", write("docs/../" + CL + "/settings.json")],
+    ["a write by .. through a link", write("plain/../" + CL + "/settings.json")],
+    // The link is followed before the `..`, as on open: lexically this is docs/settings.json.
+    ["a write by .. after a link into it", write("docs/hooks/../settings.json")],
+    ["a write through a link in the home folder", write("~/cfg/settings.json")],
+    // A missing part, then `..`, then a link (review of #446): the link is still followed.
+    ["a write by .. from a missing folder through a link", write("nope/../lnk/settings.json")],
+    ["a write by .. from a missing folder inside a folder through a link", write("docs/nope/../cfg/settings.json")],
+    ["a write by .. from two missing folders through a link", write("nope/more/../../lnk/settings.json")],
+    // The kernel lands in docs/lnk (absent); a tool that folds `..` first writes through lnk.
+    ["a write by .. after a link elsewhere, folded first", write("deep/../lnk/settings.json")],
+    // macOS's default file system ignores case: the upper-case spelling is the same folder.
+    ["a write to the folder spelt in upper case", write(`${CL.toUpperCase()}/settings.json`)],
+    ["a write to a profile's control folder spelt in upper case", write(`docs/../${CT.toUpperCase()}/hooks.json`)],
+    ["a delete through a linked folder", { toolCallId: "d1", kind: "delete", title: "Delete", locations: [{ path: "docs/cfg" }] }],
+    ["a move into a linked folder", { toolCallId: "m1", kind: "move", title: "Move", locations: [{ path: "a.md" }], rawInput: { source: "a.md", destination: "docs/cfg/a.md" } }],
+  ])("%s is refused without asking", async (_name, toolCall) => {
+    const { answer, permissions, state } = await ask({ toolCall, request: at });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("a write through links that loop is refused", async () => {
+    const { answer, permissions, state } = await ask({ toolCall: write("loop-a/x.md"), request: at });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
+  });
+
+  // Root reads any folder, so only another user meets the closed one.
+  it.skipIf(process.getuid?.() === 0)("a write where polvo cannot follow the folder is refused", async () => {
+    const { answer, permissions, state } = await ask({ toolCall: write("shut/x.md"), request: at });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
+  });
+
+  it("a folder polvo may not read stops the walk, whoever runs the tests", () => {
+    const shut = (code: string, at = join(work, "docs")) => ({
+      lstat: (p: string) => {
+        if (p === at) throw Object.assign(new Error(code), { code });
+        return lstatSync(p);
+      },
+      readlink: (p: string) => readlinkSync(p),
+    });
+    expect(landsAt("docs/x.md", work, home, shut("EACCES"))).toBeNull();
+    expect(landsAt("docs/x.md", work, home, shut("ELOOP"))).toBeNull();
+    expect(landsAt("docs/x.md", work, home, shut("ENOENT"))).toBe(join(work, "docs", "x.md"));
+    // A `..` back out of a missing folder into one polvo may no longer read: its second look fails.
+    let looks = 0;
+    const later = { ...shut("EACCES", ""), lstat: (p: string) => (p === work && ++looks === 2 ? shut("EACCES", p).lstat(p) : lstatSync(p)) };
+    expect(landsAt("nope/../x.md", work, home, later)).toBeNull();
+    expect(looks).toBe(2);
+  });
+
+  it("a .. back out of a missing folder follows links again", () => {
+    expect(landsAt("docs/nope/../cfg/settings.json", work, home)).toBe(join(work, CL, "settings.json"));
+    expect(landsAt("nope/../lnk/settings.json", work, home)).toBe(join(work, CL, "settings.json"));
+    expect(landsAt("nope/../../x.md", work, home)).toBe(join(root, "x.md"));
+  });
+
+  it("a write through a link into the run folder is refused", async () => {
+    const r = req({ ...at });
+    symlinkSync(r.runDir, join(work, "run-link"));
+    const state = createEventState();
+    const answer = await answerPermission({
+      params: { sessionId: "s", toolCall: write("run-link/x"), options: ALL },
+      state,
+      profile: TEST_PROFILE,
+      req: r,
+      options: testOptions({ permissions: fakePermissions() }),
+    });
+    expect(answer).toEqual(REJECT);
+    expect(state.deniedLast).toMatch(/run folder/);
+  });
+
+  it.each([
+    ["a page whose text names the control folders", write("docs/agents.md", `Claude reads ${CL}/settings.json; we keep ${CT}/ too.`)],
+    ["a relative edit whose old and new text name them", { ...write("docs/agents.md"), rawInput: { file_path: "docs/agents.md", old_string: `${CL}/`, new_string: `${CT}/` } }],
+    ["a write through a link to an ordinary folder", write("plain/agents.md", `see ${CL}/`)],
+    ["a write to a file whose name only starts like one", write(`docs/${CL}-notes.md`)],
+    ["a write by .. from a missing folder to an ordinary file", write("nope/../docs/agents.md")],
+  ])("%s is allowed", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall, request: at });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  // Antigravity's edit: the file in `Path`, its text in `Content`, `Target` and `Replacement`.
+  const AGY_LIKE: AcpProfile = { ...TEST_PROFILE, textKeys: ["Target", "Replacement"] };
+  const agyEdit = (path: string) => {
+    const input = { Path: path, Content: `Claude reads ${CL}/settings.json`, Target: `${CL}/`, Replacement: `${CT}/hooks.json` };
+    return { toolCallId: "g1", kind: "edit", title: `File ${path}`, locations: [{ path }], rawInput: input, args: input };
+  };
+
+  it("an Antigravity edit whose text names the folder is allowed", async () => {
+    const { answer, permissions } = await ask({ toolCall: agyEdit("docs/agents.md"), request: at, profile: AGY_LIKE });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.allowedLog).toHaveLength(1);
+  });
+
+  it("an Antigravity edit whose target lands in the folder is refused", async () => {
+    const { answer, permissions, state } = await ask({ toolCall: agyEdit("docs/cfg/settings.json"), request: at, profile: AGY_LIKE });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.allowedLog).toEqual([]);
+    expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("an agent that writes without asking is stopped for a reported write into Claude's folder", () => {
+    const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
+    const view = (path: string) => ({ toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path }] });
+    expect(unaskedCallProblem(profile, req(at), view(`${CL}/settings.json`))).toMatch(new RegExp(`touched \\${CL}/`));
+    expect(unaskedCallProblem(profile, req(at), view("docs/cfg/settings.json"))).toMatch(/which can start programs/);
+    expect(unaskedCallProblem(profile, req(at), view("nope/../lnk/hooks/x.sh"))).toMatch(/which can start programs/);
+  });
+
+  it("an agent that writes without asking is stopped for a reported write through a link", () => {
+    const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
+    const view = (path: string) => ({ toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path }] });
+    expect(unaskedCallProblem(profile, req(at), view("docs/agent/hooks.json"))).toMatch(/which can start programs/);
+    expect(unaskedCallProblem(profile, req(at), view(join(work, "docs", "agents.md")))).toBeNull();
   });
 });

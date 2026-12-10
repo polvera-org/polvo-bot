@@ -153,6 +153,139 @@ boundary, scopes services to one space, and records failures, so a broken plugin
 app down. None of that stops a malicious plugin: it could import `node:fs` or open a socket.
 Install only plugins you would run as the `polvo` user. See [Writing a plugin](writing-a-plugin.md).
 
+## Keys granted to an agent
+
+A key saved under **Settings › Keys & logins** and ticked for an agent (AGT-5) reaches that agent's
+runs as a credential id on the run's grants, never as a value. **An agent never reads a granted
+key**: no run holds it, in its environment or on disk, under any name, and there is no setting
+that would let one (owner's decision, 2026-12-08). A run uses a granted key in two ways only:
+
+- **polvo's own tools.** A plugin tool whose credential slot holds it (`CredentialStore.checkGrant`
+  and `toolSecrets`), `search_web` and `ask_web` for a Tavily or OpenRouter key
+  ([web-tools.md](web-tools.md#keys)), and a voice call's talker for an OpenRouter key.
+- **The credential proxy, for an inference key** (#330): an OpenRouter or OpenAI key, below.
+
+A run started after the grant has it; a run already working keeps the grants it started with. A
+helper or child gets only what both it and its lead may use ([orchestration.md](orchestration.md)).
+The environment is built from nothing (`buildHarnessEnv`), and the agent's process can read and
+print its own environment, so a key there would reach the transcript, which no secret may
+([coding-standards.md](coding-standards.md#secrets)). `packages/engine/test/runs/granted-keys.test.ts`
+pins that the key's value is in no part of a run's request. The Keys & logins screen and the agent
+editor say the same.
+
+Two things are not grants. A harness plugin's own key (Claude Code, Cursor and the others) is the
+plugin's, whoever is ticked; [the model proxy](#s-01-the-model-proxy) says how it reaches a run. The
+GitHub token of a computer run is lent one command at a time by
+[the broker](#the-github-token-sealed-lent-per-command). A key saved for any other website has no
+tool that uses it yet, so ticking agents for it gives them nothing (#383).
+
+### The credential proxy: an inference key used, never held
+
+An agent's own code (an SDK, a script, `curl`) can call OpenRouter or OpenAI with a key granted to
+it. polvo attaches the key host-side; the run holds a per-run token instead.
+
+**Which keys.** A key that belongs to no plugin, whose secret is one header value (`api_key`,
+`bearer`, `token`; never a user name and password), and whose every allowed domain lies inside one
+provider's hosts, with at least one plain name (`matchCredentialProxyProvider`, the provider table
+`CREDENTIAL_PROXY_SPECS` in `packages/base/src/credential-proxy.ts`):
+
+| Provider | Hosts a key may name | Env a run gets |
+| --- | --- | --- |
+| OpenRouter | `openrouter.ai`, `*.openrouter.ai` | `OPENROUTER_BASE_URL`, `OPENROUTER_API_BASE`, `OPENROUTER_API_KEY` |
+| OpenAI | `api.openai.com` | `OPENAI_BASE_URL`, `OPENAI_API_BASE`, `OPENAI_API_KEY` |
+
+Proxy settings (`config.proxy`) are saved on such a key only: for any other key the API answers
+400, and a key with settings keeps its provider's domains or drops the settings in the same change
+(#406). A change of a key's secret, domains or proxy settings writes a `credential.updated` audit
+row (the names of the fields and the domains, never the secret) in the transaction that saves it.
+
+The base URL variables hold `http://127.0.0.1:4423/cred/<grantId>/v1` (a second allowed domain:
+`/cred/<grantId>/@<host>/v1`), on the model proxy's listener. `<grantId>` is 16 random hex
+characters, never the key's row id. The key variable holds a `polvo-cred-<64 hex>` token bound to
+that grant id. The agent's prompt gets one line per proxied key: its name, domains and variables.
+
+**Which runs.** Computer runs and standard runs, for keys explicitly granted to the agent, and on
+standard runs with the network off too: the loopback proxy is then the only way out, and only to
+the key's domains and routes (owner's decision, 2026-12-08). Never an untrusted run, a short ask,
+a key granted to nobody, or a plugin's key. One key per provider: with two granted, the run gets
+the one changed last. A helper gets the keys of its own grant (what it and its caller may both
+use), with tokens of its own, never its caller's. A harness that needs a variable for itself keeps
+it (`Harness.reservedEnv`), and the provider is then left out of that run, env and prompt: Codex
+runs get no `OPENAI_*` (Codex brings its own OpenAI sign-in); a crabagent run on the `polvo`
+backend gets none of its own active provider's key variable, and on its own sandbox (`libkrun`,
+`docker`) none at all, as its commands run where the host's loopback is not. pi runs get both
+(#417): pi's gate removes every model key variable from its commands' env, but keeps
+`OPENROUTER_API_KEY` and `OPENAI_API_KEY` when one holds exactly a `polvo-cred-<64 hex>` token
+(`isCredentialProxyToken`); pi's own credential is never such a token and never in its env (#367).
+The proxy changes nothing in `carriesRawCredential`: a proxy token is not a credential.
+
+**What the proxy checks, on every request.**
+
+1. The grant id and its token, together (SHA-256 and a constant-time compare). A path with `..`,
+   `%2e`, `%2f`, `\` or NUL, or an absolute URI, is refused. `Host` and `X-Forwarded-*` are ignored.
+2. The key, live: `CredentialStore.withProxyAuth` re-reads the row before it decrypts and refuses a
+   plugin's key, a key that is not one header value, and a host the key's `allowedHosts` no longer
+   names. A domain the owner removes on Keys & logins stops working at the next request.
+3. The route. Account and billing paths are refused with 403 whatever the key's settings list
+   (OpenRouter `/v1/keys`, `/v1/credits`, `/v1/auth`, `/v1/key`, `/v1/organization`,
+   `/v1/activity`, `/v1/guardrails`, `/v1/workspaces`, also under `/api`; OpenAI
+   `/v1/organization`, `/v1/projects`, `/v1/admin`, `/v1/api_keys`, `/v1/users`, `/v1/invites`,
+   `/v1/files`, `/v1/fine_tuning`, `/dashboard`). Then the key's own `allowedRoutes`, or the
+   provider's defaults: `METHOD /path` exactly, or `METHOD /prefix/*` below a prefix of at least
+   two segments (`/v1/*` is refused when saved).
+4. The caps, per key and run: requests per run (default 200, at most 2,000), per minute (default
+   60, at most 600), 8 at a time, bodies up to 32 MiB, and for OpenRouter an optional spend cap per
+   run (none by default: the run's own budget bounds it; see below for an answer whose cost could
+   not be read). The owner sets them
+   under **Domains & limits** on Keys & logins (`config.proxy` of the credential). A key whose saved
+   settings are not of that shape is not offered to the run at all.
+
+   **The spend cap is soft.** An answer's price is known only when it ends, and the cap is checked
+   when a request comes in, so the requests already in flight (up to 8) can each take the run past
+   it by one answer's cost. Once spend reaches the cap, or once an answer's cost could not be read
+   while the run or the key has a cap (below), the key refuses further requests for that run (429
+   `budget_exceeded`). For a hard limit, set one on the key at the provider as well.
+5. The upstream: `https` only, the name resolved once, every answer public (`checkAddress`), the
+   connection made to the address checked. The client's credential headers are dropped and
+   `Authorization: Bearer <key>` is set. A 3xx answer is passed back, never followed, so the key is
+   never sent to a redirect's target.
+
+**Spend and audit.** For OpenRouter the proxy asks for an uncompressed answer and reads
+`usage.cost` from the JSON or the SSE stream (`Accept-Encoding: identity` upstream, whatever the
+run's client asks for); the cost goes to the run's meter as tool spend
+(`runs.tool_cost_microusd`), so the run's cap and the weekly space and agent budgets count it as it
+happens. A successful answer whose cost could not be read (sent compressed anyway, JSON over
+4 MiB, cut at the 5-minute silence limit or before its end) is logged with `costMicrousd: null`,
+never 0, and the run's chat says once per key that its spend may be higher than shown. A cap can
+no longer be kept through that key, so when the run has a finite cap (a pay-per-use harness) or the
+key has its own spend cap, the key then refuses further requests for the rest of that run (429
+`budget_exceeded`), and the chat line says it stopped. With no cap at all (a subscription harness's
+run and a key without one) there is nothing to keep: the key goes on, bounded by its request caps
+(200 a run, 60 a minute by default), and the chat line says so. A refusal,
+or an answer read whole with no usage in it (a model list), costs nothing. OpenAI answers carry no
+price: requests are bounded by the caps and by the owner's budget on the OpenAI project. Every decision, allowed or refused, is a `run_egress` row; the first use of a
+key per run and host is one `credential.proxy_use` audit row. Logs carry metadata, never a body or
+header value. The redactor masks `polvo-cred-<64 hex>` in transcripts and logs.
+
+**At the run's end** (or on a refusal, an error, a fresh-chat retry) its grants are revoked: their
+tokens are refused at once and the run's side of what is in flight is closed. An OpenRouter answer
+already asked for is still read for its cost, for at most 30 seconds
+(`CREDENTIAL_REVOKE_GRACE_MS`), then cut, its cost unknown; the run's end waits for that before its
+cost is stored, so the answer's price lands on the run. Closing the proxy (the app shutting down)
+cuts those answers at once, their cost unknown. A retry gets fresh tokens. The grants are revoked
+from the moment they are issued, whatever then fails; as a backstop, a grant nobody revoked stops
+24 hours after it was issued (`CREDENTIAL_GRANT_MAX_LIFETIME_MS`; the engine has no longest run to
+take instead), and a run still going then gets 401 from the key, never the key.
+`POLVO_MODEL_PROXY=off` turns off only the harnesses' model proxy (S-01); the listener still starts
+and serves `/cred/…`. If the listener cannot start, a run gets no proxied key: it never falls back
+to the key itself.
+
+**What stays open.** While a run is active, code in it can spend through a granted key up to the
+key's caps and the run's budget, on the key's allowed routes. Another run of the same space can
+read that run's `polvo-cred-` token while both are active, like its model proxy token
+([One space, no secrets beside it](#one-space-no-secrets-beside-it)). Neither can take the key
+itself, or use it after the run.
+
 ## S-01: the model proxy
 
 **The problem.** A harness CLI needs the owner's Claude credential. In the child's environment,
@@ -196,11 +329,43 @@ fails, set `POLVO_MODEL_PROXY=off`, restart, and report which route or status fa
 ### Who has it on
 
 **Work without asking** is a per-agent switch (`agents.autonomy`); only the space's owner changes
-it, and every change is in the audit log. It is on by default for a new agent the owner makes and
-for a core catalog agent with direct chat when it is first added. A plugin's own agents are added with it off.
-GitHub's runs use the core agents Vero (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and those untrusted runs never
-work without asking. A bundle update never writes the switch, and existing agents were not changed when the
-default moved (2026-11-23). A member's new agent starts with it off.
+it, and every change is in the audit log. Agents work without asking by default: every agent the
+space's owner creates starts with it on where its harness allows it, whether made in the editor,
+added from the Market, made by setup or kept as a copy on an update (`autonomyByDefault` in
+`apps/api/src/agent-autonomy.ts`, audited as the owner's). A member's new agent starts with it off,
+as does a copy of an agent that is off.
+
+A core catalog agent that comes in as something else's need follows the same rule, with the person
+whose act brought it (`by` on `bundleDeps` in `apps/api/src/market/service.ts`, #390). The audit
+row is written in the transaction that creates the agent.
+
+| What brings the agent | Whose act | Work without asking |
+| --- | --- | --- |
+| Installing a routine (Routines, or the Market adding one) | the person installing it | on for the owner, off for a member |
+| A routine that asks the main agent, in a space with none: the catalog lead | the person installing it | on for the owner, off for a member |
+| Updating or resetting a routine that needs an agent the space lacks | the person updating | on for the owner, off for a member |
+| Switching a plugin on that installs its routines (`installOnEnable`) | the person switching it | on for the owner, off for a member |
+| GitHub's per-repository switches and their reset (owner only) | the owner | on |
+| GitHub's review tool asking for Vero (`BundledAgents.ensure`) | none: the owner switched GitHub on | on, no audit row (`unattendedAutonomy`) |
+| Any of these with no person behind it | none | off |
+
+A plugin's own agent (the Research plugin's editor) that a routine's install, update or a plugin
+switch brings starts off, whoever acted; added from the Market, it follows the Market's rule.
+GitHub's runs use the core agents Vero (`core/wren`, reviews) and Ayan (`core/bram`, fixes), and
+those untrusted runs never work without asking, whatever the switch says. A bundle update never
+writes the switch, and existing agents were not changed when the default moved (2026-11-23) or
+widened to every creation path (#372, #390).
+
+Why on by default is safe: the switch only asks. A run skips its harness's prompts only when every
+condition of the run's gate holds (below): the boot self-test proved the host's walls in this
+process, the run works as the space's own run user inside the workspace container, its folders
+are inside the data folder, it reaches its model through the per-run model proxy grant (Codex and
+Antigravity: or the space's own sign-in, with the warning below), and it is not an untrusted run. Anything the gate cannot prove makes the run ask as usual. What it can reach
+is this space's files on this server and what its folders' network setting lets out; a run that
+would hold a sign-in or key is not started beside it. Spending limits and polvo's own approvals
+still apply (a pull request opens without asking only where its folder allows it,
+[below](#open-pull-requests-without-asking)). Its deny rules hold only in part (a shell command
+gets past them), and the nightly backup is how files come back.
 
 It is the one switch for every harness. The switch may be on when the agent's harness is Claude
 Code, Codex, Antigravity or "polvo picks". It is refused for an agent pinned to a harness without
@@ -317,10 +482,13 @@ The engine README has the full table of which run starts beside which.
 **What stays open.** Same-user processes can still read each other's memory and files in general.
 A run that works without asking, on any harness, can read the space's own Codex and Antigravity
 sign-ins and saved keys whenever they are in a run's reach (the exception above). While another run
-of the same space is active, it can also read three of that run's tokens:
+of the same space is active, it can also read these tokens of that run:
 
 - its per-run model proxy token (`ANTHROPIC_AUTH_TOKEN`): it can call the model on the owner's
   account through that run's grant;
+- its per-run credential proxy tokens (`polvo-cred-…` in `OPENROUTER_API_KEY` or `OPENAI_API_KEY`):
+  it can call that provider through that run's grant, within the key's domains, routes and caps
+  ([the credential proxy](#the-credential-proxy-an-inference-key-used-never-held));
 - its egress token (in `HTTPS_PROXY`): it gets that run's network setting, even when its own
   folders have the network off;
 - its polvo tool token (in `claude-mcp.json` in that run's folder, mode 0600 but readable by the
@@ -358,6 +526,19 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    every condition of [the gate above](#work-without-asking-one-space-no-secrets-beside-it),
    after the space's run-env claim. A computer run is an autonomous run for `createRunEnvGuard`,
    through the same one claim.
+
+   Which harnesses take the run the gate gives:
+
+   | Harness | Computer run |
+   | --- | --- |
+   | Claude Code, Codex, Antigravity | yes |
+   | crabagent, `polvo` backend (the default) | yes: its commands get its environment less the model key variables ([README](../packages/plugins/crabagent/README.md)) |
+   | crabagent, `libkrun` or `docker` backend | refused: its commands would run in crabagent's own sandbox |
+   | pi | yes, through the model proxy only (without it the provider key would be in its commands' env, so the run is refused): launched with the engine's env unchanged and checked like an ACP harness (`checkComputerLaunch`); the folder pi puts first on its commands' PATH is the host's, empty and read-only to the run. pi reads `AGENTS.md`/`CLAUDE.md` from every folder above the workdir, so a `~/AGENTS.md` a run plants in the computer's HOME reaches later runs' prompts, like any file left in HOME such as `~/.gitconfig` ([README](../packages/plugins/pi/README.md#computer-runs-345)) |
+   | Cursor | cannot work without asking, so never gets one |
+
+   A refused computer run is not run as anything else: an agent that works without asking on a
+   harness that refuses one cannot use that harness while `POLVO_COMPUTER=on`.
 5. **The computer self-test passed** in this API process (four lines, below): the launcher's
    `computer` capability, read at each decision like `isolation` above, and never ok while
    `isolation` is not.
@@ -432,6 +613,30 @@ run's details in the chat show a **Network** section (hosts reached, with counts
 why); **Settings › Security** lists the space's hosts of the last 1 to 30 days (7 by default), with a
 filter for refused (`GET /api/space/egress?days=7`, `GET /api/runs/:id/egress`).
 
+### The browser
+
+A computer run can drive a headless browser: `agent-browser`, first on PATH as the shim
+`/opt/polvo/agent/bin/agent-browser` ([deploy/agent/README.md](../deploy/agent/README.md)), runs as
+the run user with the run's HOME, and keeps its socket in `/tmp/ab-<uid>-<run id>` (from
+`POLVO_RUN_ID`; outside a run, `/tmp/ab-<uid>-<slot>`), refused unless it is a real dir (no symlink)
+of the run user with mode exactly 0700; it is never tightened. Chrome's own sandbox is off
+(`--no-sandbox`: the container's seccomp profile refuses the namespaces it needs), so the run's OS
+user, its folders and its network are the wall, as for every other command. Pages outside loopback
+go through the egress proxy with the same rules and log: Chrome answers the proxy's `407` with the
+run's proxy credentials (seen against the real proxy; a public page end to end is #374). The shim is
+on every computer run's PATH, whatever the harness. crabagent (`polvo` backend) and pi are checked
+with a live test each: the agent's `bash` opens a loopback page in one call, then screenshots it and
+closes the browser in the next (#371). A browser the agent leaves open ends with the run (#373):
+once the run token is revoked, the engine, as the run user, runs `agent-browser close --all` in the
+run's socket dir, stops what is left of this run's daemon session (the whole session, once one of
+its processes has the run's socket dir in its environment), and removes the dir, before the slot is
+free for the next run (`closeRunBrowser`). Runs of one space share a run user, so a pid file naming
+another run's daemon stops nothing (#400). A `delegate` helper shares its caller's browser, which is
+closed at the caller's end. The run user's sweep stays the backstop, for example when a run set
+`AGENT_BROWSER_SOCKET_DIR` or `POLVO_RUN_ID` itself, when a Chrome's daemon and pid file are both
+gone, when no process of the session still has the run's socket dir in its environment, or when the
+engine stopped mid-run.
+
 ### The rules layer is guidance, not a wall
 
 Two root-owned pieces in `/opt/polvo/agent` ([deploy/agent/README.md](../deploy/agent/README.md))
@@ -492,7 +697,8 @@ Also accepted:
 3. From the compose folder, `docker compose up -d` for the whole project.
 4. Run `polvo verify`. The "Agent's computer" group must say `passed`.
 5. In the agent's settings (Advanced), check that **Work without asking** is on (the default for
-   new agents). Its runs must be on Claude Code, Codex or Antigravity: pinned, or picked by polvo.
+   new agents). Its runs must be on Claude Code, Codex, Antigravity, crabagent (its default
+   `polvo` backend) or pi: pinned, or picked by polvo.
    Codex and Antigravity get it on the space's own sign-in or a saved key only, and their agent
    can then read that sign-in (the warning under the switch).
 6. Optional: in the Slack plugin's settings, list the Slack member ids that may start computer
@@ -608,6 +814,13 @@ run user (`POLVO_ISOLATION=none`) the run is refused.
   is in it. A command can still read what the environment holds (the run's token, the egress
   proxy's per-run credentials); they reach this run's grants only, as for every agent CLI.
 - **No flag the mode would ignore.** No `--template`, `--network`, `--env` or backend is passed.
+- **A computer run** gets the engine's environment unchanged, and crabagent hands it to its
+  commands less the model key variables: HOME, PATH with the agent's shims first, git, the egress
+  proxy and the broker's variables, as Claude Code's commands get them. crabagent starts from the
+  harness root only, and reads nothing in the computer's HOME (its state root is the run's own).
+  Its file tools stay limited to the agent's folders; a command running as the same user can
+  still read crabagent's own environment, including the run's model proxy token, as with every
+  agent CLI.
 
 ## Agent memory
 
@@ -635,9 +848,12 @@ run that read outside content from writing memory.
 **Codex and Antigravity write memory without asking.** An edit or delete whose every path is inside
 the agent's folder or `_shared/` is allowed with no card (`packages/acp/src/bridge.ts`). The rule
 fails closed: it reads every path the request names, at any depth, and asks for a move, a rename or
-a path it cannot resolve. It is lexical: a link inside a memory folder is not followed, so a link
-`_shared/x` pointing elsewhere would let a write to `_shared/x/file` through unasked. Planting such
-a link needs a shell as the space's user, which can write the target itself. Accepted.
+a path it cannot resolve. Each path must be inside the folder both as written and where it lands
+once its links are followed (#449), so a link `_shared/x` pointing into the checkout makes a write
+to `_shared/x/file` a change like any other, and it is asked. The links are read when the request
+comes: a link the agent swaps after the answer is not seen, and a hard link or a mount cannot be
+seen by walking a path. Planting either needs a shell as the space's user, which can write the
+target itself. Accepted.
 
 **Not covered.** The changes of a run that touched only `_shared/` show no line under the turn
 (they are in the history). Inside a space, the separation between agents' folders holds for the
@@ -1208,16 +1424,19 @@ The workflow is `.github/workflows/ci.yml`. It assumes the author of a pull requ
 - **No `pull_request_target`, `workflow_run` or `issue_comment`**: none of the events that run
   with the base branch's rights on someone else's input.
 - **Pinned.** Every action is pinned by full commit SHA and the Postgres image by digest.
-  Dependabot proposes updates monthly, in one PR into `dev`.
+  Dependabot proposes updates monthly, in one PR into the default branch (the current version
+  branch).
 - **Caches are scoped by ref.** A PR's turbo and pnpm caches belong to its own merge ref, so
-  `dev` and `main` cannot restore a cache a PR wrote.
+  a version branch and `main` cannot restore a cache a PR wrote.
 - **A same-repo PR runs its own `ci.yml`**, including any `permissions:` it asks for. What stops
   an agent PR from rewriting CI is that **Polvo's GitHub token must not have the Workflows
   permission** (the engine also refuses `.github/` in a fix). Keep it that way.
 - **A PR can still make CI pass by weakening a check** (scripts, `turbo.json`, vitest configs,
   test helpers). CI lists those files in the job summary with a warning, before any PR code runs;
   the review, Polvo's and the owner's, is the control.
-- **No branch protection** on the Free plan: a red PR can still be merged.
+- **Rulesets, with bypass.** `ci ok` is required on `main` and the integration branch, and `main`
+  changes only by pull request; organisation admins, the maintainers' roles and some named accounts can bypass them, so
+  a red PR can still be merged by someone who chooses to.
 - **A pushed branch runs the existing workflows** with whatever secrets they use. With the
   agent's computer on, an agent pushes branches itself.
 
