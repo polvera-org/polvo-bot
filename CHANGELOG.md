@@ -1,5 +1,360 @@
 # Changelog
 
+## 0.5.0 (2026-12-10)
+
+Polvo updates itself from Settings › Updates, and every change to the next version is built as a
+signed pre-release you can test there first. crabagent and pi become daily drivers: they take the
+agent's computer, drive the browser and get their skills, with costs that add up. Agents work
+without asking by default on every way one is made, and they use the OpenRouter and OpenAI keys
+granted to them through polvo's proxy without ever holding the key.
+
+Upgrading from 0.4.0: `sudo polvo upgrade` finds this release by itself; from then on, Settings ›
+Updates does it from the app. A server already on a 0.5.0 pre-release updates forward to this
+release the same way. Backups now keep the database and the user data, not agent homes and
+build output; `polvo backup --full` keeps the whole data folder, for a move to another machine.
+Existing agents keep their Work without asking setting.
+
+### Server install
+
+- **Backups hold the database and the user data, not build output.** `polvo backup`, and the
+  backup `polvo upgrade` takes first, now archive the database plus agents' memory, published
+  pages, `policy/`, `harness-state/`, `known_hosts`, the scratch folders (without the
+  `node_modules`, `target`, `.cache`, `.npm`, `.venv` and `__pycache__` in them) and the chats'
+  attachments in checkouts. Agent homes (build folders, caches, downloads, the CLIs' sign-ins and
+  conversations), the rest of the checkouts and the mirrors are left out: on a large install that
+  was many gigabytes and minutes per upgrade, and those stay only on the install. `polvo restore`
+  of such a backup puts the database and that data back and leaves the rest of the data folder as
+  it is, so going back after a failed upgrade still returns the database to before the migration;
+  the folders of spaces the restored database does not have move to a folder only root can open.
+  `polvo backup --full` keeps the whole data folder, as before, for a move to another machine. A
+  `restore.sh` from before this change refuses the new kind of backup instead of emptying the
+  data folder (#342).
+- **Update from the app.** Settings › Updates shows this install's version, the newest official
+  release and, on a server install with the `polvo-update` helper, updates to it after a confirm:
+  the page follows the steps, the restart, and says how it ended (updated, did not start, or went
+  back by itself, with the backup's name and the log). Under Advanced, "Show pre-releases" lists
+  each version branch's newest build for testing, behind a warning. Only the install's owner sees
+  it (`GET/POST /api/instance/update`, `GET /api/instance/update/prereleases`). An install without
+  the helper gets the `sudo polvo upgrade` command to run on the server instead.
+- **Pre-releases of the next version.** Every change to a version branch (`v0.5.0`) is built,
+  tested and signed as a pre-release, `prerelease-<version>` on GitHub with images tagged
+  `<version>` (`0.5.0-pre.<N>.g<commit>`), by the new `.github/workflows/prerelease.yml`; the newest
+  5 per branch are kept. `sudo polvo upgrade --branch v0.5.0 [--sha <commit>]` installs one, with
+  the same backup, checks and rollback as a release, except that its signature must be checked
+  (`gh` 2.49 or newer on the server); from a pre-release, an older version is
+  refused (exit 14) and the way back is the backup. A server on 0.4.0 switches once by running the
+  build's own `install.sh`. `polvo upgrade` now ends with its own exit codes: 12 rolled back, 13
+  no such build, 14 forward only (a rollback was 1).
+- **The server side of updates from the app.** A server install puts the `polvo-update` systemd
+  units in place: when a request is written to `/var/lib/polvo/ops/upgrade/request`,
+  `polvo update-request` runs the upgrade as root and reports its progress in
+  `/var/lib/polvo-update/status.json`, read-only in the container. The app's update screen that
+  writes the request comes in a later change; until then a request is written by hand. Not
+  installed when `/var/lib/polvo-update` is on another filesystem than `/var/lib/polvo`.
+  `/api/about` names the build (`build`, the commit) and reports a pre-release's version.
+
+### Agents
+
+- **crabagent takes the agent's computer.** On a server with `POLVO_COMPUTER=on`, an agent set to
+  Work without asking now runs on crabagent's default backend (polvo's isolation) instead of being
+  refused before it starts. Its commands get the computer's HOME, PATH with the agent's shims
+  first, git and the broker's variables, as on Claude Code, and its requests are allowed and noted
+  without a card. crabagent's own sandbox (`libkrun`, `docker`) still refuses a computer run.
+- **pi takes the agent's computer.** The same agent now runs on pi too, instead of being refused:
+  pi starts with the computer's HOME and environment unchanged, is checked as an ACP computer run
+  is (the pinned entry from the harness root, `node` outside the run's folders), and the folder pi
+  puts first on its commands' PATH is polvo's, empty and read-only to the run, so no program can be
+  planted in front of the agent's `git` and `gh`. pi takes a computer run only through polvo's
+  model proxy: with the proxy off, the run is refused, so the provider key never reaches its
+  commands (#345).
+- **Run costs add up.** A run refused before it started (no model was asked) now records no tokens
+  and no cost; it was charged for its prompt. crabagent's runs store every input token the model
+  read, cache reads and writes included (a run showed 8 input tokens), and with OpenRouter their
+  cost is what OpenRouter says it billed. Where polvo estimates a run's cost, the figure from the
+  harness's own tokens replaces the guess made while the run went on, so the stored cost is that of
+  the stored tokens; it kept the higher guess before (#346).
+- **crabagent's runs are priced at the model's list price.** Where polvo estimates a crabagent
+  run's cost, it priced every model at the $15 in / $75 out per million tokens fallback, several
+  times what most cost, so a long run on a cheap model reached its budget with little spent. The
+  models crabagent lists for each provider now carry the provider's dated list price, OpenAI gets
+  a list (GPT-6.2 Sol, GPT-6 Luna, GPT-6.2 Astra), and cache reads and writes are charged at their
+  own price (a cache read is a tenth of input or less). The plugin's new **Model prices** setting
+  gives a price for a model the owner typed, or replaces a listed one; health says which lines it
+  could not use. A model with no price is still estimated at the most expensive listed model's, or
+  the fallback (#359).
+- **pi's commands can no longer read the model credential.** A pi run's model proxy token, or its
+  provider key when it runs without the proxy, was in pi's environment, which every command the
+  agent ran could print, and could spend through. It now reaches pi in a file that polvo's gate
+  extension reads and removes when pi starts, before any command runs, and the gate adds it to
+  each of pi's model requests itself; pi's environment, models.json and its commands never hold it.
+  A live test with no model spend has a command look for the token in its environment, in pi's and
+  in every process's it can read, and find it nowhere, while both model requests carry it (#367).
+- **crabagent and pi drive the browser on the agent's computer.** In a computer run, both run
+  `agent-browser` from their `bash` tool: a live test per harness, with no model spend, has the
+  agent open a page in one command and screenshot it in the next, and checks the picture is the
+  page (#371).
+- **Agents work without asking by default, on every way one is made.** An agent the space's owner
+  adds from the Market, that setup adds, or that the owner keeps as a copy on an update now starts
+  with Work without asking on where its harness allows it, like one made in the editor, and the
+  audit log says so. A member's add starts with it off (before, a core agent with direct chat came
+  on whoever added it), and a kept copy is never on where the agent it copies is off. Agents a
+  routine or a plugin's tool adds keep the older rule. Existing agents are not changed (#372).
+- **A run's browser ends with the run.** A browser an agent leaves open (`agent-browser` and its
+  Chrome, a few hundred MB) used to keep running after the run, and the next run in the same slot
+  found its page, cookies and storage. Each run now has its own browser socket dir
+  (`POLVO_RUN_ID`), and when a run ends polvo closes the browser in it, stops whatever would not
+  close, and removes the dir, for every harness, before the slot is free for the next run. A
+  computer run is also told to close the browser when done (#373).
+- **Keys & logins sets where an inference key goes and how much it may be used.** Add a key has an
+  OpenAI choice, and a key may name more than one domain (an OpenRouter or OpenAI key only its
+  provider's). Each key's menu has **Domains & limits**: its domains and, for OpenRouter and
+  OpenAI, the most requests in a run and in a minute (200 and 60 unless set), and for OpenRouter
+  the most spend in a run. The screen names the variables ticked agents' runs get through polvo's
+  proxy (`OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_API_KEY`),
+  which hold a token for one run: an agent never sees the key itself.
+  [docs/security.md](docs/security.md#the-credential-proxy-an-inference-key-used-never-held) has
+  the proxy's rules and what stays open (#393).
+- **Agents use their granted OpenRouter and OpenAI keys without ever holding them.** An agent's
+  runs (standard and computer, network on or off) now get `OPENROUTER_BASE_URL`,
+  `OPENROUTER_API_BASE` and `OPENROUTER_API_KEY`, or the `OPENAI_` three, for a key ticked for it:
+  a base URL on polvo's loopback proxy and a token for that run only. The proxy adds the real key
+  for the key's domains, and the agent's prompt gets one line per key. What a run spends through
+  OpenRouter counts toward its budget, each request shows in the run's network details, and the
+  first use of a key per run is in the audit log. An answer whose cost could not be read is said so
+  in the chat and, when the run or the key has a spend cap, stops that key for the rest of the run;
+  a key's spend cap is soft. Codex runs get no `OPENAI_` variables, and crabagent runs on their
+  own sandbox none, as they keep those for themselves. Untrusted runs and short asks get
+  none (#394).
+- **crabagent's runs are charged once per model request.** Where polvo estimates a crabagent run's
+  cost (every provider but Anthropic and OpenRouter), it counted the whole conversation again on
+  every tool call, and crabagent runs an answer's tool calls in parallel: a research run firing
+  three searches at once was charged three times for one request, and one was stopped at its
+  budget after seven minutes. Each model request now counts once, from crabagent's own token count,
+  while the run works (#402).
+- **pi runs use the agent's granted OpenRouter and OpenAI keys too.** Like other harnesses, a pi
+  run now gets the proxy's base URL and its own per-run token for each key ticked for the agent,
+  and its prompt names the key. pi's gate still removes every provider key from the environment of
+  pi's commands, and lets a key variable through only when it holds such a proxy token, so pi's own
+  model credential still never reaches them (#417).
+- **An agent on crabagent gets its skills.** Its skills are written to a folder it can read and not
+  change, as for Codex and Antigravity, and its instructions list each one: its name, what it is for
+  and where its SKILL.md is. The agent reads a skill's file before it uses it. Summary and untrusted
+  runs get none, as on the other agents (#488).
+
+### Chat
+
+- **A chat's branch no longer shows commits "not pushed" that its base already has.** The count
+  compared the branch with the head of an earlier pull request the checkout still tracked, so a
+  branch synced to its base could read "132 commits not pushed". Commits now count as not pushed
+  only when neither the branch on GitHub nor the base branch has them (#222).
+- **A picture an agent read is named by its file name.** Under a picture the agent looked at, the
+  chat printed its full path, which for a file in an agent's checkout was lines of server folders and
+  ids. It now shows the file name, or the path as the agent gave it when that path is relative to
+  its folder; the full path is on hover (#376).
+
+### Setup and settings
+
+- **A GitHub repository with no commits yet says so on its folder.** Adding a repository just
+  created on GitHub used to show "polvo couldn't reach it". The folder is still added, and now says
+  the repository has no commits yet and to add a first commit to its branch (a README is enough).
+  Check then makes it ready. A folder that failed for another reason shows that reason too (#125).
+
+### Review loop
+
+- **A release pull request gets its fixes as a pull request into its head.** When a pull
+  request's head is the repository's default branch, a protected branch or a version branch
+  (`v0.5.0`), or GitHub refuses the fix's push as protected, the fix run no longer stops with a
+  `needs-human` comment: it opens a fix pull request into that head and comments on the reviewed
+  pull request with the findings and a link to it (#226).
+- **A release pull request whose base moved gets a merge pull request into its head.** When the
+  head is the default, a protected or a version branch, the base sync no longer stops with "Base
+  not merged" and `needs-human`: it opens one pull request merging the base into the head (or moves
+  the one already open forward), links it with one comment, and never merges it. A conflict gets
+  one comment naming it and no pull request (#414).
+- **A review or fix held back by the daily limit says so on the pull request.** When today's
+  reviews or fixes for a repository are used, the pull request an automation was reviewing or fixing
+  gets one short comment with the limit and when it is tried again (midnight in the space's time
+  zone). The same day adds nothing more; another day edits that comment. The Review page says how
+  many pull requests wait on today's review limit. A fork's pull request, and a review you or an
+  agent asked for, still say nothing (#451).
+
+### Work loop
+
+- **The awaiting-owner count no longer counts stale pull requests.** `work_status` counted a pull
+  request as open from a chat folder's work row that nothing updated any more: an extra folder
+  moved to the chat's next segment left its row behind on the ended one, still open. That row now
+  moves with its folder; a row of a folder the chat no longer has, or not read for a day, no
+  longer says a pull request is open. Records tied to one another through a third one count once,
+  and an unlinked child's pull request stops counting once every pull request it is tied to has
+  merged or closed (#344, #313). The work watcher no longer lists such rows first in every round,
+  where enough of them stopped it from reading any chat. It now takes its rows by their last try,
+  not their last good read, so rows it can never read (a git or GitHub error that keeps failing, a
+  remote no longer on GitHub) go to the back instead of filling every round. A migration moves the
+  rows earlier folder moves left behind to the segment that has the folder now, so the watcher
+  reads their pull requests again.
+
+### Security
+
+- **Agents a routine or a plugin brings follow the same rule as the Market.** Installing, updating or
+  resetting a routine, a routine that needs a main agent the space lacks, and switching on a plugin
+  that installs routines now create the agents they need working without asking only when the
+  space's owner did it, with an audit row; a member's act leaves them asking until the owner turns
+  them on. The owner's act now turns on any agent a routine brings, not only core agents with
+  direct chat, the same as a Market add. GitHub's review tool still brings its reviewer as before
+  (#390).
+- **A key's new secret is recorded in the audit log, and proxy settings stay on keys the proxy
+  serves.** Replacing a key's secret now leaves a `credential.updated` row, as a change of its
+  domains or proxy settings does, naming the fields changed and never the secret. The row is written
+  with the change itself, so one is never saved without the other, and two changes to a key at the
+  same time no longer undo each other's settings. Proxy settings on a key that is not an OpenRouter
+  or OpenAI key are refused with a 400: no run ever gets such a key through the proxy, so the limits
+  would limit nothing. A provider's key that has proxy settings keeps that provider's domains, or
+  drops its settings in the same change (#406).
+- **A link in a memory folder no longer lets an edit through unasked.** Agents may edit their own
+  memory folder and the space's shared folder without a question. A file there that is a link to a
+  file of the checkout used to count as a memory file too; now the edit is judged by where it lands,
+  so it is asked like any other change. A memory folder that sits under a linked path still holds its
+  own files (#449).
+
+### Contributing
+
+- **`dev` is retired; work goes into the version branch.** Feature branches are cut from the
+  current version branch (`v0.5.0`), which becomes the repository's default branch, and pull
+  requests go into it; the version branch goes to `main` by one release pull request, and the
+  release is tagged there. CI checks pull requests into a version branch and pushes to it.
+  `pnpm check:changed`, `pnpm checks`, `pnpm test:affected` and `scripts/checks-remote.mjs`
+  compare with the default branch; `node scripts/default-branch.mjs` prints it.
+  [docs/releasing.md](docs/releasing.md#version-branches) has the cycle.
+- **The script tests pass on macOS again.** The backup tests run the archive step with GNU tar, as
+  the container does, on a Mac with Homebrew's `gtar`; the backup's own `find` uses only what BSD
+  find has too, and writes the same archive and messages as before. The tests of a Linux-only step
+  (the pre-release prune, the update helper's start-time check) run on Linux only (#475).
+
+### Fixes
+
+- **An agent you deleted stays deleted.** Changing a repository's review settings, switching a
+  repository on, resetting or updating a routine, switching a plugin back on and the pull request
+  review tool no longer add a catalog agent you deleted. Where something needs it, polvo says the
+  agent was deleted and that you can add it again from the Market. The update preview of a routine
+  now shows the same agent the update would use (#100).
+- **A channel message no longer lands in a deleted agent's chat.** When a direct message or a Slack
+  thread used to talk to an agent that has since been deleted, its next message answered with an
+  error. It now starts a new chat with the agent who answers the channel, and the old chat stays
+  archived and readable, marked "Agent deleted" (#102).
+- **A cleared chat keeps the earlier messages you scrolled up to.** After `/clear`, every new message
+  or run made the chat look freshly cleared, so the pages you had loaded by scrolling up were
+  dropped and had to load again. The chat now counts as cleared only when you clear it (#157).
+- **A locked account says so, and for how long.** After too many wrong passwords for one account,
+  changing the password or deleting a space or the account said "Too many tries from this
+  address. Wait a minute", though the lock holds on every address for up to 15 minutes. These, and
+  sign-in, now say "Too many wrong passwords for this account. Try again in 14 minutes." with the
+  real wait. An email no account has locks the same way, so the answer still tells nobody whether
+  an account exists (#208).
+- **A folder that could not be prepared now says why.** A run that could not use a folder said only
+  that it "could not be prepared". It now names the cause: its base branch does not exist on the
+  remote (naming the branch), the remote refused or asked for a login, the repository was not
+  found, or the remote could not be reached. A folder whose copy failed names the same cause on its
+  row in Settings. Saving a folder's target branch now checks it against
+  the remote: a branch the remote does not have is refused in the dialog, and one polvo cannot check
+  (offline, or the folder is still being copied) is saved with a warning that says so (#227).
+- **Failure reasons no longer start with an error's class name.** A proposal that could not be
+  published, a push that did not go through, a folder that could not be cloned or fetched, and a
+  Slack message that could not start a run now say the reason in plain words, still with secrets
+  masked, instead of starting with `EngineError:` or `WorkspaceError:` (#232).
+- **Keys & logins says how a key reaches an agent.** A key ticked for an agent is used for it by
+  polvo's own tools (plugin tools, web search, web questions, calls) from its next message; its
+  runs never get the key as a variable, under any name. The key screen, its "Who may use it" sheet
+  and the agent editor now say so, and no longer promise that an agent can "sign in" with a key for
+  another website, which no tool uses yet. [docs/security.md](docs/security.md#keys-granted-to-an-agent)
+  has the rule, and a test pins it (#330).
+- **Long web addresses in plugin help no longer push the page sideways.** Help and status text on
+  plugin pages shows a web address as a short link (host and first path segment, such as
+  `github.com/settings`) that opens in a new tab, and any other long word wraps. The GitHub
+  plugin's token field links GitHub's prefilled token page this way (#356).
+- **A command that only reads is no longer refused for naming a control file.** A search such as
+  `grep -rn "\.agents" <folder>` or `ls .pi/` used to stop an agent with "it touches .agents,
+  which can start programs"; now it is asked, or allowed when the agent works without asking, like
+  any other command. Only `grep`, `rg`, `ls`, `cat`, `find`, `head`, `tail` and `wc`, joined by
+  pipes or `&&`, count; a redirect, `find -delete`/`-exec`, a `$(…)` or a glob still refuses. A
+  file change is judged by its path: an Antigravity edit of the agent's own notes whose old or new
+  text mentions `.agents` is allowed again. Writing, moving or deleting a control file stays
+  refused, on the ACP agents and pi alike (#365).
+- **A Review entry with a problem keeps its title readable.** The problem's sentence filled the
+  entry's state pill and squeezed the title into a one-word column. The pill now says "Stuck", and
+  the sentence is a line of its own above what the entry asks. An answered GitHub entry whose fix
+  did not start says why once, without repeating "Answered, not started" (#386).
+- **A command whose text only mentions a control file is no longer refused.** On Claude Code and
+  the other ACP agents, `gh pr comment --body "…"` or `git commit -m "…"` whose text named
+  Claude's settings folder stopped the agent with a bare "User refused permission to run tool";
+  now it is asked, or allowed when the agent works without asking, like any other command. That
+  includes Claude Code's own form for a commit message or a pull request body,
+  `-m "$(cat <<'EOF' … EOF )"`, and `git commit -am "…"`. Only the body, title, subject or notes
+  of `gh pr comment`, `create`, `edit`, `review` and `merge`, `gh issue comment`, `create` and
+  `edit`, `gh release create` and `edit`, `gh api --raw-field` and `git commit`'s message count as text;
+  a `gh` alias or extension does not. Every other word of the command is still read, a value
+  attached to a short option (`-o'.claude/x'`) included, so writing, moving or deleting a control
+  file stays refused, and a body with any other `$(…)` or a backquote still refuses (#387).
+- **Codex's ChatGPT sign-in keeps working after its token is refreshed.** When Codex refreshed the
+  space's ChatGPT sign-in during a run, it could not save the new tokens next to the stored sign-in,
+  while ChatGPT had already retired the old refresh token. From then on every Codex run said "Codex
+  is not signed in" and the plugin page still said signed in, until someone signed in again. Runs
+  now let Codex save its refresh into the stored sign-in, and an existing install is mended by its
+  next run. If ChatGPT refuses the stored sign-in anyway (expired or revoked), the run's card now
+  says "Codex no longer accepts this space's ChatGPT sign-in … Sign in again", and the Codex plugin
+  page's check says the same until a new sign-in, instead of "signed in". To save refreshes, runs may
+  now write in the folder that holds the stored sign-in: any agent's run in the same space (all of
+  them share one run user and group) can now delete it, replace it with another file or put files
+  next to it, where before it could only read it and overwrite its content. Other spaces still
+  cannot reach it (#389, #481).
+- **Codex says when a run cannot read the space's ChatGPT sign-in.** With the ChatGPT sign-in
+  from the Codex plugin page, a run could fail with "Codex is not signed in" while the plugin page
+  said signed in: the page looks at the stored sign-in from the server, and Codex answers a
+  sign-in file it cannot open inside the run exactly like no sign-in at all. Each Codex run now
+  checks the stored sign-in as the run's own user, where the run is (in a Sandcrab sandbox too).
+  When it cannot read it, the card says "Codex found no ChatGPT sign-in it could read for this
+  space in the run", tells you to sign in or paste an API key if nobody has, and, if the page
+  already says signed in, that the file's owner or mode does not match the run's user. It adds what
+  the run saw: its user and group, and the owner and mode of the file and the two folders above it. The server log has the whole line ("the run could not read its
+  sign-in"). No file content is shown (#389).
+- **"Could not start a conversation (Internal error)" now says why.** When Codex, Antigravity,
+  crabagent or another ACP agent fails at start, on resume or mid-answer with a generic error, the
+  chat card now adds the agent's own reason on one short line, for example "Codex could not start
+  a conversation (Internal error: Codex did not return any models)". That line is redacted whole
+  (the run's token, stored keys, token shapes and values under keys such as `token`) before it is
+  cut to length, so no part of a secret reaches the card. The server log gets the whole error ("an
+  agent call failed": run, harness, call, code and details), with the run's token and stored keys
+  masked. Before, the reason was dropped and nothing was logged (#389).
+- **A chat's pull request shows as merged when GitHub deletes its branch on merge.** In a repository
+  that deletes head branches after a merge, the chat lost its pull request instead of showing it
+  merged, and a lead was not told it had merged. Polvo now reads a pull request it already tracks
+  even once its branch is gone (#427).
+- **A file change is judged by where it lands, not by what it says.** On Claude Code and the other
+  ACP agents, a write or edit whose text names Claude's settings folder is allowed, or asked, like
+  any other change: a notebook cell's new text no longer counts as a path either. The path is now
+  followed to where it really lands, so a write through a link or a `..` into a control folder or
+  polvo's run folder is refused like a write straight into it, and so is a path polvo cannot follow
+  (a loop of links, a folder it may not read) (#446).
+- **pi's file tools are judged by where their path lands.** A read, write or edit by pi through a
+  link, a `..` or `~` into Claude's settings folder, pi's own folder or polvo's run folder is now
+  refused like one straight into it, as on the ACP agents since #446, and so is a path polvo cannot
+  follow (a loop of links, a folder it may not read). An upper-case spelling of those folders is
+  refused too, and so is a read pi would open under another spelling of its name (NFD, a curly
+  quote). Outside a computer run pi's home folder is inside polvo's run folder, so a `~` path
+  there is refused, as the same path written out already was (#450).
+- **pi runs with Polvo's tools start on a deployed workspace again.** Under users isolation a pi run
+  stopped before it began with "EPERM: operation not permitted, chmod … mcp.json": polvo gave the
+  file to the run user and then tried to change its mode, which the workspace container may not do.
+  polvo now sets the mode first, for the tools file and the key file alike; owners and modes are the
+  same as before (#478).
+- **pi runs start again on a server with isolation on.** Every pi run was refused with "A secret
+  would have reached pi's environment": the proxy address that gives a run its network carried the
+  run's token for polvo's tools. Each run's network now has a token of its own, revoked when the run
+  ends however it ends, so the proxy variables of an isolated run's environment hold only that
+  network token, never the tools token. When pi still refuses a run for this reason, the message
+  names the variable, never its value. Security: on earlier versions with isolation on, the runs of
+  every other harness had their tools token in those proxy variables; the run user could already
+  read the same token from the harness's tools config file, which is unchanged (#485).
+
 ## 0.4.0 (2026-12-07)
 
 Two new agent harnesses, crabagent and pi, both off until switched on; crabagent installs from its

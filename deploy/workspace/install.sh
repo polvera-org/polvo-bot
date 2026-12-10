@@ -62,7 +62,7 @@ if [ -z "${HOME:-}" ]; then HOME=$(cd ~ 2>/dev/null && pwd) || HOME=/; export HO
 # .github/workflows/image.yml). In a clone they stay as below, and API_VERSION in
 # apps/api/src/compose.ts is the version; DEFAULT_VERSION is raised with it (a test holds them
 # equal), so an unstamped copy, piped or downloaded, fetches the release of this version.
-DEFAULT_VERSION=0.4.0
+DEFAULT_VERSION=0.5.0
 DEFAULT_DIGEST=
 RELEASE_SUMS=""
 DEFAULT_IMAGE=ghcr.io/polvera-org/polvo
