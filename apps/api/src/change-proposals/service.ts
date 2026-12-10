@@ -85,7 +85,7 @@ export function proposalDecisions(
       const current = await h.readTarget(space, targetId);
       if (targetId !== null && !current)
         throw conflict("The target was deleted.", { reason: "target_missing" });
-      const result = await submitChangeProposal(
+      const submit = () => submitChangeProposal(
         space,
         {
           ...input,
@@ -97,6 +97,7 @@ export function proposalDecisions(
         },
         CHANGE_PROPOSAL_MAX_OPEN,
       );
+      const result = input.supersedesId ? await mutex.run(input.supersedesId, submit) : await submit();
       if (!result.proposal)
         throw conflict("The proposal could not be opened.", { reason: result.refused });
       deps.kernel.events.emit("change_proposal.created", {
