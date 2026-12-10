@@ -297,7 +297,8 @@ export function createExecuteOps(
       await forgetConversation(a);
     const built = await requestOf();
     settledWith(built.credentialsSettled);
-    let { req, closeNetwork, autonomy, computerReason, settingNote } = built;
+    let { req, closeNetwork, autonomy, computerReason } = built;
+    const { settingNote } = built;
     // At once: the request issued the run's tokens, and whatever throws from here on still ends
     // in finalize, which must close them. Reads `closeNetwork` when called, so a retry's counts.
     const revokeScope = a.revoke;

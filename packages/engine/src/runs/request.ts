@@ -416,8 +416,8 @@ export function createRequestOps(
             // turn this message into a different kind of run than its neighbours in the chat (#522).
             const queued = a.agent.autonomy === true && !a.agent.deletedAt;
             log.warn(
-              { runId: x.runId, err },
-              `could not read the agent's work-without-asking setting; using the one it had when the run was queued (${queued ? "on" : "off"})`,
+              { runId: x.runId, err, queued },
+              "could not read the agent's work-without-asking setting; using the one it had when the run was queued",
             );
             settingNote = `Couldn't re-read this agent's Work without asking setting, so this message uses the setting it was queued with (${queued ? "on" : "off"}).`;
             return queued;

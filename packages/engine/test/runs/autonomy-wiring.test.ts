@@ -349,7 +349,7 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
       ]);
       expect(await noticesOf(third)).toEqual([HOST_NO]);
       expect(
-        t.log.entries.some((e) => /could not read the agent's work-without-asking setting; using the one it had/.test(e.msg)),
+        t.log.entries.some((e) => /could not read the agent's work-without-asking setting; using the one it had when the run was queued/.test(e.msg)),
       ).toBe(true);
     },
   );
