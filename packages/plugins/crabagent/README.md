@@ -246,10 +246,11 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
 ## The session
 
-- `cwd` is the workdir. `additionalDirectories`: the extra folders, then the agent's memory folder
-  and the shared folder, then the git mirrors (`sessionDirs`). The sandbox sees only these, so
-  without them the links in the checkout (`.polvo/memory/...`) and `git` point nowhere.
-- The mirrors are read-only: `_meta.sandcrab.readOnlyDirectories`.
+- `cwd` is the workdir. `additionalDirectories`: the extra folders, then the skills folder (below),
+  then the agent's memory folder and the shared folder, then the git mirrors (`sessionDirs`). The
+  sandbox sees only these, so without them the links in the checkout (`.polvo/memory/...`) and
+  `git` point nowhere.
+- The mirrors and the skills folder are read-only: `_meta.sandcrab.readOnlyDirectories`.
 - polvo's MCP server is an `http` entry with the bearer token in a header; crabagent calls it from
   its own process, so a sandbox without network still has the app's tools.
 - Instructions go as `systemPrompt` (append), the same on new, resume and load.
@@ -287,7 +288,18 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   The class is read from `data`, never from words in the message.
 - A computer run is refused: its tools would run in crabagent's sandbox, not in the agent's
   computer. Use the `polvo` backend for one.
-- The agent's skills are not delivered: crabagent has no skill loader.
+- Skills (#488): crabagent loads none itself yet (sandcrab#38), so the profile sets `@polvo/acp`'s
+  `skills: "index"` (its README, "Skills"). The run's skills are staged as `SKILL.md` folders in
+  `<stateDir>/crabagent-skills/skills/<hash>` (`CRABAGENT_SKILLS_STATE_DIR`), beside
+  `<stateDir>/crabagent`, which the run may write, never inside it. That folder is the host's
+  (2750, files 0640), and it is in `additionalDirectories`, in `_meta.sandcrab.readOnlyDirectories`
+  and in `CRABAGENT_ALLOWED_ROOTS` (`crabagentSkillsRoot`). An index follows the instructions in
+  the `systemPrompt` append, after a `---` line: one line saying to read a skill's `SKILL.md`
+  before using it, then per skill its folder name, the path of its `SKILL.md` and its description
+  on one line, cut at 300 characters (`SKILLS_INDEX_DESCRIPTION_MAX`). Bodies are not inlined. The
+  same skills give the same folder and the same index, so the prompt cache holds across runs. A
+  summary or untrusted run gets neither. `CRABAGENT_SKILLS` in `src/profile.ts` is the one switch
+  to change when crabagent loads skills itself.
 
 ## The key
 
@@ -447,7 +459,7 @@ stats for the same requests, go here once one is.
 
 `pnpm --filter @polvo/plugin-crabagent test`: the harness conformance suite for the default
 provider (OpenRouter), for Anthropic and for OpenCode (no cost), the plugin conformance suite, the launch's exact argv and environment,
-the refusals, the session's folders and allowed roots, hardening, permissions, how a turn ends
+the refusals, the session's folders and allowed roots, the skills folder and its index, hardening, permissions, how a turn ends
 (limits, a full context, model failures by class), compaction, cost and tokens, the model-proxy route of
 each routed provider (the key absent from argv, the environment and every run file), the refusals
 where the tools would share the process with a key, and that a launcher bound for harness runs
@@ -649,6 +661,8 @@ seccomp profile (the image's build checks those with its own smoke test, #303), 
   source, not provoked in the real one. Nor a run long enough to compact.
 - `CRABAGENT_ALLOWED_ROOTS` refusing a folder: every live run had it set and worked; no run asked
   for a folder outside it.
+- Skills against the real agent: that it lists its skills from the index, reads a `SKILL.md` in
+  the read-only skills folder and follows it. Checked against the scripted agent only.
 - polvo's egress proxy URL carries a user and a password; that crabagent's clients send them was
   not tried.
 - Tools the measured list lacks (`delegate`, proposals, the `permission` tool, tools of plugins
