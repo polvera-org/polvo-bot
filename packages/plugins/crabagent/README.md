@@ -437,17 +437,27 @@ writes in it passed on as `cacheReadTokens` and `cacheWriteTokens` of the `usage
 engine's estimate prices those stored tokens at the model's price (Prices above), the cache reads
 and writes at theirs (`cacheReadMicrousdPerMTok`, `cacheWriteMicrousdPerMTok`; the input price
 where the model has none). That total comes at the end of the turn. While the
-run works, each `usage_update` (one per model answer) adds that request's `used` as a `usage`
-delta (`crabagentRequestUsage`): the provider's count of the request and its answer, all of it
-counted as read, since the update does not split the answer out; a compaction's update adds
-nothing. The first one replaces the engine's guess from the context's growth, which read the whole
+run works, each `usage_update` (one per model answer) adds that request's tokens as a `usage`
+delta (`crabagentRequestUsage`):
+
+- When the update carries `_meta.sandcrab.usage` (the request's own split), the delta is read
+  from it through `crabagentUsage`, like the answer's total: its input is the uncached
+  `inputTokens`, `cachedReadTokens` and `cachedWriteTokens` together, its output is
+  `outputTokens`, and the cache reads and writes are priced at their own prices while the run
+  works (#489).
+- An older crabagent that sends no split, or a split without valid `inputTokens` and
+  `outputTokens`, gives only `used`: the provider's count of the request and its answer, all of
+  it counted as input. Those requests are priced at the full input price, so the cost the budget
+  sees errs high until the total comes.
+- A compaction's update (`_meta.sandcrab.compaction`) adds nothing: it reports the shorter
+  context, and the summary's own request sent its own update.
+
+The first delta replaces the engine's guess from the context's growth, which read the whole
 context again on every tool call: crabagent runs an answer's calls in parallel, so a research run
 was charged several reads per request, and reached its budget on that (#402). The answer's total
-then replaces the deltas, lower or not, and the run's cost is that of the total's tokens. The
-deltas carry no cache split, so while the run works its requests are priced at the full input
-price: the cost the budget sees errs high until the total comes (sandcrab#55 asks crabagent for
-the split per request). `apps/api/test/crabagent-cost.test.ts` runs one prompt on OpenAI through
-the engine and checks the stored cost against the list price.
+then replaces the deltas, lower or not, and the run's cost is that of the total's tokens.
+`apps/api/test/crabagent-cost.test.ts` runs one prompt on OpenAI through the engine and checks
+the stored cost against the list price, with and without the answer's total.
 
 ### Checked against OpenRouter
 
