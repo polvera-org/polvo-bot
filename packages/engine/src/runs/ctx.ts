@@ -303,6 +303,8 @@ export interface BuiltRequest {
   refused: string | null;
   /** Why the run is not a computer run though it works without asking; null otherwise. */
   computerReason: string | null;
+  /** Said when the agent's setting could not be re-read and the queued one was used (#522); null otherwise. */
+  settingNote: string | null;
   /** Resolves once its credential proxy grants have nothing in flight (after `closeNetwork`). */
   credentialsSettled: () => Promise<void>;
 }

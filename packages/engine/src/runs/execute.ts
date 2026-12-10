@@ -298,6 +298,7 @@ export function createExecuteOps(
     const built = await requestOf();
     settledWith(built.credentialsSettled);
     let { req, closeNetwork, autonomy, computerReason } = built;
+    const { settingNote } = built;
     // At once: the request issued the run's tokens, and whatever throws from here on still ends
     // in finalize, which must close them. Reads `closeNetwork` when called, so a retry's counts.
     const revokeScope = a.revoke;
@@ -339,6 +340,7 @@ export function createExecuteOps(
     const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
     if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
     if (computerReason) a.log.append({ type: "notice", code: "autonomy", message: computerReason });
+    if (settingNote) a.log.append({ type: "notice", code: "autonomy", message: settingNote });
     // The own-sign-in exception (autonomy.ts, condition 7): said once, when the run starts.
     if (autonomy.on && autonomy.ownLogin)
       a.log.append({
