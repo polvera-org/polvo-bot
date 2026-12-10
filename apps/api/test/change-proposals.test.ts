@@ -177,7 +177,7 @@ it.skipIf(!(await dbReachable()))(
       expect((await listed("")).json()).toHaveLength(50);
       expect((await listed("?limit=2")).json()).toHaveLength(2);
       expect((await listed("?limit=500")).statusCode).toBe(400);
-      const withdrawn = (await listed("?state=withdrawn")).json() as { state: string }[];
+      const withdrawn = (await listed("?state=withdrawn")).json<{ state: string }[]>();
       expect(withdrawn).toHaveLength(4);
       expect(withdrawn.every((p) => p.state === "withdrawn")).toBe(true);
       const tool = service.extension.hostTools?.find((t) => t.name === "list_change_proposals");
