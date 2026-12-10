@@ -19,7 +19,7 @@ import {
   testSpace,
 } from "@polvo/kernel/testing";
 
-import { GATE_TITLE } from "../src/gate-extension.js";
+import { GATE_TITLE, GATE_WHY_TITLE } from "../src/gate-extension.js";
 import { createPiDriver, promptImages, type PiDriverOptions } from "../src/rpc.js";
 
 const made: RunRequest[] = [];
@@ -433,6 +433,72 @@ describe("pi RPC driver: the gate's requests", () => {
       s.pi.close();
       await s.done;
     }
+  });
+
+  it("a refused call's reason goes back when the gate asks why, once, and a stranger gets none (#501)", async () => {
+    const s = setup();
+    await start(s);
+    s.pi.send(gate("ui-4", "write", { path: ".pi/x.json", content: "x" }));
+    expect(await s.pi.next("extension_ui_response")).toMatchObject({
+      id: "ui-4",
+      confirmed: false,
+    });
+    const why = (id: string, call: string) =>
+      s.pi.send({
+        type: "extension_ui_request",
+        id,
+        method: "select",
+        title: GATE_WHY_TITLE,
+        options: [call],
+      });
+    why("why-1", "call-ui-4");
+    expect(await s.pi.next("extension_ui_response")).toEqual({
+      type: "extension_ui_response",
+      id: "why-1",
+      value: expect.stringMatching(/it touches \.pi, which can start programs/),
+    });
+    why("why-2", "call-ui-4");
+    expect(await s.pi.next("extension_ui_response")).toEqual({
+      type: "extension_ui_response",
+      id: "why-2",
+      cancelled: true,
+    });
+    why("why-3", "call-never-asked");
+    expect(await s.pi.next("extension_ui_response")).toEqual({
+      type: "extension_ui_response",
+      id: "why-3",
+      cancelled: true,
+    });
+    s.pi.close();
+    await s.done;
+  });
+
+  it("keeps only the newest refusals for the why dialog", async () => {
+    const s = setup();
+    await start(s);
+    for (let n = 0; n < 105; n++) {
+      s.pi.send(gate(`cap-${n}`, "write", { path: ".pi/x.json", content: "x" }));
+      await s.pi.next("extension_ui_response");
+    }
+    for (const [id, call, answer] of [
+      ["w-old", "call-cap-0", { cancelled: true }],
+      ["w-new", "call-cap-104", { value: expect.stringMatching(/\.pi/) }],
+    ] as const) {
+      s.pi.send({
+        type: "extension_ui_request",
+        id,
+        method: "select",
+        title: GATE_WHY_TITLE,
+        options: [call],
+      });
+      expect(await s.pi.next("extension_ui_response")).toEqual({
+        type: "extension_ui_response",
+        id,
+        ...answer,
+      });
+    }
+    s.pi.close();
+    await s.done;
   });
 
   it("a confined read is allowed without asking", async () => {

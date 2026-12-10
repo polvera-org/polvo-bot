@@ -3,7 +3,7 @@
 // control files refuse; `unasked` runs allow and record; the rest asks the owner.
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -12,6 +12,7 @@ import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { answerPermission, landsAt, unaskedCallProblem } from "../src/bridge.js";
 import { createEventState } from "../src/events.js";
+import { acpSkillsRoot } from "../src/skills.js";
 import { answerFor, unasked, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, fakePermissions, testOptions, type FakePermissions } from "./support.js";
 
@@ -985,5 +986,83 @@ describe("a file change's target, resolved", () => {
     const view = (path: string) => ({ toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path }] });
     expect(unaskedCallProblem(profile, req(at), view("docs/agent/hooks.json"))).toMatch(/which can start programs/);
     expect(unaskedCallProblem(profile, req(at), view(join(work, "docs", "agents.md")))).toBeNull();
+  });
+});
+
+// #505: the agent's staged skills (`<root>/.agents/skills`, a path that names a control folder) are
+// read, not refused. A folder the host may not enter (the home folder, #491/#501) is still a path
+// polvo cannot follow.
+describe("the agent's own folders", () => {
+  const root = mkdtempSync(join(tmpdir(), "polvo-acp-501-"));
+  afterAll(() => {
+    chmodSync(join(root, "home", "agents", "pena"), 0o755);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const work = join(root, "work");
+  const home = join(root, "home");
+  const mine = join(home, "agents", "pena");
+  const state = join(root, "state");
+  mkdirSync(work, { recursive: true });
+  mkdirSync(join(mine, "repo"), { recursive: true });
+  // As the run user's 2770 folder is to the host user.
+  chmodSync(mine, 0o000);
+  const CL = `.${"claude"}`;
+  const profile: AcpProfile = { ...TEST_PROFILE, controlFiles: [".agents"], skills: "extraRoot" };
+  const skills = [{ name: "Research", description: "d", body: "b", files: [{ path: "templates/brief.md", content: "x" }] }];
+  const at = { workdir: work, home, stateDir: state, skills };
+  const skillFile = (name: string) => join(acpSkillsRoot(req(at), profile)!, ".agents", "skills", "research", name);
+  const read = (path: string) => ({ toolCallId: "r1", kind: "read", title: `Read ${path}`, locations: [{ path }], rawInput: { file_path: path } });
+  const write = (path: string) => ({ toolCallId: "w1", kind: "edit", title: `Write ${path}`, locations: [{ path }], rawInput: { file_path: path, content: "x" } });
+
+  it.skipIf(process.getuid?.() === 0)("a path in a folder the host may not enter is refused as one polvo cannot follow", async () => {
+    for (const call of [read(join(mine, "repo", "src", "index.ts")), write(join(mine, "note.txt"))]) {
+      for (const autonomy of [false, true]) {
+        const { answer, permissions, state: s } = await ask({ toolCall: call, request: { ...at, autonomy }, profile });
+        expect(answer).toEqual(REJECT);
+        expect(permissions!.asked).toEqual([]);
+        expect(s.deniedLast).toMatch(/a path polvo cannot follow/);
+      }
+    }
+  });
+
+  it("a read of the agent's own staged skill is allowed (#505), by absolute path and from a relative one", async () => {
+    for (const path of [skillFile("SKILL.md"), skillFile("templates/brief.md"), relative(work, skillFile("SKILL.md"))]) {
+      const { answer, permissions } = await ask({ toolCall: read(path), request: at, profile });
+      expect(answer, path).toEqual(ALLOW);
+      expect(permissions!.asked, path).toEqual([]);
+    }
+  });
+
+  it("a search in the staged skills is allowed", async () => {
+    const call = { toolCallId: "s1", kind: "search", title: "Search", locations: [{ path: skillFile("") }], rawInput: { path: skillFile(""), pattern: "x" } };
+    expect((await ask({ toolCall: call, request: at, profile })).answer).toEqual(ALLOW);
+  });
+
+  it("a write to the staged skills stays refused", async () => {
+    const { answer, permissions, state: s } = await ask({ toolCall: write(skillFile("SKILL.md")), request: at, profile });
+    expect(answer).toEqual(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
+  });
+
+  it("a read of a control file outside the skills stays refused", async () => {
+    const { answer, state: s } = await ask({ toolCall: read(join(work, ".agents", "x.json")), request: at, profile });
+    expect(answer).toEqual(REJECT);
+    expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
+  });
+
+  it("a read that leaves the skills by a link to a control folder is refused", async () => {
+    mkdirSync(join(work, CL), { recursive: true });
+    mkdirSync(dirname(skillFile("x")), { recursive: true });
+    symlinkSync(join(work, CL), skillFile("out"));
+    const { answer, state: s } = await ask({ toolCall: read(join(skillFile("out"), "settings.json")), request: at, profile });
+    expect(answer).toEqual(REJECT);
+    expect(s.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("a refused read is a rejection with its reason kept for the owner, and nothing throws", async () => {
+    const { answer, state: s } = await ask({ toolCall: read(join(work, ".agents", "x.json")), request: at, profile });
+    expect(answer).toEqual(REJECT);
+    expect(s.deniedLast).toMatch(/^polvo refused Read .*: it touches \.agents/);
   });
 });

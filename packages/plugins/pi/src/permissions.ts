@@ -25,8 +25,9 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
-import { errorMessage, isRecord } from "@polvo/base";
+import { isRecord } from "@polvo/base";
 import type {
+  Logger,
   RunPermissionRequest,
   RunPermissionsService,
   RunRequest,
@@ -60,6 +61,7 @@ export interface PiPermissionInput {
   skillsDir: string | null;
   permissions: RunPermissionsService | null | undefined;
   space: SpaceRef | null | undefined;
+  log?: Logger;
   /** False before the run is set up and once it fails, is cancelled or has ended. */
   ready: () => boolean;
 }
@@ -365,7 +367,11 @@ export async function decidePiPermission(i: PiPermissionInput): Promise<PiDecisi
   try {
     return await decide(i);
   } catch (err) {
-    return { allow: false, message: `polvo could not decide (${errorMessage(err)})` };
+    i.log?.warn(
+      { err, runId: i.req.runId, tool: i.call.toolName },
+      "pi permission could not be decided",
+    );
+    return { allow: false, message: "polvo could not decide on this call, so it was refused" };
   }
 }
 
