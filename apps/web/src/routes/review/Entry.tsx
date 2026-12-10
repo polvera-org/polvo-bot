@@ -140,7 +140,7 @@ export function QueueItem({
     <>
       <div className="review-item__head">
         {/* No character on an approval: it is a consent surface. */}
-        {agent && entry.kind !== "approval" ? (
+        {agent && entry.kind !== "approval" && entry.kind !== "change" ? (
           <AgentAvatar seed={agent.seed} size={focused ? 42 : 40} />
         ) : null}
         <div className="review-item__what">
@@ -151,7 +151,7 @@ export function QueueItem({
             {entry.title}
           </h2>
           <p className="review-item__by">
-            {fromWords(entry.from)}
+            {entry.kind === "change" ? `Proposed by ${agent?.name ?? "a deleted agent"}` : fromWords(entry.from)}
             {entry.expiresAt ? ` · answer by ${formatStamp(entry.expiresAt)}` : ""}
           </p>
         </div>
@@ -216,6 +216,7 @@ export function QueueItem({
  * request, the pull request), and its run in the app when it has one; anything else, its `link`.
  */
 function EntryLinks({ entry }: { entry: QueueEntry }) {
+  if (entry.kind === "change" && !entry.from.threadId) return null;
   const out = entry.kind === "github" ? safeHref(entry.url) : undefined;
   const run = entry.link.startsWith("/automations/");
   return (
@@ -246,6 +247,6 @@ function githubWords(entry: QueueEntry): string {
 /** Where `link` goes, in words. */
 function openWords(entry: QueueEntry): string {
   if (entry.from.kind === "automation") return "Open the automation";
-  if (entry.kind === "approval") return "Open the chat";
+  if (entry.kind === "approval" || entry.kind === "change") return "Open the chat";
   return "Open the lead's chat";
 }
