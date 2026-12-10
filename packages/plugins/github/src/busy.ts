@@ -43,14 +43,16 @@ async function readBusy(s: Scope, at: BusyAt): Promise<string | null> {
   const chats = await listActiveSessionWorkOnPr(s.space, { repo: at.repo, prNumber: at.prNumber, headRef: at.headRef });
   if (chats.length) return "Waiting: another run is working on this pull request.";
 
+  // Who pushed last is unknown without the bot's id, or the commit's time: that is no proof of free.
+  const unknown = "Waiting: could not tell who pushed last.";
   const bot = await botIdOrNull(s);
-  if (bot !== null) {
-    const commit = await withApi(s, (api) => api.commit(at.repo, at.headSha));
-    const when = Date.parse(commit?.commit.committer?.date ?? "");
-    const mine = (commit.author?.id === bot || commit.committer?.id === bot);
-    if (mine && Number.isFinite(when) && s.deps.now().getTime() - when < RECENT_PUSH_MS && !isOwnCommit({ key: markKeyFor(s), bot, repo: at.repo, commit }))
-      return "Waiting: an agent pushed to this branch in the last 10 minutes.";
-  }
+  if (bot === null) return unknown;
+  const commit = await withApi(s, (api) => api.commit(at.repo, at.headSha));
+  if (commit.author?.id !== bot && commit.committer?.id !== bot) return null;
+  const when = Date.parse(commit.commit.committer?.date ?? "");
+  if (!Number.isFinite(when)) return unknown;
+  if (s.deps.now().getTime() - when < RECENT_PUSH_MS && !isOwnCommit({ key: markKeyFor(s), bot, repo: at.repo, commit }))
+    return "Waiting: an agent pushed to this branch in the last 10 minutes.";
   return null;
 }
 

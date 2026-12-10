@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createAgent, createRun, createSession, createWorkspace, finishRun, upsertSessionWork } from "@polvo/db";
-import { getGhRun, saveGhIdentity, seeGhPr, type GhRun } from "@polvo/db/github";
+import { clearGhIdentity, getGhRun, saveGhIdentity, seeGhPr, type GhRun } from "@polvo/db/github";
 import type { NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import type { GithubFixNodeOutput, GithubSyncNodeOutput } from "@polvo/shared";
@@ -15,7 +15,7 @@ import { BUSY_MARKER, RECENT_PUSH_MS } from "../src/busy.js";
 import { buildNodes } from "../src/nodes.js";
 import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
-import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, PATCH, REPO, sha, SKIP_MESSAGE, world, type TestDb, type World } from "./support.js";
+import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, markedMessage, PATCH, REPO, sha, SKIP_MESSAGE, world, type TestDb, type World } from "./support.js";
 
 const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
@@ -199,6 +199,47 @@ describe.skipIf(!available)("a busy branch is hands off (#456)", () => {
     const r = await setup();
     pushedBy(7, 60_000, "A person's commit");
     expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+  });
+
+  it("a head the bot wrote with this install's valid Auto-Run mark is the loop's own fixer, not busy", async () => {
+    const r = await setup();
+    const parent = sha("e");
+    pushedBy(BOT.id, 60_000, markedMessage(w.space, { ledgerId: randomUUID(), parentSha: parent }));
+    w.gh.state.repos[REPO]!.commits.find((x) => x.sha === HEAD)!.parents = [parent];
+    expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+  });
+
+  it("without the bot's id, who pushed last is unknown: busy, not free", async () => {
+    const r = await setup();
+    await clearGhIdentity(w.space);
+    w.gh.state.failNext.push({ prefix: "/user", status: 500, count: 10 });
+    const out = await fix(r);
+    expect(await rowOf(out)).toMatchObject({ state: "skipped", message: "Waiting: could not tell who pushed last." });
+    expect(w.fakes.runs.started.filter((s) => s.input.checkout?.mode === "edit")).toHaveLength(0);
+  });
+
+  it("the bot's head commit with no readable date is busy, not free", async () => {
+    const r = await setup();
+    pushedBy(BOT.id, 0);
+    w.gh.state.repos[REPO]!.commits.find((x) => x.sha === HEAD)!.committedAt = "not a date";
+    const out = await fix(r);
+    expect(await rowOf(out)).toMatchObject({ state: "skipped", message: "Waiting: could not tell who pushed last." });
+    expect(w.fakes.runs.started.filter((s) => s.input.checkout?.mode === "edit")).toHaveLength(0);
+  });
+
+  it("a stacked PR that appears while a sync runs: the merge is dropped, nothing is pushed", async () => {
+    await setup({ state: "dirty" });
+    const node = nodes.get("github.sync")!;
+    const c = ctx<GithubSyncNodeOutput>("sync", { repo: REPO, prNumber: 1, headSha: HEAD, baseSha: BASE, landFixes: "same_repo" });
+    const started = (await node.run!(c)) as SyncOut;
+    if (started.status !== "waiting") throw new Error("the sync did not wait for its run");
+    stack();
+    w.fakes.runs.finish(started.wait.ref, { summary: "Resolved src/app.ts.", costMicrousd: 100_000 });
+    const out = (await node.resume!(c, started.wait)) as SyncOut;
+    expect(await rowOf(out)).toMatchObject({ state: "skipped", reason: "stale_head" });
+    expect((await rowOf(out))!.message).toContain("The merge was dropped, nothing was pushed.");
+    expect(pushedAnything()).toBe(0);
+    expect(waiting()).toHaveLength(1);
   });
 
   it("a branch that becomes busy while the run goes lands nothing, opens no PR, and says so", async () => {

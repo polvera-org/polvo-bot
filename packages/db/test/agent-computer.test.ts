@@ -254,6 +254,10 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
       };
       const byPr = await mk(repoA, { prNumber: 77, prState: "open" }, "live");
       const byBranch = await mk(repoA, { remoteBranch: "agent/feat" }, "live");
+      const gitlab = await createWorkspace(db, { name: "rg", sourceKind: "clone", cloneUrl: "https://gitlab.com/acme/widgets.git" });
+      const local = await createWorkspace(db, { name: "rl", sourceKind: "path", sourcePath: "/acme/widgets" });
+      await mk(gitlab, { prNumber: 77, prState: "open" }, "live");
+      await mk(local, { prNumber: 77, prState: "open" }, "live");
       await mk(repoA, { prNumber: 77, prState: "open" }, "done");
       await mk(repoA, { prNumber: 77, prState: "open" }, "none");
       await mk(repoA, { prNumber: 77, prState: "merged" }, "live");

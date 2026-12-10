@@ -205,7 +205,7 @@ export interface ActiveWorkOnPr {
 }
 
 const repoOfUrl = (url: string | null): string | null => {
-  const m = url?.match(/[/:]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/);
+  const m = url?.match(/^(?:https?:\/\/(?:[^/@]+@)?|ssh:\/\/git@|git@)github\.com[/:]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/i);
   return m ? m[1]!.toLowerCase() : null;
 };
 
@@ -213,7 +213,8 @@ const repoOfUrl = (url: string | null): string | null => {
  * The chats working on this pull request now (#456): a `session_work` row of a folder of `repo`
  * (`owner/name`, its clone or remote URL) that names the pull request or its head branch, whose chat
  * has a run still `queued` or `running` (`ACTIVE_RUN_STATES`, as `activeRunOfSessions`). One run per
- * row at most, the oldest. A chat that only has a finished run, or none, is not active.
+ * row at most, the oldest. Only github.com URLs match; a folder with no clone or remote URL (a local
+ * path) is never matched. A chat that only has a finished run, or none, is not active.
  */
 export async function listActiveSessionWorkOnPr(
   db: Db,
