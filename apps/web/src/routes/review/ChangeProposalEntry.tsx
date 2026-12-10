@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Banner, Button, Dialog, Textarea, useToast } from "@polvo/ui";
 import type { ChangeProposalDecision, ChangeProposalDetail } from "@polvo/shared";
 import { useChangeProposal, useDecideChangeProposal, type QueueEntry } from "../../api";
@@ -8,18 +8,19 @@ import { LineDiff } from "../../components/WritingHelp";
 import { canDiff, diffHunks } from "../../lib/diff";
 
 /**
- * What the proposal would change. Memoised on the proposal, so typing a note does not rerun the
- * diff; a diff too large for `lineDiff` falls back to the plain payload.
+ * What the proposal would change. The React Compiler memoises it on the proposal, so typing a note
+ * does not rerun the diff; a diff too large for `lineDiff` falls back to the plain payload.
  */
-const ChangeBody = memo(function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
-  const { payload, hunks } = useMemo(() => {
-    const payload = JSON.stringify(proposal.payload, null, 2);
-    if (proposal.current === null) return { payload, hunks: [] };
-    const prompt = proposal.kind === "agent_prompt" && typeof proposal.current === "string";
-    const before = prompt && typeof proposal.current === "string" ? proposal.current : JSON.stringify(proposal.current, null, 2);
+function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
+  const payload = JSON.stringify(proposal.payload, null, 2);
+  let hunks: ReturnType<typeof diffHunks> = [];
+  if (proposal.current !== null) {
+    const current = proposal.current;
+    const prompt = proposal.kind === "agent_prompt" && typeof current === "string";
+    const before = prompt ? current : JSON.stringify(current, null, 2);
     const after = prompt && proposal.kind === "agent_prompt" ? proposal.payload.instructions : payload;
-    return { payload, hunks: canDiff(before, after) ? diffHunks(before, after) : [] };
-  }, [proposal]);
+    if (canDiff(before, after)) hunks = diffHunks(before, after);
+  }
   return (
     <>
       <ul>
@@ -39,7 +40,7 @@ const ChangeBody = memo(function ChangeBody({ proposal }: { proposal: ChangeProp
       </div>
     </>
   );
-});
+}
 
 const DONE: Record<ChangeProposalDecision["decision"], string> = {
   approve: "Approved. The change is applied.",

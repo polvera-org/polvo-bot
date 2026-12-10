@@ -92,8 +92,7 @@ it.skipIf(!(await dbReachable()))(
         title: "New skill",
         reason: "Reuse",
         payload: { action: "create", name: "notes", description: "Notes", body: "Write notes." },
-        proposerAgentId: agent.id,
-      });
+      }, actor);
       const mixed = await w.call("GET", "/api/review", { cookie, space: spaceId });
       expect(mixed.statusCode).toBe(200);
       expect(mixed.json().entries).toEqual(
@@ -119,7 +118,7 @@ it.skipIf(!(await dbReachable()))(
       await service.decide(space, rejected.id, { decision: "reject" }, userId);
       expect(send).toHaveBeenCalledTimes(1);
       // The harness cannot take the note: the decision still stands and the owner sees it.
-      const unheard = await service.propose(space, input);
+      const unheard = await service.propose(space, input, actor);
       send.mockRejectedValueOnce(new Error("harness unavailable"));
       const asked = await w.call("POST", `/api/change-proposals/${unheard.id}/decision`, {
         space: spaceId,
@@ -190,7 +189,7 @@ it.skipIf(!(await dbReachable()))(
       expect((await listed("?limit=2")).json()).toHaveLength(2);
       expect((await listed("?limit=500")).statusCode).toBe(400);
       const withdrawn = (await listed("?state=withdrawn")).json<{ state: string }[]>();
-      expect(withdrawn).toHaveLength(4);
+      expect(withdrawn).toHaveLength(5);
       expect(withdrawn.every((p) => p.state === "withdrawn")).toBe(true);
       const tool = service.extension.hostTools?.find((t) => t.name === "list_change_proposals");
       const trusted = { scope: { untrusted: false, space, agentId: agent.id } } as HostToolContext;
