@@ -86,7 +86,6 @@ async function decide(toolName: string, args: Record<string, unknown>) {
     req: {
       runId: "run-1",
       workdir: work,
-      home,
       runDir: run,
       memoryDir: memory,
       knowledgeDir: null,
@@ -257,103 +256,50 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
   });
 });
 
-// #501: the agent's own folder in the space's HOME is 2770 and the run user's, so the host user may
-// not enter it. A path in it is judged as written, not refused for a path polvo cannot follow.
-describe("decidePiPermission: the agent's own folder the host may not read (#501)", () => {
+// #491/#501: a folder the host user may not enter (the agent's own, 2770, the run user's) is a path
+// polvo cannot follow, for a read and a write, asked or not.
+describe("decidePiPermission: a folder the host may not read is refused", () => {
   const mine = join(home, "agents", "pena");
-  mkdirSync(join(mine, "repo", ".agents"), { recursive: true });
-  // Planted by the run user before the folder closed: a link into a checkout's hooks, and one to climb by.
-  mkdirSync(join(work, ".git", "hooks"), { recursive: true });
-  symlinkSync(join(work, ".git", "hooks"), join(mine, "gl"));
-  symlinkSync(work, join(mine, "l"));
+  mkdirSync(join(mine, "repo"), { recursive: true });
   chmodSync(mine, 0o000);
   afterAll(() => chmodSync(mine, 0o755));
 
-  async function ask(toolName: string, args: Record<string, unknown>, autonomy = false) {
-    const perms = permissions();
-    const i: PiPermissionInput = {
-      call: { toolCallId: "call-1", toolName, input: args },
-      req: {
-        runId: "run-1",
-        workdir: work,
-        home,
-        runDir: run,
-        memoryDir: memory,
-        knowledgeDir: null,
-        extraDirs: [],
-        permission: "edit",
-        purpose: "turn",
-        profile: "standard",
-        autonomy,
-      },
-      home: join(run, "pi-user"),
-      skillsDir: null,
-      permissions: perms,
-      space: testSpace(),
-      ready: () => true,
-    };
-    return { d: await decidePiPermission(i), asked: perms.asked.length };
-  }
-
   it.skipIf(process.getuid?.() === 0)(
-    "a write to an absolute path in it is asked, not refused",
+    "a read or a write in it, with autonomy or without",
     async () => {
-      expect(await ask("write", { path: join(mine, "pi-fork-test.txt"), content: "x" })).toEqual({
-        d: { allow: true, notice: false },
-        asked: 1,
-      });
+      const calls = [
+        ["read", { path: join(mine, "repo", "index.ts") }],
+        ["write", { path: join(mine, "note.txt"), content: "x" }],
+      ] as const;
+      for (const [tool, args] of calls)
+        for (const autonomy of [false, true]) {
+          const perms = permissions();
+          const d = await decidePiPermission({
+            call: { toolCallId: "call-1", toolName: tool, input: args },
+            req: {
+              runId: "run-1",
+              workdir: work,
+              runDir: run,
+              memoryDir: memory,
+              knowledgeDir: null,
+              extraDirs: [],
+              permission: "edit",
+              purpose: "turn",
+              profile: "standard",
+              autonomy,
+            },
+            home,
+            skillsDir: null,
+            permissions: perms,
+            space: testSpace(),
+            ready: () => true,
+          });
+          expect(d).toMatchObject({
+            allow: false,
+            message: expect.stringMatching(/a path polvo cannot follow/),
+          });
+          expect(perms.asked).toEqual([]);
+        }
     },
   );
-
-  it.skipIf(process.getuid?.() === 0)("a read in it is allowed without asking", async () => {
-    expect(await ask("read", { path: join(mine, "repo", "src", "index.ts") })).toEqual({
-      d: { allow: true, notice: false },
-      asked: 0,
-    });
-  });
-
-  it.skipIf(process.getuid?.() === 0)(
-    "a write to a control folder in it is still refused",
-    async () => {
-      const { d, asked } = await ask(
-        "write",
-        { path: join(mine, "repo", PI, "x.json"), content: "x" },
-        true,
-      );
-      expect(d).toMatchObject({
-        allow: false,
-        message: expect.stringMatching(/which can start programs/),
-      });
-      expect(asked).toBe(0);
-    },
-  );
-
-  it.skipIf(process.getuid?.() === 0)(
-    "a write through a part the host cannot see is refused when nobody is asked, asked otherwise",
-    async () => {
-      const hook = { path: join(mine, "gl", "pre-commit"), content: "x" };
-      const auto = await ask("write", hook, true);
-      expect(auto.d).toMatchObject({
-        allow: false,
-        message: expect.stringMatching(/a path polvo cannot follow/),
-      });
-      expect(auto.asked).toBe(0);
-      expect((await ask("write", hook)).asked).toBe(1);
-    },
-  );
-
-  it.skipIf(process.getuid?.() === 0)(
-    "a read with a .. after a part the host cannot see is asked",
-    async () => {
-      expect(await ask("read", { path: `${mine}/l/../../x` })).toEqual({
-        d: { allow: true, notice: false },
-        asked: 1,
-      });
-    },
-  );
-
-  it("a folder the host may not read outside the run's own is still refused", async () => {
-    const { d } = await ask("write", { path: join(work, "shut", "x.md"), content: "x" }, true);
-    expect(d).toMatchObject({ allow: false });
-  });
 });

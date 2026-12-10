@@ -989,8 +989,9 @@ describe("a file change's target, resolved", () => {
   });
 });
 
-// #501, #491, #505: the agent's own HOME (2770, the run user's: the host may not enter it) and its
-// staged skills (`<root>/.agents/skills`, a path that names a control folder) are read, not refused.
+// #505: the agent's staged skills (`<root>/.agents/skills`, a path that names a control folder) are
+// read, not refused. A folder the host may not enter (the home folder, #491/#501) is still a path
+// polvo cannot follow.
 describe("the agent's own folders", () => {
   const root = mkdtempSync(join(tmpdir(), "polvo-acp-501-"));
   afterAll(() => {
@@ -1003,10 +1004,6 @@ describe("the agent's own folders", () => {
   const state = join(root, "state");
   mkdirSync(work, { recursive: true });
   mkdirSync(join(mine, "repo"), { recursive: true });
-  // A link the run user planted: into a checkout's hooks, and to a folder to climb out of.
-  mkdirSync(join(work, ".git", "hooks"), { recursive: true });
-  symlinkSync(join(work, ".git", "hooks"), join(mine, "gl"));
-  symlinkSync(work, join(mine, "l"));
   // As the run user's 2770 folder is to the host user.
   chmodSync(mine, 0o000);
   const CL = `.${"claude"}`;
@@ -1017,45 +1014,15 @@ describe("the agent's own folders", () => {
   const read = (path: string) => ({ toolCallId: "r1", kind: "read", title: `Read ${path}`, locations: [{ path }], rawInput: { file_path: path } });
   const write = (path: string) => ({ toolCallId: "w1", kind: "edit", title: `Write ${path}`, locations: [{ path }], rawInput: { file_path: path, content: "x" } });
 
-  it.skipIf(process.getuid?.() === 0)("a write in the home folder is asked, not refused for a path polvo cannot follow (#501)", async () => {
-    const { answer, permissions } = await ask({ toolCall: write(join(mine, "note.txt")), request: at, profile });
-    expect(permissions!.asked.length).toBe(1);
-    expect(answer).toEqual(ALLOW);
-  });
-
-  it.skipIf(process.getuid?.() === 0)("a relative read into a clone in the home folder is allowed without asking (#491)", async () => {
-    const { answer, permissions, state: s } = await ask({
-      toolCall: read("../home/agents/pena/repo/src/index.ts"),
-      request: { ...at, workdir: work },
-      profile,
-    });
-    expect(answer).toEqual(ALLOW);
-    expect(permissions!.asked).toEqual([]);
-    expect(s.deniedLast).toBeNull();
-  });
-
-  it.skipIf(process.getuid?.() === 0)("a write in the home folder to a control folder is still refused", async () => {
-    const { answer, permissions, state: s } = await ask({ toolCall: write(join(mine, "repo", ".agents", "x.json")), request: at, profile });
-    expect(answer).toEqual(REJECT);
-    expect(permissions!.asked).toEqual([]);
-    expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
-  });
-
-  it.skipIf(process.getuid?.() === 0)("a write through a part polvo cannot see is refused when nobody is asked, asked otherwise", async () => {
-    const hook = write(join(mine, "gl", "pre-commit"));
-    const auto = await ask({ toolCall: hook, request: { ...at, autonomy: true }, profile });
-    expect(auto.answer).toEqual(REJECT);
-    expect(auto.permissions!.asked).toEqual([]);
-    expect(auto.permissions!.allowedLog).toEqual([]);
-    expect(auto.state.deniedLast).toMatch(/a path polvo cannot follow/);
-    const asked = await ask({ toolCall: hook, request: at, profile });
-    expect(asked.permissions!.asked.length).toBe(1);
-  });
-
-  it.skipIf(process.getuid?.() === 0)("a read with a .. after a part polvo cannot see is asked, not allowed unasked", async () => {
-    const { answer, permissions } = await ask({ toolCall: read(`${mine}/l/../../x`), request: at, profile });
-    expect(permissions!.asked.length).toBe(1);
-    expect(answer).toEqual(ALLOW);
+  it.skipIf(process.getuid?.() === 0)("a path in a folder the host may not enter is refused as one polvo cannot follow", async () => {
+    for (const call of [read(join(mine, "repo", "src", "index.ts")), write(join(mine, "note.txt"))]) {
+      for (const autonomy of [false, true]) {
+        const { answer, permissions, state: s } = await ask({ toolCall: call, request: { ...at, autonomy }, profile });
+        expect(answer).toEqual(REJECT);
+        expect(permissions!.asked).toEqual([]);
+        expect(s.deniedLast).toMatch(/a path polvo cannot follow/);
+      }
+    }
   });
 
   it("a read of the agent's own staged skill is allowed (#505), by absolute path and from a relative one", async () => {

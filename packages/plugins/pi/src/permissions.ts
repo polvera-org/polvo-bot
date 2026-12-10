@@ -24,7 +24,7 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { UNFOLLOWABLE, climbsInside, landedIn, readOnlyCommand } from "@polvo/acp";
+import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
 import { isRecord } from "@polvo/base";
 import type {
   Logger,
@@ -46,7 +46,6 @@ export interface PiPermissionInput {
     RunRequest,
     | "runId"
     | "workdir"
-    | "home"
     | "runDir"
     | "memoryDir"
     | "knowledgeDir"
@@ -290,14 +289,6 @@ function readPaths(name: string, args: Record<string, unknown>, cwd: string): st
   return p ? [p] : null;
 }
 
-/**
- * The run's own folders, where the host may not read what the run user made (#501): the space's
- * HOME with the agent's folder, its memory and the shared folder. `landedIn` follows no link there.
- */
-function ownFolders(req: PiPermissionInput["req"]): string[] {
-  return [req.home, req.memoryDir, req.knowledgeDir].filter((d): d is string => !!d);
-}
-
 /** 6: a read tool whose every path is in the run's folders. */
 function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): boolean {
   const { req } = i;
@@ -311,12 +302,7 @@ function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): bool
     i.skillsDir,
   ];
   const rs = roots.filter((r): r is string => !!r);
-  // The space's HOME: not with a `..` after the part where it is entered, which may be a link
-  // the host cannot read (asked then).
-  const raw = typeof args.path === "string" ? args.path : "";
-  const homeOk = (p: string): boolean =>
-    !!req.home && within(req.home, p, false) && !climbsInside(raw, req.workdir, i.home, [req.home]);
-  return !!paths && paths.every((p) => rs.some((r) => within(r, p, false)) || homeOk(p));
+  return !!paths && paths.every((p) => rs.some((r) => within(r, p, false)));
 }
 
 /** 7: an edit or write of one file strictly inside the agent's memory or the shared folder. */
@@ -347,9 +333,6 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
   const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
     ...req,
     home: i.home,
-    // A part the host cannot see is taken as plain for a read, or a change the owner is asked
-    // about; never for one nobody is asked about (a planted link there could lead anywhere).
-    own: READ_TOOLS.has(call.toolName) || req.autonomy !== true ? ownFolders(req) : [],
   });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };

@@ -103,7 +103,6 @@ function toolsFailed(n: Rec, server: string): string | null {
   return serverLine(message, server);
 }
 
-/** A failure a retry would meet again, whose child must stop at once. */
 /** The longest refusal reason sent back to the model. */
 const REASON_MAX = 500;
 /** Refusals kept for the gate's why dialog at most. */
@@ -130,6 +129,7 @@ function whyAnswer(refusals: Map<string, string>, msg: Rec): Rec {
   return why ? { value: why } : { cancelled: true };
 }
 
+/** A failure a retry would meet again, whose child must stop at once. */
 const STOP = { retry: false, kill: true } as const;
 
 /** Commands with an id, each matched to its `response` and bounded by its own timeout. */

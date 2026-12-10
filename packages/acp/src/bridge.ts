@@ -25,15 +25,6 @@ const CHANGING_KINDS = new Set(["edit", "delete", "move", "execute"]);
 const READING_KINDS = new Set(["read", "search"]);
 
 /**
- * The run's own folders, where the host may not read what the run user made (#501): the space's
- * HOME with the agent's folder, the agent's memory and the shared folder. Not the checkouts: the
- * host reads those, so a closed folder there is still refused.
- */
-function ownFolders(req: RunRequest): string[] {
-  return [req.home, req.memoryDir, req.knowledgeDir].filter((d): d is string => !!d);
-}
-
-/**
  * Where the agent's staged skills are (`<root>/.agents/skills`) when `view` only reads: a read
  * there names `.agents` and is not a control file (#505). Nothing for a call that changes or runs.
  */
@@ -489,27 +480,23 @@ const DISK: LinkReader = { lstat: lstatSync, readlink: (p) => readlinkSync(p) };
  * too, so a write to a link writes where it points. What does not exist yet is kept as written,
  * until a `..` pops back to a folder that exists: links are followed again from there, so
  * `nope/../link` counts as `link` (the kernel would fail; a tool that folds `..` first would not).
- * Null when polvo cannot follow it: a loop or too many links, a folder it may not read. Except
- * inside `unseen` (the run's own folders, #501): the run user's folders are 2770 and the host may
- * not enter them, so a part there that the host may not read (`EACCES`) is taken as not a link and
- * kept as written. Only the control-file check passes `unseen`; the rules that allow unasked do not.
+ * Null when polvo cannot follow it: a loop or too many links, a folder it may not read.
  */
-export function landsAt(path: string, cwd: string, home: string, disk: LinkReader = DISK, unseen: string[] = []): string | null {
+export function landsAt(path: string, cwd: string, home: string, disk: LinkReader = DISK): string | null {
   const whole = path === "~" || path.startsWith("~/") ? `${home}/${path.slice(1)}` : isAbsolute(path) ? path : `${cwd}/${path}`;
   const todo = whole.split("/");
   let at = "/";
   let hops = 0;
   let missing = false;
-  // What `p` is: a link (its target), a part to walk through (null), missing, or unreadable (`unseen`
-  // parts are taken as plain: the host may not look there, so nothing is known of them).
-  const look = (p: string): { link: string | null } | "missing" | "unknown" => {
+  // Whether `p` is there to walk through: false where it is missing, null where polvo cannot tell.
+  const exists = (p: string): boolean | null => {
     try {
-      return { link: disk.lstat(p).isSymbolicLink() ? disk.readlink(p) : null };
+      disk.lstat(p);
+      return true;
     } catch (err) {
       const code = isRecord(err) ? err.code : undefined;
-      if (code === "EACCES" && unseen.some((r) => atOrInside(r, dirname(p)))) return { link: null };
       // ENOTDIR: a file in the way, so the write fails there; nothing past it exists either.
-      return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unknown";
+      return code === "ENOENT" || code === "ENOTDIR" ? false : null;
     }
   };
   while (todo.length > 0) {
@@ -518,17 +505,22 @@ export function landsAt(path: string, cwd: string, home: string, disk: LinkReade
     if (part === "..") {
       at = dirname(at);
       if (missing) {
-        const back = look(at);
-        if (back === "unknown") return null;
-        missing = back === "missing";
+        const back = exists(at);
+        if (back === null) return null;
+        missing = !back;
       }
       continue;
     }
     const next = join(at, part);
-    const seen = missing ? { link: null } : look(next);
-    if (seen === "unknown") return null;
-    if (seen === "missing") missing = true;
-    const link = seen === "missing" ? null : seen.link;
+    let link: string | null = null;
+    if (!missing)
+      try {
+        if (disk.lstat(next).isSymbolicLink()) link = disk.readlink(next);
+      } catch (err) {
+        const code = isRecord(err) ? err.code : undefined;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+        missing = true;
+      }
     if (link === null) {
       at = next;
       continue;
@@ -545,9 +537,9 @@ export function landsAt(path: string, cwd: string, home: string, disk: LinkReade
  * tool that folds `..` in the string before it opens the file (Node's `path.resolve`) would, its
  * links then followed. Null for either when polvo cannot follow it.
  */
-function readingsOf(path: string, cwd: string, home: string, unseen: string[] = []): (string | null)[] {
+function readingsOf(path: string, cwd: string, home: string): (string | null)[] {
   const folded = path === "~" || path.startsWith("~/") ? resolve(home, `.${path.slice(1)}`) : resolve(cwd, path);
-  return [landsAt(path, cwd, home, DISK, unseen), landsAt(folded, cwd, home, DISK, unseen)];
+  return [landsAt(path, cwd, home), landsAt(folded, cwd, home)];
 }
 
 /** `s` as a path `landsAt` can follow: a `~` or `~/` path as is, a `file:` URI's path; else null. */
@@ -569,23 +561,21 @@ const atOrInside = (root: string, path: string): boolean => path === root || ins
  * change's text (#446). The lexical check (`controlFileNamed`) has read the paths as written
  * already, so one this cannot resolve (another URI scheme, a Windows drive) is left to it.
  * Exported for the gates that do not go through this bridge (pi, #450): `req` is only where paths
- * resolve from (`workdir`, `~` against `home`) and the run folder that is refused. `own`: the run's
- * own folders, where a part the host may not read is not followed (`landsAt`, #501). `readable`:
+ * resolve from (`workdir`, `~` against `home`) and the run folder that is refused. `readable`:
  * folders whose files are never taken for control files (the staged skills, #505): only for a call
  * that reads.
  */
 export function landedIn(
   names: string[],
   paths: string[],
-  req: Pick<RunRequest, "workdir" | "home" | "runDir"> & { own?: string[]; readable?: string[] },
+  req: Pick<RunRequest, "workdir" | "home" | "runDir"> & { readable?: string[] },
 ): string | null {
   const runDirs = [req.runDir, realOr(req.runDir)];
-  const unseen = req.own ?? [];
   const readable = req.readable ?? [];
   for (const s of new Set(paths)) {
     const p = followable(s);
     if (p === null) continue;
-    for (const real of readingsOf(p, req.workdir, req.home, unseen)) {
+    for (const real of readingsOf(p, req.workdir, req.home)) {
       if (real === null) return UNFOLLOWABLE;
       if (runDirs.some((d) => atOrInside(d, real))) return "polvo's run folder";
       // The agent's own skills are read where polvo staged them, whose path names `.agents`.
@@ -632,52 +622,15 @@ function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissi
 }
 
 /**
- * A read or a search wholly inside the space's HOME (the agent's folder, where the run notes say
- * to keep clones) or the staged skills: allowed without a card (#491, #501). Fails closed as
- * `ownFoldersOnly` does: every path must be placed, and where it lands (links followed as far as
- * the host can see, `landsAt`) must be inside. Control files were refused before this ran.
+ * A read or a search wholly inside the agent's staged skills: allowed without a card (#505). Fails
+ * closed as `ownFoldersOnly` does: every path is placed, and where it lands (links followed) is inside.
  */
-function ownHomeRead(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
-  if (!READING_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
-  const { workdir, home } = i.req;
-  const roots = [home, ...skillsRead(i, view)];
+function ownSkillsRead(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
+  const roots = skillsRead(i, view);
   const paths = rootedPaths(i, view, request);
-  if (paths === null || paths.length === 0 || paths.some((p) => p === "")) return false;
-  const own = ownFolders(i.req);
-  // A `..` after a part the host cannot see may climb out of a link it cannot read: asked.
-  if (paths.some((p) => climbsInside(p, workdir, home, own))) return false;
-  return paths.every((p) => readingsOf(p, workdir, home, own).every((at) => at !== null && roots.some((r) => atOrInside(r, at))));
-}
-
-/**
- * Whether a part of the path the host may not read (`own`) is taken as plain (#501): for a read,
- * and for a change that the owner is asked about. A change nobody is asked about is never allowed
- * through what the host cannot see: a link the run user planted there could lead to a control
- * folder, so such a path stays one polvo cannot follow.
- */
-function unseenOk(i: BridgeInput, view: ToolCallView): boolean {
-  return READING_KINDS.has(view.kind) || !unasked(i.req, i.options, i.profile);
-}
-
-/**
- * Whether `path`, as written, has a `..` after it has entered one of `roots`: the part before it
- * may be a link the host cannot read, and the kernel follows it before the `..`.
- */
-export function climbsInside(path: string, cwd: string, home: string, roots: string[]): boolean {
-  const whole = path === "~" || path.startsWith("~/") ? `${home}/${path.slice(1)}` : isAbsolute(path) ? path : `${cwd}/${path}`;
-  let at = "/";
-  let entered = false;
-  for (const part of whole.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") {
-      if (entered) return true;
-      at = dirname(at);
-      continue;
-    }
-    at = join(at, part);
-    if (roots.some((r) => atOrInside(r, at))) entered = true;
-  }
-  return false;
+  if (roots.length === 0 || i.profile.appTool(view) || paths === null || paths.length === 0 || paths.some((p) => p === "")) return false;
+  const { workdir, home } = i.req;
+  return paths.every((p) => readingsOf(p, workdir, home).every((at) => at !== null && roots.some((r) => atOrInside(r, at))));
 }
 
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {
@@ -691,10 +644,10 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
-  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, own: unseenOk(i, view) ? ownFolders(req) : [], readable: skillsRead(i, view) });
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, readable: skillsRead(i, view) });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
-  if (ownFoldersOnly(i, view, request) || ownHomeRead(i, view, request)) return { allow: true, notice: false };
+  if (ownFoldersOnly(i, view, request) || ownSkillsRead(i, view, request)) return { allow: true, notice: false };
   return null;
 }
 
