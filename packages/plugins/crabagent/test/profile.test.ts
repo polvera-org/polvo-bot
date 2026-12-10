@@ -612,6 +612,37 @@ describe("tokens", () => {
     expect(crabagentRequestUsage({ used: 9000, _meta: { sandcrab: { compaction: { reason: "auto" } } } })).toBeNull();
     for (const used of [-1, "1200", Number.NaN, undefined]) expect(crabagentRequestUsage({ used })).toBeNull();
   });
+
+  // sandcrab#55: each `usage_update` carries the request's own split in `_meta.sandcrab.usage` (#489).
+  it("reads a request's split from `_meta.sandcrab.usage`, cache reads and writes apart", () => {
+    const usage = { inputTokens: 5_000, cachedReadTokens: 34_000, cachedWriteTokens: 600, outputTokens: 1_000, totalTokens: 40_600 };
+    expect(crabagentRequestUsage({ used: 40_600, _meta: { sandcrab: { usage } } })).toEqual({
+      inputTokens: 5_000 + 34_000 + 600,
+      outputTokens: 1_000,
+      cacheReadTokens: 34_000,
+      cacheWriteTokens: 600,
+    });
+    expect(crabagentRequestUsage({ used: 6_000, _meta: { sandcrab: { usage: { inputTokens: 5_000, outputTokens: 1_000 } } } })).toEqual({
+      inputTokens: 5_000,
+      outputTokens: 1_000,
+    });
+  });
+
+  it("never counts a compaction's update, split or not", () => {
+    expect(crabagentRequestUsage({ used: 9_000, _meta: { sandcrab: { compaction: {}, usage: { inputTokens: 1, outputTokens: 1 } } } })).toBeNull();
+  });
+
+  it("falls back to `used` when the split is missing a count or has a bad one", () => {
+    for (const usage of [
+      { inputTokens: 5_000 },
+      { inputTokens: -1, outputTokens: 1_000 },
+      { inputTokens: 5_000, outputTokens: "1000" },
+      { inputTokens: Number.NaN, outputTokens: 1_000 },
+      "40000",
+      null,
+    ])
+      expect(crabagentRequestUsage({ used: 40_000, _meta: { sandcrab: { usage } } })).toEqual({ inputTokens: 40_000, outputTokens: 0 });
+  });
 });
 
 /** Every file under `dir`, recursively. */
