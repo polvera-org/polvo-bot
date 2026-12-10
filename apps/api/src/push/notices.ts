@@ -10,6 +10,7 @@ import {
   getAutomation,
   getAutomationRun,
   getChild,
+  getChangeProposal,
   getReviewItem,
   getRun,
   getSpace,
@@ -190,7 +191,14 @@ export function reviewNotice(f: ReviewFacts): Notice {
 }
 
 /** Who hears about a space, and what an event in it says. */
+export function changeProposalNotice(spaceId: string, proposal: {id:string; kind:string; title:string}): Notice {
+  return { kind:"approvals", title:"Proposed change", body:clip(`${proposal.title} (${proposal.kind})`,80),
+    url:`/review?focus=change:${encodeURIComponent(proposal.id)}&space=${encodeURIComponent(spaceId)}`,
+    tag:`change:${proposal.id}`, urgency:"high", ttl:24 * HOUR_S, onlyWhenAway:false };
+}
+
 export interface NoticeSource {
+  change?(e: KernelEvents["change_proposal.created"]): Promise<{userIds:string[];notice:Notice} | null>;
   approval(e: KernelEvents["approval.requested"]): Promise<{ userIds: string[]; notice: Notice } | null>;
   run(e: KernelEvents["run.finished"]): Promise<{ userIds: string[]; notice: Notice } | null>;
   /** A review item was opened. Optional: a source without it stays quiet about the queue. */
@@ -282,6 +290,12 @@ export function createNoticeSource(o: { engine: Pick<Engine, "approvals">; now?:
         ...facts,
       });
       return notice ? { userIds: [space.ownerUserId], notice } : null;
+    },
+    async change(e) {
+      const space = await spaceOf(e.spaceId);
+      if (!space) return null;
+      const row = await getChangeProposal(space,e.proposalId);
+      return row?.state === "open" ? {userIds:[space.ownerUserId],notice:changeProposalNotice(space.id,row)} : null;
     },
     async review(e) {
       const space = await spaceOf(e.spaceId);

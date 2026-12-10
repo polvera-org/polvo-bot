@@ -203,6 +203,7 @@ export function createPushNotifier(o: NotifierOptions): PushNotifier {
 
   const subs: Disposable[] = o.sender
     ? [
+        o.events.on("change_proposal.created", handle("change_proposal.created", e => o.source.change?.(e) ?? Promise.resolve(null))),
         o.events.on("approval.requested", handle("approval.requested", (e) => o.source.approval(e))),
         o.events.on("run.finished", handle("run.finished", (e) => o.source.run(e))),
         o.events.on(
