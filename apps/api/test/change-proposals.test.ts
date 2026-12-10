@@ -20,17 +20,16 @@ it.skipIf(!(await dbReachable()))(
           kind: "agent_prompt",
           tools: [],
           async validate() {},
-          async readTarget() {
-            if (!version) return null;
-            return { hash: version, snapshot: version };
+          readTarget() {
+            return Promise.resolve(version ? { hash: version, snapshot: version } : null);
           },
-          async describe() {
-            return { summaryLines: [] };
+          describe() {
+            return Promise.resolve({ summaryLines: [] });
           },
-          async apply(_, targetId, __, by) {
+          apply(_, targetId, __, by) {
             expect(by.userId).toBe(userId);
             applied++;
-            return { targetId: targetId!, appliedVersion: "three" };
+            return Promise.resolve({ targetId: targetId!, appliedVersion: "three" });
           },
         },
       ]);
