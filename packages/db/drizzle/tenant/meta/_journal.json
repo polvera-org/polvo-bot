@@ -274,6 +274,13 @@
       "when": 1795484427246,
       "tag": "0038_session_work_moved",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795484487246,
+      "tag": "0039_change_proposals",
+      "breakpoints": true
     }
   ]
 }
