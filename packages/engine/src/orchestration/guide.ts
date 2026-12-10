@@ -83,7 +83,7 @@ export function childGuide(o: {
   pr?: number | null;
 }): string | null {
   if (o.kind === "scratch") return null;
-  if (o.pr != null && o.computer) return `## Sending your work out\n\n${childPrPushes(o.pr, o.kind)}`;
+  if (o.pr != null && o.computer && o.kind === "independent") return `## Sending your work out\n\n${childPrPushes(o.pr)}`;
   const line = o.kind === "independent" && o.computer ? CHILD_PUSHES : childNoPush("your lead");
   return `## Sending your work out\n\n${line}`;
 }

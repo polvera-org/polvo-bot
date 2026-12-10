@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getWorkspace, updateWorkspace } from "@polvo/db";
 import type { GithubResult, PrRef, PrState } from "@polvo/workspaces";
 
-import { childPrEnv } from "../../src/computer/index.js";
+import { childPrEnv, runPrEnv } from "../../src/computer/index.js";
 import { childGuide } from "../../src/orchestration/guide.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
@@ -23,6 +23,7 @@ describe.skipIf(!reachable)("a child started for a pull request", () => {
   let restore: () => void;
   const prs = new Map<number, PrState>();
   const reads: PrRef[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   let failRead = false;
 
   const pr = (number: number, over: Partial<PrState> = {}): PrState => ({
@@ -45,8 +46,9 @@ describe.skipIf(!reachable)("a child started for a pull request", () => {
     t = await startCrew({ space: await db.space() });
     const ws = t.engine.internals.deps.workspaces;
     const real = ws.getPr.bind(ws);
-    ws.getPr = (i) => {
+    ws.getPr = (i, o) => {
       reads.push(i);
+      signals.push(o?.signal);
       const found = prs.get(i.number);
       const miss: GithubResult<PrState> = { ok: false, reason: "not_found", status: 404, retryAt: null };
       return Promise.resolve(failRead ? { ...miss, reason: "failed" } : found ? { ok: true, value: { ...found } } : miss);
@@ -149,6 +151,40 @@ describe.skipIf(!reachable)("a child started for a pull request", () => {
     }
   });
 
+  it("is refused for a stacked child, which only its lead merges", async () => {
+    prs.set(60, pr(60));
+    const { result, sent } = await spawnWith("stacked-pr", { pr: 60, base: undefined });
+    expect(refusalOf(result)).toMatchObject({
+      reason: "pr_needs_independent",
+      message: expect.stringContaining("stacked child"),
+    });
+    expect(await t.children(sent.threadId)).toHaveLength(0);
+  });
+
+  it("reads the pull request with a short timeout, so a slow GitHub cannot hold the lead's lock", async () => {
+    prs.set(61, pr(61));
+    signals.length = 0;
+    await spawnWith("timed-pr", { pr: 61 });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]!.aborted).toBe(false);
+  });
+
+  it("gives the hook's variables to a run with the computer's box, and to no other run", async () => {
+    prs.set(62, pr(62));
+    const { sent } = await spawnWith("env-pr", { pr: 62 });
+    const child = await t.childOf(sent.threadId, "env-pr");
+    const folder = (await getWorkspace(t.space, t.ws.id))!;
+    const d = { workspaces: t.engine.internals.deps.workspaces, credentials: t.credentials };
+    const o = { threadId: child.childThreadId, folder, own: ["agent/env-pr"] };
+    expect(await runPrEnv({ box: true, credential: true }, d, t.space, o)).toMatchObject({
+      POLVO_PR_NUMBER: "62",
+      POLVO_PR_BRANCH: "polvo/fix-me",
+    });
+    for (const none of [null, undefined, { box: false }])
+      expect(await runPrEnv(none, d, t.space, o)).toStrictEqual({});
+  });
+
   it("needs a folder", async () => {
     const { result } = await spawnWith("scratch-pr", { pr: 41, folder: "none", base: undefined });
     expect(refusalOf(result)).toMatchObject({ reason: "needs_repository" });
@@ -160,6 +196,7 @@ describe.skipIf(!reachable)("a child started for a pull request", () => {
     expect(g).toContain("$POLVO_PR_BRANCH");
     expect(g).toMatch(/rebase.*never merge, never force-push/);
     expect(g).not.toContain("push your own branch with an explicit refspec");
+    expect(childGuide({ kind: "stacked", computer: true, pr: 41 })).not.toContain("$POLVO_PR_BRANCH");
     for (const o of [{ computer: false }, {}] as const)
       expect(childGuide({ kind: "independent", pr: 41, ...o })).not.toContain("$POLVO_PR_BRANCH");
     expect(childGuide({ kind: "scratch", computer: true, pr: 41 })).toBeNull();

@@ -4,11 +4,14 @@
 // variables `prPushEnv` builds (deploy/agent/hooks/pre-push). Guidance, not a boundary.
 import { getChildByThread } from "@polvo/db";
 import type { Workspace } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
+import type { RunComputer, SpaceRef } from "@polvo/kernel";
 import { parseGithubRemote, prPushTarget } from "@polvo/workspaces";
 import type { PrPushTarget, Workspaces } from "@polvo/workspaces";
 
 import type { CredentialStore } from "../secrets/index.js";
+
+/** A spawn holds its lead's lock while it reads the pull request: shorter than getPr's own 20 s. */
+export const PR_READ_TIMEOUT_MS = 10_000;
 
 export interface PrBranchDeps {
   workspaces: Pick<Workspaces, "getPr">;
@@ -42,7 +45,10 @@ export async function readPrBranch(
   try {
     const res = await d.credentials.withGitAuth(space, folder.pushCredentialId, async (auth) => {
       if (auth.kind !== "token") return null;
-      return d.workspaces.getPr({ remoteUrl: folder.remoteUrl!, number: pr, token: auth.token });
+      return d.workspaces.getPr(
+        { remoteUrl: folder.remoteUrl!, number: pr, token: auth.token },
+        { signal: AbortSignal.timeout(PR_READ_TIMEOUT_MS) },
+      );
     });
     if (!res || !res.ok)
       return refused(
@@ -101,4 +107,17 @@ export async function childPrEnv(
     ? await readPrBranch(d, space, o.folder, child.prNumber)
     : refused("unreadable", `pull request #${child.prNumber} cannot be read: this chat has no folder.`);
   return prPushEnv(child.prNumber, read, o.own);
+}
+
+/**
+ * What `buildRequest` adds to a run's env for the pull request its chat's child was started for:
+ * only on the computer's box grant (the only runs with git and the hook), else nothing.
+ */
+export async function runPrEnv(
+  computer: Partial<RunComputer> | null | undefined,
+  d: PrBranchDeps,
+  space: SpaceRef,
+  o: Parameters<typeof childPrEnv>[2],
+): Promise<Record<string, string>> {
+  return computer?.box ? childPrEnv(d, space, o) : {};
 }

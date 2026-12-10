@@ -74,7 +74,7 @@ export const spawnInput = z.object({
     .positive()
     .optional()
     .describe(
-      "The number of one open pull request in the child's folder, when the child fixes it (\"fix PR #524\"). The child may then push commits on top of that pull request's branch (polvo/* branches only), besides its own branch. It rebases, never merges or forces.",
+      "Only with base: \"branch\" (an independent child). The number of one open pull request in the child's folder, when the child fixes it (\"fix PR #524\"). The child may then push commits on top of that pull request's branch (polvo/* branches only), besides its own branch. It rebases, never merges or forces.",
     ),
 });
 export type SpawnInput = z.infer<typeof spawnInput>;

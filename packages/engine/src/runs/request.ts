@@ -21,7 +21,7 @@ import {
 
 import { harnessCostCap } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
-import { childPrEnv, computerToolNames } from "../computer/index.js";
+import { computerToolNames, runPrEnv } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
 import { fixRemoteBranch } from "../publish.js";
 import type { RunScope } from "../tools/scope.js";
@@ -550,13 +550,11 @@ export function createRequestOps(
         closeBefore();
       };
       // A child started for a pull request (#530): the hook's variables, read fresh for this run.
-      const prEnv = computer?.box
-        ? await childPrEnv(deps, space, {
-            threadId: a.session.threadId,
-            folder: x.workdir.workspace,
-            own: ownBranchNames(x.workdir.session.branch),
-          })
-        : {};
+      const prEnv = await runPrEnv(computer, deps, space, {
+        threadId: a.session.threadId,
+        folder: x.workdir.workspace,
+        own: ownBranchNames(x.workdir.session.branch),
+      });
       const extra = { ...x.extraEnv, ...creds.env, ...prEnv };
 
       req.network = network === "on";

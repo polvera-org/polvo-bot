@@ -147,17 +147,19 @@ async function spawnLocked(
     return refuse("folder_not_ready", sentences.folderNotReady(folder.name));
   if (folder && input.base === "lead" && folder.id !== leadFolder)
     return refuse("stacked_unavailable", sentences.stackedUnavailable);
-  // The pull request the child fixes (#530): open, in this folder's repository, a polvo/* branch.
-  // Read again at each of the child's runs; checked here so the lead hears of a bad number now.
-  if (folder && input.pr !== undefined) {
-    const read = await readPrBranch(deps, space, folder, input.pr);
-    if (!read.target.ok) return refuse("pr_not_open", sentences.prNotOpen(read.target.message));
-  }
   const kind: ChildKind = !folder
     ? "scratch"
     : input.base === "branch" || folder.id !== leadFolder
       ? "independent"
       : "stacked";
+  // The pull request the child fixes (#530): open, in this folder's repository, a polvo/* branch.
+  // Read again at each of the child's runs; checked here so the lead hears of a bad number now.
+  if (input.pr !== undefined && kind === "stacked")
+    return refuse("pr_needs_independent", sentences.prNeedsIndependent);
+  if (folder && input.pr !== undefined) {
+    const read = await readPrBranch(deps, space, folder, input.pr);
+    if (!read.target.ok) return refuse("pr_not_open", sentences.prNotOpen(read.target.message));
+  }
 
   // 5. The child's budget: a run of its own agent (design 2.6), on its own harness's billing when
   // the agent names one (a subscription child is not refused by a used-up week).

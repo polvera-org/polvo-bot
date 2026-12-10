@@ -16,8 +16,8 @@ export const CHILD_PUSHES =
  * request's branch, named in `$POLVO_PR_BRANCH`. The pre-push hook refuses anything else, a force
  * push and a merge commit; the words here say what to do instead.
  */
-export const childPrPushes = (pr: number, kind: ChildKind): string =>
-  `You were started to fix pull request #${pr}. You may push commits to that pull request's branch (named in $POLVO_PR_BRANCH) and to your own branch, and to no other branch. Push plain commits on top of its current head: git push origin HEAD:$POLVO_PR_BRANCH. If the branch moved, fetch it and rebase your commits onto it (git rebase origin/$POLVO_PR_BRANCH), never merge, never force-push, then push again. A push to a closed pull request's branch is refused. ${kind === "independent" ? "Do not open another pull request for this fix. " : ""}Never push to the base branch or a tag, and never merge: the owner does.`;
+export const childPrPushes = (pr: number): string =>
+  `You were started to fix pull request #${pr}. You may push commits to that pull request's branch (named in $POLVO_PR_BRANCH) and to your own branch, and to no other branch. Push plain commits on top of its current head: git push origin HEAD:$POLVO_PR_BRANCH. If the branch moved, fetch it and rebase your commits onto it (git rebase origin/$POLVO_PR_BRANCH), never merge, never force-push, then push again. A push to a closed pull request's branch is refused. Do not open another pull request for this fix. Never push to the base branch or a tag, and never merge: the owner does.`;
 
 /** Any other child with a folder: its lead merges its work, or proposes its pull request. */
 export const childNoPush = (lead: string): string =>

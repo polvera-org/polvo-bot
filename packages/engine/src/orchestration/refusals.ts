@@ -31,6 +31,8 @@ export const ORCHESTRATION_REFUSALS = [
   "needs_repository",
   /** `pr` names a pull request whose branch is not open to a child: closed, a fork's, not polvo/*, or unreadable. */
   "pr_not_open",
+  /** `pr` on a stacked child: only an independent child, which ends as its own pull request, may fix one. */
+  "pr_needs_independent",
   /** `merge_child`, `sync_child` or `run_checks` on a scratch child: it has no folder. */
   "no_folder",
   /** `merge_child` on a child that changed nothing in its copy (`done`): its report is the result. */
@@ -110,6 +112,8 @@ export const sentences = {
     "A child with no folder has no branch to start from. Leave out base, or pass folder with a repository folder.",
   prNeedsFolder:
     "A child with no folder has no pull request to fix. Leave out pr, or pass folder with a repository folder.",
+  prNeedsIndependent:
+    "A stacked child is merged into your branch, so it cannot push to a pull request. Pass base: \"branch\" (or another folder) to start an independent child for pull request pr.",
   prNotOpen: (why: string) => `Cannot start a child for that pull request: ${why}`,
   noFolder: (name: string) => `${name}'s work has no folder: its report is the result.`,
   nothingToMerge: (title: string) =>
