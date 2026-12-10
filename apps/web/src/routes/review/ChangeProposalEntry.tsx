@@ -1,23 +1,45 @@
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { Banner, Button, Dialog, Textarea, useToast } from "@polvo/ui";
 import type { ChangeProposalDecision, ChangeProposalDetail } from "@polvo/shared";
 import { useChangeProposal, useDecideChangeProposal, type QueueEntry } from "../../api";
 import { refusalWords } from "../../lib/children";
 
-function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
-  switch (proposal.kind) {
-    case "skill":
-    case "agent_prompt":
-    case "automation":
-      return (
-        <ul>
-          {proposal.summaryLines.map((line, i) => (
-            <li key={i}>{line}</li>
-          ))}
-        </ul>
-      );
-  }
-}
+import { LineDiff } from "../../components/WritingHelp";
+import { canDiff, diffHunks } from "../../lib/diff";
+
+/**
+ * What the proposal would change. Memoised on the proposal, so typing a note does not rerun the
+ * diff; a diff too large for `lineDiff` falls back to the plain payload.
+ */
+const ChangeBody = memo(function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
+  const { payload, hunks } = useMemo(() => {
+    const payload = JSON.stringify(proposal.payload, null, 2);
+    if (proposal.current === null) return { payload, hunks: [] };
+    const prompt = proposal.kind === "agent_prompt" && typeof proposal.current === "string";
+    const before = prompt && typeof proposal.current === "string" ? proposal.current : JSON.stringify(proposal.current, null, 2);
+    const after = prompt && proposal.kind === "agent_prompt" ? proposal.payload.instructions : payload;
+    return { payload, hunks: canDiff(before, after) ? diffHunks(before, after) : [] };
+  }, [proposal]);
+  return (
+    <>
+      <ul>
+        {proposal.summaryLines.map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
+      <div className="review-change-diff">
+        {hunks.length ? (
+          hunks.map((hunk, i) => <LineDiff key={i} lines={hunk} label="Proposed change" />)
+        ) : (
+          <LineDiff
+            lines={[{ kind: proposal.current === null ? "added" : "same", text: payload }]}
+            label="Proposed change"
+          />
+        )}
+      </div>
+    </>
+  );
+});
 
 const DONE: Record<ChangeProposalDecision["decision"], string> = {
   approve: "Approved. The change is applied.",
@@ -81,7 +103,12 @@ export function ChangeProposalEntry({
           variant="primary"
           loading={busy("approve")}
           disabled={mutation.isPending || p.targetMissing}
-          onClick={() => decide({ decision: "approve", force: p.drifted })}
+          onClick={() =>
+            decide({
+              decision: "approve",
+              ...(p.drifted && { force: true, reviewedHash: p.currentHash }),
+            })
+          }
         >
           {p.drifted ? "Apply anyway" : "Approve"}
         </Button>

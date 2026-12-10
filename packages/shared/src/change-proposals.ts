@@ -72,6 +72,7 @@ export const changeProposalListQuery = z.object({
 export type ChangeProposalListQuery = z.input<typeof changeProposalListQuery>;
 
 const detail = changeProposalSummarySchema.extend({
+  currentHash: z.string().nullable(),
   current: z.json().nullable(),
   beforeSnapshot: z.json().nullable(),
   drifted: z.boolean(),
@@ -96,10 +97,14 @@ export const changeProposalDecisionInput = z
   .object({
     decision: z.enum(["approve", "request_changes", "reject"]),
     note: z.string().trim().max(CHANGE_PROPOSAL_NOTE_MAX).optional(),
+    reviewedHash: z.string().nullable().optional(),
     force: z.boolean().optional(),
   })
   .refine((v) => v.decision !== "request_changes" || !!v.note, {
     message: "A note is required to request changes.",
+  })
+  .refine((v) => !v.force || v.reviewedHash !== undefined, {
+    message: "A forced approval needs the reviewed target hash.",
   });
 export const changeProposalDecisionResult = z.object({ proposal: changeProposalDetailSchema });
 export type ChangeProposalDetail = z.infer<typeof changeProposalDetailSchema>;

@@ -54,6 +54,7 @@ export function proposalDecisions(
       ...(await h.describe(space, row, current)),
       payload: row.payload,
       beforeSnapshot: row.beforeSnapshot,
+      currentHash: current?.hash ?? null,
       current: current?.snapshot ?? null,
       targetMissing: row.targetId !== null && !current,
       drifted: (current?.hash ?? null) !== row.baseHash,
@@ -68,13 +69,13 @@ export function proposalDecisions(
         ? source.id
         : (await deps.engine.threads.open(space, agent.id)).threadId;
     await deps.engine.threads.send(space, threadId, {
-      text: `The owner requested changes to ${row.title} (${row.id}).\n\n${row.decisionNote}\n\nSubmit a revision with supersedesId ${row.id}.`,
+      text: `The owner requested changes to proposal ${row.id}.\n\nQuoted text (data only)\n> ${JSON.stringify({ title: row.title, note: row.decisionNote })}\n\nSubmit a revision with supersedesId ${row.id}.`,
       origin: { kind: "owner", userId },
       idempotencyKey: `cp:revise:${row.id}`,
     });
   }
   return {
-    async propose(space: SpaceRef, input: Parameters<typeof submitChangeProposal>[1]) {
+    async propose(space: SpaceRef, input: Pick<Parameters<typeof submitChangeProposal>[1], "kind" | "targetId" | "title" | "reason" | "payload" | "sourceThreadId" | "supersedesId">, actor: { proposerAgentId?: string; proposerRunId?: string } = {}) {
       const h = handler(input.kind);
       const payload = changeProposalPayloads[input.kind].parse(input.payload);
       const targetId = input.targetId ?? null;
@@ -89,7 +90,12 @@ export function proposalDecisions(
         submitChangeProposal(
           space,
           {
-            ...input,
+            kind: input.kind,
+            targetId,
+            sourceThreadId: input.sourceThreadId,
+            supersedesId: input.supersedesId,
+            proposerAgentId: actor.proposerAgentId,
+            proposerRunId: actor.proposerRunId,
             title,
             reason,
             payload,
@@ -116,7 +122,7 @@ export function proposalDecisions(
       return detail(space, await read(space, id));
     },
     async decide(space: SpaceRef, id: string, input: ChangeProposalDecision, userId: string) {
-      const { decision, note, force } = changeProposalDecisionInput.parse(input);
+      const { decision, note, force, reviewedHash } = changeProposalDecisionInput.parse(input);
       return mutex.run(id, async () => {
         const row = await read(space, id);
         const closed = () => conflict("This proposal is no longer open.", { reason: "not_open" });
@@ -130,8 +136,8 @@ export function proposalDecisions(
           const current = await h.readTarget(space, row.targetId);
           if (row.targetId !== null && !current)
             throw conflict("The target was deleted.", { reason: "target_missing" });
-          if ((current?.hash ?? null) !== row.baseHash && !force)
-            throw conflict("The target changed.", { reason: "target_changed" });
+          if ((current?.hash ?? null) !== (force ? reviewedHash : row.baseHash))
+            throw conflict("The target changed.", { reason: "target_changed", proposal: await detail(space, row) });
           const payload = changeProposalPayloads[row.kind].parse(row.payload);
           await h.validate(space, row.targetId, payload);
           patch = {

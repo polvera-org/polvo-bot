@@ -20,6 +20,7 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       supersedesId: null,
       baseHash: "initial",
       beforeSnapshot: "Review changes.",
+      currentHash: "initial",
       current: "Review changes.",
       drifted: false,
       targetMissing: false,

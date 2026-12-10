@@ -57,8 +57,8 @@ export const routes = [
       throw new HttpError("conflict", "This proposal is closed.", { reason: "not_open" });
     if (input.decision === "approve" && row.targetMissing)
       throw new HttpError("conflict", "The target was deleted.", { reason: "target_missing" });
-    if (input.decision === "approve" && row.drifted && !input.force)
-      throw new HttpError("conflict", "The target changed.", { reason: "target_changed" });
+    if (input.decision === "approve" && (input.force ? input.reviewedHash !== row.currentHash : row.drifted))
+      throw new HttpError("conflict", "The target changed.", { reason: "target_changed", proposal: strip(row) });
     ctx.db
       .table<Row>(CHANGE_PROPOSALS)
       .update(row.id, {
