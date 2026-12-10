@@ -21,8 +21,9 @@ import {
 
 import { harnessCostCap } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
-import { computerToolNames } from "../computer/index.js";
+import { childPrEnv, computerToolNames } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
+import { fixRemoteBranch } from "../publish.js";
 import type { RunScope } from "../tools/scope.js";
 import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
@@ -41,6 +42,10 @@ import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
 import { defaultHomeOps, freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
+
+/** A chat's own branch and the `polvo/*` name it is pushed under (#530). */
+const ownBranchNames = (branch: string | null | undefined): string[] =>
+  branch ? [...new Set([branch, fixRemoteBranch(branch)])] : [];
 
 export function createRequestOps(
   c: RunCtx,
@@ -544,7 +549,15 @@ export function createRequestOps(
         creds.revoke();
         closeBefore();
       };
-      const extra = { ...x.extraEnv, ...creds.env };
+      // A child started for a pull request (#530): the hook's variables, read fresh for this run.
+      const prEnv = computer?.box
+        ? await childPrEnv(deps, space, {
+            threadId: a.session.threadId,
+            folder: x.workdir.workspace,
+            own: ownBranchNames(x.workdir.session.branch),
+          })
+        : {};
+      const extra = { ...x.extraEnv, ...creds.env, ...prEnv };
 
       req.network = network === "on";
       req.env = buildHarnessEnv({

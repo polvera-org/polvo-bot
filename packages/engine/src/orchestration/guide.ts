@@ -12,7 +12,7 @@
 // An open child's runs get `childGuide` instead: how its own work leaves its copy, decided per run.
 import type { ChildKind } from "@polvo/db";
 
-import { CHILD_PUSHES, childNoPush } from "./prompts.js";
+import { CHILD_PUSHES, childNoPush, childPrPushes } from "./prompts.js";
 
 const GUIDE = `## Leading children
 
@@ -76,8 +76,14 @@ export function leadGuide(o: { computer?: boolean } = {}): string {
  * no proposal tools) an independent child pushes and opens its pull request; on any other run, and
  * for a stacked child always, it does not push. A scratch child has no repository: null.
  */
-export function childGuide(o: { kind: ChildKind; computer?: boolean }): string | null {
+export function childGuide(o: {
+  kind: ChildKind;
+  computer?: boolean;
+  /** The pull request the child was started for (#530). */
+  pr?: number | null;
+}): string | null {
   if (o.kind === "scratch") return null;
+  if (o.pr != null && o.computer) return `## Sending your work out\n\n${childPrPushes(o.pr, o.kind)}`;
   const line = o.kind === "independent" && o.computer ? CHILD_PUSHES : childNoPush("your lead");
   return `## Sending your work out\n\n${line}`;
 }

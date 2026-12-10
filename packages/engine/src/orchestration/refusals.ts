@@ -29,6 +29,8 @@ export const ORCHESTRATION_REFUSALS = [
   "folder_not_ready",
   /** A stacked child needs the lead's copy, or `base` was passed for a child with no folder. */
   "needs_repository",
+  /** `pr` names a pull request whose branch is not open to a child: closed, a fork's, not polvo/*, or unreadable. */
+  "pr_not_open",
   /** `merge_child`, `sync_child` or `run_checks` on a scratch child: it has no folder. */
   "no_folder",
   /** `merge_child` on a child that changed nothing in its copy (`done`): its report is the result. */
@@ -106,6 +108,9 @@ export const sentences = {
     `The folder "${name}" is not ready yet (it is still being cloned, or cloning failed). Try again later, or pick another folder.`,
   scratchBase:
     "A child with no folder has no branch to start from. Leave out base, or pass folder with a repository folder.",
+  prNeedsFolder:
+    "A child with no folder has no pull request to fix. Leave out pr, or pass folder with a repository folder.",
+  prNotOpen: (why: string) => `Cannot start a child for that pull request: ${why}`,
   noFolder: (name: string) => `${name}'s work has no folder: its report is the result.`,
   nothingToMerge: (title: string) =>
     `${title} changed nothing in its folder: there is nothing to merge, its report is the result. Close it with stop_child and discard: true.`,

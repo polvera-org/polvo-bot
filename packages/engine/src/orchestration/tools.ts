@@ -68,6 +68,14 @@ export const spawnInput = z.object({
     .describe(
       'Another of your folders, by name or id, or "none" for a child with no folder (research, writing, anything that does not change a repository). Default: your own folder, or "none" when you have none. A child in another folder starts from its base branch.',
     ),
+  pr: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "The number of one open pull request in the child's folder, when the child fixes it (\"fix PR #524\"). The child may then push commits on top of that pull request's branch (polvo/* branches only), besides its own branch. It rebases, never merges or forces.",
+    ),
 });
 export type SpawnInput = z.infer<typeof spawnInput>;
 

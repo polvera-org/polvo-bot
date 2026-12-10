@@ -24,3 +24,5 @@ export {
 } from "./tools.js";
 export { EGRESS_FLUSH_MS, createEgressLog } from "./egress-log.js";
 export type { EgressLog, EgressLogDeps } from "./egress-log.js";
+export { childPrEnv, prPushEnv, readPrBranch } from "./pr-branch.js";
+export type { PrBranch, PrBranchDeps } from "./pr-branch.js";
