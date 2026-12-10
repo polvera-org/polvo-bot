@@ -1,31 +1,70 @@
-import { changeProposalDecisionInput, changeProposalSummarySchema, type ChangeProposalDetail, type QueueEntryDto } from "@polvo/shared";
+import {
+  changeProposalDecisionInput,
+  changeProposalSummarySchema,
+  type ChangeProposalDetail,
+  type QueueEntryDto,
+} from "@polvo/shared";
 import { HttpError, parse, route, type MockContext } from "../http";
 import { strip, type Scoped } from "../types";
 import { getInSpace, inSpace } from "./util";
 
 export const CHANGE_PROPOSALS = "change_proposals";
 type Row = Scoped<ChangeProposalDetail>;
-const rows = (ctx:MockContext) => inSpace<Row>(ctx,CHANGE_PROPOSALS);
-const one = (ctx:MockContext) => getInSpace<Row>(ctx,CHANGE_PROPOSALS,ctx.params.id ?? "","Proposal");
+const rows = (ctx: MockContext) => inSpace<Row>(ctx, CHANGE_PROPOSALS);
+const one = (ctx: MockContext) =>
+  getInSpace<Row>(ctx, CHANGE_PROPOSALS, ctx.params.id ?? "", "Proposal");
 
-export function changeEntries(ctx:MockContext): QueueEntryDto[] {
-  return rows(ctx).filter(r => r.state === "open").map(r => ({
-    id:`change:${r.id}`,sourceId:r.id,kind:"change",title:r.title,asks:"Apply this change?",
-    from:{kind:"chat",label:"Proposed change",threadId:r.sourceThreadId,agentId:r.proposerAgentId},
-    details:[{label:"Reason",value:r.reason}],actions:["approve","send_back","reject","open"],
-    blocking:false,state:"waiting",problem:null,since:r.createdAt,expiresAt:null,link:r.sourceThreadId ? "/chat/"+r.sourceThreadId : "/review",
-  }));
+export function changeEntries(ctx: MockContext): QueueEntryDto[] {
+  return rows(ctx)
+    .filter((r) => r.state === "open")
+    .map((r) => ({
+      id: `change:${r.id}`,
+      sourceId: r.id,
+      kind: "change",
+      title: r.title,
+      asks: "Apply this change?",
+      from: {
+        kind: "chat",
+        label: "Proposed change",
+        threadId: r.sourceThreadId,
+        agentId: r.proposerAgentId,
+      },
+      details: [{ label: "Reason", value: r.reason }],
+      actions: ["approve", "send_back", "reject", "open"],
+      blocking: false,
+      state: "waiting",
+      problem: null,
+      since: r.createdAt,
+      expiresAt: null,
+      link: r.sourceThreadId ? "/chat/" + r.sourceThreadId : "/review",
+    }));
 }
 export const routes = [
-  route("GET","/change-proposals",ctx => rows(ctx).map(r => changeProposalSummarySchema.parse(r))),
-  route("GET","/change-proposals/:id",ctx => strip(one(ctx))),
-  route("POST","/change-proposals/:id/decision",ctx => {
+  route("GET", "/change-proposals", (ctx) =>
+    rows(ctx).map((r) => changeProposalSummarySchema.parse(r)),
+  ),
+  route("GET", "/change-proposals/:id", (ctx) => strip(one(ctx))),
+  route("POST", "/change-proposals/:id/decision", (ctx) => {
     const row = one(ctx);
-    const input = parse(changeProposalDecisionInput,ctx.body);
-    if (row.state !== "open") throw new HttpError("conflict","This proposal is closed.",{reason:"not_open"});
-    if (input.decision === "approve" && row.targetMissing) throw new HttpError("conflict","The target was deleted.",{reason:"target_missing"});
-    if (input.decision === "approve" && row.drifted && !input.force) throw new HttpError("conflict","The target changed.",{reason:"target_changed"});
-    ctx.db.table<Row>(CHANGE_PROPOSALS).update(row.id,{state:input.decision === "approve" ? "approved" : input.decision === "reject" ? "rejected" : "changes_requested",decisionNote:input.note ?? null,decidedAt:new Date(ctx.now()).toISOString()});
-    return {proposal:strip(one(ctx))};
+    const input = parse(changeProposalDecisionInput, ctx.body);
+    if (row.state !== "open")
+      throw new HttpError("conflict", "This proposal is closed.", { reason: "not_open" });
+    if (input.decision === "approve" && row.targetMissing)
+      throw new HttpError("conflict", "The target was deleted.", { reason: "target_missing" });
+    if (input.decision === "approve" && row.drifted && !input.force)
+      throw new HttpError("conflict", "The target changed.", { reason: "target_changed" });
+    ctx.db
+      .table<Row>(CHANGE_PROPOSALS)
+      .update(row.id, {
+        state:
+          input.decision === "approve"
+            ? "approved"
+            : input.decision === "reject"
+              ? "rejected"
+              : "changes_requested",
+        decisionNote: input.note ?? null,
+        decidedAt: new Date(ctx.now()).toISOString(),
+      });
+    return { proposal: strip(one(ctx)) };
   }),
 ];

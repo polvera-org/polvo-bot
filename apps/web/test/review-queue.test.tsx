@@ -673,3 +673,19 @@ describe("the rhythm", () => {
     expect(caption()).toHaveTextContent(/\(today\) · 0 decided$/);
   });
 });
+
+it.each(["Approve", "Reject", "Request changes…"])("decides a change proposal with %s", async action => {
+  const u = user();
+  renderApp("/review", {spaceId:SPACE.mavu});
+  await u.click(await screen.findByRole("button",{name:/^Changes/}));
+  const entry = await screen.findByTestId("review-entry");
+  await u.click(await within(entry).findByRole("button",{name:action}));
+  if (action === "Request changes…") {
+    const dialog = await screen.findByRole("dialog");
+    const send = within(dialog).getByRole("button",{name:"Send note"});
+    expect(send).toBeDisabled();
+    await u.type(within(dialog).getByRole("textbox"),"Give an example.");
+    await u.click(send);
+  }
+  await waitFor(() => expect(entry).not.toBeInTheDocument());
+});
