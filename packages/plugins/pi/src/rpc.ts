@@ -106,6 +106,8 @@ function toolsFailed(n: Rec, server: string): string | null {
 /** A failure a retry would meet again, whose child must stop at once. */
 /** The longest refusal reason sent back to the model. */
 const REASON_MAX = 500;
+/** Refusals kept for the gate's why dialog at most. */
+const REFUSALS_MAX = 100;
 /** Keeps why a call was refused for the gate's why dialog, and logs it. */
 function keepRefusal(
   refusals: Map<string, string>,
@@ -115,6 +117,8 @@ function keepRefusal(
   runId: string,
 ): void {
   refusals.set(call.toolCallId, why.slice(0, REASON_MAX));
+  // Only a gate that never asks leaves one behind: the oldest go first.
+  if (refusals.size > REFUSALS_MAX) refusals.delete(refusals.keys().next().value!);
   log?.info({ runId, tool: call.toolName, why }, "pi tool call refused");
 }
 

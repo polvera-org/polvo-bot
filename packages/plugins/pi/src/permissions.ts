@@ -24,9 +24,10 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
-import { errorMessage, isRecord } from "@polvo/base";
+import { UNFOLLOWABLE, climbsInside, landedIn, readOnlyCommand } from "@polvo/acp";
+import { isRecord } from "@polvo/base";
 import type {
+  Logger,
   RunPermissionRequest,
   RunPermissionsService,
   RunRequest,
@@ -61,6 +62,7 @@ export interface PiPermissionInput {
   skillsDir: string | null;
   permissions: RunPermissionsService | null | undefined;
   space: SpaceRef | null | undefined;
+  log?: Logger;
   /** False before the run is set up and once it fails, is cancelled or has ended. */
   ready: () => boolean;
 }
@@ -303,14 +305,18 @@ function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): bool
   const paths = readPaths(i.call.toolName, args, req.workdir);
   const roots = [
     req.workdir,
-    req.home,
     ...(req.extraDirs ?? []),
     req.memoryDir,
     req.knowledgeDir,
     i.skillsDir,
   ];
   const rs = roots.filter((r): r is string => !!r);
-  return !!paths && paths.every((p) => rs.some((r) => within(r, p, false)));
+  // The space's HOME: not with a `..` after the part where it is entered, which may be a link
+  // the host cannot read (asked then).
+  const raw = typeof args.path === "string" ? args.path : "";
+  const homeOk = (p: string): boolean =>
+    !!req.home && within(req.home, p, false) && !climbsInside(raw, req.workdir, i.home, [req.home]);
+  return !!paths && paths.every((p) => rs.some((r) => within(r, p, false)) || homeOk(p));
 }
 
 /** 7: an edit or write of one file strictly inside the agent's memory or the shared folder. */
@@ -341,7 +347,9 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
   const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
     ...req,
     home: i.home,
-    own: ownFolders(req),
+    // A part the host cannot see is taken as plain for a read, or a change the owner is asked
+    // about; never for one nobody is asked about (a planted link there could lead anywhere).
+    own: READ_TOOLS.has(call.toolName) || req.autonomy !== true ? ownFolders(req) : [],
   });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
@@ -376,7 +384,11 @@ export async function decidePiPermission(i: PiPermissionInput): Promise<PiDecisi
   try {
     return await decide(i);
   } catch (err) {
-    return { allow: false, message: `polvo could not decide (${errorMessage(err)})` };
+    i.log?.warn(
+      { err, runId: i.req.runId, tool: i.call.toolName },
+      "pi permission could not be decided",
+    );
+    return { allow: false, message: "polvo could not decide on this call, so it was refused" };
   }
 }
 

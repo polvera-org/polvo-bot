@@ -473,6 +473,34 @@ describe("pi RPC driver: the gate's requests", () => {
     await s.done;
   });
 
+  it("keeps only the newest refusals for the why dialog", async () => {
+    const s = setup();
+    await start(s);
+    for (let n = 0; n < 105; n++) {
+      s.pi.send(gate(`cap-${n}`, "write", { path: ".pi/x.json", content: "x" }));
+      await s.pi.next("extension_ui_response");
+    }
+    for (const [id, call, answer] of [
+      ["w-old", "call-cap-0", { cancelled: true }],
+      ["w-new", "call-cap-104", { value: expect.stringMatching(/\.pi/) }],
+    ] as const) {
+      s.pi.send({
+        type: "extension_ui_request",
+        id,
+        method: "select",
+        title: GATE_WHY_TITLE,
+        options: [call],
+      });
+      expect(await s.pi.next("extension_ui_response")).toEqual({
+        type: "extension_ui_response",
+        id,
+        ...answer,
+      });
+    }
+    s.pi.close();
+    await s.done;
+  });
+
   it("a confined read is allowed without asking", async () => {
     const p = perms(false);
     const s = setup({

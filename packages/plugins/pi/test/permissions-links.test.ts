@@ -262,6 +262,10 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
 describe("decidePiPermission: the agent's own folder the host may not read (#501)", () => {
   const mine = join(home, "agents", "pena");
   mkdirSync(join(mine, "repo", ".agents"), { recursive: true });
+  // Planted by the run user before the folder closed: a link into a checkout's hooks, and one to climb by.
+  mkdirSync(join(work, ".git", "hooks"), { recursive: true });
+  symlinkSync(join(work, ".git", "hooks"), join(mine, "gl"));
+  symlinkSync(work, join(mine, "l"));
   chmodSync(mine, 0o000);
   afterAll(() => chmodSync(mine, 0o755));
 
@@ -321,6 +325,30 @@ describe("decidePiPermission: the agent's own folder the host may not read (#501
         message: expect.stringMatching(/which can start programs/),
       });
       expect(asked).toBe(0);
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a write through a part the host cannot see is refused when nobody is asked, asked otherwise",
+    async () => {
+      const hook = { path: join(mine, "gl", "pre-commit"), content: "x" };
+      const auto = await ask("write", hook, true);
+      expect(auto.d).toMatchObject({
+        allow: false,
+        message: expect.stringMatching(/a path polvo cannot follow/),
+      });
+      expect(auto.asked).toBe(0);
+      expect((await ask("write", hook)).asked).toBe(1);
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a read with a .. after a part the host cannot see is asked",
+    async () => {
+      expect(await ask("read", { path: `${mine}/l/../../x` })).toEqual({
+        d: { allow: true, notice: false },
+        asked: 1,
+      });
     },
   );
 

@@ -510,3 +510,22 @@ describe("parseGateCall", () => {
     expect(parseGateCall(m)).toBeNull();
   });
 });
+
+describe("decidePiPermission: an error on the way (#501)", () => {
+  it("is a fixed refusal for the model; the detail is logged, not sent", async () => {
+    const warned: { err: Error }[] = [];
+    const p = permissions();
+    p.ask = () => Promise.reject(new Error("db password=hunter2 at /srv/secret"));
+    const log = { warn: (o: { err: Error }) => warned.push(o) } as never;
+    const i = {
+      ...input("bash", { command: "npm test" }, { perms: p, req: { autonomy: false } }),
+      log,
+    };
+    const d = await decidePiPermission(i);
+    expect(d).toEqual({
+      allow: false,
+      message: "polvo could not decide on this call, so it was refused",
+    });
+    expect(warned[0]!.err.message).toContain("hunter2");
+  });
+});

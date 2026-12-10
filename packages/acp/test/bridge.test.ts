@@ -1003,6 +1003,10 @@ describe("the agent's own folders", () => {
   const state = join(root, "state");
   mkdirSync(work, { recursive: true });
   mkdirSync(join(mine, "repo"), { recursive: true });
+  // A link the run user planted: into a checkout's hooks, and to a folder to climb out of.
+  mkdirSync(join(work, ".git", "hooks"), { recursive: true });
+  symlinkSync(join(work, ".git", "hooks"), join(mine, "gl"));
+  symlinkSync(work, join(mine, "l"));
   // As the run user's 2770 folder is to the host user.
   chmodSync(mine, 0o000);
   const CL = `.${"claude"}`;
@@ -1035,6 +1039,23 @@ describe("the agent's own folders", () => {
     expect(answer).toEqual(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a write through a part polvo cannot see is refused when nobody is asked, asked otherwise", async () => {
+    const hook = write(join(mine, "gl", "pre-commit"));
+    const auto = await ask({ toolCall: hook, request: { ...at, autonomy: true }, profile });
+    expect(auto.answer).toEqual(REJECT);
+    expect(auto.permissions!.asked).toEqual([]);
+    expect(auto.permissions!.allowedLog).toEqual([]);
+    expect(auto.state.deniedLast).toMatch(/a path polvo cannot follow/);
+    const asked = await ask({ toolCall: hook, request: at, profile });
+    expect(asked.permissions!.asked.length).toBe(1);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a read with a .. after a part polvo cannot see is asked, not allowed unasked", async () => {
+    const { answer, permissions } = await ask({ toolCall: read(`${mine}/l/../../x`), request: at, profile });
+    expect(permissions!.asked.length).toBe(1);
+    expect(answer).toEqual(ALLOW);
   });
 
   it("a read of the agent's own staged skill is allowed (#505), by absolute path and from a relative one", async () => {

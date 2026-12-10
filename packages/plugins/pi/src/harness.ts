@@ -486,6 +486,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
         skillsDir: p.files.skillsDir,
         permissions: o.permissions,
         space: o.space,
+        ...(o.log ? { log: o.log } : {}),
       },
       onSessionFile: (f) => {
         if (p.session === "fork") forkFile = f;

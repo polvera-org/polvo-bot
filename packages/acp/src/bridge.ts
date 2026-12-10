@@ -190,7 +190,7 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   const paths = pathsOf(profile, view);
   const names = [...profile.controlFiles, ...ALWAYS_CONTROL];
   const hit = names.find((n) => paths.some((s) => namesPath(s, n)));
-  const landed = hit ?? landedIn(names, paths, { ...req, own: ownFolders(req) });
+  const landed = hit ?? landedIn(names, paths, req);
   if (landed === UNFOLLOWABLE) return `it went through ${UNFOLLOWABLE}`;
   return landed ? `it touched ${landed}, which can start programs` : null;
 }
@@ -644,7 +644,40 @@ function ownHomeRead(i: BridgeInput, view: ToolCallView, request: RunPermissionR
   const paths = rootedPaths(i, view, request);
   if (paths === null || paths.length === 0 || paths.some((p) => p === "")) return false;
   const own = ownFolders(i.req);
+  // A `..` after a part the host cannot see may climb out of a link it cannot read: asked.
+  if (paths.some((p) => climbsInside(p, workdir, home, own))) return false;
   return paths.every((p) => readingsOf(p, workdir, home, own).every((at) => at !== null && roots.some((r) => atOrInside(r, at))));
+}
+
+/**
+ * Whether a part of the path the host may not read (`own`) is taken as plain (#501): for a read,
+ * and for a change that the owner is asked about. A change nobody is asked about is never allowed
+ * through what the host cannot see: a link the run user planted there could lead to a control
+ * folder, so such a path stays one polvo cannot follow.
+ */
+function unseenOk(i: BridgeInput, view: ToolCallView): boolean {
+  return READING_KINDS.has(view.kind) || !unasked(i.req, i.options, i.profile);
+}
+
+/**
+ * Whether `path`, as written, has a `..` after it has entered one of `roots`: the part before it
+ * may be a link the host cannot read, and the kernel follows it before the `..`.
+ */
+export function climbsInside(path: string, cwd: string, home: string, roots: string[]): boolean {
+  const whole = path === "~" || path.startsWith("~/") ? `${home}/${path.slice(1)}` : isAbsolute(path) ? path : `${cwd}/${path}`;
+  let at = "/";
+  let entered = false;
+  for (const part of whole.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (entered) return true;
+      at = dirname(at);
+      continue;
+    }
+    at = join(at, part);
+    if (roots.some((r) => atOrInside(r, at))) entered = true;
+  }
+  return false;
 }
 
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {
@@ -658,7 +691,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
-  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, own: ownFolders(req), readable: skillsRead(i, view) });
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, own: unseenOk(i, view) ? ownFolders(req) : [], readable: skillsRead(i, view) });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   if (ownFoldersOnly(i, view, request) || ownHomeRead(i, view, request)) return { allow: true, notice: false };
