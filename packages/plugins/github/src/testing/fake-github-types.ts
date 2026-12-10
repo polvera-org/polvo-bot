@@ -45,6 +45,8 @@ export interface FakeCommit {
   message: string;
   authorId?: number | null;
   committerId?: number | null;
+  /** ISO time GitHub gives as the commit's committer date. */
+  committedAt?: string;
   /** Parent shas, as GitHub lists them. */
   parents?: string[];
 }

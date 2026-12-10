@@ -7,6 +7,7 @@ import type { RunEgressCount, Session, Workspace } from "../src/index.js";
 import type { TenantContext } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
+import { sql } from "../src/sql.js";
 import { createAgent } from "../src/repos/agents.js";
 import {
   addRunEgress,
@@ -18,6 +19,7 @@ import { createRun } from "../src/repos/runs.js";
 import { createSession, updateSession, upsertSessionWorkspace } from "../src/repos/sessions.js";
 import {
   getSessionWork,
+  listActiveSessionWorkOnPr,
   listDueSessionWork,
   listSessionWork,
   markSessionWorkTried,
@@ -234,6 +236,38 @@ describe.skipIf(!reachable)("session_work and run_egress (tenant 0017)", () => {
     expect(sessions).not.toContain(ids.bare);
     expect(sessions).not.toContain(ids.moved);
     expect(sessions).not.toContain(ids.unbranched);
+  });
+
+  it("lists the chats with a live run on a pull request or its head branch, in that repo only (#456)", async () => {
+    const got = await withSpaceDb(S, async (db) => {
+      const repoA = await createWorkspace(db, { name: "ra", sourceKind: "clone", cloneUrl: "https://github.com/Acme/Widgets.git" });
+      const repoB = await createWorkspace(db, { name: "rb", sourceKind: "clone", cloneUrl: "https://github.com/acme/other.git" });
+      const mk = async (ws: Workspace, work: Parameters<typeof upsertSessionWork>[3], run: "live" | "done" | "none") => {
+        const s = await createSession(db, { agentId, workspaceId: ws.id });
+        await upsertSessionWork(db, s.id, ws.id, work);
+        if (run !== "none") {
+          const c = await createRun(db, { sessionId: s.id, agentId, harness: "fake" });
+          if (!c.ok) throw new Error("not created");
+          if (run === "done") await db.run(sql`UPDATE runs SET status = 'succeeded' WHERE id = ${c.run.id}`);
+        }
+        return s.id;
+      };
+      const byPr = await mk(repoA, { prNumber: 77, prState: "open" }, "live");
+      const byBranch = await mk(repoA, { remoteBranch: "agent/feat" }, "live");
+      const gitlab = await createWorkspace(db, { name: "rg", sourceKind: "clone", cloneUrl: "https://gitlab.com/acme/widgets.git" });
+      const local = await createWorkspace(db, { name: "rl", sourceKind: "path", sourcePath: "/acme/widgets" });
+      await mk(gitlab, { prNumber: 77, prState: "open" }, "live");
+      await mk(local, { prNumber: 77, prState: "open" }, "live");
+      await mk(repoA, { prNumber: 77, prState: "open" }, "done");
+      await mk(repoA, { prNumber: 77, prState: "open" }, "none");
+      await mk(repoA, { prNumber: 77, prState: "merged" }, "live");
+      await mk(repoA, { prNumber: 78, remoteBranch: "agent/else" }, "live");
+      await mk(repoB, { prNumber: 77, remoteBranch: "agent/feat" }, "live");
+      const rows = await listActiveSessionWorkOnPr(db, { repo: "acme/widgets", prNumber: 77, headRef: "agent/feat" });
+      return { rows, byPr, byBranch };
+    });
+    expect(got.rows.map((r) => r.sessionId).sort()).toEqual([got.byPr, got.byBranch].sort());
+    expect(got.rows.every((r) => r.runId.length > 0)).toBe(true);
   });
 
   it("lists by the last try, not the last read: a row tried lately waits its turn, its last read kept (#344)", async () => {
