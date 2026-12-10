@@ -27,7 +27,7 @@ export interface FakeManagedWorkspaces extends ManagedWorkspaceService {
   /** Every `discardFix`, in order. */
   discarded: ({ spaceId: string } & DiscardQuery)[];
   /** What the next `commitFix` answers. Default: a made-up sha and one file. */
-  commitNext(result: { sha: string | null; files: number }): void;
+  commitNext(result: { sha: string | null; files: number; outside?: string[] }): void;
   /** Queues what the next `fixPatch` calls answer, in order. Default: an empty patch. */
   patchNext(...results: { patch: string; truncated?: boolean }[]): void;
   /** Every `fixPatch`, in order. */
@@ -46,7 +46,7 @@ export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
   const commits: FakeManagedWorkspaces["commits"] = [];
   const discarded: FakeManagedWorkspaces["discarded"] = [];
   let refusal: Error | null = null;
-  let nextCommit: { sha: string | null; files: number } | null = null;
+  let nextCommit: { sha: string | null; files: number; outside?: string[] } | null = null;
   const patches: { patch: string; truncated: boolean }[] = [];
   const patchReads: FakeManagedWorkspaces["patchReads"] = [];
   const find = (spaceId: string, pluginId: string, key: string) =>
@@ -90,7 +90,7 @@ export function createFakeManagedWorkspaces(): FakeManagedWorkspaces {
     },
     commitFix(space, q) {
       commits.push({ spaceId: space.id, ...q });
-      const out = nextCommit ?? { sha: fakeSha(), files: 1 };
+      const out = { outside: [], ...(nextCommit ?? { sha: fakeSha(), files: 1 }) };
       nextCommit = null;
       return Promise.resolve(out);
     },
