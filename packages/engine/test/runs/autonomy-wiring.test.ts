@@ -343,7 +343,10 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
       const third = await send("three");
 
       expect(await noticesOf(first)).toEqual([HOST_NO]);
-      expect(await noticesOf(second)).toEqual([HOST_NO]);
+      expect(await noticesOf(second)).toEqual([
+        HOST_NO,
+        "Couldn't re-read this agent's Work without asking setting, so this message uses the setting it was queued with (on).",
+      ]);
       expect(await noticesOf(third)).toEqual([HOST_NO]);
       expect(
         t.log.entries.some((e) => /could not read the agent's work-without-asking setting; using the one it had/.test(e.msg)),

@@ -156,7 +156,7 @@ function originGrants(o: ComputerOrigin): RunComputer | string {
     case "inherited":
       return o.parent?.box
         ? { box: true, credential: o.parent.credential }
-        : "the run it came from is not a computer run";
+        : "the run it came from is not a computer run, or its grant was lost when the engine restarted";
     case "routine":
       return o.ownerRoutine ? BOTH : "it is not a schedule routine the owner wrote and enabled";
     case "channel":

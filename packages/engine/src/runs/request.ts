@@ -406,6 +406,7 @@ export function createRequestOps(
     // never without the model proxy's grant or the limits. The setting is read now, not from the
     // row loaded when the run was queued: turning it off reaches every run that has not started
     // yet, and the fresh-chat retry. A run already working keeps it until it ends.
+    let settingNote: string | null = null;
     const agentSetting = x.summary
       ? false
       : await getAgent(space, a.agent.id).then(
@@ -418,6 +419,7 @@ export function createRequestOps(
               { runId: x.runId, err },
               `could not read the agent's work-without-asking setting; using the one it had when the run was queued (${queued ? "on" : "off"})`,
             );
+            settingNote = `Couldn't re-read this agent's Work without asking setting, so this message uses the setting it was queued with (${queued ? "on" : "off"}).`;
             return queued;
           },
         );
@@ -449,6 +451,7 @@ export function createRequestOps(
         autonomy: gate,
         refused: refusedMessage(claimed.why, x.harness.name),
         computerReason: null,
+        settingNote,
         credentialsSettled: () => Promise.resolve(),
       };
     }
@@ -615,7 +618,7 @@ export function createRequestOps(
             ...(computer?.box ? { computer: true } : {}),
             proxiedKeys: creds.keys,
           });
-      return { req, closeNetwork, autonomy, refused: null, computerReason, credentialsSettled: () => creds.settled() };
+      return { req, closeNetwork, autonomy, refused: null, computerReason, settingNote, credentialsSettled: () => creds.settled() };
     } catch (err) {
       closeNetwork();
       throw err;
