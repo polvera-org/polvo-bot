@@ -500,45 +500,35 @@ export function landsAt(path: string, cwd: string, home: string, disk: LinkReade
   let at = "/";
   let hops = 0;
   let missing = false;
-  // Whether `p` is there to walk through: false where it is missing, null where polvo cannot tell.
-  const exists = (p: string): boolean | null => {
+  // What `p` is: a link (its target), a part to walk through (null), missing, or unreadable (`unseen`
+  // parts are taken as plain: the host may not look there, so nothing is known of them).
+  const look = (p: string): { link: string | null } | "missing" | "unknown" => {
     try {
-      disk.lstat(p);
-      return true;
+      return { link: disk.lstat(p).isSymbolicLink() ? disk.readlink(p) : null };
     } catch (err) {
       const code = isRecord(err) ? err.code : undefined;
+      if (code === "EACCES" && unseen.some((r) => atOrInside(r, dirname(p)))) return { link: null };
       // ENOTDIR: a file in the way, so the write fails there; nothing past it exists either.
-      if (code === "EACCES" && unseenAt(p)) return true;
-      return code === "ENOENT" || code === "ENOTDIR" ? false : null;
+      return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unknown";
     }
   };
-  const unseenAt = (p: string): boolean => unseen.some((r) => atOrInside(r, dirname(p)));
   while (todo.length > 0) {
     const part = todo.shift()!;
     if (part === "" || part === ".") continue;
     if (part === "..") {
       at = dirname(at);
       if (missing) {
-        const back = exists(at);
-        if (back === null) return null;
-        missing = !back;
+        const back = look(at);
+        if (back === "unknown") return null;
+        missing = back === "missing";
       }
       continue;
     }
     const next = join(at, part);
-    let link: string | null = null;
-    if (!missing)
-      try {
-        if (disk.lstat(next).isSymbolicLink()) link = disk.readlink(next);
-      } catch (err) {
-        const code = isRecord(err) ? err.code : undefined;
-        if (code === "EACCES" && unseenAt(next)) {
-          at = next;
-          continue;
-        }
-        if (code !== "ENOENT" && code !== "ENOTDIR") return null;
-        missing = true;
-      }
+    const seen = missing ? { link: null } : look(next);
+    if (seen === "unknown") return null;
+    if (seen === "missing") missing = true;
+    const link = seen === "missing" ? null : seen.link;
     if (link === null) {
       at = next;
       continue;

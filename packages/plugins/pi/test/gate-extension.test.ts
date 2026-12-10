@@ -13,6 +13,7 @@ import {
   GATE_KEY_FILE_ENV,
   GATE_PROXIED_ENV,
   GATE_TITLE,
+  GATE_WHY_TITLE,
   gateExtensionSource,
 } from "../src/gate-extension.js";
 
@@ -142,6 +143,42 @@ describe("gate extension: pi's own tools go to the host", () => {
     )) as Record<string, unknown>;
     expect(r).toMatchObject({ block: true });
     expect(String(r.reason)).toMatch(/polvo refused/);
+  });
+
+  it("a refusal tells the model why, as the host answers the why dialog (#501)", async () => {
+    const h = await loadGate({});
+    const seen: { title: string; options: string[] }[] = [];
+    const ctx = {
+      ui: {
+        confirm: () => Promise.resolve(false),
+        select: (title: string, options: string[]) => {
+          seen.push({ title, options });
+          return Promise.resolve("it touches .pi, which can start programs");
+        },
+      },
+    };
+    const r = (await h.get("tool_call")!(
+      call("write", { path: "a", content: "x" }),
+      ctx,
+    )) as Record<string, unknown>;
+    expect(r).toEqual({
+      block: true,
+      reason: "polvo refused this tool call: it touches .pi, which can start programs",
+    });
+    expect(seen).toEqual([{ title: GATE_WHY_TITLE, options: ["call-1"] }]);
+  });
+
+  it.each([
+    ["no answer", () => Promise.resolve(undefined)],
+    ["an empty one", () => Promise.resolve("  ")],
+    ["a rejection", () => Promise.reject(new Error("rpc gone"))],
+  ])("a refusal the host gives no reason for still blocks: %s", async (_label, why) => {
+    const h = await loadGate({});
+    const ctx = { ui: { confirm: () => Promise.resolve(false), select: why } };
+    expect(await h.get("tool_call")!(call("bash", { command: "x" }), ctx)).toEqual({
+      block: true,
+      reason: "polvo refused this tool call.",
+    });
   });
 
   it("a confirm that throws synchronously blocks too", async () => {

@@ -38,6 +38,12 @@ import { PI_PROVIDERS, PI_PROXY_TOKEN_ENV } from "./providers.js";
 
 /** The confirm title the driver answers as a gate request; any other confirm is cancelled. */
 export const GATE_TITLE = "polvo-gate";
+/**
+ * The select title the gate asks, after a refusal, for the host's reason (#501): a confirm carries
+ * only yes or no. The one option is the call's id; the answer's value is the reason, or the dialog
+ * is cancelled when the host has none.
+ */
+export const GATE_WHY_TITLE = "polvo-gate-why";
 /** The file's name in the run's extension folder. */
 export const GATE_FILE = "gate.mjs";
 export const GATE_ALLOWED_TOOLS_ENV = "POLVO_ALLOWED_APP_TOOLS";
@@ -68,6 +74,7 @@ export interface GateCall {
 const SOURCE = `// polvo's permission gate for pi. Written by polvo for this run; changes are not kept.
 const PREFIX = "mcp__polvo__";
 const GATE_TITLE = ${JSON.stringify(GATE_TITLE)};
+const GATE_WHY_TITLE = ${JSON.stringify(GATE_WHY_TITLE)};
 const allowed = new Set(
   String(process.env[${JSON.stringify(GATE_ALLOWED_TOOLS_ENV)}] ?? "")
     .split(",")
@@ -133,7 +140,16 @@ export default function polvoGate(pi) {
     } catch {
       ok = false;
     }
-    return ok ? undefined : { block: true, reason: "polvo refused this tool call." };
+    if (ok) return undefined;
+    // The model reads this as the tool's error: say why, so it can change course and go on.
+    let why = "";
+    try {
+      const answer = await ctx.ui.select(GATE_WHY_TITLE, [String(event.toolCallId)]);
+      if (typeof answer === "string") why = answer.trim();
+    } catch {
+      why = "";
+    }
+    return { block: true, reason: why ? "polvo refused this tool call: " + why : "polvo refused this tool call." };
   });
   if (cwd)
     pi.on("before_agent_start", (event) => {

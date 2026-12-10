@@ -45,6 +45,7 @@ export interface PiPermissionInput {
     RunRequest,
     | "runId"
     | "workdir"
+    | "home"
     | "runDir"
     | "memoryDir"
     | "knowledgeDir"
@@ -287,6 +288,14 @@ function readPaths(name: string, args: Record<string, unknown>, cwd: string): st
   return p ? [p] : null;
 }
 
+/**
+ * The run's own folders, where the host may not read what the run user made (#501): the space's
+ * HOME with the agent's folder, its memory and the shared folder. `landedIn` follows no link there.
+ */
+function ownFolders(req: PiPermissionInput["req"]): string[] {
+  return [req.home, req.memoryDir, req.knowledgeDir].filter((d): d is string => !!d);
+}
+
 /** 6: a read tool whose every path is in the run's folders. */
 function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): boolean {
   const { req } = i;
@@ -294,6 +303,7 @@ function confinedRead(i: PiPermissionInput, args: Record<string, unknown>): bool
   const paths = readPaths(i.call.toolName, args, req.workdir);
   const roots = [
     req.workdir,
+    req.home,
     ...(req.extraDirs ?? []),
     req.memoryDir,
     req.knowledgeDir,
@@ -331,6 +341,7 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
   const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
     ...req,
     home: i.home,
+    own: ownFolders(req),
   });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };

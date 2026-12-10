@@ -86,6 +86,7 @@ async function decide(toolName: string, args: Record<string, unknown>) {
     req: {
       runId: "run-1",
       workdir: work,
+      home,
       runDir: run,
       memoryDir: memory,
       knowledgeDir: null,
@@ -253,5 +254,78 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     const r = await decide("bash", { command: "cat docs/agents.md" });
     expect(r.d).toEqual({ allow: true, notice: true });
     expect(r.recorded).toBe(1);
+  });
+});
+
+// #501: the agent's own folder in the space's HOME is 2770 and the run user's, so the host user may
+// not enter it. A path in it is judged as written, not refused for a path polvo cannot follow.
+describe("decidePiPermission: the agent's own folder the host may not read (#501)", () => {
+  const mine = join(home, "agents", "pena");
+  mkdirSync(join(mine, "repo", ".agents"), { recursive: true });
+  chmodSync(mine, 0o000);
+  afterAll(() => chmodSync(mine, 0o755));
+
+  async function ask(toolName: string, args: Record<string, unknown>, autonomy = false) {
+    const perms = permissions();
+    const i: PiPermissionInput = {
+      call: { toolCallId: "call-1", toolName, input: args },
+      req: {
+        runId: "run-1",
+        workdir: work,
+        home,
+        runDir: run,
+        memoryDir: memory,
+        knowledgeDir: null,
+        extraDirs: [],
+        permission: "edit",
+        purpose: "turn",
+        profile: "standard",
+        autonomy,
+      },
+      home: join(run, "pi-user"),
+      skillsDir: null,
+      permissions: perms,
+      space: testSpace(),
+      ready: () => true,
+    };
+    return { d: await decidePiPermission(i), asked: perms.asked.length };
+  }
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a write to an absolute path in it is asked, not refused",
+    async () => {
+      expect(await ask("write", { path: join(mine, "pi-fork-test.txt"), content: "x" })).toEqual({
+        d: { allow: true, notice: false },
+        asked: 1,
+      });
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)("a read in it is allowed without asking", async () => {
+    expect(await ask("read", { path: join(mine, "repo", "src", "index.ts") })).toEqual({
+      d: { allow: true, notice: false },
+      asked: 0,
+    });
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a write to a control folder in it is still refused",
+    async () => {
+      const { d, asked } = await ask(
+        "write",
+        { path: join(mine, "repo", PI, "x.json"), content: "x" },
+        true,
+      );
+      expect(d).toMatchObject({
+        allow: false,
+        message: expect.stringMatching(/which can start programs/),
+      });
+      expect(asked).toBe(0);
+    },
+  );
+
+  it("a folder the host may not read outside the run's own is still refused", async () => {
+    const { d } = await ask("write", { path: join(work, "shut", "x.md"), content: "x" }, true);
+    expect(d).toMatchObject({ allow: false });
   });
 });

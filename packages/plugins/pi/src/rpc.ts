@@ -21,7 +21,7 @@ import type { HarnessEvent, Logger, RunRequest } from "@polvo/kernel";
 import type { HarnessTransport } from "@polvo/kernel/harness";
 
 import { conversationIdOf } from "./files.js";
-import { GATE_TITLE } from "./gate-extension.js";
+import { GATE_TITLE, GATE_WHY_TITLE } from "./gate-extension.js";
 import { decidePiPermission, parseGateCall, type PiPermissionInput } from "./permissions.js";
 import { createPiStreamState, mapPiEvent } from "./stream.js";
 
@@ -104,6 +104,28 @@ function toolsFailed(n: Rec, server: string): string | null {
 }
 
 /** A failure a retry would meet again, whose child must stop at once. */
+/** The longest refusal reason sent back to the model. */
+const REASON_MAX = 500;
+/** Keeps why a call was refused for the gate's why dialog, and logs it. */
+function keepRefusal(
+  refusals: Map<string, string>,
+  call: { toolCallId: string; toolName: string },
+  why: string,
+  log: Logger | undefined,
+  runId: string,
+): void {
+  refusals.set(call.toolCallId, why.slice(0, REASON_MAX));
+  log?.info({ runId, tool: call.toolName, why }, "pi tool call refused");
+}
+
+/** The answer to the gate's why dialog: the reason kept for the call it names, once; else cancelled. */
+function whyAnswer(refusals: Map<string, string>, msg: Rec): Rec {
+  const call = Array.isArray(msg.options) ? msg.options[0] : undefined;
+  const why = typeof call === "string" ? refusals.get(call) : undefined;
+  if (typeof call === "string") refusals.delete(call);
+  return why ? { value: why } : { cancelled: true };
+}
+
 const STOP = { retry: false, kill: true } as const;
 
 /** Commands with an id, each matched to its `response` and bounded by its own timeout. */
@@ -230,6 +252,9 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     write({ type: "extension_ui_response", id, ...answer });
   }
 
+  // Why each refused call was refused, kept until the gate asks (`GATE_WHY_TITLE`).
+  const refusals = new Map<string, string>();
+
   async function onGate(id: string, message: unknown): Promise<void> {
     openGates.add(id);
     const call = parseGateCall(message);
@@ -237,11 +262,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (call) {
       const d = await decidePiPermission({ ...o.permissions, req, call, ready: () => ready });
       allow = d.allow;
-      if (!d.allow)
-        log?.info(
-          { runId: req.runId, tool: call.toolName, why: d.message },
-          "pi tool call refused",
-        );
+      if (!d.allow) keepRefusal(refusals, call, d.message, log, req.runId);
     }
     // Cancel answered it meanwhile: never a second answer.
     if (openGates.has(id)) answerUi(id, { confirmed: allow });
@@ -261,6 +282,10 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
         log?.warn({ err, runId: req.runId }, "pi gate request refused: it could not be answered");
         if (openGates.has(id)) answerUi(id, { confirmed: false });
       });
+      return;
+    }
+    if (method === "select" && msg.title === GATE_WHY_TITLE) {
+      answerUi(id, whyAnswer(refusals, msg));
       return;
     }
     // Any other dialog: polvo has no person to show it to, and pi must not wait.
