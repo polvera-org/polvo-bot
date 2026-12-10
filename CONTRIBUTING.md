@@ -407,8 +407,9 @@ and tags (as read on 2026-12-08):
 
 - **`ci ok` is required** on `main` and on the integration branch: a pull request into them cannot
   merge until `ci ok` passed on its head. On the release pull request into `main`, `scope` returns
-  mode "skip" (`isReleasePr` in `scripts/ci-scope.mjs`) and `ci ok` reports success, because its
-  commit already passed the version branch's merge queue; that is how it merges.
+  mode "full" (`isReleasePr` in `scripts/ci-scope.mjs`): no push run checked the version branch's
+  head, and a merge group checks only what it changed, so `ci ok` there means the whole branch
+  passed at that commit.
 - **`main` changes only by pull request** (no approval required).
 - **`main` and the integration branch cannot be deleted or force-pushed.**
 - **`v*` tags** cannot be created, moved or deleted except by the maintainers.

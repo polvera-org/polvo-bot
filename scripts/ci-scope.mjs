@@ -500,10 +500,10 @@ export function parseTurboLs(out) {
 
 /**
  * The macOS script tests are billed per minute on Blacksmith (GitHub often had no macOS runner free), so they run only on the way to
- * main: pushes to a version branch and to main, pull requests into main, and manual runs. A push to
- * the version branch stays in: its release pull request into main checks nothing of its own (scope
- * mode skip: its head commit already carries the version branch's push run), so that push run is
- * the last check before main moves. Pull requests into a version branch (or any other base) keep the Linux script
+ * main: pushes to a version branch and to main, pull requests into main, and manual runs. The
+ * release pull request into main is the last check before main moves: it runs everything (scope
+ * mode full, isReleasePr), macOS included. (ci.yml runs on a push to main only; a push to a
+ * version branch is allowed here should that change, but no such run gates the release.) Pull requests into a version branch (or any other base) keep the Linux script
  * tests alone. A merge group is on the way to main (it runs them when the installer changed); the
  * nightly schedule only keeps the caches warm and is not.
  */
@@ -526,11 +526,13 @@ export function isQueuedPr({ event, baseRef, defaultBranch }) {
 
 /**
  * The release pull request: this repository's own default branch (the current version branch)
- * into main. Its head's push run already checked that commit, so its scope is mode skip and `ci ok`
- * reports success. All of it must be known and match: a fork's branch of the same name, another
- * version branch (a patch branch while the default is the next version) or any other head into
- * main is checked. ci.yml's `if:` lets every pull request into main through; this is the only
- * place the rule lives.
+ * into main. Nothing else checked its head as a whole: ci.yml does not run on a push to a version
+ * branch, and a merge group checks only what it changed. So its scope is mode full (the "Check
+ * everything" run), and `ci ok` on main means the whole branch passed at that commit. All of it
+ * must be known and match: a fork's branch of the same name, another version branch (a patch
+ * branch while the default is the next version) or any other head into main is checked as an
+ * ordinary pull request (affected). ci.yml's `if:` lets every pull request into main through;
+ * this is the only place the rule lives.
  */
 export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBranch }) {
   return (
@@ -542,8 +544,9 @@ export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBra
 }
 
 /**
- * Whether a pull request is checked: one into a version branch or main (but the release pull
- * request, isReleasePr), or polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes).
+ * Whether a pull request gets the ordinary pull request checks: one into a version branch or main
+ * (but the release pull request, isReleasePr, which `scope` checks in full instead), or polvo's
+ * stacked fix PR (head `polvo/fix-*`, base the PR it fixes).
  * ci.yml's `if:` can only test that the base starts with "v" (expressions have no regex); this is
  * the exact rule.
  */
@@ -560,13 +563,16 @@ export function prChecked(input) {
  */
 export function scope(input, r) {
   let s;
-  if (input.event === "pull_request" && !prChecked(input)) {
+  if (input.event === "pull_request" && isReleasePr(input)) {
+    // Nothing else checked this exact head: a version branch's push does not run ci.yml, and a
+    // merge group checks only what it changed. So `ci ok` on main means the whole branch passed.
+    s = fullScope(null, [
+      `the release pull request ${input.headRef} into main: the whole branch at its head`,
+    ]);
+  } else if (input.event === "pull_request" && !prChecked(input)) {
     const why =
-      input.baseRef === "main"
-        ? `the release pull request ${input.headRef} into main: its push run checked it, ` +
-          "not checked again"
-        : `pull request into ${input.baseRef || "no base"}, not a version branch or main ` +
-          "(nor a polvo fix PR): not checked";
+      `pull request into ${input.baseRef || "no base"}, not a version branch or main ` +
+      "(nor a polvo fix PR): not checked";
     s = { ...fullScope(null, [why]), ...SKIPPED };
   } else if (input.event === "merge_group") {
     s = mergeGroupScope(input, r);

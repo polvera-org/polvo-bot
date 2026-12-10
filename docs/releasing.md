@@ -55,9 +55,10 @@ then: cut v0.6.0 from main, make it the default branch, delete the branch v0.5.0
   (`git push origin 'refs/tags/v0.5.0^{commit}:refs/heads/v0.5.1'`), released the same way. Merge
   `main` into the current version branch afterwards so the fix is not lost.
 - CI checks pull requests into a version branch and its merge groups (`.github/workflows/ci.yml`). The
-  release pull request, this repository's default branch into `main`, checks nothing of its own (scope mode skip),
-  because its head already passed the version branch's merge queue; step 2 below is the full check.
-  Any other pull request into `main`, a patch branch's included, is checked.
+  release pull request, this repository's default branch into `main`, runs everything (scope mode
+  full, `isReleasePr` in `scripts/ci-scope.mjs`): a push to a version branch runs no CI, and a merge
+  group checks only what it changed, so `ci ok` on it is the whole branch at its head. Any other
+  pull request into `main`, a patch branch's included, gets the ordinary pull request checks.
 
 ## Pre-releases
 

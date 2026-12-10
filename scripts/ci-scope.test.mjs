@@ -573,11 +573,41 @@ describe("which pull requests are checked", () => {
     defaultBranch: "v0.6.0",
   };
 
+  // It skips the ordinary pull request checks (prChecked false, no affected scope), and runs the
+  // whole suite instead: nothing else checked its head (no push run on a version branch).
   test("the release PR (the same repository's default branch into main): skip", () => {
     assert.equal(prChecked(release), false);
     const s = scope({ event: "pull_request", ...release }, ok);
-    assert.equal(s.mode, "skip");
+    assert.equal(s.mode, "full");
     assert.match(s.reasons[0], /release pull request/);
+  });
+
+  test("the release PR into main: the whole branch at its head, not a skip", () => {
+    // No git call is needed: the release PR is checked in full whatever changed.
+    const noGit = {
+      head: () => assert.fail("head"),
+      mergeBase: () => assert.fail("mergeBase"),
+      isAncestor: () => assert.fail("isAncestor"),
+      changedFiles: () => assert.fail("changedFiles"),
+      packages: () => assert.fail("packages"),
+    };
+    for (const r of [ok, noGit]) {
+      for (const lightPr of [false, true]) {
+        const s = scope({ event: "pull_request", lightPr, ...release }, r);
+        assert.equal(s.mode, "full");
+        assert.equal(s.code, true);
+        assert.equal(s.lint_root, true);
+        assert.equal(s.isolation, true);
+        assert.equal(s.scripts, true);
+        assert.equal(s.image, true);
+        assert.equal(s.macos, true);
+        assert.ok(s.groups.length > 0);
+        assert.deepEqual(s.reasons, [
+          "the release pull request v0.6.0 into main: the whole branch at its head",
+        ]);
+        assert.equal(s.audit, false);
+      }
+    }
   });
 
   test("anything else into main is checked, even a head that looks like a version", () => {
@@ -647,8 +677,8 @@ describe("scope fails closed", () => {
     assert.equal(intoVersion.scripts, true);
     assert.match(intoVersion.reasons.at(-1), /only on the way to main/);
     assert.equal(scope({ event: "pull_request", baseRef: "main" }, installer).macos, true);
-    // The version branch's push run gates the release pull request into main, which checks
-    // nothing of its own (scope mode skip).
+    // A push to a version branch is on the way to main (ci.yml does not run on one today; the
+    // release pull request into main is the gate, scope mode full).
     const versionPush = scope({ event: "push", ref: "refs/heads/v0.5.0", before: "b4" }, installer);
     assert.equal(versionPush.mode, "affected");
     assert.equal(versionPush.macos, true);
