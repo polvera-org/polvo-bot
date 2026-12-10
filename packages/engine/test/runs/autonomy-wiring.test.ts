@@ -11,6 +11,7 @@ import { createFakeHarness, createFakeLauncher, fakeScripts } from "@polvo/kerne
 import type { FakeHarness } from "@polvo/kernel/testing";
 import type { RunEvent, RunRequest, UpstreamAuth } from "@polvo/kernel";
 import { getRun, updateAgent } from "@polvo/db";
+import { updateRows } from "@polvo/db/testing";
 
 import { autonomyUnsupported } from "../../src/index.js";
 import type { EngineConfig } from "../../src/index.js";
@@ -301,4 +302,52 @@ describe.skipIf(!reachable)("work without asking, as the runner wires it", () =>
     expect(h.calls.filter((c) => c.req.runId === runId).map((c) => c.mode)).toEqual(["resume", "start"]);
     expect(autonomyNotices(await t.events(runId))).toEqual([HOST_NO]);
   });
+  // #522: the fresh read of the agent's row failed for one message, and that message quietly asked
+  // as usual (no notice) while its neighbours worked without asking. It keeps the setting the
+  // message was queued with. SQLite only: Postgres cannot hold a row that fails to decode.
+  it.skipIf(process.env.POLVO_TEST_DB !== "sqlite")(
+    "a failed re-read of the agent's setting keeps the mode of the chat's other messages",
+    async () => {
+      const h = autonomous("auto-read-fails");
+      const t = await boot(h);
+      const agent = await t.agent({ harness: h.id, autonomy: true });
+      const ref = await t.engine.threads.open(t.space, agent.id);
+      const send = async (text: string) => {
+        const sent = await t.engine.threads.send(t.space, ref.threadId, { text, origin: owner(t.ownerId) });
+        if (sent.kind !== "started") throw new Error(`"${text}" was ${sent.kind}`);
+        await t.done(sent.runId);
+        return sent.runId;
+      };
+      const noticesOf = async (runId: string) => autonomyNotices(await t.events(runId));
+      h.script(fakeScripts.reply("one"));
+      const first = await send("one");
+
+      // The second message's grant is asked for just before the setting is read: the row cannot
+      // be decoded from then until the harness starts.
+      const lend = h.withUpstreamAuth!.bind(h);
+      h.withUpstreamAuth = async (fn) => {
+        await updateRows(t.space, "agents", { id: agent.id }, { character_look: "{not json" });
+        return lend(fn);
+      };
+      const heal = () => updateRows(t.space, "agents", { id: agent.id }, { character_look: null });
+      const start = h.start.bind(h);
+      const resume = h.resume.bind(h);
+      h.start = async (req) => (await heal(), start(req));
+      h.resume = async (req) => (await heal(), resume(req));
+      h.script(fakeScripts.reply("two"));
+      const second = await send("two");
+      h.withUpstreamAuth = lend;
+      h.start = start;
+      h.resume = resume;
+      h.script(fakeScripts.reply("three"));
+      const third = await send("three");
+
+      expect(await noticesOf(first)).toEqual([HOST_NO]);
+      expect(await noticesOf(second)).toEqual([HOST_NO]);
+      expect(await noticesOf(third)).toEqual([HOST_NO]);
+      expect(
+        t.log.entries.some((e) => /could not read the agent's work-without-asking setting; using the one it had/.test(e.msg)),
+      ).toBe(true);
+    },
+  );
 });

@@ -411,11 +411,14 @@ export function createRequestOps(
       : await getAgent(space, a.agent.id).then(
           (row) => row?.autonomy === true && !row.deletedAt,
           (err: unknown) => {
+            // The setting the run was queued with, never a quiet "off": one failed read must not
+            // turn this message into a different kind of run than its neighbours in the chat (#522).
+            const queued = a.agent.autonomy === true && !a.agent.deletedAt;
             log.warn(
               { runId: x.runId, err },
-              "could not read the agent's work-without-asking setting; it asks as usual",
+              `could not read the agent's work-without-asking setting; using the one it had when the run was queued (${queued ? "on" : "off"})`,
             );
-            return false;
+            return queued;
           },
         );
     // The plugin's approvals setting (design 4.4), read now like `billing`: "auto" asks the same gate.
