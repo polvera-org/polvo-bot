@@ -8,7 +8,7 @@ import { diffHunks } from "../../lib/diff";
 function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
   const payload = JSON.stringify(proposal.payload, null, 2);
   const prompt = proposal.kind === "agent_prompt" && typeof proposal.current === "string";
-  const before = prompt ? String(proposal.current) : JSON.stringify(proposal.current, null, 2);
+  const before = prompt && typeof proposal.current === "string" ? proposal.current : JSON.stringify(proposal.current, null, 2);
   const after = prompt && proposal.kind === "agent_prompt" ? proposal.payload.instructions : payload;
   const hunks = proposal.current === null ? [] : diffHunks(before, after);
   switch (proposal.kind) {
