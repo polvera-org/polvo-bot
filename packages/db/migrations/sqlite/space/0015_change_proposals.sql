@@ -1,8 +1,8 @@
 CREATE TABLE change_proposals (
   id TEXT PRIMARY KEY NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('skill', 'agent_prompt', 'automation')),
+  kind TEXT NOT NULL CONSTRAINT change_proposals_kind_check CHECK (kind IN ('skill', 'agent_prompt', 'automation')),
   target_id TEXT,
-  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'approved', 'changes_requested', 'rejected', 'withdrawn')),
+  state TEXT NOT NULL DEFAULT 'open' CONSTRAINT change_proposals_state_check CHECK (state IN ('open', 'approved', 'changes_requested', 'rejected', 'withdrawn')),
   title TEXT NOT NULL,
   reason TEXT NOT NULL,
   base_hash TEXT,
