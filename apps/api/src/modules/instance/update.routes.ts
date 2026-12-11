@@ -100,12 +100,15 @@ export function updateRoutes(app: ZApp, ctx: RouteContext): void {
 
   // A malformed status.json is logged once, not on every poll.
   let lastMalformed: string | null = null;
-  const status = (req: FastifyRequest, dir: string): UpdateStatusDto | null =>
-    readStatus(dir, (raw) => {
+  const status = (req: FastifyRequest, dir: string): UpdateStatusDto | null => {
+    const current = readStatus(dir, (raw) => {
       if (raw === lastMalformed) return;
       lastMalformed = raw;
       req.log.warn({ bytes: raw.length }, "update: the helper's status.json is malformed; shown as no update");
     });
+    if (current && current.state !== "running") deps.updateHistory?.recordStatus(current);
+    return current;
+  };
 
   /**
    * The helper's status, or the request it has not taken yet (a newer job than any status). Any

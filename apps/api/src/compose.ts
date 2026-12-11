@@ -59,6 +59,7 @@ import {
 import type { PagesServer, PagesService } from "@polvo/pages";
 import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
+import { prereleaseOf } from "@polvo/shared";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
@@ -76,6 +77,8 @@ import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
+import { createLogStore } from "./diagnostics/log-store.js";
+import { createUpdateHistory } from "./diagnostics/update-history.js";
 import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
@@ -86,6 +89,7 @@ import type { PushSender } from "./push/index.js";
 import { startSandcrab } from "./sandcrab.js";
 import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
 import { spaceRefOf } from "./spaces.js";
+import { readStatus, STATUS_DIR } from "./updates.js";
 import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -123,6 +127,8 @@ export interface ComposeOptions {
   harnessProbe?: ApiDeps["harnessProbe"];
   /** Where log lines go. Default stdout. */
   logDestination?: DestinationStream;
+  /** Overrides the update helper's files and discovery (tests). */
+  updates?: ApiDeps["updates"];
   /** SSE comment interval (tests). */
   sseHeartbeatMs?: number;
   /** When the calls routes end a call the page lost (tests: short). */
@@ -218,7 +224,14 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
 
   // Safety first: everything below logs through the redactor.
   const redactor = createSecretRedactor({ hostEnv });
-  const log: Logger = createApiLogger({ level: config.logLevel, redactor }, opts.logDestination);
+  const logStore = createLogStore(dataDir);
+  const log: Logger = createApiLogger({ level: config.logLevel, redactor, logStore }, opts.logDestination);
+  const updateHistory = createUpdateHistory(dataDir, redactor);
+  const version = runningVersion(config, opts.version);
+  updateHistory.recordBoot({ version, build: prereleaseOf(version)?.sha ?? null, at: startedAt.toISOString() });
+  updateHistory.recordStatus(readStatus(opts.updates?.statusDir ?? STATUS_DIR, (raw) => {
+    log.warn({ bytes: raw.length }, "update: the helper's status.json is malformed");
+  }));
   for (const warning of config.warnings) log.warn({ warning }, "configuration warning");
   if (config.isolation === "none")
     log.warn(
@@ -498,6 +511,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const deps: ApiDeps = {
     config,
     log,
+    logStore,
+    updateHistory,
+    ...(opts.updates ? { updates: opts.updates } : {}),
     push,
     kernel,
     engine,
@@ -515,7 +531,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     harnessInstaller,
     harnessLogin,
     harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),
-    version: runningVersion(config, opts.version),
+    version,
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);
@@ -646,7 +662,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         if (egress) await egress.close();
         await database.close();
         unbindLauncher();
-      })();
+      })().finally(() => logStore.close());
       return stopped;
     },
   };

@@ -12,6 +12,8 @@ import type { Workspaces } from "@polvo/workspaces";
 import type { Logger } from "pino";
 
 import type { ApiConfig } from "./config.js";
+import type { LogStore } from "./diagnostics/log-store.js";
+import type { UpdateHistory } from "./diagnostics/update-history.js";
 import type { PushNotifier } from "./push/index.js";
 import type { SandcrabRuns } from "./sandcrab.js";
 import type { UpdateDeps } from "./updates.js";
@@ -22,6 +24,8 @@ export interface ApiDeps {
   config: ApiConfig;
   /** pino, built with `createApiLogger` so every line goes through the redactor. */
   log: Logger;
+  logStore?: LogStore;
+  updateHistory?: UpdateHistory;
   /** Loaded (`kernel.load`), with the engine's and automations' host contributions. */
   kernel: Kernel;
   /** Provided and started (`engine.provide()`, `await engine.start()`). */
