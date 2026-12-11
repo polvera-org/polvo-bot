@@ -275,6 +275,71 @@ describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)"
   });
 });
 
+describe("granted keys of other providers (#506): SANDCRAB_HOST_PROXY_KEY_VARS", () => {
+  const token = (c: string) => `polvo-cred-${c.repeat(64)}`;
+  const OPENAI_TOKEN = token("a");
+  const OPENROUTER_TOKEN = token("b");
+  const declared = (req: RunRequest) => launched(req).env.SANDCRAB_HOST_PROXY_KEY_VARS;
+  /** The engine's env for a run with credential proxy grants: the token under the provider's variable. */
+  const withGrants = (profile: AcpProfile, env: Record<string, string>) => {
+    const req = request(profile);
+    Object.assign(req.env, env);
+    return req;
+  };
+
+  it("declares a different provider's granted key, so it reaches a command in host mode", async () => {
+    // The session's model is on OpenRouter (the default options); the granted key is OpenAI's.
+    const profile = polvo();
+    const req = withGrants(profile, { OPENAI_API_KEY: OPENAI_TOKEN });
+    await run(profile, req);
+    expect(declared(req)).toBe("OPENAI_API_KEY");
+  });
+
+  it("never declares the active model provider's key variable", async () => {
+    const profile = polvo();
+    const req = withGrants(profile, { OPENAI_API_KEY: OPENAI_TOKEN, OPENROUTER_API_KEY: OPENROUTER_TOKEN });
+    await run(profile, req);
+    expect(declared(req)).toBe("OPENAI_API_KEY");
+    expect(declared(req)).not.toContain(CRABAGENT_KEY_ENV.openrouter);
+    // The model's own variable stays the model proxy's token, not a grant.
+    expect(launched(req).env.OPENROUTER_API_KEY).toBe(PROXY.token);
+  });
+
+  it("leaves a key scrubbed that no grant handed to the run: an inherited variable is never declared", async () => {
+    const profile = polvo();
+    // Not a token: a real key, a plain string, a token in upper case.
+    const req = withGrants(profile, {
+      OPENAI_API_KEY: "sk-real-key",
+      ANTHROPIC_API_KEY: "sk-ant-real",
+      OPENCODE_API_KEY: OPENAI_TOKEN.toUpperCase(),
+    });
+    await run(profile, req);
+    expect(launched(req).env).not.toHaveProperty("SANDCRAB_HOST_PROXY_KEY_VARS");
+  });
+
+  it("declares only the grants' variables: a valid token under any other variable stays scrubbed", async () => {
+    const profile = polvo();
+    const req = withGrants(profile, { ANTHROPIC_API_KEY: OPENAI_TOKEN, OPENCODE_API_KEY: OPENROUTER_TOKEN });
+    await run(profile, req);
+    expect(launched(req).env).not.toHaveProperty("SANDCRAB_HOST_PROXY_KEY_VARS");
+  });
+
+  it("sets nothing for a run without grants", async () => {
+    const profile = polvo();
+    const req = request(profile);
+    await run(profile, req);
+    expect(launched(req).env).not.toHaveProperty("SANDCRAB_HOST_PROXY_KEY_VARS");
+  });
+
+  it("crabagent's own sandbox never gets the declaration", async () => {
+    const profile = polvo({ backend: "docker" });
+    const req = withGrants(profile, { OPENAI_API_KEY: OPENAI_TOKEN });
+    req.runAs = null;
+    await run(profile, req);
+    expect(launched(req).env).not.toHaveProperty("SANDCRAB_HOST_PROXY_KEY_VARS");
+  });
+});
+
 describe("a computer run (#345): the polvo backend takes it as Claude Code and Codex do", () => {
   /** The fake agent's folder stands in for `/opt/polvo-harness`, where the recipe installs crabagent. */
   const ROOT = { harnessRoot: dirname(FAKE_ACP_PATH) };

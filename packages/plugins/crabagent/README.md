@@ -62,7 +62,7 @@ sandbox of crabagent's to take down.
 
 A computer run (an agent that works without asking, on a server with `POLVO_COMPUTER=on`) is
 taken here, as on Claude Code and Codex (#345). crabagent hands its `bash` and `process_start`
-commands its own environment less the model key variables (Sandcrab v0.3.0,
+commands its own environment less the model key variables, except the key variables a run's credential proxy grants fill (`SANDCRAB_HOST_PROXY_KEY_VARS`, sandcrab#103; Sandcrab v0.3.0,
 `crates/sandcrab-agent/src/acp/host.rs` `model_key_vars`, `crates/sandcrab-guest/src/tools/exec.rs`),
 and changes neither HOME nor PATH. The process gets the engine's env unchanged (`@polvo/acp`'s
 `checkComputerLaunch`: HOME, PATH with the agent's shims first, git, the egress proxy and the
@@ -198,6 +198,7 @@ run's own (`req.env`); the base refuses a run with a secret on argv.
 | `CRABAGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
 | `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
 | the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
+| `SANDCRAB_HOST_PROXY_KEY_VARS` | `polvo` only (#506): comma-separated key variables of the other providers whose value in the run's env is a host-issued credential proxy token (`polvo-cred-` + 64 hex), never the active provider's variable and never a variable that merely is set. Absent without such a grant. crabagent then lets those variables reach its commands; a build that does not read the variable still scrubs them |
 | `SANDCRAB_BACKEND` | the backend (`libkrun`, `docker`); never for `polvo` |
 | `SANDCRAB_HOME` | `polvo`: `<runDir>/sandcrab-home`, new and empty each run. Otherwise from the settings, when set |
 | `SANDCRAB_CRABD` | from the settings, when set (`libkrun`, `docker`) |
