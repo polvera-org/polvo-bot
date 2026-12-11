@@ -155,9 +155,6 @@ function stringsOf(profile: AcpProfile, view: ToolCallView, input: Record<string
   return out;
 }
 
-/** File changes an agent with `unaskedWrites` makes without a request; anything else it asks about. */
-const UNASKED_KINDS = new Set(["edit", "delete", "move"]);
-
 /** The paths a reported call changes: its locations, its diff, the profile's own path fields. */
 function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
   const out = (view.locations ?? []).map((l) => l.path);
@@ -166,6 +163,9 @@ function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
   out.push(...(profile.unaskedWrites?.paths?.(view) ?? []));
   return out;
 }
+
+/** File changes an agent with `unaskedWrites` makes without a request; anything else it asks about. */
+const UNASKED_KINDS = new Set(["edit", "delete", "move"]);
 
 /**
  * What is wrong with a tool call an agent that writes without asking reported (`unaskedWrites`),
@@ -176,8 +176,10 @@ function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
  */
 export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: ToolCallView): string | null {
   if (!profile.unaskedWrites || profile.appTool(view)) return null;
-  if ((req.permission === "read" || isAuxiliaryPurpose(req.purpose)) && CHANGING_KINDS.has(view.kind))
-    return "it changed something in a read-only run";
+  if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
+  // A guarded ask (summary, compact) runs with edit permission: a command is refused on its request,
+  // but a file change agy makes without one ends the run at once.
+  if (isAuxiliaryPurpose(req.purpose) && UNASKED_KINDS.has(view.kind)) return "it changed something in a read-only run";
   if (!UNASKED_KINDS.has(view.kind)) return null;
   const paths = pathsOf(profile, view);
   const names = [...profile.controlFiles, ...ALWAYS_CONTROL];

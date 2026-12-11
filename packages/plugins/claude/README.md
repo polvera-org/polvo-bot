@@ -158,9 +158,9 @@ default stays `cli`, whose code is unchanged.
   "app"`); card tool names are the CLI's (`Bash`, `Edit`), so rules made on `cli` keep matching;
   cost from `usage_update.cost` (exact; cumulative per process and from zero after a resume in a
   new one, spike 3, so with one process per run it is the run's own cost and the engine adds it
-  to the prior), attachments under "Open them with the Read tool". Compaction is not reported as
-  a `compacted` event: the adapter sends `compaction_update` only when the client declares
-  `session.compaction`, which `@polvo/acp` does not yet.
+  to the prior), attachments under "Open them with the Read tool". Compaction is reported: `@polvo/acp`
+  declares `session.compaction`, so the adapter sends `compaction_update`, and the `usage_update`
+  right after it is the size after (`compacted.postTokens`). A compact run sends a bare `/compact`.
 - **Health.** The adapter must start and speak polvo's ACP version; the sign-in is the `cli`
   check's (a token polvo holds, or the CLI's own login), run on polvo's pinned CLI. The adapter's
   `session/new` passes with no login at all (only the first prompt fails, spike 3), so it never

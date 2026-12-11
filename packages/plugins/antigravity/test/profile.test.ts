@@ -440,25 +440,36 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
   });
 
   // The guarded asks (`summary`, `compact`) run with edit permission, so the bridge refuses their
-  // requests: and any call agy reports that changes something (a command, an edit) ends the run.
+  // requests: a command is refused and the ask still ends with its text; a file change agy
+  // reports ends the run.
   for (const purpose of ["summary", "compact"] as const) {
-    it(`in the guarded ${purpose} ask a command or a write is refused with no card and ends the run`, async () => {
-      for (const call of [AGY_CALLS.shell, AGY_CALLS.write]) {
-        const permissions = fakePermissions();
-        const ask = request({
-          // `autonomy` is never set on an ask (`summaryRequest` clears it): here to show the rule comes first.
-          request: { purpose, permission: "edit", mcp: null, autonomy: true },
-          turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }],
-        });
-        const { events } = await run(ask, { permissions, approvals: "auto" });
-        expect(permissions.asked).toEqual([]);
-        expect(permissions.allowedLog).toEqual([]);
-        expect(result(events)).toBeUndefined();
-        expect(events.find((e) => e.kind === "error")).toMatchObject({
-          fatal: true,
-          message: expect.stringMatching(/changed something in a read-only run/),
-        });
-      }
+    it(`in the guarded ${purpose} ask a command is refused with no card and the run still ends well`, async () => {
+      const permissions = fakePermissions();
+      const ask = request({
+        // `autonomy` is never set on an ask (`summaryRequest` clears it): here to show the rule comes first.
+        request: { purpose, permission: "edit", mcp: null, autonomy: true },
+        turn: [...agyPermission(AGY_CALLS.shell, { expect: "deny" }), { stop: "end_turn" }],
+      });
+      const { events } = await run(ask, { permissions, approvals: "auto" });
+      expect(permissions.asked).toEqual([]);
+      expect(permissions.allowedLog).toEqual([]);
+      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining(`a ${purpose} run does not use tools`) });
+    });
+
+    it(`in the guarded ${purpose} ask a write is refused with no card and ends the run`, async () => {
+      const permissions = fakePermissions();
+      const ask = request({
+        request: { purpose, permission: "edit", mcp: null, autonomy: true },
+        turn: [...agyPermission(AGY_CALLS.write, { expect: "deny" }), { stop: "end_turn" }],
+      });
+      const { events } = await run(ask, { permissions, approvals: "auto" });
+      expect(permissions.asked).toEqual([]);
+      expect(permissions.allowedLog).toEqual([]);
+      expect(result(events)).toBeUndefined();
+      expect(events.find((e) => e.kind === "error")).toMatchObject({
+        fatal: true,
+        message: expect.stringMatching(/changed something in a read-only run/),
+      });
     });
   }
 

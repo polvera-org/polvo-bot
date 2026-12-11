@@ -983,7 +983,7 @@ describe("a file change's target, resolved", () => {
     expect(unaskedCallProblem(profile, req(at), view("nope/../lnk/hooks/x.sh"))).toMatch(/which can start programs/);
   });
 
-  it("an agent that writes without asking is stopped for any reported change in a summary or compact run", () => {
+  it("an agent that writes without asking is stopped for any reported edit, delete or move in a summary or compact run", () => {
     const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
     for (const kind of ["edit", "delete", "move"])
       for (const purpose of ["summary", "compact"] as const) {
@@ -993,6 +993,15 @@ describe("a file change's target, resolved", () => {
           "it changed something in a read-only run",
         );
       }
+    // A command is refused on its request, so reporting one ends nothing; in a read run it still does.
+    for (const purpose of ["summary", "compact"] as const) {
+      const r = { ...req(at), permission: "edit" as const, purpose };
+      expect(unaskedCallProblem(profile, r, { toolCallId: "u2", kind: "execute", title: "git diff" })).toBeNull();
+    }
+    expect(unaskedCallProblem(profile, req(at), { toolCallId: "u2", kind: "execute", title: "ls" })).toBeNull();
+    expect(unaskedCallProblem(profile, { ...req(at), permission: "read" }, { toolCallId: "u2", kind: "execute", title: "ls" })).toBe(
+      "it changed something in a read-only run",
+    );
     const turn = { ...req(at), permission: "edit" as const };
     expect(unaskedCallProblem(profile, turn, { toolCallId: "u1", kind: "edit", title: "x", locations: [{ path: "docs/a.md" }] })).toBeNull();
   });
