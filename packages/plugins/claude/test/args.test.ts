@@ -176,6 +176,20 @@ describe("claude argv", () => {
     expect(args).not.toContain("--permission-prompt-tool");
   });
 
+  it("compact purpose is read-only too: no app tools, no permission tool, no skills", () => {
+    const r = req({
+      purpose: "compact",
+      prompt: "/compact",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["x_y"] },
+      network: true,
+    });
+    const args = buildClaudeArgs({ ...base, req: r, mcpConfigFile: null, permissionTool: true });
+    expect(value(args, "--permission-mode")).toBe("dontAsk");
+    expect(values(args, "--tools")).toEqual(["Read", "Glob", "Grep"]);
+    expect(values(args, "--allowedTools")).toEqual([`Read(/${resolve(r.workdir)}/**)`]);
+    expect(args).not.toContain("--permission-prompt-tool");
+  });
+
   it("the permission tool, when switched on, routes prompts to mcp__polvo__permission", () => {
     const r = req({ mcp: { name: "polvo", url: "u", token: "t", tools: [] } });
     const args = buildClaudeArgs({ ...base, req: r, permissionTool: true });
@@ -269,7 +283,7 @@ describe("claude argv", () => {
     expect(readableSkillsDirOf({ ...r, skills: [{ ...SKILLS[0]!, body: "changed" }] })).not.toBe(plugin);
     // Its parts: the state folder resolved, the harness id, the base's `skills/`.
     expect(readableSkillsDirOf({ ...r, stateDir: "/var/lib/polvo/x/../harness-state/abcd" })).toBe(plugin);
-    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }, { skills: [] }])
+    for (const over of [{ purpose: "summary" as const }, { purpose: "compact" as const }, { profile: "untrusted" as const }, { skills: [] }])
       expect(readableSkillsDirOf({ ...r, ...over })).toBeNull();
     const noState = { ...r };
     delete noState.stateDir;

@@ -6,16 +6,17 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { errorMessage } from "@polvo/base";
-import type {
-  Harness,
-  HarnessBilling,
-  HarnessCapabilities,
-  HarnessHealth,
-  Logger,
-  PreparedRun,
-  RunHandle,
-  RunRequest,
-  UpstreamAuth,
+import {
+  isAuxiliaryPurpose,
+  type Harness,
+  type HarnessBilling,
+  type HarnessCapabilities,
+  type HarnessHealth,
+  type Logger,
+  type PreparedRun,
+  type RunHandle,
+  type RunRequest,
+  type UpstreamAuth,
 } from "@polvo/kernel";
 import { execCapture, failedHandle, runHarnessProcess, withRunContext } from "@polvo/kernel/harness";
 
@@ -67,6 +68,8 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: CLAUDE_TOOL_CALL_HOLD_MS,
   contextUsage: true,
   compaction: "self",
+  // `compactRequest`: a bare `/compact` as the whole input, over the CLI or over ACP.
+  manualCompact: true,
   // Profile "untrusted" (design §6.1): `buildClaudeArgs` gives file tools only, no skills, no MCP,
   // no shell, no web, `dontAsk`/`acceptEdits` with no prompts, and refuses to resume.
   untrusted: true,
@@ -289,6 +292,8 @@ export const CLAUDE_ATTACHMENTS_LINE =
  * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
  */
 export function promptWithAttachments(req: RunRequest, nonce?: string): string {
+  // `/compact` is a CLI command only at the very start of the input: no frame, no skill name, no files.
+  if (req.purpose === "compact") return req.prompt;
   let message = withSkillNamespace(req);
   if (req.attachments.length > 0) {
     const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
@@ -344,7 +349,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     conversationId: string,
     auth: ClaudeAuth,
   ): Promise<PreparedRun> {
-    const summary = req.purpose === "summary";
+    const summary = isAuxiliaryPurpose(req.purpose);
     const mode = req.conversationId ? "resume" : "start";
     const computer = computerRun(req);
     const bin = computer
