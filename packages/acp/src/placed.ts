@@ -14,6 +14,8 @@ export const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
 const HOME_WORD = /^(~|\$HOME|\$\{HOME\})(?=\/|$)/;
 /** A word that is, or may be, a path: a `/`, a leading `~` or `.`/`..`. */
 const PATH_WORD = /\/|^~|^\.\.?$/;
+/** Words after which another program name stands: shell keywords and prefixes. */
+const LEADERS = new Set(["{", "if", "then", "else", "elif", "do", "while", "until", "!", "time", "builtin", "command"]);
 /** The builtins that change the folder the rest of the line runs in. */
 const CD_WORDS = new Set(["cd", "pushd", "popd"]);
 /** A word that sets a variable, or a builtin that runs text or sets one. */
@@ -49,8 +51,9 @@ function scanLine(line: string, ids: { n: number }, depth = 0): LooseWord[] {
   let seg = ids.n++;
   const end = (operator: boolean): void => {
     if (text !== "") {
-      words.push({ text, seg, ...next, ...(quoted !== "" ? { quoted } : {}), ...(glob ? { glob: true as const } : {}) });
-      next = { cmd: false, afterSubst: false };
+      words.push({ text, seg, ...next, ...(quoted !== "" ? { quoted } : {}), ...(glob && !/^[{}]$/.test(text) ? { glob: true as const } : {}) });
+      // A program name follows these (`if cd x; then`, `{ cd x; }`, `time cd x`, `command cd x`).
+      next = { cmd: next.cmd && LEADERS.has(text), afterSubst: false };
     }
     text = "";
     quoted = "";
@@ -228,6 +231,10 @@ export function placedWords(view: ToolCallView, workdir: string, home: string | 
     const dirs = [...folders, ...mine.dirs];
     const gone = lost || mine.gone;
     if (w.glob) {
+      // A `..` after the segment with the glob may climb out of any of the folders it matches.
+      const parts = w.text.split("/");
+      const first = parts.findIndex((x) => /[*?[{}]/.test(x));
+      if (parts.slice(first + 1).includes("..")) unplaced = true;
       const at = from(globDir(w.text) || ".", dirs, gone);
       if (at === null) unplaced = true;
       else {

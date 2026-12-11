@@ -211,6 +211,14 @@ A profile may refuse a run for a reason of its own (`profile.runRefusal(req)`, c
 provider key beside its tools): on start, resume and prepare, before the sign-in is lent and
 anything spawned, never retried. The health check is not a run and never asks it.
 
+### Known limits of the command check
+
+The guard reads the text of a command, so it is not a hard wall: the run user and the sandbox are.
+It does not cover `CDPATH`, links the agent creates itself, `find -exec`/`-execdir` or `xargs`
+started from a folder above the run's, and a `bash -c` script in double quotes (the script is read
+as ordinary words, not as a second shell line). On Antigravity, the sign-in token in the run's
+folder is the user's own credential; the other providers' keys are proxied and never on disk.
+
 ## On the host (`local.ts`)
 
 - Every artifact in `bins` must be an absolute path that exists; otherwise the run is refused.

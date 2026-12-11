@@ -453,6 +453,12 @@ describe("permissions", () => {
             `cat ~/../../${base.slice(0, 6)}*/${token}`,
             `cat ~/../../{${base}}/${token}`,
             `cd ~/../..; cat ${base.slice(0, 6)}*/${token}`,
+            `{ cd ~/../..; cat ${base}/${token}; }`,
+            `if cd ~/../..; then cat ${base}/${token}; fi`,
+            `! cd ~/../.. && cat ${base}/${token}`,
+            `time cd ~/../.. && cat ${base}/${token}`,
+            `a/*/../../${base}/${token}`,
+            `a/{b,c}/../../${base}/${token}`,
           ];
         };
 
@@ -474,7 +480,7 @@ describe("permissions", () => {
           const runDir = withRun();
           const outside = beside("work6");
           for (const line of lines(runDir)) {
-            const glob = /[*{]/.test(line);
+            const glob = /\*|\{\w/.test(line);
             const permissions = fakePermissions();
             const turn = glob ? [...agyPermission(command(line, "call_cat_9"), { expect: "allow" }), say("ok"), { stop: "end_turn" }] : [...agyPermission(command(line, "call_cat_9"), { expect: "deny" }), { stop: "end_turn" }];
             const { events } = await run(request({ request: { runDir, workdir: outside }, turn }), { permissions });
