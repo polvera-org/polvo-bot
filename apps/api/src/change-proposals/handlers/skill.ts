@@ -106,16 +106,22 @@ export function skillHandler(deps: SkillHandlerDeps): ChangeProposalHandler<"ski
         throw invalid(
           `The skill is not valid: ${input.error.issues.map((i) => `${i.path.join(".") || "skill"} ${i.message}`).join("; ")}.`,
         );
+      const current = await readTarget(space, targetId);
+      const saved = snapshotSchema.safeParse(current?.snapshot);
       // Every field the proposal writes: a secret would end up in the skill every agent reads, and
       // the mark `read_skill` shows in place of one would overwrite the real text if saved.
-      for (const [where, text] of [
-        ["The name", payload.name],
-        ["The description", payload.description],
-        ["The body", payload.body],
+      for (const [where, field, text] of [
+        ["The name", "name", payload.name],
+        ["The description", "description", payload.description],
+        ["The body", "body", payload.body],
       ] as const) {
         if (text.includes(REDACTED))
           throw invalid(
             `${where} holds "${REDACTED}", the mark shown where a secret is hidden. Saving it would replace the real text. Leave that part as it is.`,
+          );
+        if (looksSecret(text) && saved.success && saved.data[field] === text)
+          throw invalid(
+            "The saved skill already holds what looks like a secret, so it can't be changed by proposal. Ask the owner to edit it in Skills.",
           );
         if (looksSecret(text))
           throw invalid(
@@ -125,7 +131,6 @@ export function skillHandler(deps: SkillHandlerDeps): ChangeProposalHandler<"ski
       const same = await getSkillByName(space, input.data.name);
       if (same && same.id !== targetId)
         throw conflict("A skill with that name exists already.", { reason: "name_taken" });
-      const current = await readTarget(space, targetId);
       if (current && isDeepStrictEqual(current.snapshot, input.data))
         throw conflict("This proposal changes nothing: the skill already matches it.", {
           reason: "no_change",

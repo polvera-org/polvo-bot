@@ -29,14 +29,61 @@ const fieldLines = (before: string, after: string): DiffLine[] => [
   { kind: "added", text: after },
 ];
 
+interface BodyView {
+  lines: DiffLine[];
+  /** True when the text was too large to compare line by line: old text removed, new text added. */
+  tooLarge: boolean;
+}
+
 /**
  * The text of SKILL.md as the skill will read after approval: every line, the lines that go
- * marked removed and the lines that come marked added. Nothing is left out; a text too large to
- * diff shows its whole new text.
+ * marked removed and the lines that come marked added. The lines both versions share at the top
+ * and bottom are set aside first, so a local edit to a long text still diffs. If what is left in
+ * the middle is too large to compare, the old middle shows as removed and the new as added: an
+ * edit never shows as only added.
  */
-function bodyLines(before: string | null, after: string): DiffLine[] {
-  if (before === null) return wholly(after, "added");
-  return canDiff(before, after) ? lineDiff(before, after) : wholly(after, "added");
+function bodyView(before: string | null, after: string): BodyView {
+  if (before === null) return { lines: wholly(after, "added"), tooLarge: false };
+  const a = before.split("\n");
+  const b = after.split("\n");
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const midBefore = a.slice(head, a.length - tail).join("\n");
+  const midAfter = b.slice(head, b.length - tail).join("\n");
+  const hasBefore = a.length - tail > head;
+  const hasAfter = b.length - tail > head;
+  // A pure insertion or deletion needs no comparison.
+  const fits = !hasBefore || !hasAfter || canDiff(midBefore, midAfter);
+  const middle: DiffLine[] =
+    hasBefore && hasAfter && fits
+      ? lineDiff(midBefore, midAfter)
+      : [
+          ...(hasBefore ? wholly(midBefore, "removed") : []),
+          ...(hasAfter ? wholly(midAfter, "added") : []),
+        ];
+  return {
+    lines: [
+      ...a.slice(0, head).map((text): DiffLine => ({ kind: "same", text })),
+      ...middle,
+      ...a.slice(a.length - tail).map((text): DiffLine => ({ kind: "same", text })),
+    ],
+    tooLarge: !fits,
+  };
+}
+
+function BodyDiff({ view }: { view: BodyView }) {
+  return (
+    <>
+      {view.tooLarge && (
+        <p className="review-skill__files" role="note">
+          Too large to compare line by line: the old text is shown as removed and the new text as added.
+        </p>
+      )}
+      <LineDiff lines={view.lines} label="SKILL.md" />
+    </>
+  );
 }
 
 /**
@@ -46,9 +93,13 @@ function bodyLines(before: string | null, after: string): DiffLine[] {
  */
 export function SkillProposalDiff({ proposal }: { proposal: Proposal }) {
   const { payload } = proposal;
-  const saved = readSaved(proposal.state === "open" ? proposal.current : proposal.beforeSnapshot);
+  // A deleted target has no live text: read what it was from the snapshot taken at proposal time.
+  const saved = readSaved(
+    proposal.state === "open" && proposal.current !== null ? proposal.current : proposal.beforeSnapshot,
+  );
   const was = proposal.targetId !== null ? saved : null;
   const users = proposal.usedBy ?? [];
+  const body = bodyView(was?.body ?? null, payload.body);
   return (
     <div className="review-skill">
       <p className="review-skill__head">
@@ -88,7 +139,7 @@ export function SkillProposalDiff({ proposal }: { proposal: Proposal }) {
         />
       )}
       {(was === null || was.body !== payload.body) && (
-        <LineDiff lines={bodyLines(was?.body ?? null, payload.body)} label="SKILL.md" />
+        <BodyDiff view={body} />
       )}
     </div>
   );

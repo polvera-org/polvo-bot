@@ -82,6 +82,50 @@ describe("a skill proposal in the review queue", () => {
     expect(lines(body, "added")).toEqual(["Line 100 changed"]);
   });
 
+  it("diffs a local edit to a text over 500 lines, with no notice", async () => {
+    const long = Array.from({ length: 700 }, (_, i) => `Line ${i}`).join("\n");
+    const { entry } = await open(EDIT, (row, update) =>
+      update({
+        current: { name: "code-review", description: "d", body: long },
+        payload: { ...row.payload, description: "d", body: long.replace("Line 350\n", "") },
+      }),
+    );
+    const body = await within(entry).findByRole("group", { name: "SKILL.md" });
+    expect(lines(body, "removed")).toEqual(["Line 350"]);
+    expect(lines(body, "added")).toEqual([]);
+    expect(within(entry).queryByText(/Too large to compare/)).toBeNull();
+  });
+
+  it("never shows a too-large edit as only added: old text removed, new text added, with a notice", async () => {
+    const big = (tag: string) => Array.from({ length: 700 }, (_, i) => (i % 2 ? `${tag} ${i}` : `Line ${i}`)).join("\n");
+    const { entry } = await open(EDIT, (row, update) =>
+      update({
+        current: { name: "code-review", description: "d", body: big("old") },
+        payload: { ...row.payload, description: "d", body: big("new") },
+      }),
+    );
+    const body = await within(entry).findByRole("group", { name: "SKILL.md" });
+    expect(within(entry).getByText(/Too large to compare line by line/)).toBeVisible();
+    expect(lines(body, "removed")).toContain("old 351");
+    expect(lines(body, "added")).toContain("new 351");
+    expect(lines(body, "same")).toContain("Line 0");
+  });
+
+  it("labels an edit whose skill was deleted as an edit, from the stored snapshot", async () => {
+    const { entry } = await open(EDIT, (row, update) =>
+      update({
+        current: null,
+        targetMissing: true,
+        beforeSnapshot: { name: "code-review", description: "old description", body: "old body" },
+        payload: { ...row.payload, description: "new description", body: "new body" },
+      } as Partial<Row>),
+    );
+    expect(await within(entry).findByText("Edit skill")).toBeVisible();
+    expect(within(entry).queryByText("New skill")).toBeNull();
+    const body = within(entry).getByRole("group", { name: "SKILL.md" });
+    expect(lines(body, "removed")).toEqual(["old body"]);
+  });
+
   it("shows a rename, and a new skill's whole text with who gets it", async () => {
     const renamed = await open(EDIT, (row, update) => update({ payload: { ...row.payload, name: "review-code" } }));
     const name = await within(renamed.entry).findByRole("group", { name: "Change to the name" });

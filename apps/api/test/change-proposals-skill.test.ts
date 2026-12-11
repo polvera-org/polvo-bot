@@ -241,6 +241,28 @@ it.skipIf(!(await dbReachable()))("refuses no-ops, duplicate names, bad names an
   }
 });
 
+it.skipIf(!(await dbReachable()))("a saved secret is not blamed on the agent, but a new one still is", async () => {
+  const { w, space, refuses, skill } = await setup();
+  try {
+    await updateSkill(space, skill.id, { body: `Use ${KEY} to log in.\n` });
+    const saved = (await getSkill(space, skill.id))!;
+    // The tool copies the saved body in: the agent only renamed the skill.
+    await refuses(
+      "propose_skill_change",
+      { skill: "release-notes", name: "release-log", body: saved.body, reason: "r" },
+      /The saved skill already holds what looks like a secret, so it can't be changed by proposal\. Ask the owner to edit it in Skills\./,
+    );
+    // Text the agent wrote is still its own.
+    await refuses(
+      "propose_skill_change",
+      { skill: "release-notes", body: `${saved.body}and ${KEY}`, reason: "r" },
+      /The body holds what looks like a secret/,
+    );
+  } finally {
+    await w.close();
+  }
+});
+
 it.skipIf(!(await dbReachable()))("a saved secret is hidden from read_skill, and a stored proposal with one cannot be approved", async () => {
   const { w, space, call, out, decide, detail, skill } = await setup();
   try {
