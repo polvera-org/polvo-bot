@@ -1,11 +1,11 @@
 // The permission bridge, in its decision order (design §4.3), without a process: options picked by
 // kind only, never "always"; polvo's granted tools pass; summary, untrusted and read runs refuse;
 // control files refuse; `unasked` runs allow and record; the rest asks the owner.
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
@@ -106,6 +106,26 @@ describe("answerPermission", () => {
     expect(early.permissions!.allowedLog).toEqual([]);
     const granted = await ask({ toolCall: { toolCallId: "t2", kind: "other", title: "mcp.polvo.page_publish" }, ready: () => false });
     expect(granted.answer).toEqual(REJECT);
+  });
+
+  it("keeps accepting the alternate spelling of a tool call id", async () => {
+    const { answer, permissions } = await ask({
+      toolCall: { kind: exec.kind, rawInput: exec.rawInput, tool_call_id: exec.toolCallId },
+    });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked[0]?.toolCallId).toBe(exec.toolCallId);
+  });
+
+  it("records a refusal when the request has no tool call id", async () => {
+    const refused = vi.fn();
+    const { answer } = await ask({
+      toolCall: { kind: exec.kind, rawInput: exec.rawInput },
+      permissions: { ...fakePermissions(), refused },
+    });
+    expect(answer).toEqual(REJECT);
+    expect(refused).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), expect.any(String), expect.objectContaining({ rule: "unparseable_request" }),
+    );
   });
 
   it("asks the owner and answers allow_once", async () => {
@@ -998,6 +1018,19 @@ describe("a file change's target, resolved", () => {
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("reports the string matched by the control and resolved-path guards", async () => {
+    for (const [path, matchedText] of [
+      [`${CL}/settings.json`, `${CL}/settings.json`],
+      ["docs/cfg/settings.json", `docs/cfg/settings.json -> ${join(realpathSync(work), CL, "settings.json")}`],
+    ] as const) {
+      const refused = vi.fn();
+      const permissions = { ...fakePermissions(), refused };
+      expect((await ask({ toolCall: write(path), request: at, permissions })).answer).toEqual(REJECT);
+      expect(refused).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String),
+        expect.objectContaining({ toolCallId: "w1", rule: `${CL}/`, matchedText }));
+    }
   });
 
   it("a write through links that loop is refused", async () => {

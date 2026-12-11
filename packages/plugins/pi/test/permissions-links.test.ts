@@ -190,13 +190,20 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     expect(r.d).toEqual({
       allow: false,
       message: expect.stringMatching(/which can start programs/) as unknown,
+      rule: expect.stringMatching(/^\.(?:claude\/|pi)$/) as unknown,
+      matchedText: expect.any(String) as unknown,
     });
     expect(r.asked + r.recorded).toBe(0);
   });
 
   it("a write through a link into polvo's run folder is refused", async () => {
     const r = await decide(...write("run-link/x.md"));
-    expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/run folder/) as unknown });
+    expect(r.d).toEqual({
+      allow: false,
+      message: expect.stringMatching(/run folder/) as unknown,
+      rule: "polvo's run folder",
+      matchedText: expect.stringMatching(/^\.\/run-link\/x\.md -> .*\/x\.md$/) as unknown,
+    });
     expect(r.asked + r.recorded).toBe(0);
   });
 
@@ -205,6 +212,8 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     expect(r.d).toEqual({
       allow: false,
       message: expect.stringMatching(/a path polvo cannot follow/) as unknown,
+      rule: "a path polvo cannot follow",
+      matchedText: "./loop-a/x.md",
     });
     expect(r.asked + r.recorded).toBe(0);
   });
@@ -217,6 +226,8 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
       expect(r.d).toEqual({
         allow: false,
         message: expect.stringMatching(/a path polvo cannot follow/) as unknown,
+        rule: "a path polvo cannot follow",
+        matchedText: "./shut/x.md",
       });
       expect(r.asked + r.recorded).toBe(0);
     },

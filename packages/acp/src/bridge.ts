@@ -55,7 +55,10 @@ export interface BridgeInput {
   ready?: () => boolean;
 }
 
-type Decision = { allow: true; notice: boolean } | { allow: false; message: string };
+type Decision =
+  | { allow: true; notice: boolean }
+  | { allow: false; message: string; rule?: string; matchedText?: string };
+type GuardMatch = { hit: string; matchedText?: string };
 
 /**
  * Whether the host may allow without asking (design §4.4). The engine's gate (`req.autonomy`), or
@@ -182,7 +185,7 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   const paths = pathsOf(profile, view);
   const names = [...profile.controlFiles, ...ALWAYS_CONTROL];
   const hit = names.find((n) => paths.some((s) => namesPath(s, n)));
-  const landed = hit ?? landedIn(names, paths, { ...req, home: homeOf(profile, req) ?? req.home });
+  const landed = hit ?? landedIn(names, paths, { ...req, home: homeOf(profile, req) ?? req.home })?.hit;
   if (landed === UNFOLLOWABLE) return `it went through ${UNFOLLOWABLE}`;
   return landed ? `it touched ${landed}, which can start programs` : null;
 }
@@ -290,11 +293,11 @@ const FILE_KINDS = new Set(["edit", "delete", "move"]);
  * (#365, #387). The title of a file change that names its paths elsewhere (`rootedPaths`) is
  * skipped too, since its paths decide. Skipped by where a string sits, never by its value alone.
  */
-function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): string | null {
+function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): GuardMatch | null {
   const names = [...i.profile.controlFiles, ...ALWAYS_CONTROL];
   const strings = stringsOf(i.profile, view, request.input, rawCall(i));
   // A request too big or too deep to read whole is refused, as if it named a control file.
-  if (!strings) return "more than polvo can read";
+  if (!strings) return { hit: "more than polvo can read" };
   const command = commandCall(view);
   const pathsNamed = FILE_KINDS.has(view.kind) && !!rootedPaths(i, view, request)?.some((p) => p !== "");
   const skills = skillsRead(i, view);
@@ -306,7 +309,8 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
       ? ""
       : spellings.reduce((t, m) => t.split(m).join(""), s);
   // A command's path words, placed (#556): one that lands in the run's folder is refused like the literal path.
-  if (placedWords(view, i.req.workdir, runHome(i), i.req.runDir).placed.some((p) => p.includes(i.req.runDir))) return "polvo's run folder";
+  const placed = placedWords(view, i.req.workdir, runHome(i), i.req.runDir).placed.find((p) => p.includes(i.req.runDir));
+  if (placed) return { hit: "polvo's run folder", matchedText: placed };
   const skipped = (key: string, s: string): boolean =>
     key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
   for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
@@ -314,11 +318,11 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
     if (s.includes(i.req.runDir)) {
       // The `read` tool's path is judged by where it lands; anything else naming the folder is refused.
       const fine = view.kind === "read" && namesOnlyReadable(i, [s], readable);
-      if (!fine) return "polvo's run folder";
+      if (!fine) return { hit: "polvo's run folder", matchedText: s };
     }
     if (quotes) continue;
     const hit = names.find((n) => namesPath(unmasked(s), n));
-    if (hit) return hit;
+    if (hit) return { hit, matchedText: s };
   }
   return null;
 }
@@ -622,26 +626,27 @@ export function landedIn(
   names: string[],
   paths: string[],
   req: Pick<RunRequest, "workdir" | "home" | "runDir"> & { readable?: string[]; runReadable?: string[] },
-): string | null {
+): GuardMatch | null {
   const runDirs = [req.runDir, realOr(req.runDir)];
   const readable = req.readable ?? [];
   const inRun = (req.runReadable ?? []).flatMap((d) => [d, realOr(d)]);
   for (const s of new Set(paths)) {
     // A path with a variable is whatever the tool expands it to: not followable.
-    if (s.includes("$")) return UNFOLLOWABLE;
+    if (s.includes("$")) return { hit: UNFOLLOWABLE, matchedText: s };
     const p = followable(s);
     if (p === null) continue;
     for (const real of readingsOf(p, req.workdir, req.home)) {
-      if (real === null) return UNFOLLOWABLE;
+      if (real === null) return { hit: UNFOLLOWABLE, matchedText: s };
+      const matchedText = `${s} -> ${real}`;
       if (runDirs.some((d) => atOrInside(d, real))) {
         // The agent's own saved output in the run's folder, read and never changed (#548).
         if (inRun.some((d) => atOrInside(d, real))) continue;
-        return "polvo's run folder";
+        return { hit: "polvo's run folder", matchedText };
       }
       // The agent's own skills are read where polvo staged them, whose path names `.agents`.
       if (readable.some((d) => atOrInside(d, real))) continue;
       const hit = names.find((n) => namesPath(real, n));
-      if (hit) return hit;
+      if (hit) return { hit, matchedText };
     }
   }
   return null;
@@ -695,24 +700,28 @@ function ownSkillsRead(i: BridgeInput, view: ToolCallView, request: RunPermissio
   return paths.every((p) => readingsOf(p, workdir, home).every((at) => at !== null && roots.some((r) => atOrInside(r, at))));
 }
 
+function guardDecision({ hit, matchedText }: GuardMatch): Decision {
+  const message = hit === UNFOLLOWABLE ? `it goes through ${hit}` : `it touches ${hit}, which can start programs`;
+  return { allow: false, message, rule: hit, matchedText };
+}
+
 function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): Decision | null {
   const { req, profile } = i;
   const app = profile.appTool(view);
   if (app && req.mcp?.tools.includes(app)) return { allow: true, notice: false };
-  if (req.purpose === "summary") return { allow: false, message: "a summary run does not use tools" };
-  if (req.profile === "untrusted") return { allow: false, message: "this run may not use that tool" };
+  if (req.purpose === "summary") return { allow: false, rule: "summary", message: "a summary run does not use tools" };
+  if (req.profile === "untrusted") return { allow: false, rule: "untrusted", message: "this run may not use that tool" };
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind))
-    return { allow: false, message: "this run may read only, so it may not change files or run commands" };
+    return { allow: false, rule: "read_only", message: "this run may read only, so it may not change files or run commands" };
   const control = controlFileNamed(i, view, request);
-  if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  if (control) return guardDecision(control);
   // A path word with a variable, a glob or `$(…)` in it, or a relative one after a `cd`, cannot be placed:
   // a card when asked, else refused.
   if (placedWords(view, req.workdir, runHome(i), req.runDir).unplaced && unasked(req, i.options, profile))
-    return { allow: false, message: "a path in it has an expansion polvo cannot read" };
+    return { allow: false, rule: "unplaceable_path", message: "a path in it has an expansion polvo cannot read" };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
   const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, home: runHome(i) ?? req.home, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
-  if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
-  if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
+  if (landed) return guardDecision(landed);
   if (ownFoldersOnly(i, view, request) || ownSkillsRead(i, view, request)) return { allow: true, notice: false };
   return null;
 }
@@ -780,10 +789,24 @@ export async function answerPermission(i: BridgeInput): Promise<Record<string, u
 }
 
 async function answerRequest(i: BridgeInput, options: Option[]): Promise<Record<string, unknown>> {
-  const raw = isRecord(i.params.toolCall) ? i.params.toolCall : {};
-  const id = typeof raw.toolCallId === "string" ? raw.toolCallId : "";
-  const view = mergeView(toolView(i.state, id), raw);
-  const request = permissionRequest(i.profile, view);
+  const raw = i.params.toolCall;
+  const id = isRecord(raw) && typeof raw.toolCallId === "string" ? raw.toolCallId : "";
+  const view = mergeView(toolView(i.state, id), isRecord(raw) ? raw : {});
+  let request: RunPermissionRequest;
+  try {
+    if (!view.toolCallId) throw new Error("permission request has no tool call id");
+    request = permissionRequest(i.profile, view);
+  } catch (err) {
+    const { log } = i.options;
+    const reason = "polvo refused a request it could not read";
+    log.warn({ err, runId: i.req.runId }, reason);
+    recordGuardRefusal(i,
+      { toolName: view.name || view.kind, toolCallId: view.toolCallId || null },
+      { allow: false, message: reason, rule: "unparseable_request" },
+    );
+    i.state.deniedLast = reason;
+    return answerFor(options, false);
+  }
   const decision = await decide(i, view, request);
   const allowed = decision.allow && options.some((o) => o.kind === "allow_once");
   if (decision.allow && allowed && decision.notice) {
@@ -792,8 +815,20 @@ async function answerRequest(i: BridgeInput, options: Option[]): Promise<Record<
   }
   if (!allowed) {
     const why = decision.allow ? "the agent offered no one-time approval" : decision.message;
+    if (!decision.allow) recordGuardRefusal(i, request, decision);
     // Whole: it becomes the turn's result text, which the engine redacts and only then cuts.
     i.state.deniedLast = `polvo refused ${view.title || request.toolName}: ${why}`;
   }
   return answerFor(options, allowed);
+}
+
+function recordGuardRefusal(
+  i: BridgeInput,
+  { toolName, toolCallId }: Pick<RunPermissionRequest, "toolName" | "toolCallId">,
+  { message, rule, matchedText }: Extract<Decision, { allow: false }>,
+): void {
+  const { permissions, space } = i.options;
+  if (space && rule) permissions?.refused?.(space, i.req.runId, {
+    toolName, toolCallId, reason: message, rule, matchedText,
+  });
 }

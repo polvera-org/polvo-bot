@@ -22,7 +22,7 @@ import type { HarnessTransport } from "@polvo/kernel/harness";
 
 import { conversationIdOf } from "./files.js";
 import { GATE_TITLE, GATE_WHY_TITLE } from "./gate-extension.js";
-import { decidePiPermission, parseGateCall, type PiPermissionInput } from "./permissions.js";
+import { decidePiPermission, parseGateCall, type PiDecision, type PiPermissionInput } from "./permissions.js";
 import { createPiStreamState, mapPiEvent } from "./stream.js";
 
 /** How long `get_session_stats` may take once the run settled: the result waits for it. */
@@ -111,14 +111,21 @@ const REFUSALS_MAX = 100;
 function keepRefusal(
   refusals: Map<string, string>,
   call: { toolCallId: string; toolName: string },
-  why: string,
-  log: Logger | undefined,
-  runId: string,
+  { message, rule, matchedText }: Extract<PiDecision, { allow: false }>,
+  { log, req, permissions: { permissions, space } }: PiDriverOptions,
 ): void {
-  refusals.set(call.toolCallId, why.slice(0, REASON_MAX));
+  refusals.set(call.toolCallId, message.slice(0, REASON_MAX));
   // Only a gate that never asks leaves one behind: the oldest go first.
   if (refusals.size > REFUSALS_MAX) refusals.delete(refusals.keys().next().value!);
-  log?.info({ runId, tool: call.toolName, why }, "pi tool call refused");
+  log?.info({ runId: req.runId, tool: call.toolName, why: message }, "pi tool call refused");
+  if (!space || !rule) return;
+  permissions?.refused?.(space, req.runId, {
+    toolCallId: call.toolCallId,
+    toolName: call.toolName,
+    reason: message,
+    rule,
+    matchedText,
+  });
 }
 
 /** The answer to the gate's why dialog: the reason kept for the call it names, once; else cancelled. */
@@ -266,7 +273,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (call) {
       const d = await decidePiPermission({ ...o.permissions, req, call, ready: () => ready });
       allow = d.allow;
-      if (!d.allow) keepRefusal(refusals, call, d.message, log, req.runId);
+      if (!d.allow) keepRefusal(refusals, call, d, o);
     }
     // Cancel answered it meanwhile: never a second answer.
     if (openGates.has(id)) answerUi(id, { confirmed: allow });

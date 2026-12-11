@@ -436,13 +436,27 @@ describe("pi RPC driver: the gate's requests", () => {
   });
 
   it("a refused call's reason goes back when the gate asks why, once, and a stranger gets none (#501)", async () => {
-    const s = setup();
+    const refusals: unknown[] = [];
+    const space = testSpace();
+    const s = setup({
+      permissions: {
+        home: PI_HOME, skillsDir: null, space,
+        permissions: { ...perms(true), refused: (space, runId, refusal) => {
+          refusals.push({ space, runId, ...refusal });
+        } },
+      },
+    });
     await start(s);
     s.pi.send(gate("ui-4", "write", { path: ".pi/x.json", content: "x" }));
     expect(await s.pi.next("extension_ui_response")).toMatchObject({
       id: "ui-4",
       confirmed: false,
     });
+    expect(refusals).toEqual([{
+      space, runId: s.req.runId, toolCallId: "call-ui-4", toolName: "write",
+      rule: ".pi", matchedText: ".pi/x.json",
+      reason: "it touches .pi, which can start programs",
+    }]);
     const why = (id: string, call: string) =>
       s.pi.send({
         type: "extension_ui_request",

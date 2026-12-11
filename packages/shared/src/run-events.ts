@@ -67,6 +67,7 @@ export type SegmentReason = (typeof SEGMENT_REASONS)[number];
 export const NOTICE_CODES = [
   "workspace",
   "router_skipped",
+  "guard_refused",
   "commits_folded",
   "restart",
   "budget_warning",
@@ -89,7 +90,8 @@ export type NoticeCode = (typeof NOTICE_CODES)[number];
  * `router_skipped` is written on every new segment while no router key is set; the pick line
  * ("Using Claude Code · Sonnet") already says what was chosen.
  */
-export const INTERNAL_NOTICE_CODES: readonly NoticeCode[] = ["router_skipped"];
+export const INTERNAL_NOTICE_CODES: readonly NoticeCode[] = ["router_skipped", "guard_refused"];
+export const INTERNAL_EVENT_TYPES = ["usage.request"] as const;
 
 /** A changed file, as the final report lists it. `hidden`: a sensitive file, counted, never shown. */
 export interface ReportFile {
@@ -262,6 +264,7 @@ export const RUN_EVENT_TYPES = [
   "review.requested",
   "card",
   "usage",
+  "usage.request",
   "context.compacted",
   "notice",
   "report",
@@ -417,14 +420,35 @@ export type RunEventBody =
       apiEquivalentMicrousd?: number;
       inputTokens?: number;
       outputTokens?: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
       /** How full the conversation is, when the program the agent thinks with reports it. */
       contextTokens?: number;
       contextLimitTokens?: number;
     }
+  | {
+      type: "usage.request";
+      requestIndex: number;
+      mode: "delta" | "total";
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      costMicrousd: number;
+      estimated: boolean;
+      contextTokens?: number;
+    }
   /** The conversation was tidied up to make room, and carries on. */
   | { type: "context.compacted"; trigger: "auto" | "manual"; preTokens?: number }
-  /** `toolCallId`: `auto_approved` only, the call the host allowed, when the harness named it. */
-  | { type: "notice"; code: NoticeCode; message: string; toolCallId?: string }
+  | {
+      type: "notice";
+      code: NoticeCode;
+      message: string;
+      toolCallId?: string;
+      toolName?: string;
+      rule?: string;
+      matchedText?: string;
+    }
   | { type: "report"; report: FinalReport }
   | { type: "error"; message: string };
 

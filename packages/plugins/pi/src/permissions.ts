@@ -38,7 +38,7 @@ import { PI_CONTROL_FILES } from "./files.js";
 import type { GateCall } from "./gate-extension.js";
 import { piToolSummary } from "./stream.js";
 
-export type PiDecision = { allow: true; notice: boolean } | { allow: false; message: string };
+export type PiDecision = { allow: true; notice: boolean } | { allow: false; message: string; rule?: string; matchedText?: string };
 
 export interface PiPermissionInput {
   call: GateCall;
@@ -141,7 +141,7 @@ function freeToName(call: GateCall): string | null {
 }
 
 /** What the call names that is refused outright, or null. */
-function controlNamed(i: PiPermissionInput): string | null {
+function controlNamed(i: PiPermissionInput): { hit: string; matchedText?: string } | null {
   const strings: { s: string; free: boolean }[] = [];
   const free = freeToName(i.call);
   const top = isRecord(i.call.input) ? i.call.input : {};
@@ -150,12 +150,12 @@ function controlNamed(i: PiPermissionInput): string | null {
     if (typeof v === "string" && (k === "" || !TEXT_KEYS.has(k)))
       strings.push({ s: v, free: k === free && top[k] === v });
   });
-  if (!whole) return "more than polvo can read";
+  if (!whole) return { hit: "more than polvo can read" };
   for (const { s, free: freed } of strings) {
-    if (i.req.runDir && s.includes(i.req.runDir)) return "polvo's run folder";
+    if (i.req.runDir && s.includes(i.req.runDir)) return { hit: "polvo's run folder", matchedText: s };
     if (freed) continue;
     const hit = CONTROL_NAMES.find((n) => namesPath(s, n));
-    if (hit) return hit;
+    if (hit) return { hit, matchedText: s };
   }
   return null;
 }
@@ -317,25 +317,29 @@ function ownFoldersOnly(i: PiPermissionInput, args: Record<string, unknown>): bo
 function decideByRules(i: PiPermissionInput): PiDecision | null {
   const { req, call } = i;
   if (call.toolName.startsWith(APP_PREFIX))
-    return { allow: false, message: "polvo's tools are answered by the run's grant" };
+    return { allow: false, rule: "mcp_grant", message: "polvo's tools are answered by the run's grant" };
   if (req.purpose === "summary")
-    return { allow: false, message: "a summary run does not use tools" };
+    return { allow: false, rule: "summary", message: "a summary run does not use tools" };
   if (req.profile === "untrusted")
-    return { allow: false, message: "this run may not use that tool" };
+    return { allow: false, rule: "untrusted", message: "this run may not use that tool" };
   if (req.permission !== "edit" && !READ_TOOLS.has(call.toolName))
     return {
       allow: false,
+      rule: "read_only",
       message: "this run may read only, so it may not change files or run commands",
     };
   const control = controlNamed(i);
-  if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  if (control) return { allow: false, rule: control.hit, matchedText: control.matchedText, message: `it touches ${control.hit}, which can start programs` };
   // Where the paths land once links are followed (#450), with the bridge's own resolver.
   const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
     ...req,
     home: i.home,
   });
-  if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
-  if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
+  if (landed) {
+    const { hit, matchedText } = landed;
+    const message = hit === UNFOLLOWABLE ? `it goes through ${hit}` : `it touches ${hit}, which can start programs`;
+    return { allow: false, message, rule: hit, matchedText };
+  }
   const args = isRecord(call.input) ? call.input : {};
   if (confinedRead(i, args) || ownFoldersOnly(i, args)) return { allow: true, notice: false };
   return null;

@@ -169,7 +169,7 @@ describe("the permission tool and a run that works without asking (m1)", () => {
     });
     const store = createMemoryRuleStore();
     const tool = createPermissionTool({ approvals: untouched, rules: store, redactor });
-    const scope = { autonomous: true } as unknown as RunScope;
+    const scope = { autonomous: true, log: { append() {} } } as unknown as RunScope;
     const reply = await tool.ask(
       scope,
       { tool_name: "Bash", input: { command: "git push origin main" }, tool_use_id: "toolu_1" },

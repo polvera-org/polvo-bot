@@ -146,7 +146,24 @@ export function createStreamOps(
           a.log.append({ type: "notice", code: "harness_note", message: ev.message });
         }
         break;
-      case "usage":
+      case "usage": {
+        if (!a.estimator || a.log.ended) break;
+        const { mode, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = ev;
+        a.usageRequestN = (a.usageRequestN ?? 0) + 1;
+        a.log.append({
+          type: "usage.request",
+          requestIndex: a.usageRequestN,
+          mode,
+          inputTokens,
+          outputTokens,
+          ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+          ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+          costMicrousd: a.estimator.priceUsage(ev),
+          estimated: true,
+          ...(a.contextTokens !== null ? { contextTokens: a.contextTokens } : {}),
+        });
+        break;
+      }
       case "cost":
         break;
     }
@@ -174,6 +191,8 @@ export function createStreamOps(
       ...(snap.inputTokens > 0 || snap.outputTokens > 0
         ? { inputTokens: snap.inputTokens, outputTokens: snap.outputTokens }
         : {}),
+      ...(snap.cacheReadTokens > 0 ? { cacheReadTokens: snap.cacheReadTokens } : {}),
+      ...(snap.cacheWriteTokens > 0 ? { cacheWriteTokens: snap.cacheWriteTokens } : {}),
       ...(a.contextTokens !== null ? { contextTokens: a.contextTokens } : {}),
       ...(a.contextTokens !== null && a.contextLimit ? { contextLimitTokens: a.contextLimit } : {}),
     };
