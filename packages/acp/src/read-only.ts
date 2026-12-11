@@ -268,6 +268,27 @@ function reads(words: string[]): boolean {
 }
 
 /**
+ * The words of a command line that only reads (`readOnlyCommand`), as the program receives them,
+ * every value a short option carries attached too (`withAttached`); null for any other line.
+ */
+export function readOnlyWords(line: string): string[] | null {
+  const parts = commandsOf(line);
+  if (!parts) return null;
+  const all: string[] = [];
+  for (const part of parts) {
+    const words = commandWords(part);
+    if (!words || !reads(words)) return null;
+    all.push(...words);
+  }
+  return withAttached(all);
+}
+
+/** `readOnlyWords` for an argv run with no shell; null when it does not only read. */
+export function readOnlyArgvWords(argv: string[]): string[] | null {
+  return readOnlyArgv(argv) ? withAttached(argv) : null;
+}
+
+/**
  * True when `argv`, run directly with no shell, only reads: a listed reader by its bare name with
  * none of its options that run or write. Each word is what the program receives, so nothing is
  * split, unquoted or expanded; never join an argv and read it as a line (quotes in a word would

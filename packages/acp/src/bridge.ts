@@ -16,7 +16,7 @@ import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
-import { argvOutsideText, readOnlyArgv, readOnlyCommand, wordsOutsideText } from "./read-only.js";
+import { argvOutsideText, readOnlyArgv, readOnlyArgvWords, readOnlyCommand, readOnlyWords, wordsOutsideText } from "./read-only.js";
 import { SKILLS_IN_ROOT, acpSkillsRoot } from "./skills.js";
 
 /** Kinds that change something: a read run refuses them. */
@@ -202,7 +202,7 @@ const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
  * argv by its words as the program receives them, never joined and parsed again. Null when one
  * does not, or there is no command field (a title alone is never taken for one).
  */
-function commandCall(view: ToolCallView): { commands: Set<string>; title: boolean; named: string[]; readOnly: boolean } | null {
+function commandCall(view: ToolCallView): { commands: Set<string>; title: boolean; named: string[]; readWords: string[] | null } | null {
   if (view.kind !== "execute") return null;
   const fields = Object.entries(view.rawInput ?? {}).filter(([k]) => COMMAND_KEY.test(k));
   if (fields.length === 0) return null;
@@ -231,7 +231,7 @@ function commandCall(view: ToolCallView): { commands: Set<string>; title: boolea
       commands.add(v.join(" "));
     } else return null;
   }
-  return { commands, title: shown.some((l) => view.title.includes(l)), named, readOnly: fields.every(([, v]) => onlyReads(v)) };
+  return { commands, title: shown.some((l) => view.title.includes(l)), named, readWords: readWordsOf(fields.map(([, v]) => v)) };
 }
 
 /**
@@ -239,8 +239,8 @@ function commandCall(view: ToolCallView): { commands: Set<string>; title: boolea
  * call that reads (a read or a search, or a command that is read-only), never one that changes a
  * file or runs a program.
  */
-function runReadable(i: BridgeInput, view: ToolCallView, command: { readOnly: boolean } | null): string[] {
-  if (!(view.kind === "execute" ? command?.readOnly : READING_KINDS.has(view.kind))) return [];
+function runReadable(i: BridgeInput, view: ToolCallView, command: { readWords: string[] | null } | null): string[] {
+  if (!(view.kind === "execute" ? command?.readWords : READING_KINDS.has(view.kind))) return [];
   try {
     return i.profile.readableInRun?.(i.req) ?? [];
   } catch {
@@ -256,24 +256,34 @@ function landsInAny(path: string, roots: string[], req: Pick<RunRequest, "workdi
 }
 
 /**
- * `s` names the run's folder only in paths that land in `roots`. Every path in it that starts at
- * the run's folder (up to a space or a quote) is resolved: a `..` or a link out of `roots` is not.
+ * Every path in `texts` that starts at the run's folder (to the text's end) lands in `roots`, with
+ * `..` and links resolved. The texts are a command's words as the program receives them, or a
+ * path value: never raw command text, which quotes and escapes can split (#548).
  */
-function namesOnlyReadable(i: BridgeInput, s: string, roots: string[]): boolean {
+function namesOnlyReadable(i: BridgeInput, texts: string[], roots: string[]): boolean {
   if (roots.length === 0) return false;
   const start = i.req.runDir;
-  for (let at = s.indexOf(start); at >= 0; at = s.indexOf(start, at + start.length)) {
-    const path = /^[^\s'"`;|&<>()]*/.exec(s.slice(at))![0];
-    if (!landsInAny(path, roots, i.req)) return false;
-  }
-  return true;
+  return texts.every((t) => {
+    for (let at = t.indexOf(start); at >= 0; at = t.indexOf(start, at + start.length)) if (!landsInAny(t.slice(at), roots, i.req)) return false;
+    return true;
+  });
 }
 
-/** A command field (a line, or an argv run with no shell or through a shell's script) that only reads. */
-function onlyReads(v: unknown): boolean {
-  if (typeof v === "string") return readOnlyCommand(v);
-  if (!Array.isArray(v) || !v.every((x): x is string => typeof x === "string")) return false;
-  return v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!) ? readOnlyCommand(v[2]!) : readOnlyArgv(v);
+/**
+ * The words every command field of a call reads with (as the program receives them, quotes and
+ * escapes resolved), or null when any field does more than read: a line, a shell's script, or an argv.
+ */
+function readWordsOf(values: unknown[]): string[] | null {
+  const all: string[] = [];
+  for (const v of values) {
+    let words: string[] | null = null;
+    if (typeof v === "string") words = readOnlyWords(v);
+    else if (Array.isArray(v) && v.every((x): x is string => typeof x === "string"))
+      words = v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!) ? readOnlyWords(v[2]!) : readOnlyArgvWords(v);
+    if (!words) return null;
+    all.push(...words);
+  }
+  return all;
 }
 
 /** Kinds that change a file: their control-file check reads paths, not a title (#365). */
@@ -305,8 +315,13 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
   const skipped = (key: string, s: string): boolean =>
     key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
   for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
-    if (s.includes(i.req.runDir) && !namesOnlyReadable(i, s, readable)) return "polvo's run folder";
-    if (skipped(key, s)) continue;
+    const quotes = skipped(key, s);
+    if (s.includes(i.req.runDir)) {
+      // A command's own text is judged by its words, once it only reads; any other string by its value.
+      const fine = quotes && command ? !!command.readWords && namesOnlyReadable(i, command.readWords, readable) : view.kind !== "execute" && namesOnlyReadable(i, [s], readable);
+      if (!fine) return "polvo's run folder";
+    }
+    if (quotes) continue;
     const hit = names.find((n) => namesPath(unmasked(s), n));
     if (hit) return hit;
   }

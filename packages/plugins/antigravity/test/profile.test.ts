@@ -354,7 +354,7 @@ describe("permissions", () => {
 
       it("a node script on it, and a write beside it, are refused with no card and the turn is ok", async () => {
         const runDir = withRun();
-        for (const line of [`node -e 'require("fs").readFileSync("${saved(runDir)}")'`, `echo x > ${saved(runDir)}`, `cat ${join(runDir, "agy-gemini", "antigravity-cli", "antigravity-oauth-token")}`]) {
+        for (const line of [`node -e 'require("fs").readFileSync("${saved(runDir)}")'`, `echo x > ${saved(runDir)}`, `cat ${join(runDir, "agy-gemini", "antigravity-cli", "antigravity-oauth-token")}`, `cat '${join(runDir, "agy-gemini", "antigravity-cli", "brain")}'/../antigravity-oauth-token`]) {
           const permissions = fakePermissions();
           const req = request({ request: { runDir }, turn: [...agyPermission(command(line, "call_node_1"), { expect: "deny" }), { stop: "end_turn" }] });
           const { events } = await run(req, { permissions });
