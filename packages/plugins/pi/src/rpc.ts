@@ -258,7 +258,6 @@ function recordOf(line: string): Rec | null {
 
 export function createPiDriver(o: PiDriverOptions): PiDriver {
   const { req } = o;
-  const log = o.log;
   let transport: HarnessTransport | null = null;
   let emit: (ev: HarnessEvent) => void = () => {};
   /** Gate requests not answered yet: cancel answers them, so an aborting pi never waits on one. */
@@ -303,7 +302,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (call) {
       const d = await decidePiPermission({ ...o.permissions, req, call, ready: () => ready });
       allow = d.allow;
-      if (!d.allow) keepRefusal(refusals, call, d.message, log, req.runId);
+      if (!d.allow) keepRefusal(refusals, call, d.message, o.log, req.runId);
     }
     // Cancel answered it meanwhile: never a second answer.
     if (openGates.has(id)) answerUi(id, { confirmed: allow });
@@ -320,7 +319,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (FIRE_AND_FORGET.has(method) || !id) return;
     if (method === "confirm" && msg.title === GATE_TITLE) {
       void onGate(id, msg.message).catch((err: unknown) => {
-        log?.warn({ err, runId: req.runId }, "pi gate request refused: it could not be answered");
+        o.log?.warn({ err, runId: req.runId }, "pi gate request refused: it could not be answered");
         if (openGates.has(id)) answerUi(id, { confirmed: false });
       });
       return;
