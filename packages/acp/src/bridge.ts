@@ -306,7 +306,7 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
       ? ""
       : spellings.reduce((t, m) => t.split(m).join(""), s);
   // A command's path words, placed (#556): one that lands in the run's folder is refused like the literal path.
-  if (placedWords(view, i.req.workdir, runHome(i)).placed.some((p) => p.includes(i.req.runDir))) return "polvo's run folder";
+  if (placedWords(view, i.req.workdir, runHome(i), i.req.runDir).placed.some((p) => p.includes(i.req.runDir))) return "polvo's run folder";
   const skipped = (key: string, s: string): boolean =>
     key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
   for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
@@ -707,7 +707,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   // A path word with a variable, a glob or `$(…)` in it, or a relative one after a `cd`, cannot be placed:
   // a card when asked, else refused.
-  if (placedWords(view, req.workdir, runHome(i)).unplaced && unasked(req, i.options, profile))
+  if (placedWords(view, req.workdir, runHome(i), req.runDir).unplaced && unasked(req, i.options, profile))
     return { allow: false, message: "a path in it has an expansion polvo cannot read" };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
   const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, home: runHome(i) ?? req.home, readable: skillsRead(i, view), runReadable: runReadable(i, view) });

@@ -14,6 +14,8 @@ export const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
 const HOME_WORD = /^(~|\$HOME|\$\{HOME\})(?=\/|$)/;
 /** A word that is, or may be, a path: a `/`, a leading `~` or `.`/`..`. */
 const PATH_WORD = /\/|^~|^\.\.?$/;
+/** The builtins that change the folder the rest of the line runs in. */
+const CD_WORDS = new Set(["cd", "pushd", "popd"]);
 /** A word that sets a variable, or a builtin that runs text or sets one. */
 const ASSIGNS = /^([A-Za-z_][A-Za-z0-9_]*=|export$|declare$|local$|eval$|source$|\.$)/;
 
@@ -23,6 +25,8 @@ interface LooseWord {
   cmd: boolean;
   /** Its `/` follows a `)` right before it, as in `$(pwd)/x`. */
   afterSubst: boolean;
+  /** The simple command it belongs to (words between two operators share one). */
+  seg: number;
   /** An unquoted `*`, `?`, `[`, `{` or `}`: the shell may replace the word with other names. */
   glob?: true;
   /** What a single-quoted part held, as written: a nested shell reads it again (`bash -c '…'`). */
@@ -35,22 +39,26 @@ interface LooseWord {
  * dropped (`~/"../x"` is `~/../x`); a `$`, backquote, `~` or `{` inside single quotes is literal and
  * is hidden (`_`) so it is not judged as an expansion.
  */
-function scanLine(line: string, depth = 0): LooseWord[] {
+function scanLine(line: string, ids: { n: number }, depth = 0): LooseWord[] {
   const words: LooseWord[] = [];
   let text = "";
   let quote = "";
   let quoted = "";
   let glob = false;
   let next = { cmd: true, afterSubst: false };
+  let seg = ids.n++;
   const end = (operator: boolean): void => {
     if (text !== "") {
-      words.push({ text, ...next, ...(quoted !== "" ? { quoted } : {}), ...(glob ? { glob: true as const } : {}) });
+      words.push({ text, seg, ...next, ...(quoted !== "" ? { quoted } : {}), ...(glob ? { glob: true as const } : {}) });
       next = { cmd: false, afterSubst: false };
     }
     text = "";
     quoted = "";
     glob = false;
-    if (operator) next = { cmd: true, afterSubst: false };
+    if (operator) {
+      next = { cmd: true, afterSubst: false };
+      seg = ids.n++;
+    }
   };
   // One more character of a word: a `${…}` as it stands, an unquoted glob character marked.
   const add = (k: number): number => {
@@ -86,7 +94,7 @@ function scanLine(line: string, depth = 0): LooseWord[] {
   }
   end(false);
   // A nested shell reads a single-quoted script again: its words are judged too (`bash -c '…'`).
-  const inner = depth < 3 ? words.flatMap((w) => (w.quoted !== undefined && /[\s;&|<>()]/.test(w.quoted) ? scanLine(w.quoted, depth + 1) : [])) : [];
+  const inner = depth < 3 ? words.flatMap((w) => (w.quoted !== undefined && /[\s;&|<>()]/.test(w.quoted) ? scanLine(w.quoted, ids, depth + 1) : [])) : [];
   return [...words, ...inner];
 }
 
@@ -96,25 +104,27 @@ function scanLine(line: string, depth = 0): LooseWord[] {
  */
 function looseWords(view: ToolCallView): LooseWord[] {
   if (view.kind !== "execute") return [];
+  const ids = { n: 0 };
   return Object.entries(view.rawInput ?? {})
     .filter(([k]) => COMMAND_KEY.test(k))
     .flatMap(([, v]): LooseWord[] => {
-      if (typeof v === "string") return scanLine(v);
+      if (typeof v === "string") return scanLine(v, ids);
       if (!Array.isArray(v)) return [];
       const argv = v.filter((x): x is string => typeof x === "string");
-      if (argv.length === 3 && SHELL.test(argv[0]!) && /^-l?c$/.test(argv[1]!)) return scanLine(argv[2]!);
-      return argv.map((text, n) => ({ text, cmd: n === 0, afterSubst: false }));
+      if (argv.length === 3 && SHELL.test(argv[0]!) && /^-l?c$/.test(argv[1]!)) return scanLine(argv[2]!, ids);
+      const seg = ids.n++;
+      return argv.map((text, n) => ({ text, seg, cmd: n === 0, afterSubst: false }));
     });
 }
 
-/** A word with an expansion or a `~` or brace in a spot this cannot place. */
+/** A word with an expansion or a `~` in a spot this cannot place. */
 function unplaceable(w: LooseWord, assigns: boolean): boolean {
   const home = HOME_WORD.exec(w.text);
   const rest = home ? w.text.slice(home[0].length) : w.text;
   const slash = w.text.includes("/");
   if (/[$`]/.test(rest) && (slash || (w.text.startsWith("$") && assigns))) return true;
-  if (w.afterSubst || (w.glob && (slash || PATH_WORD.test(w.text)))) return true;
-  return (slash && /.~|\{/.test(rest)) || (w.text.startsWith("~") && !home);
+  if (w.afterSubst) return true;
+  return (slash && /.~/.test(rest)) || (w.text.startsWith("~") && !home);
 }
 
 /**
@@ -127,35 +137,106 @@ function pathsIn(word: string): string[] {
   return [...new Set([word, ...tails])].filter((t) => t !== "" && PATH_WORD.test(t));
 }
 
-/** Words that change the folder the rest of the line runs in, or name another one to run in. */
-const FOLDER_CHANGE = /^(cd|pushd|popd|-C.*|--(chdir|git-dir|work-tree|directory)(=.*)?)$/;
+/** Options that name the folder their own command runs in or reads from. */
+const FOLDER_OPTION = /^(-C|--chdir|--directory|--git-dir|--work-tree)$/;
+/** The same attached: `--chdir=x`, `-Cx`. */
+const FOLDER_ATTACHED = /^(?:--(?:chdir|directory|git-dir|work-tree)=|-C)(.+)$/;
+
+/** The folders a command's own options name (`git -C x`, `env --chdir=x`, `tar --directory x`). */
+function optionFolders(words: LooseWord[], n: number): string[] {
+  const w = words[n]!;
+  const next = words[n + 1];
+  if (FOLDER_OPTION.test(w.text)) return next && next.seg === w.seg ? [next.text] : [];
+  const attached = FOLDER_ATTACHED.exec(w.text);
+  return attached ? [attached[1]!] : [];
+}
+
+/** The `cd`/`pushd` target after the word at `n`: its first word that is not an option, or none. */
+function cdTarget(words: LooseWord[], n: number): LooseWord | undefined {
+  for (let k = n + 1; k < words.length && words[k]!.seg === words[n]!.seg; k++) if (words[k]!.text === "-" || !words[k]!.text.startsWith("-")) return words[k];
+  return undefined;
+}
+
+/** The part of a glob word before its first unquoted glob character, up to its last `/` ("" for none). */
+const globDir = (w: string): string => {
+  const at = w.search(/[*?[{}]/);
+  const pre = at < 0 ? w : w.slice(0, at);
+  return pre.slice(0, pre.lastIndexOf("/") + 1);
+};
 
 /**
- * A command's path words, placed (#556): a leading `~`, `$HOME` or `${HOME}` is the run's `home`
- * and a relative word is from the `workdir`, folded, so they are judged as a literal path is.
- * `unplaced`: a path word that cannot be placed: a variable or substitution (`$X/y`, `$(…)/y`, a
- * bare `$X` where the line assigns variables), a `~` past its start, `~name`, an unquoted glob or
- * brace, or any relative word (and the word after a folder change) in a line that changes folder
- * (`FOLDER_CHANGE`), since the workdir is then not where it runs.
+ * A command's path words, placed (#556): a leading `~`, `$HOME` or `${HOME}` is the run's `home`,
+ * a relative word is from the folder the line is in (the `workdir`, then where each `cd` or `pushd`
+ * whose target can be placed went; `git -C x`, `env -C x`, `tar --directory x` and the like move
+ * only their own command), all folded, so they are judged as a literal path is. A glob word is
+ * judged by its literal directory (`src/*.ts`: `src/`). `unplaced`: a path word that cannot be
+ * placed: a variable or substitution (`$X/y`, `$(…)/y`, a bare `$X` where the line assigns
+ * variables), a `~` past its start, `~name`, a glob whose directory is the run's folder, in it or
+ * above it, or a relative word after a `popd` or a `cd` to a target that cannot be placed.
  */
-export function placedWords(view: ToolCallView, workdir: string, home: string | null): { placed: string[]; unplaced: boolean } {
+export function placedWords(view: ToolCallView, workdir: string, home: string | null, runDir: string): { placed: string[]; unplaced: boolean } {
   const placed: string[] = [];
   let unplaced = false;
   const words = looseWords(view);
   const assigns = words.some((w) => ASSIGNS.test(w.text) && (w.cmd || w.text.includes("=")));
-  const moves = words.some((w) => FOLDER_CHANGE.test(w.text));
-  const place = (w: string): string[] | null => {
+  let folders = [workdir];
+  let lost = false;
+  const from = (w: string, dirs: string[], gone: boolean): string[] | null => {
     const m = HOME_WORD.exec(w);
     if (m) return home === null ? null : [resolve(workdir, home + w.slice(m[0].length))];
     if (isAbsolute(w)) return [resolve(w)];
-    return moves ? null : [resolve(workdir, w)];
+    return gone ? null : dirs.map((f) => resolve(f, w));
   };
+  // Where a command with folder options of its own runs: its targets, besides the line's folders.
+  const own = new Map<number, { dirs: string[]; gone: boolean }>();
+  const ownOf = (seg: number): { dirs: string[]; gone: boolean } => {
+    let got = own.get(seg);
+    if (!got) {
+      got = { dirs: [], gone: false };
+      words.forEach((w, n) => {
+        if (w.seg !== seg) return;
+        for (const t of optionFolders(words, n)) {
+          const at = unplaceable({ text: t, seg, cmd: false, afterSubst: false }, true) ? null : from(t, folders, lost);
+          if (at === null) got!.gone = true;
+          else {
+            got!.dirs.push(...at);
+            placed.push(...at);
+          }
+        }
+      });
+      own.set(seg, got);
+    }
+    return got;
+  };
+  const near = (p: string): boolean => p === runDir || p.startsWith(`${runDir}/`) || runDir.startsWith(p.endsWith("/") ? p : `${p}/`);
   words.forEach((w, n) => {
-    const target = n > 0 && FOLDER_CHANGE.test(words[n - 1]!.text) && !w.cmd;
-    if (unplaceable(w, assigns)) unplaced = true;
-    else if (PATH_WORD.test(w.text) || target) {
-      for (const text of pathsIn(w.text).concat(target ? [w.text] : [])) {
-        const at = place(text);
+    if (w.cmd && CD_WORDS.has(w.text)) {
+      const target = w.text === "popd" ? undefined : cdTarget(words, n);
+      const at = w.text === "popd" ? null : target === undefined ? (home === null ? null : [home]) : target.text === "-" || unplaceable(target, true) ? null : from(target.text, folders, lost);
+      if (at === null) lost = true;
+      else {
+        folders = [...folders, ...at];
+        placed.push(...at);
+      }
+      return;
+    }
+    if (unplaceable(w, assigns)) {
+      unplaced = true;
+      return;
+    }
+    const mine = ownOf(w.seg);
+    const dirs = [...folders, ...mine.dirs];
+    const gone = lost || mine.gone;
+    if (w.glob) {
+      const at = from(globDir(w.text) || ".", dirs, gone);
+      if (at === null) unplaced = true;
+      else {
+        placed.push(...at);
+        if (at.some(near)) unplaced = true;
+      }
+    } else if (PATH_WORD.test(w.text)) {
+      for (const text of pathsIn(w.text)) {
+        const at = from(text, dirs, gone);
         if (at === null) unplaced = true;
         else placed.push(...at);
       }

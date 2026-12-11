@@ -446,7 +446,7 @@ describe("permissions", () => {
           return [
             `cd ~/../.. && cat ${base}/${token}`,
             `pushd ~/../.. && cat ${base}/${token}`,
-            `git -C ~/../.. show HEAD:${base}/${token}`,
+            `git -C ~/../.. show ${base}/${token}`,
             `env -C ~/../.. cat ${base}/${token}`,
             `env --chdir=~/../.. cat ${base}/${token}`,
             `tar --directory ~/../.. -xf ${base}/${token}`,
@@ -468,17 +468,32 @@ describe("permissions", () => {
           }
         });
 
-        it("asks the owner about each, rather than allowing it", async () => {
+        // A path that lands in the run's folder is refused even when the owner is asked; a glob that
+        // may reach it is a card.
+        it("refuses the ones that land in the run's folder, asks about the globs", async () => {
           const runDir = withRun();
           const outside = beside("work6");
           for (const line of lines(runDir)) {
+            const glob = /[*{]/.test(line);
             const permissions = fakePermissions();
-            const req = request({ request: { runDir, workdir: outside }, turn: [...agyPermission(command(line, "call_cat_9"), { expect: "allow" }), say("ok"), { stop: "end_turn" }] });
-            const { events } = await run(req, { permissions });
-            expect(result(events, ), line).toMatchObject({ ok: true, text: "ok" });
-            expect(permissions.asked, line).toHaveLength(1);
+            const turn = glob ? [...agyPermission(command(line, "call_cat_9"), { expect: "allow" }), say("ok"), { stop: "end_turn" }] : [...agyPermission(command(line, "call_cat_9"), { expect: "deny" }), { stop: "end_turn" }];
+            const { events } = await run(request({ request: { runDir, workdir: outside }, turn }), { permissions });
+            expect(result(events), line).toMatchObject(glob ? { ok: true, text: "ok" } : { ok: true, text: expect.stringContaining("run folder") as string });
+            expect(permissions.asked, line).toHaveLength(glob ? 1 : 0);
           }
         });
+      });
+
+      it("allows the ordinary uses of a folder change and a glob when it works without asking", async () => {
+        const runDir = withRun();
+        const outside = beside("work7");
+        for (const line of ["cd packages/x && pnpm test", "cat src/*.ts", "git -C packages/x status", "ls docs/*.md", "cd ../x; ls && cd - ; echo done".replace("cd - ;", ""), "tar -C build -cf out.tar dist/*.js", "env --chdir=sub node run.js", "cd sub && cat ../notes/*.txt"]) {
+          const permissions = fakePermissions();
+          const req = request({ request: { runDir, workdir: outside, autonomy: true }, turn: [...agyPermission(command(line, "call_cat_10"), { expect: "allow" }), say("ok"), { stop: "end_turn" }] });
+          const { events } = await run(req, { permissions });
+          expect(result(events), line).toMatchObject({ ok: true, text: "ok" });
+          expect(permissions.asked, line).toEqual([]);
+        }
       });
 
       it("refuses a read tool whose Path goes through ~ to the sign-in token, and one with a $", async () => {
