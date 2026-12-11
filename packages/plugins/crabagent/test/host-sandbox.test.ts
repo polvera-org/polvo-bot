@@ -307,12 +307,19 @@ describe("granted keys of other providers (#506): SANDCRAB_HOST_PROXY_KEY_VARS",
 
   it("leaves a key scrubbed that no grant handed to the run: an inherited variable is never declared", async () => {
     const profile = polvo();
-    // No token pattern: a real key, a plain string, a token for the wrong variable.
+    // Not a token: a real key, a plain string, a token in upper case.
     const req = withGrants(profile, {
       OPENAI_API_KEY: "sk-real-key",
       ANTHROPIC_API_KEY: "sk-ant-real",
       OPENCODE_API_KEY: OPENAI_TOKEN.toUpperCase(),
     });
+    await run(profile, req);
+    expect(launched(req).env).not.toHaveProperty("SANDCRAB_HOST_PROXY_KEY_VARS");
+  });
+
+  it("declares only the grants' variables: a valid token under any other variable stays scrubbed", async () => {
+    const profile = polvo();
+    const req = withGrants(profile, { ANTHROPIC_API_KEY: OPENAI_TOKEN, OPENCODE_API_KEY: OPENROUTER_TOKEN });
     await run(profile, req);
     expect(launched(req).env).not.toHaveProperty("SANDCRAB_HOST_PROXY_KEY_VARS");
   });

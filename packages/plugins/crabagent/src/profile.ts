@@ -51,6 +51,7 @@
 //                                                               is the model proxy's when routed)
 //   <the provider's key variable>                               the model proxy's token, else the key
 //   SANDCRAB_BACKEND                                            docker | libkrun (not for polvo)
+//   SANDCRAB_HOST_PROXY_KEY_VARS                                polvo only: key variables holding a granted proxy token
 //   SANDCRAB_HOME, SANDCRAB_CRABD                               optional, from the plugin settings;
 //                                                               for polvo, SANDCRAB_HOME is per run
 // and one path on argv, `--templates-dir <dir>`, when the setting names one (not for polvo).

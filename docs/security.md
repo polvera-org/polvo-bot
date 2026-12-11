@@ -532,7 +532,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | Harness | Computer run |
    | --- | --- |
    | Claude Code, Codex, Antigravity | yes |
-   | crabagent, `polvo` backend (the default) | yes: its commands get its environment less the model key variables ([README](../packages/plugins/crabagent/README.md)) |
+   | crabagent, `polvo` backend (the default) | yes: its commands get its environment less the model key variables, except other providers' key variables that hold a granted proxy token (`SANDCRAB_HOST_PROXY_KEY_VARS`) ([README](../packages/plugins/crabagent/README.md)) |
    | crabagent, `libkrun` or `docker` backend | refused: its commands would run in crabagent's own sandbox |
    | pi | yes, through the model proxy only (without it the provider key would be in its commands' env, so the run is refused): launched with the engine's env unchanged and checked like an ACP harness (`checkComputerLaunch`); the folder pi puts first on its commands' PATH is the host's, empty and read-only to the run. pi reads `AGENTS.md`/`CLAUDE.md` from every folder above the workdir, so a `~/AGENTS.md` a run plants in the computer's HOME reaches later runs' prompts, like any file left in HOME such as `~/.gitconfig` ([README](../packages/plugins/pi/README.md#computer-runs-345)) |
    | Cursor | cannot work without asking, so never gets one |
@@ -820,7 +820,7 @@ run user (`POLVO_ISOLATION=none`) the run is refused.
   proxy's per-run credentials); they reach this run's grants only, as for every agent CLI.
 - **No flag the mode would ignore.** No `--template`, `--network`, `--env` or backend is passed.
 - **A computer run** gets the engine's environment unchanged, and crabagent hands it to its
-  commands less the model key variables: HOME, PATH with the agent's shims first, git, the egress
+  commands less the model key variables (granted proxy tokens of other providers stay): HOME, PATH with the agent's shims first, git, the egress
   proxy and the broker's variables, as Claude Code's commands get them. crabagent starts from the
   harness root only, and reads nothing in the computer's HOME (its state root is the run's own).
   Its file tools stay limited to the agent's folders; a command running as the same user can
