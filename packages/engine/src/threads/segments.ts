@@ -230,8 +230,9 @@ export async function compactNow(
       failed = done.reason;
     }
     return (
-      (await c.ops.compactSegment(space, thread.id, current, by, {
+      (await c.ops.compactSegment(space, thread.id, current, {
         trigger: "manual",
+        by,
         fallbackPrefix:
           failed !== null
             ? `Native compaction failed (${failed}); compacted by Polvo instead.`

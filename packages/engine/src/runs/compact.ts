@@ -163,14 +163,15 @@ export function createCompactOps(c: RunCtx): Pick<RunOps, "compactNative" | "sum
    * no network, no memory, nothing of the checkout. It is given the prompt, the earlier note and
    * the redacted turns, and answers with the note.
    */
-  async function auxiliarySummary(
-    space: SpaceRef,
-    session: Session,
-    agent: Agent,
-    harness: Harness,
-    prompt: string,
-    input: string,
-  ): Promise<{ text: string } | { reason: string }> {
+  async function auxiliarySummary(o: {
+    space: SpaceRef;
+    session: Session;
+    agent: Agent;
+    harness: Harness;
+    prompt: string;
+    input: string;
+  }): Promise<{ text: string } | { reason: string }> {
+    const { space, session, agent, harness, prompt, input } = o;
     const rt = await spaces.resolve(space);
     const runId = randomUUID();
     const ref = `summary:${session.id}`;
@@ -333,7 +334,14 @@ export function createCompactOps(c: RunCtx): Pick<RunOps, "compactNative" | "sum
         ...(earlier ? [`The note this conversation started from:\n${redactor.redact(earlier)}`] : []),
         `What was said, oldest first:\n${record ?? "(nothing recorded)"}`,
       ].join("\n\n");
-      const aux = await auxiliarySummary(space, session, agent, harness, prompt, clip(input, AUXILIARY_INPUT_MAX));
+      const aux = await auxiliarySummary({
+        space,
+        session,
+        agent,
+        harness,
+        prompt,
+        input: clip(input, AUXILIARY_INPUT_MAX),
+      });
       if ("text" in aux)
         return {
           summary: withState(aux.text, state),

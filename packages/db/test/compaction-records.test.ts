@@ -173,10 +173,10 @@ describe.skipIf(!reachable)("compaction records and context tokens", () => {
     expect(card).toMatchObject({ authorKind: "system", text: "", card: CARD, sessionId: session.id });
     const all = await withSpaceDb(S, (db) => listSessionMessages(db, session.id));
     expect(all.map((m) => m.text)).toEqual(["earlier", "", "q1", "q2"]);
-    const [c, q1, q2] = [card.seq, ...queued.map((m) => m.id)];
+    const [q1, q2] = queued.map((m) => m.id);
     const byId = new Map(all.map((m) => [m.id, m.seq]));
-    expect(byId.get(q1 as string)!).toBeGreaterThan(c as number);
-    expect(byId.get(q2 as string)!).toBeGreaterThan(byId.get(q1 as string)!);
+    expect(byId.get(q1!)!).toBeGreaterThan(card.seq);
+    expect(byId.get(q2!)!).toBeGreaterThan(byId.get(q1!)!);
     expect(all.filter((m) => m.status === "queued")).toHaveLength(2);
     const after = (await withSpaceDb(S, (db) => getThread(db, thread)))!;
     expect(after.lastMessagePreview).toBe(before.lastMessagePreview);

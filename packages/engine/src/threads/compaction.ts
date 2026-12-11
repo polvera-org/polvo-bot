@@ -46,9 +46,9 @@ export async function compactSegment(
   space: SpaceRef,
   threadId: string,
   session: Session,
-  by?: { userId: string },
   opts: CompactOptions = { trigger: "manual" },
 ): Promise<CommandResult | null> {
+  const { by } = opts;
   // Taken before the summary run: what the conversation held when the owner (or the limit) asked.
   const tokensBefore = await lastContextTokens(space, session.id).catch((err: unknown) => {
     c.log.warn({ threadId, err }, "could not read the conversation's size before compacting");
@@ -96,7 +96,7 @@ export async function compact(
 ): Promise<void> {
   try {
     const harness = session.harness ? c.deps.registry(space.id).harness(session.harness) : undefined;
-    const result = await compactSegment(c, space, threadId, session, undefined, {
+    const result = await compactSegment(c, space, threadId, session, {
       trigger: "auto",
       fallbackPrefix: `Compacted by Polvo (${harness?.name ?? "this harness"} does not support native compaction).`,
     });

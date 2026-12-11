@@ -26,7 +26,6 @@ export interface ThreadsOps {
     space: SpaceRef,
     threadId: string,
     session: Session,
-    by?: { userId: string },
     opts?: CompactOptions,
   ): Promise<CommandResult | null>;
   /** Starts the oldest waiting message in the current segment. Call under the thread's mutex. */
@@ -40,6 +39,8 @@ export interface ThreadsOps {
 /** How a segment's compaction by the engine is told in its divider. */
 export interface CompactOptions {
   trigger: "auto" | "manual";
+  /** Who asked, for the folder and the audit trail. Absent: the space's owner. */
+  by?: { userId: string };
   /** Why the engine did it and not the harness, as a plain sentence: it is shown in the chat. */
   fallbackPrefix?: string;
 }

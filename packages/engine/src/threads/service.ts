@@ -101,8 +101,8 @@ export function createThreads(t: ThreadsDeps): EngineThreads {
   };
   Object.assign(ops, {
     nextSegment: (space, thread, p) => nextSegment(c, space, thread, p),
-    compactSegment: (space, threadId, session, by, opts) =>
-      compactSegment(c, space, threadId, session, by, opts),
+    compactSegment: (space, threadId, session, opts) =>
+      compactSegment(c, space, threadId, session, opts),
     startNext: (space, threadId, only) => startNext(c, space, threadId, only),
   } satisfies ThreadsOps);
 
