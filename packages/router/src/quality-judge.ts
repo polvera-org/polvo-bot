@@ -99,26 +99,28 @@ function escapePattern(text: string): string {
 function scrubber(input: QualityJudgeInput) {
   const names = [
     input.authorLogin,
+    input.authorId?.toString(),
     input.authorName,
     input.authorEmail,
     input.headBranch,
     ...(input.committerNames ?? []),
     ...(input.committerEmails ?? []),
   ];
-  const id = input.authorId === undefined ? "" : String(input.authorId);
   const patterns = names
-    .filter((name): name is string => Boolean(name?.trim()))
+    .map((name) => name?.trim() ?? "")
+    .filter((name) => name.length >= 3)
     .sort((a, b) => b.length - a.length)
-    .map((name) => escapePattern(name.trim()));
-  if (id) patterns.push(`\\b${escapePattern(id)}\\b`);
-  const identity = patterns.length ? new RegExp(patterns.join("|"), "gi") : null;
+    .map(escapePattern);
+  const identity = patterns.length
+    ? new RegExp("(?<![\\w-])(?:" + patterns.join("|") + ")(?![\\w-])", "gi")
+    : null;
   return (text: string, preserveLines = false) => {
     const erase = (match: string) => (preserveLines ? match.replace(/[^\r\n]/g, " ") : "");
     const result = text
       .replace(/<!--[^]*?(?:-->|$)/g, erase)
       .replace(/^.*\[auto-(?:review|fix)\].*$/gim, erase)
       .replace(
-        /<\/?(?:pr_summary|linked_issues|pr_description|merged_diff|truncation)>/gi,
+        /<\/?\s*(?:pr_summary|linked_issues|pr_description|merged_diff|truncation)\s*>/gi,
         (tag) => "&lt;" + tag.slice(1),
       );
     return identity ? result.replace(identity, "[redacted]") : result;

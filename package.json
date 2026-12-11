@@ -24,7 +24,7 @@
     "test:isolation": "node scripts/test-isolation.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
     "lint": "turbo run lint lint:root",
-    "lint:root": "eslint eslint.config.js eslint-rules vitest.shared.ts scripts && node --test eslint-rules/*.test.mjs && node scripts/db-boundary.mjs --strict && node scripts/path-keys.mjs && node scripts/package-edges.mjs --strict && node scripts/changelog.mjs check",
+    "lint:root": "eslint eslint.config.js eslint-rules vitest.shared.ts scripts && node --test eslint-rules/*.test.mjs && node --test scripts/quality-tests/*.test.mjs && node scripts/db-boundary.mjs --strict && node scripts/path-keys.mjs && node scripts/package-edges.mjs --strict && node scripts/changelog.mjs check",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,css}\"",

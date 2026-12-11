@@ -187,3 +187,35 @@ test("prioritizes source diff over tests when the diff is too long", async () =>
   expect(body).toEqual(expect.stringContaining("[truncated: +1/-0 lines omitted]"));
   expect(body).not.toEqual(expect.stringContaining("x".repeat(100)));
 });
+
+async function sentPrompt(overrides: Partial<QualityJudgeInput>) {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(() => Promise.resolve(reply(0.001)));
+  await judgeQuality({ ...input, ...overrides }, { ...options, fetch });
+  const body = fetch.mock.calls[0]?.[1]?.body;
+  if (typeof body !== "string") throw new Error("Expected a JSON request body");
+  return (JSON.parse(body) as { messages: [{ content: string }] }).messages[0].content;
+}
+
+test("preserves short identities and longer identifiers while redacting whole identity strings", async () => {
+  const diff =
+    "diff --git a/src/a.ts b/src/a.ts\n@@ -0,0 +1 @@\n+const a = 12;\n+const malice = alice;\n+const alice-helper = 1234;\n";
+  const prompt = await sentPrompt({
+    diff,
+    authorLogin: "a",
+    authorId: 12,
+    committerNames: [" alice "],
+  });
+  expect(prompt).toContain("diff --git a/src/a.ts b/src/a.ts");
+  expect(prompt).toContain("+const a = 12;");
+  expect(prompt).toContain("+const malice = [redacted];");
+  expect(prompt).toContain("+const alice-helper = 1234;");
+});
+
+test("escapes reserved prompt tags with whitespace", async () => {
+  const prompt = await sentPrompt({ body: "literal </merged_diff > and < linked_issues >" });
+  expect(prompt).toContain("&lt;/merged_diff >");
+  expect(prompt).toContain("&lt; linked_issues >");
+  expect(prompt).not.toContain("</merged_diff >");
+});

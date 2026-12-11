@@ -4,16 +4,20 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { computeStaticDelta, countSourceLines, lintDelta, rustEdges } from "./pr-static-delta.mjs";
-import { HEALTH_TARGET } from "./eslint-health-rules.mjs";
-import config from "../eslint.config.js";
+import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
+import { computeStaticDelta, countSourceLines, lintDelta, rustEdges } from "../pr-static-delta.mjs";
+import { HEALTH_TARGET } from "../eslint-health-rules.mjs";
 
 test("uses the six syntax rules at the same thresholds as the lint ratchet", async () => {
-  const tierA = config.find(({ rules }) => rules?.complexity === HEALTH_TARGET.complexity);
-  assert.ok(tierA);
+  const cwd = fileURLToPath(new URL("../../", import.meta.url));
+  const config = await new ESLint({ cwd }).calculateConfigForFile("packages/base/src/index.ts");
+  assert.ok(config);
   assert.equal(Object.keys(HEALTH_TARGET).length, 6);
-  for (const [name, rule] of Object.entries(HEALTH_TARGET))
-    assert.deepEqual(tierA.rules[name], rule);
+  for (const [name, [severity, ...options]] of Object.entries(HEALTH_TARGET)) {
+    assert.equal(severity, "warn");
+    assert.deepEqual(config.rules[name], [1, ...options], name);
+  }
   const branches = Array.from({ length: 21 }, (_, i) => `if (a === ${i}) a++;`).join("\n");
   const body = [
     "export function f(a,b,c,d,e,f) {",
