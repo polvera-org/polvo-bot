@@ -7,6 +7,7 @@ import { refusalWords } from "../../lib/children";
 import { LineDiff } from "../../components/WritingHelp";
 import { canDiff, diffHunks } from "../../lib/diff";
 import { AutomationProposalDiff } from "./AutomationProposalDiff";
+import { PromptProposalDiff } from "./PromptProposalDiff";
 
 function SummaryLines({ lines }: { lines: string[] }) {
   return (
@@ -30,14 +31,18 @@ function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
         <AutomationProposalDiff proposal={proposal} />
       </>
     );
+  if (proposal.kind === "agent_prompt")
+    return (
+      <>
+        <SummaryLines lines={proposal.summaryLines} />
+        <PromptProposalDiff proposal={proposal} />
+      </>
+    );
   const payload = JSON.stringify(proposal.payload, null, 2);
   let hunks: ReturnType<typeof diffHunks> = [];
   if (proposal.current !== null) {
-    const current = proposal.current;
-    const prompt = proposal.kind === "agent_prompt" && typeof current === "string";
-    const before = prompt ? current : JSON.stringify(current, null, 2);
-    const after = prompt && proposal.kind === "agent_prompt" ? proposal.payload.instructions : payload;
-    if (canDiff(before, after)) hunks = diffHunks(before, after);
+    const before = JSON.stringify(proposal.current, null, 2);
+    if (canDiff(before, payload)) hunks = diffHunks(before, payload);
   }
   return (
     <>

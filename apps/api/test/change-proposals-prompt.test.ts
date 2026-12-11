@@ -39,7 +39,7 @@ async function setup() {
     expect(r).toMatchObject({ ok: true });
     return (r as { output: T }).output;
   };
-  const http = (method: string, path: string, body?: unknown) => w.call(method, path, { space: spaceId, cookie, body });
+  const http = (method: "GET" | "POST" | "PATCH", path: string, body?: unknown) => w.call(method, path, { space: spaceId, cookie, body });
   const decide = (id: string, body: unknown) => http("POST", `/api/change-proposals/${id}/decision`, body);
   const detail = async (id: string) => (await http("GET", `/api/change-proposals/${id}`)).json();
   const propose = async (instructions: string, extra: object = {}) =>

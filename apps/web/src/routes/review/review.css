@@ -697,3 +697,20 @@
   border-left-color: var(--polvo-danger);
   text-decoration: line-through;
 }
+
+/* An agent's prompt proposal: the agent it is for, then the whole prompt as a diff. */
+.review-prompt {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.review-prompt__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--polvo-space-2);
+  margin: 0;
+}
+.review-prompt__action {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}

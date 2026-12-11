@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@polvo/base/node";
 import { ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
@@ -40,8 +40,7 @@ const T = table<PromptVersion>("agent_prompt_versions", {
 });
 
 /** `sha256` hex of a prompt: what a version and a proposal's drift check compare. */
-export const promptHash = (instructions: string): string =>
-  createHash("sha256").update(instructions).digest("hex");
+export const promptHash = (instructions: string): string => sha256Hex(instructions);
 
 /** Newest first. `limit` unset: every version. */
 export function listPromptVersions(db: Db, agentId: string, limit?: number) {

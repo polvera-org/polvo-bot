@@ -17,6 +17,8 @@ const one = (ctx: MockContext) =>
 
 /** The server's question for an automation (`handlers/automation.ts`); other kinds ask the plain one. */
 function asksOf(r: Row): string {
+  if (r.kind === "agent_prompt")
+    return `Approving replaces the system prompt of ${r.agentName ?? "this agent"}: it works from the new text from its next run. The old one stays in its history.`;
   if (r.kind !== "automation") return "Apply this change?";
   const was = (r.current as { enabled?: boolean } | null)?.enabled;
   const on = r.payload.enabled;

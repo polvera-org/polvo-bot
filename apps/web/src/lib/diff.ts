@@ -56,3 +56,47 @@ export function diffHunks(before: string, after: string, context = 3): DiffLine[
   }
   return ranges.map(({ start, end }) => lines.slice(start, end));
 }
+
+export interface TrimmedDiff {
+  /** Every line of the new text, with the old text's lines that go, in place. */
+  lines: DiffLine[];
+  /** True when what was left to compare was too large: old lines shown removed, new lines added. */
+  tooLarge: boolean;
+}
+
+/**
+ * The whole of `after` as a diff against `before`: lines both texts share at the top and bottom
+ * are set aside first, so a local edit to a long text still diffs. If what is left in the middle
+ * is too large for `lineDiff`, the old middle shows as removed and the new as added: an edit
+ * never shows as only added.
+ */
+export function trimmedDiff(before: string, after: string): TrimmedDiff {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (
+    tail < a.length - head &&
+    tail < b.length - head &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  )
+    tail++;
+  const midBefore = a.slice(head, a.length - tail);
+  const midAfter = b.slice(head, b.length - tail);
+  // A pure insertion or deletion needs no comparison.
+  const fits =
+    midBefore.length === 0 || midAfter.length === 0 || canDiff(midBefore.join("\n"), midAfter.join("\n"));
+  const middle: DiffLine[] =
+    midBefore.length && midAfter.length && fits
+      ? lineDiff(midBefore.join("\n"), midAfter.join("\n"))
+      : [
+          ...midBefore.map((text): DiffLine => ({ kind: "removed", text })),
+          ...midAfter.map((text): DiffLine => ({ kind: "added", text })),
+        ];
+  const same = (lines: string[]): DiffLine[] => lines.map((text) => ({ kind: "same", text }));
+  return {
+    lines: [...same(a.slice(0, head)), ...middle, ...same(a.slice(a.length - tail))],
+    tooLarge: !fits,
+  };
+}
