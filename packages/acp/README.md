@@ -118,8 +118,8 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    system takes an upper-case spelling for the same folder). It reads paths, keys, patch
    headers and commands at any depth, never the text of a change (`TEXT_END` keys and the
    profile's own `textKeys`, such as agy's `Target` and `Replacement`); a request too deep or too
-   big to read whole is refused. Two exceptions, for a control file only, never the run's folder
-   (#365): an `execute` call whose every command field (`command`, `CommandLine`, a string or an
+   big to read whole is refused. Two exceptions, for a control file only (#365; the run's folder has
+   its own, below): an `execute` call whose every command field (`command`, `CommandLine`, a string or an
    argv) only reads (`readOnlyCommand`: `grep`, `egrep`, `fgrep`, `rg`, `ls`, `cat`, `find`,
    `head`, `tail`, `wc`, joined by `|`, `&&`, `||`, `;`, with no expansion, glob, write
    redirection, `find -exec`/`-delete`/`-fprint*`, `rg --pre` or `rg --hostname-bin`; an argv
@@ -135,12 +135,21 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    `gh api --raw-field`; `git commit -m`/`--message` and a flag cluster ending in `m` such as
    `-am`; never for a `gh` alias or extension, never an attached `-bx`, nothing after `--`). That
    value may be Claude Code's quoted heredoc (`"$(cat <<'EOF'` … `EOF` `)"`), which expands
-   nothing; any other substitution is not split. A value attached to a short option is read as a
+   nothing; any other substitution is not split. A quoted heredoc (`<<'EOF'`, `<<"EOF"`) given on
+   standard input to one of those subcommands whose file option is `-` (`--body-file -`, `-F -`,
+   `--notes-file -`) is text too and its body is not read (#492); a heredoc to any other command
+   or option, an unquoted delimiter, a body that does not end or a second heredoc is read as text,
+   as before. A value attached to a short option is read as a
    word of its own (`-o'.claude/x'` names `.claude/x`). So a comment's body or a commit's message
    may name a control file, while every path the command names is still read; a line it cannot
-   split is read as text, as before;
+   split is read as text, as before. The run's folder is refused in every case but one
+   (#548): a profile's `readableInRun(req)` names folders inside it (the results the agent's
+   tools saved) that a `read` call may name, one file, and only when the path lands in one of them
+   with every link followed (a link out, a `..` out, any other file of the run's folder is refused).
+   A `search`, and any command, whatever it is, stay refused where they name the run's folder: a
+   shell's own reading (options that follow links, expansions, `cd`) cannot be judged by its words;
 5. any request but an `execute` call whose path lands in a control file or the run's folder once
-   resolved → reject (#446, `landsAt`): each path is resolved against `req.workdir` (`~` against
+   resolved → reject (#446, `landsAt`; not a `read` of a `readableInRun` folder, see 4): each path is resolved against `req.workdir` (`~` against
    `req.home`) part by part as the kernel opens it, every link followed (the last one too, so a
    write to a link that points into the folder counts; a link before a `..` first), and what does
    not exist yet kept as written until a `..` steps back to a folder that does. The path is also

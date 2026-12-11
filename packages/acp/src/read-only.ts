@@ -25,7 +25,7 @@ const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "
 const RG_RUNS = ["--pre", "--hostname-bin"];
 
 /** An operator, or a word with quotes removed; `doc` marks the body of a quoted heredoc (#387). */
-type Token = { op: string } | { word: string; doc?: true };
+type Token = { op: string } | { word: string; doc?: true } | { stdin: true };
 
 /**
  * A `$` that starts an expansion: a name, `{`, `(`, `[` (bash's old arithmetic), a digit, a special
@@ -63,9 +63,19 @@ function operatorAt(line: string, i: number): { op: string; length: number } | "
 function tokens(line: string): Token[] | null {
   const out: Token[] = [];
   let i = 0;
+  // The delimiter of a quoted heredoc whose body starts after the next newline outside a quote.
+  let pending: string | null = null;
   while (i < line.length) {
     if (line[i] === " " || line[i] === "\t") {
       i++;
+      continue;
+    }
+    const heredoc = heredocAt(line, i, pending);
+    if (heredoc === "refused") return null;
+    if (heredoc) {
+      pending = heredoc.pending;
+      if (heredoc.token) out.push(heredoc.token);
+      i = heredoc.end;
       continue;
     }
     const op = operatorAt(line, i);
@@ -93,7 +103,46 @@ function tokens(line: string): Token[] | null {
     }
     out.push({ word: word.value });
   }
-  return out;
+  // A heredoc whose body never starts has no terminator: not read whole.
+  return pending === null ? out : null;
+}
+
+/**
+ * What a heredoc does at `i` (#492): its marker `<<'EOF'` (the delimiter becomes `pending`, the
+ * command gets a `stdin` token), or the newline after the marker's line, where the body (up to the
+ * delimiter alone on a line) is skipped. Null when none starts here, "refused" for one not read.
+ */
+function heredocAt(line: string, i: number, pending: string | null): { pending: string | null; token?: Token; end: number } | "refused" | null {
+  if (pending !== null && line[i] === "\n") {
+    const end = heredocEnd(line, i + 1, pending);
+    return end === null ? "refused" : { pending: null, token: { op: ";" }, end };
+  }
+  if (!line.startsWith("<<", i)) return null;
+  const open = HEREDOC_STDIN.exec(line.slice(i));
+  const end = i + (open?.[0].length ?? 0);
+  if (!open || pending !== null || (end < line.length && !BREAKS.has(line[end]!))) return "refused";
+  return { pending: open[1] ?? open[2]!, token: { stdin: true }, end };
+}
+
+/**
+ * A heredoc given to a command's standard input, its delimiter quoted (`<<'EOF'`, `<<"EOF"`), so
+ * the shell expands nothing in the body (#492). `<<-` and an unquoted delimiter are not read.
+ */
+const HEREDOC_STDIN = /^<<[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)")/;
+
+/**
+ * Where a quoted heredoc's body ends: the offset after the first line from `start` that is the
+ * delimiter alone and ends the line (or the text). Null when there is none or the body holds a NUL.
+ */
+function heredocEnd(line: string, start: number, delimiter: string): number | null {
+  for (let at = start; at <= line.length; ) {
+    const newline = line.indexOf("\n", at);
+    const stop = newline < 0 ? line.length : newline;
+    if (line.slice(at, stop) === delimiter) return line.slice(start, at).includes("\0") ? null : stop;
+    if (newline < 0) return null;
+    at = newline + 1;
+  }
+  return null;
 }
 
 /**
@@ -191,6 +240,8 @@ function commandWords(part: Token[]): string[] | null {
   const words: string[] = [];
   for (let k = 0; k < part.length; k++) {
     const t = part[k]!;
+    // A command that reads a heredoc runs on text this does not read: not a reader.
+    if ("stdin" in t) return null;
     if ("word" in t) {
       // A heredoc's body is only ever a text option's value (`wordsOutsideText`), never a reader's.
       if (t.doc) return null;
@@ -260,6 +311,8 @@ export function readOnlyCommand(line: string): boolean {
 
 const GH_BODY = ["--body", "-b"];
 const GH_BODY_TITLE = [...GH_BODY, "--title", "-t"];
+/** The options of those subcommands that read the text from a file, `-` being their standard input. */
+const GH_BODY_FILE = new Set(["--body-file", "-F"]);
 
 /**
  * Options whose value is text a program only sends or stores, never a path it opens nor a command
@@ -271,17 +324,17 @@ const GH_BODY_TITLE = [...GH_BODY, "--title", "-t"];
  * a cluster of its flags that ends in `m` (`-am`, `-sm`); never an attached value (`-bx`), and
  * nothing after `--`.
  */
-const TEXT_OPTIONS: { command: string[]; options: Set<string>; cluster?: RegExp }[] = [
-  { command: ["gh", "pr", "comment"], options: new Set(GH_BODY) },
-  { command: ["gh", "pr", "review"], options: new Set(GH_BODY) },
-  { command: ["gh", "pr", "create"], options: new Set(GH_BODY_TITLE) },
-  { command: ["gh", "pr", "edit"], options: new Set(GH_BODY_TITLE) },
-  { command: ["gh", "pr", "merge"], options: new Set([...GH_BODY, "--subject", "-t"]) },
-  { command: ["gh", "issue", "comment"], options: new Set(GH_BODY) },
-  { command: ["gh", "issue", "create"], options: new Set(GH_BODY_TITLE) },
-  { command: ["gh", "issue", "edit"], options: new Set(GH_BODY_TITLE) },
-  { command: ["gh", "release", "create"], options: new Set(["--notes", "--title"]) },
-  { command: ["gh", "release", "edit"], options: new Set(["--notes", "--title"]) },
+const TEXT_OPTIONS: { command: string[]; options: Set<string>; cluster?: RegExp; files?: Set<string> }[] = [
+  { command: ["gh", "pr", "comment"], options: new Set(GH_BODY), files: GH_BODY_FILE },
+  { command: ["gh", "pr", "review"], options: new Set(GH_BODY), files: GH_BODY_FILE },
+  { command: ["gh", "pr", "create"], options: new Set(GH_BODY_TITLE), files: GH_BODY_FILE },
+  { command: ["gh", "pr", "edit"], options: new Set(GH_BODY_TITLE), files: GH_BODY_FILE },
+  { command: ["gh", "pr", "merge"], options: new Set([...GH_BODY, "--subject", "-t"]), files: GH_BODY_FILE },
+  { command: ["gh", "issue", "comment"], options: new Set(GH_BODY), files: GH_BODY_FILE },
+  { command: ["gh", "issue", "create"], options: new Set(GH_BODY_TITLE), files: GH_BODY_FILE },
+  { command: ["gh", "issue", "edit"], options: new Set(GH_BODY_TITLE), files: GH_BODY_FILE },
+  { command: ["gh", "release", "create"], options: new Set(["--notes", "--title"]), files: new Set(["--notes-file", "-F"]) },
+  { command: ["gh", "release", "edit"], options: new Set(["--notes", "--title"]), files: new Set(["--notes-file", "-F"]) },
   { command: ["gh", "api"], options: new Set(["--raw-field"]) },
   // `-a`ll, `-e`dit, `-i`nclude, `-n`o-verify, `-o`nly, `-p`atch, `-q`uiet, `-s`ignoff, `-v`erbose:
   // flags that take no value, so the `m` that ends the cluster takes the next word.
@@ -308,6 +361,18 @@ function withoutText(args: string[], docs: ReadonlySet<number> = new Set()): str
     if (takesText(a) && k + 1 < args.length) k++;
   }
   return out;
+}
+
+/**
+ * `args` (a command's words, program first) is a known text command told to read its text from
+ * its standard input (`--body-file -`), so a heredoc given to it is only that text (#492). Any
+ * other command may run what it reads.
+ */
+function stdinIsText(args: string[]): boolean {
+  const files = TEXT_OPTIONS.find((t) => t.command.every((w, j) => args[j] === w))?.files;
+  if (!files) return false;
+  const end = args.indexOf("--") < 0 ? args.length : args.indexOf("--");
+  return args.slice(0, end).some((a, k) => (files.has(a) && args[k + 1] === "-") || [...files].some((f) => f.length > 2 && a === `${f}=-`));
 }
 
 /** The longest run of option letters read as a cluster; a longer one is not read whole. */
@@ -351,8 +416,10 @@ export function wordsOutsideText(line: string): string[] | null {
     const args: string[] = [];
     const docs = new Set<number>();
     let target = false;
+    let stdin = false;
     for (const t of part) {
-      if ("op" in t) target = t.op !== "fd";
+      if ("stdin" in t) stdin = true;
+      else if ("op" in t) target = t.op !== "fd";
       else if (target) {
         if (t.doc) return null;
         out.push(t.word);
@@ -363,7 +430,7 @@ export function wordsOutsideText(line: string): string[] | null {
       }
     }
     const words = withoutText(args, docs);
-    if (!words) return null;
+    if (!words || (stdin && !stdinIsText(args))) return null;
     out.push(...words);
   }
   return withAttached(out);

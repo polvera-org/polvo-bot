@@ -234,6 +234,40 @@ function commandCall(view: ToolCallView): { commands: Set<string>; title: boolea
   return { commands, title: shown.some((l) => view.title.includes(l)), named };
 }
 
+/**
+ * The folders of the run's own folder a call may read (`AcpProfile.readableInRun`, #548): only the
+ * `read` tool, on a file whose path lands in one of them with every link followed. No command
+ * reads there, whatever it is: a shell's own reading cannot be judged by its words.
+ */
+function runReadable(i: BridgeInput, view: ToolCallView): string[] {
+  if (view.kind !== "read") return [];
+  try {
+    return i.profile.readableInRun?.(i.req) ?? [];
+  } catch {
+    // ignore: a profile that cannot say reads nothing in the run's folder
+    return [];
+  }
+}
+
+/** `path`, resolved with its links followed (`landsAt`), lies in one of `roots` (as written or resolved). */
+function landsInAny(path: string, roots: string[], req: Pick<RunRequest, "workdir" | "home">): boolean {
+  const real = roots.flatMap((r) => [r, realOr(r)]);
+  return readingsOf(path, req.workdir, req.home).every((at) => at !== null && real.some((r) => atOrInside(r, at)));
+}
+
+/**
+ * Every path in `texts` that starts at the run's folder (to the text's end) lands in `roots`, with
+ * `..` and links resolved. The texts are a `read` tool's path values (#548).
+ */
+function namesOnlyReadable(i: BridgeInput, texts: string[], roots: string[]): boolean {
+  if (roots.length === 0) return false;
+  const start = i.req.runDir;
+  return texts.every((t) => {
+    for (let at = t.indexOf(start); at >= 0; at = t.indexOf(start, at + start.length)) if (!landsInAny(t.slice(at), roots, i.req)) return false;
+    return true;
+  });
+}
+
 /** Kinds that change a file: their control-file check reads paths, not a title (#365). */
 const FILE_KINDS = new Set(["edit", "delete", "move"]);
 
@@ -253,6 +287,7 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
   const command = commandCall(view);
   const pathsNamed = FILE_KINDS.has(view.kind) && !!rootedPaths(i, view, request)?.some((p) => p !== "");
   const skills = skillsRead(i, view);
+  const readable = runReadable(i, view);
   // The skills folder as written, absolute or from the workdir; a path that resolves into it whole.
   const spellings = skills.flatMap((m) => [m, relative(i.req.workdir, m)]);
   const unmasked = (s: string): string =>
@@ -262,8 +297,13 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
   const skipped = (key: string, s: string): boolean =>
     key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
   for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
-    if (s.includes(i.req.runDir)) return "polvo's run folder";
-    if (skipped(key, s)) continue;
+    const quotes = skipped(key, s);
+    if (s.includes(i.req.runDir)) {
+      // The `read` tool's path is judged by where it lands; anything else naming the folder is refused.
+      const fine = view.kind === "read" && namesOnlyReadable(i, [s], readable);
+      if (!fine) return "polvo's run folder";
+    }
+    if (quotes) continue;
     const hit = names.find((n) => namesPath(unmasked(s), n));
     if (hit) return hit;
   }
@@ -568,16 +608,21 @@ const atOrInside = (root: string, path: string): boolean => path === root || ins
 export function landedIn(
   names: string[],
   paths: string[],
-  req: Pick<RunRequest, "workdir" | "home" | "runDir"> & { readable?: string[] },
+  req: Pick<RunRequest, "workdir" | "home" | "runDir"> & { readable?: string[]; runReadable?: string[] },
 ): string | null {
   const runDirs = [req.runDir, realOr(req.runDir)];
   const readable = req.readable ?? [];
+  const inRun = (req.runReadable ?? []).flatMap((d) => [d, realOr(d)]);
   for (const s of new Set(paths)) {
     const p = followable(s);
     if (p === null) continue;
     for (const real of readingsOf(p, req.workdir, req.home)) {
       if (real === null) return UNFOLLOWABLE;
-      if (runDirs.some((d) => atOrInside(d, real))) return "polvo's run folder";
+      if (runDirs.some((d) => atOrInside(d, real))) {
+        // The agent's own saved output in the run's folder, read and never changed (#548).
+        if (inRun.some((d) => atOrInside(d, real))) continue;
+        return "polvo's run folder";
+      }
       // The agent's own skills are read where polvo staged them, whose path names `.agents`.
       if (readable.some((d) => atOrInside(d, real))) continue;
       const hit = names.find((n) => namesPath(real, n));
@@ -644,7 +689,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
-  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, readable: skillsRead(i, view) });
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   if (ownFoldersOnly(i, view, request) || ownSkillsRead(i, view, request)) return { allow: true, notice: false };

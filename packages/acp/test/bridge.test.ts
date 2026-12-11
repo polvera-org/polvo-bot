@@ -767,6 +767,19 @@ describe("control file names in a command's text arguments", () => {
     expect(permissions!.asked).toHaveLength(1);
   });
 
+  // #492: a quoted heredoc given to a text command's `--body-file -` is its text, not a path.
+  it.each([
+    ["a body file from a heredoc", bash(`gh issue comment 492 --body-file - <<'EOF'\n| ${CT}/skills | table cell |\nEOF`)],
+    ["a heredoc with a double-quoted delimiter and `-F`", bash(`gh pr comment 1 -F - <<"END"\n${CL}/settings.json\nEND\n`)],
+    ["a heredoc after other options", bash(`gh issue create --title t --body-file - --label x <<'EOF'\n${CT}/hooks.json\nEOF`)],
+    ["a heredoc and a command after it that is harmless", bash(`gh pr comment 1 --body-file - <<'EOF'\n${CT}/x\nEOF\ngh pr view 1`)],
+    ["a heredoc in Codex's shell argv", bash(["bash", "-lc", `gh pr comment 1 --body-file - <<'EOF'\n${CT}/x\nEOF`])],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
   it("a run working without asking allows it and records it", async () => {
     const { answer, permissions } = await ask({ toolCall: bash(`gh pr comment 1 --body "${CL}"`), request: { autonomy: true } });
     expect(answer).toEqual(ALLOW);
@@ -806,12 +819,112 @@ describe("control file names in a command's text arguments", () => {
     ["commands after a heredoc's delimiter", bash(`git commit -m "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`)],
     ["commands after a body line that ends the substitution", bash(`gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"\nrm -rf ${CL}\nEOF\n)"`)],
     ["a commit cluster whose letter takes a value", bash(`git commit -um ${CL}/settings.json`)],
+    // A heredoc is text only for a text command told to read its input (#492).
+    ["a heredoc run by a shell", bash(`bash <<'EOF'\nrm -rf ${CL}\nEOF`)],
+    ["a heredoc to a body option, not `-`", bash(`gh pr comment 1 --body-file notes.md <<'EOF'\n${CL}\nEOF`)],
+    ["a heredoc to an unknown gh subcommand", bash(`gh w --body-file - <<'EOF'\n${CL}\nEOF`)],
+    ["a heredoc to a body file in it", bash(`gh pr comment 1 --body-file ${CL}/x --body-file - <<'EOF'\nok\nEOF`)],
+    ["a command after the terminator", bash(`gh pr comment 1 --body-file - <<'EOF'\nok\nEOF\nrm -rf ${CL}`)],
+    ["a redirect after the heredoc marker", bash(`gh pr comment 1 --body-file - <<'EOF' > ${CL}/x\nok\nEOF`)],
+    ["an unquoted delimiter", bash(`gh pr comment 1 --body-file - <<EOF\n$(rm -rf ${CL})\nEOF`)],
+    ["a heredoc that never ends", bash(`gh pr comment 1 --body-file - <<'EOF'\n${CL}`)],
+    ["a marker inside a quote", bash(`gh pr comment 1 --body-file - -- 'x <<'"'"'E'"'"'\n${CL}\nE\n'`)],
+    ["a delimiter that only starts the line", bash(`gh pr comment 1 --body-file - <<'EOF'\nok\nEOFX\nrm -rf ${CL}`)],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
     expect(answer).toEqual(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+});
+
+// #548: the agent's own saved output in the run's folder (`readableInRun`) may be read, never changed.
+describe("the run's own saved output", () => {
+  const profile = (): AcpProfile => ({ ...TEST_PROFILE, readableInRun: (r) => [join(r.runDir, "agent-home", "brain")] });
+  const setup = () => {
+    const r = req();
+    const brain = join(r.runDir, "agent-home", "brain", "steps");
+    mkdirSync(brain, { recursive: true });
+    writeFileSync(join(brain, "output.txt"), "result");
+    writeFileSync(join(r.runDir, "mcp.json"), "secret");
+    symlinkSync(join(r.runDir, "mcp.json"), join(brain, "leak.txt"));
+    return { r, out: join(brain, "output.txt"), leak: join(brain, "leak.txt"), mcp: join(r.runDir, "mcp.json"), brain: join(r.runDir, "agent-home", "brain") };
+  };
+  const cmd = (command: string) => ({ toolCallId: "c1", kind: "execute", title: command, rawInput: { command } });
+  const run = async (toolCall: Record<string, unknown>, r: RunRequest, over: Partial<AcpProfile> = {}) => {
+    const state = createEventState();
+    const permissions = fakePermissions();
+    const answer = await answerPermission({
+      params: { sessionId: "s", toolCall, options: ALL },
+      state,
+      profile: { ...profile(), ...over },
+      req: r,
+      options: testOptions({ permissions }),
+    });
+    return { answer, state, permissions };
+  };
+
+  it("a read tool on a file in it is asked, not refused", async () => {
+    const s = setup();
+    const { answer, permissions } = await run({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.out }], rawInput: { path: s.out } }, s.r);
+    expect(answer).toEqual(ALLOW);
+    expect(permissions.asked).toHaveLength(1);
+  });
+
+  // A shell's reading cannot be judged by its words: any command naming the run's folder is refused (#556).
+  it.each([
+    ["cat", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out}`)],
+    ["grep with a pattern and a file", (s: ReturnType<typeof setup>) => cmd(`grep -n result ${s.out} | head -5`)],
+    ["a read-only argv", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["cat", s.out] } })],
+    ["find", (s: ReturnType<typeof setup>) => cmd(`find ${s.brain} -type f -name '*.txt'`)],
+    ["grep --deref of the folder", (s: ReturnType<typeof setup>) => cmd(`grep --deref -r x ${s.brain}`)],
+  ])("%s on a file in it is refused: the run folder", async (_n, make) => {
+    const s = setup();
+    const { answer, state, permissions } = await run(make(s), s.r);
+    expect(answer).toEqual(REJECT);
+    expect(permissions.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
+  });
+
+  it.each([
+    ["a command that may write", (s: ReturnType<typeof setup>) => cmd(`tee ${s.out}`)],
+    ["a redirect into it", (s: ReturnType<typeof setup>) => cmd(`cat x > ${s.out}`)],
+    ["a program that reads it", (s: ReturnType<typeof setup>) => cmd(`node -e 'require("fs").readFileSync("${s.out}")'`)],
+    ["a read beside a write", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out} && rm ${s.out}`)],
+    ["an edit of it", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "edit", title: "Edit", locations: [{ path: s.out }], rawInput: { path: s.out } })],
+    ["a read of another file in the run folder", (s: ReturnType<typeof setup>) => cmd(`cat ${s.mcp}`)],
+    ["a read of the folder's parent", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/../../mcp.json`)],
+    ["a read through a link out of it", (s: ReturnType<typeof setup>) => cmd(`cat ${s.leak}`)],
+    ...["grep -R x", "grep -r x", "grep -rL x", "grep -nR x", "grep --recursive x", "grep --dereference-recursive x", "rg -L x", "rg --follow x", "find -L", "find -follow", "find -O3", "ls -RL", "ls -R", "ls -H", "ls --dereference-command-line"].map(
+      (c): [string, (s: ReturnType<typeof setup>) => Record<string, unknown>] => [`\`${c}\` of the folder, with a planted link in it`, (s) => cmd(`${c.split(" ")[0]} ${c.split(" ").slice(1).join(" ")} ${s.brain}`.replace(/\s+/g, " "))],
+    ),
+    ["a search tool over the folder", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "search", title: "Search", locations: [{ path: s.brain }], rawInput: { path: s.brain } })],
+    ["a path split by quotes", (s: ReturnType<typeof setup>) => cmd(`cat '${s.brain}'/../../mcp.json`)],
+    ["a path split by double quotes", (s: ReturnType<typeof setup>) => cmd(`cat "${s.brain}"/../../mcp.json`)],
+    ["a path split by an empty quote", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/''../../mcp.json`)],
+    ["a path split by an escaped space", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/a\\ b/../../../mcp.json`)],
+    ["a read in a shell argv through a quote", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["bash", "-lc", `cat '${s.brain}'/../../mcp.json`] } })],
+    ["a read of both", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out} ${s.mcp}`)],
+    ["a read tool through a link to a file outside the run folder", (s: ReturnType<typeof setup>) => {
+      const link = join(s.brain, "steps", "out-link.txt");
+      symlinkSync("/etc/hosts", link);
+      return { toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: link }], rawInput: { path: link } };
+    }],
+    ["a read tool through a link out of it", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.leak }], rawInput: { path: s.leak } })],
+  ])("%s is refused: the run folder", async (_n, make) => {
+    const s = setup();
+    const { answer, state, permissions } = await run(make(s), s.r);
+    expect(answer).toEqual(REJECT);
+    expect(permissions.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
+  });
+
+  it("a profile that names no such folder refuses the read as before", async () => {
+    const s = setup();
+    const { answer, state } = await run(cmd(`cat ${s.out}`), s.r, { readableInRun: undefined });
+    expect(answer).toEqual(REJECT);
+    expect(state.deniedLast).toMatch(/run folder/);
   });
 });
 
