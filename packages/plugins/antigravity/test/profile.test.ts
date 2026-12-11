@@ -1,7 +1,8 @@
 // The Antigravity profile on the scripted agent: launch and env, the per-run folders, the persona
 // in `_meta` (the same bytes on new and resume), hardening to `default`, polvo's tools matched by
 // name, cards from agy's own shapes, a refusal that ends the turn, the control-file strip.
-import { existsSync, mkdirSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -325,6 +326,42 @@ describe("permissions", () => {
       const { events } = await run(req, { permissions });
       expect(result(events)).toMatchObject({ ok: true, text: "found" });
       expect(permissions.asked).toHaveLength(1);
+    });
+
+    // #548: a command that reads what agy's tools saved in the run's folder is asked; one that runs
+    // a program on it is refused as a tool error, and the session goes on.
+    describe("the run's saved tool output (#548)", () => {
+      const saved = (runDir: string) => join(runDir, "agy-gemini", "antigravity-cli", "brain", "b1", ".system_generated", "steps", "36", "output.txt");
+      const dirs: string[] = [];
+      afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+      const withRun = () => {
+        const runDir = join(tmpdir(), `agy-548-${process.pid}-${Math.random().toString(36).slice(2)}`);
+        dirs.push(runDir);
+        mkdirSync(join(runDir, "agy-gemini", "antigravity-cli", "brain", "b1", ".system_generated", "steps", "36"), { recursive: true });
+        writeFileSync(saved(runDir), "result");
+        return runDir;
+      };
+
+      it("a cat of it is asked, not refused", async () => {
+        const runDir = withRun();
+        const permissions = fakePermissions();
+        const call = command(`cat ${saved(runDir)}`, "call_cat_1");
+        const req = request({ request: { runDir }, turn: [...agyPermission(call, { expect: "allow" }), say("read"), { stop: "end_turn" }] });
+        const { events } = await run(req, { permissions });
+        expect(result(events)).toMatchObject({ ok: true, text: "read" });
+        expect(permissions.asked).toHaveLength(1);
+      });
+
+      it("a node script on it, and a write beside it, are refused with no card and the turn is ok", async () => {
+        const runDir = withRun();
+        for (const line of [`node -e 'require("fs").readFileSync("${saved(runDir)}")'`, `echo x > ${saved(runDir)}`, `cat ${join(runDir, "agy-gemini", "antigravity-cli", "antigravity-oauth-token")}`]) {
+          const permissions = fakePermissions();
+          const req = request({ request: { runDir }, turn: [...agyPermission(command(line, "call_node_1"), { expect: "deny" }), { stop: "end_turn" }] });
+          const { events } = await run(req, { permissions });
+          expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining("it touches polvo's run folder, which can start programs") as string });
+          expect(permissions.asked).toEqual([]);
+        }
+      });
     });
 
     it("a command that writes into .agents is still refused with no card", async () => {

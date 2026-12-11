@@ -216,6 +216,9 @@ export const antigravityProfile: AcpProfile = {
   // folder, and run without asking: hooks, MCP servers, a personal customizations folder (spike
   // 2, G4; spike 3, A6). None can be switched off, so they are removed before the run.
   controlFiles: [".agents", ".gemini/config.json"],
+  // The results its tools saved (`brain/<id>/.system_generated/steps/<n>/output.txt`) are read
+  // again by the agent's own commands (#548); the sign-in link and the rest of the run's folder are not.
+  readableInRun: (req) => [join(geminiDir(req), CLI_DIR, "brain")],
   // An edit's old and new text (spike 2: `rawInput {Path, Target, Replacement}`): text, not paths,
   // so a note that mentions `.agents` is not refused for it (#365).
   textKeys: ["Target", "Replacement"],
