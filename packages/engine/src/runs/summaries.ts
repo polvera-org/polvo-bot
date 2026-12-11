@@ -96,7 +96,9 @@ export function createSummaryOps(
     if (!prev) return [];
     const current = own.runs.find((x) => x.id === own.currentRunId);
     const taken = tailTurns({
-      messages: own.messages.filter((m) => !current || m.seq < current.seq),
+      messages: own.messages.filter(
+        (m) => (!current || m.seq < current.seq) && m.runId !== own.currentRunId,
+      ),
       runs: own.runs.filter((x) => x.id !== own.currentRunId && (!current || x.seq < current.seq)),
     }).length;
     const places = TAIL_MAX_TURNS - taken;
@@ -247,8 +249,9 @@ export function createSummaryOps(
     if (!session) throw new EngineError("not_found", "That session does not exist.");
     const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
     const agent = session.agentId ? await getAgent(space, session.agentId) : null;
-    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId)
-      return skip("there is no conversation to continue");
+    if (!harness || !agent) return skip("its harness or agent is gone");
+    if (!harness.capabilities.resume) return skip("it cannot resume a conversation");
+    if (!session.conversationId) return skip("there is no conversation to continue");
     if (o.fork === true && !harness.capabilities.fork) return skip("it cannot fork a conversation");
     // It cannot be held read-only: only a guarded ask is made (no summary, no hand-over).
     const guarded = harness.capabilities.unaskedWrites === true;
