@@ -325,6 +325,8 @@ export const {
   listRunEvents,
   listAgentRunsSince,
   lastContextTokens,
+  firstContextTokens,
+  firstContextTokensAfter,
   lastRunCompacted,
   requireRun,
 } = spaceFns(runs);

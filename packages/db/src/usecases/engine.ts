@@ -26,7 +26,7 @@ import type {
 } from "../repos/credentials.js";
 import { writeAudit } from "../repos/audit.js";
 import type { AuditInput } from "../repos/audit.js";
-import { listSessionMessages } from "../repos/messages.js";
+import { appendMessage, listSessionMessages } from "../repos/messages.js";
 import { listSessionRuns } from "../repos/runs.js";
 import {
   deleteSessionWorkspace,
@@ -47,6 +47,7 @@ import {
   getThread,
   listChatSessions,
   listChatTree,
+  moveQueuedMessages,
   startSegment,
 } from "../repos/threads.js";
 import type { DeletedChats, SegmentStart } from "../repos/threads.js";
@@ -313,6 +314,29 @@ export function readCallSession(space: SpaceRef, sessionId: string): Promise<Cal
       children.push({ session: child, run: runs.at(-1) ?? null });
     }
     return { session, messages, children };
+  });
+}
+
+/**
+ * Records a compaction that kept the session (a native manual `/compact`): a silent `system`
+ * message carrying the card, in the transcript where the divider belongs. Messages queued
+ * while it ran are given fresh seqs after it, so they stay strictly below the divider.
+ */
+export function recordNativeCompaction(
+  space: SpaceRef,
+  sessionId: string,
+  card: Record<string, unknown>,
+): Promise<Message> {
+  return inSpaceTx(space, async (db) => {
+    const { message } = await appendMessage(db, {
+      sessionId,
+      author: { kind: "system", ref: null },
+      text: "",
+      card,
+      silent: true,
+    });
+    await moveQueuedMessages(db, sessionId, sessionId);
+    return message;
   });
 }
 
