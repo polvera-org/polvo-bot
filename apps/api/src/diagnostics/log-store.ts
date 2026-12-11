@@ -12,7 +12,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
-  truncateSync,
+  ftruncateSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -23,6 +23,7 @@ import type { DestinationStream, Level } from "pino";
 const MAX_BYTES = 5 * 1024 * 1024;
 const FIELD_LENGTH = 1000;
 const QUERY_BYTES = 60 * 1024;
+const GLOBAL_API_PATH = /^\/api\/(?:(?:health|version|setup|spaces)$|(?:instance|auth)(?:\/|$))/;
 const ENTITY_KEYS = new Set([
   "runId",
   "sessionId",
@@ -133,12 +134,16 @@ export function logLineVisibleToSpace(
 ): boolean {
   if (typeof entry.spaceId === "string" && entry.spaceId) return entry.spaceId === spaceId;
   if (typeof entry.space === "string" && entry.space) return entry.space === spaceSlug;
+  if (Object.hasOwn(entry, "spaceId") || Object.hasOwn(entry, "space")) return false;
   if (hasEntity(entry)) return false;
   const url = record(entry.req)?.url;
   if (typeof url !== "string") return true;
   // Parse as the guard does, and reject ambiguous duplicate selectors.
   const parsed = URL.parse(url, "http://localhost");
-  return parsed !== null && parsed.searchParams.getAll("space").every((id) => id === spaceId);
+  if (!parsed) return false;
+  const spaces = parsed.searchParams.getAll("space");
+  if (spaces.length) return spaces.every((id) => id === spaceId);
+  return !parsed.pathname.startsWith("/api/") || GLOBAL_API_PATH.test(parsed.pathname);
 }
 
 function clipFields(value: unknown): unknown {
@@ -230,29 +235,50 @@ export function createLogStore(dataDir: string, { maxBytes = MAX_BYTES } = {}): 
   const dir = privateOpsDir(dataDir);
   const active = join(dir, "server.log.jsonl");
   const backup = join(dir, "server.log.1.jsonl");
-  let fd: number | null = openLog(active);
-  try {
-    // Repair the active tail so the next append starts at a record boundary.
-    if (fstatSync(fd).size > maxBytes) truncateSync(active, 0);
-    const bytes = readFileSync(fd);
-    if (bytes.at(-1) !== 10) truncateSync(active, bytes.lastIndexOf(10) + 1);
-  } catch (err) {
-    closeSync(fd);
-    throw err;
-  }
+  const openActive = () => {
+    const opened = openLog(active);
+    try {
+      // A crash or a failed write can leave a partial line.
+      if (fstatSync(opened).size > maxBytes) ftruncateSync(opened, 0);
+      const bytes = readFileSync(opened);
+      if (bytes.length && bytes.at(-1) !== 10) ftruncateSync(opened, bytes.lastIndexOf(10) + 1);
+      return opened;
+    } catch (err) {
+      closeSync(opened);
+      throw err;
+    }
+  };
+  let fd: number | null = openActive();
+  let closed = false;
+  const takeFd = () => {
+    const current = fd;
+    fd = null;
+    return current;
+  };
   return {
     stream: {
       write(line) {
-        if (fd === null || Buffer.byteLength(line) > maxBytes) return;
-        const size = fstatSync(fd).size;
-        if (size + Buffer.byteLength(line) > maxBytes) {
-          renameSync(active, backup);
-          const rotated = fd;
-          fd = null;
-          closeSync(rotated);
-          fd = openLog(active);
+        const bytes = Buffer.byteLength(line);
+        if (closed || bytes > maxBytes) return;
+        try {
+          fd ??= openActive();
+          if (fstatSync(fd).size + bytes > maxBytes) {
+            renameSync(active, backup);
+            closeSync(takeFd()!);
+            fd = openActive();
+          }
+          appendFileSync(fd, line);
+        } catch {
+          // ignore: the primary stream already got the line. Retry opening on the next write.
+          const failed = takeFd();
+          if (failed !== null) {
+            try {
+              closeSync(failed);
+            } catch {
+              // ignore: the descriptor is no longer used by the store
+            }
+          }
         }
-        appendFileSync(fd, line);
       },
     },
     query: (opts) => queryFiles([backup, active], maxBytes, opts),
@@ -260,9 +286,9 @@ export function createLogStore(dataDir: string, { maxBytes = MAX_BYTES } = {}): 
       if (fd !== null) fsyncSync(fd);
     },
     close() {
-      if (fd === null) return;
-      const closing = fd;
-      fd = null;
+      closed = true;
+      const closing = takeFd();
+      if (closing === null) return;
       try {
         fsyncSync(closing);
       } finally {

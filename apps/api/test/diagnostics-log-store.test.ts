@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSecretRedactor } from "@polvo/engine";
@@ -97,6 +97,19 @@ it("enforces the space wall before returning or counting entries", () => {
     { spaceId: "mine", runId: "a" },
     { space: "my-space" },
     { req: { url: "/api?space=mine" } },
+    { req: { url: "/api/health" } },
+    { req: { url: "/api/runs/local?space=mine" } },
+    { req: { url: "/api/instance/update" } },
+    { req: { url: "/api/spaces" } },
+    { req: { url: "/api/runs/foreign" } },
+    { req: { url: "/api/chats/foreign" } },
+    { req: { url: "/api/spaces/foreign" } },
+    { req: { url: "/api/instance-extra/foreign" } },
+    { spaceId: 5 },
+    { spaceId: ["other"] },
+    { spaceId: "" },
+    { spaceId: null, req: { url: "/api/health" } },
+    { space: { id: "other" } },
     { spaceId: "other", space: "my-space" },
     { space: "other" },
     { req: { url: "/api?x=1&sp%61ce=other" } },
@@ -121,9 +134,40 @@ it("enforces the space wall before returning or counting entries", () => {
     store.stream.write(JSON.stringify({ time, level: 30, ...row }) + "\n"),
   );
   const result = store.query(readOptions());
-  expect(result.entries.map(({ time }) => time)).toEqual([0, 1, 2, 3]);
-  expect(result.totalMatched).toBe(4);
+  expect(result.entries.map(({ time }) => time)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  expect(result.totalMatched).toBe(8);
   store.close();
+});
+
+it("keeps logging to stdout through a failed rotation and resumes storing lines", () => {
+  const store = createLogStore(dir, { maxBytes: 200 });
+  try {
+    const stdout: string[] = [];
+    const logger = createApiLogger(
+      { level: "info", redactor: readOptions().redactor, logStore: store },
+      {
+        write(line) {
+          stdout.push(line);
+        },
+      },
+    );
+    logger.info("before " + "x".repeat(60));
+    mkdirSync(logFile(true));
+    expect(() => logger.info("during " + "x".repeat(60))).not.toThrow();
+    expect(stdout.join("")).toContain("during ");
+    expect(readFileSync(logFile(), "utf8")).not.toContain("during ");
+    rmSync(logFile(true), { recursive: true });
+    logger.info("after " + "x".repeat(60));
+    expect(store.query(readOptions()).entries.map(({ msg }) => String(msg).split(" ")[0])).toEqual([
+      "before",
+      "after",
+    ]);
+    store.close();
+    logger.info("closed");
+    expect(readFileSync(logFile(), "utf8")).not.toContain("closed");
+  } finally {
+    store.close();
+  }
 });
 
 it("tees redacted debug logs and redacts complete strings before clipping on read", () => {
