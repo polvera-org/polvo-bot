@@ -39,6 +39,7 @@ import type { DiskWatermark } from "./limits.js";
 import type { RunDirOps } from "./run-dir.js";
 import type { QueueClass, Slots } from "./slots.js";
 import type {
+  AskRun,
   EngineRuns,
   EnvProvider,
   FinishedRun,
@@ -112,6 +113,15 @@ export interface Active {
   deltaSeen: Set<string>;
   contextTokens: number | null;
   contextLimit: number | null;
+  /**
+   * What the conversation held when this resumed run began (the last report of an earlier run),
+   * for a harness that compacts by itself: its first report may already be after a compaction.
+   */
+  priorContextTokens: number | null;
+  /** A `compacted` event arrived (or a drop was taken for one): a drop is not reported twice. */
+  sawCompacted: boolean;
+  /** `compacted` came without `postTokens`: the next `context` report is it, and is stored at once. */
+  awaitingPostContext: boolean;
   models: HarnessModel[];
   lastUsageAt: number;
   lastUsageKey: string;
@@ -384,10 +394,25 @@ export interface RunOps {
     space: SpaceRef,
     sessionId: string,
     currentRunId: string | null,
+    tail?: { threadId: string; segmentIndex: number; contextWindowTokens: number | null },
   ): Promise<string | null>;
   summarize: EngineRuns["summarize"];
   handOver: EngineRuns["handOver"];
   askSession: EngineRuns["ask"];
+  askRun(
+    space: SpaceRef,
+    sessionId: string,
+    o: {
+      prompt: string;
+      ref: string;
+      fork?: boolean | "prefer";
+      timeoutMs?: number;
+      guard?: "folder-unchanged";
+      compact?: boolean;
+    },
+  ): Promise<AskRun>;
+  // compact.ts
+  compactNative: EngineRuns["compactNative"];
 }
 
 /** What every module of the runner is built from. */

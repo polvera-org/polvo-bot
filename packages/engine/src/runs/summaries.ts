@@ -3,13 +3,15 @@
 import { randomUUID } from "node:crypto";
 
 import { clip } from "@polvo/base";
-import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
+import { compactRequest, harnessEventSchema, summaryRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
 import type { FolderGuard } from "@polvo/workspaces";
 import {
   getAgent,
+  getSegment,
   getSession,
+  lastContextTokens,
   listSessionMessages,
   listSessionRuns,
   updateSession,
@@ -19,41 +21,27 @@ import { billingOf, createCostEstimator, isSubscription } from "../budget/index.
 import { EngineError } from "../core/errors.js";
 import { raceTimeout } from "../core/util.js";
 import type { AskFolderLeft } from "../sessions/writeup.js";
-import { MAX_SUMMARY, priorCostOf } from "./ctx.js";
+import { priorCostOf } from "./ctx.js";
+import { MAX_COMPACTION_SUMMARY, guessedTokens, summaryPromptFor } from "./compact.js";
 import type { RunCtx, RunOps } from "./ctx.js";
-import { recordBody, recordItems } from "./record.js";
+import type { AskCompacted, AskRun } from "./types.js";
+import {
+  TAIL_MAX_TURNS,
+  boundTailTurns,
+  recordBody,
+  recordItems,
+  tailMaxChars,
+  tailTurns,
+} from "./record.js";
+import type { RecordMessage, RecordRun } from "./record.js";
 import { removeRunDir } from "./run-dir.js";
 
 export function createSummaryOps(
   c: RunCtx,
-): Pick<RunOps, "conversationRecord" | "summarize" | "handOver" | "askSession"> {
+): Pick<RunOps, "conversationRecord" | "handOver" | "askSession" | "askRun"> {
   const { r, deps, log, envGuard } = c;
   const { spaces, workdirs } = r;
   const { config, redactor, budget, workspaces } = deps;
-  async function transcriptSummary(space: SpaceRef, sessionId: string): Promise<string> {
-    const { messages, runs } = {
-      messages: await listSessionMessages(space, sessionId),
-      runs: await listSessionRuns(space, sessionId),
-    };
-    const asked = messages
-      .filter((m) => m.authorKind === "owner" && m.text.trim())
-      .slice(-6)
-      .map((m) => `- ${clip(m.text.trim().replace(/\s+/g, " "), 400)}`);
-    const reported = runs
-      .map((x) => (x.report as { summary?: unknown } | null)?.summary)
-      .filter((s): s is string => typeof s === "string" && s.trim() !== "")
-      .slice(-3)
-      .map((s) => `- ${clip(s.trim().replace(/\s+/g, " "), 800)}`);
-    return redactor.redact(
-      [
-        "What the owner asked, most recent last:",
-        ...(asked.length ? asked : ["- (nothing recorded)"]),
-        "What was reported back, most recent last:",
-        ...(reported.length ? reported : ["- (nothing recorded)"]),
-      ].join("\n"),
-    );
-  }
-
   /**
    * The session's earlier turns as a record body (`recordBody`), redacted, for a run that starts a
    * fresh harness conversation. `currentRunId` and what came after it are left out. Null when the
@@ -63,6 +51,7 @@ export function createSummaryOps(
     space: SpaceRef,
     sessionId: string,
     currentRunId: string | null,
+    tail?: { threadId: string; segmentIndex: number; contextWindowTokens: number | null },
   ): Promise<string | null> {
     const messages = await listSessionMessages(space, sessionId);
     const runs = await listSessionRuns(space, sessionId);
@@ -73,8 +62,9 @@ export function createSummaryOps(
       const agent = await getAgent(space, m.authorRef);
       if (agent) agentNames.set(agent.id, agent.name);
     }
-    if (!runs.some((x) => x.id !== currentRunId)) return null;
-    return recordBody(
+    const lead = tail ? await verbatimTail(space, tail, { messages, runs, currentRunId }) : [];
+    if (!runs.some((x) => x.id !== currentRunId) && lead.length === 0) return null;
+    const own = recordBody(
       recordItems({
         messages,
         runs,
@@ -83,23 +73,47 @@ export function createSummaryOps(
         redact: (s) => redactor.redact(s),
       }),
     );
+    if (lead.length === 0) return own;
+    return [
+      "The last turns before the hand-over note, as they were said:",
+      ...lead,
+      ...(own ? ["What was said after the note:", own] : []),
+    ].join("\n");
   }
 
-  async function summarize(
+  /**
+   * The last complete turns of the segment before a compacted one, for a conversation that cannot
+   * be resumed (Cursor): the places the new segment's own turns have not filled, as many as fit
+   * the tail's size. Empty when the earlier segment is gone or holds nothing.
+   */
+  async function verbatimTail(
     space: SpaceRef,
-    sessionId: string,
-  ): Promise<{ summary: string; fromHarness: boolean }> {
-    // Not guarded: never `AskFolderLeft`.
-    const asked = await askSession(space, sessionId, {
-      prompt: SUMMARY_PROMPT,
-      ref: `summary:${sessionId}`,
-    });
-    const text = typeof asked === "string" ? asked : null;
-    // Redacted whole, then clipped: a clip could cut a secret into a piece the redactor misses.
-    const summary = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
-    return summary
-      ? { summary, fromHarness: true }
-      : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
+    tail: { threadId: string; segmentIndex: number; contextWindowTokens: number | null },
+    own: { messages: RecordMessage[]; runs: RecordRun[]; currentRunId: string | null },
+  ): Promise<string[]> {
+    if (tail.segmentIndex < 1) return [];
+    const prev = await getSegment(space, tail.threadId, tail.segmentIndex - 1);
+    if (!prev) return [];
+    const current = own.runs.find((x) => x.id === own.currentRunId);
+    const taken = tailTurns({
+      messages: own.messages.filter((m) => !current || m.seq < current.seq),
+      runs: own.runs.filter((x) => x.id !== own.currentRunId && (!current || x.seq < current.seq)),
+    }).length;
+    const places = TAIL_MAX_TURNS - taken;
+    if (places <= 0) return [];
+    const messages = await listSessionMessages(space, prev.id);
+    const runs = await listSessionRuns(space, prev.id);
+    const agentNames = new Map<string, string>();
+    for (const m of messages) {
+      if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
+      const agent = await getAgent(space, m.authorRef);
+      if (agent) agentNames.set(agent.id, agent.name);
+    }
+    return boundTailTurns(tailTurns({ messages, runs, agentNames }), {
+      maxTurns: places,
+      maxChars: tailMaxChars(tail.contextWindowTokens),
+      redact: (s) => redactor.redact(s),
+    }).lines;
   }
 
   async function handOver(
@@ -111,16 +125,26 @@ export function createSummaryOps(
       // A fork, so the old conversation is left as it was. The ask caps its own run at `askMs`;
       // the race also covers what comes before the run (budget, folder) and a harness that does
       // not stop when told. A late answer is dropped.
+      const [record, session] = [
+        await conversationRecord(space, sessionId, null),
+        await getSession(space, sessionId),
+      ];
+      const earlierNote = session?.summary?.trim() ?? "";
       const ask = askSession(space, sessionId, {
-        prompt: SUMMARY_PROMPT,
+        prompt: summaryPromptFor(
+          (await lastContextTokens(space, sessionId)) ??
+            guessedTokens((record?.length ?? 0) + earlierNote.length),
+          earlierNote !== "",
+        ),
         ref: `handover:${sessionId}`,
         fork: true,
         timeoutMs: o.askMs,
+        guard: "folder-unchanged",
       }).catch(() => null); // ignore: askSession logs its own failure; the record is the fallback
       const asked = await raceTimeout(ask, o.askMs, null);
-      // Not guarded: never `AskFolderLeft`.
+      // A guarded ask that left the folder as it is gives `AskFolderLeft`: no note from it.
       const text = typeof asked === "string" ? asked : null;
-      const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
+      const note = text ? clip(redactor.redact(text), MAX_COMPACTION_SUMMARY) : "";
       if (note) return note;
     }
     // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
@@ -129,7 +153,7 @@ export function createSummaryOps(
     const record = await conversationRecord(space, sessionId, null);
     // Redacted again: a credential added since the note was stored is masked too.
     const earlier = session?.summary?.trim()
-      ? clip(redactor.redact(session.summary.trim()), MAX_SUMMARY)
+      ? clip(redactor.redact(session.summary.trim()), MAX_COMPACTION_SUMMARY)
       : "";
     if (!record) return earlier || null;
     return earlier
@@ -204,7 +228,7 @@ export function createSummaryOps(
    * and a warning names it, and the ask gives `AskFolderLeft` (not null): the writeup's caller
    * refuses to commit or send on it.
    */
-  async function askSession(
+  async function askRun(
     space: SpaceRef,
     sessionId: string,
     o: {
@@ -213,18 +237,22 @@ export function createSummaryOps(
       fork?: boolean | "prefer";
       timeoutMs?: number;
       guard?: "folder-unchanged";
+      /** The run asks the harness to compact its own conversation (`compactRequest`), not for words. */
+      compact?: boolean;
     },
-  ): Promise<string | null | AskFolderLeft> {
+  ): Promise<AskRun> {
+    const skip = (reason: string): AskRun => ({ kind: "skipped", reason });
     const rt = await spaces.resolve(space);
     const session = await getSession(space, sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
     const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
     const agent = session.agentId ? await getAgent(space, session.agentId) : null;
-    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId) return null;
-    if (o.fork === true && !harness.capabilities.fork) return null;
+    if (!harness || !agent || !harness.capabilities.resume || !session.conversationId)
+      return skip("there is no conversation to continue");
+    if (o.fork === true && !harness.capabilities.fork) return skip("it cannot fork a conversation");
     // It cannot be held read-only: only a guarded ask is made (no summary, no hand-over).
     const guarded = harness.capabilities.unaskedWrites === true;
-    if (guarded && o.guard !== "folder-unchanged") return null;
+    if (guarded && o.guard !== "folder-unchanged") return skip("it cannot be held read-only");
     const fork = o.fork === true || (o.fork === "prefer" && harness.capabilities.fork === true);
 
     const runId = randomUUID();
@@ -236,27 +264,28 @@ export function createSummaryOps(
     let guard: FolderGuard | null = null;
     // Kept when the folder was not proven as it was: it holds the files from before the ask.
     let keepGuard = false;
-    const left = (): AskFolderLeft => ({ folderLeft: true, harness: harness.name });
+    const left = (): AskRun => ({ kind: "left", harness: harness.name });
+    let timedOut = false;
     try {
       const billing = billingOf(harness);
       const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
-      if (!plan.ok) return null;
+      if (!plan.ok) return skip("there is no budget left for it");
       // Review N2: counted before its folder is touched as the run user; released in `finally`.
       await envGuard.enter(space.id, runId, rt.runAs);
       const workdir = await workdirs.ensure(space, rt, session, agent);
       if (guarded && !workdir.checkout) {
         log.debug({ sessionId, ref: o.ref }, "a short ask was not started: a scratch folder has no guard");
-        return null;
+        return skip("a scratch folder cannot be guarded");
       }
       if (!fork || guarded) {
         // A preferred fork that falls back never waits for a run: the caller has its own fallback.
         // No await between the check and `acquireRun`, which counts this ask as running at once.
-        if ((o.fork === "prefer" || guarded) && workspaces.isRunning(workdir.path)) {
+        if ((o.fork === "prefer" || guarded || o.compact) && workspaces.isRunning(workdir.path)) {
           log.debug(
             { sessionId, ref: o.ref },
             "a short ask was not started: a run holds the folder",
           );
-          return null;
+          return skip("a run holds the folder");
         }
         lease = await workspaces.acquireRun(workdir.path);
       }
@@ -268,7 +297,7 @@ export function createSummaryOps(
             { sessionId, ref: o.ref, err },
             "a short ask was not started: polvo could not take the folder's state before it",
           );
-          return null;
+          return skip("the folder's state could not be taken");
         }
       }
       // The CLI reports the conversation's cumulative cost; what the session's runs cost is not
@@ -298,13 +327,13 @@ export function createSummaryOps(
           { sessionId, ref: o.ref, refused: built.refused },
           "a short ask was not started: a run in this space works without asking, or did and was not swept",
         );
-        return null;
+        return skip("a run in this space works without asking");
       }
-      const asked = summaryRequest(built.req);
+      const asked = o.compact ? compactRequest(built.req) : summaryRequest(built.req);
       const cap = (ms: number) => (o.timeoutMs ? Math.min(ms, o.timeoutMs) : ms);
       const req: RunRequest = {
         ...asked,
-        prompt: o.prompt,
+        prompt: o.compact ? asked.prompt : o.prompt,
         // Still a summary run: the adapter refuses every request it makes (no card, no command).
         ...(guarded ? { permission: "edit" as const } : {}),
         ...(fork ? { fork: true } : {}),
@@ -328,9 +357,16 @@ export function createSummaryOps(
       const watchdog = createRunWatchdog(
         { timeoutMs: req.limits.timeoutMs, idleTimeoutMs: req.limits.idleTimeoutMs },
         // The child is stopping or gone; the ask ends on its own exit.
-        () => void handle.cancel(config.limits.killGraceMs).catch(() => undefined), // ignore: as said
+        () => {
+          timedOut = true;
+          void handle.cancel(config.limits.killGraceMs).catch(() => undefined); // ignore: as said
+        },
       );
       let text: string | null = null;
+      let resultOk: boolean | null = null;
+      let failure: string | null = null;
+      let compacted: AskCompacted | null = null;
+      let lastContext: number | null = null;
       // The conversation a run of the real conversation continues in (a fork's copy is never kept).
       let conversation: string | null = null;
       const consume = (async () => {
@@ -340,8 +376,19 @@ export function createSummaryOps(
           watchdog.touch();
           const ev = parsed.data;
           estimator.observe(ev);
-          if (ev.kind === "result" && ev.ok) text = ev.text;
+          if (ev.kind === "result") {
+            resultOk = ev.ok;
+            if (ev.ok) text = ev.text;
+          }
           if (ev.kind === "conversation" && !fork) conversation = ev.id;
+          if (ev.kind === "context") lastContext = ev.usedTokens;
+          if (ev.kind === "error" && ev.fatal) failure = clip(redactor.redact(ev.message), 160);
+          if (ev.kind === "compacted")
+            compacted = {
+              ...(ev.preTokens !== undefined ? { preTokens: ev.preTokens } : {}),
+              ...(ev.postTokens !== undefined ? { postTokens: ev.postTokens } : {}),
+              postTokensEstimated: ev.postTokensEstimated === true,
+            };
         }
         await handle.exit;
         return true;
@@ -364,7 +411,7 @@ export function createSummaryOps(
             );
             return left();
           }
-          return null;
+          return skip("it did not stop when told");
         }
       } finally {
         watchdog.stop();
@@ -391,9 +438,19 @@ export function createSummaryOps(
           keepGuard = true;
           return left();
         }
-        if (folder !== "same") return null;
+        if (folder !== "same")
+          return skip(
+            o.compact ? "harness edited files during compaction" : "it changed files in its folder",
+          );
       }
-      return answer;
+      return {
+        kind: "ran",
+        text: answer,
+        ok: resultOk === true && !timedOut,
+        failure: timedOut ? "it timed out" : (failure ?? (resultOk === false ? "it did not finish" : null)),
+        compacted,
+        lastContext,
+      };
     } catch (err) {
       log.warn({ sessionId, ref: o.ref, err }, "a short ask run failed");
       // A process that started may have written: its folder is checked as after any ask.
@@ -402,7 +459,7 @@ export function createSummaryOps(
         keepGuard = (await checkFolder(guard, sessionId, o.ref)) === "left";
         if (keepGuard) return left();
       }
-      return null;
+      return skip("the run failed");
     } finally {
       closeNetwork();
       if (guard && !keepGuard)
@@ -428,5 +485,16 @@ export function createSummaryOps(
     }
   }
 
-  return { conversationRecord, summarize, handOver, askSession };
+  /** What `askRun` found out: the run's answer, or why nothing was asked. */
+  async function askSession(
+    space: SpaceRef,
+    sessionId: string,
+    o: Parameters<typeof askRun>[2],
+  ): Promise<string | null | AskFolderLeft> {
+    const r = await askRun(space, sessionId, o);
+    if (r.kind === "left") return { folderLeft: true, harness: r.harness };
+    return r.kind === "ran" ? r.text : null;
+  }
+
+  return { conversationRecord, handOver, askSession, askRun };
 }

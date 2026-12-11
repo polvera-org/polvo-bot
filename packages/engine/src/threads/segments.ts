@@ -9,6 +9,7 @@ import {
   listQueuedMessages,
   listSessionFolders,
   listSessionRuns,
+  recordNativeCompaction,
   replaceSessionFolders,
   startSegmentWithFolders,
   updateSession,
@@ -114,6 +115,7 @@ export async function nextSegment(
     {
       reason: p.reason,
       ...(p.summary !== undefined ? { summary: p.summary } : {}),
+      ...(p.compactionCard ? { compactionCard: p.compactionCard } : {}),
       ...(p.workspaceId !== undefined ? { workspaceId: p.workspaceId } : {}),
       ...(p.pin
         ? {
@@ -161,7 +163,25 @@ async function inheritPick(
   return out;
 }
 
-/** `/compact` by hand. Nothing said yet: nothing to summarise, the segment stays. */
+/**
+ * Why the engine compacts and the harness does not, for the divider. A harness that compacts by
+ * itself but not on request (crabagent until its ACP hook lands) says so.
+ */
+function whyNotNative(c: ThreadsCtx, space: SpaceRef, s: Session): string {
+  const harness = s.harness ? c.deps.registry(space.id).harness(s.harness) : undefined;
+  const name = harness?.name ?? "This harness";
+  if (harness?.capabilities.manualCompact === true)
+    return "Compacted by Polvo (there is no earlier conversation to compact natively).";
+  return harness?.capabilities.compaction === "self"
+    ? `Compacted by Polvo (${name} does not support manual compaction yet).`
+    : `Compacted by Polvo (${name} does not support native compaction).`;
+}
+
+/**
+ * `/compact` by hand. Nothing said yet: nothing to summarise, the segment stays. A harness that
+ * compacts on request does it in place: same segment, same conversation, a divider of numbers.
+ * When it cannot, or fails, the engine opens a new segment with a summary and says why.
+ */
 export async function compactNow(
   c: ThreadsCtx,
   space: SpaceRef,
@@ -184,8 +204,39 @@ export async function compactNow(
   c.presence.setBusy(thread.id, true);
   await c.presence.refresh(space, thread.id);
   try {
+    const harness = current.harness ? c.deps.registry(space.id).harness(current.harness) : undefined;
+    const native =
+      harness?.capabilities.manualCompact === true &&
+      harness.capabilities.resume === true &&
+      current.conversationId !== null;
+    let failed: string | null = null;
+    if (native) {
+      const done = await c.runs.compactNative(space, current.id);
+      if (done.ok) {
+        const ref = refOf(thread.id, current);
+        // Nothing to compact: nothing to show.
+        if (done.noop) return { ok: true, ref, carried: !!current.checkoutPath };
+        await recordNativeCompaction(space, current.id, {
+          kind: "compaction",
+          path: "native",
+          trigger: "manual",
+          tokensBefore: done.tokensBefore,
+          tokensAfter: done.tokensAfter,
+          ...(done.tokensAfterEstimated ? { tokensAfterEstimated: true } : {}),
+        });
+        c.events.emit("session.changed", { spaceId: space.id, sessionId: current.id, threadId: thread.id });
+        return { ok: true, ref, carried: !!current.checkoutPath };
+      }
+      failed = done.reason;
+    }
     return (
-      (await c.ops.compactSegment(space, thread.id, current, by)) ?? {
+      (await c.ops.compactSegment(space, thread.id, current, by, {
+        trigger: "manual",
+        fallbackPrefix:
+          failed !== null
+            ? `Native compaction failed (${failed}); compacted by Polvo instead.`
+            : whyNotNative(c, space, current),
+      })) ?? {
         ok: false,
         reason: "busy",
         runId: null,
@@ -196,6 +247,12 @@ export async function compactNow(
     c.presence.setBusy(thread.id, false);
     pending.resolve();
     await c.presence.refresh(space, thread.id);
+    // What was sent meanwhile waited; the thread is free again.
+    try {
+      await c.ops.startNext(space, thread.id, (m) => c.state.liveQueued.has(m.id));
+    } catch (err) {
+      c.log.error({ threadId: thread.id, err }, "could not start a queued message");
+    }
   }
 }
 

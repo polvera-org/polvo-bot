@@ -11,6 +11,7 @@ import {
   createAutomation,
   getSession,
   getThread,
+  listSessionMessages,
   listThreadSegments,
   pageThread,
   spaceSpendSince,
@@ -459,7 +460,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(s1).toMatchObject({
       segmentIndex: 1,
       startedReason: "compact",
-      summary: NOTE,
+      summary: expect.stringContaining(NOTE),
       harness: "plain",
       workspaceId: ws.id,
     });
@@ -484,10 +485,21 @@ describe.skipIf(!reachable)("threads and segments", () => {
       segmentIndex: 1,
       reason: "compact",
       previousSessionId: s0!.id,
-      summary: NOTE,
+      summary: expect.stringContaining(NOTE),
     });
-    // No message lost, none hidden, in the order they were sent.
-    expect(await texts(ref.threadId)).toEqual(["small", "fill it", "are you still there?"]);
+    // No message lost, none hidden, in the order they were sent; the divider (a silent record
+    // with no text) sits strictly above the message that waited for the new segment.
+    expect(await texts(ref.threadId)).toEqual(["small", "fill it", "", "are you still there?"]);
+    const divider = (await listSessionMessages(t.space, s1!.id)).find((m) => m.authorKind === "system");
+    expect(divider?.card).toMatchObject({
+      kind: "compaction",
+      path: "engine",
+      trigger: "auto",
+      tokensBefore: 190_000,
+      tokensAfter: null,
+      summarySource: "harness",
+      fallbackNotice: "Compacted by Polvo (Plain does not support native compaction).",
+    });
     expect(await thread(ref.threadId)).toMatchObject({
       state: "idle",
       lastMessagePreview: "carried on",
@@ -524,7 +536,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
     if (!result.ok) throw new Error(`refused: ${result.reason}`);
     expect(result.carried).toBe(true);
     const [, s1] = await segments(ref.threadId);
-    expect(s1).toMatchObject({ startedReason: "compact", summary: NOTE, harness: "plain" });
+    expect(s1).toMatchObject({ startedReason: "compact", summary: expect.stringContaining(NOTE), harness: "plain" });
     expect(existsSync(path.join(first.req.workdir, "wip.md"))).toBe(true);
 
     plain.script(fakeScripts.reply("carried on"));

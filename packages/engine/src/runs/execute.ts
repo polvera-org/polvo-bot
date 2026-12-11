@@ -7,6 +7,7 @@ import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { Grants, Harness, RunHandle, RunRequest } from "@polvo/kernel";
 import {
   getWorkspace,
+  lastContextTokens,
   listSessionRuns,
   markRunRunning,
   setRunProcess,
@@ -365,6 +366,10 @@ export function createExecuteOps(
     a.checkpoint.unref();
 
     a.resumed = req.conversationId !== null;
+    // A conversation that compacts by itself may do so before its first report of this run: what
+    // the last run left is the size it fell from.
+    if (a.resumed && harness.capabilities.compaction === "self")
+      a.priorContextTokens = await lastContextTokens(space, a.session.id);
     let played = await play(a, harness, req, onStarted);
     if (freshRetryAllowed(a)) {
       // The chat could not be continued and nothing was said or done yet: once, a fresh
@@ -434,6 +439,9 @@ export function createExecuteOps(
       a.fatal = null;
       a.handle = null;
       a.resumed = false;
+      // A fresh conversation holds nothing from before: a small first report is no drop.
+      a.priorContextTokens = null;
+      a.contextTokens = null;
       const ended = a.ending;
       if (!ended) played = await play(a, harness, req, onStarted);
       a.holdConversation = false;

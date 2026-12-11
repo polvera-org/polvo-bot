@@ -330,17 +330,17 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect((await sessionOf(result.ref.sessionId))?.summary).toBeTruthy();
   });
 
-  it("redacts the asked note before clipping it to 8000 characters", async () => {
+  it("redacts the asked note before clipping it to 32 000 characters", async () => {
     const agent = await t.agent({ name: "Long", harness: claude.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(claude, ref.threadId, "go", fakeScripts.reply("Went."));
-    // The secret straddles the cut at 8000.
-    claude.script(fakeScripts.reply(`${"n".repeat(7990)}${SECRET}${"m".repeat(20_000)}`));
+    // The secret straddles the cut at 32 000.
+    claude.script(fakeScripts.reply(`${"n".repeat(31_990)}${SECRET}${"m".repeat(20_000)}`));
     const result = await switchTo(ref.threadId, cursor);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
     const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
-    expect(summary.length).toBeLessThanOrEqual(8000);
-    expect(summary.startsWith("n".repeat(7990))).toBe(true);
+    expect(summary.length).toBeLessThanOrEqual(32_000);
+    expect(summary.startsWith("n".repeat(31_990))).toBe(true);
     expect(summary).not.toContain(SECRET.slice(0, 9));
   });
 
@@ -359,9 +359,9 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect(summary.startsWith(`It started from this earlier note:\nold [redacted] eee`)).toBe(true);
     expect(summary).not.toContain(SECRET);
     expect(summary).toMatch(/earlier items left out/);
-    // 8000 for the earlier note, 32 000 for the record, and the two headings.
+    // 32 000 for the earlier note, 32 000 for the record, and the two headings.
     expect(summary.length).toBeGreaterThan(32_000);
-    expect(summary.length).toBeLessThanOrEqual(8000 + 32_000 + 100);
+    expect(summary.length).toBeLessThanOrEqual(32_000 + 32_000 + 100);
   });
 
   it("two switches at once ask the old agent once", async () => {

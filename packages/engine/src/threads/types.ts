@@ -296,6 +296,8 @@ export interface NextSegment {
     pickedBy: Session["pickedBy"];
     pickReason: string | null;
   };
+  /** The divider's record for the new segment (`SegmentStart.compactionCard`): a compaction's numbers and notice. */
+  compactionCard?: Record<string, unknown>;
   /** Compaction: carry the folder whatever its state. Nothing is ever lost to a compaction. */
   keepWork?: boolean;
   /**
