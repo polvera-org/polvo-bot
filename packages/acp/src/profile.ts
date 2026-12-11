@@ -237,7 +237,18 @@ export interface AcpProfile {
    * The agent compacted its own context, read from a `usage_update`; null when the update says no
    * such thing. Only with capability `compaction: "self"`: the base then emits `compacted`.
    */
-  compaction?(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null;
+  compaction?(update: Record<string, unknown>): {
+    trigger: "auto" | "manual";
+    preTokens?: number;
+    postTokens?: number;
+    postTokensEstimated?: boolean;
+  } | null;
+  /**
+   * The size after a compaction that `compaction_update` reports comes from a `usage_update` the
+   * agent computes itself, not from the provider (Codex: `recompute_token_usage()`): the
+   * `compacted` event then says `postTokensEstimated`. Absent = false.
+   */
+  compactionPostEstimated?: boolean;
   /**
    * Why a turn that did not end by itself stopped, from the `session/prompt` answer (a stop reason
    * other than `end_turn` and `cancelled`), for the owner; null for the agent's text so far. It

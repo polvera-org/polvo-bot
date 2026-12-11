@@ -183,7 +183,7 @@ describe("run events", () => {
       files: 30,
       lines: 1200,
     },
-    { type: "context.compacted", trigger: "auto", preTokens: 190_000 },
+    { type: "context.compacted", trigger: "auto", preTokens: 190_000, postTokens: 31_000, postTokensEstimated: true },
     {
       type: "usage",
       turns: 1,

@@ -21,7 +21,16 @@ import {
 } from "../src/harness/index.js";
 import { dropPrivileges, spawnHarness } from "../src/harness/local/index.js";
 import { probeChildCaps } from "../src/harness/proc.js";
-import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
+import {
+  buildSummaryPrompt,
+  compactRequest,
+  harnessCapabilitiesSchema,
+  harnessEventSchema,
+  isAuxiliaryPurpose,
+  SUMMARY_PROMPT,
+  summaryRequest,
+  type RunRequest,
+} from "../src/index.js";
 import {
   FAKE_CLI_PATH,
   collectRun,
@@ -800,5 +809,92 @@ describe("summaryRequest", () => {
     expect(s.limits.maxTurns).toBeLessThanOrEqual(4);
     expect(s.limits.timeoutMs).toBeLessThanOrEqual(5 * 60_000);
     expect(s.env).toBe(req.env);
+  });
+});
+
+describe("compactRequest", () => {
+  it("asks the harness to compact: a bare /compact, read-only, unframed, no tools", () => {
+    const req = tempRunRequest({
+      conversationId: "conv-1",
+      context: "the time is now",
+      autonomy: true,
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["a"] },
+      network: true,
+      limits: { ...tempRunRequest().limits, timeoutMs: 3_600_000, idleTimeoutMs: 900_000, maxTurns: 50 },
+    });
+    made.push(req);
+    const c = compactRequest(req);
+    expect(c).toMatchObject({
+      purpose: "compact",
+      prompt: "/compact",
+      conversationId: "conv-1",
+      autonomy: false,
+      permission: "read",
+      mcp: null,
+      network: false,
+      skills: [],
+      attachments: [],
+    });
+    expect(c.context).toBeUndefined();
+    expect(c.limits).toMatchObject({ timeoutMs: 5 * 60_000, idleTimeoutMs: 2 * 60_000, maxTurns: 4 });
+  });
+
+  it("is an auxiliary purpose, like a summary; a turn is not", () => {
+    expect(isAuxiliaryPurpose("compact")).toBe(true);
+    expect(isAuxiliaryPurpose("summary")).toBe(true);
+    expect(isAuxiliaryPurpose("turn")).toBe(false);
+    expect(isAuxiliaryPurpose(undefined)).toBe(false);
+  });
+});
+
+describe("buildSummaryPrompt", () => {
+  const SECTIONS = [
+    "## Goal & requirements",
+    "## Decisions & dead ends",
+    "## Files",
+    "## Commands, tests & checks",
+    "## Current state",
+    "## Progress",
+    "## Standing instructions",
+  ];
+
+  it("has the seven sections in order, 520\u2013680 words by default, and the closing line", () => {
+    const p = buildSummaryPrompt();
+    const at = SECTIONS.map((h) => p.indexOf(h));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(p).toContain("520\u2013680 words");
+    expect(p.endsWith("Reply with the note only. Do not call tools. Do not change files.")).toBe(true);
+    expect(p).not.toMatch(/earlier summary/);
+    expect(SUMMARY_PROMPT).toBe(p);
+  });
+
+  it("scales the words and merges into an earlier summary when there is one", () => {
+    const p = buildSummaryPrompt({ targetWordsLow: 2_080, targetWordsHigh: 2_720, hasEarlierSummary: true });
+    expect(p).toContain("2080\u20132720 words");
+    expect(p).toMatch(/earlier summary. Merge the new work into it/);
+    expect(p.endsWith("Do not change files.")).toBe(true);
+  });
+});
+
+describe("compaction schemas", () => {
+  it("accepts postTokens and postTokensEstimated on a compacted event, and nothing else extra", () => {
+    const ok = { kind: "compacted", trigger: "manual", preTokens: 9112, postTokens: 620, postTokensEstimated: true };
+    expect(harnessEventSchema.safeParse(ok).success).toBe(true);
+    expect(harnessEventSchema.safeParse({ ...ok, postTokens: -1 }).success).toBe(false);
+    expect(harnessEventSchema.safeParse({ ...ok, postTokensEstimated: "yes" }).success).toBe(false);
+    expect(harnessEventSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
+  });
+
+  it("accepts manualCompact and compactionDropDetect on capabilities", () => {
+    const caps = {
+      resume: true, tools: true, cost: "exact", usage: true, textDeltas: true, images: true,
+      hardBudget: false, toolCallHoldMs: 1000, contextUsage: true, compaction: "self",
+    };
+    expect(harnessCapabilitiesSchema.safeParse(caps).success).toBe(true);
+    expect(
+      harnessCapabilitiesSchema.safeParse({ ...caps, manualCompact: true, compactionDropDetect: true }).success,
+    ).toBe(true);
+    expect(harnessCapabilitiesSchema.safeParse({ ...caps, manualCompact: 1 }).success).toBe(false);
   });
 });
