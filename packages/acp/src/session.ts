@@ -7,13 +7,14 @@
 // name of it, per the profile's `sameModel`). Anything else ends the run before the prompt is
 // sent. A forbidden or other mode reported later in the turn kills the agent. Nothing here sees a process, a pid or a file: only the transport.
 import { isRecord } from "@polvo/base";
-import type { HarnessEvent, RunRequest } from "@polvo/kernel";
+import { isAuxiliaryPurpose, type HarnessEvent, type RunRequest } from "@polvo/kernel";
 import { withRunContext, type HarnessTransport } from "@polvo/kernel/harness";
 
 import { answerPermission, unaskedCallProblem } from "./bridge.js";
 import { openConnection, type AcpConnection, type RpcResult } from "./connection.js";
 import {
   closeOpenTools,
+  flushCompaction,
   createEventState,
   failTool,
   mapUpdate,
@@ -80,6 +81,8 @@ export function promptText(
   profile?: Pick<AcpProfile, "attachmentsLine">,
   nonce?: string,
 ): string {
+  // A compaction is asked of the agent bare: a frame or a file list would not be the command.
+  if (req.purpose === "compact") return req.prompt;
   let message = req.prompt;
   if (req.attachments.length > 0) {
     const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
@@ -268,7 +271,12 @@ interface AgentFeatures {
 async function initialize(ctx: Ctx): Promise<AgentFeatures | null> {
   const r = await ctx.conn.call("initialize", {
     protocolVersion: ACP_PROTOCOL_VERSION,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientCapabilities: {
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      // Agents then report a compaction as `compaction_update` instead of a stand-in tool call.
+      session: { compaction: {} },
+    },
     clientInfo: { name: "polvo", version: "1" },
   }, SETUP_TIMEOUT_MS);
   if (!r.ok) {
@@ -290,7 +298,7 @@ async function initialize(ctx: Ctx): Promise<AgentFeatures | null> {
 
 function sessionParams(ctx: Ctx): Record<string, unknown> {
   const { req, profile, options, mode } = ctx;
-  const summary = req.purpose === "summary";
+  const summary = isAuxiliaryPurpose(req.purpose);
   const meta = profile.sessionMeta({ req, mode, options });
   // The skills folder `local.ts` wrote: the agent reads `.agents/skills` in each extra folder.
   const skills = acpSkillsRoot(req, profile);
@@ -407,7 +415,7 @@ function modelValueFor(ctx: Ctx, model: string): string {
 
 async function harden(ctx: Ctx): Promise<boolean> {
   const { req, profile } = ctx;
-  const edit = req.permission === "edit" && req.purpose !== "summary";
+  const edit = req.permission === "edit" && !isAuxiliaryPurpose(req.purpose);
   const wanted = edit ? profile.modes.edit : profile.modes.read;
   ctx.wanted = wanted;
   if (ctx.offered && !ctx.offered.includes(wanted)) return hardeningFailed(ctx, "permission mode");
@@ -439,6 +447,7 @@ async function harden(ctx: Ctx): Promise<boolean> {
 
 function finish(ctx: Ctx, result: Extract<HarnessEvent, { kind: "result" }>): void {
   for (const ev of closeOpenTools(ctx.state, ctx.profile)) ctx.emit(ev);
+  for (const ev of flushCompaction(ctx.state, ctx.profile, ctx.req)) ctx.emit(ev);
   const dropped = ctx.conn.dropped();
   if (dropped > 0)
     ctx.emit({ kind: "error", message: `${ctx.profile.name} sent ${dropped} lines polvo could not read; they were ignored.`, fatal: false });

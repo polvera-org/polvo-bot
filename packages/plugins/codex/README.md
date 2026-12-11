@@ -106,7 +106,8 @@ what was run for real is `docs/research/acp-spike-3.md`. Off by default (`defaul
 - **Cards.** Tool names by kind: `shell` (`command`), `edit` (`file_path`), `read` (`file_path`),
   `search` (`query`), `fetch` (`url`). The exec-policy amendment ("don't ask again") is never picked.
 - **Cost.** None reported (`cost: "none"`): the engine estimates. Models are unpriced. Compaction:
-  `engine`. No `untrusted` or `fork`. `autonomy`: yes, on the space's own sign-in (below).
+  `self` (`compaction_update`; its size after is the adapter's own recount, so `compacted` says
+  `postTokensEstimated`) and `manualCompact` (a bare `/compact` prompt). No `untrusted` or `fork`. `autonomy`: yes, on the space's own sign-in (below).
 - **Work without asking.** One switch, the agent's own "Work without asking"; there is no plugin
   setting for it (a leftover `ownLoginAutonomy` key in saved settings is ignored). Codex has no
   model-proxy route, so its sign-in (the space's ChatGPT login, or the API key) is in the run's

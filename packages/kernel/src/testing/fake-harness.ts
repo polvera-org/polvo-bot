@@ -242,10 +242,11 @@ export const fakeScripts = {
   compaction(o: { limitTokens?: number; reply?: string } = {}): FakeStep[] {
     const limit = o.limitTokens ?? 200_000;
     const pre = Math.round(limit * 0.96);
+    const post = Math.round(limit * 0.2);
     return [
       { emit: { kind: "context", usedTokens: pre, limitTokens: limit } },
-      { emit: { kind: "compacted", trigger: "auto", preTokens: pre } },
-      { emit: { kind: "context", usedTokens: Math.round(limit * 0.2), limitTokens: limit } },
+      { emit: { kind: "compacted", trigger: "auto", preTokens: pre, postTokens: post } },
+      { emit: { kind: "context", usedTokens: post, limitTokens: limit } },
       ...fakeScripts.reply(o.reply ?? "done after compaction"),
     ];
   },

@@ -198,6 +198,8 @@ interface Harness {
 | `toolCallHoldMs` | How long the proxy may hold one tool call before answering with a handle |
 | `contextUsage` | Emits `context` events |
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
+| `manualCompact?` | Optional. `true`: `harness.resume(compactRequest(req))` makes it compact its conversation in place (a bare `/compact`). Absent or `false`: the engine writes the summary itself |
+| `compactionDropDetect?` | Optional. `true`: it compacts by itself without a `compacted` event (Antigravity), so the engine looks for a sharp drop in `context.usedTokens` |
 | `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool, which is then listed for its runs. `false` or absent: it does not, and the tool is not listed |
 | `hostPrompts?` | Optional. `true`: the adapter answers its agent's own permission requests in the host, through the `RunPermissions` service (ACP). Independent of `permissionPrompt`: unless it also sets that, the MCP `permission` tool is neither listed nor served for its runs |
 | `untrusted?` | Optional. `true`: implements `RunRequest.profile: "untrusted"` (read/edit tools only, no shell, no app tools, no skills, no memory). Absent or `false`: refused for untrusted runs |
@@ -228,7 +230,7 @@ interface Harness {
 | `limits` | `timeoutMs`, `idleTimeoutMs`, `maxTurns`, `maxCostMicrousd`, `killGraceMs`. The engine enforces them; an adapter may also pass one to the CLI. Defaults in `DEFAULT_RUN_LIMITS` |
 | `priorCostMicrousd` | For a CLI whose reported cost is cumulative across resume |
 | `runAs` | `{ uid, gid }` or null (development only) |
-| `purpose` | `turn` (default) or `summary` |
+| `purpose` | `turn` (default), `summary` (`summaryRequest`) or `compact` (`compactRequest`: the prompt is a bare `/compact`, never framed; adapters treat it like a summary, `isAuxiliaryPurpose`) |
 | `fork?` | Resume only, for a harness with `capabilities.fork`: continue a copy of the conversation without changing the original |
 | `profile?` | `standard` (default) or `untrusted` (requires `capabilities.untrusted`) |
 | `modelProxy?` | `{ url, token }` or null: when set, the adapter points the CLI at the engine's model proxy |
@@ -255,7 +257,8 @@ type HarnessEvent =
       mode: "delta" | "total" }
   | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
   | { kind: "context"; usedTokens: number; limitTokens: number | null }    // tokens the conversation holds now
-  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }  // the CLI compacted itself
+  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number;
+      postTokens?: number; postTokensEstimated?: boolean }               // the CLI compacted itself
   | { kind: "result"; ok: boolean; text: string; stopReason: string; numTurns?: number; durationMs?: number }
   | { kind: "error"; message: string; fatal: boolean; retry?: false };     // retry false: a refusal a fresh attempt would meet again
 ```
@@ -600,7 +603,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `review.requested` | `reviewItemId`, `childId`, `childThreadId`, `title`, `kind: child_merge \| pull_request`, `reasons`, `files`, `lines` |
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
-| `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
+| `context.compacted` | `trigger: auto \| manual`, `preTokens?`, `postTokens?`, `postTokensEstimated?` |
 | `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
@@ -649,6 +652,10 @@ A segment can begin with no run yet (the owner types `/new` and nothing else), s
 2. The summary is the `text` of that run's `result` event. Its cost is real and is recorded.
 3. `Sessions.startSegment(space, threadId, { reason: "compact", summary })`.
 4. The next run starts with `conversationId: null` and the summary in `context`. Its log has `segment.started` with `reason: "compact"`.
+
+`SUMMARY_PROMPT` is `buildSummaryPrompt()`: seven fixed sections (goal, decisions, files, commands, current state, progress, standing instructions), its word range set by `targetWordsLow` / `targetWordsHigh`, and an instruction to merge into an earlier summary when `hasEarlierSummary`.
+
+A harness with `manualCompact` can be asked to compact in place instead: `harness.resume(compactRequest(req))` is a `purpose: "compact"` run with the prompt `/compact`, no context frame, read-only, no tools. Its `compacted` event carries `preTokens` and, when the harness says, `postTokens` (`postTokensEstimated` when it is the harness's own estimate).
 
 A harness that cannot resume cannot be asked; the engine then writes the summary from the stored transcript. A harness with `compaction: "self"` needs none of this: the engine turns its `compacted` event into `context.compacted`.
 

@@ -52,7 +52,11 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   // agy gives up on an MCP call after 3 minutes (spike 3, O-5): answer with a handle well before.
   toolCallHoldMs: 110_000,
   contextUsage: true,
-  compaction: "engine",
+  // agy compacts by itself (about 512K tokens) and sends no `compaction_update` (antigravity-cli
+  // #1509): the engine sees the drop in `context.usedTokens`. A bare `/compact` also works.
+  compaction: "self",
+  manualCompact: true,
+  compactionDropDetect: true,
   // agy asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
   permissionPrompt: false,
   hostPrompts: true,

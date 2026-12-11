@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "@polvo/base";
 import type { HarnessEvent, Redactor, RunRequest } from "@polvo/kernel";
-import { collectRun, createFakeRedactor, createMemoryLogger, removeRunDirs, type MemoryLogger } from "@polvo/kernel/testing";
+import { collectRun, createFakeRedactor, createMemoryLogger, removeRunDirs, tempRunRequest, type MemoryLogger } from "@polvo/kernel/testing";
 
 import { ATTACHMENTS_LINE, createAcpHarness, promptText, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { FAKE_ACP_TURNS, fakeAcpRecord, fakeAcpRequest, permissionStep } from "../src/testing.js";
@@ -495,6 +495,89 @@ describe("opening", () => {
     expect(sent(req, "session/new")[0]).toMatchObject({ mcpServers: [] });
     expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "read-only" });
     expect(permissions.asked).toEqual([]);
+  });
+});
+
+describe("compaction", () => {
+  const SELF: AcpProfile = { ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "self" } };
+  const upd = (u: Record<string, unknown>) => ({ update: u });
+  const used = (n: number) => upd({ sessionUpdate: "usage_update", used: n, size: 200_000 });
+  const status = (s: string) => upd({ sessionUpdate: "compaction_update", compactionId: "c1", status: s });
+  async function runSelf(req: RunRequest) {
+    const h = createAcpHarness(SELF, testOptions());
+    return collectRun(await h.start(req));
+  }
+  const compactReq = (turn: unknown[], over: Partial<RunRequest> = {}) =>
+    fakeAcpRequest({
+      profile: SELF,
+      turn,
+      made,
+      request: { mcp: MCP, purpose: "compact", prompt: "/compact", permission: "read", context: "framed", ...over },
+    });
+
+  it("initialize declares the compaction capability beside fs and terminal", async () => {
+    const req = request();
+    await run(req);
+    const init = sent(req, "initialize")[0]!;
+    expect(init.clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      terminal: false,
+      session: { compaction: {} },
+    });
+  });
+
+  it("a compact run sends a bare /compact (no frame, no attachments), no MCP, the read mode", async () => {
+    const turn = [used(9_000), status("in_progress"), used(700), status("completed"), { stop: "end_turn" }];
+    const req = compactReq(turn, { attachments: [{ path: "a.png", mime: "image/png" }] });
+    const { events } = await runSelf(req);
+    expect(sent(req, "session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
+    expect(sent(req, "session/new")[0]).toMatchObject({ mcpServers: [] });
+    expect(sent(req, "session/set_mode")[0]).toMatchObject({ modeId: "read-only" });
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "manual", preTokens: 9_000, postTokens: 700 },
+    ]);
+  });
+
+  it("a turn's own compaction is auto, and a size that comes after completed is still paired", async () => {
+    const turn = [used(9_000), status("in_progress"), status("completed"), used(700), { stop: "end_turn" }];
+    const { events } = await runSelf(compactReq(turn, { purpose: "turn", prompt: "go", context: undefined }));
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "auto", preTokens: 9_000, postTokens: 700 },
+    ]);
+    const order = events.map((e) => e.kind);
+    expect(order.indexOf("compacted")).toBeLessThan(order.lastIndexOf("context"));
+  });
+
+  it("a completed compaction with no size after is still reported before the result", async () => {
+    const turn = [used(9_000), status("in_progress"), status("completed"), { stop: "end_turn" }];
+    const { events } = await runSelf(compactReq(turn));
+    const kinds = events.map((e) => e.kind);
+    expect(events.find((e) => e.kind === "compacted")).toEqual({ kind: "compacted", trigger: "manual", preTokens: 9_000 });
+    expect(kinds.indexOf("compacted")).toBeLessThan(kinds.indexOf("result"));
+  });
+
+  it("a failed compaction is a non-fatal error and the run still ends", async () => {
+    const turn = [used(9_000), status("in_progress"), status("failed"), { stop: "end_turn" }];
+    const { events } = await runSelf(compactReq(turn));
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([]);
+    expect(events.find((e) => e.kind === "error")).toMatchObject({ fatal: false });
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+  });
+
+  it("a compact run refuses every request unasked, like a summary run", async () => {
+    const permissions = fakePermissions();
+    const turn = [permissionStep({ toolCallId: "t1", kind: "read", title: "read a", expectOption: "reject-once" }), { stop: "end_turn" }];
+    const req = compactReq(turn);
+    const h = createAcpHarness(SELF, testOptions({ permissions }));
+    const { events } = await collectRun(await h.start(req));
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(permissions.asked).toEqual([]);
+  });
+
+  it("promptText of a compact run is the prompt alone", () => {
+    const req = tempRunRequest({ purpose: "compact", prompt: "/compact", context: "the time", attachments: [{ path: "a", mime: "text/plain" }] });
+    made.push(req);
+    expect(promptText(req)).toBe("/compact");
   });
 });
 

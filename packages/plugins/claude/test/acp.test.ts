@@ -48,7 +48,7 @@ import {
   NODE_BIN,
   type ClaudeAcpProfileOptions,
 } from "../src/acp.js";
-import { createClaudeAcpHarness, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
+import { createClaudeAcpHarness, staysOnCli, type ClaudeAcpHarnessOptions } from "../src/acp-harness.js";
 import { buildClaudeArgs, claudeRules, readableSkillsDirOf } from "../src/args.js";
 import { fixedAuth } from "../src/auth.js";
 import { CLAUDE_ATTACHMENTS_LINE, createClaudeHarness } from "../src/harness.js";
@@ -823,6 +823,16 @@ describe("the plugin's transport setting", () => {
     const off = await registered({ transport: "acp", permissionTool: false });
     expect(off.h.permissionToolFor?.({ ...base, fork: true, conversationId: "c-1" })).toBe(false);
     await off.dispose();
+  });
+
+  it("acp: manual compact is declared, and a compact run is served over acp as a bare /compact", async () => {
+    expect(harness().capabilities).toMatchObject({ compaction: "self", manualCompact: true });
+    const req = request({ request: { purpose: "compact", prompt: "/compact", permission: "read", context: "framed", mcp: null } });
+    expect(staysOnCli(req)).toBe(false);
+    const { events } = await run(harness(), req);
+    expect(events.at(-1)).toMatchObject({ kind: "result", ok: true });
+    const prompts = (fakeAcpRecord(req) as { method?: string; params?: unknown }[]).filter((m) => m.method === "session/prompt");
+    expect(prompts[0]!.params).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
   });
 
   it("cli: no per-run hook, the capability decides as before (review M2)", async () => {

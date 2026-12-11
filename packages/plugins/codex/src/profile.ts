@@ -70,7 +70,10 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   hardBudget: false,
   toolCallHoldMs: CODEX_TOOL_CALL_HOLD_MS,
   contextUsage: true,
-  compaction: "engine",
+  // `compaction_update` from the adapter (`@polvo/acp` declares the client capability), and a
+  // bare `/compact` prompt makes the adapter start a compaction (`thread/compact/start`).
+  compaction: "self",
+  manualCompact: true,
   // Codex asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
   permissionPrompt: false,
   hostPrompts: true,
@@ -361,6 +364,9 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
     // (`shell_environment_policy`): a granted OpenAI key is not offered to Codex runs (#394).
     reservedEnv: [...CODEX_RESERVED_ENV],
     capabilities: { ...CODEX_CAPABILITIES },
+    // Its `usage_update` after a compaction is its own recount (`recompute_token_usage()`); the
+    // provider's exact count comes with the next turn.
+    compactionPostEstimated: true,
     models: CODEX_MODELS,
     probeBin: CODEX_ADAPTER_BIN,
     launch: (i) => launch(o, i),

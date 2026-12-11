@@ -288,6 +288,8 @@ function mapSystem(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
   }
   if (msg.subtype === "compact_boundary") {
     const meta = obj(msg.compact_metadata) ?? {};
+    const post =
+      typeof meta.post_tokens === "number" ? Math.max(0, Math.round(meta.post_tokens)) : null;
     const out: HarnessEvent[] = [
       {
         kind: "compacted",
@@ -295,14 +297,12 @@ function mapSystem(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
         ...(typeof meta.pre_tokens === "number"
           ? { preTokens: Math.max(0, Math.round(meta.pre_tokens)) }
           : {}),
+        // The CLI counts it: exact, not an estimate.
+        ...(post !== null ? { postTokens: post } : {}),
       },
     ];
-    if (typeof meta.post_tokens === "number")
-      out.push({
-        kind: "context",
-        usedTokens: Math.max(0, Math.round(meta.post_tokens)),
-        limitTokens: state.contextLimit,
-      });
+    if (post !== null)
+      out.push({ kind: "context", usedTokens: post, limitTokens: state.contextLimit });
     return out;
   }
   if (msg.subtype === "status" && msg.compact_result === "failed") {

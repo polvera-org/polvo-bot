@@ -102,6 +102,7 @@ describe("pi harness: capabilities", () => {
       toolCallHoldMs: 45_000,
       contextUsage: true,
       compaction: "self",
+      manualCompact: true,
       permissionPrompt: false,
       hostPrompts: true,
       untrusted: false,

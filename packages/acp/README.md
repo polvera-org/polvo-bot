@@ -209,6 +209,12 @@ anything spawned, never retried. The health check is not a run and never asks it
   and `cancelled`, as the failed result's text instead of the agent's text so far.
   `profile.compaction(update)` (optional, capability `compaction: "self"`): a `usage_update` that
   reports the agent compacting its own context is a `compacted` event, before its `context`.
+  `compaction_update` (`initialize` declares `session.compaction`): `in_progress` notes the size
+  before (the last `usage_update`), the `usage_update` next to `completed` (before it for Codex,
+  after for Claude) is the size after, and `compacted` comes once both are known, or at the end of
+  the turn without the size after. `failed` and `cancelled` are a non-fatal error.
+  `profile.compactionPostEstimated`: that size is the agent's own recount, so `compacted` says
+  `postTokensEstimated`. A `purpose: "compact"` run sends the bare prompt (`/compact`), no frame.
 - `profile.homes(req)`: `perRun` folders (inside `req.runDir`, removed by cleanup) and `make`
   folders (inside `req.stateDir` or `req.runDir`, kept) end with mode 2770, group the run's.
   Every folder made above one is 2750 (the run's group enters, never writes). Each folder is made

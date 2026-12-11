@@ -69,9 +69,11 @@ resets it to agy's default); one `session/prompt`.
   `permission: "read"` is refused before agy starts (`ANTIGRAVITY_NO_READ_ONLY`, never retried),
   and the health line says so. The harness reports `capabilities.unaskedWrites`, so the engine
   asks agy no conversation summary or hand-over (it uses the transcript instead). The one ask it
-  makes is the commit and pull request writeup: a summary run with `permission: "edit"`, which
-  starts (`purpose: "summary"`: no polvo tools, no skills, the `default` mode), and whose every
-  request is refused without a card, whatever `approvals` says. The engine compares the folder
+  makes is the commit and pull request writeup, and a manual compaction: a `summary` or `compact`
+  run with `permission: "edit"`, which starts (no polvo tools, no skills, the `default` mode; a
+  compact run sends a bare `/compact`), and whose every request is refused without a card,
+  whatever `approvals` says. A file change (edit, delete, move) agy reports during such a run
+  ends it at once; a command is only refused. The engine compares the folder
   before and after it and puts back what it changed (the engine README, `runs.ask`).
 - **Unasked changes are watched** (the profile's `unaskedWrites`): a reported file change (edit,
   delete, move) whose path (`Path`, locations or diff) names `.agents` or `.gemini/config.json`
@@ -198,7 +200,8 @@ asking when the engine's gate says yes, see below; otherwise it asks), and the b
 
 Capabilities: resume, tools, usage, text deltas, context usage, extra folders, host-answered prompts
 (`hostPrompts`; no MCP `permission` tool);
-cost `none`, compaction `engine`, no images, no hard budget. No `untrusted` or `fork`.
+cost `none`, compaction `self` with `manualCompact` and `compactionDropDetect` (agy compacts by
+itself and sends no `compaction_update`: the engine watches `context.usedTokens` for a drop), no images, no hard budget. No `untrusted` or `fork`.
 `autonomy`: yes, on the space's own sign-in.
 
 **Work without asking.** One switch, the agent's own "Work without asking"; there is no plugin

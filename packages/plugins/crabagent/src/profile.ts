@@ -391,11 +391,19 @@ const sandcrabOf = (value: Record<string, unknown>): Record<string, unknown> =>
   isRecord(value._meta) && isRecord(value._meta.sandcrab) ? value._meta.sandcrab : {};
 
 /** A compaction crabagent reports in a `usage_update` (`reason`: `auto`, `manual` or `overflow`). */
-export function crabagentCompaction(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null {
+export function crabagentCompaction(
+  update: Record<string, unknown>,
+): { trigger: "auto" | "manual"; preTokens?: number; postTokens?: number; postTokensEstimated?: boolean } | null {
   const c = sandcrabOf(update).compaction;
   if (!isRecord(c)) return null;
   const pre = typeof c.tokensBefore === "number" && Number.isFinite(c.tokensBefore) && c.tokensBefore >= 0 ? Math.round(c.tokensBefore) : null;
-  return { trigger: c.reason === "manual" ? "manual" : "auto", ...(pre !== null ? { preTokens: pre } : {}) };
+  const post = typeof c.tokensAfter === "number" && Number.isFinite(c.tokensAfter) && c.tokensAfter >= 0 ? Math.round(c.tokensAfter) : null;
+  return {
+    trigger: c.reason === "manual" ? "manual" : "auto",
+    ...(pre !== null ? { preTokens: pre } : {}),
+    // crabagent counts the size after itself, before the provider has seen the summary.
+    ...(post !== null ? { postTokens: post, postTokensEstimated: true } : {}),
+  };
 }
 
 export const STOPPED_AT_REQUESTS = "crabagent stopped this turn at its limit of model requests. Say continue to go on.";

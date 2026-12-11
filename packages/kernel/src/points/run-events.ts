@@ -327,6 +327,8 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     type: z.literal("context.compacted"),
     trigger: z.enum(["auto", "manual"]),
     preTokens: count.optional(),
+    postTokens: count.optional(),
+    postTokensEstimated: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal("notice"),
