@@ -271,11 +271,41 @@ describe("codex requests", () => {
   });
 });
 
+describe("codex compaction", () => {
+  const used = (n: number) => ({ update: { sessionUpdate: "usage_update", used: n, size: 272_000 } });
+  const status = (s: string) => ({ update: { sessionUpdate: "compaction_update", compactionId: "c1", status: s } });
+
+  it("a manual /compact: the recount before completed is the size after, marked estimated", async () => {
+    const req = request({
+      request: { purpose: "compact", prompt: "/compact", permission: "read", mcp: null, context: "framed" },
+      turn: [used(180_000), status("in_progress"), used(14_000), status("completed"), { stop: "end_turn" }],
+    });
+    const { events } = await run(harness(), req);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "manual", preTokens: 180_000, postTokens: 14_000, postTokensEstimated: true },
+    ]);
+    expect(sent(req, "session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
+    expect(sent(req, "initialize")[0]).toMatchObject({ clientCapabilities: { session: { compaction: {} } } });
+  });
+
+  it("an automatic compaction in a turn is auto", async () => {
+    const req = request({ turn: [used(250_000), status("in_progress"), used(20_000), status("completed"), say("Done."), { stop: "end_turn" }] });
+    const { events } = await run(harness(), req);
+    expect(events.find((e) => e.kind === "compacted")).toEqual({
+      kind: "compacted",
+      trigger: "auto",
+      preTokens: 250_000,
+      postTokens: 20_000,
+      postTokensEstimated: true,
+    });
+  });
+});
+
 describe("the codex harness", () => {
-  it("declares no untrusted or fork, autonomy (on the space's own sign-in), engine compaction and no cost", () => {
+  it("declares no untrusted or fork, autonomy (on the space's own sign-in), self compaction, manual compact and no cost", () => {
     const h = harness();
     // Asks through the bridge; never offered the MCP `permission` tool (review M2).
-    expect(h.capabilities).toMatchObject({ cost: "none", compaction: "engine", permissionPrompt: false, hostPrompts: true, extraDirs: true });
+    expect(h.capabilities).toMatchObject({ cost: "none", compaction: "self", manualCompact: true, permissionPrompt: false, hostPrompts: true, extraDirs: true });
     expect(h.capabilities.untrusted).toBeUndefined();
     expect(h.capabilities.fork).toBeUndefined();
     expect(h.capabilities.autonomy).toBe(true);
