@@ -288,6 +288,13 @@
       "when": 1795484547246,
       "tag": "0040_change_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795484607246,
+      "tag": "0041_agent_prompt_versions",
+      "breakpoints": true
     }
   ]
 }

@@ -250,3 +250,7 @@ export const CHANGE_PROPOSAL_KINDS = ["skill", "agent_prompt", "automation"] as 
 export const CHANGE_PROPOSAL_STATES = ["open", "approved", "changes_requested", "rejected", "withdrawn"] as const;
 export type ChangeProposalKind = typeof CHANGE_PROPOSAL_KINDS[number];
 export type ChangeProposalState = typeof CHANGE_PROPOSAL_STATES[number];
+
+/** Where a saved system prompt came from: the first snapshot, an owner edit, an approved proposal or a rollback. */
+export const PROMPT_VERSION_SOURCES = ["initial", "owner", "proposal", "rollback"] as const;
+export type PromptVersionSource = (typeof PROMPT_VERSION_SOURCES)[number];

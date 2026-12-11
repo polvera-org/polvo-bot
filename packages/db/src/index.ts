@@ -29,6 +29,7 @@ import * as permissionRules from "./repos/permission-rules.js";
 import * as orchestration from "./repos/orchestration.js";
 import * as review from "./repos/review.js";
 import * as changeProposals from "./repos/change-proposals.js";
+import * as promptVersions from "./repos/prompt-versions.js";
 import * as proposals from "./repos/proposals.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
@@ -509,3 +510,7 @@ export const {
 } = spaceFns(changeProposals);
 export type { ChangeProposal } from "./repos/change-proposals.js";
 export const { submitChangeProposal } = spaceTxFns(changeProposals);
+
+export const { listPromptVersions, getPromptVersion } = spaceFns(promptVersions);
+export { promptHash } from "./repos/prompt-versions.js";
+export type { PromptVersion, PromptVersionInput } from "./repos/prompt-versions.js";
