@@ -24,7 +24,7 @@ import {
   startStep,
   writeHandoff,
   type StartHandoff,
-} from "../src/routes/auth/start";
+} from "../src/routes/auth/startFlow";
 import {
   FIRST_LOOKS,
   NAME_IDEAS,
