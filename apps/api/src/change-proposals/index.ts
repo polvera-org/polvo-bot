@@ -6,13 +6,13 @@ import { proposalDecisions } from "./service.js";
 import { proposalTools } from "./tools.js";
 
 export function createChangeProposals(
-  deps: Pick<ApiDeps, "engine" | "kernel" | "log">,
+  deps: Pick<ApiDeps, "engine" | "kernel" | "log" | "redactor">,
   handlers: ChangeProposalHandler<ChangeProposalKind>[] = [],
 ) {
   const service = proposalDecisions(deps, handlers);
   return {
     ...service,
-    queueSource: changeProposalSource(service),
+    queueSource: changeProposalSource(service, handlers),
     extension: proposalTools(
       service,
       handlers.flatMap((h) => h.tools),

@@ -26,5 +26,20 @@ export interface ChangeProposalHandler<K extends ChangeProposalKind> {
     payload: ProposalPayload<K>,
     by: { userId: string },
   ): Promise<{ targetId: string; appliedVersion: string }>;
+  /** The queue entry's question, when it depends on what is proposed. Default: "Apply this change?". */
+  asks?: (
+    space: SpaceRef,
+    proposal: { targetId: string | null; payload: ProposalPayload<K> },
+  ) => Promise<string>;
   tools: HostTool[];
+}
+
+/**
+ * A handler of one kind, as the service holds it (a list over every kind). Sound because the
+ * service parses a payload with its own kind's schema before it hands it to that kind's handler.
+ */
+export function registered<K extends ChangeProposalKind>(
+  handler: ChangeProposalHandler<K>,
+): ChangeProposalHandler<ChangeProposalKind> {
+  return handler as unknown as ChangeProposalHandler<ChangeProposalKind>;
 }

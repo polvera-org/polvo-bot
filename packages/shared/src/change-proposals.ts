@@ -77,6 +77,8 @@ const detail = changeProposalSummarySchema.extend({
   beforeSnapshot: z.json().nullable(),
   drifted: z.boolean(),
   targetMissing: z.boolean(),
+  /** Some text of the proposal was masked (it looked like a secret): it cannot be approved. */
+  redacted: z.boolean(),
   summaryLines: z.array(z.string()),
 });
 export const changeProposalDetailSchema = z.discriminatedUnion("kind", [
