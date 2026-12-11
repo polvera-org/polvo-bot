@@ -200,8 +200,10 @@ function contextWindowOf(session: Rec): number | null {
   return typeof w === "number" && Number.isInteger(w) && w > 0 ? w : null;
 }
 
-/** A `compact` run: pi's own command, never a prompt; it emits the events that end it (none if pi went away).
- * The gate stays shut: it asks pi for nothing else. */
+/**
+ * A `compact` run: pi's own command, never a prompt; it emits the events that end it (none if pi
+ * went away). The gate stays shut: it asks pi for nothing else.
+ */
 async function compactRun(
   calls: ReturnType<typeof createCalls>,
   session: Rec,
@@ -270,6 +272,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
 
   const write = (rec: Rec) => transport?.write(JSON.stringify(rec));
   const calls = createCalls(write);
+  const guarded = (e: HarnessEvent) => failed || cancelled || emit(e);
 
   function fatal(message: string, o2: { retry?: boolean; kill?: boolean } = {}): void {
     if (failed || cancelled) return;
@@ -388,13 +391,11 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
   async function run(): Promise<void> {
     const setupMs = o.setupTimeoutMs ?? SETUP_TIMEOUT_MS;
     const st = await calls.call("get_state", {}, setupMs);
-    // A fatal error or a cancel read while waiting ends the run here: the kill is asynchronous,
-    // and lines pi already wrote (get_state's answer among them) keep arriving after it.
+    // A fatal error or a cancel read while waiting ends the run here (the kill is asynchronous).
     if (failed || cancelled) return;
     if (!st.ok) return setupFailed("did not start", st);
     if (!openSession(st.data) || failed || cancelled) return;
-    if (req.purpose === "compact")
-      return compactRun(calls, st.data, state, req.limits.timeoutMs, (e) => failed || cancelled || emit(e));
+    if (req.purpose === "compact") return compactRun(calls, st.data, state, req.limits.timeoutMs, guarded);
     ready = true;
     const images = o.images.length ? { images: o.images } : {};
     const p = await calls.call("prompt", { message: o.message, ...images }, setupMs);
