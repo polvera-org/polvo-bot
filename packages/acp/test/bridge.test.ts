@@ -961,7 +961,7 @@ describe("a file change's target, resolved", () => {
   mkdirSync(join(work, "docs", "sub"));
   symlinkSync(join(work, "docs", "sub"), join(work, "deep"));
   chmodSync(join(work, "shut"), 0o000);
-  const at = { workdir: work, home, autonomy: true };
+  const at = { workdir: work, home, env: { HOME: home }, autonomy: true };
   const write = (path: string, content = "{}") => ({
     toolCallId: "w1",
     kind: "edit",

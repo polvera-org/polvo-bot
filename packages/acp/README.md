@@ -147,10 +147,21 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    tools saved) that a `read` call may name, one file, and only when the path lands in one of them
    with every link followed (a link out, a `..` out, any other file of the run's folder is refused).
    A `search`, and any command, whatever it is, stay refused where they name the run's folder: a
-   shell's own reading (options that follow links, expansions, `cd`) cannot be judged by its words;
+   shell's own reading (options that follow links, expansions, `cd`) cannot be judged by its words. Before
+   that, the path words of an `execute` call are placed (#556, `placedWords`, read loosely: cut at
+   spaces and operators, single-quoted text literal): a leading `~`, `$HOME` or `${HOME}` is the
+   run's HOME (the profile's `homes().env.HOME`, else the request's env or `home`) and a relative
+   word is from the folder the line is in (`req.workdir`, then where each `cd` or `pushd` whose target
+   can be placed went; `git -C x`, `env -C x`/`--chdir`, `tar --directory`/`-C`, `--git-dir` and
+   `--work-tree` move only their own command), folded; one that lands in the run's folder is
+   refused. A glob word is judged by its literal directory (`src/*.ts`: `src/`), refused when that
+   is inside the run's folder and unplaceable when it is the folder or above it. A path word that
+   cannot be placed is a card when the owner is asked, and refused when the run works without
+   asking: any other `$`, a backquote, `$(…)/`, `~name`, a `~` past its start, such a glob, or a
+   relative word after a `popd` or a `cd` whose target cannot be placed;
 5. any request but an `execute` call whose path lands in a control file or the run's folder once
    resolved → reject (#446, `landsAt`; not a `read` of a `readableInRun` folder, see 4): each path is resolved against `req.workdir` (`~` against
-   `req.home`) part by part as the kernel opens it, every link followed (the last one too, so a
+   the run's HOME, as above; a path with a `$` is refused as unfollowable) part by part as the kernel opens it, every link followed (the last one too, so a
    write to a link that points into the folder counts; a link before a `..` first), and what does
    not exist yet kept as written until a `..` steps back to a folder that does. The path is also
    read with its `..` folded first, as a tool that cleans the string before it opens the file
@@ -199,6 +210,14 @@ order above checks them.
 A profile may refuse a run for a reason of its own (`profile.runRefusal(req)`, crabagent: a
 provider key beside its tools): on start, resume and prepare, before the sign-in is lent and
 anything spawned, never retried. The health check is not a run and never asks it.
+
+### Known limits of the command check
+
+The guard reads the text of a command, so it is not a hard wall: the run user and the sandbox are.
+It does not cover `CDPATH`, links the agent creates itself, `find -exec`/`-execdir` or `xargs`
+started from a folder above the run's, and a `bash -c` script in double quotes (the script is read
+as ordinary words, not as a second shell line). On Antigravity, the sign-in token in the run's
+folder is the user's own credential; the other providers' keys are proxied and never on disk.
 
 ## On the host (`local.ts`)
 

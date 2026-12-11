@@ -15,6 +15,7 @@ import { isRecord } from "@polvo/base";
 import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
+import { COMMAND_KEY, SHELL, placedWords } from "./placed.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
 import { argvOutsideText, readOnlyArgv, readOnlyCommand, wordsOutsideText } from "./read-only.js";
 import { SKILLS_IN_ROOT, acpSkillsRoot } from "./skills.js";
@@ -181,15 +182,10 @@ export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: T
   const paths = pathsOf(profile, view);
   const names = [...profile.controlFiles, ...ALWAYS_CONTROL];
   const hit = names.find((n) => paths.some((s) => namesPath(s, n)));
-  const landed = hit ?? landedIn(names, paths, req);
+  const landed = hit ?? landedIn(names, paths, { ...req, home: homeOf(profile, req) ?? req.home });
   if (landed === UNFOLLOWABLE) return `it went through ${UNFOLLOWABLE}`;
   return landed ? `it touched ${landed}, which can start programs` : null;
 }
-
-/** Keys of a command's raw input that hold the command it runs (Claude, Codex, crabagent; agy). */
-const COMMAND_KEY = /^(command|commandline)$/i;
-/** A shell run on one script: Codex's `["bash", "-lc", "<script>"]`. */
-const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
 
 /**
  * A command call whose command fields are read as words, not as text: the values of its command
@@ -263,10 +259,25 @@ function namesOnlyReadable(i: BridgeInput, texts: string[], roots: string[]): bo
   if (roots.length === 0) return false;
   const start = i.req.runDir;
   return texts.every((t) => {
-    for (let at = t.indexOf(start); at >= 0; at = t.indexOf(start, at + start.length)) if (!landsInAny(t.slice(at), roots, i.req)) return false;
+    for (let at = t.indexOf(start); at >= 0; at = t.indexOf(start, at + start.length)) if (!landsInAny(t.slice(at), roots, { ...i.req, home: runHome(i) ?? i.req.home })) return false;
     return true;
   });
 }
+
+/**
+ * The HOME a run's commands and file tools see: the profile's own (`homes`), else the request's env,
+ * else the request's `home`. Null when none says (a `~` then cannot be placed).
+ */
+function homeOf(profile: AcpProfile, req: RunRequest): string | null {
+  try {
+    return profile.homes(req).env.HOME ?? req.env?.HOME ?? req.home ?? null;
+  } catch {
+    // ignore: a profile that cannot say has no home to expand
+    return null;
+  }
+}
+
+const runHome = (i: BridgeInput): string | null => homeOf(i.profile, i.req);
 
 /** Kinds that change a file: their control-file check reads paths, not a title (#365). */
 const FILE_KINDS = new Set(["edit", "delete", "move"]);
@@ -294,6 +305,8 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
     skills.some((m) => !s.includes("\0") && !/\s/.test(s) && atOrInside(m, resolve(i.req.workdir, s)))
       ? ""
       : spellings.reduce((t, m) => t.split(m).join(""), s);
+  // A command's path words, placed (#556): one that lands in the run's folder is refused like the literal path.
+  if (placedWords(view, i.req.workdir, runHome(i), i.req.runDir).placed.some((p) => p.includes(i.req.runDir))) return "polvo's run folder";
   const skipped = (key: string, s: string): boolean =>
     key === TITLE ? pathsNamed || !!command?.title : !!command && COMMAND_KEY.test(key) && command.commands.has(s);
   for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
@@ -614,6 +627,8 @@ export function landedIn(
   const readable = req.readable ?? [];
   const inRun = (req.runReadable ?? []).flatMap((d) => [d, realOr(d)]);
   for (const s of new Set(paths)) {
+    // A path with a variable is whatever the tool expands it to: not followable.
+    if (s.includes("$")) return UNFOLLOWABLE;
     const p = followable(s);
     if (p === null) continue;
     for (const real of readingsOf(p, req.workdir, req.home)) {
@@ -657,7 +672,8 @@ function realOr(path: string): string {
  */
 function ownFoldersOnly(i: BridgeInput, view: ToolCallView, request: RunPermissionRequest): boolean {
   if (!ROOTED_KINDS.has(view.kind) || i.profile.appTool(view)) return false;
-  const { workdir, home } = i.req;
+  const { workdir } = i.req;
+  const home = runHome(i) ?? i.req.home;
   const roots = [i.req.memoryDir, i.req.knowledgeDir].filter((d): d is string => !!d);
   if (roots.length === 0) return false;
   const paths = rootedPaths(i, view, request);
@@ -674,7 +690,8 @@ function ownSkillsRead(i: BridgeInput, view: ToolCallView, request: RunPermissio
   const roots = skillsRead(i, view);
   const paths = rootedPaths(i, view, request);
   if (roots.length === 0 || i.profile.appTool(view) || paths === null || paths.length === 0 || paths.some((p) => p === "")) return false;
-  const { workdir, home } = i.req;
+  const { workdir } = i.req;
+  const home = runHome(i) ?? i.req.home;
   return paths.every((p) => readingsOf(p, workdir, home).every((at) => at !== null && roots.some((r) => atOrInside(r, at))));
 }
 
@@ -688,8 +705,12 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
     return { allow: false, message: "this run may read only, so it may not change files or run commands" };
   const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
+  // A path word with a variable, a glob or `$(…)` in it, or a relative one after a `cd`, cannot be placed:
+  // a card when asked, else refused.
+  if (placedWords(view, req.workdir, runHome(i), req.runDir).unplaced && unasked(req, i.options, profile))
+    return { allow: false, message: "a path in it has an expansion polvo cannot read" };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
-  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, home: runHome(i) ?? req.home, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   if (ownFoldersOnly(i, view, request) || ownSkillsRead(i, view, request)) return { allow: true, notice: false };
