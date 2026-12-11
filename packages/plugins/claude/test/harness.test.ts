@@ -432,7 +432,7 @@ describe("the process for recovery", () => {
 });
 
 describe("capabilities", () => {
-  it("compacts by itself and on request, over the cli and over acp", async () => {
+  it("compacts by itself and on request, over the cli and over acp", () => {
     expect(harness().capabilities).toMatchObject({ compaction: "self", manualCompact: true });
   });
 
