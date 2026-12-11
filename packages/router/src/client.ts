@@ -17,14 +17,20 @@ export interface ChatRequest {
   user: string;
   schemaName: string;
   schema: Record<string, unknown>;
+  provider?: { order: string[]; allow_fallbacks: boolean };
+  sessionId?: string;
+  reasoning?: { effort: "low" | "medium" | "high" };
+  temperature?: number | null;
   maxTokens: number;
   timeoutMs: number;
 }
 
 export type ChatFailure = "timeout" | "network" | "http" | "empty";
 
+export type ChatUsage = { promptTokens: number; completionTokens: number; cachedTokens: number };
+
 export type ChatResult =
-  | { ok: true; content: string; costMicrousd: number }
+  | { ok: true; content: string; costMicrousd: number; usage?: ChatUsage }
   | { ok: false; failure: ChatFailure; detail: string; costMicrousd: number };
 
 /** USD (float, as OpenRouter reports it) to integer micro-USD. */
@@ -49,7 +55,10 @@ export async function chat(r: ChatRequest): Promise<ChatResult> {
       { role: "system", content: r.system },
       { role: "user", content: r.user },
     ],
-    temperature: 0,
+    temperature: r.temperature === null ? undefined : (r.temperature ?? 0),
+    provider: r.provider,
+    session_id: r.sessionId,
+    reasoning: r.reasoning,
     max_tokens: r.maxTokens,
     response_format: {
       type: "json_schema",
@@ -90,7 +99,8 @@ export async function chat(r: ChatRequest): Promise<ChatResult> {
       if (typeof content !== "string" || content.trim() === "") {
         return { ok: false, failure: "empty", detail: "no message content", costMicrousd: cost };
       }
-      return { ok: true, content, costMicrousd: cost };
+      const usage = usageOf(json);
+      return { ok: true, content, costMicrousd: cost, ...(usage ? { usage } : {}) };
     })();
     const winner = await Promise.race([run, timedOut]);
     if (winner === "timeout") {
@@ -101,6 +111,18 @@ export async function chat(r: ChatRequest): Promise<ChatResult> {
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+function usageOf(json: unknown): ChatUsage | undefined {
+  const prompt = pick(json, ["usage", "prompt_tokens"]);
+  const completion = pick(json, ["usage", "completion_tokens"]);
+  const cached = pick(json, ["usage", "prompt_tokens_details", "cached_tokens"]);
+  if (!isTokenCount(prompt) || !isTokenCount(completion)) return undefined;
+  return { promptTokens: prompt, completionTokens: completion, cachedTokens: isTokenCount(cached) ? cached : 0 };
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function errName(e: unknown): string {
