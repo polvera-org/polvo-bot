@@ -12,7 +12,7 @@ export function createChangeProposals(
   const service = proposalDecisions(deps, handlers);
   return {
     ...service,
-    queueSource: changeProposalSource(service),
+    queueSource: changeProposalSource(service, handlers),
     extension: proposalTools(
       service,
       handlers.flatMap((h) => h.tools),

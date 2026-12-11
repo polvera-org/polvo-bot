@@ -624,3 +624,57 @@
   text-align: left;
   border-radius: calc(var(--polvo-radius-md) - 2px);
 }
+
+/* An automation proposal's steps: flat rows, a mark and the step's name; edited ones show their diff. */
+.review-automation {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.review-automation__steps,
+.review-automation__issues {
+  display: grid;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-automation__issues {
+  color: var(--polvo-text-muted);
+}
+.review-automation__step {
+  display: grid;
+  gap: var(--polvo-space-2);
+  padding-left: var(--polvo-space-3);
+  border-left: 3px solid var(--polvo-border);
+}
+.review-automation__step--added {
+  border-left-color: var(--polvo-success);
+}
+.review-automation__step--removed {
+  border-left-color: var(--polvo-danger);
+}
+.review-automation__step--changed {
+  border-left-color: var(--polvo-warning);
+}
+.review-automation__step--same {
+  color: var(--polvo-text-muted);
+}
+.review-automation__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.review-automation__step--removed .review-automation__name {
+  text-decoration: line-through;
+}
+.review-automation__mark {
+  font-family: var(--polvo-font-mono);
+}
+.review-automation__type,
+.review-automation__note {
+  margin: 0;
+  color: var(--polvo-text-muted);
+}

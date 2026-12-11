@@ -23,7 +23,12 @@ export function changeEntries(ctx: MockContext): QueueEntryDto[] {
       sourceId: r.id,
       kind: "change",
       title: r.title,
-      asks: "Apply this change?",
+      asks:
+        r.kind === "automation"
+          ? r.payload.enabled
+            ? "Approving saves this automation and switches it on."
+            : "Approving saves this automation (switched off)."
+          : "Apply this change?",
       from: {
         kind: "chat",
         label: "Proposed change",

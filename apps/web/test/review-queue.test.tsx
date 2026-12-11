@@ -674,12 +674,23 @@ describe("the rhythm", () => {
   });
 });
 
+/** The queue card of the proposal with this title (the mock space has more than one). */
+async function entryFor(title: RegExp) {
+  return waitFor(() => {
+    const found = screen
+      .getAllByTestId("review-entry")
+      .find((e) => within(e).queryByText(title) !== null);
+    expect(found).toBeDefined();
+    return found!;
+  });
+}
+
 describe("a change proposal", () => {
   it.each(["Approve", "Reject", "Request changes…"])("is decided with %s", async (action) => {
     const u = user();
     renderApp("/review", { spaceId: SPACE.mavu });
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));
-    const entry = await screen.findByTestId("review-entry");
+    const entry = await entryFor(/Clarify review instructions/);
     expect(
       await within(entry).findByText(/Review changes and report the test result/),
     ).toBeVisible();
@@ -697,13 +708,13 @@ describe("a change proposal", () => {
   it("says why a decision was refused, even from the note dialog", async () => {
     const u = user();
     const { server } = renderApp("/review", { spaceId: SPACE.mavu });
-    const rows = server.db.table<{ id: string; state: string }>("change_proposals");
+    const rows = server.db.table<{ id: string; state: string; kind: string }>("change_proposals");
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));
-    const entry = await screen.findByTestId("review-entry");
+    const entry = await entryFor(/Clarify review instructions/);
     await u.click(await within(entry).findByRole("button", { name: "Request changes…" }));
     const dialog = await screen.findByRole("dialog");
     // Decided elsewhere while the dialog was open.
-    const open = rows.all().find((r) => r.state === "open")!;
+    const open = rows.all().find((r) => r.state === "open" && r.kind === "agent_prompt")!;
     rows.update(open.id, { state: "rejected" });
     await u.type(within(dialog).getByRole("textbox"), "Give an example.");
     await u.click(within(dialog).getByRole("button", { name: "Send note" }));
@@ -717,10 +728,10 @@ describe("a change proposal", () => {
   it("closes the note dialog with Cancel, and keeps the proposal open", async () => {
     const u = user();
     const { server } = renderApp("/review", { spaceId: SPACE.mavu });
-    const rows = server.db.table<{ id: string; state: string }>("change_proposals");
-    const open = rows.all().find((r) => r.state === "open")!;
+    const rows = server.db.table<{ id: string; state: string; kind: string }>("change_proposals");
+    const open = rows.all().find((r) => r.state === "open" && r.kind === "agent_prompt")!;
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));
-    const entry = await screen.findByTestId("review-entry");
+    const entry = await entryFor(/Clarify review instructions/);
     await u.click(await within(entry).findByRole("button", { name: "Request changes…" }));
     const dialog = await screen.findByRole("dialog");
     await u.click(within(dialog).getByRole("button", { name: "Cancel" }));

@@ -6,12 +6,30 @@ import { refusalWords } from "../../lib/children";
 
 import { LineDiff } from "../../components/WritingHelp";
 import { canDiff, diffHunks } from "../../lib/diff";
+import { AutomationProposalDiff } from "./AutomationProposalDiff";
+
+function SummaryLines({ lines }: { lines: string[] }) {
+  return (
+    <ul>
+      {lines.map((line, i) => (
+        <li key={i}>{line}</li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * What the proposal would change. The React Compiler memoises it on the proposal, so typing a note
  * does not rerun the diff; a diff too large for `lineDiff` falls back to the plain payload.
  */
 function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
+  if (proposal.kind === "automation")
+    return (
+      <>
+        <SummaryLines lines={proposal.summaryLines} />
+        <AutomationProposalDiff proposal={proposal} />
+      </>
+    );
   const payload = JSON.stringify(proposal.payload, null, 2);
   let hunks: ReturnType<typeof diffHunks> = [];
   if (proposal.current !== null) {
@@ -23,11 +41,7 @@ function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
   }
   return (
     <>
-      <ul>
-        {proposal.summaryLines.map((line, i) => (
-          <li key={i}>{line}</li>
-        ))}
-      </ul>
+      <SummaryLines lines={proposal.summaryLines} />
       <div className="review-change-diff">
         {hunks.length ? (
           hunks.map((hunk, i) => <LineDiff key={i} lines={hunk} label="Proposed change" />)
