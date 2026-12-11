@@ -38,7 +38,7 @@ import {
   type SkillFile,
 } from "@polvo/acp";
 import { errorMessage, isCodedError } from "@polvo/base";
-import type { Logger, RunRequest } from "@polvo/kernel";
+import { isAuxiliaryPurpose, type Logger, type RunRequest } from "@polvo/kernel";
 
 import { PiError } from "./errors.js";
 import { GATE_FILE, gateExtensionSource } from "./gate-extension.js";
@@ -216,7 +216,7 @@ export function mcpJsonFor(mcp: NonNullable<RunRequest["mcp"]>): string {
 
 /** Whether the run gets the agent's skills: it has some and is neither a summary nor untrusted. */
 function hasSkills(req: Pick<RunRequest, "skills" | "purpose" | "profile">): boolean {
-  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted";
+  return req.skills.length > 0 && !isAuxiliaryPurpose(req.purpose) && req.profile !== "untrusted";
 }
 
 /** The skills as `<name>/SKILL.md` folders. Throws `PiError("bad_path")` on a file that escapes. */

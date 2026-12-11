@@ -23,7 +23,7 @@ import type { HarnessTransport } from "@polvo/kernel/harness";
 import { conversationIdOf } from "./files.js";
 import { GATE_TITLE, GATE_WHY_TITLE } from "./gate-extension.js";
 import { decidePiPermission, parseGateCall, type PiPermissionInput } from "./permissions.js";
-import { createPiStreamState, mapPiEvent } from "./stream.js";
+import { createPiStreamState, mapCompactionResult, mapPiEvent } from "./stream.js";
 
 /** How long `get_session_stats` may take once the run settled: the result waits for it. */
 export const STATS_TIMEOUT_MS = 5_000;
@@ -351,6 +351,28 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     emit(result);
   }
 
+  /**
+   * A `compact` run: pi's own `compact` command, never a prompt. The answer carries the same
+   * result as the `compaction_end` event; whichever comes first reports it, once. No
+   * `get_session_stats`: the size after is the one the compaction gave.
+   */
+  async function compact(session: Rec): Promise<void> {
+    state.manualCompact = true;
+    const window = isRecord(session.model) ? session.model.contextWindow : undefined;
+    if (typeof window === "number" && Number.isInteger(window) && window > 0) state.contextLimit = window;
+    const res = await calls.call("compact", {}, req.limits.timeoutMs);
+    ready = false;
+    if (failed || cancelled) return;
+    if (!res.ok) {
+      // pi went away: the kernel reports the exit.
+      if (res.kind === "closed") return;
+      emit({ kind: "result", ok: false, text: res.message, stopReason: "error", numTurns: 0 });
+      return;
+    }
+    if (!state.compactedEmitted) for (const ev of mapCompactionResult(res.data, "manual", state)) emit(ev);
+    emit({ kind: "result", ok: true, text: "", stopReason: "compacted", numTurns: 0 });
+  }
+
   async function run(): Promise<void> {
     const setupMs = o.setupTimeoutMs ?? SETUP_TIMEOUT_MS;
     const st = await calls.call("get_state", {}, setupMs);
@@ -360,6 +382,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (!st.ok) return setupFailed("did not start", st);
     if (!openSession(st.data) || failed || cancelled) return;
     ready = true;
+    if (req.purpose === "compact") return compact(st.data);
     const images = o.images.length ? { images: o.images } : {};
     const p = await calls.call("prompt", { message: o.message, ...images }, setupMs);
     if (failed || cancelled) return;
