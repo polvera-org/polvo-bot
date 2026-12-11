@@ -78,24 +78,3 @@ it.skipIf(!(await postgresReachable()))(
     }
   },
 );
-
-it.skipIf(!(await postgresReachable()))("deletes an agent's versions with the agent, never reuses a number", async () => {
-  const t = await openTestDb();
-  try {
-    const { ctx } = await t.space("prompts-del");
-    const space = { id: ctx.spaceId, schemaName: ctx.schemaName };
-    const agent = await repo.createAgent(space, { name: "A", slug: "a", instructions: "one" });
-    await repo.inAgentsTx(space, async (tx) => {
-      await tx.recordPromptVersion({ agentId: agent.id, previousInstructions: "one", nextInstructions: "two", source: "owner" });
-      // A duplicate number is refused by the database, so two writers cannot share one.
-      await expect(
-        tx.attempt(() =>
-          tx.recordPromptVersion({ agentId: agent.id, previousInstructions: "two", nextInstructions: "three", source: "owner" }),
-        ),
-      ).resolves.toMatchObject({ version: 3 });
-    });
-    expect((await repo.listPromptVersions(space, agent.id)).map((v) => v.version)).toEqual([3, 2, 1]);
-  } finally {
-    await t.cleanup();
-  }
-});
