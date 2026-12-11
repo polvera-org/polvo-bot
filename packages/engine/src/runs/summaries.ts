@@ -132,6 +132,7 @@ export function createSummaryOps(
         await getSession(space, sessionId),
       ];
       const earlierNote = session?.summary?.trim() ?? "";
+      const harness = session?.harness ? deps.registry(space.id).harness(session.harness) : undefined;
       const ask = askSession(space, sessionId, {
         prompt: summaryPromptFor(
           (await lastContextTokens(space, sessionId)) ??
@@ -139,7 +140,9 @@ export function createSummaryOps(
           earlierNote !== "",
         ),
         ref: `handover:${sessionId}`,
-        fork: true,
+        // A harness that writes unasked cannot be forked; it is asked in its own conversation,
+        // behind the folder guard (the owner is leaving it, so nothing of it is lost).
+        fork: harness?.capabilities.unaskedWrites === true ? "prefer" : true,
         timeoutMs: o.askMs,
         guard: "folder-unchanged",
       }).catch(() => null); // ignore: askSession logs its own failure; the record is the fallback
