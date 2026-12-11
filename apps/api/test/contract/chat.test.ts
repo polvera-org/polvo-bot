@@ -526,6 +526,8 @@ describe.skipIf(!reachable)("contract: chat", () => {
     if (last.kind !== "divider") throw new Error("no divider");
     expect(last.compaction?.tokensBefore).toBe(12_345);
     expect(last.compaction?.tokensAfter).toBeGreaterThan(0);
+    // The compaction's silent record is the divider's, never a bubble of its own.
+    expect(page.items.some((i) => i.kind === "message" && i.message.text === "")).toBe(false);
   });
 
   it("/clear (resetThread clear): earlier messages are hidden, clearedAt is set", async () => {
