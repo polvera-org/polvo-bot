@@ -150,7 +150,8 @@ export function proposalDecisions(
           const current = await h.readTarget(space, row.targetId);
           if (row.targetId !== null && !current)
             throw conflict("The target was deleted.", { reason: "target_missing" });
-          if ((current?.hash ?? null) !== (force ? reviewedHash : row.baseHash))
+          const expectedHash = force ? (reviewedHash ?? null) : row.baseHash;
+          if ((current?.hash ?? null) !== expectedHash)
             throw conflict("The target changed.", { reason: "target_changed", proposal: await detail(space, row) });
           if ((await detail(space, row)).redacted)
             throw conflict("Some text of this proposal is hidden, so it cannot be approved.", {
@@ -160,7 +161,7 @@ export function proposalDecisions(
           await h.validate(space, row.targetId, payload);
           patch = {
             ...patch,
-            ...(await h.apply(space, row.targetId, payload, { userId })),
+            ...(await h.apply(space, row.targetId, payload, { userId }, { id: row.id, reason: row.reason, expectedHash })),
             beforeSnapshot: current?.snapshot ?? null,
           };
         }

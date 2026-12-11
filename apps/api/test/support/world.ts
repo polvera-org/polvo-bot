@@ -52,6 +52,7 @@ import type { App } from "../../src/app.js";
 import { createChangeProposals } from "../../src/change-proposals/index.js";
 import type { ChangeProposalService } from "../../src/change-proposals/index.js";
 import { registered } from "../../src/change-proposals/types.js";
+import { agentPromptHandler } from "../../src/change-proposals/handlers/agent-prompt.js";
 import { automationHandler } from "../../src/change-proposals/handlers/automation.js";
 import { loadConfig } from "../../src/config.js";
 import type { ApiDeps } from "../../src/deps.js";
@@ -317,6 +318,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
 
   const opened: string[] = [];
   const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log, redactor }, [
+    registered(agentPromptHandler({ redactor, propose: (...args) => changeProposals.propose(...args) })),
     registered(
       automationHandler({ automations, redactor, propose: (...args) => changeProposals.propose(...args) }),
     ),
