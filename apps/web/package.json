@@ -15,6 +15,7 @@
   "dependencies": {
     "@elevenlabs/client": "1.38.0",
     "@phosphor-icons/react": "2.1.10",
+    "@polvo/base": "workspace:*",
     "@polvo/character": "workspace:*",
     "@polvo/shared": "workspace:*",
     "@polvo/ui": "workspace:*",

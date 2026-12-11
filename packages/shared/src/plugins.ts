@@ -380,3 +380,22 @@ export type HarnessSignInCodeInput = z.infer<typeof harnessSignInCodeInput>;
 /** `POST /plugins/:id/sign-in/cancel`. */
 export const harnessSignInCancelInput = z.object({ sessionId: z.string().uuid() });
 export type HarnessSignInCancelInput = z.infer<typeof harnessSignInCancelInput>;
+
+export const modelCatalogSchema = z.object({
+  available: z.boolean(),
+  items: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      price: z
+        .object({
+          inputMicrousdPerMTok: z.number().int().nonnegative(),
+          outputMicrousdPerMTok: z.number().int().nonnegative(),
+          cacheReadMicrousdPerMTok: z.number().int().nonnegative().optional(),
+          cacheWriteMicrousdPerMTok: z.number().int().nonnegative().optional(),
+        })
+        .optional(),
+    }),
+  ),
+});
+export type ModelCatalog = z.infer<typeof modelCatalogSchema>;

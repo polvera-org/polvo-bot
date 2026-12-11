@@ -133,7 +133,8 @@ describe("the launch", () => {
     const req = request({ profile, request: { model: "some-model" } });
     await run(req, { profile });
     const { env } = launched(req);
-    expect(env.CRABAGENT_PROVIDER).toBe(provider);
+    expect(env.CRABAGENT_PROVIDER).toBe(provider === "subq" ? "openai-compatible" : provider);
+    if (provider === "subq") expect(env.CRABAGENT_BASE_URL).toBe("https://api.subq.ai/v1");
     const keys = Object.entries(env).filter(([, v]) => v === API_KEY).map(([k]) => k);
     expect(keys).toEqual([CRABAGENT_KEY_ENV[provider]]);
     expect(env.CRABAGENT_API_KEY_ENV).toBeUndefined();
@@ -818,7 +819,7 @@ describe("the key under polvo's isolation (crabagent's tools in its own process)
   });
 
   it("the sentences say what to do", () => {
-    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode or Anthropic/);
+    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ or Anthropic/);
     expect(NO_MODEL_PROXY).toMatch(/model proxy/);
     // No token reaches the profile both when no key is saved and when the proxy is down: name both.
     expect(NO_MODEL_PROXY).toMatch(/no API key is saved on the crabagent plugin page/);

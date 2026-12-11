@@ -1,5 +1,6 @@
 import type {
   HarnessDto,
+  ModelCatalog,
   HarnessInstallDto,
   HarnessSignInDto,
   PluginActionResult,
@@ -142,6 +143,17 @@ export const getHarnessInstall = (id: string) => request<HarnessInstall>(`${path
 /** Start installing the pinned CLI (the space's owner only); answers the status at once. */
 export const installHarness = (id: string) =>
   request<HarnessInstall>(`${path(id)}/install`, { method: "POST" });
+
+export const getOpenRouterCatalog = () => request<ModelCatalog>("/model-catalog/openrouter");
+
+export function useOpenRouterCatalog() {
+  return useQuery({
+    queryKey: ["openrouter-model-catalog"],
+    queryFn: getOpenRouterCatalog,
+    staleTime: (query) => (query.state.data?.available ? 15 * 60_000 : 30_000),
+    retry: false,
+  });
+}
 
 /** How often the page asks again while an install runs. */
 export const HARNESS_INSTALL_POLL_MS = 1000;

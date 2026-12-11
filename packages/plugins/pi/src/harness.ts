@@ -31,6 +31,7 @@ import {
   type Harness,
   type HarnessCapabilities,
   type HarnessHealth,
+  type HarnessModel,
   type Logger,
   type PreparedRun,
   type RunHandle,
@@ -104,6 +105,7 @@ export interface PiHarnessOptions {
   node: string;
   /** The provider the owner chose; null: none yet, so runs are refused. */
   provider: PiProviderId | null;
+  models?: readonly HarnessModel[];
   /** The stored API key, lent per call. Absent: none. */
   auth?: PiAuthLender;
   approvals?: ApprovalMode;
@@ -393,6 +395,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     const files = await writePiRunFiles(req, {
       provider,
       key: keyOf(req, provider, auth),
+      ...(o.models ? { models: o.models } : {}),
       ...(o.log ? { log: o.log } : {}),
       ...(o.ops ? { ops: o.ops } : {}),
     });
@@ -519,7 +522,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
     reservedEnv: [...GATE_DROPPED_ENV],
     billing: { mode: "metered" },
     approvals: o.approvals ?? "ask",
-    models: () => Promise.resolve([...PI_MODELS[provider ?? "anthropic"]]),
+    models: () => Promise.resolve([...(o.models ?? PI_MODELS[provider ?? "anthropic"])]),
     probe: (opts) => probePi(o, lend, opts),
     // The engine calls start/resume, which spawn inside the loan; prepare hands the child env back,
     // so with a stored key and no proxy a guarded secret store refuses it.

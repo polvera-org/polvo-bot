@@ -121,8 +121,11 @@ describe("the manifest", () => {
   it("is off until switched on, and names the fixed providers' hosts", () => {
     const { manifest } = crabagentPlugin;
     expect(manifest.defaultEnabled).toBe(false);
-    expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai", "api.openai.com"]);
-    expect(manifest.uses?.secrets).toEqual([CRABAGENT_API_KEY_SLOT]);
+    expect(manifest.uses?.hosts).toEqual(["api.anthropic.com", "opencode.ai", "openrouter.ai", "api.openai.com", "api.subq.ai"]);
+    expect(manifest.uses?.secrets).toEqual([
+      CRABAGENT_API_KEY_SLOT, "apiKey_opencode", "apiKey_subq", "apiKey_openrouter",
+      "apiKey_openai_compatible", "apiKey_openai", "apiKey_anthropic",
+    ]);
   });
 
   it("the backend sits under Advanced, polvo's isolation by default; libkrun and docker are for a computer one person owns", () => {
@@ -163,7 +166,7 @@ describe("the manifest", () => {
     expect(manifest.description).not.toMatch(/run user and holds the model key/);
     expect(manifest.description).toMatch(/holds the model key there only for an OpenAI-compatible server or a provider on a base URL of its own/);
     expect(manifest.description).toMatch(/per-run token from polvo's model proxy/);
-    expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy/);
+    expect(help("provider")).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ and Anthropic go through polvo's model proxy/);
     expect(help("baseUrl")).toMatch(/takes it off polvo's model proxy, and the key then sits in crabagent's process/);
   });
 
@@ -180,6 +183,28 @@ describe("the manifest", () => {
 });
 
 describe("the registered harness", () => {
+  it("uses only the selected provider's models, prices and API key", async () => {
+    const settings = {
+      apiKeyProvider: "openrouter",
+      models_openrouter: "vendor/new",
+      modelPrices_openrouter: "vendor/new = 0.125 / 2",
+      models_subq: "subq-custom",
+    };
+    const host = await hosted({ ...settings, provider: "openrouter" }, { apiKey: API_KEY });
+    try {
+      const offered = async () => host.registry.harness("crabagent")!.models();
+      expect(await offered()).toMatchObject([{
+        id: "vendor/new",
+        price: { inputMicrousdPerMTok: 125_000, outputMicrousdPerMTok: 2_000_000 },
+      }]);
+      await host.kernel.reconfigure(host.space.id, CRABAGENT_PLUGIN_ID, { ...settings, provider: "subq" });
+      expect(await offered()).toMatchObject([{ id: "subq-custom" }]);
+      expect(await host.registry.harness("crabagent")!.withUpstreamAuth!(() => true)).toBeNull();
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("a settings change rebuilds it: reservedEnv follows the new provider and backend (#394)", async () => {
     const host = await hosted({ provider: "openrouter" }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
     try {

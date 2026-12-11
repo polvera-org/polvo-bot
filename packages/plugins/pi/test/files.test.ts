@@ -231,6 +231,17 @@ describe("writePiRunFiles: the run's own folders", () => {
     expect(text).not.toContain(PROXY.token);
   });
 
+  it("declares a custom OpenRouter id in the run's models.json", async () => {
+    const r = req({ modelProxy: PROXY });
+    const files = await writePiRunFiles(r, {
+      provider: "openrouter",
+      models: [{ id: "vendor/custom", name: "Custom", tier: "balanced" }],
+    });
+    expect(
+      JSON.parse(readFileSync(files.modelsFile!, "utf8")).providers.openrouter.models,
+    ).toContainEqual(expect.objectContaining({ id: "vendor/custom", api: "openai-completions" }));
+  });
+
   it("no proxy and no key, no models.json", async () => {
     const f = await write(req());
     expect(f.modelsFile).toBeNull();

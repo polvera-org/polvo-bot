@@ -890,7 +890,7 @@ describe("crabagent", () => {
     expect((await health()).message).toMatch(/libkrun backend/);
     // A provider polvo's model proxy cannot reach: its own sandbox still probes, polvo's isolation refuses.
     const open = { provider: "openai-compatible", baseUrl: "https://llm.example/v1" };
-    await patch({ config: { ...open, backend: "libkrun" } });
+    await patch({ config: { ...open, backend: "libkrun" }, secrets: { apiKey_openai_compatible: "compatible-test-key" } });
     expect((await health()).status).toBe("ok");
     await patch({ config: open });
     const refused = await health();
