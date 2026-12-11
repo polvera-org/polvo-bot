@@ -100,6 +100,7 @@ it.skipIf(!(await dbReachable()))(
         beforeSnapshot: { name: "release-notes", body: skill.body },
         drifted: false,
         redacted: false,
+        supportFiles: ["scripts/run.sh"],
         usedBy: expect.arrayContaining([
           expect.objectContaining({ name: "Helper" }),
           expect.objectContaining({ name: "Writer" }),
@@ -224,8 +225,8 @@ it.skipIf(!(await dbReachable()))("refuses no-ops, duplicate names, bad names an
       { skill: "release-notes", name: "release-notes", description: skill.description, body: skill.body, reason: "r" },
       /changes nothing/,
     );
-    await refuses("propose_skill_change", { name: "triage", description: "again", reason: "r" }, /exists already/);
-    await refuses("propose_skill_change", { skill: "release-notes", name: "triage", reason: "r" }, /exists already/);
+    await refuses("propose_skill_change", { name: "triage", description: "again", reason: "r" }, /can't be used/);
+    await refuses("propose_skill_change", { skill: "release-notes", name: "triage", reason: "r" }, /can't be used/);
     await refuses("propose_skill_change", { name: "Bad Name", description: "d", reason: "r" }, /lowercase/);
     await refuses("propose_skill_change", { name: "no-description", reason: "r" }, /needs a name and a description/);
     // A secret in any field the proposal writes is refused, and so is the hidden-value mark.

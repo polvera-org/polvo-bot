@@ -156,6 +156,7 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
         "Used by 1 agent",
       ],
       usedBy: [{ id: AGENT.mavuReviewer, name: "Reviewer" }],
+      supportFiles: ["scripts/lint.sh", "checklist.md"],
       createdAt: time,
       updatedAt: time,
       decidedAt: null,

@@ -73,6 +73,11 @@ export function SkillProposalDiff({ proposal }: { proposal: Proposal }) {
           )}
         </section>
       )}
+      {was && (proposal.supportFiles?.length ?? 0) > 0 && (
+        <p className="review-skill__files">
+          Support files kept as they are: {proposal.supportFiles!.join(", ")}. A proposal never changes them.
+        </p>
+      )}
       {was && was.name !== payload.name && (
         <LineDiff lines={fieldLines(was.name, payload.name)} label="Change to the name" />
       )}

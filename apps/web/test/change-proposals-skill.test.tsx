@@ -63,6 +63,9 @@ describe("a skill proposal in the review queue", () => {
       "4. Would a newcomer follow it?",
     ]);
     expect(within(entry).queryByRole("group", { name: "Change to the name" })).toBeNull();
+    expect(
+      within(entry).getByText("Support files kept as they are: scripts/lint.sh, checklist.md. A proposal never changes them."),
+    ).toBeVisible();
   });
 
   it("shows the whole text of a long edit, far from the changed line", async () => {
@@ -92,6 +95,7 @@ describe("a skill proposal in the review queue", () => {
     expect(within(entry).getByText("New skill")).toBeVisible();
     expect(within(entry).getByText("Given to Reviewer")).toBeVisible();
     expect(within(entry).queryByRole("region", { name: "Used by" })).toBeNull();
+    expect(within(entry).queryByText(/Support files kept/)).toBeNull();
     expect(lines(within(entry).getByRole("group", { name: "SKILL.md" }), "added")).toEqual([
       "# Changelog entry",
       "",

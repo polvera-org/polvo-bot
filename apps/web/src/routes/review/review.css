@@ -729,3 +729,9 @@
   font-weight: 600;
   text-underline-offset: 2px;
 }
+.review-skill__files {
+  margin: 0;
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+  overflow-wrap: anywhere;
+}

@@ -150,9 +150,12 @@ export function skillHandler(deps: SkillHandlerDeps): ChangeProposalHandler<"ski
             agent && !agent.deletedAt ? `Given to ${agent.name}` : "Not given to any agent",
           ],
           usedBy: [],
+          supportFiles: [],
         };
       }
       const users = await usedBy(space, proposal.targetId);
+      const files = (await getSkill(space, proposal.targetId))?.files;
+      const supportFiles = Array.isArray(files) ? files.map((f: { path: string }) => f.path) : [];
       const lines = [`Change to skill "${was.data.name}"`];
       if (was.data.name !== payload.name) lines.push(`Name: ${was.data.name} → ${payload.name}`);
       if (was.data.description !== payload.description)
@@ -161,7 +164,7 @@ export function skillHandler(deps: SkillHandlerDeps): ChangeProposalHandler<"ski
       lines.push(
         users.length ? `Used by ${plural(users.length, "agent", "agents")}` : "No agent uses it yet",
       );
-      return { summaryLines: lines, usedBy: users };
+      return { summaryLines: lines, usedBy: users, supportFiles };
     },
     async asks(space, { targetId, payload }) {
       if (targetId === null)
@@ -273,6 +276,9 @@ export function skillHandler(deps: SkillHandlerDeps): ChangeProposalHandler<"ski
           );
           return { ok: true, output: { ...proposal, note: "Nothing changes until the owner approves." } };
         } catch (err) {
+          // Neutral: the agent may not be allowed to see the skill that holds the name.
+          if (err instanceof ApiError && (err.details as { reason?: string } | undefined)?.reason === "name_taken")
+            return refused("That name can't be used. Pick another name.");
           if (err instanceof ApiError) return refused(err.message);
           throw err;
         }
