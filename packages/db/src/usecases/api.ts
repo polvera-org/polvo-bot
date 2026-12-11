@@ -89,6 +89,13 @@ export interface AgentOps {
   /** A skill added from `plugin`'s bundle under `key`. */
   findSkillBySource(plugin: string, key: string): Promise<Skill | null>;
   writeAudit(...entry: AuditInput): Promise<void>;
+  /**
+   * Locks the agent's row for the rest of the transaction, so a read after it sees the last
+   * committed write and no other writer slips in before this one commits. Take it before reading
+   * what a write depends on (the prompt). Postgres: `FOR UPDATE`. SQLite: the transaction holds
+   * the writer, so nothing to do.
+   */
+  lockAgent(id: string): Promise<void>;
   /** The agent's saved prompts, newest first. */
   listPromptVersions(agentId: string, limit?: number): Promise<PromptVersion[]>;
   getPromptVersion(agentId: string, versionId: string): Promise<PromptVersion | null>;
@@ -172,6 +179,9 @@ function agentOps(db: Db): AgentOps {
         SELECT id FROM skills WHERE source_plugin = ${plugin} AND source_key = ${key}
         ORDER BY created_at, id LIMIT 1`);
       return row ? getSkill(db, row.id) : null;
+    },
+    async lockAgent(id) {
+      if (db.kind === "pg") await db.all(sql`SELECT id FROM agents WHERE id = ${id} FOR UPDATE`);
     },
     listPromptVersions: (agentId, limit) => listPromptVersions(db, agentId, limit),
     getPromptVersion: (agentId, versionId) => getPromptVersion(db, agentId, versionId),

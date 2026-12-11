@@ -197,7 +197,7 @@ describe("prompt history in the agent editor", () => {
     expect(items[0]).toHaveTextContent("Rolled back to v2");
     expect(items[1]).toHaveTextContent("Approved proposal");
     expect(items[1]).toHaveTextContent("Reviews ran too long.");
-    expect(items[2]).toHaveTextContent("Edited by you");
+    expect(items[2]).toHaveTextContent("Edited in the editor");
     expect(items[3]).toHaveTextContent("First saved version");
     // The current one has no restore; the others show a diff against it.
     expect(within(items[0]!).queryByRole("button", { name: "Restore this version" })).toBeNull();
@@ -226,6 +226,30 @@ describe("prompt history in the agent editor", () => {
       .sort((a, b) => b.version - a.version);
     expect(versions[0]).toMatchObject({ version: 5, source: "rollback", note: "Rolled back to v1" });
     expect(await screen.findByText("Restored version 1")).toBeVisible();
+  });
+
+  it("compares versions with the prompt the agent has saved, not with the newest row", async () => {
+    // A Market update changed the prompt without a version; an older version holds the same text.
+    const u = user();
+    const view = renderApp(`/agents/${AGENT.mavuReviewer}/edit`, { spaceId: SPACE.mavu });
+    view.server.db
+      .table<{ id: string; instructions: string }>("agents")
+      .update(AGENT.mavuReviewer, { instructions: "Look for bugs first, style last.\nBe polite." });
+    await u.click(await screen.findByRole("button", { name: "History" }));
+    const sheet = await screen.findByRole("dialog", { name: "Instructions history" });
+    const items = within(await within(sheet).findByRole("list", { name: "Saved versions" })).getAllByRole("listitem");
+    // v2 holds what the agent has: current, nothing to restore. The newest row (v4) is not current.
+    expect(items[2]).toHaveTextContent("Version 2");
+    expect(items[2]).toHaveTextContent("Current");
+    expect(within(items[2]!).queryByRole("button", { name: "Restore this version" })).toBeNull();
+    expect(items[0]).not.toHaveTextContent("Current");
+    expect(within(items[0]!).getByRole("button", { name: "Restore this version" })).toBeEnabled();
+    expect(items.filter((li) => li.textContent?.includes("Current"))).toHaveLength(1);
+    const v4 = within(items[0]!).getByRole("group", { name: "Version 4 compared with the current text" });
+    expect(kinds(v4)).toEqual([
+      ["same", "Look for bugs first, style last."],
+      ["removed", "Be polite."],
+    ]);
   });
 
   it("says so when there is no history yet", async () => {

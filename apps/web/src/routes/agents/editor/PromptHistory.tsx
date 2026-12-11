@@ -10,21 +10,24 @@ import { trimmedDiff } from "../../../lib/diff";
 
 const SOURCE: Record<PromptVersion["source"], string> = {
   initial: "First saved version",
-  owner: "Edited by you",
+  owner: "Edited in the editor",
   proposal: "Approved proposal",
   rollback: "Restored",
 };
 
 /**
  * The saved prompts of an agent, newest first, behind a "History" button: when each was saved, how
- * (your edit, an approved proposal, a restore), the note, and what restoring it would change. A
+ * (an edit, an approved proposal, a restore), the note, and what restoring it would change. A
  * restore adds a new version; nothing is rewritten. `onRestored` gets the text now saved.
  */
 export function PromptHistory({
   agentId,
+  saved,
   onRestored,
 }: {
   agentId: string;
+  /** The prompt the agent has saved now: versions are compared with it, not with the newest row. */
+  saved: string;
   onRestored: (instructions: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -33,8 +36,6 @@ export function PromptHistory({
   const versions = usePromptVersions(agentId, open);
   const rollback = useRollbackPrompt();
   const items = versions.data ?? [];
-  // What the agent works from now: the newest version.
-  const current = items[0];
 
   const restore = (v: PromptVersion) =>
     rollback.mutate(
@@ -87,8 +88,10 @@ export function PromptHistory({
         ) : (
           <ol className="prompt-history" aria-label="Saved versions">
             {items.map((v) => {
-              const isCurrent = v.id === current?.id;
-              const diff = isCurrent ? null : trimmedDiff(current?.instructions ?? "", v.instructions);
+              // By text, not position: a Market update changes the prompt without a version, and a
+              // restore leaves the older version it came from holding the same text.
+              const isCurrent = v.instructions === saved;
+              const diff = isCurrent ? null : trimmedDiff(saved, v.instructions);
               return (
                 <li key={v.id} className="prompt-history__item">
                   <p className="prompt-history__head">

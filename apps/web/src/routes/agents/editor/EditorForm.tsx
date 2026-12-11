@@ -462,6 +462,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           textRef={textRef}
           slug={agent?.slug}
           agentId={agent?.id}
+          savedInstructions={agent?.instructions}
         />
 
         <SkillsSection

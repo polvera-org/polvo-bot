@@ -184,6 +184,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     const changed: { autonomy: { on: boolean; harness: string | null } | null } = { autonomy: null };
     await grantsOrInvalid(() =>
       inAgentsTx(spaceOf(req), async (tx) => {
+        // Locked before the read: the prompt it compares and keeps must be the last committed one.
+        await tx.lockAgent(req.params.id);
         const g = await tx.getAgentWithGrants(req.params.id);
         if (!g || g.agent.deletedAt) throw notFound("That agent");
         const autonomy = b.autonomy ?? g.agent.autonomy;
@@ -258,6 +260,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     async (req) => {
       await requireSpaceOwner(req, "Only the space's owner can restore an earlier system prompt.");
       await inAgentsTx(spaceOf(req), async (tx) => {
+        await tx.lockAgent(req.params.id);
         const agent = await tx.getAgent(req.params.id);
         if (!agent || agent.deletedAt) throw notFound("That agent");
         const target = await tx.getPromptVersion(agent.id, req.params.versionId);

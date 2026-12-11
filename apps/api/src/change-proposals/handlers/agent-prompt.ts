@@ -103,6 +103,8 @@ export function agentPromptHandler(deps: AgentPromptHandlerDeps): ChangeProposal
     async apply(space, targetId, payload, by, proposal) {
       if (targetId === null) throw invalid("A prompt change names the agent it is for.");
       return inAgentsTx(space, async (tx) => {
+        // Lock first: a write that commits between the read and ours would be replaced unseen.
+        await tx.lockAgent(targetId);
         const agent = await tx.getAgent(targetId);
         if (!agent || agent.deletedAt) throw conflict("The target was deleted.", { reason: "target_missing" });
         // Read again in the transaction: what the owner reviewed must be what is replaced.

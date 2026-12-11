@@ -78,3 +78,40 @@ it.skipIf(!(await postgresReachable()))(
     }
   },
 );
+
+it.skipIf(!(await postgresReachable()))(
+  "locks the agent before reading its prompt: a second writer waits and then sees the first one's text",
+  async () => {
+    const t = await openTestDb();
+    try {
+      const { ctx } = await t.space("prompts-lock");
+      const space = { id: ctx.spaceId, schemaName: ctx.schemaName };
+      const agent = await repo.createAgent(space, { name: "A", slug: "a", instructions: "one" });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let locked!: () => void;
+      const first = new Promise<void>((resolve) => (locked = resolve));
+      const a = repo.inAgentsTx(space, async (tx) => {
+        await tx.lockAgent(agent.id);
+        locked();
+        await gate;
+        await tx.recordPromptVersion({ agentId: agent.id, previousInstructions: "one", nextInstructions: "two", source: "owner" });
+        await tx.updateAgent(agent.id, { instructions: "two" });
+      });
+      await first;
+      let bRead: string | null = null;
+      const b = repo.inAgentsTx(space, async (tx) => {
+        await tx.lockAgent(agent.id);
+        bRead = (await tx.getAgent(agent.id))!.instructions;
+      });
+      // B is held behind A's lock until A commits.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(bRead).toBeNull();
+      release();
+      await Promise.all([a, b]);
+      expect(bRead).toBe("two");
+    } finally {
+      await t.cleanup();
+    }
+  },
+);
