@@ -79,7 +79,7 @@ export function createRequestOps(
         );
       } catch (err) {
         log.error(
-          { runId: a.run.id, err },
+          { spaceId: a.space.id, runId: a.run.id, err },
           "an env provider failed; the run starts without its variables",
         );
       }
@@ -97,7 +97,7 @@ export function createRequestOps(
         if (text && text.trim()) out.push(text);
       } catch (err) {
         log.error(
-          { runId: scope.runId, extension: ext.name, err },
+          { spaceId: scope.space.id, runId: scope.runId, extension: ext.name, err },
           "an extension's guide failed",
         );
       }
@@ -131,7 +131,7 @@ export function createRequestOps(
       const compacted = await lastRunCompacted(p.space, p.session.id, p.runId).catch(
         (err: unknown) => {
           log.warn(
-            { runId: p.runId, err },
+            { spaceId: p.space.id, runId: p.runId, err },
             "could not tell whether the last run compacted its conversation; no memory index",
           );
           return false;
@@ -140,7 +140,7 @@ export function createRequestOps(
       if (!compacted) return none;
     }
     const warn = (err: unknown, msg: string) =>
-      log.warn({ runId: p.runId, agentId: p.agent.id, err }, msg);
+      log.warn({ spaceId: p.space.id, runId: p.runId, agentId: p.agent.id, err }, msg);
     /** The index's head, empty when missing or empty; null when the read failed. */
     const read = async (
       dir: string,
@@ -236,7 +236,7 @@ export function createRequestOps(
     removeDirectory: (o: { path: string; runAs: SpaceRuntime["runAs"] }) =>
       workspaces.removeDirectory(o),
     left: (name: string, code: string) =>
-      log.warn({ runId, name, code }, "a run folder entry could not be removed"),
+      log.warn({ spaceId: active.get(runId)?.space.id, runId, name, code }, "a run folder entry could not be removed"),
   });
 
   async function buildRequest(
@@ -244,6 +244,7 @@ export function createRequestOps(
     x: RequestInput,
   ): Promise<BuiltRequest> {
     const { space, rt } = a;
+    const log = c.log.child({ spaceId: space.id });
     const untrusted = x.untrusted ?? null;
     // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
     // tool cache, login or history of the space's other runs. In development the CLI's login
@@ -545,7 +546,7 @@ export function createRequestOps(
           ? NO_CREDENTIAL_PROXY
           : await grantRunCredentials({
               ...x.credentials,
-              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log, space,
+              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log: c.log, space,
               runId: x.runId, agentId: a.agent.id, redact: (text) => redactor.redact(text),
               reserved: [...(x.harness.reservedEnv ?? []), ...Object.keys(x.extraEnv ?? {})],
             });

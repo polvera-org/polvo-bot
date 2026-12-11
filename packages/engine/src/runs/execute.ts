@@ -37,7 +37,7 @@ export const permissionToolOf = (harness: Harness, req: RunRequest): boolean =>
 export function createExecuteOps(
   c: RunCtx,
 ): Pick<RunOps, "execute" | "forgetConversation" | "chatBoundReached"> {
-  const { r, deps, log, disk, envGuard } = c;
+  const { r, deps, disk, envGuard } = c;
   const { spaces, scopes, proxy, workdirs } = r;
   const { config, redactor, budget, workspaces } = deps;
   /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
@@ -54,6 +54,7 @@ export function createExecuteOps(
 
   async function execute(a: Active): Promise<void> {
     const { space, rt, run } = a;
+    const log = c.log.child({ spaceId: space.id });
     if (a.ending) return;
     const harness = deps.registry(space.id).harness(run.harness);
     if (!harness)
@@ -474,6 +475,7 @@ export function createExecuteOps(
     /** Called once the harness accepted the request. */
     onStarted: () => Promise<void>,
   ): Promise<{ exit: Awaited<RunHandle["exit"]> } | { thrown: unknown }> {
+    const log = c.log.child({ spaceId: a.space.id });
     let handle: RunHandle;
     try {
       handle = req.conversationId ? await harness.resume(req) : await harness.start(req);

@@ -61,6 +61,7 @@ export interface RecoveryDeps {
 }
 
 export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<RecoveryReport> {
+  const spaceLog = d.log.child({ spaceId: space.id });
   const rt = await d.spaces.resolve(space);
   const orphans = (await listActiveRuns(space)).filter((r) => !d.isLive(r.id));
   const out: RecoveryReport = { runs: [], approvals: [], expired: [] };
@@ -70,7 +71,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
       out.approvals.push(...(await endOrphan(run)));
       out.runs.push(run.id);
     } catch (err) {
-      d.log.error({ runId: run.id, err }, "could not recover a run");
+      spaceLog.error({ runId: run.id, err }, "could not recover a run");
     }
   }
   out.expired = (await d.approvals.sweep(space)).map((a) => a.id);
@@ -95,12 +96,12 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
     });
     if (result === "stopped") (out.processes ??= []).push(run.id);
     if (result === "stopped" || result === "mismatch" || result === "unknown")
-      d.log.warn({ runId: run.id, pid: run.pid, result }, "leftover harness process");
+      spaceLog.warn({ runId: run.id, pid: run.pid, result }, "leftover harness process");
   }
 
   async function endOrphan(run: Run): Promise<string[]> {
     await stopLeftover(run).catch((err: unknown) =>
-      d.log.error(
+      spaceLog.error(
         { runId: run.id, err },
         "could not stop a leftover harness",
       ),
@@ -154,7 +155,7 @@ export async function recoverSpace(d: RecoveryDeps, space: SpaceRef): Promise<Re
         additions = st.stat.ins;
         deletions = st.stat.del;
       } catch (err) {
-        d.log.warn(
+        spaceLog.warn(
           { runId: run.id, err },
           "no diff stat for a recovered run",
         );
