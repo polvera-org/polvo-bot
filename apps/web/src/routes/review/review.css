@@ -697,3 +697,35 @@
   border-left-color: var(--polvo-danger);
   text-decoration: line-through;
 }
+
+/* ---- a skill proposal: which skill, who uses it, the text as it will read ---- */
+.review-skill {
+  display: grid;
+  gap: var(--polvo-space-3);
+}
+.review-skill__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--polvo-space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.review-skill__action {
+  color: var(--polvo-text-muted);
+  font-size: var(--polvo-text-sm);
+}
+.review-skill__used p,
+.review-skill__used ul {
+  margin: 0;
+}
+.review-skill__title {
+  margin: 0 0 var(--polvo-space-1);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.review-skill__head a {
+  color: var(--polvo-text);
+  font-weight: 600;
+  text-underline-offset: 2px;
+}

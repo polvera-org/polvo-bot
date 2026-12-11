@@ -160,7 +160,7 @@ export function proposalDecisions(
           await h.validate(space, row.targetId, payload);
           patch = {
             ...patch,
-            ...(await h.apply(space, row.targetId, payload, { userId })),
+            ...(await h.apply(space, row.targetId, payload, { userId, proposerAgentId: row.proposerAgentId })),
             beforeSnapshot: current?.snapshot ?? null,
           };
         }

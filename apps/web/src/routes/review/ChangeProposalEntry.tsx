@@ -7,6 +7,7 @@ import { refusalWords } from "../../lib/children";
 import { LineDiff } from "../../components/WritingHelp";
 import { canDiff, diffHunks } from "../../lib/diff";
 import { AutomationProposalDiff } from "./AutomationProposalDiff";
+import { SkillProposalDiff } from "./SkillProposalDiff";
 
 function SummaryLines({ lines }: { lines: string[] }) {
   return (
@@ -28,6 +29,13 @@ function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
       <>
         <SummaryLines lines={proposal.summaryLines} />
         <AutomationProposalDiff proposal={proposal} />
+      </>
+    );
+  if (proposal.kind === "skill")
+    return (
+      <>
+        <SummaryLines lines={proposal.summaryLines} />
+        <SkillProposalDiff proposal={proposal} />
       </>
     );
   const payload = JSON.stringify(proposal.payload, null, 2);

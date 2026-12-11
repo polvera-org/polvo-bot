@@ -71,6 +71,7 @@ import { createChangeProposals } from "./change-proposals/index.js";
 import type { ChangeProposalService } from "./change-proposals/index.js";
 import { registered } from "./change-proposals/types.js";
 import { automationHandler } from "./change-proposals/handlers/automation.js";
+import { skillHandler } from "./change-proposals/handlers/skill.js";
 import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
@@ -441,6 +442,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log, redactor }, [
     registered(
       automationHandler({ automations, redactor, propose: (...args) => changeProposals.propose(...args) }),
+    ),
+    registered(
+      skillHandler({ redactor, propose: (...args) => changeProposals.propose(...args) }),
     ),
   ]);
   engine.extend(changeProposals.extension);
