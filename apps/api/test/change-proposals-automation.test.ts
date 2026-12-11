@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createAgent, listAudit } from "@polvo/db";
+import { createAgent, createAutomation, listAudit } from "@polvo/db";
 import type { HostToolContext, HostToolResult } from "@polvo/engine";
 import { withOrchestration } from "./support/orchestration.js";
 import { automationHandler } from "../src/change-proposals/handlers/automation.js";
@@ -123,7 +123,6 @@ it.skipIf(!(await dbReachable()))(
           "Daily limit: space default → $10.00",
           'Step added: "Every morning"',
           'Step added: "Say hello"',
-          "The order of the steps changed",
         ],
         graphDiff: { added: ["say", "when"], removed: [], changed: [], edgesChanged: true },
         issues: [],
@@ -175,7 +174,6 @@ it.skipIf(!(await dbReachable()))(
           'Step added: "Say bye"',
           'Step edited: "Every morning"',
           'Step edited: "Say hello"',
-          "The order of the steps changed",
         ],
         graphDiff: { added: ["extra"], changed: ["say", "when"] },
       });
@@ -330,6 +328,64 @@ it.skipIf(!(await dbReachable()))(
       const gone = await decide(doomed.id, { decision: "approve" });
       expect(gone.statusCode).toBe(409);
       expect(gone.json().error.details).toMatchObject({ reason: "target_missing" });
+    } finally {
+      await w.close();
+    }
+  },
+);
+
+it.skipIf(!(await dbReachable()))(
+  "words the question for edits and plugin routines, fills step kinds, and refuses the hidden-value mark",
+  async () => {
+    const { w, space, userId, cookie, call, out, detail } = await setup();
+    try {
+      const mine = await w.automations.create(space, { name: "Mine", graph: graph("daily 08:00"), enabled: true, by: { userId } });
+      const fromPlugin = await createAutomation(space, {
+        name: "Plugin routine",
+        enabled: true,
+        graph: graph("daily 09:00"),
+        triggerType: "core.schedule",
+        sourcePlugin: "slack",
+        sourceKey: "x",
+      });
+      const edit = (automationId: string, extra: object) =>
+        call("propose_automation_change", { automationId, reason: "Because", ...extra });
+      const editMine = out<{ id: string }>(await edit(mine.automation.id, { description: "New words" }));
+      const editPlugin = out<{ id: string }>(await edit(fromPlugin.id, { description: "New words" }));
+      const switchOff = out<{ id: string }>(await edit(mine.automation.id, { enabled: false }));
+      const entries = (await w.call("GET", "/api/review", { space: space.id, cookie })).json().entries as { id: string; asks: string }[];
+      const asks = (id: string) => entries.find((e) => e.id === `change:${id}`)!.asks;
+      expect(asks(editMine.id)).toBe(
+        "Approving saves this change (the automation stays on). Runs on a schedule as you, with your computer access.",
+      );
+      // A plugin's routine never gets the computer, so the card does not promise it.
+      expect(asks(editPlugin.id)).toBe("Approving saves this change (the automation stays on).");
+      expect(asks(switchOff.id)).toBe("Approving saves this change and switches the automation off.");
+      expect((await detail(editPlugin.id)).summaryLines).not.toContain("Runs on a schedule as you, with your computer access");
+      expect((await detail(editMine.id)).summaryLines).toContain("Runs on a schedule as you, with your computer access");
+
+      // The step kind comes from the catalog, so the card can find the trigger.
+      const fresh = out<{ id: string }>(
+        await call("propose_automation_change", {
+          name: "Kinds",
+          reason: "Because",
+          graph: {
+            nodes: [
+              { id: "say", type: "core.send_message", config: { text: "hi" } },
+              { id: "when", type: "core.schedule", config: { at: "daily 08:00" } },
+            ],
+            edges: [{ id: "e", source: "when", target: "say" }],
+          },
+        }),
+      );
+      const kinds = (await detail(fresh.id)).payload.graph.nodes.map((n: { id: string; kind: string }) => [n.id, n.kind]);
+      expect(kinds).toEqual([["say", "action"], ["when", "trigger"]]);
+
+      // read_automations shows a hidden secret as a mark; sending it back would overwrite the value.
+      const echoed = await edit(mine.automation.id, {
+        graph: { nodes: [{ id: "say", type: "core.send_message", config: { text: "token [redacted]" } }], edges: [] },
+      });
+      expect(echoed).toMatchObject({ ok: false, status: "refused", message: expect.stringContaining("[redacted]") });
     } finally {
       await w.close();
     }

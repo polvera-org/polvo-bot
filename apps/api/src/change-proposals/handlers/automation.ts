@@ -11,6 +11,7 @@ import {
   automationNodeInputSchema,
   changeProposalPayloads,
 } from "@polvo/shared";
+import { REDACTED } from "@polvo/engine";
 import type { HostTool } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
 import { isDeepStrictEqual } from "node:util";
@@ -36,6 +37,7 @@ const snapshotSchema = z.object({
   enabled: z.boolean(),
   dailyCapMicrousd: z.number().nullable(),
   graph: automationGraphSchema,
+  sourcePlugin: z.string().nullable().optional(),
 });
 
 const hashOf = (s: AutomationSnapshot): string =>
@@ -98,6 +100,7 @@ export function automationHandler(
       enabled: a.enabled,
       dailyCapMicrousd: a.dailyCapMicrousd,
       graph: graphToDto(a.graph, (type) => kinds.get(type) ?? "action"),
+      sourcePlugin: a.sourcePlugin,
     };
   }
 
@@ -130,6 +133,19 @@ export function automationHandler(
         );
       if (looksSecret(payload.name)) throw leak("The name");
       if (looksSecret(payload.description)) throw leak("The description");
+      // The marker `read_automations` shows in place of a secret: saving it would overwrite the real value.
+      const hasMarker = (value: unknown): boolean =>
+        typeof value === "string"
+          ? value.includes(REDACTED)
+          : value !== null && typeof value === "object"
+            ? Object.values(value).some(hasMarker)
+            : false;
+      for (const node of payload.graph.nodes)
+        if (hasMarker(node.config) || hasMarker(node.label))
+          throw new AutomationError(
+            "invalid_input",
+            `Step "${node.label || node.id}" holds "${REDACTED}", the mark shown where a secret is hidden. Saving it would replace the real value. Leave that step's settings out of your proposal.`,
+          );
       for (const node of payload.graph.nodes) {
         const where = `Step "${node.label || node.id}"`;
         if (looksSecret(node.label)) throw leak(`The name of step "${node.id}"`);
@@ -160,10 +176,21 @@ export function automationHandler(
       };
       return result;
     },
-    asks: (payload) =>
-      !payload.enabled
-        ? "Approving saves this automation (switched off)."
-        : `Approving saves this automation and switches it on.${runsOnSchedule(payload) ? ` ${SCHEDULED_AS_OWNER}.` : ""}`,
+    async asks(space, { targetId, payload }) {
+      const was = targetId ? snapshotSchema.safeParse((await readTarget(space, targetId))?.snapshot) : null;
+      const before = was?.success ? was.data : null;
+      const stays = before?.enabled === payload.enabled;
+      const says = !payload.enabled
+        ? before
+          ? stays
+            ? "Approving saves this change (the automation stays switched off)."
+            : "Approving saves this change and switches the automation off."
+          : "Approving saves this automation (switched off)."
+        : before && stays
+          ? "Approving saves this change (the automation stays on)."
+          : "Approving saves this automation and switches it on.";
+      return runsOnSchedule(payload, before?.sourcePlugin ?? null) ? `${says} ${SCHEDULED_AS_OWNER}.` : says;
+    },
     async apply(space, targetId, payload, by) {
       const input = {
         name: payload.name,
@@ -241,6 +268,12 @@ export function automationHandler(
           const name = i.name ?? was?.name;
           if (name === undefined) return refused("A new automation needs a name.");
           const payload = resolved(i, was, name);
+          const kinds = new Map(automations.catalog(scope.space).nodeTypes.map((t) => [t.type, t.kind]));
+          // The editor finds the trigger by kind; an agent's step names only its type.
+          payload.graph = {
+            ...payload.graph,
+            nodes: payload.graph.nodes.map((n) => ({ ...n, kind: n.kind ?? kinds.get(n.type) ?? "action" })),
+          };
           const proposal = await deps.propose(
             scope.space,
             {

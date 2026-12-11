@@ -39,10 +39,13 @@ describe("an automation proposal in the review queue", () => {
   it("says the change in plain words, then shows each step added, edited and unchanged", async () => {
     const { entry } = await open();
     expect(
-      await within(entry).findByText("Approving saves this automation and switches it on."),
+      await within(entry).findByText(
+        "Approving saves this change (the automation stays on). Runs on a schedule as you, with your computer access.",
+      ),
     ).toBeVisible();
     for (const line of [
       "Schedule: Every day at 08:00 → Mon, Wed at 09:00",
+      "Runs on a schedule as you, with your computer access",
       "Daily limit: space default → $5.00",
       'Step added: "Ask me first"',
     ])
@@ -221,5 +224,30 @@ describe("an automation proposal in the review queue", () => {
     expect(await within(entry).findByText("Some text is hidden; this proposal can't be approved.")).toBeVisible();
     expect(within(entry).getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(within(entry).getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  it("reads a proposal whose steps carry no kind in flow order, trigger first", async () => {
+    const bare = (id: string, type: string, config: Record<string, unknown>) => {
+      const { kind: _kind, ...rest } = node(id, type, config);
+      return rest;
+    };
+    const { entry } = await open((row, update) =>
+      update({
+        payload: {
+          ...row.payload,
+          graph: {
+            nodes: [bare("say", "core.send_message", { text: "hi" }), bare("when", "core.schedule", { at: "daily 08:00" })],
+            edges: [{ id: "e", source: "when", target: "say" }],
+          },
+        },
+        current: { graph: graphOf([]) },
+        graphDiff: { added: ["say", "when"], removed: [], changed: [], edgesChanged: true },
+      }),
+    );
+    const steps = await within(entry).findByRole("list", { name: "Steps" });
+    expect(within(steps).getAllByRole("listitem").map((li) => li.querySelector(".review-automation__name")?.textContent)).toEqual([
+      "+Added: whencore.schedule",
+      "+Added: saycore.send_message",
+    ]);
   });
 });

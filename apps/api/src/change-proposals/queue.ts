@@ -1,6 +1,7 @@
 import { listChangeProposals } from "@polvo/db";
 import type { ChangeProposalKind } from "@polvo/db";
 import { changeProposalPayloads } from "@polvo/shared";
+import type { SpaceRef } from "@polvo/kernel";
 import type { QueueSource, QueueEntry } from "@polvo/engine";
 import type { proposalDecisions } from "./service.js";
 import type { ChangeProposalHandler } from "./types.js";
@@ -19,25 +20,25 @@ export function changeProposalSource(
     async entries(space) {
       const rows = await service.list(space, { states: ["open"] });
       // The summaries carry no payload: read it only for a kind whose question depends on it.
-      const asking = new Map(handlers.filter((h) => h.asks).map((h) => [h.kind, h.asks as (p: unknown) => string]));
+      const asking = new Map(handlers.filter((h) => h.asks).map((h) => [h.kind, h.asks as (space: SpaceRef, p: { targetId: string | null; payload: unknown }) => Promise<string>]));
       const payloads = new Map(
         asking.size
           ? (await listChangeProposals(space, { states: ["open"] })).map((r) => [r.id, r.payload])
           : [],
       );
-      const asksOf = (row: (typeof rows)[number]): string => {
+      const asksOf = async (row: (typeof rows)[number]): Promise<string> => {
         const asks = asking.get(row.kind);
         try {
-          return (
-            asks?.(changeProposalPayloads[row.kind].parse(payloads.get(row.id))) ?? "Apply this change?"
-          );
+          const payload = changeProposalPayloads[row.kind].parse(payloads.get(row.id));
+          return (await asks?.(space, { targetId: row.targetId, payload })) ?? "Apply this change?";
         } catch {
           // ignore: an unreadable payload only costs the specific question; the card shows why.
           return "Apply this change?";
         }
       };
+      const questions = await Promise.all(rows.map(asksOf));
       return rows.map(
-        (row): QueueEntry => ({
+        (row, i): QueueEntry => ({
           id: `change:${row.id}`,
           kind: "change",
           sourceId: row.id,
@@ -48,7 +49,7 @@ export function changeProposalSource(
             agentId: row.proposerAgentId,
             label: "Proposed change",
           },
-          asks: asksOf(row),
+          asks: questions[i]!,
           details: [
             { label: "Target", value: row.targetId ?? `New ${row.kind}` },
             { label: "Reason", value: row.reason },

@@ -103,11 +103,11 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       summaryLines: [
         'Change to "Morning digest"',
         "Schedule: Every day at 08:00 → Mon, Wed at 09:00",
+        "Runs on a schedule as you, with your computer access",
         "Daily limit: space default → $5.00",
         'Step added: "Ask me first"',
         'Step edited: "Every morning"',
         'Step edited: "Post the digest"',
-        "The order of the steps changed",
       ],
       graphDiff: { added: ["check"], removed: [], changed: ["ask", "when"], edgesChanged: true },
       issues: [],

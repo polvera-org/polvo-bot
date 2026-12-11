@@ -27,7 +27,10 @@ export interface ChangeProposalHandler<K extends ChangeProposalKind> {
     by: { userId: string },
   ): Promise<{ targetId: string; appliedVersion: string }>;
   /** The queue entry's question, when it depends on what is proposed. Default: "Apply this change?". */
-  asks?: (payload: ProposalPayload<K>) => string;
+  asks?: (
+    space: SpaceRef,
+    proposal: { targetId: string | null; payload: ProposalPayload<K> },
+  ) => Promise<string>;
   tools: HostTool[];
 }
 

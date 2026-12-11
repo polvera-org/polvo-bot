@@ -1,6 +1,7 @@
 // What an automation proposal says in plain words: the lines the owner reads before the diff.
 // Pure: the same two snapshots always give the same lines.
 import { graphDiff } from "@polvo/automations";
+import { CORE_CATALOG_SOURCE } from "@polvo/engine";
 import { describeSchedule } from "@polvo/shared";
 import type { AutomationGraph } from "@polvo/shared";
 
@@ -10,15 +11,23 @@ export interface AutomationSnapshot {
   enabled: boolean;
   dailyCapMicrousd: number | null;
   graph: AutomationGraph;
+  /** Where a saved automation came from (a plugin, the core catalog); null for one made by hand. */
+  sourcePlugin?: string | null;
 }
 
 const SCHEDULE = "core.schedule";
 
-/** Said whenever the saved routine would be on with a schedule: it then runs as the owner. */
+/** Said when the saved routine would be on with a schedule: it then runs as the owner. */
 export const SCHEDULED_AS_OWNER = "Runs on a schedule as you, with your computer access";
 
-export const runsOnSchedule = (s: Pick<AutomationSnapshot, "enabled" | "graph">): boolean =>
-  s.enabled && s.graph.nodes.some((n) => n.type === SCHEDULE);
+/** The same test as `isOwnerRoutine` (engine runs/computer.ts), as far as a proposal can know it. */
+export const runsOnSchedule = (
+  s: Pick<AutomationSnapshot, "enabled" | "graph">,
+  sourcePlugin: string | null,
+): boolean =>
+  s.enabled &&
+  (sourcePlugin === null || sourcePlugin === CORE_CATALOG_SOURCE) &&
+  s.graph.nodes.some((n) => n.type === SCHEDULE);
 
 function scheduleOf(graph: AutomationGraph): string | null {
   const at = graph.nodes.find((n) => n.type === SCHEDULE)?.config.at;
@@ -57,7 +66,7 @@ function settingLines(before: AutomationSnapshot | null, after: AutomationSnapsh
     );
   if (before === null ? after.enabled : before.enabled !== after.enabled)
     lines.push(after.enabled ? "Switch on" : "Switch off");
-  if (runsOnSchedule(after)) lines.push(SCHEDULED_AS_OWNER);
+  if (runsOnSchedule(after, before?.sourcePlugin ?? null)) lines.push(SCHEDULED_AS_OWNER);
   if ((before?.dailyCapMicrousd ?? null) !== after.dailyCapMicrousd)
     lines.push(
       `Daily limit: ${capWords(before?.dailyCapMicrousd ?? null)} → ${capWords(after.dailyCapMicrousd)}`,
@@ -77,6 +86,5 @@ export function automationSummary(before: AutomationSnapshot | null, after: Auto
   for (const id of inOrder(after.graph, diff.added)) lines.push(`Step added: ${stepName(after.graph, id)}`);
   for (const id of inOrder(was, diff.removed)) lines.push(`Step removed: ${stepName(was, id)}`);
   for (const id of inOrder(after.graph, diff.changed)) lines.push(`Step edited: ${stepName(after.graph, id)}`);
-  if (diff.edgesChanged) lines.push("The order of the steps changed");
   return { lines, diff };
 }

@@ -115,7 +115,7 @@ function stepRows(proposal: Proposal) {
   const was = byId(before);
   const now = byId(after.nodes);
   const graph = {
-    nodes: after.nodes.map((n): AutomationNode => ({ ...n, kind: n.kind ?? "action" })),
+    nodes: after.nodes.map((n): AutomationNode => ({ ...n, kind: n.kind ?? (n.type === "core.schedule" ? "trigger" : "action") })),
     edges: after.edges,
   };
   const rows = readingOrder(graph).flatMap((id): Row[] => {

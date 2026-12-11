@@ -15,6 +15,24 @@ const rows = (ctx: MockContext) => inSpace<Row>(ctx, CHANGE_PROPOSALS);
 const one = (ctx: MockContext) =>
   getInSpace<Row>(ctx, CHANGE_PROPOSALS, ctx.params.id ?? "", "Proposal");
 
+/** The server's question for an automation (`handlers/automation.ts`); other kinds ask the plain one. */
+function asksOf(r: Row): string {
+  if (r.kind !== "automation") return "Apply this change?";
+  const was = (r.current as { enabled?: boolean } | null)?.enabled;
+  const on = r.payload.enabled;
+  const says = !on
+    ? was === undefined
+      ? "Approving saves this automation (switched off)."
+      : was
+        ? "Approving saves this change and switches the automation off."
+        : "Approving saves this change (the automation stays switched off)."
+    : was
+      ? "Approving saves this change (the automation stays on)."
+      : "Approving saves this automation and switches it on.";
+  const scheduled = on && r.payload.graph.nodes.some((n) => n.type === "core.schedule");
+  return scheduled ? `${says} Runs on a schedule as you, with your computer access.` : says;
+}
+
 export function changeEntries(ctx: MockContext): QueueEntryDto[] {
   return rows(ctx)
     .filter((r) => r.state === "open")
@@ -23,12 +41,7 @@ export function changeEntries(ctx: MockContext): QueueEntryDto[] {
       sourceId: r.id,
       kind: "change",
       title: r.title,
-      asks:
-        r.kind === "automation"
-          ? r.payload.enabled
-            ? "Approving saves this automation and switches it on."
-            : "Approving saves this automation (switched off)."
-          : "Apply this change?",
+      asks: asksOf(r),
       from: {
         kind: "chat",
         label: "Proposed change",
