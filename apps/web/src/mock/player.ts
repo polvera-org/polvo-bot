@@ -193,6 +193,8 @@ export class RunPlayer {
           sessionStatus = "running";
         }
         break;
+      case "usage.request":
+        break;
       case "usage":
         patch.costUsd = body.costMicrousd / 1_000_000;
         break;

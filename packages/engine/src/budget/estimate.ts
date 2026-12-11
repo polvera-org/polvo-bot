@@ -102,12 +102,15 @@ export interface CostSnapshot {
   turns: number;
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 export interface CostEstimator {
   /** Text that entered the conversation from the host: prompt, instructions, skill bodies. */
   seed(text: string): void;
   observe(ev: HarnessEvent): void;
+  priceUsage(ev: Extract<HarnessEvent, { kind: "usage" }>): number;
   snapshot(): CostSnapshot;
 }
 
@@ -215,11 +218,17 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
       }
     },
 
+    priceUsage(ev) {
+      return tokensCost(ev.inputTokens, ev.outputTokens, price, 1, cachedOf(ev));
+    },
+
     snapshot() {
+      const cache = { cacheReadTokens: usageCached.readTokens, cacheWriteTokens: usageCached.writeTokens };
       if (reported !== null) {
         return {
           costMicrousd: Math.max(0, Math.round(reported)),
           estimated: reportedEstimated,
+          ...cache,
           tier: "reported",
           turns,
           inputTokens: usageIn ?? 0,
@@ -230,6 +239,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
         return {
           costMicrousd: tokensCost(usageIn, usageOut, price, 1, usageCached),
           estimated: true,
+          ...cache,
           tier: usageTotal ? "tokens" : "requests",
           turns,
           inputTokens: usageIn,
@@ -243,6 +253,7 @@ export function createCostEstimator(o: CostEstimatorOptions): CostEstimator {
       return {
         costMicrousd: tokensCost(inputTokens, outputTokens, price, factor),
         estimated: true,
+        ...cache,
         tier: "engine",
         turns,
         inputTokens,

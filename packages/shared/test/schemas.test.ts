@@ -148,6 +148,9 @@ describe("sessions and runs", () => {
     expectTypeOf<RunEventOf<"tool.started">["kind"]>().toEqualTypeOf<StepKind | undefined>();
     expectTypeOf<RunEventOf<"tool.started">["diff"]>().toEqualTypeOf<ToolDiff[] | undefined>();
     expectTypeOf<RunEventOf<"tool.finished">["output"]>().toEqualTypeOf<ToolOutput | undefined>();
+    expectTypeOf<RunEventOf<"usage.request">["mode"]>().toEqualTypeOf<"delta" | "total">();
+    expectTypeOf<RunEventOf<"usage">["cacheReadTokens"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<RunEventOf<"notice">["matchedText"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<RunEventOf<"notice">["toolCallId"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ToolOutput>().toEqualTypeOf<{ text: string; truncated: boolean; exitCode?: number }>();
     expectTypeOf<ToolDiff>().toEqualTypeOf<

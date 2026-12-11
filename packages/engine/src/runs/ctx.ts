@@ -113,6 +113,7 @@ export interface Active {
   contextTokens: number | null;
   contextLimit: number | null;
   models: HarnessModel[];
+  usageRequestN?: number;
   lastUsageAt: number;
   lastUsageKey: string;
   rolled: number;
@@ -183,6 +184,7 @@ export function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEsti
   return {
     seed: (text) => next.seed(text),
     observe: (ev) => next.observe(ev),
+    priceUsage: (ev) => next.priceUsage(ev),
     snapshot() {
       const s = next.snapshot();
       return {
@@ -192,6 +194,8 @@ export function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEsti
         turns: first.turns + s.turns,
         inputTokens: first.inputTokens + s.inputTokens,
         outputTokens: first.outputTokens + s.outputTokens,
+        cacheReadTokens: first.cacheReadTokens + s.cacheReadTokens,
+        cacheWriteTokens: first.cacheWriteTokens + s.cacheWriteTokens,
       };
     },
   };

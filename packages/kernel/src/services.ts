@@ -605,6 +605,17 @@ export interface RunPermissionsService {
   ): Promise<{ allow: boolean; message: string }>;
   /** Records on the run that the host allowed this itself (approvals: auto). */
   allowed(space: SpaceRef, runId: string, request: RunPermissionRequest): void;
+  refused?(
+    space: SpaceRef,
+    runId: string,
+    refusal: {
+      toolCallId?: string | null;
+      toolName: string;
+      reason: string;
+      rule?: string;
+      matchedText?: string;
+    },
+  ): void;
 }
 
 // --- fast model (voice plan section 5) --------------------------------------------------------

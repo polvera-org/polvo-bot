@@ -288,7 +288,7 @@ describe("askRequest", () => {
       },
     });
     const tool = createPermissionTool({ approvals: untouched, rules: createMemoryRuleStore(), redactor });
-    const answer = await tool.askRequest({ autonomous: true } as unknown as RunScope, acp({ kind: "execute", input: { command: "ls" } }));
+    const answer = await tool.askRequest({ autonomous: true, log: { append() {} } } as unknown as RunScope, acp({ kind: "execute", input: { command: "ls" } }));
     expect(answer).toEqual({ allow: false, message: AUTONOMOUS_NO_PROMPTS });
   });
 });

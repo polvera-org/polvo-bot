@@ -82,19 +82,26 @@ describe.skipIf(!reachable)("chat", () => {
     expect(all.body.startsWith(": stream open")).toBe(true);
     const f = frames(all.body);
     expect(f.length).toBeGreaterThan(3);
-    expect(f.map((x) => x.id)).toEqual(f.map((_, i) => i + 1));
+    const stored = await w.engine.hub.read(await w.spaceRef(space), run!.id);
+    const usageRequest = stored.find((event) => event.type === "usage.request");
+    expect(usageRequest).toBeDefined();
+    expect(f.map((x) => x.id)).toEqual(
+      stored.filter((event) => event.type !== "usage.request").map((event) => event.seq),
+    );
     expect(f[0]).toMatchObject({ event: "run.status", data: { status: "queued" } });
     expect(f.at(-1)).toMatchObject({ event: "run.status", data: { status: "succeeded" } });
     expect(f.filter((x) => x.event === "text.delta").map((x) => (x.data as { text: string }).text).join("")).toBe("Hello from the fake harness");
 
-    // Resume: `?after=` and `Last-Event-ID` give exactly the rest.
-    const cut = 2;
+    // Resume from a visible cursor just before the internal usage event.
+    const cut = usageRequest!.seq - 1;
+    expect(f.map((x) => x.id)).toContain(cut);
+    const remaining = f.filter((x) => x.id > cut);
     const after = frames((await w.app.inject({ method: "GET", url: `/api/runs/${run!.id}/events?space=${space}&after=${cut}`, headers: { cookie } })).body);
-    expect(after).toEqual(f.slice(cut));
+    expect(after).toEqual(remaining);
     const byHeader = frames(
       (await w.app.inject({ method: "GET", url: `/api/runs/${run!.id}/events?space=${space}`, headers: { cookie, "last-event-id": String(cut) } })).body,
     );
-    expect(byHeader).toEqual(f.slice(cut));
+    expect(byHeader).toEqual(remaining);
 
     // The scroll: the message, the run and its events; the thread shows the answer.
     const page = await call("GET", `/api/threads/${thread.id}/messages`);

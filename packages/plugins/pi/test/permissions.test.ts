@@ -97,7 +97,7 @@ describe("decidePiPermission: 1-4, refusals by the run's kind", () => {
 
   it("2. a summary run refuses every tool", async () => {
     const r = await decide(input("read", { path: "a.ts" }, { req: { purpose: "summary" } }));
-    expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/summary/) as unknown });
+    expect(r.d).toEqual({ allow: false, rule: "summary", message: expect.stringMatching(/summary/) as unknown });
   });
 
   it("3. an untrusted run refuses", async () => {
@@ -111,7 +111,7 @@ describe("decidePiPermission: 1-4, refusals by the run's kind", () => {
       const r = await decide(
         input(tool, { path: "a.ts", command: "ls" }, { req: { permission: "read" } }),
       );
-      expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/read only/) as unknown });
+      expect(r.d).toEqual({ allow: false, rule: "read_only", message: expect.stringMatching(/read only/) as unknown });
       expect(r.asked).toBe(0);
     },
   );
@@ -293,6 +293,8 @@ describe("decidePiPermission: 6, reads inside the run's folders need no card", (
       expect(r.d).toEqual({
         allow: false,
         message: expect.stringMatching(/run folder/) as unknown,
+        rule: "polvo's run folder",
+        matchedText: `${args.path} -> ${RUN}/pi-user/${args.path.slice(2)}`,
       });
       expect(r.asked + r.recorded).toBe(0);
       const spelt = await decide(input(tool, { ...args, path: `${RUN}/pi-user/x` }));

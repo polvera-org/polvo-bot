@@ -271,6 +271,7 @@ const NOTICE_PLACE: Readonly<Record<NoticeCode, NoticePlace>> = {
   // Its opening line ("Working in book on branch …") is `about`; see `noticePlace`.
   workspace: "message",
   router_skipped: "never",
+  guard_refused: "never",
   commits_folded: "message",
   restart: "message",
   budget_warning: "message",
@@ -551,6 +552,8 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
         { kind: "card", id: `${e.runId}:${e.seq}`, seq: e.seq, card: e.card, at: e.at },
       ];
       return next;
+    case "usage.request":
+      break;
     case "usage":
       next.usage = {
         turns: e.turns,
@@ -600,6 +603,7 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
       if (!view.error) next.error = e.message;
       return next;
   }
+  return next;
 }
 
 /** A finished run, read back from its log. Same reducer as the live view. */
