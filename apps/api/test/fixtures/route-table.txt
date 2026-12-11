@@ -20,6 +20,7 @@ GET /api/agents private space -
 GET /api/agents/:id private space -
 GET /api/agents/:id/memory private space -
 GET /api/agents/:id/profile private space -
+GET /api/agents/:id/prompt-versions private space -
 GET /api/agents/:id/skills private space -
 GET /api/agents/:id/threads private space -
 GET /api/approvals private space -
@@ -123,6 +124,7 @@ POST /api/agents private space -
 POST /api/agents/:id/chat private space -
 POST /api/agents/:id/main private space -
 POST /api/agents/:id/pause private space -
+POST /api/agents/:id/prompt-versions/:versionId/rollback private space -
 POST /api/agents/:id/threads private space -
 POST /api/approvals/:id/decision private space -
 POST /api/auth/* public no-space -
