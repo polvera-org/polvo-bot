@@ -38,6 +38,13 @@ export interface EventState {
   text: string;
   /** Set when a permission request was refused; cleared by text that follows it. */
   deniedLast: string | null;
+  /** The last `used` of a `usage_update`: the conversation's size before a compaction starts. */
+  lastContextTokens: number | null;
+  /**
+   * A compaction in progress (`compaction_update`). `done`: the agent said it completed but its
+   * size after has not come yet (Claude sends the `usage_update` after); the next one ends it.
+   */
+  compacting: { preTokens: number | null; postTokens: number | null; done: boolean } | null;
 }
 
 export const createEventState = (): EventState => ({
@@ -46,6 +53,8 @@ export const createEventState = (): EventState => ({
   turns: 0,
   text: "",
   deniedLast: null,
+  lastContextTokens: null,
+  compacting: null,
 });
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -148,6 +157,8 @@ export function mapUpdate(i: MapInput): HarnessEvent[] {
       return toolEvents(i);
     case "usage_update":
       return usageEvents(i);
+    case "compaction_update":
+      return compactionEvents(i);
     default:
       return [];
   }
@@ -355,12 +366,82 @@ function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
 const count = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
 
-function usageEvents({ update, profile, req }: MapInput): HarnessEvent[] {
+type Compacted = Extract<HarnessEvent, { kind: "compacted" }>;
+
+function compactedEvent(
+  state: EventState,
+  profile: AcpProfile,
+  req: RunRequest,
+  meta?: { preTokens: number | null; postTokens: number | null },
+): Compacted {
+  const c = state.compacting;
+  const pre = c?.preTokens ?? meta?.preTokens ?? null;
+  const post = c?.postTokens ?? meta?.postTokens ?? null;
+  return {
+    kind: "compacted",
+    trigger: req.purpose === "compact" ? "manual" : "auto",
+    ...(pre !== null ? { preTokens: pre } : {}),
+    ...(post !== null ? { postTokens: post } : {}),
+    ...(post !== null && profile.compactionPostEstimated ? { postTokensEstimated: true } : {}),
+  };
+}
+
+/** Token counts an agent may name in a compaction update's `_meta` (either spelling). */
+function compactionMeta(update: Record<string, unknown>): { preTokens: number | null; postTokens: number | null } {
+  const meta = isRecord(update._meta) ? update._meta : {};
+  return {
+    preTokens: count(meta.preTokens ?? meta.pre_tokens),
+    postTokens: count(meta.postTokens ?? meta.post_tokens),
+  };
+}
+
+function compactionEvents({ update, state, profile, req }: MapInput): HarnessEvent[] {
+  const status = str(update.status);
+  if (status === "in_progress") {
+    state.compacting = { preTokens: state.lastContextTokens, postTokens: null, done: false };
+    return [];
+  }
+  if (status === "failed" || status === "cancelled") {
+    state.compacting = null;
+    return [{ kind: "error", message: `${profile.name} did not finish compacting the conversation (${status}).`, fatal: false }];
+  }
+  if (status !== "completed" || profile.capabilities.compaction !== "self") {
+    if (status === "completed") state.compacting = null;
+    return [];
+  }
+  const meta = compactionMeta(update);
+  const c = (state.compacting ??= { preTokens: state.lastContextTokens, postTokens: null, done: false });
+  c.done = true;
+  // The size after may still be on its way (the `usage_update` that follows): the next one, or the
+  // end of the turn, says the compaction happened.
+  if (c.postTokens === null && meta.postTokens === null) return [];
+  const ev = compactedEvent(state, profile, req, meta);
+  state.compacting = null;
+  return [ev];
+}
+
+/** A compaction that completed while its size after never came: reported without it, at the turn's end. */
+export function flushCompaction(state: EventState, profile: AcpProfile, req: RunRequest): HarnessEvent[] {
+  if (!state.compacting?.done) return [];
+  const ev = compactedEvent(state, profile, req);
+  state.compacting = null;
+  return [ev];
+}
+
+function usageEvents({ update, state, profile, req }: MapInput): HarnessEvent[] {
   const out: HarnessEvent[] = [];
   const used = count(update.used);
   if (used !== null) {
     const size = count(update.size);
     out.push({ kind: "context", usedTokens: used, limitTokens: size ? size : null });
+    if (state.compacting) {
+      state.compacting.postTokens = used;
+      if (state.compacting.done) {
+        out.unshift(compactedEvent(state, profile, req));
+        state.compacting = null;
+      }
+    }
+    state.lastContextTokens = used;
   }
   if (profile.capabilities.compaction === "self") {
     const compacted = profile.compaction?.(update) ?? null;

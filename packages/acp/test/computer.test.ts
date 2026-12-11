@@ -51,6 +51,7 @@ describe("which runs are computer runs", () => {
     expect(acpComputerRun({ computer: null })).toBe(false);
     expect(acpComputerRun({ computer: { box: true, credential: true }, profile: "untrusted" })).toBe(false);
     expect(acpComputerRun({ computer: { box: true, credential: true }, purpose: "summary" })).toBe(false);
+    expect(acpComputerRun({ computer: { box: true, credential: true }, purpose: "compact" })).toBe(false);
   });
 });
 

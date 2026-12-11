@@ -38,6 +38,7 @@ import { createSlots } from "./slots.js";
 import { createStartSessionOps } from "./start-session.js";
 import { createStartOps } from "./start.js";
 import { createStreamOps } from "./stream.js";
+import { createCompactOps } from "./compact.js";
 import { createSummaryOps } from "./summaries.js";
 import type { EngineRuns, RunnerDeps, ThreadStarter } from "./types.js";
 
@@ -144,6 +145,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     ...createStreamOps(c),
     ...createFinalizeOps(c),
     ...createSummaryOps(c),
+    ...createCompactOps(c),
   };
   Object.assign(c.ops, ops);
 
@@ -206,6 +208,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
       return envGuard.sweepIdle(space.id, rt.runAs);
     },
     summarize: ops.summarize,
+    compactNative: ops.compactNative,
     handOver: ops.handOver,
     ask: ops.askSession,
     onFinished(fn) {

@@ -27,6 +27,7 @@ import {
 import { errorMessage, isCodedError } from "@polvo/base";
 import {
   HARNESS_CONTRACT_VERSION,
+  isAuxiliaryPurpose,
   type ApprovalMode,
   type Harness,
   type HarnessCapabilities,
@@ -81,6 +82,8 @@ export const PI_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: PI_TOOL_CALL_HOLD_MS,
   contextUsage: true,
   compaction: "self",
+  // `compactRequest`: the driver sends pi's `compact` command instead of a prompt (`rpc.ts`).
+  manualCompact: true,
   permissionPrompt: false,
   hostPrompts: true,
   untrusted: false,
@@ -212,7 +215,7 @@ function sessionDirOf(files: PiRunFiles, session: Session): string {
 
 /** The flags after `node <pi>`. */
 function piArgs({ req, files, provider: p, session, from, mcpOn }: ArgsInput): string[] {
-  const summary = req.purpose === "summary";
+  const summary = isAuxiliaryPurpose(req.purpose);
   const args = [
     "--mode",
     "rpc",
@@ -397,7 +400,7 @@ export function createPiHarness(o: PiHarnessOptions): Harness {
       ...(o.ops ? { ops: o.ops } : {}),
     });
     try {
-      const summary = req.purpose === "summary";
+      const summary = isAuxiliaryPurpose(req.purpose);
       const mcpOn = req.mcp !== null && !summary;
       const from = await sessionFrom(req, files);
       const session: Session = !req.stateDir ? "none" : from && req.fork ? "fork" : "report";

@@ -41,6 +41,12 @@ export interface PiStreamState {
   /** Tool calls already ended: a second end of one call is dropped. */
   ended: Set<string>;
   done: boolean;
+  /** The model's context window, when known: the limit of the `context` a compaction reports. */
+  contextLimit: number | null;
+  /** A `compact` run: its one compaction is reported once, from the event or from the answer. */
+  manualCompact: boolean;
+  /** A compaction was reported (`compacted` emitted). */
+  compactedEmitted: boolean;
 }
 
 export function createPiStreamState(o: { runId: string; workdir: string }): PiStreamState {
@@ -56,6 +62,9 @@ export function createPiStreamState(o: { runId: string; workdir: string }): PiSt
     tools: new Map(),
     ended: new Set(),
     done: false,
+    contextLimit: null,
+    manualCompact: false,
+    compactedEmitted: false,
   };
 }
 
@@ -231,19 +240,57 @@ function mapToolEnd(msg: Rec, state: PiStreamState): HarnessEvent[] {
   return out;
 }
 
-function mapCompactionEnd(msg: Rec): HarnessEvent[] {
+/** A token count pi reported, whole and not below zero; null for anything else. */
+const tokens = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : null;
+
+/**
+ * What a finished compaction means, from pi's `result` (the `compaction_end` event's, or the
+ * answer of the `compact` command): `compacted` with the size before and, estimated by pi, after;
+ * the context after; and the tokens its summary request used.
+ */
+export function mapCompactionResult(
+  result: Rec,
+  trigger: "auto" | "manual",
+  state: PiStreamState,
+): HarnessEvent[] {
+  const before = tokens(result.tokensBefore);
+  const after = tokens(result.estimatedTokensAfter);
+  state.compactedEmitted = true;
+  const out: HarnessEvent[] = [
+    {
+      kind: "compacted",
+      trigger,
+      ...(before !== null ? { preTokens: before } : {}),
+      ...(after !== null ? { postTokens: after, postTokensEstimated: true } : {}),
+    },
+  ];
+  if (after !== null) out.push({ kind: "context", usedTokens: after, limitTokens: state.contextLimit });
+  const u = obj(result.usage);
+  if (u) {
+    const cacheRead = num(u.cacheRead);
+    const cacheWrite = num(u.cacheWrite);
+    const inputTokens = num(u.input) + cacheRead + cacheWrite;
+    const outputTokens = num(u.output);
+    if (inputTokens > 0 || outputTokens > 0)
+      out.push({
+        kind: "usage",
+        inputTokens,
+        outputTokens,
+        ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+        ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
+        mode: "delta",
+      });
+  }
+  return out;
+}
+
+function mapCompactionEnd(msg: Rec, state: PiStreamState): HarnessEvent[] {
   const result = obj(msg.result);
   if (result) {
-    const before = result.tokensBefore;
-    return [
-      {
-        kind: "compacted",
-        trigger: msg.reason === "manual" ? "manual" : "auto",
-        ...(typeof before === "number" && Number.isFinite(before)
-          ? { preTokens: Math.max(0, Math.round(before)) }
-          : {}),
-      },
-    ];
+    // The `compact` command's answer may have said it already.
+    if (state.manualCompact && state.compactedEmitted) return [];
+    return mapCompactionResult(result, msg.reason === "manual" ? "manual" : "auto", state);
   }
   const why = str(msg.errorMessage);
   if (msg.aborted === true || !why) return [];
@@ -297,7 +344,7 @@ export function mapPiEvent(record: unknown, state: PiStreamState): HarnessEvent[
     case "tool_execution_end":
       return mapToolEnd(msg, state);
     case "compaction_end":
-      return mapCompactionEnd(msg);
+      return mapCompactionEnd(msg, state);
     case "auto_retry_end":
       if (msg.success === false && str(msg.finalError)) state.lastError = str(msg.finalError);
       return [];

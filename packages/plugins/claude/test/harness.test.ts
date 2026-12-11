@@ -345,6 +345,20 @@ describe("per-run files", () => {
     await p.cleanup();
   });
 
+  it("a compact run gets no skills and no app tools either", async () => {
+    const r = req({
+      purpose: "compact",
+      prompt: "/compact",
+      permission: "read",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["x_y"] },
+      skills: [{ name: "s", description: "d", body: "b" }],
+    });
+    const p = await harness().prepare(r);
+    expect(p.argv).not.toContain("--mcp-config");
+    expect(p.argv).not.toContain("--plugin-dir");
+    await p.cleanup();
+  });
+
   it("description front matter survives quotes and colons", () => {
     expect(skillMarkdown({ name: "x", description: 'Say "hi": loudly', body: "b" }, "x")).toContain(
       'description: "Say \\"hi\\": loudly"',
@@ -418,6 +432,10 @@ describe("the process for recovery", () => {
 });
 
 describe("capabilities", () => {
+  it("compacts by itself and on request, over the cli and over acp", () => {
+    expect(harness().capabilities).toMatchObject({ compaction: "self", manualCompact: true });
+  });
+
   it("says it asks the permission tool exactly when configured to", () => {
     expect(harness().capabilities.permissionPrompt).toBe(false);
     expect(harness(undefined, { permissionTool: true }).capabilities.permissionPrompt).toBe(true);

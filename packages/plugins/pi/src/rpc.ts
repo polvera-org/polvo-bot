@@ -23,7 +23,7 @@ import type { HarnessTransport } from "@polvo/kernel/harness";
 import { conversationIdOf } from "./files.js";
 import { GATE_TITLE, GATE_WHY_TITLE } from "./gate-extension.js";
 import { decidePiPermission, parseGateCall, type PiPermissionInput } from "./permissions.js";
-import { createPiStreamState, mapPiEvent } from "./stream.js";
+import { createPiStreamState, mapCompactionResult, mapPiEvent, type PiStreamState } from "./stream.js";
 
 /** How long `get_session_stats` may take once the run settled: the result waits for it. */
 export const STATS_TIMEOUT_MS = 5_000;
@@ -194,6 +194,42 @@ function contextOf(r: Reply): HarnessEvent | null {
   return { kind: "context", usedTokens: Math.round(used), limitTokens };
 }
 
+/** The model's context window from `get_state`; null when it names none. */
+function contextWindowOf(session: Rec): number | null {
+  const w = isRecord(session.model) ? session.model.contextWindow : undefined;
+  return typeof w === "number" && Number.isInteger(w) && w > 0 ? w : null;
+}
+
+/**
+ * A `compact` run: pi's own command, never a prompt; it emits the events that end it (none if pi
+ * went away). The gate stays shut: it asks pi for nothing else.
+ */
+async function compactRun(
+  calls: ReturnType<typeof createCalls>,
+  session: Rec,
+  state: PiStreamState,
+  timeoutMs: number,
+  emit: (ev: HarnessEvent) => void,
+): Promise<void> {
+  state.manualCompact = true;
+  state.contextLimit = contextWindowOf(session);
+  const res = await calls.call("compact", {}, timeoutMs);
+  if (res.ok || res.kind !== "closed") compactEnd(res, state).forEach(emit);
+}
+
+/**
+ * The events that end a `compact` run, from pi's answer to the command: the compaction (unless
+ * the `compaction_end` event reported it first, so it counts once), then the one result. A refused
+ * command is a failed result with pi's reason. No `get_session_stats`: the size after is the one
+ * the compaction gave.
+ */
+function compactEnd(res: Reply, state: PiStreamState): HarnessEvent[] {
+  if (!res.ok)
+    return [{ kind: "result", ok: false, text: res.message, stopReason: "error", numTurns: 0 }];
+  const done: HarnessEvent[] = state.compactedEmitted ? [] : mapCompactionResult(res.data, "manual", state);
+  return [...done, { kind: "result", ok: true, text: "", stopReason: "compacted", numTurns: 0 }];
+}
+
 /** The session file get_state named, and its conversation id; or why the run cannot go on. */
 function sessionOf(
   sessionsDir: string,
@@ -222,7 +258,6 @@ function recordOf(line: string): Rec | null {
 
 export function createPiDriver(o: PiDriverOptions): PiDriver {
   const { req } = o;
-  const log = o.log;
   let transport: HarnessTransport | null = null;
   let emit: (ev: HarnessEvent) => void = () => {};
   /** Gate requests not answered yet: cancel answers them, so an aborting pi never waits on one. */
@@ -236,6 +271,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
 
   const write = (rec: Rec) => transport?.write(JSON.stringify(rec));
   const calls = createCalls(write);
+  const guarded = (e: HarnessEvent) => failed || cancelled || emit(e);
 
   function fatal(message: string, o2: { retry?: boolean; kill?: boolean } = {}): void {
     if (failed || cancelled) return;
@@ -266,7 +302,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (call) {
       const d = await decidePiPermission({ ...o.permissions, req, call, ready: () => ready });
       allow = d.allow;
-      if (!d.allow) keepRefusal(refusals, call, d.message, log, req.runId);
+      if (!d.allow) keepRefusal(refusals, call, d.message, o.log, req.runId);
     }
     // Cancel answered it meanwhile: never a second answer.
     if (openGates.has(id)) answerUi(id, { confirmed: allow });
@@ -283,7 +319,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (FIRE_AND_FORGET.has(method) || !id) return;
     if (method === "confirm" && msg.title === GATE_TITLE) {
       void onGate(id, msg.message).catch((err: unknown) => {
-        log?.warn({ err, runId: req.runId }, "pi gate request refused: it could not be answered");
+        o.log?.warn({ err, runId: req.runId }, "pi gate request refused: it could not be answered");
         if (openGates.has(id)) answerUi(id, { confirmed: false });
       });
       return;
@@ -354,11 +390,11 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
   async function run(): Promise<void> {
     const setupMs = o.setupTimeoutMs ?? SETUP_TIMEOUT_MS;
     const st = await calls.call("get_state", {}, setupMs);
-    // A fatal error or a cancel read while waiting ends the run here: the kill is asynchronous,
-    // and lines pi already wrote (get_state's answer among them) keep arriving after it.
+    // A fatal error or a cancel read while waiting ends the run here (the kill is asynchronous).
     if (failed || cancelled) return;
     if (!st.ok) return setupFailed("did not start", st);
     if (!openSession(st.data) || failed || cancelled) return;
+    if (req.purpose === "compact") return compactRun(calls, st.data, state, req.limits.timeoutMs, guarded);
     ready = true;
     const images = o.images.length ? { images: o.images } : {};
     const p = await calls.call("prompt", { message: o.message, ...images }, setupMs);

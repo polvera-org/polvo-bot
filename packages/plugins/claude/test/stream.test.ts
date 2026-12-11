@@ -235,7 +235,7 @@ describe("stream mapping", () => {
   it("manual compaction: compacted with the token count before, context after, cost of the summary", () => {
     const events = mapFixture("compact-manual");
     expect(ofKind(events, "compacted")).toEqual([
-      { kind: "compacted", trigger: "manual", preTokens: 9_112 },
+      { kind: "compacted", trigger: "manual", preTokens: 9_112, postTokens: 620 },
     ]);
     expect(ofKind(events, "context")).toEqual([
       { kind: "context", usedTokens: 620, limitTokens: 1_000_000 },
@@ -274,7 +274,7 @@ describe("stream mapping", () => {
       state,
     );
     expect(events).toEqual([
-      { kind: "compacted", trigger: "auto", preTokens: 812_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 812_000, postTokens: 31_000 },
       { kind: "context", usedTokens: 31_000, limitTokens: 1_000_000 },
     ]);
   });

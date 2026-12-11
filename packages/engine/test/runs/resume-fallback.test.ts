@@ -414,7 +414,7 @@ describe.skipIf(!reachable)("the bound on a chat the harness cannot measure", ()
       const all = await segments(ref.threadId);
       return all.length === 2 ? all : null;
     }, "the compacted segment");
-    expect(s1).toMatchObject({ startedReason: "compact", summary: NOTE, harness: "blind" });
+    expect(s1).toMatchObject({ startedReason: "compact", summary: expect.stringContaining(NOTE), harness: "blind" });
     // The summary was asked of the old chat.
     const asked = blind.calls.find((c) => c.req.purpose === "summary")!;
     expect(asked).toMatchObject({ mode: "resume" });

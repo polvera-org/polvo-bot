@@ -357,7 +357,7 @@ describe("writePiRunFiles: a computer run", () => {
   });
 
   it("a summary or untrusted run with `computer.box` is not a computer run: its own HOME", async () => {
-    for (const over of [{ purpose: "summary" as const }, { profile: "untrusted" as const }]) {
+    for (const over of [{ purpose: "summary" as const }, { purpose: "compact" as const }, { profile: "untrusted" as const }]) {
       const r = computer(over);
       const f = await write(r);
       expect(f.home).toBe(join(r.runDir, "pi-user"));

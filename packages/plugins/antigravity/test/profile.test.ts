@@ -397,6 +397,26 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     return [{ update: call }, { update: { ...call, sessionUpdate: "tool_call_update", status: "completed" } }];
   };
 
+  it("compacts itself and on request, and the engine watches its context for a drop", () => {
+    expect(antigravityProfile.capabilities).toMatchObject({ compaction: "self", manualCompact: true, compactionDropDetect: true });
+  });
+
+  it("a compact run (guarded, edit permission) sends a bare /compact with no frame, tools or card", async () => {
+    const permissions = fakePermissions();
+    const req = request({
+      request: { purpose: "compact", prompt: "/compact", permission: "edit", mcp: null, autonomy: false, context: "framed" },
+      turn: [say("Nothing to compact yet."), { stop: "end_turn" }],
+    });
+    const { events } = await run(req, { permissions });
+    expect(sent(req, "session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
+    expect(sent(req, "session/new")[0]).toMatchObject({ mcpServers: [] });
+    expect(result(events)).toMatchObject({ ok: true });
+    expect(permissions.asked).toEqual([]);
+    const read = request({ request: { purpose: "compact", prompt: "/compact", permission: "read", mcp: null } });
+    const refused = await collectRun(await createAcpHarness(antigravityProfile, agyOptions()).start(read));
+    expect(refused.events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: ANTIGRAVITY_NO_READ_ONLY })]);
+  });
+
   it("a read-only run is refused, never retried, and agy is not started", async () => {
     const req = request({ request: { permission: "read" } });
     const h = createAcpHarness(antigravityProfile, agyOptions());
@@ -419,18 +439,49 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     expect(refused.events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: ANTIGRAVITY_NO_READ_ONLY })]);
   });
 
-  it("in the guarded ask a command or a write outside the folder is refused with no card, whatever allows unasked", async () => {
-    for (const call of [AGY_CALLS.shell, AGY_CALLS.write]) {
+  // The guarded asks (`summary`, `compact`) run with edit permission, so the bridge refuses their
+  // requests: a command is refused and the ask still ends with its text; a file change agy
+  // reports ends the run.
+  for (const purpose of ["summary", "compact"] as const) {
+    it(`in the guarded ${purpose} ask a command is refused with no card and the run still ends well`, async () => {
       const permissions = fakePermissions();
       const ask = request({
-        // Never set on an ask (`summaryRequest` clears it): here to show the summary rule comes first.
-        request: { purpose: "summary", permission: "edit", mcp: null, autonomy: true },
-        turn: [...agyPermission(call, { expect: "deny" }), { stop: "end_turn" }],
+        // `autonomy` is never set on an ask (`summaryRequest` clears it): here to show the rule comes first.
+        request: { purpose, permission: "edit", mcp: null, autonomy: true },
+        turn: [...agyPermission(AGY_CALLS.shell, { expect: "deny" }), { stop: "end_turn" }],
       });
       const { events } = await run(ask, { permissions, approvals: "auto" });
       expect(permissions.asked).toEqual([]);
       expect(permissions.allowedLog).toEqual([]);
-      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining("a summary run does not use tools") });
+      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining(`a ${purpose} run does not use tools`) });
+    });
+
+    it(`in the guarded ${purpose} ask a write is refused with no card and ends the run`, async () => {
+      const permissions = fakePermissions();
+      const ask = request({
+        request: { purpose, permission: "edit", mcp: null, autonomy: true },
+        turn: [...agyPermission(AGY_CALLS.write, { expect: "deny" }), { stop: "end_turn" }],
+      });
+      const { events } = await run(ask, { permissions, approvals: "auto" });
+      expect(permissions.asked).toEqual([]);
+      expect(permissions.allowedLog).toEqual([]);
+      expect(result(events)).toBeUndefined();
+      expect(events.find((e) => e.kind === "error")).toMatchObject({
+        fatal: true,
+        message: expect.stringMatching(/changed something in a read-only run/),
+      });
+    });
+  }
+
+  it("a compact run that reports an edit, delete or move ends at once, whatever its path", async () => {
+    for (const kind of ["edit", "delete", "move"]) {
+      const ask = request({
+        request: { purpose: "compact", prompt: "/compact", permission: "edit", mcp: null },
+        turn: [{ update: { sessionUpdate: "tool_call", toolCallId: "u1", title: "x", kind, status: "in_progress", locations: [{ path: "docs/notes.md" }] } }, say("never"), { stop: "end_turn" }],
+      });
+      const { events } = await run(ask);
+      expect(events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, message: expect.stringMatching(/read-only run/) });
+      expect(events.some((e) => e.kind === "text" && e.text === "never")).toBe(false);
     }
   });
 

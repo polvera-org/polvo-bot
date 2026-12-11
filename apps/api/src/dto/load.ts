@@ -282,6 +282,9 @@ export async function loadTranscript(
     const m = it.message;
     if (m.status === "cancelled") continue;
     const card = m.card as { kind?: string; automationRunId?: string } | null;
+    // A compaction's record (silent, no text) is the divider's own: it is never a bubble. Its
+    // numbers reach the divider with the transcript's next build (#555).
+    if (card?.kind === "compaction") continue;
     if (card?.kind === "child_note") {
       // News for a lead (a child's report, a review decision): a card when it parses, else a message.
       const note = childNoteCardSchema.safeParse(m.card);

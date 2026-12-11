@@ -26,12 +26,13 @@ import { fileURLToPath } from "node:url";
 
 import { UNFOLLOWABLE, landedIn, readOnlyCommand } from "@polvo/acp";
 import { isRecord } from "@polvo/base";
-import type {
-  Logger,
-  RunPermissionRequest,
-  RunPermissionsService,
-  RunRequest,
-  SpaceRef,
+import {
+  isAuxiliaryPurpose,
+  type Logger,
+  type RunPermissionRequest,
+  type RunPermissionsService,
+  type RunRequest,
+  type SpaceRef,
 } from "@polvo/kernel";
 
 import { PI_CONTROL_FILES } from "./files.js";
@@ -318,8 +319,8 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
   const { req, call } = i;
   if (call.toolName.startsWith(APP_PREFIX))
     return { allow: false, message: "polvo's tools are answered by the run's grant" };
-  if (req.purpose === "summary")
-    return { allow: false, message: "a summary run does not use tools" };
+  if (isAuxiliaryPurpose(req.purpose))
+    return { allow: false, message: `a ${req.purpose} run does not use tools` };
   if (req.profile === "untrusted")
     return { allow: false, message: "this run may not use that tool" };
   if (req.permission !== "edit" && !READ_TOOLS.has(call.toolName))

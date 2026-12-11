@@ -383,33 +383,82 @@ export async function listAgentRunsSince(db: Db, agentId: string, since: Date): 
 
 export { TERMINAL_STATES };
 
-/**
- * How many tokens the session's conversation held at its last report (the newest `usage` event
- * with `contextTokens`). Null when the harness never said.
- */
-export async function lastContextTokens(db: Db, sessionId: string): Promise<number | null> {
-  // JSON access differs: `->>` / `->` on Postgres jsonb, `json_extract` / `json_type` on SQLite.
-  const [tokens, has] =
-    db.kind === "pg"
-      ? [sql`e.data->>'contextTokens'`, sql`e.data->'contextTokens' IS NOT NULL`]
-      : [
-          sql`json_extract(e.data, '$.contextTokens')`,
-          sql`json_type(e.data, '$.contextTokens') IS NOT NULL`,
-        ];
-  const row = await db.one<{ tokens: unknown }>(sql`
-    SELECT ${tokens} AS tokens
-    FROM run_events e JOIN runs r ON r.id = e.run_id
-    WHERE r.session_id = ${sessionId} AND e.type = 'usage' AND ${has}
-    ORDER BY r.created_at DESC, e.seq DESC
-    LIMIT 1`);
+/** The JSON access differs: `->>` / `->` on Postgres jsonb, `json_extract` / `json_type` on SQLite. */
+function contextTokensSql(db: Db): { tokens: Sql; has: Sql } {
+  return db.kind === "pg"
+    ? { tokens: sql`e.data->>'contextTokens'`, has: sql`e.data->'contextTokens' IS NOT NULL` }
+    : {
+        tokens: sql`json_extract(e.data, '$.contextTokens')`,
+        has: sql`json_type(e.data, '$.contextTokens') IS NOT NULL`,
+      };
+}
+
+function tokensOf(row: { tokens: unknown } | undefined): number | null {
   const n = row?.tokens == null ? NaN : Number(row.tokens);
   return Number.isFinite(n) ? n : null;
 }
 
 /**
- * Whether the session's newest run other than `exceptRunId` recorded `context.compacted`: its
- * harness compacted the conversation by itself, so what the segment's first message carried may
- * be summarised away. Runs are ordered as `lastContextTokens` orders them.
+ * How many tokens the session's conversation held at its last report (the newest `usage` event
+ * with `contextTokens`). Null when the harness never said.
+ */
+export async function lastContextTokens(db: Db, sessionId: string): Promise<number | null> {
+  const { tokens, has } = contextTokensSql(db);
+  return tokensOf(
+    await db.one<{ tokens: unknown }>(sql`
+      SELECT ${tokens} AS tokens
+      FROM run_events e JOIN runs r ON r.id = e.run_id
+      WHERE r.session_id = ${sessionId} AND e.type = 'usage' AND ${has}
+      ORDER BY r.created_at DESC, e.seq DESC
+      LIMIT 1`),
+  );
+}
+
+/**
+ * What the conversation held at its FIRST report (the oldest `usage` event with
+ * `contextTokens`): after a compaction into a new segment, the size the summary came to.
+ * Null when the harness never said.
+ */
+export async function firstContextTokens(db: Db, sessionId: string): Promise<number | null> {
+  const { tokens, has } = contextTokensSql(db);
+  return tokensOf(
+    await db.one<{ tokens: unknown }>(sql`
+      SELECT ${tokens} AS tokens
+      FROM run_events e JOIN runs r ON r.id = e.run_id
+      WHERE r.session_id = ${sessionId} AND e.type = 'usage' AND ${has}
+      ORDER BY r.created_at ASC, e.seq ASC
+      LIMIT 1`),
+  );
+}
+
+/**
+ * The first `contextTokens` report of a run of the session that came after `afterSeq` (a
+ * transcript seq, shared by messages and runs): what a compaction in place left, read from the
+ * next turn when the harness did not say.
+ */
+export async function firstContextTokensAfter(
+  db: Db,
+  sessionId: string,
+  afterSeq: number,
+): Promise<number | null> {
+  const { tokens, has } = contextTokensSql(db);
+  return tokensOf(
+    await db.one<{ tokens: unknown }>(sql`
+      SELECT ${tokens} AS tokens
+      FROM run_events e JOIN runs r ON r.id = e.run_id
+      WHERE r.session_id = ${sessionId} AND r.seq > ${afterSeq}
+        AND e.type = 'usage' AND ${has}
+      ORDER BY r.seq ASC, e.seq ASC
+      LIMIT 1`),
+  );
+}
+
+/**
+ * Whether the conversation was compacted since the session's newest run other than
+ * `exceptRunId`: that run recorded `context.compacted` (its harness compacted by itself), or a
+ * compaction card (a native manual `/compact`) sits after it and before `exceptRunId`. What the
+ * segment's first message carried may be summarised away, so it must be loaded again. Runs are
+ * ordered as `lastContextTokens` orders them.
  */
 export async function lastRunCompacted(
   db: Db,
@@ -423,7 +472,18 @@ export async function lastRunCompacted(
       ORDER BY r.created_at DESC, r.seq DESC
       LIMIT 1)
     LIMIT 1`);
-  return row != null;
+  if (row != null) return true;
+  const kind =
+    db.kind === "pg" ? sql`m.card->>'kind'` : sql`json_extract(m.card, '$.kind')`;
+  const card = await db.one(sql`
+    SELECT 1 AS hit FROM messages m
+    WHERE m.session_id = ${sessionId} AND m.author_kind = 'system' AND ${kind} = 'compaction'
+      AND m.seq > COALESCE((
+        SELECT r.seq FROM runs r WHERE r.session_id = ${sessionId} AND r.id <> ${exceptRunId}
+        ORDER BY r.created_at DESC, r.seq DESC LIMIT 1), 0)
+      AND m.seq < COALESCE((SELECT r.seq FROM runs r WHERE r.id = ${exceptRunId}), 9223372036854775807)
+    LIMIT 1`);
+  return card != null;
 }
 
 /** Throws unless the row exists; for callers that already know it does. */

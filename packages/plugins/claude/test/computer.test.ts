@@ -80,6 +80,7 @@ describe("args by run type", () => {
     expect(computerRun({ computer: { box: false, credential: true } })).toBe(false);
     expect(computerRun({ computer: null })).toBe(false);
     expect(computerRun({ ...BOX, purpose: "summary" })).toBe(false);
+    expect(computerRun({ ...BOX, purpose: "compact" })).toBe(false);
   });
 });
 

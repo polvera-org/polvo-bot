@@ -505,10 +505,21 @@ describe("context", () => {
     const { events } = await run(req);
     expect(events.filter((e) => e.kind === "context" || e.kind === "compacted")).toEqual([
       { kind: "context", usedTokens: 110_000, limitTokens: 128_000 },
-      { kind: "compacted", trigger: "auto", preTokens: 110_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 110_000, postTokens: 30_000, postTokensEstimated: true },
       { kind: "context", usedTokens: 30_000, limitTokens: 128_000 },
     ]);
     expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { reason: "manual" } } } })).toEqual({ trigger: "manual" });
+    expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { reason: "auto", tokensBefore: 9_112.4, tokensAfter: 620.6 } } } })).toEqual({
+      trigger: "auto",
+      preTokens: 9_112,
+      postTokens: 621,
+      postTokensEstimated: true,
+    });
+    for (const bad of [-1, Number.NaN, "620", null])
+      expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { tokensBefore: 5, tokensAfter: bad } } } })).toEqual({ trigger: "auto", preTokens: 5 });
+    // Manual /compact waits for sandcrab's ACP hook: until then the engine writes the summary.
+    expect(profileOf({}).capabilities).toMatchObject({ compaction: "self" });
+    expect(profileOf({}).capabilities.manualCompact).toBeUndefined();
     expect(crabagentCompaction({ _meta: { sandcrab: { runCostUsd: 1 } } })).toBeNull();
   });
 });

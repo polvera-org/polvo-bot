@@ -7,7 +7,7 @@ import { chmod, chown, mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
 
 import { buildHarnessEnv } from "@polvo/kernel/harness";
-import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import type { Harness, RunRequest, SpaceRef } from "@polvo/kernel";
 import { getAgent, lastRunCompacted, listAgentSkills } from "@polvo/db";
 import type { Agent, Session } from "@polvo/db";
 import {
@@ -239,6 +239,15 @@ export function createRequestOps(
       log.warn({ runId, name, code }, "a run folder entry could not be removed"),
   });
 
+  /** The model's context window, when the harness lists it. */
+  async function windowOf(harness: Harness, model: string | null): Promise<number | null> {
+    const models = await harness.models().catch((err: unknown) => {
+      log.warn({ err, harness: harness.id }, "could not list the harness's models");
+      return [];
+    });
+    return models.find((m) => m.id === model)?.contextWindowTokens ?? null;
+  }
+
   async function buildRequest(
     a: Pick<Active, "space" | "rt" | "session" | "agent">,
     x: RequestInput,
@@ -339,9 +348,25 @@ export function createRequestOps(
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
     // A fresh harness conversation in a session with earlier turns: they come along as a record.
     // (A summary ask resumes the conversation, so it never gets here with a null id.)
+    // A segment a compaction opened also gets the last turns before it, verbatim (#498).
+    const fromCompaction =
+      a.session.startedReason === "compact" &&
+      a.session.threadId !== null &&
+      (a.session.segmentIndex ?? 0) > 0;
     const record =
       !untrusted && conversationId === null
-        ? await c.ops.conversationRecord(space, a.session.id, x.runId)
+        ? await c.ops.conversationRecord(
+            space,
+            a.session.id,
+            x.runId,
+            fromCompaction
+              ? {
+                  threadId: a.session.threadId!,
+                  segmentIndex: a.session.segmentIndex!,
+                  contextWindowTokens: await windowOf(x.harness, x.model),
+                }
+              : undefined,
+          )
         : null;
     const indexes = await indexesOf({
       space,

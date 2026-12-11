@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { HarnessEvent } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { closeOpenTools, createEventState, mapUpdate, modeOf, usageOfPrompt } from "../src/events.js";
+import { closeOpenTools, createEventState, flushCompaction, mapUpdate, modeOf, usageOfPrompt } from "../src/events.js";
 import type { AcpProfile } from "../src/index.js";
 import { TEST_PROFILE } from "./support.js";
 
@@ -124,6 +124,72 @@ describe("mapUpdate", () => {
     expect(self.map({ ...update, compacted: false })).toEqual([{ kind: "context", usedTokens: 100, limitTokens: 1000 }]);
     const engine = mapper({ ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "engine" }, compaction });
     expect(engine.map(update)).toEqual([{ kind: "context", usedTokens: 100, limitTokens: 1000 }]);
+  });
+
+  describe("compaction_update", () => {
+    const SELF = { ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "self" as const } };
+    const used = (n: number) => ({ sessionUpdate: "usage_update", used: n, size: 200_000 });
+    const compaction = (status: string, extra: Record<string, unknown> = {}) => ({ sessionUpdate: "compaction_update", compactionId: "c1", status, ...extra });
+    const mapperFor = (profile: AcpProfile, request = req) => {
+      const state = createEventState();
+      return { state, map: (update: Record<string, unknown>) => mapUpdate({ update, state, profile, req: request }) };
+    };
+
+    it("in_progress, usage_update, completed: one compacted with both sizes (Codex order)", () => {
+      const m = mapperFor({ ...SELF, compactionPostEstimated: true });
+      expect(m.map(used(150_000))).toEqual([{ kind: "context", usedTokens: 150_000, limitTokens: 200_000 }]);
+      expect(m.map(compaction("in_progress"))).toEqual([]);
+      expect(m.map(used(12_000))).toEqual([{ kind: "context", usedTokens: 12_000, limitTokens: 200_000 }]);
+      expect(m.map(compaction("completed"))).toEqual([
+        { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 12_000, postTokensEstimated: true },
+      ]);
+      expect(m.state.compacting).toBeNull();
+    });
+
+    it("in_progress, completed, usage_update: compacted comes before the context event (Claude order)", () => {
+      const m = mapperFor(SELF);
+      m.map(used(90_000));
+      m.map(compaction("in_progress"));
+      expect(m.map(compaction("completed"))).toEqual([]);
+      expect(m.map(used(620))).toEqual([
+        { kind: "compacted", trigger: "auto", preTokens: 90_000, postTokens: 620 },
+        { kind: "context", usedTokens: 620, limitTokens: 200_000 },
+      ]);
+      expect(m.map(used(700))).toEqual([{ kind: "context", usedTokens: 700, limitTokens: 200_000 }]);
+    });
+
+    it("a completed compaction whose size after never comes is reported at the turn's end, without it", () => {
+      const m = mapperFor(SELF);
+      m.map(used(90_000));
+      m.map(compaction("in_progress"));
+      m.map(compaction("completed"));
+      expect(flushCompaction(m.state, SELF, req)).toEqual([{ kind: "compacted", trigger: "auto", preTokens: 90_000 }]);
+      expect(flushCompaction(m.state, SELF, req)).toEqual([]);
+    });
+
+    it("a compact run's compaction is manual; the update's _meta fills a size nothing else gave", () => {
+      const m = mapperFor(SELF, { ...req, purpose: "compact" });
+      expect(m.map(compaction("completed", { _meta: { preTokens: 5_000, postTokens: 400 } }))).toEqual([
+        { kind: "compacted", trigger: "manual", preTokens: 5_000, postTokens: 400 },
+      ]);
+    });
+
+    it.each(["failed", "cancelled"])("%s clears it and is a non-fatal error", (status) => {
+      const m = mapperFor(SELF);
+      m.map(used(90_000));
+      m.map(compaction("in_progress"));
+      const out = m.map(compaction(status));
+      expect(out).toEqual([{ kind: "error", message: expect.stringContaining(status), fatal: false }]);
+      expect(m.state.compacting).toBeNull();
+      expect(m.map(used(80_000)).map((e) => e.kind)).toEqual(["context"]);
+    });
+
+    it("says nothing for a harness the engine compacts", () => {
+      const m = mapperFor({ ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "engine" } });
+      m.map(compaction("in_progress"));
+      expect(m.map(used(10))).toEqual([{ kind: "context", usedTokens: 10, limitTokens: 200_000 }]);
+      expect(m.map(compaction("completed"))).toEqual([]);
+    });
   });
 
   it("ignores plans, commands, session info, unknown kinds and garbage", () => {

@@ -33,6 +33,53 @@ import type { Presence } from "../threads/presence.js";
 import type { ToolProxy } from "../tools/proxy.js";
 import type { RunScope, ScopeRegistry } from "../tools/scope.js";
 
+/** Where an engine summary came from (see `EngineRuns.summarize`). */
+export type SummarySource = "harness" | "auxiliary" | "transcript_clip";
+
+export interface SessionSummary {
+  summary: string;
+  source: SummarySource;
+  /** A plain sentence for the owner when `source` is not `harness`. */
+  fallbackReason: string | null;
+}
+
+export type NativeCompaction =
+  | { ok: true; noop: true }
+  | {
+      ok: true;
+      noop: false;
+      /** Total conversation tokens before, as the harness said, else the last report. */
+      tokensBefore: number | null;
+      /** After, when the run said; null: read from the next turn (`firstContextTokensAfter`). */
+      tokensAfter: number | null;
+      tokensAfterEstimated: boolean;
+    }
+  | { ok: false; reason: string };
+
+/** What the harness said of a compaction it did during an ask. */
+export interface AskCompacted {
+  preTokens?: number;
+  postTokens?: number;
+  postTokensEstimated: boolean;
+}
+
+/** One short ask of a session's own conversation (`askRun`): what came back, or why nothing did. */
+export type AskRun =
+  | {
+      kind: "ran";
+      /** The answer text, trimmed; null when it said nothing. */
+      text: string | null;
+      /** The run ended with an `ok` result before any limit fired. */
+      ok: boolean;
+      /** Why it did not end well, when it did not. */
+      failure: string | null;
+      compacted: AskCompacted | null;
+      /** The last `context` report of the run. */
+      lastContext: number | null;
+    }
+  | { kind: "skipped"; reason: string }
+  | { kind: "left"; harness: string };
+
 /** How a run ends. `error` is shown to the owner; it is redacted before it is stored. */
 export interface RunEnd {
   state: RunState;
@@ -113,8 +160,24 @@ export interface EngineRuns extends RunService {
    * the space's run user. True when it is confirmed empty. Nothing to do without a run user.
    */
   sweepSpaceUser(space: SpaceRef): Promise<boolean>;
-  /** The hand-over note of a session's conversation, for engine-driven compaction. */
-  summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
+  /**
+   * The hand-over note of a session's conversation, for engine-driven compaction: sized to the
+   * conversation (`opts.tokensBefore`, else guessed from the transcript), then the checkout's
+   * state. Three tries in order, and `source` and `fallbackReason` say which one gave it: the
+   * session's own harness (`harness`), a fresh harness run in an empty folder (`auxiliary`),
+   * the stored turns clipped (`transcript_clip`). `fallbackReason` is null for the first.
+   */
+  summarize(
+    space: SpaceRef,
+    sessionId: string,
+    opts?: { tokensBefore?: number | null },
+  ): Promise<SessionSummary>;
+  /**
+   * Compacts the session's conversation in place, by asking its harness (`manualCompact`): the
+   * segment and the conversation stay. `ok: false` says why in a short plain phrase and nothing
+   * changed that the caller must undo (a guarded folder was put back).
+   */
+  compactNative(space: SpaceRef, sessionId: string): Promise<NativeCompaction>;
   /**
    * The hand-over note of a session the owner leaves for another harness or model (CHAT-6),
    * redacted and bounded; null when it has nothing to hand over. With `askMs`, the session's own

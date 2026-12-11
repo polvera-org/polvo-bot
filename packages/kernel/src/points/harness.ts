@@ -131,6 +131,17 @@ export interface HarnessCapabilities {
    * folder is compared before and after and put back if it changed. Absent = false.
    */
   unaskedWrites?: boolean;
+  /**
+   * Compacts its conversation when asked to (`compactRequest`: a run whose prompt is a bare
+   * `/compact`), whatever its automatic `compaction`. Absent = false: the engine then writes the
+   * summary itself.
+   */
+  manualCompact?: boolean;
+  /**
+   * Compacts by itself without saying so (Antigravity): the engine notices a sharp drop of
+   * `context.usedTokens` between two reports. Absent = false.
+   */
+  compactionDropDetect?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -327,9 +338,11 @@ export interface RunRequest {
   runAs: RunAs | null;
   /**
    * `summary`: the engine is asking for a summary of the conversation so far (see
-   * `summaryRequest`). Adapters may skip skills and tools for it. Default `turn`.
+   * `summaryRequest`). Adapters may skip skills and tools for it. `compact`: the engine is asking
+   * the harness to compact its own conversation (see `compactRequest`); the prompt is a bare
+   * `/compact`. Default `turn`.
    */
-  purpose?: "turn" | "summary";
+  purpose?: "turn" | "summary" | "compact";
   /**
    * Resume only, and only for a harness with `capabilities.fork`: continue a copy of the
    * conversation, so the original is left as it was. Used for short asks mid-conversation (a
@@ -426,7 +439,15 @@ export type HarnessEvent =
   /** Tokens the conversation now holds. `limitTokens` null: unknown, use the model's `contextWindowTokens`. */
   | { kind: "context"; usedTokens: number; limitTokens: number | null }
   /** The harness compacted its own context (capability `compaction: 'self'`). */
-  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }
+  | {
+      kind: "compacted";
+      trigger: "auto" | "manual";
+      preTokens?: number;
+      /** Tokens the conversation holds after compacting, when the harness says. */
+      postTokens?: number;
+      /** `postTokens` is the harness's own estimate, not a count from the provider. */
+      postTokensEstimated?: boolean;
+    }
   /** Exactly one per run that ended by itself, and the last event. Absent after a crash or cancel. */
   | {
       kind: "result";
@@ -570,15 +591,46 @@ export function checkHarness(h: Harness): string[] {
 // asked; the engine then builds the summary from the stored transcript itself.
 // ---------------------------------------------------------------------------------------------
 
-export const SUMMARY_PROMPT = [
-  "This conversation is about to continue in a fresh context. Write the hand-over note for it.",
-  "Reply with the note only, in plain text, at most 400 words:",
-  "1. What the owner asked for, in their words where it matters.",
-  "2. What is done, with the files touched.",
-  "3. What is in progress or decided but not done.",
-  "4. Anything the owner said to do or avoid that still applies.",
-  "Do not call tools. Do not change files.",
-].join("\n");
+export interface SummaryPromptOptions {
+  /** Word guidance, low end. Default 520 (a 20k-token conversation). */
+  targetWordsLow?: number;
+  /** Word guidance, high end. Default 680. */
+  targetWordsHigh?: number;
+  /** An earlier summary is already part of the conversation: merge into it. */
+  hasEarlierSummary?: boolean;
+}
+
+/** The hand-over note in seven fixed sections, sized to the conversation. */
+export function buildSummaryPrompt(opts: SummaryPromptOptions = {}): string {
+  const low = opts.targetWordsLow ?? 520;
+  const high = opts.targetWordsHigh ?? 680;
+  return [
+    "This conversation is about to continue in a fresh context. Write the hand-over note for it.",
+    `Reply in plain text with these sections, in this order, about ${low}\u2013${high} words in all:`,
+    "## Goal & requirements",
+    "The owner's asks, quoting constraints, preferences and exact IDs or numbers verbatim.",
+    "## Decisions & dead ends",
+    "Choices made, alternatives tried and dropped, and corrections from the owner.",
+    "## Files",
+    "Exact paths edited and key files read, with symbols or lines and what changed.",
+    "## Commands, tests & checks",
+    "Exact commands run, whether they passed or failed, and exact messages of errors still unresolved.",
+    "## Current state",
+    "Branch, what is committed and what is not, and what works against what is broken or unverified.",
+    "## Progress",
+    "Done (with the exact values and IDs needed later), In progress / Remaining, and Next step.",
+    "## Standing instructions",
+    "Rules and boundaries from the owner that still hold.",
+    ...(opts.hasEarlierSummary
+      ? [
+          "The conversation already holds an earlier summary. Merge the new work into it section by section: keep its facts as precise as they were and do not squeeze older facts into vaguer prose.",
+        ]
+      : []),
+    "Reply with the note only. Do not call tools. Do not change files.",
+  ].join("\n");
+}
+
+export const SUMMARY_PROMPT = buildSummaryPrompt();
 
 /** Turns the request of a segment's next run into the request for its summary. */
 export function summaryRequest(req: RunRequest): RunRequest {
@@ -601,6 +653,20 @@ export function summaryRequest(req: RunRequest): RunRequest {
       maxTurns: Math.min(req.limits.maxTurns, 4),
     },
   };
+}
+
+/** True for a run the engine asks about the conversation, not a turn of it (`summary`, `compact`). */
+export function isAuxiliaryPurpose(purpose: RunRequest["purpose"]): boolean {
+  return purpose === "summary" || purpose === "compact";
+}
+
+/**
+ * Turns the request of a segment's next run into a request that the harness compacts its own
+ * conversation: the prompt is a bare `/compact`, never framed. Only for a harness with
+ * `capabilities.manualCompact`.
+ */
+export function compactRequest(req: RunRequest): RunRequest {
+  return { ...summaryRequest(req), purpose: "compact", prompt: "/compact" };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -658,6 +724,8 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("compacted"),
     trigger: z.enum(["auto", "manual"]),
     preTokens: count.optional(),
+    postTokens: count.optional(),
+    postTokensEstimated: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal("result"),
@@ -693,6 +761,8 @@ export const harnessCapabilitiesSchema = z.strictObject({
   fork: z.boolean().optional(),
   autonomy: z.boolean().optional(),
   unaskedWrites: z.boolean().optional(),
+  manualCompact: z.boolean().optional(),
+  compactionDropDetect: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

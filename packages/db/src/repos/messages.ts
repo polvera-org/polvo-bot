@@ -25,6 +25,11 @@ export interface MessageAppend {
   card?: unknown;
   status?: MessageStatus;
   idempotencyKey?: string | null;
+  /**
+   * A record the chat list must not show: the thread's preview, last-message time and unread
+   * count stay as they were (the session's activity is still stamped).
+   */
+  silent?: boolean;
 }
 
 const js = json<unknown>();
@@ -72,7 +77,7 @@ export async function appendMessage(
   await db.run(
     sql`UPDATE sessions SET last_activity_at = ${at}, updated_at = ${at} WHERE id = ${input.sessionId}`,
   );
-  if (message.threadId) {
+  if (message.threadId && !input.silent) {
     const unread = input.author.kind === "owner" ? 0 : 1;
     await db.run(sql`
       UPDATE threads SET last_message_preview = ${previewOf(input)}, last_message_at = ${at},

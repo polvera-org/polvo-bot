@@ -1,7 +1,8 @@
 // Switching harness or model after a segment's first run opens a new segment (CHAT-6). It starts
 // from a hand-over note: the old agent's own, asked on a fork, or the record of the turns when it
 // cannot answer in time. The note is carried as data, and /clear carries nothing.
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SUMMARY_PROMPT } from "@polvo/kernel";
 import type { RunEvent, RunHandle, RunRequest } from "@polvo/kernel";
@@ -32,6 +33,8 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
   let claude: FakeHarness;
   /** Neither, like Cursor. */
   let cursor: FakeHarness;
+  /** Resumes but cannot fork, and writes without asking, like Antigravity. */
+  let agy: FakeHarness;
   /** Resumes and forks, but a forked ask never ends and ignores its cancel. */
   let stuck: FakeHarness;
   /** The asks `stuck` got. */
@@ -44,6 +47,11 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
       id: "cursor-ish",
       name: "Cursor-ish",
       capabilities: { resume: false, fork: false },
+    });
+    agy = createFakeHarness({
+      id: "agy-ish",
+      name: "Agy-ish",
+      capabilities: { fork: false, unaskedWrites: true },
     });
     const base = createFakeHarness({ id: "stuck-ish", name: "Stuck-ish" });
     const never = new Promise<never>(() => undefined);
@@ -62,7 +70,7 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     };
     t = await startEngine({
       space: await db.space(),
-      harnesses: [claude, cursor, stuck],
+      harnesses: [claude, cursor, stuck, agy],
       config: { handOverAskMs: ASK_MS },
       secrets: [SECRET],
     });
@@ -149,6 +157,38 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect(second.req.context!).toMatch(/after that hand-over note/);
     expect(second.req.context!).toContain("Owner: now the tests");
     expect(second.req.context!).not.toContain("Owner: fix the parser");
+  });
+
+  it("Antigravity to Claude: a harness that cannot fork writes the note in its own conversation, behind the folder guard", async () => {
+    const ws = await t.workspace();
+    const agent = await t.agent({ name: "Guarded", harness: agy.id, defaultWorkspaceId: ws.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const first = await say(agy, ref.threadId, "fix the parser", fakeScripts.reply("Fixed parser.ts."));
+    const dir = first.req.workdir;
+    // The ask adds a file as it goes: the note is not used and the file is put back.
+    agy.script(() => {
+      writeFileSync(path.join(dir, "added.md"), "changed behind its back\n");
+      return fakeScripts.reply("NOTE: from a harness that edited files.");
+    });
+    const edited = await switchTo(ref.threadId, claude);
+    if (!edited.ok) throw new Error(`switch was ${edited.reason}`);
+    expect(agy.calls.at(-1)).toMatchObject({
+      mode: "resume",
+      req: { purpose: "summary", permission: "edit" },
+    });
+    expect(agy.calls.at(-1)!.req.fork).toBeUndefined();
+    expect(existsSync(path.join(dir, "added.md"))).toBe(false);
+    expect((await sessionOf(edited.ref.sessionId))?.summary).toContain("What was said, oldest first:");
+    expect((await sessionOf(edited.ref.sessionId))?.summary).not.toContain("NOTE:");
+
+    // Unchanged folder: its own note, sized to the conversation.
+    const again = await t.agent({ name: "Guarded 2", harness: agy.id, defaultWorkspaceId: ws.id });
+    const ref2 = await t.engine.threads.open(t.space, again.id);
+    await say(agy, ref2.threadId, "fix the lexer", fakeScripts.reply("Fixed lexer.ts."));
+    agy.script(fakeScripts.reply("NOTE: the lexer is fixed."));
+    const ok = await switchTo(ref2.threadId, claude);
+    if (!ok.ok) throw new Error(`switch was ${ok.reason}`);
+    expect((await sessionOf(ok.ref.sessionId))?.summary).toBe("NOTE: the lexer is fixed.");
   });
 
   it("Cursor to Claude: Cursor cannot be asked, so the note is the record of the turns", async () => {
@@ -330,17 +370,17 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect((await sessionOf(result.ref.sessionId))?.summary).toBeTruthy();
   });
 
-  it("redacts the asked note before clipping it to 8000 characters", async () => {
+  it("redacts the asked note before clipping it to 32 000 characters", async () => {
     const agent = await t.agent({ name: "Long", harness: claude.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(claude, ref.threadId, "go", fakeScripts.reply("Went."));
-    // The secret straddles the cut at 8000.
-    claude.script(fakeScripts.reply(`${"n".repeat(7990)}${SECRET}${"m".repeat(20_000)}`));
+    // The secret straddles the cut at 32 000.
+    claude.script(fakeScripts.reply(`${"n".repeat(31_990)}${SECRET}${"m".repeat(20_000)}`));
     const result = await switchTo(ref.threadId, cursor);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
     const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
-    expect(summary.length).toBeLessThanOrEqual(8000);
-    expect(summary.startsWith("n".repeat(7990))).toBe(true);
+    expect(summary.length).toBeLessThanOrEqual(32_000);
+    expect(summary.startsWith("n".repeat(31_990))).toBe(true);
     expect(summary).not.toContain(SECRET.slice(0, 9));
   });
 
@@ -359,9 +399,9 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect(summary.startsWith(`It started from this earlier note:\nold [redacted] eee`)).toBe(true);
     expect(summary).not.toContain(SECRET);
     expect(summary).toMatch(/earlier items left out/);
-    // 8000 for the earlier note, 32 000 for the record, and the two headings.
+    // 32 000 for the earlier note, 32 000 for the record, and the two headings.
     expect(summary.length).toBeGreaterThan(32_000);
-    expect(summary.length).toBeLessThanOrEqual(8000 + 32_000 + 100);
+    expect(summary.length).toBeLessThanOrEqual(32_000 + 32_000 + 100);
   });
 
   it("two switches at once ask the old agent once", async () => {

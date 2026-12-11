@@ -100,6 +100,11 @@ describe("decidePiPermission: 1-4, refusals by the run's kind", () => {
     expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/summary/) as unknown });
   });
 
+  it("2b. a compact run refuses every tool too", async () => {
+    const r = await decide(input("read", { path: "a.ts" }, { req: { purpose: "compact" } }));
+    expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/compact/) as unknown });
+  });
+
   it("3. an untrusted run refuses", async () => {
     const r = await decide(input("read", { path: "a.ts" }, { req: { profile: "untrusted" } }));
     expect(r.d).toMatchObject({ allow: false });
