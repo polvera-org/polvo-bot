@@ -15,8 +15,10 @@ const rows = (ctx: MockContext) => inSpace<Row>(ctx, CHANGE_PROPOSALS);
 const one = (ctx: MockContext) =>
   getInSpace<Row>(ctx, CHANGE_PROPOSALS, ctx.params.id ?? "", "Proposal");
 
-/** The server's question for an automation (`handlers/automation.ts`, `handlers/skill.ts`); other kinds ask the plain one. */
+/** Mirror the approval questions from the server's proposal handlers. */
 function asksOf(r: Row): string {
+  if (r.kind === "agent_prompt")
+    return `Approving replaces the system prompt of ${r.agentName ?? "this agent"}: it works from the new text from its next run. The old one stays in its history.`;
   if (r.kind === "skill") {
     const n = r.usedBy?.length ?? 0;
     if (r.targetId === null)

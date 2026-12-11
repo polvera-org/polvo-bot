@@ -25,6 +25,12 @@ export interface ChangeProposalHandler<K extends ChangeProposalKind> {
     targetId: string | null,
     payload: ProposalPayload<K>,
     by: { userId: string; proposerAgentId: string | null },
+    /**
+     * The proposal being approved: its id and reason, and the target hash the owner reviewed
+     * (what the service checked the target against), for a handler that re-checks in its own
+     * transaction.
+     */
+    proposal: { id: string; reason: string; expectedHash: string | null },
   ): Promise<{ targetId: string; appliedVersion: string }>;
   /** The queue entry's question, when it depends on what is proposed. Default: "Apply this change?". */
   asks?: (

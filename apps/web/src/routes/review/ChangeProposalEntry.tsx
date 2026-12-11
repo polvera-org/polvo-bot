@@ -4,9 +4,8 @@ import type { ChangeProposalDecision, ChangeProposalDetail } from "@polvo/shared
 import { useChangeProposal, useDecideChangeProposal, type QueueEntry } from "../../api";
 import { refusalWords } from "../../lib/children";
 
-import { LineDiff } from "../../components/WritingHelp";
-import { canDiff, diffHunks } from "../../lib/diff";
 import { AutomationProposalDiff } from "./AutomationProposalDiff";
+import { PromptProposalDiff } from "./PromptProposalDiff";
 import { SkillProposalDiff } from "./SkillProposalDiff";
 
 function SummaryLines({ lines }: { lines: string[] }) {
@@ -19,47 +18,23 @@ function SummaryLines({ lines }: { lines: string[] }) {
   );
 }
 
-/**
- * What the proposal would change. The React Compiler memoises it on the proposal, so typing a note
- * does not rerun the diff; a diff too large for `lineDiff` falls back to the plain payload.
- */
 function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
-  if (proposal.kind === "automation")
-    return (
-      <>
-        <SummaryLines lines={proposal.summaryLines} />
-        <AutomationProposalDiff proposal={proposal} />
-      </>
-    );
-  if (proposal.kind === "skill")
-    return (
-      <>
-        <SummaryLines lines={proposal.summaryLines} />
-        <SkillProposalDiff proposal={proposal} />
-      </>
-    );
-  const payload = JSON.stringify(proposal.payload, null, 2);
-  let hunks: ReturnType<typeof diffHunks> = [];
-  if (proposal.current !== null) {
-    const current = proposal.current;
-    const prompt = proposal.kind === "agent_prompt" && typeof current === "string";
-    const before = prompt ? current : JSON.stringify(current, null, 2);
-    const after = prompt && proposal.kind === "agent_prompt" ? proposal.payload.instructions : payload;
-    if (canDiff(before, after)) hunks = diffHunks(before, after);
+  let diff: ReactNode;
+  switch (proposal.kind) {
+    case "automation":
+      diff = <AutomationProposalDiff proposal={proposal} />;
+      break;
+    case "agent_prompt":
+      diff = <PromptProposalDiff proposal={proposal} />;
+      break;
+    case "skill":
+      diff = <SkillProposalDiff proposal={proposal} />;
+      break;
   }
   return (
     <>
       <SummaryLines lines={proposal.summaryLines} />
-      <div className="review-change-diff">
-        {hunks.length ? (
-          hunks.map((hunk, i) => <LineDiff key={i} lines={hunk} label="Proposed change" />)
-        ) : (
-          <LineDiff
-            lines={[{ kind: proposal.current === null ? "added" : "same", text: payload }]}
-            label="Proposed change"
-          />
-        )}
-      </div>
+      {diff}
     </>
   );
 }

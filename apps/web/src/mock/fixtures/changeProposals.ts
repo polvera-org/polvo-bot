@@ -30,6 +30,16 @@ const DIGEST_AFTER = {
   ],
 };
 
+const REVIEWER_BEFORE = "Look for bugs first, style last.";
+const REVIEWER_AFTER = [
+  "Look for bugs first, style last.",
+  "",
+  "With each review:",
+  "- Say which tests you ran and what they showed.",
+  "- Name the file and line for every finding.",
+  "- Keep the whole review under 300 words.",
+].join("\n");
+
 const REVIEW_BEFORE = {
   name: "code-review",
   description: "Review a diff: correctness, tests, then readability.",
@@ -47,7 +57,7 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
     {
       spaceId: SPACE.mavu,
       id: fid(14, 523),
-      title: "Clarify review instructions",
+      title: "Ask for a test result with each review",
       reason: "Ask for a test result with each review.",
       kind: "agent_prompt",
       state: "open",
@@ -56,15 +66,16 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       proposerRunId: null,
       sourceThreadId: null,
       supersedesId: null,
-      baseHash: "initial",
-      beforeSnapshot: "Review changes.",
-      currentHash: "initial",
-      current: "Review changes.",
+      baseHash: "reviewer-1",
+      beforeSnapshot: { instructions: REVIEWER_BEFORE },
+      currentHash: "reviewer-1",
+      current: { instructions: REVIEWER_BEFORE },
       drifted: false,
       targetMissing: false,
       redacted: false,
-      payload: { instructions: "Review changes and report the test result." },
-      summaryLines: ["Ask for the test result."],
+      payload: { instructions: REVIEWER_AFTER },
+      agentName: "Code Reviewer",
+      summaryLines: ["Change to the system prompt of Code Reviewer", "1 line now, 6 lines after"],
       createdAt: time,
       updatedAt: time,
       decidedAt: null,
@@ -129,6 +140,12 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       decisionNote: null,
       appliedVersion: null,
     },
+    ...skillProposals(time),
+  ];
+}
+
+function skillProposals(time: string): Scoped<ChangeProposalDetail>[] {
+  return [
     {
       spaceId: SPACE.mavu,
       id: fid(14, 140),

@@ -1,5 +1,7 @@
 import { changeProposals } from "./changeProposals";
 import { CHANGE_PROPOSALS } from "../domains/changeProposals";
+import { PROMPT_VERSIONS } from "../domains/promptVersions";
+import { promptVersions } from "./promptVersions";
 import type { Seed } from "../store";
 import { T, type InstallRow } from "../types";
 import { agents } from "./agents";
@@ -60,6 +62,7 @@ export function seed(): Seed {
     [ORCH.capacity]: o.capacity,
     [PROPOSALS]: proposals(),
     [CHANGE_PROPOSALS]: changeProposals(),
+    [PROMPT_VERSIONS]: promptVersions(),
     [WORK.sessions]: work(o.threads, o.children),
     [WORK.egress]: runEgress(c.runs, o.threads),
     [WORK.goals]: workLoopGoals(),

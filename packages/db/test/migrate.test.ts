@@ -124,6 +124,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "__drizzle_migrations",
         // core (architecture 11.2 + threads)
         "agent_credentials",
+        "agent_prompt_versions",
         "agent_skills",
         "agent_workspaces",
         "agents",

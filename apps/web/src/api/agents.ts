@@ -8,6 +8,7 @@ import type {
   AgentProgramOption,
   AgentReviseInput,
   AgentToolOption,
+  PromptVersion,
 } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
@@ -15,7 +16,7 @@ import { request } from "./client";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 
 export type Agent = AgentDto;
-export type { AgentEditorOptions, AgentHelpResult, AgentProgramOption, AgentToolOption };
+export type { AgentEditorOptions, AgentHelpResult, AgentProgramOption, AgentToolOption, PromptVersion };
 
 const path = (id: string) => `/agents/${encodeURIComponent(id)}`;
 
@@ -28,6 +29,15 @@ export const updateAgent = (id: string, body: AgentPatch) =>
 export const deleteAgent = (id: string) => request<void>(path(id), { method: "DELETE" });
 /** Makes the agent the space's main agent: Can lead on, the main agent's skills added. */
 export const makeMainAgent = (id: string) => request<Agent>(`${path(id)}/main`, { method: "POST" });
+
+/** The saved system prompts of an agent, newest first. */
+export const listPromptVersions = async (id: string) =>
+  (await request<{ items: PromptVersion[] }>(`${path(id)}/prompt-versions`)).items;
+/** Restores a saved prompt as a new version (the space owner only). */
+export const rollbackPrompt = (id: string, versionId: string) =>
+  request<Agent>(`${path(id)}/prompt-versions/${encodeURIComponent(versionId)}/rollback`, {
+    method: "POST",
+  });
 
 export const useAgents = () => useSpaceQuery(["agents"], listAgents);
 export const useAgent = (id: string) =>
@@ -56,6 +66,18 @@ export function useUpdateAgent() {
   const invalidate = useInvalidateSpace();
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: AgentPatch }) => updateAgent(id, patch),
+    onSuccess: () => agentsAndChats(invalidate),
+  });
+}
+
+/** Read only while the history is open: `enabled` false makes no request. */
+export const usePromptVersions = (id: string, enabled: boolean) =>
+  useSpaceQuery(["agents", id, "prompt-versions"], () => listPromptVersions(id), enabled && id !== "");
+
+export function useRollbackPrompt() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, versionId }: { id: string; versionId: string }) => rollbackPrompt(id, versionId),
     onSuccess: () => agentsAndChats(invalidate),
   });
 }

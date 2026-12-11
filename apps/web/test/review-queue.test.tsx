@@ -690,9 +690,9 @@ describe("a change proposal", () => {
     const u = user();
     renderApp("/review", { spaceId: SPACE.mavu });
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));
-    const entry = await entryFor(/Clarify review instructions/);
+    const entry = await entryFor(/^Ask for a test result with each review$/);
     expect(
-      await within(entry).findByText(/Review changes and report the test result/),
+      await within(entry).findByText(/Say which tests you ran and what they showed/),
     ).toBeVisible();
     await u.click(await within(entry).findByRole("button", { name: action }));
     if (action === "Request changes…") {
@@ -710,7 +710,7 @@ describe("a change proposal", () => {
     const { server } = renderApp("/review", { spaceId: SPACE.mavu });
     const rows = server.db.table<{ id: string; state: string; kind: string }>("change_proposals");
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));
-    const entry = await entryFor(/Clarify review instructions/);
+    const entry = await entryFor(/^Ask for a test result with each review$/);
     await u.click(await within(entry).findByRole("button", { name: "Request changes…" }));
     const dialog = await screen.findByRole("dialog");
     // Decided elsewhere while the dialog was open.
@@ -731,7 +731,7 @@ describe("a change proposal", () => {
     const rows = server.db.table<{ id: string; state: string; kind: string }>("change_proposals");
     const open = rows.all().find((r) => r.state === "open" && r.kind === "agent_prompt")!;
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));
-    const entry = await entryFor(/Clarify review instructions/);
+    const entry = await entryFor(/^Ask for a test result with each review$/);
     await u.click(await within(entry).findByRole("button", { name: "Request changes…" }));
     const dialog = await screen.findByRole("dialog");
     await u.click(within(dialog).getByRole("button", { name: "Cancel" }));

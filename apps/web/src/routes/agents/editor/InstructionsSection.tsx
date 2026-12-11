@@ -17,6 +17,7 @@ import {
   WritingHelpFailed,
   WritingHelpOff,
 } from "../../../components/WritingHelp";
+import { PromptHistory } from "./PromptHistory";
 import { seedOf, starterInstructions, type EditorForm } from "./form";
 import { ensureTraits, traitLines } from "./traits";
 
@@ -45,8 +46,14 @@ export function InstructionsSection({
   onBusy,
   textRef,
   slug,
+  agentId,
+  savedInstructions,
 }: {
   form: EditorForm;
+  /** The saved agent: its prompt history is offered. Absent for a new agent. */
+  agentId?: string | undefined;
+  /** The saved agent's prompt, as the server has it (the form may hold unsaved text). */
+  savedInstructions?: string | undefined;
   /** The saved agent's slug: what an empty seed field draws. */
   slug?: string | undefined;
   error?: string | undefined;
@@ -184,6 +191,9 @@ export function InstructionsSection({
         >
           Change it
         </Button>
+        {agentId && savedInstructions !== undefined ? (
+          <PromptHistory agentId={agentId} saved={savedInstructions} onRestored={onChange} />
+        ) : null}
         {!canDraft ? (
           <span className="agent-editor__muted">Needs a name and a job first.</span>
         ) : null}
