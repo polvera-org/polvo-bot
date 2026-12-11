@@ -235,12 +235,19 @@ function commandCall(view: ToolCallView): { commands: Set<string>; title: boolea
 }
 
 /**
+ * Options that recurse or follow links: a link planted in a readable folder would lead out of it
+ * through them. A short cluster holding `R`, `r`, `L`, `H` or `S` (`-rL`), find's `-follow` and
+ * `-O<n>`, and the long forms.
+ */
+const LINK_FOLLOWING = /^(-[A-Za-z]*[RrLHS][A-Za-z]*|-follow|-O\d|--(follow|recursive|dereference.*))$/;
+
+/**
  * The folders of the run's own folder a call may read (`AcpProfile.readableInRun`, #548): only a
- * call that reads (a read or a search, or a command that is read-only), never one that changes a
- * file or runs a program.
+ * call that reads one file (a `read`, or a command that is read-only and neither recurses nor
+ * follows links), never one that changes a file, runs a program, or searches a folder.
  */
 function runReadable(i: BridgeInput, view: ToolCallView, command: { readWords: string[] | null } | null): string[] {
-  if (!(view.kind === "execute" ? command?.readWords : READING_KINDS.has(view.kind))) return [];
+  if (!(view.kind === "execute" ? command?.readWords?.every((w) => !LINK_FOLLOWING.test(w)) : view.kind === "read")) return [];
   try {
     return i.profile.readableInRun?.(i.req) ?? [];
   } catch {

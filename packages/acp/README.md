@@ -144,8 +144,10 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    may name a control file, while every path the command names is still read; a line it cannot
    split is read as text, as before. The run's folder is refused in every case but one
    (#548): a profile's `readableInRun(req)` names folders inside it (the results the agent's
-   tools saved) that a call which only reads may name, a `read` or `search` call or a command
-   whose every field is read-only. A command is judged by its words as the program receives them,
+   tools saved) that a call which only reads may name: a `read` call, or a command whose every
+   field is read-only and has no option that recurses or follows links (`-R`, `-r`, `-L`, `-H`,
+   `-S`, `--recursive`, `--follow`, `--dereference*`, find's `-follow` and `-O<n>`; a link planted
+   in the folder would lead out of it). A `search` is refused. A command is judged by its words as the program receives them,
    never by its raw text, and each path is resolved: a `..` or a link out of the folder, any other
    file of the run's folder and any call that changes something stay refused;
 5. any request but an `execute` call whose path lands in a control file or the run's folder once

@@ -869,6 +869,7 @@ describe("the run's own saved output", () => {
     ["cat", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out}`)],
     ["grep with a pattern and a file", (s: ReturnType<typeof setup>) => cmd(`grep -n result ${s.out} | head -5`)],
     ["a read-only argv", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["cat", s.out] } })],
+    ["find, which follows no link by default", (s: ReturnType<typeof setup>) => cmd(`find ${s.brain} -type f -name '*.txt'`)],
     ["a read tool", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.out }], rawInput: { path: s.out } })],
   ])("%s on a file in it is asked, not refused", async (_n, make) => {
     const s = setup();
@@ -886,6 +887,10 @@ describe("the run's own saved output", () => {
     ["a read of another file in the run folder", (s: ReturnType<typeof setup>) => cmd(`cat ${s.mcp}`)],
     ["a read of the folder's parent", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/../../mcp.json`)],
     ["a read through a link out of it", (s: ReturnType<typeof setup>) => cmd(`cat ${s.leak}`)],
+    ...["grep -R x", "grep -r x", "grep -rL x", "grep -nR x", "grep --recursive x", "grep --dereference-recursive x", "rg -L x", "rg --follow x", "find -L", "find -follow", "find -O3", "ls -RL", "ls -R", "ls -H", "ls --dereference-command-line"].map(
+      (c): [string, (s: ReturnType<typeof setup>) => Record<string, unknown>] => [`\`${c}\` of the folder, with a planted link in it`, (s) => cmd(`${c.split(" ")[0]} ${c.split(" ").slice(1).join(" ")} ${s.brain}`.replace(/\s+/g, " "))],
+    ),
+    ["a search tool over the folder", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "search", title: "Search", locations: [{ path: s.brain }], rawInput: { path: s.brain } })],
     ["a path split by quotes", (s: ReturnType<typeof setup>) => cmd(`cat '${s.brain}'/../../mcp.json`)],
     ["a path split by double quotes", (s: ReturnType<typeof setup>) => cmd(`cat "${s.brain}"/../../mcp.json`)],
     ["a path split by an empty quote", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/''../../mcp.json`)],
