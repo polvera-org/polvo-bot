@@ -227,6 +227,10 @@ it.skipIf(!(await dbReachable()))(
       // A secret in a step is refused, not stored, not shown.
       const key = "sk-" + "a1b2c3d4e5f6g7h8i9j0";
       await refused({ name: "Leaky", graph: { nodes: [{ id: "say", type: "core.send_message", label: "Say", config: { text: `use ${key}` } }], edges: [] } }, /looks like a secret/);
+      const clean = { nodes: [{ id: "say", type: "core.send_message", label: "Say", config: { text: "hi" } }], edges: [] };
+      await refused({ name: `Key ${key}`, graph: clean }, /The name holds what looks like a secret/);
+      await refused({ name: "Fine", description: `use ${key}`, graph: clean }, /The description holds/);
+      await refused({ name: "Fine", graph: { nodes: [{ ...clean.nodes[0]!, label: key }], edges: [] } }, /The name of step "say" holds/);
       // A draft with problems is fine while switched off, refused when proposed switched on.
       const noTrigger = { nodes: [{ id: "say", type: "core.send_message", config: { text: "hi" } }], edges: [] };
       await refused({ name: "No trigger", enabled: true, graph: noTrigger }, /cannot be switched on/);
@@ -306,6 +310,17 @@ it.skipIf(!(await dbReachable()))(
       );
       const masked = JSON.stringify(await detail(stored.proposal!.id));
       expect(masked).not.toContain(secret);
+      expect(JSON.parse(masked)).toMatchObject({ redacted: true });
+      // Approval is refused while text is hidden, even when the owner forces past the drift.
+      const hidden = await decide(stored.proposal!.id, {
+        decision: "approve",
+        force: true,
+        reviewedHash: (await detail(stored.proposal!.id)).currentHash,
+      });
+      expect(hidden.statusCode).toBe(409);
+      expect(hidden.json().error.details).toMatchObject({ reason: "redacted" });
+      expect(await detail(stored.proposal!.id)).toMatchObject({ state: "open" });
+      expect(await detail(same.id)).toMatchObject({ redacted: false });
 
       // A deleted target cannot be approved.
       const doomed = out<{ id: string }>(

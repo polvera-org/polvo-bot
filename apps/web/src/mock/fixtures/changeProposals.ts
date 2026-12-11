@@ -51,6 +51,7 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       current: "Review changes.",
       drifted: false,
       targetMissing: false,
+      redacted: false,
       payload: { instructions: "Review changes and report the test result." },
       summaryLines: ["Ask for the test result."],
       createdAt: time,
@@ -90,6 +91,7 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       },
       drifted: false,
       targetMissing: false,
+      redacted: false,
       payload: {
         action: "update",
         name: "Morning digest",

@@ -10,9 +10,10 @@ interface Row {
   kind: string;
   state: string;
   decisionNote: string | null;
-  payload: { graph: { nodes: { id: string }[]; edges: { id: string }[] } };
+  payload: { graph: { nodes: { id: string }[]; edges: Record<string, string>[] } };
   graphDiff: unknown;
   current: unknown;
+  redacted: boolean;
 }
 
 const TITLE = /Run the digest twice a week/;
@@ -62,9 +63,9 @@ describe("an automation proposal in the review queue", () => {
       "Added: Open items come first.",
     ]);
     expect(text.querySelector(".line-diff__line--removed")).toHaveTextContent("It covers yesterday.");
-    expect(
-      within(entry).getByText("The connections between steps changed."),
-    ).toBeInTheDocument();
+    const links = within(entry).getByRole("list", { name: "Connections" });
+    expect(links).toHaveTextContent("Added: Post the digest → Ask me first");
+    expect(links).not.toHaveTextContent("Removed:");
   });
 
   it("shows a removed step and one left as it was", async () => {
@@ -102,13 +103,14 @@ describe("an automation proposal in the review queue", () => {
     expect(mine()).toMatchObject({ state: "changes_requested", decisionNote: "Keep it daily." });
   });
 
-  const node = (id: string, type: string, config: Record<string, unknown>) => ({
+  const node = (id: string, type: string, config: Record<string, unknown>, policy?: Record<string, number>) => ({
     id,
     type,
     kind: "action",
     label: id,
     config,
     position: { x: 0, y: 0 },
+    ...(policy ? { policy } : {}),
   });
   const graphOf = (nodes: ReturnType<typeof node>[]) => ({ nodes, edges: [] });
 
@@ -164,5 +166,60 @@ describe("an automation proposal in the review queue", () => {
     const more = await within(entry).findByText(/Unchanged steps \(1\)/);
     await u.click(more);
     expect(within(entry).getByRole("list", { name: "Unchanged steps" })).toHaveTextContent("text: Stays as is.");
+  });
+
+  it("shows a step's policy, in an added step and in a policy-only edit", async () => {
+    const policy = { retries: 3, timeoutMs: 9000 };
+    const { entry } = await open((row, update) =>
+      update({
+        payload: {
+          ...row.payload,
+          graph: graphOf([
+            node("tuned", "core.send_message", { text: "Same." }, { retries: 5 }),
+            node("fresh", "core.send_message", { text: "New." }, policy),
+          ]),
+        },
+        current: { graph: graphOf([node("tuned", "core.send_message", { text: "Same." }, { retries: 1 })]) },
+        graphDiff: { added: ["fresh"], removed: [], changed: ["tuned"], edgesChanged: false },
+      }),
+    );
+    const steps = await within(entry).findByRole("list", { name: "Steps" });
+    const [tuned, fresh] = within(steps).getAllByRole("listitem");
+    expect(tuned!.querySelector(".line-diff__line--removed")).toHaveTextContent('Policy: {"retries":1}');
+    expect(tuned!.querySelector(".line-diff__line--added")).toHaveTextContent('Policy: {"retries":5}');
+    expect(fresh).toHaveTextContent('Policy: {"retries":3,"timeoutMs":9000}');
+  });
+
+  it("lists connections with the port a branch leaves by, added and removed", async () => {
+    const { entry } = await open((row, update) =>
+      update({
+        payload: {
+          ...row.payload,
+          graph: {
+            nodes: [node("check", "core.branch", {}), node("yes", "core.send_message", {}), node("no", "core.send_message", {})],
+            edges: [
+              { id: "a", source: "check", target: "yes", sourcePort: "true" },
+              { id: "b", source: "check", target: "no", sourcePort: "false" },
+            ],
+          },
+        },
+        current: { graph: { nodes: [node("check", "core.branch", {}), node("yes", "core.send_message", {})], edges: [{ id: "a", source: "check", target: "yes", sourcePort: "false" }] } },
+        graphDiff: { added: ["no"], removed: [], changed: [], edgesChanged: true },
+      }),
+    );
+    const links = await within(entry).findByRole("list", { name: "Connections" });
+    const items = within(links).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual([
+      "−Removed: check → yes (false)",
+      "+Added: check → yes (true)",
+      "+Added: check → no (false)",
+    ]);
+  });
+
+  it("warns and keeps Approve off when text of the proposal is hidden", async () => {
+    const { entry } = await open((_row, update) => update({ redacted: true }));
+    expect(await within(entry).findByText("Some text is hidden; this proposal can't be approved.")).toBeVisible();
+    expect(within(entry).getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(within(entry).getByRole("button", { name: "Reject" })).toBeEnabled();
   });
 });

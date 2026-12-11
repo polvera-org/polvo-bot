@@ -678,3 +678,22 @@
   margin: 0;
   color: var(--polvo-text-muted);
 }
+.review-automation__connections {
+  display: grid;
+  gap: var(--polvo-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-automation__connection {
+  padding-left: var(--polvo-space-3);
+  border-left: 3px solid var(--polvo-border);
+  overflow-wrap: anywhere;
+}
+.review-automation__connection--added {
+  border-left-color: var(--polvo-success);
+}
+.review-automation__connection--removed {
+  border-left-color: var(--polvo-danger);
+  text-decoration: line-through;
+}

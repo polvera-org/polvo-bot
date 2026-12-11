@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   getAgent,
   getThread,
@@ -51,14 +52,24 @@ export function proposalDecisions(
     const current = await h.readTarget(space, row.targetId);
     // What the owner reads is redacted: a secret an agent wrote (or one already saved) is not
     // shown. Approving still applies the stored payload, which a handler refuses to hold secrets.
-    const shown = <T>(value: T): T => deps.redactor.redactJson(value);
+    let masked = false;
+    const shown = <T>(value: T): T => {
+      const out = deps.redactor.redactJson(value);
+      if (!isDeepStrictEqual(out, value)) masked = true;
+      return out;
+    };
+    const described = shown(await h.describe(space, row, current));
+    const payload = shown(row.payload);
+    const beforeSnapshot = shown(row.beforeSnapshot);
+    const live = shown(current?.snapshot ?? null);
     return changeProposalDetailSchema.parse({
       ...summary(row),
-      ...shown(await h.describe(space, row, current)),
-      payload: shown(row.payload),
-      beforeSnapshot: shown(row.beforeSnapshot),
+      ...described,
+      payload,
+      beforeSnapshot,
+      redacted: masked,
       currentHash: current?.hash ?? null,
-      current: shown(current?.snapshot ?? null),
+      current: live,
       targetMissing: row.targetId !== null && !current,
       drifted: (current?.hash ?? null) !== row.baseHash,
     });
@@ -141,6 +152,10 @@ export function proposalDecisions(
             throw conflict("The target was deleted.", { reason: "target_missing" });
           if ((current?.hash ?? null) !== (force ? reviewedHash : row.baseHash))
             throw conflict("The target changed.", { reason: "target_changed", proposal: await detail(space, row) });
+          if ((await detail(space, row)).redacted)
+            throw conflict("Some text of this proposal is hidden, so it cannot be approved.", {
+              reason: "redacted",
+            });
           const payload = changeProposalPayloads[row.kind].parse(row.payload);
           await h.validate(space, row.targetId, payload);
           patch = {

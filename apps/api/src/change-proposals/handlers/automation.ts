@@ -121,12 +121,20 @@ export function automationHandler(
             : "Changing an automation needs its id.",
         );
       checkInput(payload);
-      for (const node of payload.graph.nodes)
-        if (!isDeepStrictEqual(deps.redactor.redactJson(node.config), node.config))
-          throw new AutomationError(
-            "invalid_input",
-            `Step "${node.label || node.id}" holds what looks like a secret (a key, token or password). Leave it out: the owner adds secrets in Settings, never in a proposal.`,
-          );
+      const looksSecret = (value: unknown) =>
+        !isDeepStrictEqual(deps.redactor.redactJson(value), value);
+      const leak = (where: string) =>
+        new AutomationError(
+          "invalid_input",
+          `${where} holds what looks like a secret (a key, token or password). Leave it out: the owner adds secrets in Settings, never in a proposal.`,
+        );
+      if (looksSecret(payload.name)) throw leak("The name");
+      if (looksSecret(payload.description)) throw leak("The description");
+      for (const node of payload.graph.nodes) {
+        const where = `Step "${node.label || node.id}"`;
+        if (looksSecret(node.label)) throw leak(`The name of step "${node.id}"`);
+        if (looksSecret(node.config)) throw leak(where);
+      }
       const graph = graphFromDto(payload.graph);
       const issues = await automations.validate(space, graph);
       refuseUnreadable(issues);

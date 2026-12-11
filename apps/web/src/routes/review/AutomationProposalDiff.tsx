@@ -53,6 +53,7 @@ function fieldLines(n: Step): string {
     const text = typeof value === "string" ? value : JSON.stringify(value);
     lines.push(`${key}: ${text}`);
   }
+  if (n.policy && Object.keys(n.policy).length > 0) lines.push(`Policy: ${JSON.stringify(n.policy)}`);
   return lines.join("\n");
 }
 
@@ -78,10 +79,37 @@ interface Row {
   hunks: DiffLine[][];
 }
 
+type Edge = Graph["edges"][number];
+interface Connection {
+  status: "added" | "removed";
+  text: string;
+}
+
+/** "A → B", with the port a branch leaves by: the connections that are new and those that are gone. */
+function connectionRows(before: Graph | null, after: Graph): Connection[] {
+  const key = (e: Edge) => `${e.source}\u0000${e.sourcePort ?? "out"}\u0000${e.target}`;
+  const words = (graph: Graph, e: Edge) => {
+    const name = (id: string) => {
+      const n = graph.nodes.find((x) => x.id === id);
+      return n ? nameOf(n) : id;
+    };
+    const port = e.sourcePort && e.sourcePort !== "out" ? ` (${e.sourcePort})` : "";
+    return `${name(e.source)} → ${name(e.target)}${port}`;
+  };
+  const was = before?.edges ?? [];
+  const wasKeys = new Set(was.map(key));
+  const nowKeys = new Set(after.edges.map(key));
+  return [
+    ...was.filter((e) => !nowKeys.has(key(e))).map((e) => ({ status: "removed" as const, text: words(before!, e) })),
+    ...after.edges.filter((e) => !wasKeys.has(key(e))).map((e) => ({ status: "added" as const, text: words(after, e) })),
+  ];
+}
+
 /** The proposal's steps in the order the editor reads them, the removed ones last. */
 function stepRows(proposal: Proposal) {
   const facts = readDiff(proposal.graphDiff);
-  const before = readGraph(proposal.state === "open" ? proposal.current : proposal.beforeSnapshot)?.nodes ?? [];
+  const saved = proposal.state === "open" ? proposal.current : proposal.beforeSnapshot;
+  const before = readGraph(saved)?.nodes ?? [];
   const after = proposal.payload.graph;
   const byId = (steps: Step[]) => new Map(steps.map((s) => [s.id, s]));
   const was = byId(before);
@@ -105,7 +133,7 @@ function stepRows(proposal: Proposal) {
     const step = was.get(id);
     if (step) rows.push({ step, status: "removed", hunks: stepLines("removed", undefined, step) });
   }
-  return { rows, edgesChanged: facts.edgesChanged };
+  return { rows, connections: connectionRows(readGraph(saved), proposal.payload.graph) };
 }
 
 /**
@@ -113,7 +141,7 @@ function stepRows(proposal: Proposal) {
  * settings that changed) or untouched, in the order the editor reads them.
  */
 export function AutomationProposalDiff({ proposal }: { proposal: Proposal }) {
-  const { rows, edgesChanged } = stepRows(proposal);
+  const { rows, connections } = stepRows(proposal);
   const shown = rows.filter((r) => r.status !== "same");
   const unchanged = rows.filter((r) => r.status === "same");
   const issues = graphIssueSchema.array().safeParse(proposal.issues);
@@ -160,8 +188,18 @@ export function AutomationProposalDiff({ proposal }: { proposal: Proposal }) {
           </ol>
         </details>
       )}
-      {edgesChanged && (
-        <p className="review-automation__note">The connections between steps changed.</p>
+      {connections.length > 0 && (
+        <ul className="review-automation__connections" aria-label="Connections">
+          {connections.map((c) => (
+            <li key={`${c.status}:${c.text}`} className={`review-automation__connection review-automation__connection--${c.status}`}>
+              <span className="review-automation__mark" aria-hidden="true">
+                {c.status === "added" ? "+" : "−"}
+              </span>
+              <span className="polvo-sr-only">{c.status === "added" ? "Added" : "Removed"}: </span>
+              {c.text}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

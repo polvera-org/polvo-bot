@@ -60,6 +60,8 @@ export const routes = [
     const input = parse(changeProposalDecisionInput, ctx.body);
     if (row.state !== "open")
       throw new HttpError("conflict", "This proposal is closed.", { reason: "not_open" });
+    if (input.decision === "approve" && row.redacted)
+      throw new HttpError("conflict", "Some text of this proposal is hidden.", { reason: "redacted" });
     if (input.decision === "approve" && row.targetMissing)
       throw new HttpError("conflict", "The target was deleted.", { reason: "target_missing" });
     if (input.decision === "approve" && (input.force ? input.reviewedHash !== row.currentHash : row.drifted))

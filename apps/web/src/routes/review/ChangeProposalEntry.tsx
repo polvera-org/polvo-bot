@@ -106,6 +106,9 @@ export function ChangeProposalEntry({
     <>
       <p>{p.reason}</p>
       <ChangeBody proposal={p} />
+      {p.redacted && (
+        <Banner tone="warning">Some text is hidden; this proposal can't be approved.</Banner>
+      )}
       {p.targetMissing ? (
         <Banner tone="warning">The target was deleted.</Banner>
       ) : (
@@ -117,7 +120,7 @@ export function ChangeProposalEntry({
         <Button
           variant="primary"
           loading={busy("approve")}
-          disabled={mutation.isPending || p.targetMissing}
+          disabled={mutation.isPending || p.targetMissing || p.redacted}
           onClick={() =>
             decide({
               decision: "approve",
