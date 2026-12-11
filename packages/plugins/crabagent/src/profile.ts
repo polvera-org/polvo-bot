@@ -61,7 +61,7 @@
 //   CRABAGENT_CONTEXT_WINDOW                                    optional, from the plugin settings
 import { isAbsolute, join } from "node:path";
 
-import { CREDENTIAL_PROXY_SPECS, isRecord } from "@polvo/base";
+import { CREDENTIAL_PROXY_SPECS, isCredentialProxyToken, isRecord } from "@polvo/base";
 import { AcpError, acpSkillsRoot, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
@@ -587,6 +587,20 @@ function sandcrabEnv(o: CrabagentProfileOptions): Record<string, string> {
   };
 }
 
+/**
+ * `SANDCRAB_HOST_PROXY_KEY_VARS` (sandcrab#103, #506): in `--host-sandbox` mode crabagent scrubs
+ * every provider key variable from its commands, unless the host lists the ones that hold a scoped
+ * proxy token. Only the key variables of the run's credential proxy grants are listed: a variable
+ * of the run's env that holds exactly a host-issued `polvo-cred-` token (`grantRunCredentials`),
+ * never one that merely is set, so a real key left in an environment stays scrubbed. The active
+ * provider's variable (the model proxy's token, `reservedEnv`) is never listed.
+ */
+export function crabagentProxyKeyVars(o: Pick<CrabagentProfileOptions, "provider">, env: Readonly<Record<string, string>>): string[] {
+  const own = CRABAGENT_KEY_ENV[o.provider];
+  const vars = Object.values(CREDENTIAL_PROXY_SPECS).map((s) => s.apiKeyVar);
+  return [...new Set(vars)].filter((v) => v !== own && isCredentialProxyToken(env[v])).sort();
+}
+
 function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
   const { req, bins } = i;
   // Refused here, before anything starts: crabagent would exit with its own error, and polvo
@@ -599,6 +613,8 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   // Anthropic has crabagent's own default; every other provider needs a model.
   if (!model && o.provider !== "anthropic") throw new AcpError("refused_run", NO_MODEL);
   const roots = crabagentAllowedRoots(req);
+  // Only polvo's isolation: crabagent's own sandbox passes its commands nothing (`--env` never given).
+  const proxyKeys = o.backend === "polvo" ? crabagentProxyKeyVars(o, req.env) : [];
   return {
     argv: argvOf(o, bins[CRABAGENT_BIN] ?? CRABAGENT_BIN),
     env: {
@@ -607,6 +623,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
       ...(o.baseUrl && !route ? { CRABAGENT_BASE_URL: o.baseUrl } : {}),
       ...(model ? { CRABAGENT_MODEL: model } : {}),
       ...sandcrabEnv(o),
+      ...(proxyKeys.length > 0 ? { SANDCRAB_HOST_PROXY_KEY_VARS: proxyKeys.join(",") } : {}),
       // The mode a session starts in; hardening sets it again and checks the report.
       CRABAGENT_ACP_MODE: CRABAGENT_MODES.read,
       CRABAGENT_PERMISSION_TIMEOUT_SECS: String(CRABAGENT_PERMISSION_TIMEOUT_SECS),
