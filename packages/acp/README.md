@@ -147,10 +147,18 @@ before hardening finished, or after the run failed or was cancelled, is refused 
    tools saved) that a `read` call may name, one file, and only when the path lands in one of them
    with every link followed (a link out, a `..` out, any other file of the run's folder is refused).
    A `search`, and any command, whatever it is, stay refused where they name the run's folder: a
-   shell's own reading (options that follow links, expansions, `cd`) cannot be judged by its words;
+   shell's own reading (options that follow links, expansions, `cd`) cannot be judged by its words. Before
+   that, the path words of an `execute` call are placed (#556, `placedWords`, read loosely: cut at
+   spaces and operators, single-quoted text literal): a leading `~`, `$HOME` or `${HOME}` is the
+   run's HOME (the profile's `homes().env.HOME`, else the request's env or `home`) and a relative
+   word is from `req.workdir`, folded; one that lands in the run's folder is refused. A path word
+   that cannot be placed is a card when the owner is asked, and refused when the run works without
+   asking: any other `$`, a backquote, `$(…)/`, `~name`, a `~` past its start, an unquoted glob
+   (`*`, `?`, `[`, `{`, `}`), or a relative word in a line that changes folder (`cd`, `pushd`,
+   `popd`, `-C`, `--chdir`, `--git-dir`, `--work-tree`, `--directory`);
 5. any request but an `execute` call whose path lands in a control file or the run's folder once
    resolved → reject (#446, `landsAt`; not a `read` of a `readableInRun` folder, see 4): each path is resolved against `req.workdir` (`~` against
-   `req.home`) part by part as the kernel opens it, every link followed (the last one too, so a
+   the run's HOME, as above; a path with a `$` is refused as unfollowable) part by part as the kernel opens it, every link followed (the last one too, so a
    write to a link that points into the folder counts; a link before a `..` first), and what does
    not exist yet kept as written until a `..` steps back to a folder that does. The path is also
    read with its `..` folded first, as a tool that cleans the string before it opens the file
