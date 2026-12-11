@@ -117,11 +117,11 @@ workspace or not. Nothing switches that off, so the base removes both before eve
 repository that commits them sees them deleted in the run's checkout. `AGENTS.md` and `GEMINI.md`
 stay: they steer the agent and run nothing.
 
-The run's folder is closed to the agent's calls, with one exception (`readableInRun`, #548): a
-call that only reads (a read or search, or `cat`, `grep`, `head`, `ls` and the like) may open the
-results agy's own tools saved under `agy-gemini/antigravity-cli/brain`. Writing there, running a
-program on them (`node -e`), and any other file of the run's folder, the sign-in link included,
-stay refused.
+The run's folder is closed to the agent's calls, with one exception (`readableInRun`, #548): the
+`read` tool may open one file of the results agy's own tools saved under
+`agy-gemini/antigravity-cli/brain`, when its path lands there with every link followed. Writing
+there, a search, any command that names the run's folder (`cat` too), and any other file of the
+run's folder, the sign-in link included, stay refused.
 
 ### Hosts
 

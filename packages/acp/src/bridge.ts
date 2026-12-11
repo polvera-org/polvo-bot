@@ -16,7 +16,7 @@ import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import type { AcpPluginOptions, AcpProfile, ToolCallView } from "./profile.js";
-import { argvOutsideText, readOnlyArgv, readOnlyArgvWords, readOnlyCommand, readOnlyWords, wordsOutsideText } from "./read-only.js";
+import { argvOutsideText, readOnlyArgv, readOnlyCommand, wordsOutsideText } from "./read-only.js";
 import { SKILLS_IN_ROOT, acpSkillsRoot } from "./skills.js";
 
 /** Kinds that change something: a read run refuses them. */
@@ -202,7 +202,7 @@ const SHELL = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/;
  * argv by its words as the program receives them, never joined and parsed again. Null when one
  * does not, or there is no command field (a title alone is never taken for one).
  */
-function commandCall(view: ToolCallView): { commands: Set<string>; title: boolean; named: string[]; readWords: string[] | null } | null {
+function commandCall(view: ToolCallView): { commands: Set<string>; title: boolean; named: string[] } | null {
   if (view.kind !== "execute") return null;
   const fields = Object.entries(view.rawInput ?? {}).filter(([k]) => COMMAND_KEY.test(k));
   if (fields.length === 0) return null;
@@ -231,23 +231,16 @@ function commandCall(view: ToolCallView): { commands: Set<string>; title: boolea
       commands.add(v.join(" "));
     } else return null;
   }
-  return { commands, title: shown.some((l) => view.title.includes(l)), named, readWords: readWordsOf(fields.map(([, v]) => v)) };
+  return { commands, title: shown.some((l) => view.title.includes(l)), named };
 }
 
 /**
- * Options that recurse or follow links: a link planted in a readable folder would lead out of it
- * through them. A short cluster holding `R`, `r`, `L`, `H` or `S` (`-rL`), find's `-follow` and
- * `-O<n>`, and the long forms.
+ * The folders of the run's own folder a call may read (`AcpProfile.readableInRun`, #548): only the
+ * `read` tool, on a file whose path lands in one of them with every link followed. No command
+ * reads there, whatever it is: a shell's own reading cannot be judged by its words.
  */
-const LINK_FOLLOWING = /^(-[A-Za-z]*[RrLHS][A-Za-z]*|-follow|-O\d|--(follow|recursive|dereference.*))$/;
-
-/**
- * The folders of the run's own folder a call may read (`AcpProfile.readableInRun`, #548): only a
- * call that reads one file (a `read`, or a command that is read-only and neither recurses nor
- * follows links), never one that changes a file, runs a program, or searches a folder.
- */
-function runReadable(i: BridgeInput, view: ToolCallView, command: { readWords: string[] | null } | null): string[] {
-  if (!(view.kind === "execute" ? command?.readWords?.every((w) => !LINK_FOLLOWING.test(w)) : view.kind === "read")) return [];
+function runReadable(i: BridgeInput, view: ToolCallView): string[] {
+  if (view.kind !== "read") return [];
   try {
     return i.profile.readableInRun?.(i.req) ?? [];
   } catch {
@@ -264,8 +257,7 @@ function landsInAny(path: string, roots: string[], req: Pick<RunRequest, "workdi
 
 /**
  * Every path in `texts` that starts at the run's folder (to the text's end) lands in `roots`, with
- * `..` and links resolved. The texts are a command's words as the program receives them, or a
- * path value: never raw command text, which quotes and escapes can split (#548).
+ * `..` and links resolved. The texts are a `read` tool's path values (#548).
  */
 function namesOnlyReadable(i: BridgeInput, texts: string[], roots: string[]): boolean {
   if (roots.length === 0) return false;
@@ -274,23 +266,6 @@ function namesOnlyReadable(i: BridgeInput, texts: string[], roots: string[]): bo
     for (let at = t.indexOf(start); at >= 0; at = t.indexOf(start, at + start.length)) if (!landsInAny(t.slice(at), roots, i.req)) return false;
     return true;
   });
-}
-
-/**
- * The words every command field of a call reads with (as the program receives them, quotes and
- * escapes resolved), or null when any field does more than read: a line, a shell's script, or an argv.
- */
-function readWordsOf(values: unknown[]): string[] | null {
-  const all: string[] = [];
-  for (const v of values) {
-    let words: string[] | null = null;
-    if (typeof v === "string") words = readOnlyWords(v);
-    else if (Array.isArray(v) && v.every((x): x is string => typeof x === "string"))
-      words = v.length === 3 && SHELL.test(v[0]!) && /^-l?c$/.test(v[1]!) ? readOnlyWords(v[2]!) : readOnlyArgvWords(v);
-    if (!words) return null;
-    all.push(...words);
-  }
-  return all;
 }
 
 /** Kinds that change a file: their control-file check reads paths, not a title (#365). */
@@ -312,7 +287,7 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
   const command = commandCall(view);
   const pathsNamed = FILE_KINDS.has(view.kind) && !!rootedPaths(i, view, request)?.some((p) => p !== "");
   const skills = skillsRead(i, view);
-  const readable = runReadable(i, view, command);
+  const readable = runReadable(i, view);
   // The skills folder as written, absolute or from the workdir; a path that resolves into it whole.
   const spellings = skills.flatMap((m) => [m, relative(i.req.workdir, m)]);
   const unmasked = (s: string): string =>
@@ -324,8 +299,8 @@ function controlFileNamed(i: BridgeInput, view: ToolCallView, request: RunPermis
   for (const { key, s } of [...strings, ...(command?.named ?? []).map((s) => ({ key: "", s }))]) {
     const quotes = skipped(key, s);
     if (s.includes(i.req.runDir)) {
-      // A command's own text is judged by its words, once it only reads; any other string by its value.
-      const fine = quotes && command ? !!command.readWords && namesOnlyReadable(i, command.readWords, readable) : view.kind !== "execute" && namesOnlyReadable(i, [s], readable);
+      // The `read` tool's path is judged by where it lands; anything else naming the folder is refused.
+      const fine = view.kind === "read" && namesOnlyReadable(i, [s], readable);
       if (!fine) return "polvo's run folder";
     }
     if (quotes) continue;
@@ -714,7 +689,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   const control = controlFileNamed(i, view, request);
   if (control) return { allow: false, message: `it touches ${control}, which can start programs` };
   // A command is read by its words (`commandCall`); every other request by where its paths land.
-  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, readable: skillsRead(i, view), runReadable: runReadable(i, view, null) });
+  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
   if (landed === UNFOLLOWABLE) return { allow: false, message: `it goes through ${UNFOLLOWABLE}` };
   if (landed) return { allow: false, message: `it touches ${landed}, which can start programs` };
   if (ownFoldersOnly(i, view, request) || ownSkillsRead(i, view, request)) return { allow: true, notice: false };

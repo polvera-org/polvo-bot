@@ -865,17 +865,26 @@ describe("the run's own saved output", () => {
     return { answer, state, permissions };
   };
 
+  it("a read tool on a file in it is asked, not refused", async () => {
+    const s = setup();
+    const { answer, permissions } = await run({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.out }], rawInput: { path: s.out } }, s.r);
+    expect(answer).toEqual(ALLOW);
+    expect(permissions.asked).toHaveLength(1);
+  });
+
+  // A shell's reading cannot be judged by its words: any command naming the run's folder is refused (#556).
   it.each([
     ["cat", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out}`)],
     ["grep with a pattern and a file", (s: ReturnType<typeof setup>) => cmd(`grep -n result ${s.out} | head -5`)],
     ["a read-only argv", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["cat", s.out] } })],
-    ["find, which follows no link by default", (s: ReturnType<typeof setup>) => cmd(`find ${s.brain} -type f -name '*.txt'`)],
-    ["a read tool", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.out }], rawInput: { path: s.out } })],
-  ])("%s on a file in it is asked, not refused", async (_n, make) => {
+    ["find", (s: ReturnType<typeof setup>) => cmd(`find ${s.brain} -type f -name '*.txt'`)],
+    ["grep --deref of the folder", (s: ReturnType<typeof setup>) => cmd(`grep --deref -r x ${s.brain}`)],
+  ])("%s on a file in it is refused: the run folder", async (_n, make) => {
     const s = setup();
-    const { answer, permissions } = await run(make(s), s.r);
-    expect(answer).toEqual(ALLOW);
-    expect(permissions.asked).toHaveLength(1);
+    const { answer, state, permissions } = await run(make(s), s.r);
+    expect(answer).toEqual(REJECT);
+    expect(permissions.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
   });
 
   it.each([
@@ -897,6 +906,11 @@ describe("the run's own saved output", () => {
     ["a path split by an escaped space", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/a\\ b/../../../mcp.json`)],
     ["a read in a shell argv through a quote", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["bash", "-lc", `cat '${s.brain}'/../../mcp.json`] } })],
     ["a read of both", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out} ${s.mcp}`)],
+    ["a read tool through a link to a file outside the run folder", (s: ReturnType<typeof setup>) => {
+      const link = join(s.brain, "steps", "out-link.txt");
+      symlinkSync("/etc/hosts", link);
+      return { toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: link }], rawInput: { path: link } };
+    }],
     ["a read tool through a link out of it", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.leak }], rawInput: { path: s.leak } })],
   ])("%s is refused: the run folder", async (_n, make) => {
     const s = setup();
