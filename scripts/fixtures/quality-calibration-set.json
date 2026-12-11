@@ -1,0 +1,167 @@
+[
+  {
+    "id": "A1",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 532,
+    "kind": "merged",
+    "baseRef": "v0.5.1",
+    "base": "d685b4422ea7dee87c89d89c8f1ff9339be38878",
+    "head": "28f6c8117a0e2829501e4cf4390cc845112210d6",
+    "linkedIssues": [525],
+    "note": "Small editor widget"
+  },
+  {
+    "id": "A2",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 538,
+    "kind": "merged",
+    "baseRef": "v0.5.1",
+    "base": "4e1406ee2480f61a15f68b8e475a291ae63648cd",
+    "head": "91b3ada15b125df217dd8f25c1cf0762b869e175",
+    "linkedIssues": [522],
+    "note": "Run-mode regression test"
+  },
+  {
+    "id": "A3",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 533,
+    "kind": "merged",
+    "baseRef": "v0.5.1",
+    "base": "28f6c8117a0e2829501e4cf4390cc845112210d6",
+    "head": "c85fc9fcf3dcbedae3e893d8367e543392b4df55",
+    "linkedIssues": [456],
+    "note": "Busy-branch guard after review"
+  },
+  {
+    "id": "A4",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 535,
+    "kind": "merged",
+    "baseRef": "v0.5.1",
+    "base": "2fee5ceedc8f9cf4a06de87d68e337141aa0c727",
+    "head": "d26d0f76dcfcf6c5342eeeb2137b15d5c9197c83",
+    "linkedIssues": [335],
+    "note": "Stack-scope fix after review"
+  },
+  {
+    "id": "A5",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 536,
+    "kind": "merged",
+    "baseRef": "v0.5.1",
+    "base": "d26d0f76dcfcf6c5342eeeb2137b15d5c9197c83",
+    "head": "4e1406ee2480f61a15f68b8e475a291ae63648cd",
+    "linkedIssues": [505],
+    "note": "Narrowed home-folder guard"
+  },
+  {
+    "id": "A6",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 541,
+    "kind": "merged",
+    "baseRef": "v0.5.1",
+    "base": "e091fb10410866923a780cb1ae3e9d631cd46605",
+    "head": "abcef50db8887cee0ee186f5f77515c51ab1ffd8",
+    "linkedIssues": [178],
+    "note": "Automation proposals after review"
+  },
+  {
+    "id": "A7",
+    "repo": "polvera-org/sandcrab",
+    "pr": 108,
+    "kind": "merged",
+    "baseRef": "main",
+    "base": "8c6a2764f2bffa7c78e5eefd1ab15f059fec86c4",
+    "head": "b45462e9c2205b699e48accda1746255caeec980",
+    "linkedIssues": [55],
+    "note": "ACP usage serializer reuse"
+  },
+  {
+    "id": "A8",
+    "repo": "polvera-org/sandcrab",
+    "pr": 126,
+    "kind": "merged",
+    "baseRef": "main",
+    "base": "de3f37f9c53f553aa085433e23d77f740b6502a8",
+    "head": "2d9297028742a001f3ba038ee4cf0cb4fc21d661",
+    "linkedIssues": [106],
+    "note": "Host-mode contract after review"
+  },
+  {
+    "id": "A9",
+    "repo": "polvera-org/sandcrab",
+    "pr": 130,
+    "kind": "merged",
+    "baseRef": "main",
+    "base": "2d9297028742a001f3ba038ee4cf0cb4fc21d661",
+    "head": "823e44a218c3792295c1871c796daeec03a11c8b",
+    "linkedIssues": [127],
+    "note": "Deferred tools after review"
+  },
+  {
+    "id": "A10",
+    "repo": "polvera-org/sandcrab",
+    "pr": 132,
+    "kind": "merged",
+    "baseRef": "main",
+    "base": "823e44a218c3792295c1871c796daeec03a11c8b",
+    "head": "fe72c49ca8285df887b0791d06e5b992512568f7",
+    "linkedIssues": [84],
+    "note": "macOS libkrun reconciliation"
+  },
+  {
+    "id": "B1",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 536,
+    "kind": "pre_fix",
+    "baseRef": "v0.5.1",
+    "base": "d685b4422ea7dee87c89d89c8f1ff9339be38878",
+    "head": "fa0421f8b1db5a2cd198de061e74c345fc0d085e",
+    "linkedIssues": [505],
+    "note": "Home-folder scope before cutdown"
+  },
+  {
+    "id": "B2",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 535,
+    "kind": "pre_fix",
+    "baseRef": "v0.5.1",
+    "base": "d685b4422ea7dee87c89d89c8f1ff9339be38878",
+    "head": "c3b3d5278436b70c26412a710a4680662393695e",
+    "linkedIssues": [335],
+    "note": "Stack scope before the blocker fix"
+  },
+  {
+    "id": "B3",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 541,
+    "kind": "pre_fix",
+    "baseRef": "v0.5.1",
+    "base": "e091fb10410866923a780cb1ae3e9d631cd46605",
+    "head": "c93b30c31f0ea6b05bac13291fcee35796e08b57",
+    "linkedIssues": [178],
+    "note": "Automation proposals before redaction and UI fixes"
+  },
+  {
+    "id": "B4",
+    "repo": "polvera-org/polvo-bot",
+    "pr": 533,
+    "kind": "pre_fix",
+    "baseRef": "v0.5.1",
+    "base": "d685b4422ea7dee87c89d89c8f1ff9339be38878",
+    "head": "d6e13d72cd38822495cf6179e19e380f1f2c11dd",
+    "linkedIssues": [456],
+    "note": "Busy-branch guard before refusal and regression coverage"
+  },
+  {
+    "id": "B5",
+    "repo": "polvera-org/sandcrab",
+    "pr": 124,
+    "kind": "pre_fix",
+    "baseRef": "main",
+    "base": "47fe50f69ffeb05c65a8b873d2b4eb39e9f643f8",
+    "head": "508ab2402c1fcb177452cd4f973006bdb54f1abc",
+    "linkedIssues": [84],
+    "note": "libkrun before unreadable-entry and permission fixes"
+  }
+]
