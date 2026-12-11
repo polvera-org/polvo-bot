@@ -161,7 +161,13 @@ export function proposalDecisions(
           await h.validate(space, row.targetId, payload);
           patch = {
             ...patch,
-            ...(await h.apply(space, row.targetId, payload, { userId }, { id: row.id, reason: row.reason, expectedHash })),
+            ...(await h.apply(
+              space,
+              row.targetId,
+              payload,
+              { userId, proposerAgentId: row.proposerAgentId },
+              { id: row.id, reason: row.reason, expectedHash },
+            )),
             beforeSnapshot: current?.snapshot ?? null,
           };
         }

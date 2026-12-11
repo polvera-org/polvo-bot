@@ -5,8 +5,10 @@ import type { Redactor } from "@polvo/kernel";
 import pino from "pino";
 import type { DestinationStream, Logger } from "pino";
 
+import type { LogStore } from "./diagnostics/log-store.js";
+
 export function createApiLogger(
-  o: { level: string; redactor: Redactor },
+  o: { level: string; redactor: Redactor; logStore?: LogStore },
   destination?: DestinationStream,
 ): Logger {
   const options = {
@@ -17,6 +19,12 @@ export function createApiLogger(
       censor: "[redacted]",
     },
   };
+  if (o.logStore) {
+    return pino(options, pino.multistream([
+      { level: "trace", stream: destination ?? process.stdout },
+      { level: "trace", stream: o.logStore.stream },
+    ]));
+  }
   return destination ? pino(options, destination) : pino(options);
 }
 

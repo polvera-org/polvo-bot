@@ -27,7 +27,7 @@ import { removeRunDir } from "./run-dir.js";
 export function createSummaryOps(
   c: RunCtx,
 ): Pick<RunOps, "conversationRecord" | "summarize" | "handOver" | "askSession"> {
-  const { r, deps, log, envGuard } = c;
+  const { r, deps, envGuard } = c;
   const { spaces, workdirs } = r;
   const { config, redactor, budget, workspaces } = deps;
   async function transcriptSummary(space: SpaceRef, sessionId: string): Promise<string> {
@@ -143,6 +143,7 @@ export function createSummaryOps(
    * proven, left as it is (`left`), with a warning that names the guard's copy of the files before.
    */
   async function checkFolder(
+    log: RunCtx["log"],
     guard: FolderGuard,
     sessionId: string,
     ref: string,
@@ -215,6 +216,7 @@ export function createSummaryOps(
       guard?: "folder-unchanged";
     },
   ): Promise<string | null | AskFolderLeft> {
+    const log = c.log.child({ spaceId: space.id });
     const rt = await spaces.resolve(space);
     const session = await getSession(space, sessionId);
     if (!session) throw new EngineError("not_found", "That session does not exist.");
@@ -386,7 +388,7 @@ export function createSummaryOps(
         });
       const answer = (text ?? "").trim() || null;
       if (guard) {
-        const folder = await checkFolder(guard, sessionId, o.ref);
+        const folder = await checkFolder(log, guard, sessionId, o.ref);
         if (folder === "left") {
           keepGuard = true;
           return left();
@@ -399,7 +401,7 @@ export function createSummaryOps(
       // A process that started may have written: its folder is checked as after any ask.
       if (guard && exited) {
         await exited.catch(() => undefined); // ignore: the ask's failure is logged above
-        keepGuard = (await checkFolder(guard, sessionId, o.ref)) === "left";
+        keepGuard = (await checkFolder(log, guard, sessionId, o.ref)) === "left";
         if (keepGuard) return left();
       }
       return null;
@@ -416,7 +418,10 @@ export function createSummaryOps(
             runDir,
             rt.runAs,
             config.isolation === "users",
-            c.ops.runDirOps(runId),
+            {
+              ...c.ops.runDirOps(runId),
+              left: (name, code) => log.warn({ runId, name, code }, "a run folder entry could not be removed"),
+            },
           );
       } finally {
         // After the run folder is gone (removed as the run user): the space's last run releasing

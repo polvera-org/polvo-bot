@@ -86,6 +86,8 @@ export const changeProposalDetailSchema = z.discriminatedUnion("kind", [
     kind: z.literal("skill"),
     payload: changeProposalPayloads.skill,
     usedBy: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+    /** Paths of the skill's support files: a proposal never changes them. */
+    supportFiles: z.array(z.string()).optional(),
   }),
   detail.extend({
     kind: z.literal("agent_prompt"),

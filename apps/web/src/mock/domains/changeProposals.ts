@@ -15,10 +15,20 @@ const rows = (ctx: MockContext) => inSpace<Row>(ctx, CHANGE_PROPOSALS);
 const one = (ctx: MockContext) =>
   getInSpace<Row>(ctx, CHANGE_PROPOSALS, ctx.params.id ?? "", "Proposal");
 
-/** The server's question for an automation (`handlers/automation.ts`); other kinds ask the plain one. */
+/** Mirror the approval questions from the server's proposal handlers. */
 function asksOf(r: Row): string {
   if (r.kind === "agent_prompt")
     return `Approving replaces the system prompt of ${r.agentName ?? "this agent"}: it works from the new text from its next run. The old one stays in its history.`;
+  if (r.kind === "skill") {
+    const n = r.usedBy?.length ?? 0;
+    if (r.targetId === null)
+      return r.payload.attachToSelf === false
+        ? "Approving adds this skill (no agent has it yet)."
+        : "Approving adds this skill and gives it to the agent that proposed it.";
+    return n
+      ? `Approving changes this skill for ${n} ${n === 1 ? "agent" : "agents"}: each uses the new text from its next run.`
+      : "Approving changes this skill (no agent uses it yet).";
+  }
   if (r.kind !== "automation") return "Apply this change?";
   const was = (r.current as { enabled?: boolean } | null)?.enabled;
   const on = r.payload.enabled;

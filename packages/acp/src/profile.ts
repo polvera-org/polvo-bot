@@ -265,6 +265,13 @@ export interface AcpProfile {
    */
   skillsStateDir?: string;
 
+  /**
+   * Folders inside the run's own folder (`req.runDir`) where the agent keeps output it may read
+   * again, such as the results its tools saved (#548). A call that only reads may name files in
+   * them; one that changes anything, or runs a program, may not. Absent: none.
+   */
+  readableInRun?(req: RunRequest): string[];
+
   /** Paths (relative to a checkout root) removed before the run (design §7). */
   controlFiles: string[];
   /**

@@ -54,6 +54,7 @@ import type { ChangeProposalService } from "../../src/change-proposals/index.js"
 import { registered } from "../../src/change-proposals/types.js";
 import { agentPromptHandler } from "../../src/change-proposals/handlers/agent-prompt.js";
 import { automationHandler } from "../../src/change-proposals/handlers/automation.js";
+import { skillHandler } from "../../src/change-proposals/handlers/skill.js";
 import { loadConfig } from "../../src/config.js";
 import type { ApiDeps } from "../../src/deps.js";
 import { createApiLogger } from "../../src/logger.js";
@@ -321,6 +322,9 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     registered(agentPromptHandler({ redactor, propose: (...args) => changeProposals.propose(...args) })),
     registered(
       automationHandler({ automations, redactor, propose: (...args) => changeProposals.propose(...args) }),
+    ),
+    registered(
+      skillHandler({ redactor, propose: (...args) => changeProposals.propose(...args) }),
     ),
   ]);
   engine.extend(changeProposals.extension);

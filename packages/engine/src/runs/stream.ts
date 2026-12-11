@@ -38,7 +38,7 @@ export function createStreamOps(
           tasks.spawn(
             () => updateSession(a.space, sessionId, { conversationId: ev.id }),
             (err) =>
-              log.error({ err }, "could not store the conversation id"),
+              log.error({ spaceId: a.space.id, runId: a.run.id, err }, "could not store the conversation id"),
           );
         }
         break;

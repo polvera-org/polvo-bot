@@ -190,7 +190,13 @@ it.skipIf(!(await dbReachable()))(
       // The prompt is read again where it is replaced: a write that lost the race changes nothing.
       const handler = agentPromptHandler({ redactor: w.deps.redactor, propose: (...args) => w.deps.changeProposals.propose(...args) });
       await expect(
-        handler.apply(space, agent.id, { instructions: "Late." }, { userId: "u" }, { id: racing, reason: "r", expectedHash: promptHash(NEW) }),
+        handler.apply(
+          space,
+          agent.id,
+          { instructions: "Late." },
+          { userId: "u", proposerAgentId: agent.id },
+          { id: racing, reason: "r", expectedHash: promptHash(NEW) },
+        ),
       ).rejects.toMatchObject({ details: { reason: "target_changed" } });
       expect(await instructionsOf()).toBe("Changed again.");
       expect((await listPromptVersions(space, agent.id)).length).toBe(4);

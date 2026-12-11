@@ -47,7 +47,7 @@ export function createStartOps(
             await getAutomation(a.space, o.automationId),
             await getAutomationRun(a.space, o.automationRunId),
           ] as const)().catch((err: unknown) => {
-          log.warn({ err, automationId: o.automationId }, "could not read a routine run: no computer");
+          log.warn({ spaceId: a.space.id, err, automationId: o.automationId }, "could not read a routine run: no computer");
           return [null, null] as const;
         });
         const own = run !== null && run.automationId === o.automationId ? run : null;
@@ -59,7 +59,7 @@ export function createStartOps(
         try {
           trusted = (await r.channelSenderTrusted?.(a.space, o)) === true;
         } catch (err) {
-          log.warn({ err }, "could not check a channel sender");
+          log.warn({ spaceId: a.space.id, err }, "could not check a channel sender");
         }
         return { kind: "channel", senderTrusted: trusted };
       }
@@ -241,6 +241,7 @@ export function createStartOps(
     if (config.isolation === "none" && !c.state.warnedDevUntrusted) {
       c.state.warnedDevUntrusted = true;
       log.warn(
+        { spaceId: space.id },
         "development mode: untrusted runs share your user and HOME; they are confined by tool rules only",
       );
     }
@@ -303,7 +304,7 @@ export function createStartOps(
         if (plan) return plan;
       } catch (err) {
         log.error(
-          { extension: ext.name, err },
+          { spaceId: space.id, extension: ext.name, err },
           "an extension could not plan a run",
         );
       }
