@@ -56,10 +56,20 @@ function fieldLines(n: Step): string {
   return lines.join("\n");
 }
 
-function fieldDiff(before: Step, after: Step): DiffLine[][] {
+const wholly = (text: string, kind: DiffLine["kind"]): DiffLine[] =>
+  text.split("\n").map((line) => ({ kind, text: line }));
+
+/**
+ * Every setting of an added step as added lines, of a removed one as removed lines, and of an
+ * edited one as hunks; a diff too large to compute shows the whole new text. Nothing is cut.
+ */
+function stepLines(status: Status, before: Step | undefined, after: Step): DiffLine[][] {
+  if (status === "added") return [wholly(fieldLines(after), "added")];
+  if (status === "removed") return [wholly(fieldLines(after), "removed")];
+  if (status !== "changed" || !before) return [];
   const a = fieldLines(before);
   const b = fieldLines(after);
-  return canDiff(a, b) ? diffHunks(a, b) : [];
+  return canDiff(a, b) ? diffHunks(a, b) : [wholly(b, "added")];
 }
 
 interface Row {
@@ -89,11 +99,11 @@ function stepRows(proposal: Proposal) {
         ? "changed"
         : "same";
     const earlier = was.get(id);
-    return [{ step, status, hunks: status === "changed" && earlier ? fieldDiff(earlier, step) : [] }];
+    return [{ step, status, hunks: stepLines(status, earlier, step) }];
   });
   for (const id of facts.removed) {
     const step = was.get(id);
-    if (step) rows.push({ step, status: "removed", hunks: [] });
+    if (step) rows.push({ step, status: "removed", hunks: stepLines("removed", undefined, step) });
   }
   return { rows, edgesChanged: facts.edgesChanged };
 }
@@ -104,6 +114,8 @@ function stepRows(proposal: Proposal) {
  */
 export function AutomationProposalDiff({ proposal }: { proposal: Proposal }) {
   const { rows, edgesChanged } = stepRows(proposal);
+  const shown = rows.filter((r) => r.status !== "same");
+  const unchanged = rows.filter((r) => r.status === "same");
   const issues = graphIssueSchema.array().safeParse(proposal.issues);
   const problems = !proposal.payload.enabled && issues.success ? issues.data : [];
   return (
@@ -116,7 +128,7 @@ export function AutomationProposalDiff({ proposal }: { proposal: Proposal }) {
         </ul>
       )}
       <ol className="review-automation__steps" aria-label="Steps">
-        {rows.map(({ step, status, hunks }) => (
+        {shown.map(({ step, status, hunks }) => (
           <li key={`${status}:${step.id}`} className={`review-automation__step review-automation__step--${status}`}>
             <p className="review-automation__name">
               <span className="review-automation__mark" aria-hidden="true">
@@ -132,6 +144,22 @@ export function AutomationProposalDiff({ proposal }: { proposal: Proposal }) {
           </li>
         ))}
       </ol>
+      {unchanged.length > 0 && (
+        <details className="review-automation__unchanged">
+          <summary>Unchanged steps ({unchanged.length})</summary>
+          <ol aria-label="Unchanged steps" className="review-automation__steps">
+            {unchanged.map(({ step }) => (
+              <li key={step.id} className="review-automation__step review-automation__step--same">
+                <p className="review-automation__name">
+                  {nameOf(step)}
+                  <span className="review-automation__type">{step.type}</span>
+                </p>
+                <LineDiff lines={wholly(fieldLines(step), "same")} label={`Settings of ${nameOf(step)}`} />
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
       {edgesChanged && (
         <p className="review-automation__note">The connections between steps changed.</p>
       )}

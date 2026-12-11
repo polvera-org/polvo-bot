@@ -13,14 +13,15 @@ import {
 } from "@polvo/shared";
 import type { HostTool } from "@polvo/engine";
 import type { SpaceRef } from "@polvo/kernel";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import type { ApiDeps } from "../../deps.js";
 import { graphFromDto, graphToDto } from "../../dto/automation.js";
-import { ApiError } from "../../http/errors.js";
+import { ApiError, conflict } from "../../http/errors.js";
 import type { ChangeProposalService } from "../index.js";
 import type { ChangeProposalHandler, Target } from "../types.js";
-import { automationSummary, type AutomationSnapshot } from "./automation-words.js";
+import { SCHEDULED_AS_OWNER, automationSummary, runsOnSchedule, type AutomationSnapshot } from "./automation-words.js";
 
 export interface AutomationHandlerDeps {
   automations: Automations;
@@ -120,13 +121,21 @@ export function automationHandler(
             : "Changing an automation needs its id.",
         );
       checkInput(payload);
+      for (const node of payload.graph.nodes)
+        if (!isDeepStrictEqual(deps.redactor.redactJson(node.config), node.config))
+          throw new AutomationError(
+            "invalid_input",
+            `Step "${node.label || node.id}" holds what looks like a secret (a key, token or password). Leave it out: the owner adds secrets in Settings, never in a proposal.`,
+          );
       const graph = graphFromDto(payload.graph);
       const issues = await automations.validate(space, graph);
       refuseUnreadable(issues);
       if (payload.enabled) refuseIfOn(payload.name.trim(), issues);
       const current = await readTarget(space, targetId);
       if (current && current.hash === hashOf({ ...payload, name: payload.name.trim() }))
-        throw new AutomationError("invalid_input", "This proposal changes nothing.");
+        throw conflict("This proposal changes nothing: the automation already matches it.", {
+          reason: "no_change",
+        });
     },
     readTarget,
     async describe(space, proposal, current) {
@@ -144,9 +153,9 @@ export function automationHandler(
       return result;
     },
     asks: (payload) =>
-      payload.enabled
-        ? "Approving saves this automation and switches it on."
-        : "Approving saves this automation (switched off).",
+      !payload.enabled
+        ? "Approving saves this automation (switched off)."
+        : `Approving saves this automation and switches it on.${runsOnSchedule(payload) ? ` ${SCHEDULED_AS_OWNER}.` : ""}`,
     async apply(space, targetId, payload, by) {
       const input = {
         name: payload.name,

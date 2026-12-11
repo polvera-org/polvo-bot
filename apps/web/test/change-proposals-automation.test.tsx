@@ -12,6 +12,7 @@ interface Row {
   decisionNote: string | null;
   payload: { graph: { nodes: { id: string }[]; edges: { id: string }[] } };
   graphDiff: unknown;
+  current: unknown;
 }
 
 const TITLE = /Run the digest twice a week/;
@@ -99,5 +100,69 @@ describe("an automation proposal in the review queue", () => {
     await u.click(send);
     await waitFor(() => expect(entry).not.toBeInTheDocument());
     expect(mine()).toMatchObject({ state: "changes_requested", decisionNote: "Keep it daily." });
+  });
+
+  const node = (id: string, type: string, config: Record<string, unknown>) => ({
+    id,
+    type,
+    kind: "action",
+    label: id,
+    config,
+    position: { x: 0, y: 0 },
+  });
+  const graphOf = (nodes: ReturnType<typeof node>[]) => ({ nodes, edges: [] });
+
+  it("shows everything an added step will run, and everything a removed one did", async () => {
+    const prompt = "Summarise the open issues.\nThen list the owners.\n" + "More. ".repeat(300);
+    const { entry } = await open((row, update) =>
+      update({
+        payload: {
+          ...row.payload,
+          graph: graphOf([
+            node("when", "core.schedule", { at: "mon 07:30" }),
+            node("think", "core.prompt_agent", { prompt, agentId: "agent-7" }),
+            node("fetch", "core.call_tool", { tool: "github_list", input: { repo: "acme/app" } }),
+          ]),
+        },
+        current: { graph: graphOf([node("old", "core.send_message", { text: "Bye bye." })]) },
+        graphDiff: { added: ["when", "think", "fetch"], removed: ["old"], changed: [], edgesChanged: false },
+      }),
+    );
+    const steps = await within(entry).findByRole("list", { name: "Steps" });
+    const text = steps.textContent ?? "";
+    for (const part of ["at: mon 07:30", "Then list the owners.", "More. More.", "tool: github_list", '"repo":"acme/app"', "agentId: agent-7"])
+      expect(text).toContain(part);
+    // The whole prompt, not a cut of it.
+    expect(text).toContain(prompt.split("\n")[2]!);
+    const removed = within(steps).getAllByRole("listitem").find((li) => li.textContent?.includes("Removed:"))!;
+    expect(removed.querySelector(".line-diff__line--removed")).not.toBeNull();
+    expect(removed).toHaveTextContent("text: Bye bye.");
+  });
+
+  it("shows the whole new text of an edited step when the diff is too large to compute", async () => {
+    const lines = (word: string) => Array.from({ length: 600 }, (_, i) => `${word} ${i}`).join("\n");
+    const { entry } = await open((row, update) =>
+      update({
+        payload: { ...row.payload, graph: graphOf([node("big", "core.send_message", { text: lines("new") })]) },
+        current: { graph: graphOf([node("big", "core.send_message", { text: lines("old") })]) },
+        graphDiff: { added: [], removed: [], changed: ["big"], edgesChanged: false },
+      }),
+    );
+    const steps = await within(entry).findByRole("list", { name: "Steps" });
+    expect(steps).toHaveTextContent("new 0");
+    expect(steps).toHaveTextContent("new 599");
+  });
+
+  it("keeps unchanged steps behind a section that shows their settings", async () => {
+    const { u, entry } = await open((row, update) =>
+      update({
+        payload: { ...row.payload, graph: graphOf([node("same", "core.send_message", { text: "Stays as is." }), node("new", "core.send_message", { text: "Fresh." })]) },
+        current: { graph: graphOf([node("same", "core.send_message", { text: "Stays as is." })]) },
+        graphDiff: { added: ["new"], removed: [], changed: [], edgesChanged: true },
+      }),
+    );
+    const more = await within(entry).findByText(/Unchanged steps \(1\)/);
+    await u.click(more);
+    expect(within(entry).getByRole("list", { name: "Unchanged steps" })).toHaveTextContent("text: Stays as is.");
   });
 });

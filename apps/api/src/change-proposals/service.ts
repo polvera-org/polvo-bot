@@ -23,7 +23,7 @@ import { ApiError, conflict, notFound } from "../http/errors.js";
 import type { ChangeProposalHandler } from "./types.js";
 
 export function proposalDecisions(
-  deps: Pick<ApiDeps, "kernel" | "engine" | "log">,
+  deps: Pick<ApiDeps, "kernel" | "engine" | "log" | "redactor">,
   handlers: ChangeProposalHandler<ChangeProposalKind>[],
 ) {
   const mutex = new KeyedMutex();
@@ -49,13 +49,16 @@ export function proposalDecisions(
   async function detail(space: SpaceRef, row: ChangeProposal) {
     const h = handler(row.kind);
     const current = await h.readTarget(space, row.targetId);
+    // What the owner reads is redacted: a secret an agent wrote (or one already saved) is not
+    // shown. Approving still applies the stored payload, which a handler refuses to hold secrets.
+    const shown = <T>(value: T): T => deps.redactor.redactJson(value);
     return changeProposalDetailSchema.parse({
       ...summary(row),
-      ...(await h.describe(space, row, current)),
-      payload: row.payload,
-      beforeSnapshot: row.beforeSnapshot,
+      ...shown(await h.describe(space, row, current)),
+      payload: shown(row.payload),
+      beforeSnapshot: shown(row.beforeSnapshot),
       currentHash: current?.hash ?? null,
-      current: current?.snapshot ?? null,
+      current: shown(current?.snapshot ?? null),
       targetMissing: row.targetId !== null && !current,
       drifted: (current?.hash ?? null) !== row.baseHash,
     });

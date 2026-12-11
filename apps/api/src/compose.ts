@@ -438,7 +438,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   onEgressDecision = (d) => engine.runs.recordEgress(d);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);
-  const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log }, [
+  const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log, redactor }, [
     registered(
       automationHandler({ automations, redactor, propose: (...args) => changeProposals.propose(...args) }),
     ),

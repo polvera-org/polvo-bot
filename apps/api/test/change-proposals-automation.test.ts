@@ -104,7 +104,7 @@ it.skipIf(!(await dbReachable()))(
         expect.arrayContaining([
           expect.objectContaining({
             id: `change:${created.id}`,
-            asks: "Approving saves this automation and switches it on.",
+            asks: "Approving saves this automation and switches it on. Runs on a schedule as you, with your computer access.",
           }),
         ]),
       );
@@ -116,8 +116,10 @@ it.skipIf(!(await dbReachable()))(
         baseHash: null,
         summaryLines: [
           'New automation: "Evening recap"',
+          "Description: Recap",
           "Schedule: Every day at 18:00",
           "Switch on",
+          "Runs on a schedule as you, with your computer access",
           "Daily limit: space default → $10.00",
           'Step added: "Every morning"',
           'Step added: "Say hello"',
@@ -222,6 +224,9 @@ it.skipIf(!(await dbReachable()))(
       const crowded = { nodes: Array.from({ length: limit + 1 }, (_, i) => ({ id: `s${i}`, type: "core.send_message", config: { text: "x" }, position: { x: 0, y: 0 } })), edges: [] } as never;
       await expect(handler.validate(space, null, { ...payload, graph: crowded })).rejects.toMatchObject({ code: "invalid_graph" });
       await expect(handler.validate(space, id, { ...payload, graph: graph("daily 08:00") })).rejects.toMatchObject({ code: "invalid_input" });
+      // A secret in a step is refused, not stored, not shown.
+      const key = "sk-" + "a1b2c3d4e5f6g7h8i9j0";
+      await refused({ name: "Leaky", graph: { nodes: [{ id: "say", type: "core.send_message", label: "Say", config: { text: `use ${key}` } }], edges: [] } }, /looks like a secret/);
       // A draft with problems is fine while switched off, refused when proposed switched on.
       const noTrigger = { nodes: [{ id: "say", type: "core.send_message", config: { text: "hi" } }], edges: [] };
       await refused({ name: "No trigger", enabled: true, graph: noTrigger }, /cannot be switched on/);
@@ -272,6 +277,35 @@ it.skipIf(!(await dbReachable()))(
       });
       expect(forced.statusCode).toBe(200);
       expect((await w.automations.get(space, id))!.automation.dailyCapMicrousd).toBe(1_000_000);
+
+      // The owner saved the very same thing meanwhile: forcing the approval is a conflict.
+      const same = out<{ id: string }>(
+        await call("propose_automation_change", { automationId: id, name: "Digest same", reason: "Rename" }),
+      );
+      await w.automations.update(space, id, { name: "Digest same", by: { userId } });
+      const hash = (await detail(same.id)).currentHash;
+      const nothing = await decide(same.id, { decision: "approve", force: true, reviewedHash: hash });
+      expect(nothing.statusCode).toBe(409);
+      expect(nothing.json().error.details).toMatchObject({ reason: "no_change" });
+
+      // Secrets already in a stored proposal or in the saved automation are masked in the detail.
+      const secret = "sk-" + "z9y8x7w6v5u4t3s2r1q0";
+      const { submitChangeProposal } = await import("@polvo/db");
+      const stored = await submitChangeProposal(
+        space,
+        {
+          kind: "automation",
+          targetId: id,
+          title: "Old",
+          reason: "Old",
+          payload: { action: "update", name: "Digest same", description: secret, enabled: false, dailyCapMicrousd: null, graph: graph("daily 08:00") },
+          beforeSnapshot: { note: secret },
+          baseHash: "x",
+        },
+        50,
+      );
+      const masked = JSON.stringify(await detail(stored.proposal!.id));
+      expect(masked).not.toContain(secret);
 
       // A deleted target cannot be approved.
       const doomed = out<{ id: string }>(

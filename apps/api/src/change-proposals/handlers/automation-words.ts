@@ -14,6 +14,12 @@ export interface AutomationSnapshot {
 
 const SCHEDULE = "core.schedule";
 
+/** Said whenever the saved routine would be on with a schedule: it then runs as the owner. */
+export const SCHEDULED_AS_OWNER = "Runs on a schedule as you, with your computer access";
+
+export const runsOnSchedule = (s: Pick<AutomationSnapshot, "enabled" | "graph">): boolean =>
+  s.enabled && s.graph.nodes.some((n) => n.type === SCHEDULE);
+
 function scheduleOf(graph: AutomationGraph): string | null {
   const at = graph.nodes.find((n) => n.type === SCHEDULE)?.config.at;
   return typeof at === "string" && at.trim() ? describeSchedule(at) : null;
@@ -30,11 +36,14 @@ function stepName(graph: AutomationGraph, id: string): string {
 
 function settingLines(before: AutomationSnapshot | null, after: AutomationSnapshot): string[] {
   const lines: string[] = [];
-  if (before === null) lines.push(`New automation: "${after.name}"`);
-  else {
+  if (before === null) {
+    lines.push(`New automation: "${after.name}"`);
+    if (after.description) lines.push(`Description: ${after.description}`);
+  } else {
     lines.push(`Change to "${before.name}"`);
     if (before.name !== after.name) lines.push(`Name: "${before.name}" → "${after.name}"`);
-    if (before.description !== after.description) lines.push("Description changed");
+    if (before.description !== after.description)
+      lines.push(after.description ? `Description: ${after.description}` : "Description removed");
   }
   const was = before ? scheduleOf(before.graph) : null;
   const now = scheduleOf(after.graph);
@@ -48,6 +57,7 @@ function settingLines(before: AutomationSnapshot | null, after: AutomationSnapsh
     );
   if (before === null ? after.enabled : before.enabled !== after.enabled)
     lines.push(after.enabled ? "Switch on" : "Switch off");
+  if (runsOnSchedule(after)) lines.push(SCHEDULED_AS_OWNER);
   if ((before?.dailyCapMicrousd ?? null) !== after.dailyCapMicrousd)
     lines.push(
       `Daily limit: ${capWords(before?.dailyCapMicrousd ?? null)} → ${capWords(after.dailyCapMicrousd)}`,

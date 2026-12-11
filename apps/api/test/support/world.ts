@@ -316,7 +316,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   await engine.start();
 
   const opened: string[] = [];
-  const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log }, [
+  const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log, redactor }, [
     registered(
       automationHandler({ automations, redactor, propose: (...args) => changeProposals.propose(...args) }),
     ),
