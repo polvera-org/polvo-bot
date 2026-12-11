@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { Agent, Session } from "../src/index.js";
+import type { Session } from "../src/index.js";
 import type { TenantContext, TestSpaces } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
 import { createAgent } from "../src/repos/agents.js";
@@ -30,12 +30,10 @@ const CARD = { kind: "compaction", path: "native", trigger: "manual", tokensBefo
 describe.skipIf(!reachable)("compaction records and context tokens", () => {
   let t: TestSpaces;
   let S: TenantContext;
-  let agent: Agent;
 
   beforeAll(async () => {
     t = await openTestDb({ max: 6 });
     S = (await t.space("compaction-records")).ctx;
-    agent = await withSpaceDb(S, (db) => createAgent(db, { name: "Ada", slug: "ada" }));
   });
   afterAll(async () => {
     await t.cleanup();
@@ -55,7 +53,7 @@ describe.skipIf(!reachable)("compaction records and context tokens", () => {
     events: { type: string; data: Record<string, unknown> }[],
   ): Promise<{ id: string; seq: number }> => {
     const r = await withSpaceDb(S, (db) =>
-      createRun(db, { sessionId: session.id, agentId: session.agentId, harness: "claude" }),
+      createRun(db, { sessionId: session.id, agentId: session.agentId!, harness: "claude" }),
     );
     if (!r.ok) throw new Error("run");
     await withSpaceDb(S, (db) =>
