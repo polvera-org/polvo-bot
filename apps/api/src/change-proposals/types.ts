@@ -24,7 +24,7 @@ export interface ChangeProposalHandler<K extends ChangeProposalKind> {
     space: SpaceRef,
     targetId: string | null,
     payload: ProposalPayload<K>,
-    by: { userId: string },
+    by: { userId: string; proposerAgentId: string | null },
   ): Promise<{ targetId: string; appliedVersion: string }>;
   /** The queue entry's question, when it depends on what is proposed. Default: "Apply this change?". */
   asks?: (

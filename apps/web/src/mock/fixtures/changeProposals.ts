@@ -1,7 +1,7 @@
 import type { ChangeProposalDetail } from "@polvo/shared";
 import type { Scoped } from "../types";
 import { fid } from "../ids";
-import { AGENT, AUTOMATION, SPACE } from "./ids";
+import { AGENT, AUTOMATION, SKILL, SPACE } from "./ids";
 
 const step = (id: string, type: string, label: string, config: Record<string, string>, y: number) => ({
   id,
@@ -28,6 +28,17 @@ const DIGEST_AFTER = {
     { id: "e1", source: "when", target: "ask" },
     { id: "e2", source: "ask", target: "check" },
   ],
+};
+
+const REVIEW_BEFORE = {
+  name: "code-review",
+  description: "Review a diff: correctness, tests, then readability.",
+  body: "# Code review\n\n1. Does it do what it says?\n2. Is it tested?\n3. Would a newcomer follow it?\n",
+};
+const REVIEW_AFTER = {
+  name: "code-review",
+  description: "Review a diff: correctness, tests, security, then readability.",
+  body: "# Code review\n\n1. Does it do what it says?\n2. Is it tested? Ask for the test result.\n3. Could it leak or break a secret?\n4. Would a newcomer follow it?\n",
 };
 
 export function changeProposals(): Scoped<ChangeProposalDetail>[] {
@@ -111,6 +122,80 @@ export function changeProposals(): Scoped<ChangeProposalDetail>[] {
       ],
       graphDiff: { added: ["check"], removed: [], changed: ["ask", "when"], edgesChanged: true },
       issues: [],
+      createdAt: time,
+      updatedAt: time,
+      decidedAt: null,
+      decidedBy: null,
+      decisionNote: null,
+      appliedVersion: null,
+    },
+    {
+      spaceId: SPACE.mavu,
+      id: fid(14, 140),
+      title: "Add a security check to code-review",
+      reason: "Two reviews this week missed a leaked token. A security step catches it.",
+      kind: "skill",
+      state: "open",
+      proposerAgentId: AGENT.mavuReviewer,
+      targetId: SKILL.mavuReview,
+      proposerRunId: null,
+      sourceThreadId: null,
+      supersedesId: null,
+      baseHash: "review-1",
+      beforeSnapshot: REVIEW_BEFORE,
+      currentHash: "review-1",
+      current: REVIEW_BEFORE,
+      drifted: false,
+      targetMissing: false,
+      redacted: false,
+      payload: { action: "update", ...REVIEW_AFTER },
+      summaryLines: [
+        'Change to skill "code-review"',
+        "Description: Review a diff: correctness, tests, then readability. → Review a diff: correctness, tests, security, then readability.",
+        "Instructions (SKILL.md) edited",
+        "Used by 1 agent",
+      ],
+      usedBy: [{ id: AGENT.mavuReviewer, name: "Reviewer" }],
+      supportFiles: ["scripts/lint.sh", "checklist.md"],
+      createdAt: time,
+      updatedAt: time,
+      decidedAt: null,
+      decidedBy: null,
+      decisionNote: null,
+      appliedVersion: null,
+    },
+    {
+      spaceId: SPACE.mavu,
+      id: fid(14, 141),
+      title: "New skill: changelog-entry",
+      reason: "I write a changelog line after most reviews. A skill keeps them in one shape.",
+      kind: "skill",
+      state: "open",
+      proposerAgentId: AGENT.mavuReviewer,
+      targetId: null,
+      proposerRunId: null,
+      sourceThreadId: null,
+      supersedesId: null,
+      baseHash: null,
+      beforeSnapshot: null,
+      currentHash: null,
+      current: null,
+      drifted: false,
+      targetMissing: false,
+      redacted: false,
+      payload: {
+        action: "create",
+        name: "changelog-entry",
+        description: "Write one changelog line for a merged change.",
+        body: "# Changelog entry\n\nOne sentence, in the user's words.\nLead with what they can now do.\n",
+        attachToSelf: true,
+      },
+      summaryLines: [
+        'New skill: "changelog-entry"',
+        "Description: Write one changelog line for a merged change.",
+        "Given to Reviewer",
+      ],
+      usedBy: [],
       createdAt: time,
       updatedAt: time,
       decidedAt: null,
