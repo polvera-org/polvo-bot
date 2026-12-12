@@ -8,7 +8,7 @@
   text-align: center;
 }
 .polvo-home .hero h1 {
-  font-size: clamp(36px, 10.6vw, 64px);
+  font-size: clamp(36px, 10.6vw, 48px);
   line-height: 1.04;
   letter-spacing: -0.035em;
 }

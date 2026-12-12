@@ -157,7 +157,7 @@ export function PausedMock() {
   const p = MOCK.budget.paused;
   return (
     <MockFigure name="paused" caption={p.caption}>
-      <MockHead who="polvo" expression="sleeping" title={MOCK.lead} sub={p.sub} />
+      <MockHead title={MOCK.lead} />
       <div className="approve" data-testid="paused-card">
         <p className="status status--needs">
           <Icon name="clock" size={14} />
