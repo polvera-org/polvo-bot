@@ -57,13 +57,6 @@
   font-family: var(--polvo-font-sans);
   letter-spacing: normal;
 }
-@media (min-width: 1031px) and (max-height: 840px) {
-  .board .lanes {
-    grid-template-rows: 28px repeat(2, 116px);
-    padding-block: 12px 16px;
-    gap: 10px;
-  }
-}
 @media (max-width: 480px) {
   .hero__in a.polvo-button {
     padding-inline: 12px;
@@ -119,10 +112,9 @@
   position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-auto-flow: row dense;
-  grid-template-rows: 32px repeat(2, 134px);
-  gap: 12px;
-  padding: 16px 20px 24px;
+  grid-template-rows: 28px repeat(5, 108px);
+  gap: 9px 12px;
+  padding: 12px 18px 18px;
   background: color-mix(in srgb, var(--polvo-bg) 80%, var(--polvo-surface));
   border-top: 1px solid var(--polvo-border);
   border-radius: 0 0 14px 14px;
@@ -137,7 +129,7 @@
 }
 .lane span,
 .ticket .mono,
-.ticket-owner span:last-child {
+.ticket-status {
   color: var(--polvo-text-subtle);
 }
 .lane span {
@@ -161,58 +153,8 @@
   background: var(--polvo-lime);
   border: 1px solid var(--polvo-lime-line);
 }
-.ticket {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  padding: 14px;
-  background: var(--polvo-surface);
-  border: 1px solid var(--polvo-border);
-  border-radius: 9px;
-  font-size: 15px;
-  line-height: 1.3;
-}
-.ticket strong {
-  font-weight: 550;
-}
-.ticket-owner {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  margin-top: auto;
-}
-.ticket-owner span:last-child {
-  margin-left: auto;
-  font-size: 12px;
-}
-.ticket[data-lane="3"]:not([data-offset]) {
-  z-index: 1;
-  border-color: var(--polvo-lime-line);
-  background: color-mix(in srgb, var(--polvo-lime) 12%, var(--polvo-surface));
-}
-.ticket[data-approved] .ticket-owner span:last-child {
-  color: var(--polvo-diff-add);
-  font-weight: 600;
-}
-@media (max-width: 1030px) {
-  .lanes {
-    gap: 8px;
-    padding: 12px;
-    grid-template-rows: 32px repeat(2, 144px);
-  }
-  .ticket {
-    padding: 10px;
-    font-size: 14px;
-  }
-  .ticket-owner {
-    flex-wrap: wrap;
-    gap: 3px;
-  }
-  .ticket-owner span:last-child {
-    font-size: 11px;
-  }
+.lane {
+  grid-row: 1;
 }
 .lanes > [data-lane="0"] {
   grid-column: 1;
@@ -226,39 +168,124 @@
 .lanes > [data-lane="3"] {
   grid-column: 4;
 }
-.lane {
-  grid-row: 1;
-}
 .ticket {
-  grid-row: 2;
+  grid-row: calc(2 + var(--row));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--polvo-surface);
+  border: 1px solid var(--polvo-border);
+  border-radius: 9px;
+  font-size: 14px;
+  line-height: 1.25;
 }
-.ticket[data-offset] {
-  grid-row: 3;
+.ticket strong {
+  font-weight: 550;
 }
-@media (max-width: 850px) {
+.ticket-owner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  margin-top: auto;
+}
+.ticket-assignee {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ticket-assignee :is(.you-dot, .unassigned-dot) {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.ticket[data-lane="0"] .ticket-assignee {
+  color: var(--polvo-text-muted);
+}
+.unassigned-dot {
+  border: 1px dashed var(--polvo-border-strong);
+}
+.ticket-status {
+  margin-left: auto;
+}
+.ticket:is([data-lane="1"], [data-lane="2"]) {
+  background: color-mix(in srgb, var(--polvo-sky) 6%, var(--polvo-surface));
+  border-inline-start: 3px solid var(--polvo-sky);
+}
+.ticket:is([data-lane="1"], [data-lane="2"]) .ticket-status {
+  color: var(--polvo-sky-text);
+  font-weight: 550;
+}
+.ticket[data-current] {
+  z-index: 1;
+  border-color: var(--polvo-lime-line);
+  background: color-mix(in srgb, var(--polvo-lime) 14%, var(--polvo-surface));
+}
+.ticket[data-approved] .ticket-status {
+  color: var(--polvo-diff-add);
+  font-weight: 600;
+}
+@media (max-width: 1030px) {
   .lanes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: 32px repeat(2, 128px) 32px repeat(2, 128px);
-    align-content: start;
-    min-height: 504px;
-  }
-  .lanes > [data-lane="2"] {
-    grid-column: 1;
-  }
-  .lanes > [data-lane="3"] {
-    grid-column: 2;
-  }
-  .lane:nth-child(n + 3) {
-    grid-row: 4;
+    gap: 8px;
+    padding: 10px;
   }
   .ticket {
-    min-height: 128px;
+    padding: 8px;
+    font-size: 13px;
   }
-  .ticket:is([data-lane="2"], [data-lane="3"]) {
-    grid-row: 5;
+  .ticket-owner {
+    font-size: 11px;
   }
-  .ticket[data-offset]:is([data-lane="2"], [data-lane="3"]) {
-    grid-row: 6;
+}
+/* Pair the two five-slot queues on phones. The two active lanes below
+   never hold more than two issues each. */
+@media (max-width: 850px) {
+  .lanes {
+    --slot: 98px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: 28px repeat(5, var(--slot)) 28px repeat(2, var(--slot));
+  }
+  .lanes > [data-lane="1"] {
+    grid-column: 1;
+  }
+  .lanes > :is([data-lane="2"], [data-lane="3"]) {
+    grid-column: 2;
+  }
+  .lane:is([data-lane="1"], [data-lane="2"]) {
+    grid-row: 7;
+  }
+  .ticket:is([data-lane="1"], [data-lane="2"]) {
+    grid-row: calc(8 + var(--row));
+  }
+}
+@media (max-width: 490px) {
+  .lanes {
+    --slot: 102px;
+    padding: 7px;
+    gap: 6px;
+  }
+  .ticket-assignee {
+    gap: 3px;
+  }
+  .ticket-status {
+    font-size: 10px;
+    text-align: right;
+    max-width: 8ch;
+  }
+  .ticket .mono {
+    font-size: 11px;
+  }
+  .ticket-owner {
+    font-size: 11px;
+    gap: 2px;
+  }
+  .ticket {
+    padding: 6px;
   }
 }
 @media (max-width: 700px) {
@@ -284,29 +311,12 @@
     grid-column: 2;
     grid-row: 1;
   }
-  .lanes {
-    padding: 9px;
-    grid-template-rows: 32px repeat(2, 136px) 32px repeat(2, 136px);
-    min-height: 532px;
-  }
   .lane {
     font-size: 12px;
     gap: 5px;
     padding: 0;
   }
-  .ticket {
-    padding: 9px;
-    font-size: 13px;
-    min-height: 136px;
-  }
-  .ticket-owner span:last-child {
-    width: 100%;
-  }
-  .ticket-owner {
-    line-height: 1.1;
-  }
 }
-
 @media (min-width: 701px) and (max-width: 850px) {
   .dispatch {
     min-height: 114px;
@@ -315,6 +325,9 @@
   }
 }
 @media (max-width: 370px) {
+  .ticket {
+    font-size: 12px;
+  }
   .dispatch {
     padding: 10px;
   }
@@ -329,10 +342,6 @@
     width: 46px;
     height: 46px;
     margin-top: -30px;
-  }
-  .ticket {
-    padding: 7px;
-    gap: 3px;
   }
 }
 

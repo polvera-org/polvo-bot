@@ -8,32 +8,45 @@ import * as content from "../src/content";
 import { advance, fakeClock, scene } from "./scenes";
 
 describe("the diagrams", () => {
-  it("keeps handing off work without approving anything on a timer", () => {
+  it("turns five unassigned issues into a review queue without automatic approvals", () => {
     fakeClock();
     const { container } = render(<App />);
     const board = scene(container, "#board");
-    const first = scene(board, '[data-ticket="122"]');
-    const task = scene(board, '[data-ticket="128"]');
-    expect(task).toHaveTextContent("Iza");
-    advance(4);
-    expect(task).toHaveTextContent("Ayan");
-    advance(4);
-    advance(4);
+    const counts = () =>
+      [...board.querySelectorAll(".lane span")].map((count) => Number(count.textContent));
+    const task = scene(board, '[data-ticket="125"]');
+    expect(counts()).toEqual([5, 2, 1, 0]);
+    expect(within(board).getAllByText("Unassigned")).toHaveLength(5);
+    expect(task).toHaveTextContent("Unassigned");
+    advance(3);
+    expect(task).toHaveTextContent("Pixel");
+    expect(task).toHaveAttribute("data-lane", "1");
+    advance(3);
+    advance(3);
     expect(task).toHaveTextContent("Vero");
-    for (let i = 0; i < 24; i++) advance(4);
-    expect(board.querySelectorAll(".ticket")).toHaveLength(8);
-    expect(first).toHaveAttribute("data-lane", "3");
-    expect(first).not.toHaveAttribute("data-offset");
+    expect(task).toHaveAttribute("data-lane", "2");
+    advance(3);
+    expect(task).toHaveAttribute("data-lane", "3");
+    expect(task).toHaveTextContent("You");
+    expect(task.querySelector(".you-dot")).toBeInTheDocument();
+    advance(3);
+    expect(counts()).toEqual([0, 1, 2, 5]);
+    expect(board.querySelectorAll('.ticket[data-lane="3"]')).toHaveLength(5);
+    advance(3);
+    expect(counts()).toEqual([5, 1, 2, 5]);
+    for (let i = 0; i < 24; i++) advance(3);
+    expect(counts()).toEqual([5, 1, 2, 25]);
+    expect(board.querySelectorAll(".ticket")).toHaveLength(13);
     expect(board.querySelector("[data-approved]")).toBeNull();
-    expect(board.querySelector('.lane[data-lane="3"] span')).toHaveTextContent("29");
     for (let id = 122; id < 128; id++) {
-      const card = scene(board, `[data-ticket="${id}"]`);
+      const card = scene(board, "[data-current]");
+      expect(card).toHaveTextContent(`ENG-${id}`);
       fireEvent.click(within(board).getByRole("button", { name: `Approve ENG-${id}` }));
       expect(card).toHaveTextContent("Approved");
-      expect(card).toHaveAttribute("data-offset");
+      expect(card.style.getPropertyValue("--row")).toBe("4");
     }
-    expect(scene(board, '.ticket[data-lane="3"]:not([data-offset])')).toHaveTextContent("ENG-128");
-    expect(board).toHaveTextContent("18 tests passed");
+    expect(scene(board, "[data-current]")).toHaveTextContent("ENG-128");
+    expect(scene(board, "[data-current]")).toHaveTextContent("18 tests passed");
   });
 
   it("lets you empty and refill the queue with motion paused", () => {
@@ -43,12 +56,13 @@ describe("the diagrams", () => {
     const board = scene(container, "#board");
     const button = (name: string) => within(board).getByRole("button", { name });
     advance(15);
-    fireEvent.click(button("Approve ENG-122"));
-    fireEvent.click(button("Approve ENG-123"));
     expect(button(content.BOARD.empty)).toBeDisabled();
     fireEvent.click(button(content.BOARD.next));
-    expect(button("Approve ENG-124")).toBeEnabled();
-    expect(scene(board, '[data-ticket="128"]')).toHaveTextContent("Ayan");
+    fireEvent.click(button("Approve ENG-122"));
+    expect(button(content.BOARD.empty)).toBeDisabled();
+    fireEvent.click(button(content.BOARD.next));
+    expect(button("Approve ENG-123")).toBeEnabled();
+    expect(scene(board, '[data-ticket="126"]')).toHaveTextContent("Ayan");
   });
 });
 
