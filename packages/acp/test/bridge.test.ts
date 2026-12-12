@@ -64,13 +64,32 @@ const exec = { toolCallId: "t1", kind: "execute", title: "touch x", rawInput: { 
 describe("answerFor", () => {
   it("allows with allow_once only, never an always option", () => {
     expect(answerFor(ALL, true)).toEqual(ALLOW);
-    expect(answerFor(ALL.filter((o) => o.kind !== "allow_once"), true)).toEqual(REJECT);
+    expect(answerFor(ALL.filter((o) => o.kind !== "allow_once"), true)).toMatchObject(REJECT);
     expect(answerFor([{ optionId: "a2", kind: "allow_always" }], true)).toEqual({ outcome: { outcome: "cancelled" } });
-    expect(answerFor(ALL, false)).toEqual(REJECT);
+    expect(answerFor(ALL, false)).toMatchObject(REJECT);
   });
 });
 
 describe("answerPermission", () => {
+  it("a trusted sandbox allows an expansion a checked run refuses, and a constrained run stays refused", async () => {
+    const toolCall = {
+      toolCallId: "t1",
+      kind: "execute",
+      title: "echo",
+      rawInput: { command: "n=562; echo $n" },
+    };
+    const checked = await ask({ toolCall, request: { autonomy: true } });
+    expect(checked.answer).toMatchObject(REJECT);
+    expect(checked.state.deniedLast).toMatch(/^polvo refused/);
+    const trusted = await ask({ toolCall, request: { autonomy: true, trustedSandbox: true } });
+    expect(trusted.answer).toEqual(ALLOW);
+    const untrusted = await ask({
+      toolCall,
+      request: { autonomy: true, trustedSandbox: true, profile: "untrusted" },
+    });
+    expect(untrusted.answer).toMatchObject(REJECT);
+  });
+
   it("a throw on the way is a refusal, never an error or an allow without its notice (review L5)", async () => {
     const throwing: AcpProfile = {
       ...TEST_PROFILE,
@@ -86,14 +105,14 @@ describe("answerPermission", () => {
       req: req(),
       options: testOptions(),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(state.deniedLast).toBe("polvo refused a request it could not read");
     const permissions = fakePermissions();
     permissions.allowed = () => {
       throw new Error("no notice");
     };
     const auto = await ask({ toolCall: exec, request: { runAs: { uid: 4242, gid: 4242 } }, over: { approvals: "auto" }, permissions });
-    expect(auto.answer).toEqual(REJECT);
+    expect(auto.answer).toMatchObject(REJECT);
   });
 
   it("before hardening finished, or after a fatal, refuses even in auto (review L2)", async () => {
@@ -101,11 +120,11 @@ describe("answerPermission", () => {
     const auto = { approvals: "auto" as const };
     expect((await ask({ toolCall: exec, request: { runAs }, over: auto })).answer).toEqual(ALLOW);
     const early = await ask({ toolCall: exec, request: { runAs }, over: auto, ready: () => false });
-    expect(early.answer).toEqual(REJECT);
+    expect(early.answer).toMatchObject(REJECT);
     expect(early.permissions!.asked).toEqual([]);
     expect(early.permissions!.allowedLog).toEqual([]);
     const granted = await ask({ toolCall: { toolCallId: "t2", kind: "other", title: "mcp.polvo.page_publish" }, ready: () => false });
-    expect(granted.answer).toEqual(REJECT);
+    expect(granted.answer).toMatchObject(REJECT);
   });
 
   it("keeps accepting the alternate spelling of a tool call id", async () => {
@@ -122,7 +141,7 @@ describe("answerPermission", () => {
       toolCall: { kind: exec.kind, rawInput: exec.rawInput },
       permissions: { ...fakePermissions(), refused },
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(refused).toHaveBeenCalledExactlyOnceWith(
       expect.anything(), expect.any(String), expect.objectContaining({ rule: "unparseable_request" }),
     );
@@ -138,20 +157,20 @@ describe("answerPermission", () => {
 
   it("the owner's no is reject_once, and the denial is kept for the turn's end", async () => {
     const { answer, state } = await ask({ toolCall: exec, permissions: fakePermissions({ allow: false, message: "No." }) });
-    expect(answer).toEqual(REJECT);
-    expect(state.deniedLast).toBe("polvo refused touch x: No.");
+    expect(answer).toMatchObject(REJECT);
+    expect(state.deniedLast).toBe("the owner refused touch x: No.");
   });
 
   it("keeps a refusal whole: the engine redacts the turn's text, then cuts it", async () => {
     // An obviously fake key across the old 300-character cut stays whole for the redactor.
     const title = `touch ${"x".repeat(270)} sk-fake-not-a-real-key-0000`;
     const { state } = await ask({ toolCall: { ...exec, title }, permissions: fakePermissions({ allow: false, message: "No." }) });
-    expect(state.deniedLast).toBe(`polvo refused ${title}: No.`);
+    expect(state.deniedLast).toBe(`the owner refused ${title}: No.`);
   });
 
   it("no allow_once offered: rejected even when the owner would allow", async () => {
     const { answer } = await ask({ toolCall: exec, options: ALL.filter((o) => o.kind !== "allow_once") });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
   });
 
   it("no reject_once offered: cancelled", async () => {
@@ -160,7 +179,7 @@ describe("answerPermission", () => {
       options: [{ optionId: "a2", kind: "allow_always" }],
       permissions: fakePermissions({ allow: false, message: "" }),
     });
-    expect(answer).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(answer).toMatchObject({ outcome: { outcome: "cancelled" } });
   });
 
   it("a granted polvo tool passes without a card; one not granted is asked", async () => {
@@ -181,7 +200,7 @@ describe("answerPermission", () => {
   for (const [name, request] of refusing)
     it(`${name} refuses without asking`, async () => {
       const { answer, permissions } = await ask({ toolCall: exec, request });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
     });
 
@@ -201,7 +220,7 @@ describe("answerPermission", () => {
     { toolCallId: "t8", kind: "edit", title: "Edit", content: [{ type: "diff", path: "a/.testagent/x", newText: "y" }] },
   ])("a request naming a control file is refused without asking ($title)", async (toolCall) => {
     const { answer, permissions } = await ask({ toolCall });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
   });
 
@@ -215,7 +234,7 @@ describe("answerPermission", () => {
       req: r,
       options: testOptions({ permissions }),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions.asked).toEqual([]);
   });
 
@@ -238,7 +257,7 @@ describe("answerPermission", () => {
 
   it("no permissions service: refused", async () => {
     const { answer } = await ask({ toolCall: exec, permissions: null });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
   });
 });
 
@@ -387,7 +406,7 @@ describe("the agent's own memory folder", () => {
       symlinkSync("loop-b.md", join(mem, "loop-a.md"));
       symlinkSync("loop-a.md", join(mem, "loop-b.md"));
       const { answer, permissions, state } = await ask({ toolCall: write(join(mem, "loop-a.md")), request: at });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
       expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
     });
@@ -538,7 +557,7 @@ describe("the agent's own memory folder", () => {
       },
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
     }
   });
@@ -597,14 +616,14 @@ describe("the agent's own memory folder", () => {
       { toolCallId: "b5", kind: "search", title: "Find", rawInput: { pattern: "**/.claude/*" } },
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
     }
   });
 
   it("a read run still refuses an edit inside it", async () => {
     const { answer, permissions } = await ask({ toolCall: edit([`${MEM}/a.md`]), request: { memoryDir: MEM, permission: "read" } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
   });
 });
@@ -674,7 +693,7 @@ describe("control file names in a read-only command or a change's text", () => {
     ["a read-only command given only as the title", { toolCallId: "r2", kind: "execute", title: `grep -rn ${CT} .` }],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
@@ -690,7 +709,7 @@ describe("control file names in a read-only command or a change's text", () => {
       req: r,
       options: testOptions({ permissions }),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions.asked).toEqual([]);
   });
 
@@ -726,7 +745,7 @@ describe("control file names in a read-only command or a change's text", () => {
 
   it("without the profile's text keys the same edit is refused (they are what makes it text)", async () => {
     const { answer, permissions } = await ask({ toolCall: agyEdit(`${MEM}/MEMORY.md`), request: { memoryDir: MEM } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
   });
 
@@ -743,7 +762,7 @@ describe("control file names in a read-only command or a change's text", () => {
     ["a change naming one under a key that is not text", agyEdit(`${MEM}/MEMORY.md`, { rawInput: { Path: `${MEM}/MEMORY.md`, Other: `${CT}/hooks.json` } })],
   ])("%s is still refused", async (_name, toolCall) => {
     const { answer, permissions } = await ask({ toolCall, profile: AGY_LIKE, request: { memoryDir: MEM, autonomy: true } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
   });
@@ -852,7 +871,7 @@ describe("control file names in a command's text arguments", () => {
     ["a delimiter that only starts the line", bash(`gh pr comment 1 --body-file - <<'EOF'\nok\nEOFX\nrm -rf ${CL}`)],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
@@ -902,7 +921,7 @@ describe("the run's own saved output", () => {
   ])("%s on a file in it is refused: the run folder", async (_n, make) => {
     const s = setup();
     const { answer, state, permissions } = await run(make(s), s.r);
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions.asked).toEqual([]);
     expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
   });
@@ -935,7 +954,7 @@ describe("the run's own saved output", () => {
   ])("%s is refused: the run folder", async (_n, make) => {
     const s = setup();
     const { answer, state, permissions } = await run(make(s), s.r);
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions.asked).toEqual([]);
     expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
   });
@@ -943,7 +962,7 @@ describe("the run's own saved output", () => {
   it("a profile that names no such folder refuses the read as before", async () => {
     const s = setup();
     const { answer, state } = await run(cmd(`cat ${s.out}`), s.r, { readableInRun: undefined });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(state.deniedLast).toMatch(/run folder/);
   });
 });
@@ -1014,7 +1033,7 @@ describe("a file change's target, resolved", () => {
     ["a move into a linked folder", { toolCallId: "m1", kind: "move", title: "Move", locations: [{ path: "a.md" }], rawInput: { source: "a.md", destination: "docs/cfg/a.md" } }],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: at });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
@@ -1027,7 +1046,7 @@ describe("a file change's target, resolved", () => {
     ] as const) {
       const refused = vi.fn();
       const permissions = { ...fakePermissions(), refused };
-      expect((await ask({ toolCall: write(path), request: at, permissions })).answer).toEqual(REJECT);
+      expect((await ask({ toolCall: write(path), request: at, permissions })).answer).toMatchObject(REJECT);
       expect(refused).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String),
         expect.objectContaining({ toolCallId: "w1", rule: `${CL}/`, matchedText }));
     }
@@ -1035,7 +1054,7 @@ describe("a file change's target, resolved", () => {
 
   it("a write through links that loop is refused", async () => {
     const { answer, permissions, state } = await ask({ toolCall: write("loop-a/x.md"), request: at });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
   });
@@ -1043,7 +1062,7 @@ describe("a file change's target, resolved", () => {
   // Root reads any folder, so only another user meets the closed one.
   it.skipIf(process.getuid?.() === 0)("a write where polvo cannot follow the folder is refused", async () => {
     const { answer, permissions, state } = await ask({ toolCall: write("shut/x.md"), request: at });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
   });
@@ -1083,7 +1102,7 @@ describe("a file change's target, resolved", () => {
       req: r,
       options: testOptions({ permissions: fakePermissions() }),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(state.deniedLast).toMatch(/run folder/);
   });
 
@@ -1114,7 +1133,7 @@ describe("a file change's target, resolved", () => {
 
   it("an Antigravity edit whose target lands in the folder is refused", async () => {
     const { answer, permissions, state } = await ask({ toolCall: agyEdit("docs/cfg/settings.json"), request: at, profile: AGY_LIKE });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
   });
@@ -1164,7 +1183,7 @@ describe("the agent's own folders", () => {
     for (const call of [read(join(mine, "repo", "src", "index.ts")), write(join(mine, "note.txt"))]) {
       for (const autonomy of [false, true]) {
         const { answer, permissions, state: s } = await ask({ toolCall: call, request: { ...at, autonomy }, profile });
-        expect(answer).toEqual(REJECT);
+        expect(answer).toMatchObject(REJECT);
         expect(permissions!.asked).toEqual([]);
         expect(s.deniedLast).toMatch(/a path polvo cannot follow/);
       }
@@ -1186,14 +1205,14 @@ describe("the agent's own folders", () => {
 
   it("a write to the staged skills stays refused", async () => {
     const { answer, permissions, state: s } = await ask({ toolCall: write(skillFile("SKILL.md")), request: at, profile });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
   });
 
   it("a read of a control file outside the skills stays refused", async () => {
     const { answer, state: s } = await ask({ toolCall: read(join(work, ".agents", "x.json")), request: at, profile });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
   });
 
@@ -1202,13 +1221,13 @@ describe("the agent's own folders", () => {
     mkdirSync(dirname(skillFile("x")), { recursive: true });
     symlinkSync(join(work, CL), skillFile("out"));
     const { answer, state: s } = await ask({ toolCall: read(join(skillFile("out"), "settings.json")), request: at, profile });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(s.deniedLast).toMatch(/which can start programs/);
   });
 
   it("a refused read is a rejection with its reason kept for the owner, and nothing throws", async () => {
     const { answer, state: s } = await ask({ toolCall: read(join(work, ".agents", "x.json")), request: at, profile });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(s.deniedLast).toMatch(/^polvo refused Read .*: it touches \.agents/);
   });
 });

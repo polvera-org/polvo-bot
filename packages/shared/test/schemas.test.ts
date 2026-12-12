@@ -316,6 +316,7 @@ describe("orchestration", () => {
       mergeMaxFiles: 25,
       mergeMaxConflictFiles: 5,
       maxChildren: 5,
+      protectProduction: true,
     });
     // The main agent is read only: answered, never taken by a patch.
     expect(() => spaceSettingsSchema.parse({ timezone: "UTC" })).toThrow();
@@ -515,6 +516,7 @@ describe("orchestration defaults, written once (settings-simplify §7.6)", () =>
       timezone: "UTC",
       mainAgentId: null,
       ...ORCHESTRATION_DEFAULTS,
+      protectProduction: true,
     });
   });
 });

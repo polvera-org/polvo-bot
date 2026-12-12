@@ -333,7 +333,7 @@ function latest(w, rel) {
   writeFileSync(f, installSh(rel));
 }
 
-const POLVO_DATA = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted"];
+const POLVO_DATA = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted", "authority"];
 
 let n = 0;
 const GiB = 1048576; // in kB, as /proc/meminfo counts

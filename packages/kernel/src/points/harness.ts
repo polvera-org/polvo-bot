@@ -357,10 +357,22 @@ export interface RunRequest {
   /**
    * A computer run (agent's computer design, section 2): set only by the engine's fail-closed
    * gate, on top of `autonomy`, never by a plugin. `box`: shell, network on, tool homes, test
-   * database. `credential`: the broker lends the run the GitHub token, per command; the token is
-   * never in `env`, HOME or the checkout. Absent or null: a standard run, built exactly as before.
+   * database. `credential`: git and gh use the saved GitHub credential through the host broker.
+   * The token is never in `env`, HOME, the checkout, or a tool answer. Absent or null: a standard
+   * run, built exactly as before.
    */
   computer?: RunComputer | null;
+  /**
+   * Set by the engine only for a Sandcrab run that also has a read-only authority mount and is
+   * not untrusted, read-only, or a summary. The shell checks that read command text stay off
+   * then. Absent or false: those checks stay.
+   */
+  trustedSandbox?: boolean;
+  /**
+   * Host-owned directory mounted read-only into a trusted Sandcrab run. Not inside HOME, so it
+   * does not cover a Codex or Antigravity sign-in. Absent: no authority mount.
+   */
+  authorityDir?: string;
   /**
    * The child's process limits (W12). Set by the engine for every run that has a run user;
    * `runHarnessProcess` applies them, so an adapter built on it needs to do nothing. Absent: none.

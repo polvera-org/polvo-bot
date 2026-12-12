@@ -57,7 +57,7 @@ export interface BridgeInput {
 
 type Decision =
   | { allow: true; notice: boolean }
-  | { allow: false; message: string; rule?: string; matchedText?: string };
+  | { allow: false; message: string; rule?: string; matchedText?: string; by?: "owner" };
 type GuardMatch = { hit: string; matchedText?: string };
 
 /**
@@ -713,15 +713,19 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   if (req.profile === "untrusted") return { allow: false, rule: "untrusted", message: "this run may not use that tool" };
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind))
     return { allow: false, rule: "read_only", message: "this run may read only, so it may not change files or run commands" };
-  const control = controlFileNamed(i, view, request);
-  if (control) return guardDecision(control);
-  // A path word with a variable, a glob or `$(…)` in it, or a relative one after a `cd`, cannot be placed:
-  // a card when asked, else refused.
-  if (placedWords(view, req.workdir, runHome(i), req.runDir).unplaced && unasked(req, i.options, profile))
-    return { allow: false, rule: "unplaceable_path", message: "a path in it has an expansion polvo cannot read" };
-  // A command is read by its words (`commandCall`); every other request by where its paths land.
-  const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, home: runHome(i) ?? req.home, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
-  if (landed) return guardDecision(landed);
+  // A trusted Sandcrab run is limited by the sandbox and the authority mount, not by reading the
+  // command. Summary, untrusted and read-only above still refuse. Other runs keep these checks.
+  if (req.trustedSandbox !== true) {
+    const control = controlFileNamed(i, view, request);
+    if (control) return guardDecision(control);
+    // A path word with a variable, a glob or `$(…)` in it, or a relative one after a `cd`, cannot be placed:
+    // a card when asked, else refused.
+    if (placedWords(view, req.workdir, runHome(i), req.runDir).unplaced && unasked(req, i.options, profile))
+      return { allow: false, rule: "unplaceable_path", message: "a path in it has an expansion polvo cannot read" };
+    // A command is read by its words (`commandCall`); every other request by where its paths land.
+    const landed = view.kind === "execute" ? null : landedIn([...profile.controlFiles, ...ALWAYS_CONTROL], namedPaths(i, view, request).paths, { ...req, home: runHome(i) ?? req.home, readable: skillsRead(i, view), runReadable: runReadable(i, view) });
+    if (landed) return guardDecision(landed);
+  }
   if (ownFoldersOnly(i, view, request) || ownSkillsRead(i, view, request)) return { allow: true, notice: false };
   return null;
 }
@@ -734,7 +738,9 @@ async function decide(i: BridgeInput, view: ToolCallView, request: RunPermission
   if (!permissions || !space) return { allow: false, message: "polvo cannot ask the owner for this run" };
   if (unasked(i.req, i.options, i.profile)) return { allow: true, notice: true };
   const answer = await permissions.ask(space, i.req.runId, request);
-  return answer.allow ? { allow: true, notice: false } : { allow: false, message: answer.message || "the owner said no" };
+  return answer.allow
+    ? { allow: true, notice: false }
+    : { allow: false, message: answer.message || "the owner said no", by: "owner" };
 }
 
 /** The card's request: a stable tool name, canonical input, the diff when the agent sent one. */
@@ -813,13 +819,17 @@ async function answerRequest(i: BridgeInput, options: Option[]): Promise<Record<
     const { permissions, space } = i.options;
     permissions!.allowed(space!, i.req.runId, request);
   }
+  const answered = answerFor(options, allowed);
   if (!allowed) {
     const why = decision.allow ? "the agent offered no one-time approval" : decision.message;
     if (!decision.allow) recordGuardRefusal(i, request, decision);
+    const layer = !decision.allow && decision.by === "owner" ? "owner" : "polvo";
+    const who = layer === "owner" ? "the owner refused" : "polvo refused";
     // Whole: it becomes the turn's result text, which the engine redacts and only then cuts.
-    i.state.deniedLast = `polvo refused ${view.title || request.toolName}: ${why}`;
+    i.state.deniedLast = `${who} ${view.title || request.toolName}: ${why}`;
+    return { ...answered, _meta: { polvo: { layer, reason: why } } };
   }
-  return answerFor(options, allowed);
+  return answered;
 }
 
 function recordGuardRefusal(

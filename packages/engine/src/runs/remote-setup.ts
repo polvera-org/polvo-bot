@@ -10,6 +10,7 @@ import type { CheckoutRef } from "@polvo/workspaces";
 
 import { GITHUB_PLUGIN_ID, GITHUB_TOKEN_SLOT } from "../sessions/actions.js";
 import type { Workdir } from "../sessions/workdir.js";
+import { childPushGrant } from "../computer/index.js";
 import { brokerReposOf, lendBrokerToken } from "./computer.js";
 import type { Active, RunCtx, RunOps } from "./ctx.js";
 
@@ -30,6 +31,8 @@ export function createRemoteSetupOps(
     workdir: Workdir;
     extras: Workdir["extras"];
     computer: RunComputer;
+    threadId?: string | null;
+    ownBranches?: readonly string[];
   }): Promise<{ env: { url: string; tokenFile: string }; close: () => void } | null> {
     const { a, runId, runDir, workdir, extras, computer } = o;
     const broker = r.broker;
@@ -41,6 +44,11 @@ export function createRemoteSetupOps(
         return null;
       },
     );
+    const child = await childPushGrant({ workspaces, credentials: deps.credentials }, a.space, {
+      threadId: o.threadId ?? null,
+      folder: workdir.workspace,
+      own: o.ownBranches ?? [],
+    });
     return lendBrokerToken({
       broker,
       grant: {
@@ -50,8 +58,10 @@ export function createRemoteSetupOps(
         computer,
         untrusted: false,
         repos: brokerReposOf([workdir.workspace, ...extras.map((e) => e.workspace)], slot),
-        // gh names no repository (the shim asks for the host only): the space's GitHub token.
+        // gh names no repository: the space's GitHub token. Git names the repository in the URL.
         defaultCredentialId: slot,
+        child,
+        cwd: workdir.path,
       },
       runDir,
       runAs: a.rt.runAs,

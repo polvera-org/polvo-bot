@@ -365,6 +365,8 @@ export interface RunOps {
     workdir: Workdir;
     extras: Workdir["extras"];
     computer: RunComputer;
+    threadId?: string | null;
+    ownBranches?: readonly string[];
   }): Promise<{ env: { url: string; tokenFile: string }; close: () => void } | null>;
   gitUserOf(
     space: SpaceRef,

@@ -92,10 +92,11 @@ describe("the mount roots", () => {
       { path: "/var/lib/polvo/harness-state", mode: "rw" },
       { path: "/var/lib/polvo/runs", mode: "rw" },
       { path: "/var/lib/polvo/untrusted", mode: "rw" },
+      { path: "/var/lib/polvo/authority", mode: "rw" },
       { path: "/opt/polvo-harness", mode: "ro" },
     ]);
     expect(roots.map((r) => r.path)).not.toContain("/var/lib/polvo");
-    expect(SANDCRAB_DATA_FOLDERS).toHaveLength(8);
+    expect(SANDCRAB_DATA_FOLDERS).toHaveLength(9);
   });
 });
 

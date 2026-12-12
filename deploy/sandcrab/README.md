@@ -30,7 +30,7 @@ What goes where on the server:
 | `/var/lib/sandcrab/` | root, 0700 | State: template pins, run directories |
 | `/run/sandcrab-server/` | root, 0755 (systemd) | The socket `server.sock`, `0660 root:60999` (polvo's gid); kept across restarts |
 | `/srv/sandcrab-scratch/` | 60999:60999, 0711 | The first mount root, where the self-test writes; polvo's uid makes folders in it |
-| `/var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted}` | polvo's (60999), made by polvo's entrypoint | Phase 2: read-write mount roots. Never `/var/lib/polvo` itself: it holds the database and the keys |
+| `/var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted,authority}` | polvo's (60999), made by polvo's entrypoint | Phase 2: read-write mount roots. Never `/var/lib/polvo` itself: it holds the database and the keys |
 | `/opt/polvo-harness/` | polvo's | Phase 2: read-only mount root, the harness CLIs and, under `POLVO_ISOLATION=sandcrab`, the page toolchain in `polvo-site/<build id>/` (below) |
 
 ## The page toolchain in a sandbox
@@ -202,7 +202,7 @@ on them (its entrypoint makes the data folders), install this folder's `server.t
 `polvo.conf`. A restart ends every sandbox; under `users` polvo has none.
 
 ```sh
-ls -d /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted} /opt/polvo-harness
+ls -d /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted,authority} /opt/polvo-harness
 install -m 0644 server.toml /etc/sandcrab/server.toml
 install -m 0644 polvo.conf /etc/systemd/system/sandcrab-server.service.d/polvo.conf
 SANDCRAB_HOME=/var/lib/sandcrab SANDCRAB_CRABD=/usr/local/lib/sandcrab/crabd \

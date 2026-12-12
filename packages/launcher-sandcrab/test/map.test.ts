@@ -25,7 +25,7 @@ const AS = { uid: 61001, gid: 61001 };
 
 /** The server's roots of the design (Q4): the data folders by name, the harness root read-only. */
 const ROOTS = [
-  ...["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted"].map(
+  ...["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted", "authority"].map(
     (name) => ({ path: `${DATA}/${name}`, mode: "rw" as const }),
   ),
   { path: HARNESS, mode: "ro" as const },

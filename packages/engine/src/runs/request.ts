@@ -41,6 +41,7 @@ import type { FolderSnapshot, IndexHead } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
+import { prepareAuthorityDir, trustedSandboxOf } from "./trusted.js";
 import { defaultHomeOps, freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
 
 /** A chat's own branch and the `polvo/*` name it is pushed under (#530). */
@@ -526,6 +527,8 @@ export function createRequestOps(
           workdir: x.workdir,
           extras,
           computer,
+          threadId: a.session.threadId,
+          ownBranches: ownBranchNames(x.workdir.session.branch),
         });
         if (lent) {
           broker = lent.env;
@@ -619,6 +622,21 @@ export function createRequestOps(
             ...(computer?.box ? { computer: true } : {}),
             proxiedKeys: creds.keys,
           });
+      // Shell checks that read the command stay, unless this run is inside Sandcrab with a
+      // read-only authority mount and is not a constrained run. One missing part leaves them on.
+      if (
+        trustedSandboxOf({
+          sandcrab: config.sandcrab === true,
+          autonomy: autonomy.on,
+          untrusted: untrusted !== null,
+          summary: x.summary === true,
+          readOnly: req.permission !== "edit",
+          extraCount: extras.length,
+        })
+      ) {
+        req.authorityDir = await prepareAuthorityDir(config.dataDir, space.id, x.runId);
+        req.trustedSandbox = true;
+      }
       return { req, closeNetwork, autonomy, refused: null, computerReason, settingNote, credentialsSettled: () => creds.settled() };
     } catch (err) {
       closeNetwork();

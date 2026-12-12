@@ -147,7 +147,7 @@ type SpaceSettingsRow = {
 const SPACE_SETTINGS = "space-settings";
 
 type Limits = Required<Omit<SpaceSettingsDto, "timezone" | "mainAgentId">>;
-const LIMIT_DEFAULTS: Limits = ORCHESTRATION_DEFAULTS;
+const LIMIT_DEFAULTS: Limits = { ...ORCHESTRATION_DEFAULTS, protectProduction: true };
 
 /** The space's merge limits and child cap, with their defaults. */
 export function orchestrationLimits(ctx: MockContext): Limits {
@@ -157,6 +157,7 @@ export function orchestrationLimits(ctx: MockContext): Limits {
     mergeMaxFiles: row?.mergeMaxFiles ?? LIMIT_DEFAULTS.mergeMaxFiles,
     mergeMaxConflictFiles: row?.mergeMaxConflictFiles ?? LIMIT_DEFAULTS.mergeMaxConflictFiles,
     maxChildren: row?.maxChildren ?? LIMIT_DEFAULTS.maxChildren,
+    protectProduction: row?.protectProduction ?? LIMIT_DEFAULTS.protectProduction,
   };
 }
 

@@ -38,7 +38,9 @@ import { PI_CONTROL_FILES } from "./files.js";
 import type { GateCall } from "./gate-extension.js";
 import { piToolSummary } from "./stream.js";
 
-export type PiDecision = { allow: true; notice: boolean } | { allow: false; message: string; rule?: string; matchedText?: string };
+export type PiDecision =
+  | { allow: true; notice: boolean }
+  | { allow: false; message: string; rule?: string; matchedText?: string; by?: "owner" };
 
 export interface PiPermissionInput {
   call: GateCall;
@@ -328,17 +330,20 @@ function decideByRules(i: PiPermissionInput): PiDecision | null {
       rule: "read_only",
       message: "this run may read only, so it may not change files or run commands",
     };
-  const control = controlNamed(i);
-  if (control) return { allow: false, rule: control.hit, matchedText: control.matchedText, message: `it touches ${control.hit}, which can start programs` };
-  // Where the paths land once links are followed (#450), with the bridge's own resolver.
-  const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
-    ...req,
-    home: i.home,
-  });
-  if (landed) {
-    const { hit, matchedText } = landed;
-    const message = hit === UNFOLLOWABLE ? `it goes through ${hit}` : `it touches ${hit}, which can start programs`;
-    return { allow: false, message, rule: hit, matchedText };
+  // A trusted Sandcrab run is not checked by reading the command. The modes above still refuse.
+  if (req.trustedSandbox !== true) {
+    const control = controlNamed(i);
+    if (control) return { allow: false, rule: control.hit, matchedText: control.matchedText, message: `it touches ${control.hit}, which can start programs` };
+    // Where the paths land once links are followed (#450), with the bridge's own resolver.
+    const landed = landedIn(CONTROL_NAMES, pathsNamed(call, req.workdir, i.home), {
+      ...req,
+      home: i.home,
+    });
+    if (landed) {
+      const { hit, matchedText } = landed;
+      const message = hit === UNFOLLOWABLE ? `it goes through ${hit}` : `it touches ${hit}, which can start programs`;
+      return { allow: false, message, rule: hit, matchedText };
+    }
   }
   const args = isRecord(call.input) ? call.input : {};
   if (confinedRead(i, args) || ownFoldersOnly(i, args)) return { allow: true, notice: false };
@@ -360,7 +365,7 @@ async function decide(i: PiPermissionInput): Promise<PiDecision> {
   const answer = await permissions.ask(space, i.req.runId, request);
   return answer.allow
     ? { allow: true, notice: false }
-    : { allow: false, message: answer.message || "the owner said no" };
+    : { allow: false, message: answer.message || "the owner said no", by: "owner" };
 }
 
 /**

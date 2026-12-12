@@ -47,7 +47,8 @@ export type LaunchFolderRole =
   | "shared"
   | "home"
   | "run"
-  | "state";
+  | "state"
+  | "authority";
 
 /** A host folder the process may use, seen at the same absolute path. Folders do not nest. */
 export interface LaunchFolder {

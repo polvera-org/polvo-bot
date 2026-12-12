@@ -43,9 +43,13 @@ function computerGitConfig(c: ComputerEnvOptions): [string, string][] {
   ];
   if (c.gitUser) config.push(["user.name", c.gitUser.name], ["user.email", c.gitUser.email]);
   if (c.broker) {
-    // The empty value first clears every helper from config files, so a helper the agent set in
-    // its own ~/.gitconfig (`store`) is never handed the lent token to keep.
+    // https://github.com/ is rewritten to the loopback git proxy. The helper then answers only
+    // for that loopback host, with the broker token, never the GitHub token. http is allowed so
+    // git can reach the proxy; the egress proxy still decides which other hosts a run can open.
+    const origin = new URL(c.broker.url).origin;
     config.push(
+      ["protocol.http.allow", "always"],
+      [`url.${origin}/git/github.com/.insteadOf`, "https://github.com/"],
       ["credential.helper", ""],
       ["credential.helper", AGENT_CREDENTIAL_HELPER],
       ["credential.useHttpPath", "true"],

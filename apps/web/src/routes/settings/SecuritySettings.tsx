@@ -1,10 +1,10 @@
 import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
 import { ProhibitIcon } from "@phosphor-icons/react/dist/csr/Prohibit";
 import { EGRESS_DAYS_MAX } from "@polvo/shared";
-import { Badge, Icon, NavRow, RowGroup, SegmentedControl, Select, Toolbar } from "@polvo/ui";
+import { Badge, Icon, NavRow, RowGroup, SegmentedControl, Select, Switch, Toolbar, useToast } from "@polvo/ui";
 import { useState } from "react";
 
-import { useIsolation, useSpaceEgress, type IsolationReport, type SpaceEgress } from "../../api";
+import { errorMessage, useIsolation, useSpaceEgress, useSpaceSettings, useUpdateSpaceSettings, type IsolationReport, type SpaceEgress } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { formatStamp } from "../../lib/dates";
@@ -93,10 +93,42 @@ export function IsolationReportView({ report }: { report: IsolationReport }) {
   );
 }
 
+function ProductionSwitch() {
+  const settings = useSpaceSettings();
+  const update = useUpdateSpaceSettings();
+  const { toast } = useToast();
+  if (!settings.data) return null;
+  return (
+    <RowGroup title="Production branches">
+      <div className="set-pad">
+        <Switch
+          label="Protect production branches"
+          description="On, an agent cannot push to a production branch or merge a pull request through Polvo. Off, it can when its GitHub key and GitHub allow it. The key stays on the host either way."
+          checked={settings.data.protectProduction}
+          disabled={update.isPending}
+          onCheckedChange={(v) =>
+            update.mutate(
+              { protectProduction: v },
+              {
+                onError: (err) =>
+                  toast({
+                    title: errorMessage(err, "Couldn't change that. Try again."),
+                    variant: "danger",
+                  }),
+              },
+            )
+          }
+        />
+      </div>
+    </RowGroup>
+  );
+}
+
 /**
  * Route `/settings/security` (agent-computer design 10): where the space's agents' network went,
  * the last 7 days by default, most connections first, with the refused ones on their own. Host
- * names only; the proxy never sees a path, a query or a body. Read-only, open to any member.
+ * names only; the proxy never sees a path, a query or a body. The production switch is open to
+ * any member to read. Only the owner can change it.
  */
 export function SecuritySettings() {
   const [days, setDays] = useState(7);
@@ -108,6 +140,7 @@ export function SecuritySettings() {
   return (
     <PageScaffold title="Network and safety checks" back="/settings/advanced">
       <div className="set-pad">
+      <ProductionSwitch />
       <p className="set-lede">
         Every host your agents&apos; computers connected to, and the ones the network refused.
         Only host names are kept, never what was sent.
