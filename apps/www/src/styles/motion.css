@@ -3,24 +3,72 @@
   .polvo-home .page {
     --settle: cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .hero__in > *,
+  .hero__word,
+  .hero__in .pitch,
+  .hero__in .row,
   .hero__demo {
     transition:
       transform 560ms var(--settle),
       opacity 360ms ease-out;
+    transition-delay: var(--beat, 0ms);
+  }
+  .hero__deletion {
+    --beat: 65ms;
+  }
+  .hero__word:nth-child(3) {
+    --beat: 130ms;
+  }
+  .hero__addition .hero__word:first-child {
+    --beat: 210ms;
+  }
+  .hero__addition .hero__word:nth-child(2) {
+    --beat: 275ms;
+  }
+  .hero__addition .hero__word:last-child {
+    --beat: 340ms;
   }
   .hero__in .pitch {
-    transition-delay: 55ms;
+    --beat: 240ms;
   }
   .hero__in .row {
-    transition-delay: 100ms;
+    --beat: 310ms;
   }
   .hero__demo {
-    transition-delay: 140ms;
+    --beat: 380ms;
     transform-origin: center top;
   }
+
+  /* A brief wash of diff colour follows the words as they settle. */
+  .hero__deletion,
+  .hero__addition {
+    position: relative;
+  }
+  :is(.hero__deletion, .hero__addition)::before {
+    content: "";
+    position: absolute;
+    inset: 0 -0.03em;
+    pointer-events: none;
+    background: currentColor;
+    border-radius: 0.08em;
+    transform-origin: left;
+    opacity: 0;
+    transition:
+      transform 380ms var(--settle) var(--sweep, 65ms),
+      opacity 400ms ease-out calc(var(--sweep, 65ms) + 130ms);
+  }
+  .hero__addition {
+    --sweep: 210ms;
+  }
   @starting-style {
-    .hero__in > * {
+    :is(.hero__deletion, .hero__addition)::before {
+      transform: scaleX(0);
+      opacity: 0.14;
+    }
+    .hero__word {
+      opacity: 0.16;
+      transform: translateY(0.22em);
+    }
+    .hero__in :is(.row, .pitch) {
       opacity: 0.35;
       transform: translateY(12px);
     }

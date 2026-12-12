@@ -24,7 +24,7 @@ export const NAV_LINKS = [
 ] as const;
 
 export const HERO = {
-  heading: ["From", "backlog", "to", "tested pull requests."],
+  heading: ["From", "backlog", "to", "tested", "pull", "requests."],
   pitch:
     "Polvo picks up issues from your backlog. AI agents write code in isolated environments, run tests and review each other’s changes. You approve the diff.",
   secondary: { label: "See how it works", href: "#loop" },
