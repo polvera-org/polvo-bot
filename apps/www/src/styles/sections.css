@@ -193,6 +193,15 @@
   background: var(--polvo-sky);
   border-radius: 50%;
 }
+.plan-price {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.plan-price .polvo-agent-character {
+  margin-block: -16px;
+}
 .plan-price strong {
   font:
     600 clamp(56px, 5vw, 72px)/1 "Inter Tight Variable",
@@ -205,22 +214,14 @@
   max-width: 48ch;
 }
 .pricing-alternative {
-  display: grid;
-  grid-template-rows: 1fr auto;
-  gap: 16px;
-}
-.pricing-alternative .polvo-agent-character {
-  place-self: center;
+  align-self: end;
 }
 @media (max-width: 800px) {
   .pricing {
     grid-template-columns: 1fr;
     gap: 20px;
   }
-  .pricing-alternative {
-    display: block;
-  }
-  .pricing-alternative .polvo-agent-character {
+  .plan-price .polvo-agent-character {
     display: none;
   }
   .plan {

@@ -184,26 +184,26 @@ export function Pricing() {
         <article className="plan plan--hosted">
           <p className="eyebrow">{copy.limit}</p>
           <h3>{copy.hosted}</h3>
-          <p className="plan-price">
-            <strong>{copy.price}</strong> {copy.period}
-          </p>
+          <div className="plan-price">
+            <p>
+              <strong>{copy.price}</strong> {copy.period}
+            </p>
+            <Character seed={CAST_SEEDS.polvo} size={104} expression="idle" label="Polvo" alive />
+          </div>
           <p>{copy.terms}</p>
           <LinkButton href={waitlistHref("pricing")} look="primary">
             {copy.reserve}
           </LinkButton>
           <p className="plan-notice">{copy.notice}</p>
         </article>
-        <div className="pricing-alternative">
-          <Character seed={CAST_SEEDS.polvo} size={132} expression="idle" label="Polvo" alive />
-          <article className="plan">
-            <h3>{copy.selfHosted}</h3>
-            <p>{copy.description}</p>
-            <LinkButton href={copy.guideHref}>
-              {copy.guide}
-              <Icon name="open" size={16} />
-            </LinkButton>
-          </article>
-        </div>
+        <article className="plan pricing-alternative">
+          <h3>{copy.selfHosted}</h3>
+          <p>{copy.description}</p>
+          <LinkButton href={copy.guideHref}>
+            {copy.guide}
+            <Icon name="open" size={16} />
+          </LinkButton>
+        </article>
       </div>
     </section>
   );
