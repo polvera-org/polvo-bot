@@ -61,7 +61,6 @@ export function createRemoteSetupOps(
         // gh names no repository: the space's GitHub token. Git names the repository in the URL.
         defaultCredentialId: slot,
         child,
-        cwd: workdir.path,
       },
       runDir,
       runAs: a.rt.runAs,

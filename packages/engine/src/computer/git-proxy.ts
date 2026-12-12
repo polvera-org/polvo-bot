@@ -60,7 +60,10 @@ export type ReceivePack =
   | { ok: true; updates: RefUpdate[] }
   | { ok: false };
 
-/** Commands before the first flush. Anything else is unreadable, and the caller decides. */
+/**
+ * Commands before the first flush, after any `shallow` lines a shallow clone sends first. Anything
+ * else (a push certificate, a malformed line) is unreadable, and the push is refused.
+ */
 export function parseReceivePack(body: Buffer): ReceivePack {
   const updates: RefUpdate[] = [];
   let offset = 0;
@@ -75,6 +78,10 @@ export function parseReceivePack(body: Buffer): ReceivePack {
     }
     if (n < 4 || offset + n > body.length) return { ok: false };
     const line = body.subarray(offset + 4, offset + n).toString("utf8").replace(/\n$/, "");
+    if (updates.length === 0 && /^shallow [0-9a-f]{40,64}$/i.test(line)) {
+      offset += n;
+      continue;
+    }
     const cmd = line.split("\0")[0] ?? "";
     const ref = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (refs\/\S+)$/i.exec(cmd);
     if (!ref) return { ok: false };

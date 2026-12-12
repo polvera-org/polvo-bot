@@ -8,8 +8,9 @@
 //   POST /git/github.com/<owner>/<repo>.git/git-upload-pack|git-receive-pack
 //     Broker token as Bearer, or Basic user `x-polvo-broker`. Smart HTTP is forwarded to
 //     https://github.com with the GitHub token, which is then redacted. A receive-pack is
-//     checked against the ref policy before it is forwarded.
-//   POST /broker/gh            JSON { args, stdin }. The host runs gh. Token redacted.
+//     checked against the ref policy before it is forwarded; one it cannot read is refused.
+//   POST /broker/gh            JSON { args, stdin, repo?, branch? }. The host runs gh in an empty
+//     folder, never the checkout. Token redacted.
 //   POST /broker/push-check    one pre-push line. 200 `ok` or 403. Does not lend.
 //
 // 401 no live token. 405 wrong method. 408 too slow. 413 too large. 429 lend cap. 503 lend failed.
@@ -23,7 +24,7 @@ import type { Logger, RunComputer, SpaceRef } from "@polvo/kernel";
 import type { EngineAudit } from "../audit/index.js";
 import type { SecretRedactor } from "../redact/index.js";
 import type { CredentialStore } from "../secrets/index.js";
-import { decideGh } from "./gh-policy.js";
+import { decideGh, withHead } from "./gh-policy.js";
 import {
   forwardGitHub,
   parseGitTarget,
@@ -53,6 +54,9 @@ const BEARER = /^Bearer ([0-9a-f]{64})$/;
 const BASIC = /^Basic ([A-Za-z0-9+/=]+)$/;
 const TOKEN = /^[0-9a-f]{64}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** A branch name safe to write into a git config file: no quotes, spaces, `..` or a leading `-`. */
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![/.])$/;
+const UNREADABLE_PUSH = "polvo could not read this push, so it was not sent";
 
 /** What the runner (step A6) tells the broker about one run. */
 export interface BrokerGrant {
@@ -72,8 +76,18 @@ export interface BrokerGrant {
    * Null on any other run. Absent on a grant issued before this field: no child limit.
    */
   child?: ChildGrant | null;
-  /** Where host `gh` runs. The run's workdir. Absent: the process's cwd. */
-  cwd?: string;
+}
+
+/**
+ * One host `gh` command. It never runs in the run's checkout: `repo` (one of the grant's) and
+ * `branch` (what the shim read from the checkout's HEAD, checked) are all it learns of it.
+ */
+export interface HostGhInput {
+  args: string[];
+  stdin: string;
+  token: string;
+  repo: string | null;
+  branch: string | null;
 }
 
 export interface IssuedBrokerToken {
@@ -112,7 +126,7 @@ export interface CredentialBrokerDeps {
   /** Extra protected branch names from host config. Never read from the run. */
   protectedBranches?: readonly string[];
   /** Host `gh`. Absent: `POST /broker/gh` is 503, and the token is not lent. */
-  runGh?: (o: { args: string[]; stdin: string; token: string; cwd: string }) => Promise<{
+  runGh?: (o: HostGhInput) => Promise<{
     code: number;
     stdout: string;
     stderr: string;
@@ -341,22 +355,18 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
       }
       updates.push({ oldSha: remoteSha, newSha: localSha, ref: remoteRef });
     }
-    if (unparsed && protect) {
-      return text(res, 403, "error=polvo could not read this push, so it was not sent while production protection is on\n");
-    }
-    if (!unparsed) {
-      const decided = decideUpdates(policyOf(l.grant, protect), updates);
-      if (!decided.ok) return text(res, 403, `error=polvo: ${decided.reason}\n`);
-    }
+    if (unparsed) return text(res, 403, `error=${UNREADABLE_PUSH}\n`);
+    const decided = decideUpdates(policyOf(l.grant, protect), updates);
+    if (!decided.ok) return text(res, 403, `error=polvo: ${decided.reason}\n`);
     text(res, 200, "ok\n");
   }
 
   async function handleGh(req: IncomingMessage, res: ServerResponse, l: Live): Promise<void> {
     const read = await readLimited(req, 1024 * 1024, 20_000);
     if (readFailed(req, res, read) || !("body" in read)) return;
-    let parsed: { args?: unknown; stdin?: unknown };
+    let parsed: { args?: unknown; stdin?: unknown; repo?: unknown; branch?: unknown };
     try {
-      parsed = JSON.parse(read.body.toString("utf8")) as { args?: unknown; stdin?: unknown };
+      parsed = JSON.parse(read.body.toString("utf8")) as typeof parsed;
     } catch {
       // ignore: a body that is not JSON is a 400, and the body is not logged
       return text(res, 400, "error=the request is not json\n");
@@ -365,8 +375,13 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
     if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
       return text(res, 400, "error=args must be strings\n");
     const stdin = typeof parsed.stdin === "string" ? parsed.stdin : "";
+    // The checkout's repository when it is one of the grant's, else the first folder's.
+    const asked = typeof parsed.repo === "string" ? parsed.repo.toLowerCase() : "";
+    const repo =
+      l.grant.repos.find((r) => r.repo.toLowerCase() === asked)?.repo ?? l.grant.repos[0]?.repo ?? null;
+    const branch = typeof parsed.branch === "string" && BRANCH.test(parsed.branch) ? parsed.branch : null;
     const protect = await protection(l.grant.space);
-    const decided = decideGh(args, policyOf(l.grant, protect));
+    const decided = decideGh(args, policyOf(l.grant, protect), stdin);
     if (!decided.ok) return text(res, 403, `error=polvo: ${decided.reason}\n`);
     if (!deps.runGh) return text(res, 503, "error=gh is not available on this host\n");
     const credentialId = l.grant.defaultCredentialId;
@@ -380,12 +395,7 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
     l.lends += 1;
     try {
       await deps.lend(l.grant.space, credentialId, host, async (lent) => {
-        const ran = await deps.runGh!({
-          args,
-          stdin,
-          token: lent.token,
-          cwd: l.grant.cwd ?? process.cwd(),
-        });
+        const ran = await deps.runGh!({ args: withHead(args, branch), stdin, token: lent.token, repo, branch });
         const payload = JSON.stringify({
           code: ran.code ?? 1,
           stdout: redactText(ran.stdout, lent.token),
@@ -424,13 +434,10 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
     if (target.kind === "receive") {
       const protect = await protection(l.grant.space);
       const parsed = parseReceivePack(body ?? Buffer.alloc(0));
-      if (!parsed.ok && protect) {
-        return text(res, 403, "error=polvo could not read this push, so it was not sent while production protection is on\n");
-      }
-      if (parsed.ok) {
-        const decided = decideUpdates(policyOf(l.grant, protect), parsed.updates);
-        if (!decided.ok) return text(res, 403, `error=polvo: ${decided.reason}\n`);
-      }
+      // In both switch positions: the child grant, tags and deletes are checked from these commands.
+      if (!parsed.ok) return text(res, 403, `error=${UNREADABLE_PUSH}\n`);
+      const decided = decideUpdates(policyOf(l.grant, protect), parsed.updates);
+      if (!decided.ok) return text(res, 403, `error=polvo: ${decided.reason}\n`);
     }
     if (l.lends >= maxLends) {
       deps.log.warn({ runId: l.grant.runId, lends: l.lends }, "broker lend cap reached");

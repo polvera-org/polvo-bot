@@ -50,10 +50,12 @@ export function decideRefUpdate(
     return { ok: false, reason: "agents do not push tags. Ask the owner." };
   }
   if (!u.ref.startsWith("refs/heads/")) {
-    if (p.protectProduction) {
+    if (p.protectProduction || p.child) {
       return {
         ok: false,
-        reason: `polvo could not classify ${u.ref}, so it was not sent while production protection is on.`,
+        reason: p.child
+          ? `you were started for pull request #${p.child.prNumber}, so you may push only branches, not ${u.ref}.`
+          : `polvo could not classify ${u.ref}, so it was not sent while production protection is on.`,
       };
     }
     return { ok: true };

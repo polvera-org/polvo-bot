@@ -265,6 +265,56 @@ test("gh shim: forwards every command, including ones the host may refuse", asyn
   }
 });
 
+test("gh shim: a file named in the command is read here and sent as text, never as a path", async () => {
+  const notes = path.join(TMP, "notes.md");
+  writeFileSync(notes, "line one\nline two\n");
+  const cases = [
+    [["issue", "create", "--title", "t", "--body-file", notes], ["issue", "create", "--title", "t", "--body=line one\nline two\n"], ""],
+    [["pr", "comment", "3", "-F", notes], ["pr", "comment", "3", "--body=line one\nline two\n"], ""],
+    [["api", "repos/o/r/issues", "-F", `body=@${notes}`], ["api", "repos/o/r/issues", "--raw-field=body=line one\nline two\n"], ""],
+    [["api", "graphql", "--input", notes], ["api", "graphql", "--input", "-"], "line one\nline two\n"],
+  ];
+  for (const [given, sent, stdin] of cases) {
+    requests = [];
+    reply = { status: 200 };
+    const r = await run(SHIM, given);
+    assert.equal(r.code, 0, `${given.join(" ")}: ${r.stderr}`);
+    const body = JSON.parse(requests[0].body);
+    assert.deepEqual(body.args, sent, given.join(" "));
+    assert.equal(body.stdin, stdin, given.join(" "));
+    assert.ok(!requests[0].body.includes(notes), given.join(" "));
+  }
+  const missing = await run(SHIM, ["issue", "create", "--body-file", path.join(TMP, "nope.md")]);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /could not read/);
+});
+
+test("gh shim: sends the checkout's GitHub repository and branch", async () => {
+  const repo = path.join(TMP, "checkout");
+  mkdirSync(path.join(repo, ".git"), { recursive: true });
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, ".git/HEAD"), "ref: refs/heads/polvo/feature\n");
+  writeFileSync(path.join(repo, ".git/config"), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/Polvera/Polvo.git\n');
+  requests = [];
+  const r = await run(SHIM, ["pr", "view"], { cwd: path.join(repo, "src") });
+  assert.equal(r.code, 0, r.stderr);
+  const body = JSON.parse(requests[0].body);
+  assert.equal(body.repo, "Polvera/Polvo");
+  assert.equal(body.branch, "polvo/feature");
+});
+
+test("gh shim: does not wait on stdin a command did not ask for", async () => {
+  requests = [];
+  const child = spawn(SHIM, ["pr", "list"], { env: baseEnv(), cwd: TMP });
+  let stdout = "";
+  child.stdout.on("data", (c) => (stdout += c));
+  // stdin stays open, as some harnesses leave it.
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  child.stdin.destroy();
+  assert.equal(code, 0);
+  assert.equal(stdout, "args=pr list\n");
+});
+
 test("pre-push: with a broker, a protected branch follows the broker, and a dead broker fails closed", async () => {
   requests = [];
   reply = { status: 200 };

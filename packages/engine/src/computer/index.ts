@@ -29,7 +29,7 @@ export { EGRESS_FLUSH_MS, createEgressLog } from "./egress-log.js";
 export type { EgressLog, EgressLogDeps } from "./egress-log.js";
 export { PR_READ_TIMEOUT_MS, childPrEnv, childPushGrant, prPushEnv, readPrBranch, runPrEnv } from "./pr-branch.js";
 export type { ChildPushGrant } from "./pr-branch.js";
-export { decideGh, ghCommand } from "./gh-policy.js";
+export { decideGh, ghCommand, withHead } from "./gh-policy.js";
 export { BUILTIN_PROTECTED, decideRefUpdate, decideUpdates, protectedNames } from "./push-policy.js";
 export type { ChildGrant, PushPolicyInput, RefUpdate } from "./push-policy.js";
 export { forwardGitHub, parseGitTarget, parseReceivePack, redactBytes, redactText } from "./git-proxy.js";
