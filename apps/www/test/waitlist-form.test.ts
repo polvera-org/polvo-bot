@@ -171,8 +171,8 @@ describe("waitlist styles on a phone", () => {
   );
   const phone = css.slice(css.indexOf("@media (max-width: 799px)"));
 
-  it("keeps the team on Polvo's row, smaller, instead of hiding it", () => {
-    expect(phone).not.toMatch(/\.wl-intro__team\s*\{[^}]*display:\s*none/);
-    expect(phone).toMatch(/\.wl-intro__mate\s*\{[^}]*width:\s*32px/);
+  it("keeps Polvo small above the single-column form", () => {
+    expect(phone).toMatch(/\.wl-page__in\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(phone).toMatch(/\.wl-panel__polvo\s*\{[^}]*width:\s*60px/);
   });
 });
