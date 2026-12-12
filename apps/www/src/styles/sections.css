@@ -1,5 +1,5 @@
 /* The written sections (page/sections.tsx, market/Market.tsx, page/Footer.tsx): type, points,
-   connections, limits, the closing and the footer. */
+   connections, pricing and the footer. */
 
 /* ------------------------------------------------------------------ */
 /* Typography sections                                                 */
@@ -152,21 +152,84 @@
 .conn.is-soon :is(.conn__icon, h3) {
   color: var(--polvo-text-subtle);
 }
-.closing__in {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px 56px;
-}
-.closing__copy {
+.pricing {
   display: grid;
-  gap: 12px;
-  justify-items: start;
-  flex: 1 1 28ch;
-  min-width: 0;
+  grid-template-columns: 1.55fr 1fr;
+  gap: clamp(28px, 4vw, 48px) 24px;
 }
-.closing__copy .quote {
-  font-size: 19px;
+.pricing h2 {
+  grid-column: 1 / -1;
+}
+.plan {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 20px;
+  padding: clamp(24px, 3.5vw, 44px);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: 14px;
+  color: var(--polvo-text-muted);
+  font-size: clamp(16px, 1.45vw, 18px);
+  line-height: 1.6;
+}
+.plan--hosted {
+  border-color: var(--polvo-text);
+  background: var(--polvo-surface);
+}
+.pricing .plan h3 {
+  font-size: 23px;
+  color: var(--polvo-text);
+}
+.plan .eyebrow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.plan .eyebrow::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--polvo-sky);
+  border-radius: 50%;
+}
+.plan-price strong {
+  font:
+    600 clamp(56px, 5vw, 72px)/1 "Inter Tight Variable",
+    var(--polvo-font-sans);
+  letter-spacing: -0.045em;
+  color: var(--polvo-text);
+}
+.plan-notice {
+  font: 13px/1.55 var(--polvo-font-mono);
+  max-width: 48ch;
+}
+.pricing-alternative {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 16px;
+}
+.pricing-alternative .polvo-agent-character {
+  place-self: center;
+}
+@media (max-width: 800px) {
+  .pricing {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .pricing-alternative {
+    display: block;
+  }
+  .pricing-alternative .polvo-agent-character {
+    display: none;
+  }
+  .plan {
+    padding: 24px 20px;
+    gap: 16px;
+  }
+  .plan .polvo-button {
+    width: 100%;
+  }
 }
 .foot {
   padding: 28px 0 56px;

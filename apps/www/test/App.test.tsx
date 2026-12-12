@@ -24,7 +24,7 @@ describe("landing page", () => {
       content.BILL,
       content.YOURS,
       content.ROUTINES,
-      content.CLOSING,
+      content.PRICING,
     ]) {
       expect(screen.getByRole("heading", { level: 2, name: section.heading })).toBeInTheDocument();
     }
@@ -37,6 +37,18 @@ describe("landing page", () => {
     expect(within(hero).getByRole("link", { name: content.JOIN.label })).toHaveClass(
       "polvo-button--primary",
     );
+  });
+
+  it("states the hosting offer separately from the free self-hosted option", () => {
+    render(<App />);
+    const pricing = within(screen.getByRole("region", { name: "Pricing" }));
+    expect(pricing.getByText(/first 300 people/)).toBeVisible();
+    expect(pricing.getByText("$29").parentElement).toHaveTextContent("$29 /month");
+    expect(pricing.getByRole("link", { name: "Reserve my spot" })).toHaveAttribute(
+      "href",
+      "/waitlist?from=pricing",
+    );
+    expect(pricing.getByText(/Free and open source/)).toBeVisible();
   });
 
   it("never calls itself unfinished", () => {
@@ -75,7 +87,12 @@ describe("landing page", () => {
     const legal = outbound.filter((a) =>
       Object.hasOwn(content.LEGAL.pages, a.getAttribute("href")!),
     );
-    expect(repo.length + join.length + legal.length).toBe(outbound.length);
+    const guide = screen.getByRole("link", { name: "Read the install guide" });
+    expect(guide).toHaveAttribute(
+      "href",
+      "https://github.com/polvera-org/polvo-bot/blob/HEAD/docs/install.md",
+    );
+    expect(repo.length + join.length + legal.length + 1).toBe(outbound.length);
     /* the footer links the Terms and the Privacy Policy, by path, in this tab */
     expect(legal.map((a) => a.getAttribute("href"))).toEqual(["/terms", "/privacy"]);
     for (const a of legal) {
@@ -88,15 +105,17 @@ describe("landing page", () => {
     expect(repo[1]?.closest("#yours")).not.toBeNull();
     for (const link of repo) expect(link).toHaveAccessibleName(content.REPOSITORY.label);
     expect(container.querySelector("#start, #limits")).toBeNull();
-    /* the hero, the top bar and the closing each say where the visitor came from */
+    /* the hero, the top bar and pricing each say where the visitor came from */
     expect(join.map((a) => a.getAttribute("href")).sort()).toEqual([
-      "/waitlist?from=closing",
       "/waitlist?from=hero",
+      "/waitlist?from=pricing",
       "/waitlist?from=top",
     ]);
     for (const a of join) {
       expect(a).not.toHaveAttribute("rel");
-      expect(a).toHaveTextContent(content.JOIN.label);
+      expect(a).toHaveTextContent(
+        a.closest("#pricing") ? content.PRICING.reserve : content.JOIN.label,
+      );
     }
     expect(container.querySelector("form")).toBeNull();
     expect(container.querySelector("img, iframe, video, script")).toBeNull();

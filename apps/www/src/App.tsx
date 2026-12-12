@@ -12,10 +12,10 @@ import { Footer } from "./page/Footer";
 import { Hero } from "./page/Hero";
 import {
   Bill,
-  Closing,
   Connections,
   Loop,
   Phone,
+  Pricing,
   Questions,
   Routines,
   Subscriptions,
@@ -55,7 +55,7 @@ export function App() {
             </div>
             <Yours />
             {SHOW_FAQ && <Questions />}
-            <Closing />
+            <Pricing />
           </main>
           <Footer />
         </div>

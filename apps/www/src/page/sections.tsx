@@ -5,11 +5,11 @@ import { CAST_SEEDS } from "../cast";
 import { Character } from "../Character";
 import {
   BILL,
-  CLOSING,
   CONNECTIONS,
   FAQ_SECTION,
   LOOP,
   PHONE,
+  PRICING,
   ROUTINES,
   REPOSITORY,
   SUBSCRIPTIONS,
@@ -20,8 +20,9 @@ import { Icon } from "../lib/icons";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
 import { BudgetMock, PausedMock, ReceiptMock, RoutineMock } from "../scenes/stills";
+import { waitlistHref } from "../waitlist/capture";
 
-import { Head, JoinWaitlist } from "./parts";
+import { Head, LinkButton } from "./parts";
 
 export function Subscriptions() {
   const copy = SUBSCRIPTIONS;
@@ -174,17 +175,34 @@ export function Questions() {
   );
 }
 
-export function Closing() {
+export function Pricing() {
+  const copy = PRICING;
   return (
-    <section className="block closing" aria-labelledby="closing-heading">
-      <div className="wrap closing__in">
-        <Character seed={CAST_SEEDS.polvo} size={72} expression="happy" label="Polvo, happy" />
-        <div className="closing__copy">
-          <h2 id="closing-heading">{CLOSING.heading}</h2>
-          <p className="lede">{CLOSING.text}</p>
-          <div className="row">
-            <JoinWaitlist section="closing" />
-          </div>
+    <section id="pricing" className="block" aria-labelledby="pricing-heading">
+      <div className="wrap pricing">
+        <h2 id="pricing-heading">{copy.heading}</h2>
+        <article className="plan plan--hosted">
+          <p className="eyebrow">{copy.limit}</p>
+          <h3>{copy.hosted}</h3>
+          <p className="plan-price">
+            <strong>{copy.price}</strong> {copy.period}
+          </p>
+          <p>{copy.terms}</p>
+          <LinkButton href={waitlistHref("pricing")} look="primary">
+            {copy.reserve}
+          </LinkButton>
+          <p className="plan-notice">{copy.notice}</p>
+        </article>
+        <div className="pricing-alternative">
+          <Character seed={CAST_SEEDS.polvo} size={132} expression="idle" label="Polvo" alive />
+          <article className="plan">
+            <h3>{copy.selfHosted}</h3>
+            <p>{copy.description}</p>
+            <LinkButton href={copy.guideHref}>
+              {copy.guide}
+              <Icon name="open" size={16} />
+            </LinkButton>
+          </article>
         </div>
       </div>
     </section>

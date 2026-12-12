@@ -2,7 +2,7 @@
  * Every word on the landing page lives here, so it can be reviewed in one place.
  *
  * Rules: say only what the app does. No testimonials, logos of customers, user counts,
- * benchmarks or prices. The section headings are in Polvo's voice; everything a person has to
+ * benchmarks or unconfirmed prices. The section headings are in Polvo's voice; everything a person has to
  * rely on (approvals, limits, "yours") is in plain third person. Words inside a mock are the
  * app's own words wherever the app has them. Anything that does not exist yet is marked "Soon".
  */
@@ -23,6 +23,7 @@ export const NAV_LINKS = [
   { label: "Product", href: "#board" },
   { label: "Subscriptions", href: "#subscriptions" },
   { label: "How it works", href: "#loop" },
+  { label: "Pricing", href: "#pricing" },
   ...(SHOW_FAQ ? [{ label: "FAQ", href: "#faq" }] : []),
 ] as const;
 
@@ -966,9 +967,21 @@ export const FAQ_SECTION = {
   ],
 } as const;
 
-export const CLOSING = {
-  heading: "Which issue would you hand off first?",
-  text: "We’ll email you when your spot opens.",
+export const PRICING = {
+  heading: "Pricing",
+  limit: "Limited to the first 300 people",
+  hosted: "Founding plan, hosted.",
+  price: "$29",
+  period: "/month",
+  terms:
+    "We host Polvo for you and lock in your rate for as long as you subscribe. Bring your own API key and pay your AI provider directly for model usage.",
+  reserve: "Reserve my spot",
+  notice: "No card today. We’ll email you before anything is charged.",
+  selfHosted: "Self-hosted.",
+  description:
+    "Free and open source (AGPL-3.0). Run Polvo on your server and sign in to the AI tools you already pay for.",
+  guide: "Read the install guide",
+  guideHref: `${REPOSITORY.href}/blob/HEAD/docs/install.md`,
 } as const;
 
 export const FOOTER = {
