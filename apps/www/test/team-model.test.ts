@@ -75,7 +75,7 @@ describe("the team, as the job stands", () => {
     const view = officeView(demoView("ask"));
     const pixel = view.agents.find((a) => a.who === "pixel")!;
     expect(agentSentence(pixel, view)).toBe(
-      "Pixel, pages. Working in studio-site for Ori: Build a one-page price comparison. Ori asks Pixel; Pixel can ask Pena.",
+      "Pixel, pages. Working in docs-site for Ori: Build the release notes page. Ori asks Pixel; Pixel can ask Pena.",
     );
     expect(
       agentSentence(
@@ -83,8 +83,8 @@ describe("the team, as the job stands", () => {
         view,
       ),
     ).toContain(OFFICE.words.scratch);
-    expect(folderSentence("studio-site", view)).toBe(
-      "Folder studio-site. Working here now: Pixel. Pixel, Pena and Ori can use it.",
+    expect(folderSentence("docs-site", view)).toBe(
+      "Folder docs-site. Working here now: Pixel. Pixel, Pena and Ori can use it.",
     );
     expect(reachSentence("skills", view)).toBe(
       "Skills: Build a page, Research brief, Write in the house voice. Mila, Pixel and Pena can use them.",

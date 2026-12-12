@@ -167,7 +167,7 @@ describe("the first-fold demo", () => {
     expect(list.getByText(content.OVERVIEW.waiting)).toBeInTheDocument();
     expect(list.getByText(content.OFFICE.words.folders)).toBeInTheDocument();
     expect(list.getByText(content.OFFICE.words.reach)).toBeInTheDocument();
-    expect(list.getByText("studio-site")).toBeInTheDocument();
+    expect(list.getByText("docs-site")).toBeInTheDocument();
     expect(list.getByText(content.OFFICE.words.hierarchy)).toBeInTheDocument();
     fireEvent.click(d.getByRole("radio", { name: content.OFFICE.chart }));
 
