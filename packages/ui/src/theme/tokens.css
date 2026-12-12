@@ -527,3 +527,23 @@
     --polvo-site-duration: var(--polvo-duration-base);
   }
 }
+
+/* Only the marketing homepage opts into neutral paper. */
+:root.polvo-home {
+  --polvo-bg: #f6f7f5;
+  --polvo-surface: #ffffff;
+  --polvo-surface-2: #e9ebe9;
+  --polvo-border: #daddda;
+  --polvo-text: #141615;
+  --polvo-solid: #141615;
+  --polvo-on-solid: #ffffff;
+}
+:root.polvo-home[data-theme="dark"] {
+  --polvo-bg: #101110;
+  --polvo-surface: #191b1a;
+  --polvo-surface-2: #252726;
+  --polvo-border: #363937;
+  --polvo-text: #f4f5f3;
+  --polvo-solid: #f4f5f3;
+  --polvo-on-solid: #101110;
+}
