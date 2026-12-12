@@ -86,7 +86,7 @@ describe("the diagrams", () => {
       if (i < 3) advance(4);
       if (i === 3) {
         advance(30);
-        fireEvent.click(within(board).getByRole("button", { name: "Approve #128" }));
+        fireEvent.click(within(board).getByRole("button", { name: "Approve ENG-128" }));
       }
     }
     expect(task).toHaveTextContent("Approved");

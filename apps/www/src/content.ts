@@ -517,13 +517,13 @@ export const BOARD = {
   columns: ["Backlog", "In progress", "Code review", "Your approval"],
   issue: "Fix duplicate webhook delivery",
   updates: [
-    "Ori, your lead agent, picked up #128 from the queue.",
-    "Ori assigned #128 to Ayan to reproduce the bug.",
+    "Ori, your lead agent, picked up ENG-128 from the queue.",
+    "Ori assigned ENG-128 to Ayan to reproduce the bug.",
     "Ayan fixed the retry logic. Ori asked Vero to review the diff.",
-    "Vero checked the diff. All 18 tests passed on #128.",
-    "You approved #128. Ori recorded your decision.",
+    "Vero checked the diff. All 18 tests passed on ENG-128.",
+    "You approved ENG-128. Ori recorded your decision.",
   ],
-  action: ["Assign issue", "Run tests", "Review diff", "Approve #128", "Replay"],
+  action: ["Assign issue", "Run tests", "Review diff", "Approve ENG-128", "Replay"],
   owners: ["Iza", "Ayan", "Vero", "Vero", "Vero"],
   status: ["Plan ready", "Writing tests", "Checking diff", "18 tests passed", "Approved"],
   tasks: [
