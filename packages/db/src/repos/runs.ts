@@ -131,6 +131,28 @@ export async function listRuns(db: Db, opts: RunListOptions = {}): Promise<Run[]
     SELECT * FROM runs ${condition} ORDER BY created_at DESC, id DESC LIMIT ${opts.limit ?? 20}`));
 }
 
+/** A sentinel row beyond 100 lets the scorecard leave a capped run-time sample unknown. */
+export async function listScorecardRunIntervals(
+  db: Db,
+  q: { agentId: string; sessionIds: readonly string[]; from: Date; to: Date },
+): Promise<Pick<Run, "id" | "startedAt" | "finishedAt">[]> {
+  if (!q.sessionIds.length) return [];
+  const from = ts.enc(q.from, db.kind);
+  const to = ts.enc(q.to, db.kind);
+  const rows = await db.all(sql`
+    SELECT id, started_at, finished_at FROM runs
+    WHERE agent_id = ${q.agentId} AND session_id IN ${sql.in(q.sessionIds)}
+      AND created_at < ${to}
+      AND (finished_at >= ${from} OR finished_at IS NULL)
+      AND (started_at < ${to} OR started_at IS NULL)
+    ORDER BY created_at, id LIMIT 101`);
+  return rows.map((row) => ({
+    id: row.id as string,
+    startedAt: row.started_at == null ? null : ts.dec(row.started_at, db.kind),
+    finishedAt: row.finished_at == null ? null : ts.dec(row.finished_at, db.kind),
+  }));
+}
+
 /** Space totals count each run's own model and tool spend once. */
 export async function diagnosticUsageTotals(db: Db, since?: Date) {
   const filter = since ? sql`WHERE created_at >= ${ts.enc(since, db.kind)}` : sql``;

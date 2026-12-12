@@ -315,6 +315,7 @@ export const {
   getRunByIdempotencyKey,
   getActiveRun,
   listSessionRuns,
+  listScorecardRunIntervals,
   listActiveRuns,
   listChildRuns,
   markRunRunning,
