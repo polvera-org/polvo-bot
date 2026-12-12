@@ -56,6 +56,7 @@ export interface PiPermissionInput {
     | "purpose"
     | "profile"
     | "autonomy"
+    | "trustedSandbox"
   >;
   /** pi's HOME, where its tools expand `~`: the run's own (`PiRunFiles.home`), or the computer's. */
   home: string;

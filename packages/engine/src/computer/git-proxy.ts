@@ -30,6 +30,7 @@ export function parseGitTarget(rawUrl: string): GitTarget | null {
   try {
     url = new URL(rawUrl, "http://127.0.0.1");
   } catch {
+    // ignore: a path that is not a URL is not a git target
     return null;
   }
   const m = GIT_PATH.exec(url.pathname);

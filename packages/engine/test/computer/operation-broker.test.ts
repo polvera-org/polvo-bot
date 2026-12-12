@@ -66,17 +66,25 @@ function makeBroker(o: { protect?: boolean; max?: number; child?: BrokerGrant["c
     },
     redactor: { redactError: (err) => String(err instanceof Error ? err.message : err).replaceAll(FAKE, "[REDACTED]") },
     log,
-    protectProduction: async () => o.protect !== false,
+    protectProduction: () => Promise.resolve(o.protect !== false),
     ...(o.max ? { maxLendsPerRun: o.max } : {}),
-    gitUpstream: async (input) => {
+    gitUpstream: (input) => {
       calls += 1;
       upstreamTokens.push(input.token);
-      return { status: 200, headers: { "content-type": "text/plain" }, body: Buffer.from(`saw ${input.token}\n`) };
+      return Promise.resolve({
+        status: 200,
+        headers: { "content-type": "text/plain" },
+        body: Buffer.from(`saw ${input.token}\n`),
+      });
     },
-    runGh: async (input) => {
+    runGh: (input) => {
       calls += 1;
       ghTokens.push(input.token);
-      return { code: 0, stdout: `ran ${input.args.join(" ")} ${input.token}\n`, stderr: "" };
+      return Promise.resolve({
+        code: 0,
+        stdout: `ran ${input.args.join(" ")} ${input.token}\n`,
+        stderr: "",
+      });
     },
   });
 }

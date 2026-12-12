@@ -20,7 +20,8 @@ export async function runGhOnHost(o: {
       label: "exec:gh",
       argv: [GH_BIN, ...o.args],
       env: {
-        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+        // The image's PATH. gh itself is an absolute path; this is what it uses to find git.
+        PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         HOME: dir,
         GH_CONFIG_DIR: dir,
         GH_TOKEN: o.token,

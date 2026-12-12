@@ -310,7 +310,8 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
       );
       return;
     }
-    deps.log.error({ runId: l.grant.runId, host, repo, err: deps.redactor.redactError(err) }, "broker lend failed");
+    const safe = new Error(deps.redactor.redactError(err));
+    deps.log.error({ runId: l.grant.runId, host, repo, err: safe }, "broker lend failed");
     text(res, 503, "error=the credential could not be lent\n");
   }
 
@@ -357,6 +358,7 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
     try {
       parsed = JSON.parse(read.body.toString("utf8")) as { args?: unknown; stdin?: unknown };
     } catch {
+      // ignore: a body that is not JSON is a 400, and the body is not logged
       return text(res, 400, "error=the request is not json\n");
     }
     const args = parsed.args;
