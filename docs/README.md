@@ -103,5 +103,5 @@ are not maintained, and where they disagree with the docs above or with the code
 
 ## Assets
 
-`assets/polvo.svg` is the mascot used in the project README. It is one frame of the character
-engine in `packages/ui`.
+`assets/polvo.svg` animates Polvo and three helpers in the project README. Their silhouettes
+come from the character engine in `packages/character`.
