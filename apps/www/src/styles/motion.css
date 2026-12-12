@@ -12,29 +12,30 @@
       opacity 360ms ease-out;
     transition-delay: var(--beat, 0ms);
   }
+  /* Shorter beats for “From” and “to”. The last word settles at 1.62s. */
   .hero__deletion {
-    --beat: 65ms;
+    --beat: 180ms;
   }
   .hero__word:nth-child(3) {
-    --beat: 130ms;
+    --beat: 440ms;
   }
   .hero__addition .hero__word:first-child {
-    --beat: 210ms;
+    --beat: 600ms;
   }
   .hero__addition .hero__word:nth-child(2) {
-    --beat: 275ms;
+    --beat: 835ms;
   }
   .hero__addition .hero__word:last-child {
-    --beat: 340ms;
+    --beat: 1060ms;
   }
   .hero__in .pitch {
-    --beat: 240ms;
+    --beat: 450ms;
   }
   .hero__in .row {
-    --beat: 310ms;
+    --beat: 560ms;
   }
   .hero__demo {
-    --beat: 380ms;
+    --beat: 680ms;
     transform-origin: center top;
   }
 
@@ -53,11 +54,11 @@
     transform-origin: left;
     opacity: 0;
     transition:
-      transform 380ms var(--settle) var(--sweep, 65ms),
-      opacity 400ms ease-out calc(var(--sweep, 65ms) + 130ms);
+      transform 520ms var(--settle) var(--sweep, 180ms),
+      opacity 560ms ease-out calc(var(--sweep, 180ms) + 130ms);
   }
   .hero__addition {
-    --sweep: 210ms;
+    --sweep: 600ms;
   }
   @starting-style {
     :is(.hero__deletion, .hero__addition)::before {
