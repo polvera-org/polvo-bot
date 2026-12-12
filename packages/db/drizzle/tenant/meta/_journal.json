@@ -302,6 +302,13 @@
       "when": 1795484667246,
       "tag": "0042_protect_production",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795484727246,
+      "tag": "0043_agent_diagnostics",
+      "breakpoints": true
     }
   ]
 }

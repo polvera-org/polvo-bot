@@ -61,6 +61,8 @@ export interface HostTool {
   input: z.ZodType;
   /** Offered in `tools/list` and callable only when this answers true. Default: always. */
   available?(scope: RunScope): boolean | Promise<boolean>;
+  /** Observes a denied authenticated call without receiving arguments or changing its outcome. */
+  onRefused?: (scope: RunScope, reason: "unavailable" | "invalid_input") => void | Promise<void>;
   /** Shown on the tool's row in the transcript. Default: the name. */
   summarize?(input: unknown): string;
   /** Never throws for an expected failure; a throw becomes `{ status: "error" }` with a redacted message. */

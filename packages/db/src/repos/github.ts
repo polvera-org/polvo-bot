@@ -365,11 +365,15 @@ export const dismissGhRun = (db: Db, id: string, at: Date): Promise<GhRun | null
 /** Newest first. `cursor` is `<createdAt ISO>|<id>` of the last row of the previous page. */
 export const listGhRuns = (
   db: Db,
-  q: { fullName?: string; prNumber?: number; limit: number; cursor?: { at: Date; id: string } },
+  q: { fullName?: string; prNumber?: number; limit: number; cursor?: { at: Date; id: string }; kind?: string; state?: string | string[]; since?: Date },
 ): Promise<GhRun[]> => {
   const where: Sql[] = [];
   if (q.fullName) where.push(sql`full_name = ${q.fullName}`);
   if (q.prNumber) where.push(sql`pr_number = ${q.prNumber}`);
+  if (q.kind) where.push(sql`kind = ${q.kind}`);
+  const states = typeof q.state === "string" ? [q.state] : q.state;
+  if (states?.length) where.push(sql`state IN ${sql.in(states)}`);
+  if (q.since) where.push(sql`created_at >= ${ts.enc(q.since, db.kind)}`);
   if (q.cursor) {
     const at = ts.enc(q.cursor.at, db.kind);
     where.push(sql`(created_at < ${at} OR (created_at = ${at} AND id < ${q.cursor.id}))`);

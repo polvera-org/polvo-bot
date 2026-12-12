@@ -77,9 +77,9 @@ export async function addRunEgress(db: Db, counts: RunEgressCount[]): Promise<vo
 }
 
 /** One run's hosts, most connections first. */
-export async function listRunEgress(db: Db, runId: string): Promise<RunEgress[]> {
+export async function listRunEgress(db: Db, runId: string, limit?: number): Promise<RunEgress[]> {
   const rows = await db.all(
-    sql`SELECT * FROM run_egress WHERE run_id = ${runId} ORDER BY connects DESC, host, port`,
+    sql`SELECT * FROM run_egress WHERE run_id = ${runId} ORDER BY connects DESC, host, port${limit === undefined ? sql`` : sql` LIMIT ${limit}`}`,
   );
   return rows.map(toEgress);
 }

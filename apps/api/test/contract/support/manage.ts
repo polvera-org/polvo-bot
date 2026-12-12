@@ -70,6 +70,7 @@ export async function startManage(o: {
   callReaper?: ComposeOptions["callReaper"];
   /** What `search_web` and `ask_web` fetch with (a fake: never the real providers). */
   webFetch?: ComposeOptions["webFetch"];
+  updates?: ComposeOptions["updates"];
 }): Promise<Manage> {
   const db = await throwawayDb();
   const dataDir = tempDir();
@@ -106,6 +107,7 @@ export async function startManage(o: {
       ...(o.voicePlugin !== undefined ? { voicePlugin: o.voicePlugin } : {}),
       ...(o.callReaper ? { callReaper: o.callReaper } : {}),
       ...(o.webFetch ? { webFetch: o.webFetch } : {}),
+      ...(o.updates ? { updates: o.updates } : {}),
       engine: FAST_ENGINE,
       harnessProbe: () =>
         Promise.resolve([{ id: "claude", name: "Claude Code", installed: true, version: "0.0.0-fake", ready: true, hint: null }]),

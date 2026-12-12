@@ -297,6 +297,7 @@ export const {
   getMessage,
   getMessageByKey,
   listSessionMessages,
+  listDiagnosticMessages,
   listQueuedMessages,
   settleQueuedMessage,
   setMessageRun,
@@ -308,6 +309,8 @@ export type { MessageAppend, Message } from "./repos/messages.js";
 export const {
   createRun,
   getRun,
+  listRuns,
+  diagnosticUsageTotals,
   getRunByIdempotencyKey,
   getActiveRun,
   listSessionRuns,
@@ -333,6 +336,7 @@ export { runSpend } from "./repos/runs.js";
 export type {
   Grants,
   RunCreate,
+  RunListOptions,
   RunCreateResult,
   RunEventInsert,
   Run,
@@ -364,6 +368,7 @@ export const {
   getAutomationRun,
   lockAutomationRun,
   listAutomationRuns,
+  listRecentAutomationRuns,
   getLatestAutomationRun,
   listActiveAutomationRuns,
   startAutomationRun,

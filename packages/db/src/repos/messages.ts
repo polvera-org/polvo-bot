@@ -101,6 +101,18 @@ export async function listSessionMessages(db: Db, sessionId: string): Promise<Me
   return rows.map((r) => messageRow(r, db.kind));
 }
 
+/** Newest messages within the selected thread or standalone session. */
+export async function listDiagnosticMessages(
+  db: Db,
+  scope: { threadId: string } | { sessionId: string },
+  { beforeSeq, limit }: { beforeSeq?: number; limit: number },
+): Promise<Message[]> {
+  const selected = "threadId" in scope ? sql`thread_id = ${scope.threadId}` : sql`session_id = ${scope.sessionId}`;
+  const before = beforeSeq === undefined ? sql`` : sql`AND seq < ${beforeSeq}`;
+  const rows = await db.all(sql`SELECT * FROM messages WHERE ${selected} ${before} ORDER BY seq DESC LIMIT ${limit}`);
+  return rows.map((r) => messageRow(r, db.kind));
+}
+
 /** CHAT-13: messages waiting for the active run to end, oldest first. */
 export async function listQueuedMessages(db: Db, sessionId: string): Promise<Message[]> {
   const rows = await db.all(
