@@ -457,6 +457,12 @@ export const LOOP = {
   lede: "See how Ori turns the fix for ENG-128 into release notes and asks before publishing.",
 } as const;
 
+export const CREATOR_QUOTE = {
+  text: "“I had to leave the desk early for a family dinner and came back to 18 pull requests from polvo for me to review.”",
+  name: "Nicolas Leão",
+  role: "Polvo’s creator",
+} as const;
+
 export const BOARD = {
   heading: "Release board",
   demo: "Interactive demo",
