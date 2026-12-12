@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LOOP, TEAM } from "../src/content";
-import { loopLayout } from "../src/diagrams/LoopDiagram";
+import { BOARD, CONNECTIONS, TEAM } from "../src/content";
 import { orgLayout } from "../src/diagrams/OrgDiagram";
 import { ORG_ROUNDS, orgView } from "../src/diagrams/org-view";
 import { curve } from "../src/lib/geometry";
@@ -59,41 +58,11 @@ describe("the team picture", () => {
   });
 });
 
-describe("the loop", () => {
-  it("is research, planning, building, reviewing, learning, with you after planning and reviewing", () => {
-    const stages = LOOP.stages;
-    expect(stages.filter((s) => !s.gate).map((s) => s.label)).toEqual([
-      "Research",
-      "Planning",
-      "Building",
-      "Reviewing",
-      "Learning",
-    ]);
-    const gates = stages.flatMap((s, i) => (s.gate ? [i] : []));
-    expect(gates).toHaveLength(2);
-    expect(gates.map((i) => stages[i - 1]!.label)).toEqual(["Planning", "Reviewing"]);
-    for (const i of gates) {
-      expect(stages[i]!.label).toBe("You confirm");
-      expect(stages[i]!.state).toBe("needs");
+describe("board assignments", () => {
+  it("uses bundled specialists for every issue and handoff", () => {
+    const agents = CONNECTIONS.agents.map((agent) => agent.name);
+    for (const name of [...BOARD.owners, ...BOARD.tasks.map((task) => task.owner)]) {
+      expect(agents).toContain(name);
     }
-    for (const stage of stages) if (!stage.gate) expect(stage.icon).toBeDefined();
-  });
-
-  it.each([280, 328, 440, 720])("keeps every step inside the ring's box at %i px", (width) => {
-    const l = loopLayout(width, LOOP.stages.length);
-    expect(l.size).toBeLessThanOrEqual(Math.max(280, width));
-    expect(l.points).toHaveLength(LOOP.stages.length);
-    /* the first step is at the top, and the loop runs clockwise */
-    expect(l.points[0]!.x).toBeCloseTo(l.cx);
-    expect(l.points[0]!.y).toBeCloseTo(l.cy - l.radius);
-    expect(l.points[1]!.x).toBeGreaterThan(l.cx);
-    for (const point of l.points) {
-      expect(point.x - l.node / 2).toBeGreaterThanOrEqual(0);
-      expect(point.x + l.node / 2).toBeLessThanOrEqual(l.size);
-      expect(point.y - l.node / 2).toBeGreaterThanOrEqual(0);
-      expect(point.y + l.node / 2 + 20).toBeLessThanOrEqual(l.height);
-    }
-    /* Ori fits in the middle with room to spare */
-    expect(l.polvo).toBeLessThan(2 * l.radius - l.node - 40);
   });
 });

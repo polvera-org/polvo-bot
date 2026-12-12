@@ -2,4 +2,5 @@
 section: Look
 issues: [578]
 ---
-**The homepage opens on a decision.** Try an approval in the demo, explore how agents share work and see where spending limits apply.
+
+**Follow an issue from backlog to approval on the homepage.** Watch agents hand off a code change, try the interactive review and explore the chat demo.

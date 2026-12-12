@@ -62,7 +62,7 @@
 .chapter > .block:not(:last-child) {
   padding-bottom: clamp(44px, 6vw, 88px);
 }
-.polvo-home :is(#loop, #connections, .closing) {
+.polvo-home :is(#connections, .closing) {
   background-color: var(--polvo-surface);
 }
 .polvo-home #connections {
