@@ -55,7 +55,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "In this demo, Ori coordinates a release and asks before publishing. Usage rings, file handoffs and the diagram code view are coming soon.",
+    "In this demo, Ori coordinates a release and asks before publishing. Usage rings, file handoffs and the diagram code view are not in the app yet.",
   beats: [
     { label: "You ask", from: "typing" },
     { label: "Ori plans", from: "plan" },
