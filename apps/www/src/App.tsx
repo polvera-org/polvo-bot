@@ -5,7 +5,7 @@
 import { PolvoMotion, ThemeProvider } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
-import { CONTROLS } from "./content";
+import { CONTROLS, SHOW_FAQ } from "./content";
 import { usePageReveals } from "./lib/hooks";
 import { prefersReducedMotion, usePageTheme } from "./lib/theme";
 import { Footer } from "./page/Footer";
@@ -54,7 +54,7 @@ export function App() {
               <Phone />
             </div>
             <Yours />
-            <Questions />
+            {SHOW_FAQ && <Questions />}
             <Closing />
           </main>
           <Footer />
