@@ -111,6 +111,20 @@ describe("the diagrams", () => {
     playUntil(loop, "research");
     expect(loop.querySelector(".is-passed")).toBeNull();
   });
+
+  it("holds a selected stage until the visitor resumes the loop", () => {
+    fakeClock();
+    const { container } = render(<App />);
+    const loop = scene(container, ".loop");
+    const stage = content.LOOP.stages[2]!;
+    const control = within(loop).getByRole("button", { name: stage.label + ". " + stage.text });
+    fireEvent.click(control);
+    advance(10);
+    expect(loop.dataset.step).toBe(stage.id);
+    fireEvent.click(control);
+    expect(control).toHaveAttribute("aria-pressed", "false");
+    playUntil(loop, "building");
+  });
 });
 
 describe("phone and connections", () => {
@@ -176,18 +190,5 @@ describe("phone and connections", () => {
     fireEvent.click(within(market).getByRole("radio", { name: /^Skills/ }));
     expect(list("skills")).not.toHaveAttribute("inert");
     expect(within(list("skills")).getByText(c.skillsMore)).toBeInTheDocument();
-  });
-  it("holds a selected stage until the visitor resumes the loop", () => {
-    fakeClock();
-    const { container } = render(<App />);
-    const loop = scene(container, ".loop");
-    const stage = content.LOOP.stages[2]!;
-    const control = within(loop).getByRole("button", { name: stage.label });
-    fireEvent.click(control);
-    advance(10);
-    expect(loop.dataset.step).toBe(stage.id);
-    fireEvent.click(control);
-    expect(control).toHaveAttribute("aria-pressed", "false");
-    playUntil(loop, "building");
   });
 });
