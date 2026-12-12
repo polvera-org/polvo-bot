@@ -15,8 +15,9 @@
   max-width: 1000px;
   /* one height for every place and chat, so nothing moves when you open another */
   height: var(--demo-h);
-  border: 1px solid var(--polvo-border-strong);
-  border-radius: 22px;
+  border: 1px solid var(--polvo-border);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px -16px color-mix(in srgb, var(--polvo-ink) 18%, transparent);
   cursor: auto;
 }
 .demo__side,
@@ -254,10 +255,10 @@
 }
 /* the lines of the agent under the pointer: thicker, same colour; work on a line is thickest */
 .chart .org__curve[data-lit] {
-  stroke-width: 4.5;
+  stroke-width: 2;
 }
 .chart .org__curve.is-busy {
-  stroke-width: 5.5;
+  stroke-width: 2.5;
 }
 /* one agent: its octopus, its name and one status word, all of it the target */
 .chart__agent {

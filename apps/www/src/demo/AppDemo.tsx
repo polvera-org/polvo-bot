@@ -7,7 +7,7 @@
  * of the finished job. It can also be used: its frame is in shell.tsx.
  */
 import { Button, TypingDots, usePolvoMotion } from "@polvo/ui";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { CastId } from "../cast";
 import { DEMO, DEMO_STEPS, type DemoStepId, type PlaceId } from "../content";
@@ -290,21 +290,21 @@ function Hint({
  * it is yours: the job stops at the approval, which you can answer, and the places and chats open
  * as you press them. "Play the job again" hands it back to the script.
  */
-export function AppDemo({ onStep }: { onStep?: (step: DemoStepId) => void }) {
+export function AppDemo() {
   const motion = usePolvoMotion();
   const [ref, inView] = useInView<HTMLElement>();
   const [taken, setTaken] = useState<Taken | null>(null);
-  const at = useScript(DEMO_STEPS, motion && inView && !taken);
+  const at = useScript(
+    DEMO_STEPS,
+    motion && inView && !taken,
+    DEMO_STEPS.findIndex((step) => step.id === "ask"),
+  );
   /* with motion off, the picture is the finished job */
   const step = DEMO_STEPS[motion ? at.index : DEMO_STEPS.length - 1]!;
   const shown: DemoStepId = taken ? takenStep(taken.answer) : step.id;
   const view = taken ? takenView(taken.answer) : demoView(step.id);
   const typed = useTyped(DEMO.you, view.typing, step.seconds * 0.85, at.round);
   const live = taken !== null;
-
-  useEffect(() => {
-    onStep?.(shown);
-  }, [onStep, shown]);
 
   /* what is open: yours once you have taken over; until then the script picks the place (the
      overview first, the chat when you ask and when you are asked). A still picture is the chat. */

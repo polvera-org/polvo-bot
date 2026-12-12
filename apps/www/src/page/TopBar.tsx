@@ -1,4 +1,5 @@
-import { IconButton, PolvoIcon, PolvoWordmark } from "@polvo/ui";
+import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
+import { IconButton, Popover, PolvoIcon, PolvoWordmark } from "@polvo/ui";
 
 import { CONTROLS, NAV_LINKS } from "../content";
 import { Icon } from "../lib/icons";
@@ -21,8 +22,8 @@ export function TopBar({
   return (
     <header className="top">
       <a className="brand" href="#top" aria-label={CONTROLS.home}>
-        <PolvoIcon size={40} bare label="" />
-        <PolvoWordmark height={22} label="" />
+        <PolvoIcon size={32} bare label="" />
+        <PolvoWordmark height={19} label="" />
       </a>
       <nav className="top__nav" aria-label="Sections">
         {NAV_LINKS.map((link) => (
@@ -42,6 +43,31 @@ export function TopBar({
         <span className="top__open">
           <JoinWaitlist section="top" size="sm" />
         </span>
+        <div className="top__mobile">
+          <Popover
+            placement="bottom-end"
+            aria-label="Sections"
+            trigger={(props) => (
+              <IconButton
+                {...props}
+                size="sm"
+                aria-label="Open navigation"
+                icon={<ListIcon size={20} />}
+              />
+            )}
+          >
+            {({ close }) => (
+              <nav className="mobile-links" aria-label="Sections">
+                {NAV_LINKS.map((link) => (
+                  <a key={link.href} href={link.href} onClick={close}>
+                    {link.label}
+                  </a>
+                ))}
+                <JoinWaitlist section="top" size="sm" />
+              </nav>
+            )}
+          </Popover>
+        </div>
       </div>
     </header>
   );

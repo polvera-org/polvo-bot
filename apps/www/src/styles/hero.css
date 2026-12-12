@@ -1,56 +1,50 @@
-/* The first fold (page/Hero.tsx): Polvo, the sentence, the name. */
-
-/* ------------------------------------------------------------------ */
-/* The first fold: Polvo, one sentence, and the app at work under it   */
-/* ------------------------------------------------------------------ */
-/* kept short on purpose: the top half of the app has to fit in the first fold under it */
 .hero {
-  padding-block: clamp(8px, 2vw, 20px) clamp(56px, 9vw, 104px);
+  padding-block: clamp(52px, 6vw, 92px) clamp(56px, 8vw, 112px);
 }
 .hero__in {
   display: grid;
-  gap: 10px;
+  gap: 18px;
   justify-items: center;
   text-align: center;
 }
-.hero__polvo {
-  width: clamp(132px, 20vw, 172px);
-  height: clamp(132px, 20vw, 172px);
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.hero__hello {
-  font-size: clamp(44px, 8vw, 80px);
-  line-height: 1;
-  letter-spacing: -0.04em;
-  font-weight: 800;
-}
-.hero__hello .w {
-  opacity: 0.14;
-  transform: translateY(6px);
-}
-.hero__hello .w.is-on {
-  opacity: 1;
-  transform: none;
-}
-/* the name, underlined in sky: the line is the accent, the word stays ink */
-.hero__hello .u {
-  text-decoration-line: underline;
-  text-decoration-color: var(--polvo-sky);
-  text-decoration-thickness: 0.1em;
-  text-underline-offset: 0.12em;
-  text-decoration-skip-ink: none;
+.polvo-home .hero h1 {
+  font-size: clamp(42px, 6.25vw, 64px);
+  line-height: 1.04;
+  letter-spacing: -0.035em;
 }
 .pitch {
-  max-width: 46ch;
-  font-size: clamp(18px, 2vw, 21px);
-  line-height: 1.4;
-  font-weight: 500;
+  max-width: 48ch;
+  font-size: clamp(17px, 1.6vw, 20px);
+  line-height: 1.5;
+  color: var(--polvo-text-muted);
+  text-wrap: balance;
 }
 .hero__in .row {
-  margin-top: 6px;
+  margin-top: 10px;
+  gap: 8px;
 }
 .hero__demo {
-  margin-top: clamp(20px, 3vw, 28px);
+  margin-top: clamp(40px, 4.5vw, 72px);
+  font-family: var(--polvo-font-sans);
+  letter-spacing: normal;
+}
+@media (max-width: 480px) {
+  .hero__in a.polvo-button {
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+}
+.demo .beats li {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.demo .beats li.is-on {
+  color: var(--polvo-text);
+  background: transparent;
+  border-color: var(--polvo-sky);
+}
+@media (max-width: 600px) {
+  .demo .beats {
+    display: none;
+  }
 }

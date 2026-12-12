@@ -65,3 +65,27 @@
     display: none;
   }
 }
+
+.top__mobile {
+  display: none;
+}
+@media (max-width: 959px) {
+  .top__mobile {
+    display: block;
+  }
+}
+.mobile-links {
+  display: grid;
+  min-width: 180px;
+  gap: 4px;
+  padding: 8px;
+}
+.mobile-links a:not(.polvo-button) {
+  padding: 12px;
+  color: var(--polvo-text);
+  text-decoration: none;
+  border-radius: 8px;
+}
+.mobile-links a:not(.polvo-button):hover {
+  background: var(--polvo-surface-2);
+}

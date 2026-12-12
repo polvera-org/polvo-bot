@@ -57,8 +57,8 @@ export function useInView<T extends Element>(): [RefObject<T | null>, boolean] {
  * Walks a script: each step is held for its own length, then the next one, round and round.
  * While `running` is false it stays where it is, and picks up from there.
  */
-export function useScript(steps: readonly ScriptStep[], running: boolean): ScriptAt {
-  const [at, setAt] = useState<ScriptAt>(SCRIPT_START);
+export function useScript(steps: readonly ScriptStep[], running: boolean, start = 0): ScriptAt {
+  const [at, setAt] = useState<ScriptAt>({ ...SCRIPT_START, index: start });
   useEffect(() => {
     const step = steps[at.index];
     if (!running || !step) return;

@@ -10,8 +10,7 @@
   transition: none !important;
   animation: none !important;
 }
-.no-motion .reveal,
-.no-motion .w {
+.no-motion .reveal {
   opacity: 1;
   transform: none;
 }
