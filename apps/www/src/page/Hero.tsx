@@ -2,7 +2,7 @@ import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 
 import { HERO, JOIN } from "../content";
-import { AppDemo } from "../demo/AppDemo";
+import { WorkBoard } from "../diagrams/WorkBoard";
 import { waitlistHref } from "../waitlist/capture";
 
 import { LinkButton } from "./parts";
@@ -23,7 +23,7 @@ export function Hero() {
         </div>
       </div>
       <div className="wrap hero__demo">
-        <AppDemo />
+        <WorkBoard />
       </div>
     </section>
   );

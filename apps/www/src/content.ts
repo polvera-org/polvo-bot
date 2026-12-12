@@ -6,8 +6,6 @@
  * rely on (approvals, limits, "yours") is in plain third person. Words inside a mock are the
  * app's own words wherever the app has them. Anything that does not exist yet is marked "Soon".
  */
-import type { PolvoExpression } from "@polvo/ui";
-
 import type { IconName } from "./lib/icons";
 
 /**
@@ -34,15 +32,15 @@ export const OPEN_APP = {
 } as const;
 
 export const NAV_LINKS = [
-  { label: "Product", href: "#team" },
+  { label: "Product", href: "#board" },
   { label: "How it works", href: "#loop" },
   { label: "FAQ", href: "#faq" },
 ] as const;
 
 export const HERO = {
-  heading: "Your own team of AI agents.",
+  heading: "From backlog to tested pull requests.",
   pitch:
-    "One chat. A team of agents working together in isolated environments, under your control.",
+    "Polvo works through your queue in isolated environments. Agents write code, run tests and review each other’s changes. You decide what ships.",
   secondary: { label: "See how it works", href: "#loop" },
 } as const;
 
@@ -507,90 +505,52 @@ export const OK = {
 /* The loop                                                            */
 /* ------------------------------------------------------------------ */
 
-export type LoopIcon = "research" | "plan" | "build" | "review" | "learn";
+export const LOOP = {
+  eyebrow: "Inside the workspace",
+  heading: "Follow every handoff in one chat.",
+  lede: "See what each agent did, inspect the result and approve the next action without chasing status updates.",
+} as const;
 
-export interface LoopStage {
-  id: string;
-  label: string;
-  text: string;
-  /** A gate is a place where nothing moves until the owner says yes. */
-  gate: boolean;
-  icon?: LoopIcon;
-  /** What Polvo shows while the loop is at this stage. */
-  state: PolvoExpression;
-}
-
-export const LOOP: {
-  eyebrow: string;
-  heading: string;
-  lede: string;
-  gateWaiting: string;
-  caption: string;
-  stages: readonly LoopStage[];
-} = {
-  eyebrow: "How a job runs",
-  heading: "From a request to a result.",
-  lede: "Review the plan before work starts and the result before it goes live.",
-  gateWaiting: "Waiting for you",
-  caption:
-    "A loop of five steps: research, planning, building, reviewing, learning. You confirm twice: after planning and after reviewing.",
-  stages: [
+export const BOARD = {
+  heading: "Release board",
+  demo: "Interactive demo",
+  columns: ["Backlog", "In progress", "Code review", "Your approval"],
+  issue: "Fix duplicate webhook delivery",
+  updates: [
+    "Ori, your lead agent, picked up #128 from the queue.",
+    "Ori assigned #128 to Ayan to reproduce the bug.",
+    "Ayan fixed the retry logic. Ori asked Vero to review the diff.",
+    "Vero checked the diff. All 18 tests passed on #128.",
+    "You approved #128. Ori recorded your decision.",
+  ],
+  action: ["Assign issue", "Run tests", "Review diff", "Approve #128", "Replay"],
+  owners: ["Iza", "Ayan", "Vero", "Vero", "Vero"],
+  status: ["Plan ready", "Writing tests", "Checking diff", "18 tests passed", "Approved"],
+  tasks: [
+    { id: 131, title: "Add CSV export for invoices", owner: "Iza", status: "Scoping", column: 0 },
     {
-      id: "research",
-      label: "Research",
-      text: "Mila looks things up and says where each fact came from.",
-      gate: false,
-      icon: "research",
-      state: "working",
+      id: 130,
+      title: "Trace slow dashboard queries",
+      owner: "Mila",
+      status: "Investigating",
+      column: 1,
     },
     {
-      id: "planning",
-      label: "Planning",
-      text: "Iza breaks the goal into small steps and says what comes first.",
-      gate: false,
-      icon: "plan",
-      state: "thinking",
+      id: 126,
+      title: "Cache workspace settings",
+      owner: "Vero",
+      status: "Checking tests",
+      column: 2,
     },
     {
-      id: "confirm-plan",
-      label: "You confirm",
-      text: "You read the plan and say yes, or change it.",
-      gate: true,
-      state: "needs",
-    },
-    {
-      id: "building",
-      label: "Building",
-      text: "The right agent does the work: Pixel a page, Pena the words, Ayan the code.",
-      gate: false,
-      icon: "build",
-      state: "working",
-    },
-    {
-      id: "reviewing",
-      label: "Reviewing",
-      text: "Vero checks a change and says plainly what is wrong.",
-      gate: false,
-      icon: "review",
-      state: "thinking",
-    },
-    {
-      id: "confirm-result",
-      label: "You confirm",
-      text: "Publishing, sending and pull requests wait for your OK.",
-      gate: true,
-      state: "needs",
-    },
-    {
-      id: "learning",
-      label: "Learning",
-      text: "Agents keep notes on what they learned and reread them next time.",
-      gate: false,
-      icon: "learn",
-      state: "happy",
+      id: 125,
+      title: "Add keyboard shortcuts",
+      owner: "Ayan",
+      status: "12 tests passed",
+      column: 3,
     },
   ],
-};
+} as const;
 
 /* ------------------------------------------------------------------ */
 /* Receipts and limits                                                 */

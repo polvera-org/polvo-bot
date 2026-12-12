@@ -75,55 +75,32 @@ describe("the diagrams", () => {
     ]);
   });
 
-  it("draws the loop with a gate for you after planning and after reviewing", () => {
+  it("hands an issue from planning to coding to review and stops for approval", () => {
     fakeClock();
     const { container } = render(<App />);
-    const loop = scene(container, ".loop");
-    const nodes = [...loop.querySelectorAll<HTMLElement>(".loop__node")];
-    expect(nodes.map((n) => n.textContent)).toEqual(content.LOOP.stages.map((s) => s.label));
-    const gates = nodes.filter((n) => n.classList.contains("loop__node--gate"));
-    expect(gates).toHaveLength(2);
-    /* your face is at each gate, and nowhere else on the ring */
-    expect(loop.querySelectorAll(".loop__nodes .you-dot")).toHaveLength(2);
-    for (const gate of gates) expect(gate.querySelector(".you-dot")).not.toBeNull();
-
-    /* every step is also written out, in order, for anyone not watching the ring */
-    const items = [...loop.querySelectorAll<HTMLElement>(".loop__list li")];
-    expect(items.map((li) => li.querySelector("h3")!.textContent)).toEqual(
-      content.LOOP.stages.map((s) => s.label),
-    );
-    for (const stage of content.LOOP.stages) {
-      expect(within(loop).getByText(stage.text)).toBeInTheDocument();
+    const board = scene(container, "#board");
+    const task = scene(board, '[data-ticket="128"]');
+    for (const [i, owner] of content.BOARD.owners.entries()) {
+      expect(task).toHaveTextContent(owner);
+      expect(task).toHaveAttribute("data-lane", String(Math.min(i, 3)));
+      if (i < 3) advance(4);
+      if (i === 3) {
+        advance(30);
+        fireEvent.click(within(board).getByRole("button", { name: "Approve #128" }));
+      }
     }
-    expect(items.filter((li) => li.classList.contains("is-gate"))).toHaveLength(2);
-
-    /* it waits at the first gate, in words, then carries on with the gate ticked */
-    playUntil(loop, "confirm-plan");
-    expect(within(loop).getByText(content.LOOP.gateWaiting)).toBeInTheDocument();
-    expect(gates[0]).toHaveClass("is-on");
-    expect(gates[0]).not.toHaveClass("is-passed");
-    playUntil(loop, "building");
-    expect(gates[0]).toHaveClass("is-passed");
-    expect(gates[1]).not.toHaveClass("is-passed");
-    expect(within(loop).queryByText(content.LOOP.gateWaiting)).toBeNull();
-    playUntil(loop, "learning");
-    expect(gates[1]).toHaveClass("is-passed");
-    playUntil(loop, "research");
-    expect(loop.querySelector(".is-passed")).toBeNull();
+    expect(task).toHaveTextContent("Approved");
+    fireEvent.click(within(board).getByRole("button", { name: "Replay" }));
+    expect(task).toHaveAttribute("data-lane", "0");
   });
-
-  it("holds a selected stage until the visitor resumes the loop", () => {
+  it("lets you step through the board with motion paused", () => {
     fakeClock();
     const { container } = render(<App />);
-    const loop = scene(container, ".loop");
-    const stage = content.LOOP.stages[2]!;
-    const control = within(loop).getByRole("button", { name: stage.label + ". " + stage.text });
-    fireEvent.click(control);
-    advance(10);
-    expect(loop.dataset.step).toBe(stage.id);
-    fireEvent.click(control);
-    expect(control).toHaveAttribute("aria-pressed", "false");
-    playUntil(loop, "building");
+    fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
+    const board = scene(container, "#board");
+    advance(15);
+    fireEvent.click(within(board).getByRole("button", { name: "Assign issue" }));
+    expect(scene(board, '[data-ticket="128"]')).toHaveTextContent("Ayan");
   });
 });
 

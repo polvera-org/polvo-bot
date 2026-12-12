@@ -18,7 +18,7 @@ import {
   TEAM,
   YOURS,
 } from "../content";
-import { LoopDiagram } from "../diagrams/LoopDiagram";
+import { AppDemo } from "../demo/AppDemo";
 import { OrgDiagram } from "../diagrams/OrgDiagram";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
@@ -78,10 +78,9 @@ export function Loop() {
           lede={LOOP.lede}
           center
         />
-        <Reveal>
-          <LoopDiagram />
-        </Reveal>
-        <p className="mock-cap mock-cap--center">{LOOP.caption}</p>
+        <div className="workspace-demo">
+          <AppDemo />
+        </div>
       </div>
     </section>
   );
