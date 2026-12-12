@@ -1,0 +1,54 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter-tight";
+
+.polvo-home {
+  --polvo-radius-button: 9px;
+  --polvo-radius-card: 12px;
+}
+.polvo-home body {
+  font-family: "Inter Variable", var(--polvo-font-sans);
+  letter-spacing: -0.015em;
+}
+.polvo-home :is(h1, h2, h3) {
+  font-family: "Inter Tight Variable", var(--polvo-font-sans);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.polvo-home h2 {
+  font-size: clamp(32px, 4vw, 46px);
+}
+.polvo-home .wrap {
+  width: min(1160px, 100% - clamp(36px, 9vw, 128px));
+}
+.polvo-home .top {
+  padding-inline: max(4.5vw, (100% - 1160px) / 2);
+  min-height: 68px;
+  gap: clamp(8px, 2vw, 32px);
+}
+.polvo-home .top__nav a {
+  font-weight: 500;
+  border-radius: 8px;
+}
+.polvo-home a.polvo-button {
+  border-radius: 9px;
+  font: 600 14px "Inter Variable", var(--polvo-font-sans);
+  letter-spacing: -0.015em;
+}
+.polvo-home .eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+.polvo-home .block-head {
+  gap: 16px;
+}
+.polvo-home .lede {
+  line-height: 1.6;
+  font-size: clamp(16px, 1.4vw, 18px);
+}
+.polvo-home .polvo-site-faq__question {
+  font-weight: 550;
+  padding-block: 20px;
+}
+.polvo-home .polvo-site-faq__question::after {
+  top: 16px;
+}

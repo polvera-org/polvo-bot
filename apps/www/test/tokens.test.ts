@@ -133,6 +133,8 @@ describe("direction A tokens", () => {
   for (const [theme, vars] of [
     ["light", LIGHT_VARS],
     ["dark", DARK_VARS],
+    ["homepage light", { ...LIGHT_VARS, ...declarations(":root.polvo-home") }],
+    ["homepage dark", { ...DARK_VARS, ...declarations(':root.polvo-home[data-theme="dark"]') }],
   ] as const) {
     it.each(PAIRS)(`${theme}: %s holds its contrast`, (_what, fg, bg, kind) => {
       const ratio = contrast(color(vars, fg), color(vars, bg));
