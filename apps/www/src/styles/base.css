@@ -180,20 +180,6 @@ html.polvo-a:has(.no-motion) {
   }
 }
 
-/* Polvo in one state, and the line it says */
-.says {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-.says__line {
-  max-width: 22ch;
-  font-size: 19px;
-  line-height: 1.3;
-  font-weight: 700;
-}
-
 /* you, wherever you appear in a diagram: a small ink disc */
 .you-dot {
   display: grid;

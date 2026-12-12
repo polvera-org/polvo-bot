@@ -46,16 +46,22 @@ export function App() {
           <TopBar theme={theme} onTheme={setTheme} playing={playing} onPlaying={setPlaying} />
           <main id="main">
             <Hero />
-            <Team />
-            <Ok />
             <Loop />
-            <Phone />
-            <Connections />
-            <Bill />
-            <Yours />
-            <Routines />
-            <Start />
-            <Limits />
+            <Team />
+            <div className="chapter">
+              <Ok />
+              <Bill />
+            </div>
+            <div className="chapter">
+              <Connections />
+              <Routines />
+              <Phone />
+            </div>
+            <div className="chapter">
+              <Yours />
+              <Start />
+              <Limits />
+            </div>
             <Questions />
             <Closing />
           </main>

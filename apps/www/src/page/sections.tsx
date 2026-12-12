@@ -1,9 +1,4 @@
-/*
- * The sections of the landing page, top to bottom; the first fold is Hero.tsx. They alternate on
- * purpose, so no two in a row read the same way: type with a living Polvo, the app playing, a
- * diagram, still screens, a diagram, a phone, a printed list, and so on. Every word is in
- * content.ts.
- */
+/* Homepage sections. Copy lives in content.ts. */
 import { FAQ } from "@polvo/ui";
 
 import { CAST_SEEDS } from "../cast";
@@ -37,7 +32,7 @@ import {
   RoutineMock,
 } from "../scenes/stills";
 
-import { Head, JoinWaitlist, OpenApp, Reveal, Says } from "./parts";
+import { Head, JoinWaitlist, OpenApp, Reveal } from "./parts";
 
 export function Team() {
   return (
@@ -62,7 +57,6 @@ export function Ok() {
   return (
     <section id="ok" className="block" aria-labelledby="ok-heading">
       <div className="wrap">
-        <Says state={OK.state} label={OK.stateLabel} says={OK.says} />
         <Head id="ok-heading" eyebrow={OK.eyebrow} heading={OK.heading} body={OK.body} />
         <Reveal className="mocks">
           <ApprovalMock />
@@ -133,7 +127,6 @@ export function Bill() {
   return (
     <section id="bill" className="block" aria-labelledby="bill-heading">
       <div className="wrap">
-        <Says state={BILL.state} label={BILL.stateLabel} says={BILL.says} />
         <Head id="bill-heading" eyebrow={BILL.eyebrow} heading={BILL.heading} body={BILL.body} />
         <Reveal className="mocks">
           <ReceiptMock />
@@ -175,7 +168,6 @@ export function Routines() {
     <section id="routines" className="block" aria-labelledby="routines-heading">
       <div className="wrap split split--mock">
         <div>
-          <Says state={ROUTINES.state} label={ROUTINES.stateLabel} says={ROUTINES.says} />
           <Head
             id="routines-heading"
             eyebrow={ROUTINES.eyebrow}
@@ -224,21 +216,12 @@ export function Limits() {
   return (
     <section id="limits" className="block" aria-labelledby="limits-heading">
       <div className="wrap">
-        <div className="aside-head">
-          <Character
-            seed={CAST_SEEDS.polvo}
-            size={120}
-            expression="failed"
-            label="Polvo, couldn't finish"
-          />
-          <header className="block-head">
-            <p className="eyebrow">{LIMITS.eyebrow}</p>
-            <h2 id="limits-heading">{LIMITS.heading}</h2>
-            <p className="lede">
-              <span className="quote">“{LIMITS.says}”</span> {LIMITS.lede}
-            </p>
-          </header>
-        </div>
+        <Head
+          id="limits-heading"
+          eyebrow={LIMITS.eyebrow}
+          heading={LIMITS.heading}
+          lede={LIMITS.lede}
+        />
         <Reveal>
           <ul className="points points--wide">
             {LIMITS.items.map((item) => (
@@ -269,9 +252,8 @@ export function Closing() {
   return (
     <section className="block closing" aria-labelledby="closing-heading">
       <div className="wrap closing__in">
-        <Character seed={CAST_SEEDS.polvo} size={168} expression="happy" label="Polvo, happy" />
+        <Character seed={CAST_SEEDS.polvo} size={72} expression="happy" label="Polvo, happy" />
         <div className="closing__copy">
-          <p className="quote">“{CLOSING.says}”</p>
           <h2 id="closing-heading">{CLOSING.heading}</h2>
           <p className="lede">{CLOSING.text}</p>
           <div className="row">

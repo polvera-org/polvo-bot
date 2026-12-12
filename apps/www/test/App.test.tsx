@@ -45,15 +45,13 @@ describe("landing page", () => {
     expect(container.textContent).not.toMatch(/in development|not released|isn.t released/i);
   });
 
-  it("gives Polvo a state and a line where it speaks", () => {
+  it("keeps decisions free of decorative characters and explains isolation", () => {
     const { container } = render(<App />);
-    const spoken = [...container.querySelectorAll<HTMLElement>(".says")];
-    expect(spoken.map((s) => s.dataset.state)).toEqual(["needs", "done", "talking"]);
+    expect(
+      container.querySelector("#ok .polvo-agent-character, #bill .polvo-agent-character"),
+    ).toBeNull();
+    expect(screen.getByText(/On supported servers, Sandcrab/)).toBeVisible();
     for (const section of [content.OK, content.BILL, content.ROUTINES]) {
-      /* the state is in the drawing, in its name, and in words next to it */
-      const polvo = screen.getByRole("img", { name: `Polvo, ${section.stateLabel.toLowerCase()}` });
-      expect(polvo).toHaveAttribute("data-expression", section.state);
-      expect(screen.getByText(`“${section.says}”`)).toBeInTheDocument();
       for (const text of section.body) expect(screen.getByText(text)).toBeInTheDocument();
     }
   });

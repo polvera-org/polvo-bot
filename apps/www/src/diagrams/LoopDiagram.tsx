@@ -4,8 +4,8 @@
  *
  * With motion off it is a still picture: every line and every label, nothing travelling.
  */
-import { usePolvoMotion } from "@polvo/ui";
-import type { CSSProperties } from "react";
+import { Button, usePolvoMotion } from "@polvo/ui";
+import { useState, type CSSProperties } from "react";
 
 import { CAST_SEEDS } from "../cast";
 import { Character } from "../Character";
@@ -63,14 +63,15 @@ export function LoopDiagram() {
   const motion = usePolvoMotion();
   const [viewRef, inView] = useInView<HTMLDivElement>();
   const [boxRef, width] = useWidth<HTMLDivElement>(FALLBACK_WIDTH);
-  const at = useScript(LOOP_STEPS, motion && inView);
+  const [selected, select] = useState<number | null>(null);
+  const at = useScript(LOOP_STEPS, motion && inView && selected === null);
   const stages = LOOP.stages;
   const count = stages.length;
   /* with motion off no step is "now": the picture shows the whole loop at rest */
-  const active = motion ? at.index : -1;
+  const active = selected ?? (motion ? at.index : -1);
   const now = active >= 0 ? stages[active] : undefined;
   const l = loopLayout(width, count);
-  const turn = ((at.round * count + at.index) * 360) / count;
+  const turn = ((at.round * count + active) * 360) / count;
   const frame = { "--node": `${l.node}px` } as CSSProperties;
 
   return (
@@ -169,12 +170,19 @@ export function LoopDiagram() {
             className={[stage.gate && "is-gate", i === active && "is-on"].filter(Boolean).join(" ")}
           >
             <h3>
-              {stage.gate ? (
-                <span className="gate-mark">
-                  <Icon name="alert" size={13} />
-                </span>
-              ) : null}
-              {stage.label}
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={selected === i}
+                onClick={() => select(selected === i ? null : i)}
+              >
+                {stage.gate ? (
+                  <span className="gate-mark">
+                    <Icon name="alert" size={13} />
+                  </span>
+                ) : null}
+                {stage.label}
+              </Button>
             </h3>
             <p>{stage.text}</p>
           </li>

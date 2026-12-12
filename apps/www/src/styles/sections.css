@@ -162,17 +162,6 @@
   font-family: var(--polvo-font-mono);
   font-size: 12px;
 }
-.aside-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 36px;
-  margin-bottom: clamp(24px, 4vw, 40px);
-}
-.aside-head .block-head {
-  flex: 1 1 28ch;
-  margin-bottom: 0;
-}
 .closing__in {
   display: flex;
   flex-wrap: wrap;

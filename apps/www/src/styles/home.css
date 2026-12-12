@@ -31,7 +31,9 @@
 }
 .polvo-home a.polvo-button {
   border-radius: 9px;
-  font: 600 14px "Inter Variable", var(--polvo-font-sans);
+  font:
+    600 14px "Inter Variable",
+    var(--polvo-font-sans);
   letter-spacing: -0.015em;
 }
 .polvo-home .eyebrow {
@@ -51,4 +53,32 @@
 }
 .polvo-home .polvo-site-faq__question::after {
   top: 16px;
+}
+
+.chapter > .block + .block {
+  padding-top: 0;
+  border-top: 0;
+}
+.chapter > .block:not(:last-child) {
+  padding-bottom: clamp(44px, 6vw, 88px);
+}
+.polvo-home :is(#loop, #connections, .closing) {
+  background-color: var(--polvo-surface);
+}
+.polvo-home #connections {
+  border-bottom: 1px solid var(--polvo-border);
+  margin-bottom: clamp(56px, 8vw, 96px);
+}
+.polvo-home .closing__in {
+  flex-direction: column;
+  text-align: center;
+}
+.polvo-home .closing__copy {
+  flex: none;
+  justify-items: center;
+  gap: 20px;
+}
+.polvo-home .mock-fig:not(.demo) {
+  font-family: var(--polvo-font-sans);
+  letter-spacing: normal;
 }
