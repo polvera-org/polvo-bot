@@ -54,7 +54,7 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
         throw err;
       }
       opened.add(space.id);
-      if (degraded.delete(space.id)) log.info({ space: space.slug }, "space opened on retry");
+      if (degraded.delete(space.id)) log.info({ spaceId: space.id, space: space.slug }, "space opened on retry");
     })().finally(() => opening.delete(space.id));
     opening.set(space.id, p);
     return p;
@@ -78,7 +78,7 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
           await open(space);
         } catch (err) {
           degraded.set(space.id, { space, error: errorMessage(err), since: new Date().toISOString() });
-          log.error({ err, space: space.slug }, "space failed to open at boot: degraded, retried on its next request");
+          log.error({ err, spaceId: space.id, space: space.slug }, "space failed to open at boot: degraded, retried on its next request");
         }
       }
     },
@@ -91,7 +91,7 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
       } catch (err) {
         const d = degraded.get(space.id);
         if (d) d.error = errorMessage(err);
-        log.warn({ err, space: space.slug }, "degraded space still does not open");
+        log.warn({ err, spaceId: space.id, space: space.slug }, "degraded space still does not open");
       }
     },
   };

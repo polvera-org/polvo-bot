@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { readWorkCounts } from "../src/index.js";
+import { createChangeProposal, setChangeProposalState, readWorkCounts } from "../src/index.js";
 import type { Agent, Child, ChildState, SpaceRef, Thread } from "../src/index.js";
 import type { TenantContext } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
@@ -269,6 +269,14 @@ describe.skipIf(!reachable)("work counts", () => {
     (await readWorkCounts(w.space, { since: since() })).awaitingOwner;
 
   const since = () => new Date(Date.now() - 60_000);
+
+  it("counts change proposals until they are decided", async () => {
+    const w = await world();
+    const row = await createChangeProposal(w.space, { kind: "skill", title: "Skill", reason: "Clarify", payload: {} });
+    expect(await awaiting(w)).toBe(1);
+    await setChangeProposalState(w.space, row.id, ["open"], "rejected");
+    expect(await awaiting(w)).toBe(0);
+  });
 
   it("is all zero in an empty space", async () => {
     const w = await world();

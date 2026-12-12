@@ -99,6 +99,7 @@ function keyGroups() {
 async function waitingRecords(db: Db): Promise<Rec[]> {
   // The app clock, as approvals are stamped and expired with (`decideApproval`, the sweeper). A
   // card that asks to open a proposal's pull request is that proposal (`binding.proposalId`).
+  const changes = await db.all<Row>(sql`SELECT id FROM change_proposals WHERE state = 'open'`);
   const approvals = await db.all<Row>(sql`
     SELECT id, binding FROM approvals WHERE status = 'pending' AND expires_at > ${stamp(db.kind)}`);
   const review = await db.all<Row>(sql`
@@ -111,6 +112,7 @@ async function waitingRecords(db: Db): Promise<Rec[]> {
     WHERE state IN ${sql.in([...WAITING_PROPOSAL_STATES])}
       OR (state = 'open' AND pushed_sha IS NOT NULL AND pushed_sha <> tip_sha)`);
   return [
+    ...changes.map((r) => rec("waits", null, `change:${String(r.id)}`)),
     ...approvals.map((r) => {
       const binding = parsed<unknown>(r.binding, db.kind);
       const proposalId =

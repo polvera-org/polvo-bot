@@ -191,8 +191,30 @@ describe("run events", () => {
       estimated: false,
       inputTokens: 1200,
       outputTokens: 80,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 40,
       contextTokens: 40_000,
       contextLimitTokens: 200_000,
+    },
+    {
+      type: "usage.request",
+      requestIndex: 1,
+      mode: "delta",
+      inputTokens: 20,
+      outputTokens: 3,
+      cacheReadTokens: 10,
+      cacheWriteTokens: 4,
+      costMicrousd: 42,
+      estimated: true,
+      contextTokens: 20,
+    },
+    {
+      type: "notice",
+      code: "guard_refused",
+      message: "Refused",
+      toolName: "write",
+      rule: "control",
+      matchedText: "settings",
     },
     { type: "notice", code: "commits_folded", message: "2 commits were folded into your changes." },
     { type: "notice", code: "auto_approved", message: "Allowed: run a command.", toolCallId: "c1" },
@@ -210,6 +232,19 @@ describe("run events", () => {
     for (const b of bodies) expect(runEventBodySchema.parse(b)).toEqual(b);
     for (const e of log) expect(runEventSchema.parse(e)).toEqual(e);
     expect(isRunEvent(log[0])).toBe(true);
+  });
+
+  it("requires positive usage request indexes and validates the cache counts", () => {
+    const request = bodies.find((body) => body.type === "usage.request")!;
+    for (const invalid of [
+      { requestIndex: 0 },
+      { mode: "average" },
+      { cacheReadTokens: -1 },
+      { cacheWriteTokens: 0.5 },
+      { extra: true },
+    ]) {
+      expect(runEventBodySchema.safeParse({ ...request, ...invalid }).success).toBe(false);
+    }
   });
 
   it("rejects unknown types, unknown fields, missing envelope fields and bad values", () => {

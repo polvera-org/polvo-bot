@@ -72,12 +72,19 @@ export interface FilePatch {
 
 export interface CommitInput {
   message: string;
+  /**
+   * A pinned fix checkout: the files the commit changes that the pull request's own diff does not
+   * touch are named after the message's first paragraph (`pinned-own.ts`), and returned as `outside`.
+   */
+  nameOutside?: boolean;
   author: { name: string; email: string };
   committer?: { name: string; email: string };
 }
 
 export interface CommitResult {
   sha: string | null;
+  /** With `nameOutside`: the files the commit changes outside the pull request's own diff. */
+  outside: string[];
   stat: DiffStat;
   skipped: string[];
   skippedFiles: SkippedFile[];

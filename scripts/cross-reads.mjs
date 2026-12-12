@@ -49,6 +49,9 @@ export const EXTRA_DEPENDENTS = {
   "@polvo/engine": ["@polvo/web"],
   "@polvo/plugin-research": ["@polvo/web"],
   "@polvo/plugin-slack": ["@polvo/web"],
+  // packages/db/test/parity.test.ts pins the change proposal kinds and states to
+  // packages/shared/src/change-proposals.ts.
+  "@polvo/shared": ["@polvo/db"],
 };
 
 /** The names plus their EXTRA_DEPENDENTS, transitively; sorted, without duplicates. */

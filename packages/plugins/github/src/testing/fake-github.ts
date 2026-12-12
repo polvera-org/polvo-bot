@@ -369,7 +369,7 @@ export async function startFakeGithub(
       if (!c) return send(res, 404, { message: "No commit found" }, h);
       return send(res, 200, {
         sha: c.sha,
-        commit: { message: c.message },
+        commit: { message: c.message, ...(c.committedAt ? { committer: { date: c.committedAt } } : {}) },
         author: c.authorId ? { id: c.authorId } : null,
         committer: c.committerId ? { id: c.committerId } : null,
         parents: (c.parents ?? []).map((p) => ({ sha: p })),

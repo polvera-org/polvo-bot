@@ -67,6 +67,7 @@ export interface ActingPerson {
  * carries `spaceId`.
  */
 export interface KernelEvents {
+  "change_proposal.created": { spaceId: string; proposalId: string };
   /** `by`: the person who switched it on, when a person did (#390). */
   "plugin.enabled": { spaceId: string; pluginId: string; by?: ActingPerson };
   "plugin.disabled": { spaceId: string; pluginId: string };

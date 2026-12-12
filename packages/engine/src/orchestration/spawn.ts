@@ -27,6 +27,7 @@ import { isEngineError } from "../core/errors.js";
 import { firstLine } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { HostToolContext, HostToolResult } from "../extension/index.js";
+import { readPrBranch } from "../computer/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Workdir } from "../sessions/workdir.js";
 import { taskMessage } from "./prompts.js";
@@ -111,6 +112,7 @@ async function spawnLocked(
   const { leadSession } = facts;
   const leadFolder = leadSession.workspaceId ?? null;
   const scratch = isNone(input.folder) || (!input.folder && !leadFolder);
+  if (scratch && input.pr !== undefined) return refuse("needs_repository", sentences.prNeedsFolder);
   if (scratch && input.base) return refuse("needs_repository", sentences.scratchBase);
   let folder: Workspace | null = null;
   if (scratch) {
@@ -150,6 +152,14 @@ async function spawnLocked(
     : input.base === "branch" || folder.id !== leadFolder
       ? "independent"
       : "stacked";
+  // The pull request the child fixes (#530): open, in this folder's repository, a polvo/* branch.
+  // Read again at each of the child's runs; checked here so the lead hears of a bad number now.
+  if (input.pr !== undefined && kind === "stacked")
+    return refuse("pr_needs_independent", sentences.prNeedsIndependent);
+  if (folder && input.pr !== undefined) {
+    const read = await readPrBranch(deps, space, folder, input.pr);
+    if (!read.target.ok) return refuse("pr_not_open", sentences.prNotOpen(read.target.message));
+  }
 
   // 5. The child's budget: a run of its own agent (design 2.6), on its own harness's billing when
   // the agent names one (a subscription child is not refused by a used-up week).
@@ -242,6 +252,7 @@ async function spawnLocked(
     baseSha: wd.session.baseSha ?? null,
     grants,
     spawnedByRunId: scope.runId,
+    ...(input.pr !== undefined ? { prNumber: input.pr } : {}),
   });
 
   // 12. The task. No `computer`: whether the child pushes its own pull request depends on each of

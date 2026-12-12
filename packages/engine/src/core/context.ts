@@ -31,6 +31,16 @@ export interface EngineConfig {
   /** `users`: one OS user per space (Linux). `none`: the harness runs as the API's own user (development). */
   isolation: "none" | "users";
   /**
+   * True when runs with a run user start in Sandcrab. The engine sets `trustedSandbox` only then.
+   * Absent: the shell checks stay, including on `users`.
+   */
+  sandcrab?: boolean;
+  /**
+   * `POLVO_PROTECTED_BRANCHES`: extra production branch names. Added to the builtin list. Read by
+   * the broker on the host, never from the run. Absent: none.
+   */
+  protectedBranches?: string[];
+  /**
    * `POLVO_WORKSPACE=container` (the API's `isWorkspaceContainer`): the workspace entrypoint started
    * this process after the firewall loaded. A marker, not a proof: the boot self-test is the proof
    * (`isolation/`), and the gates read it as the launcher's capabilities. Absent: false.
@@ -144,6 +154,7 @@ export type EngineHostSettings = Pick<
   | "sandboxRegistry"
   | "checkTimeoutMs"
   | "sandboxConcurrency"
+  | "protectedBranches"
 >;
 
 export const DEFAULT_ENGINE_CONFIG: Omit<EngineConfig, "dataDir"> = {

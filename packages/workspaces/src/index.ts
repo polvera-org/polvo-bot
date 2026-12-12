@@ -41,6 +41,7 @@ export {
 export {
   assertPushable,
   assertRemoteBranch,
+  prPushTarget,
   classifyRemoteUrl,
   compareUrl,
   getPr,
@@ -65,11 +66,13 @@ export type {
   OpenPrInput,
   OpenPrResult,
   PrRef,
+  PrPushTarget,
   PrState,
   UpdatePrInput,
 } from "./remote.js";
 
 export { FETCH_REF_RE, isStrippedConfigPath, strippedNotice, strippedOf } from "./pinned.js";
+export type { DiffScope, OpenPullHead, StackedOn } from "./pinned-scope.js";
 
 export { attachmentPromptLine, sniffImage } from "./attachments.js";
 export type { ImageType } from "./attachments.js";

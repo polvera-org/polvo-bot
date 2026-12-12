@@ -361,3 +361,19 @@ describe("settings for leads", () => {
     expect(await screen.findByRole("switch", { name: /Can lead/ })).toBeChecked();
   });
 });
+
+it("requires explicit approval when the proposal target changed", async () => {
+  const { server } = renderApp("/review", { spaceId: SPACE.mavu });
+  const rows = server.db.table<{ id: string; drifted: boolean; state: string }>(
+    "change_proposals",
+  );
+  const proposal = rows.all()[0]!;
+  rows.update(proposal.id, { drifted: true });
+  const u = user();
+  await u.click(await screen.findByRole("button", { name: /^Changes/ }));
+  expect(
+    await screen.findByText("The target changed since this proposal was opened."),
+  ).toBeVisible();
+  await u.click(screen.getByRole("button", { name: "Apply anyway" }));
+  await waitFor(() => expect(rows.get(proposal.id)?.state).toBe("approved"));
+});

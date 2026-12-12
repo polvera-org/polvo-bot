@@ -157,6 +157,11 @@ export const spaceSettingsSchema = z.object({
   ),
   maxChildren: orchestrationFields.maxChildren.default(ORCHESTRATION_DEFAULTS.maxChildren),
   /**
+   * On: a computer run cannot push to a production branch or merge a pull request through Polvo.
+   * Off: it can, when its GitHub key and GitHub allow it. The key stays on the host either way.
+   */
+  protectProduction: z.boolean().default(true),
+  /**
    * The space's main agent: the one routines and channels ask and team lines start from. Read
    * only here; `POST /api/agents/:id/main` sets it. Null when no live agent qualifies.
    */
@@ -170,6 +175,10 @@ export type SpaceSettingsDto = Omit<z.infer<typeof spaceSettingsSchema>, Orchest
 export type SpaceSettingsDtoOutput = z.infer<typeof spaceSettingsSchema>;
 
 export const spaceSettingsPatch = z
-  .object({ timezone: z.string().min(1).max(64), ...orchestrationFields })
+  .object({
+    timezone: z.string().min(1).max(64),
+    ...orchestrationFields,
+    protectProduction: z.boolean(),
+  })
   .partial();
 export type SpaceSettingsPatch = z.input<typeof spaceSettingsPatch>;

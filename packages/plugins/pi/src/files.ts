@@ -42,6 +42,7 @@ import type { Logger, RunRequest } from "@polvo/kernel";
 
 import { PiError } from "./errors.js";
 import { GATE_FILE, gateExtensionSource } from "./gate-extension.js";
+import type { HarnessModel } from "@polvo/kernel";
 import { PI_MODELS, directModelsJsonFor, modelsJsonFor } from "./models.js";
 import { PI_RECIPE_ID } from "./pin.js";
 import type { PiProviderId } from "./providers.js";
@@ -111,6 +112,7 @@ export interface PiRunFiles {
 export interface PiFilesOptions {
   /** The provider the run's model traffic is for; required when `req.modelProxy` is set. */
   provider?: PiProviderId | null;
+  models?: readonly HarnessModel[];
   /**
    * The headers that carry the run's model credential (`keyHeadersOf`), for the gate; never in
    * pi's env or models.json (#367). Null or absent: no key file.
@@ -282,10 +284,11 @@ function modelsJsonOf(
   req: RunRequest,
   provider: PiProviderId | null,
   hasKey: boolean,
+  selectedModels?: readonly HarnessModel[],
 ): string | null {
   if (!provider) return null;
-  if (req.modelProxy) return modelsJsonFor(provider, req.modelProxy.url, PI_MODELS[provider]);
-  return hasKey ? directModelsJsonFor(provider) : null;
+  if (req.modelProxy) return modelsJsonFor(provider, req.modelProxy.url, selectedModels ?? PI_MODELS[provider]);
+  return hasKey ? directModelsJsonFor(provider, selectedModels) : null;
 }
 
 /** models.json, mcp.json and system.md in the agent dir, each when the run needs it. */
@@ -294,8 +297,9 @@ async function writeAgentFiles(
   req: RunRequest,
   provider: PiProviderId | null,
   hasKey: boolean,
+  selectedModels?: readonly HarnessModel[],
 ): Promise<void> {
-  const models = modelsJsonOf(req, provider, hasKey);
+  const models = modelsJsonOf(req, provider, hasKey, selectedModels);
   if (models) {
     // No secret in it (the key is a placeholder the gate replaces), so the host's (#313).
     files.modelsFile = join(files.agentDir, "models.json");
@@ -335,10 +339,11 @@ async function makeAgentDir(
   req: RunRequest,
   provider: PiProviderId | null,
   hasKey: boolean,
+  selectedModels?: readonly HarnessModel[],
 ): Promise<void> {
   await mkdir(files.agentDir, { mode: 0o700 });
   await makeDir(join(files.agentDir, AGENT_BIN_DIR), req, READ_DIR_MODE);
-  await writeAgentFiles(files, req, provider, hasKey);
+  await writeAgentFiles(files, req, provider, hasKey, selectedModels);
   await own(files.agentDir, req, AGENT_DIR_MODE, "host");
 }
 
@@ -447,7 +452,7 @@ export async function writePiRunFiles(
   try {
     if (files.home) await makeDir(files.home, req, SHARED_MODE);
     const key = o.key && Object.keys(o.key).length > 0 ? o.key : null;
-    await makeAgentDir(files, req, o.provider ?? null, key !== null);
+    await makeAgentDir(files, req, o.provider ?? null, key !== null, o.models);
     if (key) await writeKeyFile(files, req, key);
     await makeDir(files.extDir, req, READ_DIR_MODE);
     await writeOwned(files.gateFile, gateExtensionSource(), req, READ_FILE, "host");

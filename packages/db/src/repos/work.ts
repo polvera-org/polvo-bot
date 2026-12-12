@@ -1,6 +1,7 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
+import { ACTIVE_RUN_STATES } from "../types.js";
 import {
   at,
   atN,
@@ -194,4 +195,48 @@ export async function listDueSessionWork(
         ORDER BY w.tried_at ASC NULLS FIRST, w.session_id LIMIT ${o.limit}`,
   );
   return rows.map(toWork);
+}
+
+/** A chat's work on a pull request or its branch, with a run of the chat that has not ended. */
+export interface ActiveWorkOnPr {
+  sessionId: string;
+  workspaceId: string;
+  runId: string;
+}
+
+const repoOfUrl = (url: string | null): string | null => {
+  const m = url?.match(/^(?:https?:\/\/(?:[^/@]+@)?|ssh:\/\/git@|git@)github\.com[/:]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/i);
+  return m ? m[1]!.toLowerCase() : null;
+};
+
+/**
+ * The chats working on this pull request now (#456): a `session_work` row of a folder of `repo`
+ * (`owner/name`, its clone or remote URL) that names the pull request or its head branch, whose chat
+ * has a run still `queued` or `running` (`ACTIVE_RUN_STATES`, as `activeRunOfSessions`). One run per
+ * row at most, the oldest. Only github.com URLs match; a folder with no clone or remote URL (a local
+ * path) is never matched. A chat that only has a finished run, or none, is not active.
+ */
+export async function listActiveSessionWorkOnPr(
+  db: Db,
+  o: { repo: string; prNumber: number; headRef: string },
+): Promise<ActiveWorkOnPr[]> {
+  const rows = await db.all(
+    sql`SELECT w.session_id, w.workspace_id, ws.clone_url, ws.remote_url,
+          (SELECT r.id FROM runs r WHERE r.session_id = w.session_id
+             AND r.status IN ${sql.in([...ACTIVE_RUN_STATES])} ORDER BY r.created_at, r.id LIMIT 1) AS run_id
+        FROM session_work w JOIN workspaces ws ON ws.id = w.workspace_id
+        WHERE (w.pr_number = ${o.prNumber} OR w.remote_branch = ${o.headRef})
+          AND (w.pr_state IS NULL OR w.pr_state = 'open')
+          AND EXISTS (SELECT 1 FROM runs a WHERE a.session_id = w.session_id
+            AND a.status IN ${sql.in([...ACTIVE_RUN_STATES])})
+        ORDER BY w.created_at, w.workspace_id`,
+  );
+  const repo = o.repo.toLowerCase();
+  return rows
+    .filter((r) => repoOfUrl(strN(r.clone_url)) === repo || repoOfUrl(strN(r.remote_url)) === repo)
+    .map((r) => ({
+      sessionId: r.session_id as string,
+      workspaceId: r.workspace_id as string,
+      runId: r.run_id as string,
+    }));
 }

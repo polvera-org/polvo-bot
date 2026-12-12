@@ -260,7 +260,7 @@ describe("kernel-api stubs", () => {
       }),
     ).rejects.toThrow("refused");
     managed.commitNext({ sha: null, files: 0 });
-    expect(await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).toEqual({ sha: null, files: 0 });
+    expect(await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).toEqual({ sha: null, files: 0, outside: [] });
     expect((await managed.commitFix(space, { pluginId: "github", sessionId: "s1", message: "m" })).sha).toHaveLength(40);
     managed.patchNext({ patch: "diff --git a/x b/x\n" }, { patch: "", truncated: true });
     const pq = { pluginId: "github", sessionId: "s1" };

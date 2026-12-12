@@ -449,6 +449,7 @@ export function spaceSettingsDto(
     mergeMaxFiles: s.mergeMaxFiles,
     mergeMaxConflictFiles: s.mergeMaxConflictFiles,
     maxChildren: s.maxChildren,
+    protectProduction: s.protectProduction,
   };
 }
 

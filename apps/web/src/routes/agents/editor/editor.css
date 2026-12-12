@@ -264,3 +264,39 @@
 .agent-editor__sample audio {
   display: none;
 }
+
+/* The prompt history sheet: one block per saved version. */
+.prompt-history {
+  display: grid;
+  gap: var(--polvo-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.prompt-history__item {
+  display: grid;
+  justify-items: start;
+  gap: var(--polvo-space-2);
+}
+.prompt-history__item > .line-diff {
+  justify-self: stretch;
+}
+.prompt-history__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--polvo-space-2) var(--polvo-space-3);
+  margin: 0;
+}
+.prompt-history__head > :not(strong) {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.prompt-history__head > .prompt-history__now {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-bold);
+}
+.prompt-history__note {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+}

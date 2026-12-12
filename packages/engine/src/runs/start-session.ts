@@ -27,7 +27,7 @@ import { pickHarness } from "./routing.js";
 import type { InternalStart } from "./types.js";
 
 export function createStartSessionOps(c: RunCtx): Pick<RunOps, "startInSession"> {
-  const { deps, log, state } = c;
+  const { deps, state } = c;
   const { spaces, hub, presence, tasks } = c.r;
   const { config, redactor, budget, events } = deps;
   const { active, bySession, queues } = state;
@@ -43,6 +43,7 @@ export function createStartSessionOps(c: RunCtx): Pick<RunOps, "startInSession">
     },
     internal: InternalStart = {},
   ): Promise<StartedRun & { messageId: string }> {
+    const log = c.log.child({ spaceId: space.id });
     if (c.state.shuttingDown) throw new EngineError("shutting_down", "The app is shutting down.");
     const rt = await spaces.resolve(space);
     const { agent, prior, busy } = {

@@ -41,7 +41,7 @@ const TOKEN = "ab".repeat(32);
 const SECRET = "ghs_fakeSecretForTests000000000000000000";
 const TOKEN_FILE = path.join(TMP, "broker-token");
 
-for (const f of ["libexec/git-credential-polvo", "bin/gh", "hooks/pre-push", "bin/agent-browser"]) {
+for (const f of ["libexec/git-credential-polvo", "libexec/gh-forward.mjs", "bin/gh", "hooks/pre-push", "bin/agent-browser"]) {
   const text = readFileSync(path.join(SRC, f), "utf8");
   // The helper needs no path; the shim and the hook name their root on one line.
   if (!f.startsWith("libexec/")) assert.match(text, /^AGENT=\/opt\/polvo\/agent$/m, f);
@@ -70,8 +70,24 @@ const server = createServer((req, res) => {
     requests.push({ method: req.method, path: req.url, headers: req.headers, body });
     const ok = req.headers.authorization === `Bearer ${TOKEN}`;
     const status = ok ? reply.status : 401;
+    if (req.url === "/broker/gh") {
+      if (status !== 200) {
+        res.writeHead(status, { "content-type": "text/plain" });
+        res.end("error=no\n");
+        return;
+      }
+      let args = [];
+      try {
+        args = JSON.parse(body).args;
+      } catch {
+        args = [];
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ code: 0, stdout: `args=${args.join(" ")}\n`, stderr: "" }));
+      return;
+    }
     res.writeHead(status, { "content-type": "text/plain" });
-    res.end(status === 200 ? `username=x-access-token\npassword=${SECRET}\n` : "error=no\n");
+    res.end(status === 200 ? "ok\n" : "error=no\n");
   });
 });
 before(async () => {
@@ -117,21 +133,38 @@ function run(cmd, args, { env = baseEnv(), input = "", cwd = TMP } = {}) {
 
 // ── git-credential-polvo ────────────────────────────────────────────────────────────────────
 
-test("helper get: posts git's request with the bearer, prints the 200 body unchanged", async () => {
+test("helper get: github.com prints nothing and does not call the broker", async () => {
   requests = [];
-  reply = { status: 200 };
-  const input = "protocol=https\nhost=github.com\npath=o/r.git\n\n";
-  const r = await run(HELPER, ["get"], { input });
-  assert.equal(r.code, 0);
-  assert.equal(r.stderr, "");
-  assert.equal(r.stdout, `username=x-access-token\npassword=${SECRET}\n`);
-  assert.equal(requests.length, 1);
-  const q = requests[0];
-  assert.equal(q.method, "POST");
-  assert.equal(q.path, "/broker/git-credential");
-  assert.equal(q.headers.authorization, `Bearer ${TOKEN}`);
-  assert.equal(q.headers["content-type"], "text/plain");
-  assert.equal(q.body, "protocol=https\nhost=github.com\npath=o/r.git\n");
+  const r = await run(HELPER, ["get"], { input: "protocol=https\nhost=github.com\npath=o/r.git\n\n" });
+  assert.deepEqual([r.code, r.stdout, r.stderr, requests.length], [0, "", "", 0]);
+  assert.ok(!r.stdout.includes(SECRET));
+});
+
+/** git's own credential request for `target`, answered by the helper as the run configures it. */
+function gitFill(target, env = baseEnv()) {
+  return run(
+    "git",
+    ["-c", "credential.helper=", "-c", `credential.helper=${HELPER}`, "-c", "credential.useHttpPath=true", "credential", "fill"],
+    { env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false" }, input: `url=${target}\n\n` },
+  );
+}
+
+test("helper get: git's request for the broker's git proxy gets the broker token, never a GitHub token (#573)", async () => {
+  requests = [];
+  const r = await gitFill(`${url}/git/github.com/o/r.git`);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^username=x-polvo-broker$/m);
+  assert.match(r.stdout, new RegExp(`^password=${TOKEN}$`, "m"));
+  assert.ok(!r.stdout.includes(SECRET));
+  assert.equal(requests.length, 0);
+});
+
+test("helper get: another loopback port or github.com gets nothing", async () => {
+  for (const target of ["http://127.0.0.1:9/git/github.com/o/r.git", "https://github.com/o/r.git"]) {
+    const r = await gitFill(target);
+    assert.notEqual(r.code, 0, target);
+    assert.ok(!r.stdout.includes(TOKEN), target);
+  }
 });
 
 test("helper get: a refusal or a dead broker prints nothing and exits 0", async () => {
@@ -190,15 +223,18 @@ test("helper: a request over 4 KiB is not sent", async () => {
 
 // ── gh shim ─────────────────────────────────────────────────────────────────────────────────
 
-test("gh shim: asks for the default credential and execs the real gh with it", async () => {
+test("gh shim: posts the command to the broker and prints the answer, never a token", async () => {
   requests = [];
   reply = { status: 200 };
   const env = baseEnv();
   const r = await run(SHIM, ["pr", "create", "--title", "a b"], { env });
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.stdout, "args=pr create --title a b\ntoken=lent\nprompt=1\n");
+  assert.equal(r.stdout, "args=pr create --title a b\n");
+  assert.ok(!r.stdout.includes(SECRET));
+  assert.ok(!r.stderr.includes(TOKEN));
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].body, "protocol=https\nhost=github.com\n");
+  assert.equal(requests[0].path, "/broker/gh");
+  assert.deepEqual(JSON.parse(requests[0].body).args, ["pr", "create", "--title", "a b"]);
   assert.ok(!("GH_TOKEN" in env));
 });
 
@@ -215,64 +251,116 @@ test("gh shim: project board reads and writes get the space's credential (no rep
     reply = { status: 200 };
     const r = await run(SHIM, cmd.split(" "));
     assert.equal(r.code, 0, `${cmd}: ${r.stderr}`);
-    assert.equal(r.stdout, `args=${cmd}\ntoken=lent\nprompt=1\n`, cmd);
+    assert.equal(r.stdout, `args=${cmd}\n`, cmd);
+    assert.ok(!r.stdout.includes(SECRET), cmd);
     assert.equal(requests.length, 1, cmd);
-    assert.equal(requests[0].body, "protocol=https\nhost=github.com\n", cmd);
+    assert.equal(requests[0].path, "/broker/gh", cmd);
   }
 });
 
-test("gh shim: no token from the broker, no gh, and the token never in an error", async () => {
+test("gh shim: a broker refusal is the broker's text, and the token is not in it", async () => {
   reply = { status: 403 };
   const r = await run(SHIM, ["pr", "list"]);
   assert.equal(r.code, 1);
   assert.equal(r.stdout, "");
-  assert.match(r.stderr, /^polvo: no GitHub credential for this run/);
+  assert.match(r.stderr, /error=no/);
   assert.ok(!r.stderr.includes(TOKEN));
+  assert.ok(!r.stderr.includes(SECRET));
   reply = { status: 200 };
 });
 
-test("gh shim: refuses the owner's commands before asking the broker", async () => {
-  const refused = {
-    "pr merge 3": /agents do not merge/,
-    "repo create x": /create or change repositories/,
-    "repo delete o/r": /create or change repositories/,
-    "secret list": /secrets or variables/,
-    "variable set X": /secrets or variables/,
-    "workflow run ci": /do not change or start workflows/,
-    "run rerun 1": /do not change or start workflows/,
-    "auth login": /sign-in is handled for you/,
-    "auth token": /sign-in is handled for you/,
-    "gist create f": /gists/,
-    "project delete 1 --owner o": /delete, close or unlink project boards/,
-    "project close 1 --owner o": /delete, close or unlink project boards/,
-    "project unlink 1 --owner o --repo r": /delete, close or unlink project boards/,
-    "project field-delete --id F": /delete, close or unlink project boards/,
-    "api -X PUT repos/o/r/pulls/1/merge": /agents do not merge/,
-    "api --method=PATCH repos/o/r/git/refs/heads/main": /create or change repositories/,
-    "api -XPOST repos/o/r/actions/workflows/1/dispatches": /do not change or start workflows/,
-    "api -f ref=main -X POST repos/o/r/actions/workflows/1/dispatches":
-      /do not change or start workflows/,
-  };
-  for (const [cmd, msg] of Object.entries(refused)) {
+test("gh shim: forwards every command, including ones the host may refuse", async () => {
+  for (const cmd of ["pr merge 3", "auth token", "pr view 3", "repo view"]) {
     requests = [];
-    const r = await run(SHIM, cmd.split(" "));
-    assert.equal(r.code, 1, cmd);
-    assert.equal(r.stdout, "", cmd);
-    assert.match(r.stderr, msg, cmd);
-    assert.match(r.stderr, /Rules: .*\/README\.md/, cmd);
-    assert.equal(requests.length, 0, cmd);
-  }
-  for (const cmd of [
-    "pr view 3",
-    "run list",
-    "api repos/o/r/pulls/1/merge",
-    "repo view",
-    "auth status",
-  ]) {
+    reply = { status: 200 };
     const r = await run(SHIM, cmd.split(" "));
     assert.equal(r.code, 0, `${cmd}: ${r.stderr}`);
-    assert.match(r.stdout, new RegExp(`^args=${cmd}\n`), cmd);
+    assert.equal(r.stdout, `args=${cmd}\n`, cmd);
+    assert.equal(requests.length, 1, cmd);
+    assert.equal(requests[0].path, "/broker/gh", cmd);
+    assert.ok(!r.stdout.includes(SECRET), cmd);
   }
+});
+
+test("gh shim: a file named in the command is read here and sent as text, never as a path", async () => {
+  const notes = path.join(TMP, "notes.md");
+  writeFileSync(notes, "line one\nline two\n");
+  const cases = [
+    [["issue", "create", "--title", "t", "--body-file", notes], ["issue", "create", "--title", "t", "--body=line one\nline two\n"], ""],
+    [["pr", "comment", "3", "-F", notes], ["pr", "comment", "3", "--body=line one\nline two\n"], ""],
+    [["api", "repos/o/r/issues", "-F", `body=@${notes}`], ["api", "repos/o/r/issues", "--raw-field=body=line one\nline two\n"], ""],
+    [["api", "graphql", "--input", notes], ["api", "graphql", "--input", "-"], "line one\nline two\n"],
+  ];
+  for (const [given, sent, stdin] of cases) {
+    requests = [];
+    reply = { status: 200 };
+    const r = await run(SHIM, given);
+    assert.equal(r.code, 0, `${given.join(" ")}: ${r.stderr}`);
+    const body = JSON.parse(requests[0].body);
+    assert.deepEqual(body.args, sent, given.join(" "));
+    assert.equal(body.stdin, stdin, given.join(" "));
+    assert.ok(!requests[0].body.includes(notes), given.join(" "));
+  }
+  const missing = await run(SHIM, ["issue", "create", "--body-file", path.join(TMP, "nope.md")]);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /could not read/);
+});
+
+test("gh shim: sends the checkout's GitHub repository and branch", async () => {
+  const repo = path.join(TMP, "checkout");
+  mkdirSync(path.join(repo, ".git"), { recursive: true });
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, ".git/HEAD"), "ref: refs/heads/polvo/feature\n");
+  writeFileSync(path.join(repo, ".git/config"), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/Polvera/Polvo.git\n');
+  requests = [];
+  const r = await run(SHIM, ["pr", "view"], { cwd: path.join(repo, "src") });
+  assert.equal(r.code, 0, r.stderr);
+  const body = JSON.parse(requests[0].body);
+  assert.equal(body.repo, "Polvera/Polvo");
+  assert.equal(body.branch, "polvo/feature");
+});
+
+test("gh shim: does not wait on stdin a command did not ask for", async () => {
+  requests = [];
+  const child = spawn(SHIM, ["pr", "list"], { env: baseEnv(), cwd: TMP });
+  let stdout = "";
+  child.stdout.on("data", (c) => (stdout += c));
+  // stdin stays open, as some harnesses leave it.
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  child.stdin.destroy();
+  assert.equal(code, 0);
+  assert.equal(stdout, "args=pr list\n");
+});
+
+test("pre-push: with a broker, a protected branch follows the broker, and a dead broker fails closed", async () => {
+  requests = [];
+  reply = { status: 200 };
+  const hook = path.join(AGENT, "hooks/pre-push");
+  const line = `${"a".repeat(40)} ${"b".repeat(40)} refs/heads/main ${"0".repeat(40)}\n`;
+  const allowed = await run(hook, ["origin", "http://127.0.0.1/unused"], {
+    env: baseEnv(),
+    input: line,
+  });
+  assert.equal(allowed.code, 0, allowed.stderr);
+  assert.equal(requests.at(-1).path, "/broker/push-check");
+  assert.ok(!allowed.stderr.includes(SECRET));
+  assert.ok(!allowed.stderr.includes(TOKEN));
+  requests = [];
+  reply = { status: 403 };
+  const refused = await run(hook, ["origin", "http://127.0.0.1/unused"], {
+    env: baseEnv(),
+    input: line,
+  });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /error=no|no/);
+  assert.ok(!refused.stderr.includes(TOKEN));
+  reply = { status: 200 };
+  const dead = await run(hook, ["origin", "http://127.0.0.1/unused"], {
+    env: { ...baseEnv(), POLVO_BROKER_URL: "http://127.0.0.1:9" },
+    input: line,
+  });
+  assert.equal(dead.code, 1);
+  assert.match(dead.stderr, /could not check this push/);
 });
 
 // ── pre-push hook ───────────────────────────────────────────────────────────────────────────
@@ -402,6 +490,113 @@ test("pre-push: refuses deleting or rewriting a branch polvo did not make, not i
       assert.match(r.stderr, /Rules: .*\/README\.md/, ref);
     }
   }
+});
+
+// A child started for a pull request (#530): its branch, its own, and no other.
+function prChild(name) {
+  const dir = repoWithRemote(name, "main");
+  git(dir, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/polvo/pr-fix");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "three");
+  const env = {
+    POLVO_PR_NUMBER: "7",
+    POLVO_PR_BRANCH: "polvo/pr-fix",
+    POLVO_OWN_BRANCHES: "agent/me polvo/me",
+  };
+  const remote = (b) =>
+    spawnSync("git", ["rev-parse", "-q", "--verify", `refs/heads/${b}`], {
+      cwd: `${dir}.git`,
+      encoding: "utf8",
+      env: gitEnv(),
+    }).stdout.trim();
+  return { dir, env, remote };
+}
+
+test("pre-push: a child started for a pull request pushes fast-forward commits to its branch and its own", () => {
+  const { dir, env, remote } = prChild("hook-pr-a");
+  const tip = git(dir, "rev-parse", "HEAD");
+  for (const ref of ["HEAD:polvo/pr-fix", "HEAD:polvo/me", "HEAD:agent/me"]) {
+    const r = push(dir, ref, env);
+    assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+  }
+  assert.equal(remote("polvo/pr-fix"), tip);
+});
+
+test("pre-push: that child is refused any other branch, naming the rule", () => {
+  const { dir, env, remote } = prChild("hook-pr-b");
+  for (const ref of ["HEAD:polvo/other", "HEAD:agent/other", "HEAD:feature/x", "HEAD:release"]) {
+    const r = push(dir, ref, env);
+    assert.notEqual(r.status, 0, ref);
+    assert.match(r.stderr, /pull request #7.*only to its branch \(polvo\/pr-fix\) and your own.*\(other branch rule\)/, ref);
+    assert.equal(remote(ref.split(":")[1]), "", ref);
+  }
+  // The base branch and tags stay refused as for everyone.
+  assert.match(push(dir, "HEAD:main", { ...env, POLVO_BASE_BRANCH: "main" }).stderr, /you tried to update 'main'/);
+});
+
+test("pre-push: that child may not force-push, rewrite or delete the pull request's branch", () => {
+  const { dir, env, remote } = prChild("hook-pr-c");
+  assert.equal(push(dir, "HEAD:polvo/pr-fix", env).status, 0);
+  const before = remote("polvo/pr-fix");
+  git(dir, "commit", "-q", "--amend", "--allow-empty", "-m", "three, amended");
+  // (A plain push of a rewrite never reaches the hook: git itself rejects it.)
+  assert.notEqual(push(dir, "HEAD:polvo/pr-fix", env).status, 0);
+  for (const ref of ["+HEAD:polvo/pr-fix", ":polvo/pr-fix"]) {
+    const r = push(dir, ref, env);
+    assert.notEqual(r.status, 0, ref);
+    assert.match(r.stderr, /\(no force push rule\)/, ref);
+  }
+  // A head the child has not fetched is no fast-forward either: fetch and rebase first.
+  const other = spawnSync("git", ["clone", "-q", `${dir}.git`, `${dir}-b`], { env: gitEnv() });
+  assert.equal(other.status, 0, other.stderr);
+  git(`${dir}-b`, "checkout", "-q", "-b", "w", "origin/polvo/pr-fix");
+  git(`${dir}-b`, "commit", "-q", "--allow-empty", "-m", "someone else");
+  git(`${dir}-b`, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/polvo/pr-fix");
+  const ahead = remote("polvo/pr-fix");
+  assert.notEqual(ahead, before);
+  git(dir, "reset", "-q", "--hard", before);
+  git(dir, "commit", "-q", "--allow-empty", "-m", "four");
+  const r = push(dir, "HEAD:polvo/pr-fix", env);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /git rebase origin\/polvo\/pr-fix.*Never force-push/);
+  assert.equal(remote("polvo/pr-fix"), ahead);
+});
+
+test("pre-push: a merge commit on the pull request's branch is refused: rebase instead", () => {
+  const { dir, env, remote } = prChild("hook-pr-d");
+  const before = remote("polvo/pr-fix");
+  git(dir, "checkout", "-q", "-b", "side", "HEAD~1");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "side");
+  git(dir, "checkout", "-q", "-");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  const r = push(dir, "HEAD:polvo/pr-fix", env);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /merge commit \(no merge commit rule\)\. Rebase instead/);
+  assert.equal(remote("polvo/pr-fix"), before);
+  // Rebased, the same work goes through.
+  git(dir, "reset", "-q", "--hard", "HEAD^");
+  git(dir, "rebase", "-q", "side");
+  assert.equal(push(dir, "HEAD:polvo/pr-fix", env).status, 0);
+});
+
+test("pre-push: a closed pull request's branch, or one that is not polvo/*, is closed to that child", () => {
+  const { dir, env, remote } = prChild("hook-pr-e");
+  const before = remote("polvo/pr-fix");
+  const closed = "pull request #7 is closed, so its branch is not open to you (closed pull request rule).";
+  const r = push(dir, "HEAD:polvo/pr-fix", { ...env, POLVO_PR_REFUSED: closed });
+  assert.notEqual(r.status, 0);
+  assert.ok(r.stderr.includes(`polvo: ${closed}`), r.stderr);
+  assert.equal(remote("polvo/pr-fix"), before);
+  // The hook checks the name too, whatever the env says.
+  git(dir, "push", "-q", "--no-verify", "origin", "HEAD~1:refs/heads/feature/pr");
+  const n = push(dir, "HEAD:feature/pr", { ...env, POLVO_PR_BRANCH: "feature/pr" });
+  assert.notEqual(n.status, 0);
+  assert.match(n.stderr, /not a polvo\/\* branch.*\(polvo\/\* rule\)/);
+});
+
+test("pre-push: a run with no pull request keeps the old rules", () => {
+  const dir = repoWithRemote("hook-pr-f", "main");
+  assert.equal(push(dir, "HEAD:polvo/anything").status, 0);
 });
 
 test("pre-push: refuses a push that changes .github/workflows/", () => {

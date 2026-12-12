@@ -29,14 +29,15 @@ const OUTPUT = 3_000;
 const MODEL = "gpt-6.2-sol";
 
 /** What crabagent sends for one prompt on OpenAI: two model requests, then the answer. */
-const turn = [
-  { update: { sessionUpdate: "usage_update", used: 40_000, size: 1_050_000 } },
-  { update: { sessionUpdate: "usage_update", used: 60_000, size: 1_050_000 } },
+const turn = (withAnswerUsage: boolean) => [
+  { update: { sessionUpdate: "usage_update", used: 40_000, _meta: { sandcrab: { usage: { inputTokens: 5_000, cachedReadTokens: 34_000, cachedWriteTokens: 0, outputTokens: 1_000, totalTokens: 40_000 } } }, size: 1_050_000 } },
+  { update: { sessionUpdate: "usage_update", used: 60_000, _meta: { sandcrab: { usage: { inputTokens: 7_000, cachedReadTokens: 51_000, cachedWriteTokens: 0, outputTokens: 2_000, totalTokens: 60_000 } } }, size: 1_050_000 } },
   { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } },
-  { stop: "end_turn", usage: { inputTokens: UNCACHED, outputTokens: OUTPUT, cachedReadTokens: CACHE_READ, cachedWriteTokens: 0 } },
+  { stop: "end_turn", usage: withAnswerUsage ? { inputTokens: UNCACHED, outputTokens: OUTPUT, cachedReadTokens: CACHE_READ, cachedWriteTokens: 0 } : undefined },
 ];
 
 describe.skipIf(!reachable)("crabagent on OpenAI: the run's cost at the model's list price (#359)", () => {
+  let withAnswerUsage = true;
   let db: TestDb;
   let t: TestEngine;
 
@@ -56,7 +57,7 @@ describe.skipIf(!reachable)("crabagent on OpenAI: the run's cost at the model's 
     });
     const harness: Harness = new Proxy(acp, {
       get(target, key, receiver) {
-        if (key === "start") return (req: RunRequest) => target.start(useFakeScript(req, fakeAcpScript(profile, turn)));
+        if (key === "start") return (req: RunRequest) => target.start(useFakeScript(req, fakeAcpScript(profile, turn(withAnswerUsage))));
         return Reflect.get(target, key, receiver) as unknown;
       },
     });
@@ -67,7 +68,8 @@ describe.skipIf(!reachable)("crabagent on OpenAI: the run's cost at the model's 
     await db?.cleanup();
   });
 
-  it("stores the estimate of its tokens at OpenAI's list price, cache reads at theirs", async () => {
+  it.each([true, false])("prices cache reads with final usage present = %s", async (present) => {
+    withAnswerUsage = present;
     const agent = await t.agent({ model: MODEL });
     const ref = await t.engine.threads.open(t.space, agent.id);
     const sent = await t.engine.threads.send(t.space, ref.threadId, { text: "go", origin: owner(t.ownerId) });

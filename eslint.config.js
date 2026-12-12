@@ -9,6 +9,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 import polvo from "./eslint-rules/index.js";
+import { HEALTH_TARGET, MAX_LINES_PER_FUNCTION, SOURCES } from "./scripts/eslint-health-rules.mjs";
 
 // ---------- health ratchet (docs/reviews/codebase-health.md §3) ----------
 //
@@ -18,17 +19,9 @@ import polvo from "./eslint-rules/index.js";
 // When a refactor brings a package under a target, move its glob into Tier B in the same PR.
 // Cognitive complexity has no core eslint rule (it needs eslint-plugin-sonarjs, a new dependency).
 
-const SOURCES = ["apps/*/src/**/*.{ts,tsx}", "packages/**/src/**/*.{ts,tsx}"];
-const MAX_LINES_PER_FUNCTION = { max: 150, skipBlankLines: true, skipComments: true };
-
 /** Tier A: warnings at the target, everywhere. */
 const TARGET = {
-  complexity: ["warn", 20],
-  "max-depth": ["warn", 4],
-  "max-lines-per-function": ["warn", MAX_LINES_PER_FUNCTION],
-  "max-params": ["warn", 5],
-  "max-lines": ["warn", { max: 500, skipBlankLines: true, skipComments: true }],
-  "max-nested-callbacks": ["warn", 4],
+  ...HEALTH_TARGET,
   // H-22: an empty catch says why it is empty, in a comment. Already an error through
   // js.configs.recommended, and the code meets it, so it stays an error rather than a warning.
   "no-empty": ["error", { allowEmptyCatch: false }],
@@ -45,7 +38,7 @@ const healthRatchet = [
     ],
     // The kernel's test fakes (fake services, fake harness) are over the target; Tier A warns.
     ignores: ["packages/kernel/src/testing/**"],
-    rules: { complexity: ["error", 20] },
+    rules: { complexity: ["error", HEALTH_TARGET.complexity[1]] },
   },
   {
     files: [
@@ -61,7 +54,7 @@ const healthRatchet = [
       "packages/plugins/*/src/**/*.ts",
       "apps/www/src/**/*.{ts,tsx}",
     ],
-    rules: { "max-params": ["error", 5] },
+    rules: { "max-params": ["error", HEALTH_TARGET["max-params"][1]] },
   },
   {
     files: [
@@ -69,7 +62,7 @@ const healthRatchet = [
       "packages/{kernel,db,shared,router,web-tools,workspaces,bundles,engine,ui,character,site-kit,acp}/src/**/*.ts",
       "packages/plugins/{claude,slack,codex,antigravity,crabagent,pi}/src/**/*.ts",
     ],
-    rules: { "max-depth": ["error", 4] },
+    rules: { "max-depth": ["error", HEALTH_TARGET["max-depth"][1]] },
   },
   {
     files: [

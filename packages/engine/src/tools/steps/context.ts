@@ -47,7 +47,7 @@ export function openCall(s: CallState): { live: LiveCall; close: () => void } {
       if (e.type === "card") scope.log.append({ type: "card", toolCallId: callId, card: e.card });
       else scope.log.append({ type: "tool.progress", toolCallId: callId, message: e.message });
     },
-    log: deps.log.child({ tool: tool.name, callId }),
+    log: deps.log.child({ spaceId: space.id, tool: tool.name, callId }),
   };
   return {
     live: Object.assign(s, { ctx, abort }),

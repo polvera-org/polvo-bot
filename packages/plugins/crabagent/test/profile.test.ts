@@ -133,7 +133,8 @@ describe("the launch", () => {
     const req = request({ profile, request: { model: "some-model" } });
     await run(req, { profile });
     const { env } = launched(req);
-    expect(env.CRABAGENT_PROVIDER).toBe(provider);
+    expect(env.CRABAGENT_PROVIDER).toBe(provider === "subq" ? "openai-compatible" : provider);
+    if (provider === "subq") expect(env.CRABAGENT_BASE_URL).toBe("https://api.subq.ai/v1");
     const keys = Object.entries(env).filter(([, v]) => v === API_KEY).map(([k]) => k);
     expect(keys).toEqual([CRABAGENT_KEY_ENV[provider]]);
     expect(env.CRABAGENT_API_KEY_ENV).toBeUndefined();
@@ -612,6 +613,37 @@ describe("tokens", () => {
     expect(crabagentRequestUsage({ used: 9000, _meta: { sandcrab: { compaction: { reason: "auto" } } } })).toBeNull();
     for (const used of [-1, "1200", Number.NaN, undefined]) expect(crabagentRequestUsage({ used })).toBeNull();
   });
+
+  // sandcrab#55: each `usage_update` carries the request's own split in `_meta.sandcrab.usage` (#489).
+  it("reads a request's split from `_meta.sandcrab.usage`, cache reads and writes apart", () => {
+    const usage = { inputTokens: 5_000, cachedReadTokens: 34_000, cachedWriteTokens: 600, outputTokens: 1_000, totalTokens: 40_600 };
+    expect(crabagentRequestUsage({ used: 40_600, _meta: { sandcrab: { usage } } })).toEqual({
+      inputTokens: 5_000 + 34_000 + 600,
+      outputTokens: 1_000,
+      cacheReadTokens: 34_000,
+      cacheWriteTokens: 600,
+    });
+    expect(crabagentRequestUsage({ used: 6_000, _meta: { sandcrab: { usage: { inputTokens: 5_000, outputTokens: 1_000 } } } })).toEqual({
+      inputTokens: 5_000,
+      outputTokens: 1_000,
+    });
+  });
+
+  it("never counts a compaction's update, split or not", () => {
+    expect(crabagentRequestUsage({ used: 9_000, _meta: { sandcrab: { compaction: {}, usage: { inputTokens: 1, outputTokens: 1 } } } })).toBeNull();
+  });
+
+  it("falls back to `used` when the split is missing a count or has a bad one", () => {
+    for (const usage of [
+      { inputTokens: 5_000 },
+      { inputTokens: -1, outputTokens: 1_000 },
+      { inputTokens: 5_000, outputTokens: "1000" },
+      { inputTokens: Number.NaN, outputTokens: 1_000 },
+      "40000",
+      null,
+    ])
+      expect(crabagentRequestUsage({ used: 40_000, _meta: { sandcrab: { usage } } })).toEqual({ inputTokens: 40_000, outputTokens: 0 });
+  });
 });
 
 /** Every file under `dir`, recursively. */
@@ -787,7 +819,7 @@ describe("the key under polvo's isolation (crabagent's tools in its own process)
   });
 
   it("the sentences say what to do", () => {
-    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode or Anthropic/);
+    expect(UNROUTABLE_PROVIDER).toMatch(/OpenRouter, OpenAI, OpenCode, SubQ or Anthropic/);
     expect(NO_MODEL_PROXY).toMatch(/model proxy/);
     // No token reaches the profile both when no key is saved and when the proxy is down: name both.
     expect(NO_MODEL_PROXY).toMatch(/no API key is saved on the crabagent plugin page/);

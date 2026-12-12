@@ -16,9 +16,13 @@
 // A model with no price here or in the owner's `modelPrices` gets `UNPRICED`, the engine's high
 // fallback ($15 in, $75 out), so the engine's rule (`priceFor`: the most expensive model of the
 // list) never estimates it at a cheap listed neighbour's price and its budget stops early.
+import { modelIdsFromSetting, modelPriceLines, modelPricesFromSetting, parseModelPriceLine } from "@polvo/base";
+
 import type { HarnessModel } from "@polvo/kernel";
 
-export const CRABAGENT_PROVIDERS = ["opencode", "openrouter", "openai-compatible", "openai", "anthropic"] as const;
+export { modelPricesFromSetting };
+
+export const CRABAGENT_PROVIDERS = ["opencode", "subq", "openrouter", "openai-compatible", "openai", "anthropic"] as const;
 export type CrabagentProvider = (typeof CRABAGENT_PROVIDERS)[number];
 
 /** The default: the provider crabagent was checked live against. */
@@ -40,6 +44,9 @@ const listPrice = (input: number, output: number, cacheRead: number, cacheWrite?
   pricedAt: CRABAGENT_PRICED_AT,
 });
 
+// SubQ lists Savant 1.4 and its alias as free during the public preview.
+const SUBQ_PREVIEW_PRICE: Price = { ...listPrice(0, 0, 0), pricedAt: "2026-12-11" };
+
 export const CRABAGENT_PROVIDER_MODELS: Record<CrabagentProvider, HarnessModel[]> = {
   // https://opencode.ai/docs/zen (Kimi K3: input, output, cached read, cached write).
   opencode: [{ id: "kimi-k3", name: "Kimi K3", tier: "balanced", price: listPrice(3, 15, 0.3, 3) }],
@@ -50,6 +57,11 @@ export const CRABAGENT_PROVIDER_MODELS: Record<CrabagentProvider, HarnessModel[]
     { id: "openai/gpt-5.4-nano", name: "GPT-5.4 nano (OpenRouter)", tier: "fast", price: listPrice(0.2, 1.25, 0.02) },
     // https://platform.claude.com/docs/en/about-claude/pricing (Haiku 5.5, prompts up to 100K).
     { id: "anthropic/claude-haiku-5.5", name: "Claude Haiku 5.5 (OpenRouter)", tier: "fast", price: listPrice(0.1, 0.5, 0.01, 0.125) },
+  ],
+  // https://docs.subq.ai/using-the-api/models/
+  subq: [
+    { id: "subq-savant-1.4", name: "SubQ Savant 1.4", tier: "balanced", price: SUBQ_PREVIEW_PRICE },
+    { id: "subq-savant-latest", name: "SubQ Savant latest", tier: "balanced", price: SUBQ_PREVIEW_PRICE },
   ],
   // No list: the server behind the base URL has its own ids, and its own prices (`modelPrices`).
   "openai-compatible": [],
@@ -70,65 +82,18 @@ export const CRABAGENT_PROVIDER_MODELS: Record<CrabagentProvider, HarnessModel[]
   ],
 };
 
-/** A model id as a provider takes it: no space, no control character, not empty. */
-const MODEL_ID = /^[\w.:/@+-]{1,200}$/;
-
-/** Where an owner's price came from, in `price.pricedAt`: the setting has no date. */
-const OWNER_PRICED = "plugin setting";
 /**
  * The price of a model with neither a list price nor the owner's: the engine's `FALLBACK_PRICE`
  * ($15 in, $75 out per million tokens), deliberately high so its budget stops early, not late.
  */
 const UNPRICED: Price = { inputMicrousdPerMTok: 15_000_000, outputMicrousdPerMTok: 75_000_000, pricedAt: "no price known" };
 
-/** USD per million tokens, plain decimal. Above this it is a typo, not a price. */
-const USD = /^\d{1,5}(?:\.\d{1,6})?$/;
-const MAX_USD = 10_000;
-
-const linesOf = (value: unknown): string[] =>
-  typeof value === "string" ? value.split(/[\n;]/).map((s) => s.trim()).filter(Boolean) : [];
-
-/** One `id = input / output [/ cache read [/ cache write]]` line, or null. */
-function priceLine(line: string): [string, Price] | null {
-  const eq = line.indexOf("=");
-  if (eq < 0) return null;
-  const id = line.slice(0, eq).trim();
-  const parts = line.slice(eq + 1).split("/").map((s) => s.trim());
-  if (!MODEL_ID.test(id) || parts.length < 2 || parts.length > 4) return null;
-  if (!parts.every((p) => USD.test(p) && Number(p) <= MAX_USD)) return null;
-  const [input, output, read, write] = parts.map(Number);
-  return [
-    id,
-    {
-      inputMicrousdPerMTok: microusd(input!),
-      outputMicrousdPerMTok: microusd(output!),
-      ...(read !== undefined ? { cacheReadMicrousdPerMTok: microusd(read) } : {}),
-      ...(write !== undefined ? { cacheWriteMicrousdPerMTok: microusd(write) } : {}),
-      pricedAt: OWNER_PRICED,
-    },
-  ];
-}
-
-/**
- * The `modelPrices` setting: one `model = input / output [/ cache read [/ cache write]]` per line
- * (or separated by `;`), in USD per million tokens. The last line for an id counts; a line that is
- * not one is dropped (`modelPriceProblems` says which).
- */
-export function modelPricesFromSetting(value: unknown): Map<string, Price> {
-  const prices = new Map<string, Price>();
-  for (const line of linesOf(value)) {
-    const read = priceLine(line);
-    if (read) prices.set(read[0], read[1]);
-  }
-  return prices;
-}
-
 /** What the owner should fix in `modelPrices`: lines not read, prices for a model not in `models`. */
 export function modelPriceProblems(value: unknown, models: readonly HarnessModel[]): string[] {
   const out: string[] = [];
   const ids = new Set(models.map((m) => m.id));
-  for (const line of linesOf(value)) {
-    const read = priceLine(line);
+  for (const line of modelPriceLines(value)) {
+    const read = parseModelPriceLine(line);
     if (!read) out.push(`Model prices: "${line}" is not "model = input / output" in USD per million tokens.`);
     else if (!ids.has(read[0])) out.push(`Model prices: "${read[0]}" is not one of the models, so its price is not used.`);
   }
@@ -142,8 +107,7 @@ export function modelPriceProblems(value: unknown, models: readonly HarnessModel
  * with neither gets `UNPRICED`, never a cheaper listed model's price.
  */
 export function modelsFromSetting(value: unknown, provider: CrabagentProvider, prices?: unknown): HarnessModel[] {
-  const ids = typeof value === "string" ? value.split(/[\n,]/).map((s) => s.trim()) : [];
-  const own = [...new Set(ids.filter((id) => MODEL_ID.test(id)))];
+  const own = modelIdsFromSetting(value);
   const owner = modelPricesFromSetting(prices);
   const priced = (m: HarnessModel): HarnessModel => ({ ...m, price: { ...(owner.get(m.id) ?? m.price ?? UNPRICED) } });
   if (own.length === 0) return CRABAGENT_PROVIDER_MODELS[provider].map(priced);

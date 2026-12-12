@@ -219,6 +219,15 @@ summary may say in one sentence that merging would bring them into the base. The
 outside the diff only where a finding cannot be fixed otherwise. The base merged into the branch
 (a base sync) is an ordinary update and is not listed.
 
+A branch stacked on another open pull request with plain commits is scoped the same way, but only
+when that pull request has the same base branch and was reviewed at its current head (a settled
+review of that exact commit, or a ready mark on it). Its commits are left out of the diff, and
+`meta.json` lists the pull request and its commit count as `stackedOn`; the review says so in one
+sentence. An unreviewed lower pull request stays in the diff. When a fix changes a file that exists
+in the pull request's base and that is outside the pull request's own diff, the fix commit says
+"also changed outside this PR: <files>" and so does the fix pull request. It is named, not held;
+files the fix adds are not named.
+
 When those branches cannot be merged onto the base without a conflict, or there are more than 8 of
 them, the diff includes their changes as before: `meta.json` then says `scope: "all"` with a
 `scopeNote`. Known limit: a pull request stacked on another branch by plain commits, with no

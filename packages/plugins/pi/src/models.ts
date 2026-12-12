@@ -4,6 +4,7 @@
 // cost polvo trusts (`capabilities.cost: "none"`), so the engine prices each run's `usage` with
 // these. Prices are the base tier: OpenAI's models and Haiku 5.5 cost more past a long input
 // (272K and 100K tokens), which the estimate does not see.
+import { modelIdsFromSetting, modelPricesFromSetting } from "@polvo/base";
 import type { HarnessModel } from "@polvo/kernel";
 
 import { PiError } from "./errors.js";
@@ -102,6 +103,18 @@ export const PI_MODELS: Readonly<Record<PiProviderId, readonly HarnessModel[]>> 
   ],
 };
 
+export function piModelsFromSettings(config: Readonly<Record<string, unknown>>): HarnessModel[] {
+  const models = new Map(PI_MODELS.openrouter.map((model) => [model.id, model]));
+  for (const id of modelIdsFromSetting(config.models)) {
+    if (!models.has(id)) models.set(id, { id, name: id, tier: "balanced", price: usd(15, 75) });
+  }
+  const prices = modelPricesFromSetting(config.modelPrices);
+  return [...models.values()].map((model) => {
+    const price = prices.get(model.id);
+    return price ? { ...model, price } : model;
+  });
+}
+
 /** The model a run of each provider gets when it names none. */
 export const PI_DEFAULT_MODELS: Readonly<Record<PiProviderId, string>> = {
   anthropic: "claude-sonnet-5-5",
@@ -155,15 +168,17 @@ export function modelsJsonFor(
     apiKey: PI_KEY_PLACEHOLDER,
   };
   if (p.compat) entry.compat = { ...p.compat };
-  if (p.declareModels)
+  if (p.declareModels) {
+    const builtIn = new Set(PI_MODELS[provider].map(({ id }) => id));
     entry.models = models.map((m) => ({
       id: m.id,
       name: m.name,
       api: p.api,
-      reasoning: true,
-      input: ["text", "image"],
+      reasoning: builtIn.has(m.id),
+      input: builtIn.has(m.id) ? ["text", "image"] : ["text"],
       ...(m.contextWindowTokens ? { contextWindow: m.contextWindowTokens } : {}),
     }));
+  }
   return JSON.stringify({ providers: { [provider]: entry } });
 }
 
@@ -171,6 +186,11 @@ export function modelsJsonFor(
  * pi's models.json for a run that talks to the provider itself (no proxy): pi's built-in provider
  * with the placeholder key, so the key never sits in pi's env; the gate sets it on each request.
  */
-export function directModelsJsonFor(provider: PiProviderId): string {
+export function directModelsJsonFor(
+  provider: PiProviderId,
+  models?: readonly HarnessModel[],
+): string {
+  if (provider === "openrouter" && models)
+    return modelsJsonFor(provider, "https://openrouter.ai/api", models);
   return JSON.stringify({ providers: { [provider]: { apiKey: PI_KEY_PLACEHOLDER } } });
 }

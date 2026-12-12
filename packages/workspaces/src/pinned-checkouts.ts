@@ -10,7 +10,8 @@ import { WorkspaceError } from "./errors.js";
 import { pendingMergeFile } from "./merge.js";
 import { AGENT_BRANCH_RE, newPath } from "./paths.js";
 import { FETCH_REF_RE, MAX_STRIPPED, strippedOf } from "./pinned.js";
-import { diffScopeOf, type DiffScope } from "./pinned-scope.js";
+import { keepOwnFrom, ownFromRef } from "./pinned-own.js";
+import { diffScopeOf, type DiffScope, type OpenPullHead } from "./pinned-scope.js";
 import { git, uploadPackFor, util, type RunAs } from "./proc.js";
 import { withRemoteEnv, type GitAuth } from "./remote.js";
 import type { SnapshotOps } from "./snapshot.js";
@@ -68,6 +69,12 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       baseBranch?: string | null;
       /** Written to `meta.json` as `baseNote`: why the diff is against another base than asked. */
       baseNote?: string;
+      /**
+       * The head commits of the repository's other open pull requests. Those this branch holds
+       * (it was stacked on them with plain commits) are left out of the diff like merged-in
+       * branches, and listed in `meta.json` as `mergedIn` (#335).
+       */
+      stackedOn?: readonly OpenPullHead[];
       /** edit only: merge this commit of `baseBranch` into the checkout, uncommitted. */
       merge?: { sha: string };
       runAs: RunAs | null;
@@ -92,6 +99,7 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
         mirrorLocks.run(mirror, async () => {
           const lines = [
             `delete ${pinRef}\n`,
+            `delete ${ownFromRef(pinName)}\n`,
             ...(branch ? [`delete refs/heads/${branch}\n`] : []),
           ];
           for (const l of lines)
@@ -263,8 +271,11 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
             baseBranch: o.baseBranch!,
             mergeBase,
             sha: o.sha,
+            stackedOn: o.stackedOn,
           });
           scope = rest;
+          // Where the PR's own diff starts, for the fix commit's check (`pinned-own.ts`).
+          await keepOwnFrom(hostGit, mirror, { pinName, from, wanted: o.mode === "edit" });
           const d = await hostGit(
             mirror,
             ["diff", "--no-ext-diff", "--no-textconv", "--no-color", from, o.sha],
@@ -323,6 +334,9 @@ export function createPinnedOps(core: WsCore, snap: SnapshotOps, agent: AgentGit
       await removeTree(path.resolve(o.checkoutPath), o.runAs);
       await mirrorLocks.run(mirror, async () => {
         await hostGit(mirror, ["update-ref", "-d", o.pinRef], { ok: [0, 1, 128] });
+        await hostGit(mirror, ["update-ref", "-d", ownFromRef(o.pinRef.slice("refs/polvo/pin/".length))], {
+          ok: [0, 1, 128],
+        });
         if (o.branch)
           await hostGit(mirror, ["update-ref", "-d", `refs/heads/${o.branch}`], {
             ok: [0, 1, 128],

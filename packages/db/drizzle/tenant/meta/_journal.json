@@ -274,6 +274,34 @@
       "when": 1795484427246,
       "tag": "0038_session_work_moved",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795484487246,
+      "tag": "0039_child_pr",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795484547246,
+      "tag": "0040_change_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795484607246,
+      "tag": "0041_agent_prompt_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1795484667246,
+      "tag": "0042_protect_production",
+      "breakpoints": true
     }
   ]
 }

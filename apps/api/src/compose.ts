@@ -59,6 +59,7 @@ import {
 import type { PagesServer, PagesService } from "@polvo/pages";
 import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
+import { prereleaseOf } from "@polvo/shared";
 import { createWorkspaces } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
@@ -67,6 +68,12 @@ import type { App, CreateAppOptions } from "./app.js";
 import { createAuth, toHeaders } from "./auth.js";
 import type { Auth } from "./auth.js";
 import { callsLeft, writeUpCalls, type LeftCall } from "./call-write-up.js";
+import { createChangeProposals } from "./change-proposals/index.js";
+import type { ChangeProposalService } from "./change-proposals/index.js";
+import { registered } from "./change-proposals/types.js";
+import { agentPromptHandler } from "./change-proposals/handlers/agent-prompt.js";
+import { automationHandler } from "./change-proposals/handlers/automation.js";
+import { skillHandler } from "./change-proposals/handlers/skill.js";
 import { harnessBuildPath } from "./compose/build-path.js";
 import { autoInstallHarnesses, createHarnessProbe, createHarnessServices } from "./compose/harness.js";
 import { dbPluginStore } from "./compose/plugin-store.js";
@@ -76,6 +83,8 @@ import { createSpaceOpener } from "./compose/spaces.js";
 import { ConfigError, createReader, engineConfigOf, harnessBins, pluginHostEnv, sidePortsFrom } from "./config.js";
 import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
+import { createLogStore } from "./diagnostics/log-store.js";
+import { createUpdateHistory } from "./diagnostics/update-history.js";
 import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
@@ -86,6 +95,7 @@ import type { PushSender } from "./push/index.js";
 import { startSandcrab } from "./sandcrab.js";
 import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
 import { spaceRefOf } from "./spaces.js";
+import { readStatus, STATUS_DIR } from "./updates.js";
 import { webKeys } from "./web-keys.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -123,6 +133,8 @@ export interface ComposeOptions {
   harnessProbe?: ApiDeps["harnessProbe"];
   /** Where log lines go. Default stdout. */
   logDestination?: DestinationStream;
+  /** Overrides the update helper's files and discovery (tests). */
+  updates?: ApiDeps["updates"];
   /** SSE comment interval (tests). */
   sseHeartbeatMs?: number;
   /** When the calls routes end a call the page lost (tests: short). */
@@ -180,7 +192,7 @@ export function sidePorts(env: Env): SidePorts {
   return ports;
 }
 
-const API_VERSION = "0.5.0";
+const API_VERSION = "0.5.1";
 
 /**
  * The version /health and /api/about report: the one given (tests), else the one the image was
@@ -218,7 +230,14 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
 
   // Safety first: everything below logs through the redactor.
   const redactor = createSecretRedactor({ hostEnv });
-  const log: Logger = createApiLogger({ level: config.logLevel, redactor }, opts.logDestination);
+  const logStore = createLogStore(dataDir);
+  const log: Logger = createApiLogger({ level: config.logLevel, redactor, logStore }, opts.logDestination);
+  const updateHistory = createUpdateHistory(dataDir, redactor);
+  const version = runningVersion(config, opts.version);
+  updateHistory.recordBoot({ version, build: prereleaseOf(version)?.sha ?? null, at: startedAt.toISOString() });
+  updateHistory.recordStatus(readStatus(opts.updates?.statusDir ?? STATUS_DIR, (raw) => {
+    log.warn({ bytes: raw.length }, "update: the helper's status.json is malformed");
+  }));
   for (const warning of config.warnings) log.warn({ warning }, "configuration warning");
   if (config.isolation === "none")
     log.warn(
@@ -434,6 +453,16 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   onEgressDecision = (d) => engine.runs.recordEgress(d);
   const delegation = createDelegation(engine, engineOptions);
   engine.extend(delegation);
+  const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log, redactor }, [
+    registered(agentPromptHandler({ redactor, propose: (...args) => changeProposals.propose(...args) })),
+    registered(
+      automationHandler({ automations, redactor, propose: (...args) => changeProposals.propose(...args) }),
+    ),
+    registered(
+      skillHandler({ redactor, propose: (...args) => changeProposals.propose(...args) }),
+    ),
+  ]);
+  engine.extend(changeProposals.extension);
   // Merging children uses `git merge-tree --write-tree`: below git 2.38 the API does not start.
   await workspaces.assertGit();
   const orchestration = createOrchestration(engine, opts.orchestration);
@@ -496,8 +525,12 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
   const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
   const deps: ApiDeps = {
+    changeProposals,
     config,
     log,
+    logStore,
+    updateHistory,
+    ...(opts.updates ? { updates: opts.updates } : {}),
     push,
     kernel,
     engine,
@@ -515,7 +548,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     harnessInstaller,
     harnessLogin,
     harnessLoginSlots: Object.fromEntries(loginRecipes.map((r) => [r.recipe.id, r.slot])),
-    version: runningVersion(config, opts.version),
+    version,
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);
@@ -646,7 +679,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         if (egress) await egress.close();
         await database.close();
         unbindLauncher();
-      })();
+      })().finally(() => logStore.close());
       return stopped;
     },
   };

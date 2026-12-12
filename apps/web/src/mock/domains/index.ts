@@ -1,3 +1,4 @@
+import { routes as changes } from "./changeProposals";
 import { route, type MockRoute } from "../http";
 import { routes as agents } from "./agents";
 import { routes as agentProfile } from "./agentProfile";
@@ -12,6 +13,7 @@ import { routes as office } from "./office";
 import { routes as orchestration } from "./orchestration";
 import { routes as pages } from "./pages";
 import { routes as plugins } from "./plugins";
+import { routes as promptVersions } from "./promptVersions";
 import { routes as proposals } from "./proposals";
 import { routes as push } from "./push";
 import { routes as settings } from "./settings";
@@ -32,12 +34,14 @@ export const allRoutes: MockRoute[] = [
   ...threads,
   ...orchestration,
   ...proposals,
+  ...changes,
   ...work,
   ...memory,
   ...office,
   ...chat,
   ...agents,
   ...agentProfile,
+  ...promptVersions,
   ...skills,
   ...team,
   ...automations,

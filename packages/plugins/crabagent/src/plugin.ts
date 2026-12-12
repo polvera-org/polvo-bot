@@ -16,6 +16,7 @@ import {
   type AcpAuthLender,
   type AcpHarness,
 } from "@polvo/acp";
+import { providerSettingsKeys } from "@polvo/base";
 import {
   definePlugin,
   Redact,
@@ -23,6 +24,7 @@ import {
   type Plugin,
   type PluginFacts,
   type SpaceContext,
+  type SettingsField,
 } from "@polvo/kernel";
 import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@polvo/kernel/harness";
 
@@ -132,15 +134,16 @@ const TEMPLATE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
  */
 export function profileOptions(config: Readonly<Record<string, unknown>>): CrabagentProfileOptions {
   const provider: CrabagentProvider = oneOf(config.provider, CRABAGENT_PROVIDERS) ?? CRABAGENT_DEFAULT_PROVIDER;
-  const baseUrl = text(config.baseUrl);
   const template = text(config.template);
+  const modelKeys = providerSettingsKeys(provider);
+  const baseUrl = text(config[modelKeys.baseUrl] ?? config.baseUrl);
   return {
     provider,
-    // Only a URL with a host; never for Anthropic (the model proxy sets its own).
-    baseUrl: provider !== "anthropic" && hostOf(baseUrl) ? baseUrl : null,
+    // Anthropic and SubQ always use their fixed addresses.
+    baseUrl: provider !== "anthropic" && provider !== "subq" && hostOf(baseUrl) ? baseUrl : null,
     backend: unset(config.backend) ? CRABAGENT_DEFAULT_BACKEND : oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
     template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
-    models: modelsFromSetting(config.models, provider, config.modelPrices),
+    models: modelsFromSetting(config.models ?? config[modelKeys.models], provider, config.modelPrices ?? config[modelKeys.prices]),
     sandcrabHome: absolute(config.sandcrabHome),
     crabd: absolute(config.crabdPath),
     templatesDir: absolute(config.templatesDir),
@@ -157,10 +160,13 @@ export function crabagentBins(config: Readonly<Record<string, unknown>>, host: H
  * The stored key, else nothing. The key is lent: `fn` runs inside `ctx.secrets.use`, so the
  * store's leak guard checks what `fn` returns, and the key is never handed back out of it.
  */
-function authLender(ctx: SpaceContext): AcpAuthLender {
+function authLender(ctx: SpaceContext, provider: CrabagentProvider): AcpAuthLender {
+  const scoped = providerSettingsKeys(provider).apiKey;
   return async (fn) => {
-    if (!(await ctx.secrets.has(CRABAGENT_API_KEY_SLOT))) return fn({ kind: "none" });
-    return ctx.secrets.use(CRABAGENT_API_KEY_SLOT, (s) => {
+    const legacy = ctx.config.apiKeyProvider ?? provider;
+    const slot = await ctx.secrets.has(scoped) ? scoped : legacy === provider ? CRABAGENT_API_KEY_SLOT : null;
+    if (!slot || !(await ctx.secrets.has(slot))) return fn({ kind: "none" });
+    return ctx.secrets.use(slot, (s) => {
       const value = "value" in s ? s.value : "password" in s ? s.password : "";
       return fn(value ? { kind: "secret", value } : { kind: "none" });
     });
@@ -180,6 +186,48 @@ async function withProbeEnv<T>(fn: (env: Record<string, string>) => Promise<T>):
 /** What `approvals` means for crabagent. */
 const APPROVALS_HELP =
   "crabagent asks before every file change, every command and every tool of yours. Ask: you approve each one. Auto: every agent on crabagent works without asking, as if its own \"Work without asking\" switch were on, whenever polvo's checks for that pass; polvo notes each approval on the run. Its file and command tools stay inside polvo's isolation, or crabagent's own sandbox, either way. A run that does not pass and a read-only run still ask or are refused.";
+
+const PROVIDER_LABELS: Record<CrabagentProvider, string> = {
+  openrouter: "OpenRouter",
+  openai: "OpenAI",
+  "openai-compatible": "OpenAI-compatible",
+  anthropic: "Anthropic",
+  subq: "SubQ",
+  opencode: "OpenCode",
+};
+
+const PROVIDER_FIELDS = CRABAGENT_PROVIDERS.flatMap((provider): SettingsField[] => {
+  const keys = providerSettingsKeys(provider);
+  const fields: SettingsField[] = [
+    {
+      key: keys.apiKey,
+      kind: "secret",
+      label: `API key (${PROVIDER_LABELS[provider]})`,
+      help: "The key of the provider chosen above, always billed per use by that provider.",
+      credentialType: "api_key",
+    },
+    {
+      key: keys.models,
+      kind: "text",
+      label: "Models",
+      help: "Model IDs separated by commas, with the default first.",
+      default: CRABAGENT_PROVIDER_MODELS[provider].map(({ id }) => id).join(", "),
+    },
+    {
+      key: keys.prices,
+      kind: "text",
+      label: "Model prices",
+      help: "USD per million tokens, as model = input / output. Separate prices with a semicolon.",
+    },
+  ];
+  if (provider !== "anthropic" && provider !== "subq") fields.push({
+    key: keys.baseUrl,
+    kind: "text",
+    label: "Base URL",
+    help: "Required for an OpenAI-compatible server, ending in /v1. An alternate address for a preset requires libkrun or Docker.",
+  });
+  return fields;
+});
 
 /** The settings most installs leave alone. */
 const ADVANCED_FIELDS = [
@@ -239,7 +287,7 @@ export function createCrabagentPlugin(): Plugin {
     const settleMs = crabagentSettleMs(options.backend);
     return createAcpHarness(crabagentProfile(options), {
       bins: crabagentBins(ctx.config, host),
-      auth: authLender(ctx),
+      auth: authLender(ctx, options.provider),
       approvals: approvalsFromSettings(ctx.config),
       // Without a model-proxy route the run carries its key (as Codex): the agent's "Work
       // without asking" switch is the one consent. A routed provider goes through the proxy.
@@ -267,7 +315,7 @@ export function createCrabagentPlugin(): Plugin {
       // follows the harness's `modelHosts`, which has them.
       uses: {
         services: [RunPermissions.id, Redact.id],
-        secrets: [CRABAGENT_API_KEY_SLOT],
+        secrets: [CRABAGENT_API_KEY_SLOT, ...CRABAGENT_PROVIDERS.map((p) => providerSettingsKeys(p).apiKey)],
         hosts: [...new Set(Object.values(CRABAGENT_PROVIDER_HOSTS).flat())],
       },
       summary: "Runs agents on crabagent, Sandcrab's own coding agent, inside polvo's own isolation.",
@@ -282,12 +330,13 @@ export function createCrabagentPlugin(): Plugin {
             key: "provider",
             kind: "select",
             label: "Model provider",
-            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
+            help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode, SubQ and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
             options: [
               { value: "openrouter", label: "OpenRouter" },
               { value: "openai", label: "OpenAI" },
               { value: "openai-compatible", label: "OpenAI-compatible" },
               { value: "anthropic", label: "Anthropic" },
+              { value: "subq", label: "SubQ" },
               { value: "opencode", label: "OpenCode (not verified)" },
             ],
             default: CRABAGENT_DEFAULT_PROVIDER,
@@ -311,6 +360,8 @@ export function createCrabagentPlugin(): Plugin {
             label: "Model prices",
             help: "What a model costs, in USD per million tokens, separated by `;`: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at $15 in / $75 out, so its budget stops early rather than late.",
           },
+          { key: "apiKeyProvider", kind: "text", label: "Provider of the existing API key" },
+          ...PROVIDER_FIELDS,
           {
             key: "baseUrl",
             kind: "text",
@@ -364,7 +415,7 @@ export function createCrabagentPlugin(): Plugin {
       await harness.readSignIn();
       const health = await withProbeEnv((env) => harness.probe({ env }));
       const note = { polvo: POLVO_BACKEND_NOTE, docker: DOCKER_BACKEND_NOTE, libkrun: LIBKRUN_BACKEND_NOTE }[options.backend];
-      const prices = modelPriceProblems(ctx.config.modelPrices, options.models);
+      const prices = modelPriceProblems(ctx.config.modelPrices ?? ctx.config[providerSettingsKeys(options.provider).prices], options.models);
       return {
         status: health.status,
         message: [health.message, note, ...prices].join(" "),

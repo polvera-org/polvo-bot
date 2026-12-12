@@ -4,7 +4,7 @@ import { DEFAULT_PERSONALITY, PERSONALITIES } from "./lead";
 /**
  * The first run's steps before the account exists, their order, what each needs before you may
  * leave it, and the draft that survives a reload. Pure: the screen in `Welcome.tsx` draws it.
- * After the account, `/start` (`start.ts`) connects a program and sends the first message.
+ * After the account, `/start` (`startFlow.ts`) connects a program and sends the first message.
  */
 
 export type StepId = "you" | "lead";

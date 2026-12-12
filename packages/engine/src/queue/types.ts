@@ -9,6 +9,7 @@ export const QUEUE_KINDS = [
   "ready_child",
   "child_pr",
   "proposal",
+  "change",
   "pr_tick",
   "github",
 ] as const;

@@ -1,11 +1,14 @@
+import { modelIdsFromSetting, modelPriceLines, providerSettingsKeys } from "@polvo/base";
 import type { SettingsField } from "@polvo/shared";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { Badge, Button, FormField, FormStack, Icon, Input, Select, Switch } from "@polvo/ui";
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 
 import { useAgents, useWorkspaces, type Plugin } from "../../api";
 import { AdvancedDisclosure, Disclosure } from "../../components/Disclosure";
 import { WarnLine } from "../../components/WarnLine";
+import { useOpenRouterCatalog } from "../../api/plugins";
+import { AddModel } from "./AddModel";
 import { Rich } from "./model";
 import { changedKeys, type SchemaFormState } from "./formState";
 
@@ -30,7 +33,23 @@ export function SchemaForm({
   tucked?: { keys: string[]; summary: string };
 }) {
   const isTucked = (f: SettingsField) => tucked?.keys.includes(f.key) ?? false;
-  const main = form.fields.filter((f) => !f.advanced && !isTucked(f));
+  const provider = String(form.values.provider ?? "");
+  const crabagent = plugin.id === "crabagent";
+  const pi = plugin.id === "pi";
+  const modelKeys = crabagent
+    ? providerSettingsKeys(provider)
+    : { models: "models", prices: "modelPrices" };
+  const hasAddModel = (crabagent && provider !== "anthropic") || (pi && provider === "openrouter");
+  const legacyProvider =
+    plugin.state.config.apiKeyProvider ?? plugin.state.config.provider ?? "openrouter";
+  const legacyKey =
+    crabagent &&
+    provider === legacyProvider &&
+    plugin.state.secretsSet.includes("apiKey") &&
+    !plugin.state.secretsSet.includes(providerSettingsKeys(provider).apiKey);
+  const main = form.fields.filter(
+    (f) => !f.advanced && !isTucked(f) && shownSetting(f.key, crabagent, pi, provider, legacyKey),
+  );
   const advanced = form.fields.filter((f) => f.advanced && !isTucked(f));
   const aside = form.fields.filter(isTucked);
   const changed = new Set(changedKeys(advanced, form.values));
@@ -49,7 +68,12 @@ export function SchemaForm({
       }}
     >
       {main.map((f) => (
-        <Field key={f.key} field={f} plugin={plugin} form={form} />
+        <Fragment key={f.key}>
+          {f.key === modelKeys.models && hasAddModel && (
+            <CatalogModelField key={provider} form={form} keys={modelKeys} provider={provider} />
+          )}
+          <Field field={f} plugin={plugin} form={form} />
+        </Fragment>
       ))}
       {aside.length > 0 && tucked ? (
         <Disclosure
@@ -86,6 +110,65 @@ export function SchemaForm({
       {/* So Enter in a text box saves, without a second Save button on the page. */}
       <button type="submit" hidden tabIndex={-1} aria-hidden />
     </FormStack>
+  );
+}
+
+function shownSetting(
+  key: string,
+  crabagent: boolean,
+  pi: boolean,
+  provider: string,
+  legacyKey: boolean,
+) {
+  if (pi && (key === "models" || key === "modelPrices")) return provider === "openrouter";
+  if (!crabagent) return true;
+  if (key === "apiKey") return legacyKey;
+  const active = providerSettingsKeys(provider);
+  if (key.startsWith("apiKey_")) return key === active.apiKey && !legacyKey;
+  if (/^(models|modelPrices|baseUrl)_/.test(key))
+    return key === active.models || key === active.prices || key === active.baseUrl;
+  return true;
+}
+
+function CatalogModelField({
+  form,
+  keys,
+  provider,
+}: {
+  form: SchemaFormState;
+  keys: { models: string; prices: string };
+  provider: string;
+}) {
+  const showCatalog = provider === "openrouter" || provider === "opencode";
+  const catalog = useOpenRouterCatalog(showCatalog);
+  const ids = modelIdsFromSetting(form.values[keys.models]);
+  return (
+    <AddModel
+      catalog={
+        showCatalog
+          ? (catalog.data ?? (catalog.isError ? { available: false, items: [] } : undefined))
+          : undefined
+      }
+      ids={ids}
+      showCatalog={showCatalog}
+      openRouter={provider === "openrouter"}
+      onAdd={(id, price) => {
+        form.setValue(keys.models, [...ids, id].join(", "));
+        if (!price) return;
+        const lines = modelPriceLines(form.values[keys.prices]);
+        if (lines.some((line) => line.split("=")[0]?.trim() === id)) return;
+        const rates = [
+          price.inputMicrousdPerMTok,
+          price.outputMicrousdPerMTok,
+          price.cacheReadMicrousdPerMTok,
+          price.cacheWriteMicrousdPerMTok,
+        ];
+        const usd = rates
+          .filter((rate) => rate !== undefined)
+          .map((rate) => String(rate / 1_000_000));
+        form.setValue(keys.prices, [...lines, `${id} = ${usd.join(" / ")}`].join("; "));
+      }}
+    />
   );
 }
 

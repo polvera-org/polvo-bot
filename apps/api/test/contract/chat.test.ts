@@ -5,7 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { getSpace } from "@polvo/db";
+import { getSpace, listRunEvents } from "@polvo/db";
 import { runEventSchema } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
@@ -152,6 +152,8 @@ describe.skipIf(!reachable)("contract: chat", () => {
   it("sendThreadMessage + subscribeRun: streams text, tools and usage; the pick line, never router_skipped", async () => {
     const { threadId } = await agentWithThread("Streamer");
     const { sent, events } = await say(threadId, "Hello there", [
+      { callTool: { name: "permission", input: { tool_name: "Bash", input: { command: "x".repeat(10_000) }, tool_use_id: "guarded" } } },
+      { emit: { kind: "usage", mode: "delta", inputTokens: 20, outputTokens: 2 } },
       ...fakeScripts.harnessTool("Read", "Reading the brief", "").slice(0, 2),
       ...fakeScripts.reply("Hello, I am here."),
     ]);
@@ -166,6 +168,15 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(events.find((e) => e.type === "router.picked")).toMatchObject({ harness: "claude" });
     // No router key here: the engine writes router_skipped, the screen never sees it.
     expect(events.filter((e) => e.type === "notice" && INTERNAL_NOTICE_CODES.includes(e.code))).toEqual([]);
+    const row = (await getSpace(spaceId))!;
+    const stored = await listRunEvents({ id: row.id, schemaName: row.schemaName }, sent.run!.id);
+    expect(stored).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "notice", data: expect.objectContaining({ code: "guard_refused", toolCallId: "guarded" }) }),
+      expect.objectContaining({ type: "usage.request" }),
+    ]));
+    const page = parsePage(await web.getThreadTranscript(threadId));
+    expect(page.events).toEqual(events);
+    expect(events.some((e) => e.type === "usage.request")).toBe(false);
     // Every notice the server can send is one the web app knows.
     for (const e of events) if (e.type === "notice") expect(NOTICE_CODES).toContain(e.code);
     // The run's cost is `costUsd`.

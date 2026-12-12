@@ -76,13 +76,16 @@ export const avatarSeedInput = z
   })
   .transform((v) => (v ? normalizeAvatarSeed(v) || null : null));
 
+/** Longest system prompt (`agents.instructions`). */
+export const AGENT_INSTRUCTIONS_MAX = 50_000;
+
 // Field schemas carry no defaults: zod applies defaults inside `.partial()` too, which
 // would make a PATCH silently reset omitted fields. Defaults live on the create schemas.
 const agentFields = {
   name: z.string().trim().min(1).max(80),
   /** One line: what this agent is for ("Writes and reviews lessons"). Provisional. */
   job: z.string().trim().max(200),
-  instructions: z.string().max(50_000),
+  instructions: z.string().max(AGENT_INSTRUCTIONS_MAX),
   /** Preferred harness plugin id (`claude`, `cursor`). Null = the router decides. Provisional. */
   harness: z.string().trim().min(1).max(64).nullable(),
   /** Model id within the harness. Null = the router decides. */
@@ -310,3 +313,26 @@ export const agentEditorOptions = z.object({
     .optional(),
 });
 export type AgentEditorOptions = z.infer<typeof agentEditorOptions>;
+
+/**
+ * Where a saved system prompt came from. Same set, same order as `PROMPT_VERSION_SOURCES` of
+ * `@polvo/db` (pinned by its parity test).
+ */
+export const PROMPT_VERSION_SOURCES = ["initial", "owner", "proposal", "rollback"] as const;
+
+/** One saved system prompt of an agent (`GET /api/agents/:id/prompt-versions`), newest first. */
+export const promptVersionSchema = z.object({
+  id: z.uuid(),
+  agentId: z.uuid(),
+  /** 1, 2, 3 … per agent; a rollback adds a new number, never reuses one. */
+  version: z.number().int().min(1),
+  instructions: z.string(),
+  contentHash: z.string(),
+  source: z.enum(PROMPT_VERSION_SOURCES),
+  proposalId: z.uuid().nullable(),
+  note: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: isoDate,
+});
+export type PromptVersion = z.infer<typeof promptVersionSchema>;
+export const promptVersionsSchema = z.object({ items: z.array(promptVersionSchema) });

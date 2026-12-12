@@ -43,7 +43,7 @@ describe.skipIf(!reachable)("a run, end to end", () => {
     expect(outcome.costMicrousd).toBe(12_000);
     const events = await t.events(sent.runId);
     assertRunLog(events);
-    expect(types(events).filter((x) => x !== "usage")).toEqual([
+    expect(types(events).filter((x) => x !== "usage" && x !== "usage.request")).toEqual([
       "run.status",
       "router.picked",
       "run.status",
@@ -53,6 +53,7 @@ describe.skipIf(!reachable)("a run, end to end", () => {
       "report",
       "run.status",
     ]);
+    expect(events.filter((e) => e.type === "usage.request")).toHaveLength(1);
     const usage = events.filter((e) => e.type === "usage").at(-1);
     expect(usage).toMatchObject({ costMicrousd: 12_000, estimated: false, turns: 1 });
     const report = events.find((e) => e.type === "report");

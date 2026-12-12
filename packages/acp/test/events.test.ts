@@ -95,6 +95,24 @@ describe("mapUpdate", () => {
     expect(bad.map(update).filter((e) => e.kind === "usage")).toEqual([]);
   });
 
+  it("a request's cache reads and writes go with its delta; a bad cache count is dropped (#489)", () => {
+    const update = { sessionUpdate: "usage_update", used: 40_000, size: 200_000 };
+    const cached = mapper({
+      ...TEST_PROFILE,
+      requestUsage: () => ({ inputTokens: 39_000, outputTokens: 1_000, cacheReadTokens: 34_000, cacheWriteTokens: 500 }),
+    });
+    expect(cached.map(update).filter((e) => e.kind === "usage")).toEqual([
+      { kind: "usage", inputTokens: 39_000, outputTokens: 1_000, cacheReadTokens: 34_000, cacheWriteTokens: 500, mode: "delta" },
+    ]);
+    const bad = mapper({
+      ...TEST_PROFILE,
+      requestUsage: () => ({ inputTokens: 39_000, outputTokens: 1_000, cacheReadTokens: -1, cacheWriteTokens: Number.NaN }),
+    });
+    expect(bad.map(update).filter((e) => e.kind === "usage")).toEqual([
+      { kind: "usage", inputTokens: 39_000, outputTokens: 1_000, mode: "delta" },
+    ]);
+  });
+
   it("a usage_update the profile reads a compaction from is `compacted` first, only with compaction self", () => {
     const compaction = (u: Record<string, unknown>) => (u.compacted === true ? { trigger: "auto" as const, preTokens: 900 } : null);
     const update = { sessionUpdate: "usage_update", used: 100, size: 1000, compacted: true };

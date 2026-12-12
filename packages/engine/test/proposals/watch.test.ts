@@ -115,6 +115,7 @@ describe.skipIf(!reachable)("pull request watcher", () => {
         base: i.base,
         headRef: i.branch,
         headSha: sha(String(opened % 10)),
+        headRepo: "acme/repo",
         title: i.title,
         body: i.body,
         mergeCommitSha: null,

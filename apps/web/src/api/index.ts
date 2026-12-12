@@ -26,3 +26,4 @@ export * from "./work";
 export * from "./memory";
 export * from "./calls";
 export * from "./updates";
+export * from "./changeProposals";

@@ -140,7 +140,8 @@ export function proxyLimitsOf(config: unknown): Limits | null {
 
 /** Issues the run's grants. Never throws: a key that cannot be granted is logged and left out. */
 export async function grantRunCredentials(o: RunCredentialsInput): Promise<RunCredentialProxy> {
-  const { proxy, log, runId } = o;
+  const { proxy, runId } = o;
+  const log = o.log.child({ spaceId: o.space.id });
   // "plugin_slots" is a plugin's own keys, never one an agent uses by itself.
   if (!Array.isArray(o.granted) || o.granted.length === 0) return NO_CREDENTIAL_PROXY;
   // Fail closed: no proxy, no key (never the key itself in the env).

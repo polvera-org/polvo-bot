@@ -16,3 +16,5 @@ export function routerConfigFromEnv(env: Record<string, string | undefined>): {
   if (env.POLVO_ROUTER_FALLBACK?.trim()) cfg.fallback = env.POLVO_ROUTER_FALLBACK.trim();
   return cfg;
 }
+
+export * from "./quality-judge.js";

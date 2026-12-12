@@ -21,8 +21,9 @@ import {
 
 import { harnessCostCap } from "../budget/index.js";
 import type { SpaceRuntime } from "../core/context.js";
-import { computerToolNames } from "../computer/index.js";
+import { computerToolNames, runPrEnv } from "../computer/index.js";
 import { egressPolicy } from "../egress/index.js";
+import { fixRemoteBranch } from "../publish.js";
 import type { RunScope } from "../tools/scope.js";
 import { approvalsAskGate, decideRunAutonomy, refusedMessage } from "./autonomy.js";
 import { decideComputer } from "./computer.js";
@@ -40,7 +41,12 @@ import type { FolderSnapshot, IndexHead } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
+import { prepareAuthorityDir, trustedSandboxOf } from "./trusted.js";
 import { defaultHomeOps, freshUntrustedHome, untrustedHomeOf } from "./untrusted-home.js";
+
+/** A chat's own branch and the `polvo/*` name it is pushed under (#530). */
+const ownBranchNames = (branch: string | null | undefined): string[] =>
+  branch ? [...new Set([branch, fixRemoteBranch(branch)])] : [];
 
 export function createRequestOps(
   c: RunCtx,
@@ -74,7 +80,7 @@ export function createRequestOps(
         );
       } catch (err) {
         log.error(
-          { runId: a.run.id, err },
+          { spaceId: a.space.id, runId: a.run.id, err },
           "an env provider failed; the run starts without its variables",
         );
       }
@@ -92,7 +98,7 @@ export function createRequestOps(
         if (text && text.trim()) out.push(text);
       } catch (err) {
         log.error(
-          { runId: scope.runId, extension: ext.name, err },
+          { spaceId: scope.space.id, runId: scope.runId, extension: ext.name, err },
           "an extension's guide failed",
         );
       }
@@ -126,7 +132,7 @@ export function createRequestOps(
       const compacted = await lastRunCompacted(p.space, p.session.id, p.runId).catch(
         (err: unknown) => {
           log.warn(
-            { runId: p.runId, err },
+            { spaceId: p.space.id, runId: p.runId, err },
             "could not tell whether the last run compacted its conversation; no memory index",
           );
           return false;
@@ -135,7 +141,7 @@ export function createRequestOps(
       if (!compacted) return none;
     }
     const warn = (err: unknown, msg: string) =>
-      log.warn({ runId: p.runId, agentId: p.agent.id, err }, msg);
+      log.warn({ spaceId: p.space.id, runId: p.runId, agentId: p.agent.id, err }, msg);
     /** The index's head, empty when missing or empty; null when the read failed. */
     const read = async (
       dir: string,
@@ -231,7 +237,7 @@ export function createRequestOps(
     removeDirectory: (o: { path: string; runAs: SpaceRuntime["runAs"] }) =>
       workspaces.removeDirectory(o),
     left: (name: string, code: string) =>
-      log.warn({ runId, name, code }, "a run folder entry could not be removed"),
+      log.warn({ spaceId: active.get(runId)?.space.id, runId, name, code }, "a run folder entry could not be removed"),
   });
 
   async function buildRequest(
@@ -239,6 +245,7 @@ export function createRequestOps(
     x: RequestInput,
   ): Promise<BuiltRequest> {
     const { space, rt } = a;
+    const log = c.log.child({ spaceId: space.id });
     const untrusted = x.untrusted ?? null;
     // S-03: an untrusted run (users mode) gets a HOME of its own, empty, removed at its end: no
     // tool cache, login or history of the space's other runs. In development the CLI's login
@@ -401,16 +408,21 @@ export function createRequestOps(
     // never without the model proxy's grant or the limits. The setting is read now, not from the
     // row loaded when the run was queued: turning it off reaches every run that has not started
     // yet, and the fresh-chat retry. A run already working keeps it until it ends.
+    let settingNote: string | null = null;
     const agentSetting = x.summary
       ? false
       : await getAgent(space, a.agent.id).then(
           (row) => row?.autonomy === true && !row.deletedAt,
           (err: unknown) => {
+            // The setting the run was queued with, never a quiet "off": one failed read must not
+            // turn this message into a different kind of run than its neighbours in the chat (#522).
+            const queued = a.agent.autonomy === true && !a.agent.deletedAt;
             log.warn(
-              { runId: x.runId, err },
-              "could not read the agent's work-without-asking setting; it asks as usual",
+              { runId: x.runId, err, queued },
+              "could not read the agent's work-without-asking setting; using the one it had when the run was queued",
             );
-            return false;
+            settingNote = `Couldn't re-read this agent's Work without asking setting, so this message uses the setting it was queued with (${queued ? "on" : "off"}).`;
+            return queued;
           },
         );
     // The plugin's approvals setting (design 4.4), read now like `billing`: "auto" asks the same gate.
@@ -441,6 +453,7 @@ export function createRequestOps(
         autonomy: gate,
         refused: refusedMessage(claimed.why, x.harness.name),
         computerReason: null,
+        settingNote,
         credentialsSettled: () => Promise.resolve(),
       };
     }
@@ -514,6 +527,8 @@ export function createRequestOps(
           workdir: x.workdir,
           extras,
           computer,
+          threadId: a.session.threadId,
+          ownBranches: ownBranchNames(x.workdir.session.branch),
         });
         if (lent) {
           broker = lent.env;
@@ -534,7 +549,7 @@ export function createRequestOps(
           ? NO_CREDENTIAL_PROXY
           : await grantRunCredentials({
               ...x.credentials,
-              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log, space,
+              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log: c.log, space,
               runId: x.runId, agentId: a.agent.id, redact: (text) => redactor.redact(text),
               reserved: [...(x.harness.reservedEnv ?? []), ...Object.keys(x.extraEnv ?? {})],
             });
@@ -544,7 +559,13 @@ export function createRequestOps(
         creds.revoke();
         closeBefore();
       };
-      const extra = { ...x.extraEnv, ...creds.env };
+      // A child started for a pull request (#530): the hook's variables, read fresh for this run.
+      const prEnv = await runPrEnv(computer, deps, space, {
+        threadId: a.session.threadId,
+        folder: x.workdir.workspace,
+        own: ownBranchNames(x.workdir.session.branch),
+      });
+      const extra = { ...x.extraEnv, ...creds.env, ...prEnv };
 
       req.network = network === "on";
       req.env = buildHarnessEnv({
@@ -601,7 +622,22 @@ export function createRequestOps(
             ...(computer?.box ? { computer: true } : {}),
             proxiedKeys: creds.keys,
           });
-      return { req, closeNetwork, autonomy, refused: null, computerReason, credentialsSettled: () => creds.settled() };
+      // Shell checks that read the command stay, unless this run is inside Sandcrab with a
+      // read-only authority mount and is not a constrained run. One missing part leaves them on.
+      if (
+        trustedSandboxOf({
+          sandcrab: config.sandcrab === true,
+          autonomy: autonomy.on,
+          untrusted: untrusted !== null,
+          summary: x.summary === true,
+          readOnly: req.permission !== "edit",
+          extraCount: extras.length,
+        })
+      ) {
+        req.authorityDir = await prepareAuthorityDir(config.dataDir, space.id, x.runId);
+        req.trustedSandbox = true;
+      }
+      return { req, closeNetwork, autonomy, refused: null, computerReason, settingNote, credentialsSettled: () => creds.settled() };
     } catch (err) {
       closeNetwork();
       throw err;

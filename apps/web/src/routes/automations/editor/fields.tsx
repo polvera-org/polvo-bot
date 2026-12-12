@@ -633,3 +633,45 @@ export function LimitField(p: LimitFieldProps) {
     </div>
   );
 }
+
+export interface LinesFieldProps {
+  label: string;
+  hint?: ReactNode;
+  error?: ReactNode;
+  /** One entry per line. */
+  value: string[];
+  onChange: (lines: string[]) => void;
+}
+
+/** The non-empty, trimmed lines of the text: what a `widget: "lines"` field stores. */
+export const linesOf = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l !== "");
+
+/**
+ * A list of text entries (`widget: "lines"`), one per line. The box keeps what is typed, so a new
+ * empty line stays while writing; the stored list holds only the non-empty, trimmed lines.
+ */
+export function LinesField({ label, hint, error, value, onChange }: LinesFieldProps) {
+  const [text, setText] = useState(() => value.join("\n"));
+  // Something else changed the list (a reset, an undo): show it. Own edits parse back to `value`.
+  const shown = linesOf(text);
+  const same = shown.length === value.length && shown.every((l, i) => l === value[i]);
+  if (!same) setText(value.join("\n"));
+  return (
+    <Textarea
+      label={label}
+      hint={hint}
+      error={error}
+      autosize
+      rows={3}
+      value={same ? text : value.join("\n")}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(linesOf(e.target.value));
+      }}
+    />
+  );
+}

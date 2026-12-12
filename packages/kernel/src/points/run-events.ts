@@ -141,6 +141,7 @@ export type SegmentReason = (typeof SEGMENT_REASONS)[number];
 export const NOTICE_CODES = [
   "workspace",
   "router_skipped",
+  "guard_refused",
   "commits_folded",
   "restart",
   "budget_warning",
@@ -318,9 +319,23 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     apiEquivalentMicrousd: count.optional(),
     inputTokens: count.optional(),
     outputTokens: count.optional(),
+    cacheReadTokens: count.optional(),
+    cacheWriteTokens: count.optional(),
     /** Tokens the conversation holds now, when the harness reports context usage. */
     contextTokens: count.optional(),
     contextLimitTokens: z.number().int().positive().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("usage.request"),
+    requestIndex: z.number().int().positive(),
+    mode: z.enum(["delta", "total"]),
+    inputTokens: count,
+    outputTokens: count,
+    cacheReadTokens: count.optional(),
+    cacheWriteTokens: count.optional(),
+    costMicrousd: count,
+    estimated: z.boolean(),
+    contextTokens: count.optional(),
   }),
   /** A divider: the harness compacted its own context and the segment continues. */
   z.strictObject({
@@ -332,8 +347,10 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     type: z.literal("notice"),
     code: noticeCodeSchema,
     message: z.string(),
-    /** `auto_approved` only: the call the host allowed, when the harness named it. */
     toolCallId: z.string().optional(),
+    toolName: z.string().optional(),
+    rule: z.string().optional(),
+    matchedText: z.string().optional(),
   }),
   /** Immediately before the terminal `run.status`. */
   z.strictObject({ type: z.literal("report"), report: finalReportSchema }),
@@ -381,6 +398,7 @@ export const RUN_EVENT_TYPES = [
   "review.requested",
   "card",
   "usage",
+  "usage.request",
   "context.compacted",
   "notice",
   "report",

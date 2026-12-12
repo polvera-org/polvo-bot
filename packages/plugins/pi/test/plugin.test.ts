@@ -43,7 +43,14 @@ describe("pi plugin: manifest", () => {
       },
     });
     const fields = m.settings!.fields;
-    expect(fields.map((f) => f.key)).toEqual(["provider", "apiKey", "approvals", "binaryPath"]);
+    expect(fields.map((f) => f.key)).toEqual([
+      "provider",
+      "apiKey",
+      "models",
+      "modelPrices",
+      "approvals",
+      "binaryPath",
+    ]);
     expect(fields[0]).toMatchObject({
       kind: "select",
       default: "anthropic",
@@ -54,8 +61,8 @@ describe("pi plugin: manifest", () => {
       ],
     });
     expect(fields[1]).toMatchObject({ kind: "secret", credentialType: "api_key" });
-    expect(fields[2]).toMatchObject({ kind: "select", default: "ask" });
-    expect(fields[3]).toMatchObject({ kind: "text", advanced: true });
+    expect(fields[4]).toMatchObject({ kind: "select", default: "ask" });
+    expect(fields[5]).toMatchObject({ kind: "text", advanced: true });
   });
 });
 
@@ -92,6 +99,28 @@ describe("pi plugin: hosted", () => {
       const h = host.registry.harness("pi")!;
       expect(h).toMatchObject({ id: "pi", approvals: "auto", billing: { mode: "metered" } });
       expect(h.capabilities.hostPrompts).toBe(true);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("offers valid custom OpenRouter IDs and their prices in the harness picker", async () => {
+    const host = await hosted({
+      config: {
+        provider: "openrouter",
+        models: "vendor/new, bad id, vendor/new",
+        modelPrices: "vendor/new = 0.125 / 2",
+      },
+    });
+    try {
+      const models = await host.registry.harness("pi")!.models();
+      expect(models.filter(({ id }) => id === "vendor/new")).toMatchObject([
+        {
+          price: { inputMicrousdPerMTok: 125_000, outputMicrousdPerMTok: 2_000_000 },
+        },
+      ]);
+      expect(models.map(({ id }) => id)).toContain("openai/gpt-6.2-sol");
+      expect(models.map(({ id }) => id)).not.toContain("bad id");
     } finally {
       await host.dispose();
     }

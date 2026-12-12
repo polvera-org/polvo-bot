@@ -36,7 +36,7 @@ import type { SandcrabSettings, UidRange } from "./config.js";
 
 /**
  * The data folders a run's folders live in, by name: what `enginePaths` (repos, checkouts,
- * scratch, memory, agent-home, harness-state, runs) and the sandbox slots (untrusted) make under
+ * scratch, memory, agent-home, harness-state, runs, authority) and the sandbox slots (untrusted) make under
  * the data folder. Never the data folder itself: its database, keys and pages stay out.
  */
 export const SANDCRAB_DATA_FOLDERS = [
@@ -48,6 +48,7 @@ export const SANDCRAB_DATA_FOLDERS = [
   "harness-state",
   "runs",
   "untrusted",
+  "authority",
 ] as const;
 
 /** The mount roots: each data folder read-write, the harness root read-only. `dataDir` is real. */

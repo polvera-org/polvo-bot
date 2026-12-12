@@ -2,9 +2,9 @@
 // stand-in binaries, driven by the web app's own client (`apps/web/src/api/agents.ts`), every
 // answer parsed with the shared schemas. Ends with the owner's journey: a skill, an agent with it,
 // a message, and what the Claude plugin really handed the CLI.
-import { getThread, schemaNameForSpace } from "@polvo/db";
+import { getThread, promptHash, schemaNameForSpace } from "@polvo/db";
 import { countRows, selectRows } from "@polvo/db/testing";
-import { agentEditorOptions, agentHelpResult, agentSchema, skillSchema, spaceSettingsSchema, threadSchema } from "@polvo/shared";
+import { agentEditorOptions, agentHelpResult, agentSchema, promptVersionSchema, skillSchema, spaceSettingsSchema, threadSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, SkillCreateInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -26,6 +26,8 @@ interface AgentsClient {
   draftAgentInstructions(body: unknown): Promise<unknown>;
   reviseAgentInstructions(body: unknown): Promise<unknown>;
   getAgentEditorOptions(): Promise<unknown>;
+  listPromptVersions(id: string): Promise<unknown[]>;
+  rollbackPrompt(id: string, versionId: string): Promise<unknown>;
 }
 interface SkillsClient {
   createSkill(body: SkillCreateInput): Promise<unknown>;
@@ -112,6 +114,34 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     expect(agent(await web.updateAgent(a.id, { instructions: "Changed." }))).toMatchObject({ name: "Twin", instructions: "Changed." });
     expect(agent(await web.updateAgent(a.id, { name: "Twin", job: "Still the first" }))).toMatchObject({ name: "Twin", job: "Still the first" });
     await web.deleteAgent(b.id);
+    await web.deleteAgent(a.id);
+  });
+
+  it("updateAgent keeps the prompt it replaces; listPromptVersions lists them and rollbackPrompt restores one", async () => {
+    const a = agent(await web.createAgent({ name: "Historian", job: "Keeps the record", instructions: "First prompt." }));
+    const versions = async () => z.array(promptVersionSchema).parse(await web.listPromptVersions(a.id));
+    expect(await versions()).toEqual([]);
+    // Changing something else leaves the history alone; the same text again too.
+    await web.updateAgent(a.id, { job: "Keeps the whole record" });
+    await web.updateAgent(a.id, { instructions: "First prompt." });
+    expect(await versions()).toEqual([]);
+    expect(agent(await web.updateAgent(a.id, { instructions: "Second prompt." })).instructions).toBe("Second prompt.");
+    const [second, first] = await versions();
+    expect([first, second].map((v) => [v!.version, v!.source, v!.instructions])).toEqual([
+      [1, "initial", "First prompt."],
+      [2, "owner", "Second prompt."],
+    ]);
+    expect(second).toMatchObject({ agentId: a.id, contentHash: promptHash("Second prompt."), proposalId: null });
+    expect(second!.createdBy).toEqual(expect.any(String));
+    // Restoring adds a version; nothing is rewritten.
+    expect(agent(await web.rollbackPrompt(a.id, first!.id)).instructions).toBe("First prompt.");
+    expect((await versions()).map((v) => [v.version, v.source, v.note])).toEqual([
+      [3, "rollback", "Rolled back to v1"],
+      [2, "owner", null],
+      [1, "initial", null],
+    ]);
+    const err = await refusal(web.rollbackPrompt(a.id, "00000000-0000-4000-8000-000000000001"));
+    expect(err.status).toBe(404);
     await web.deleteAgent(a.id);
   });
 

@@ -1,3 +1,4 @@
+import { changeEntries } from "./changeProposals";
 import {
   childStopInput,
   reviewDecisionInput,
@@ -518,6 +519,7 @@ export const routes = [
       ...rows.map((r) => reviewEntry(ctx, reviewDto(ctx, r))),
       ...live.flatMap((c) => childEntry(ctx, c)),
       ...proposalEntries(ctx),
+      ...changeEntries(ctx),
       // What the GitHub plugin's review loop leaves on GitHub: it links out; a question is answered
       // here, the rest dismissed or run again.
       ...(ctx.space() === GITHUB_QUEUE_SPACE

@@ -15,7 +15,7 @@ import { ConnectProgram } from "../../components/programs/ConnectProgram";
 import { useProgramPlugins } from "../../components/programs/usePrograms";
 import { AuthFrame, Host, type HostCue, type HostLine, type HostWho } from "./AuthFrame";
 import { isPolvoLook } from "./lead";
-import { clearHandoff, readHandoff, startStep } from "./start";
+import { clearHandoff, readHandoff, startStep } from "./startFlow";
 
 /** The program setup connects. The others are one link away, on Settings › AI connection. */
 const SETUP_PROGRAM = "claude";

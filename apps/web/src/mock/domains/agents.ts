@@ -23,6 +23,7 @@ import {
 } from "../types";
 import { draftInstructions, isHelperAvailable, reviseInstructions } from "./agentHelp";
 import { leadSkillIds } from "./market";
+import { recordPromptVersion } from "./promptVersions";
 import { autonomyUnsupported, programOptions } from "./plugins";
 import { storeMainAgent } from "./settings";
 import { getInSpace, inSpace, items, slugify } from "./util";
@@ -142,6 +143,8 @@ export const routes = [
     const autonomy = v.autonomy ?? agent.autonomy ?? false;
     const harness = v.harness !== undefined ? v.harness : agent.harness;
     if (v.autonomy !== undefined || v.harness !== undefined) checkAutonomy(ctx, autonomy, harness);
+    if (v.instructions !== undefined)
+      recordPromptVersion(ctx, agent, v.instructions, { source: "owner" });
     const next = ctx.db.table<AgentRow>(T.agents).update(agent.id, {
       ...v,
       ...(agent.isBundled ? { editedSinceInstall: true } : {}),

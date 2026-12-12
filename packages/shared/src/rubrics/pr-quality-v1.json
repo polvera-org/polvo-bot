@@ -1,0 +1,102 @@
+{
+  "version": "v1",
+  "scale": {
+    "min": 1,
+    "max": 4
+  },
+  "dimensions": [
+    {
+      "id": "correctness_scope",
+      "title": "Correctness and Scope",
+      "question": "Given the linked issue and the merged diff, does the change satisfy the ticket's requirements without bugs, boundary leaks, or unrelated edits?",
+      "levels": [
+        {
+          "level": 1,
+          "label": "Broken or unsafe",
+          "anchor": "Misses a core stated requirement, introduces a defect, race, or security/isolation bypass, or bundles large unrequested edits outside the ticket.",
+          "example": "Guard exemption lets symlinks or `..` escape the allowed directory; stack-scope check hides commits from any unreviewed open PR; PR refactors unrelated modules not named in the ticket."
+        },
+        {
+          "level": 2,
+          "label": "Partial or leaky scope",
+          "anchor": "Implements the main path but misses a specified edge case, fails open on error, leaves a contract mismatch, or includes noticeable unrelated tweaks.",
+          "example": "Busy-branch guard fails open when pusher is unknown; UI summary claims \"order changed\" whenever steps are added; PR renames variables across 4 unrelated files."
+        },
+        {
+          "level": 3,
+          "label": "Solid with minor gaps",
+          "anchor": "Meets all stated requirements and security/boundary rules safely; at most one minor unhandled edge case, rough error message, or tiny non-blocking extra touch.",
+          "example": "All acceptance criteria pass and failure paths fail closed; minor pagination edge (>100 PRs) or small non-essential copy detail left out of scope."
+        },
+        {
+          "level": 4,
+          "label": "Exact and complete",
+          "anchor": "Satisfies every stated requirement and edge case cleanly, fails closed where security or state integrity matters, and changes nothing outside ticket scope.",
+          "example": "Single-purpose widget or bug fix touching only the affected component, schema, and tests; every refusal and error path verified and tight."
+        }
+      ]
+    },
+    {
+      "id": "simplicity",
+      "title": "Simplicity",
+      "question": "Does the diff reuse existing codebase helpers and patterns, stay readable in one pass, and avoid needless abstraction or bloat?",
+      "levels": [
+        {
+          "level": 1,
+          "label": "Bloated or reinvented",
+          "anchor": "Duplicates existing repo utilities, adds speculative abstractions/indirection for a single caller, or introduces deeply nested or >150-line tangled logic.",
+          "example": "Re-implements workspace path parsing instead of reusing the repo helper; introduces a strategy factory with 1 implementation; dumps 200+ lines of nested conditionals into one handler."
+        },
+        {
+          "level": 2,
+          "label": "Over-engineered or noisy",
+          "anchor": "Works, but adds needless wrapper layers, verbose boilerplate, premature config knobs, or spreads a small change across too many files.",
+          "example": "Adds 3 adapter classes to thread one boolean flag; copies a 60-line mock fixture verbatim instead of extending the shared builder."
+        },
+        {
+          "level": 3,
+          "label": "Clear with minor excess",
+          "anchor": "Reuses repo patterns and stays readable; minor repetition or slightly verbose helper that does not hinder maintenance.",
+          "example": "Straightforward implementation following existing module layout; one small helper could be inlined or shared later without urgency."
+        },
+        {
+          "level": 4,
+          "label": "Minimal and idiomatic",
+          "anchor": "Smallest clear change that fits the codebase; reuses existing helpers and types directly with flat control flow, easy to read in one pass.",
+          "example": "Reuses the existing `session/prompt` serializer in ACP `usage_update` (+24/-3 prod lines); adds one focused case to an existing form switch."
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "title": "Tests That Prove Behaviour",
+      "question": "Do the added or updated tests prove the new or fixed behaviour against real failure modes, and would they fail if the production change were reverted?",
+      "levels": [
+        {
+          "level": 1,
+          "label": "Missing or tautological",
+          "anchor": "No tests for changed behaviour, or tests only assert mock calls/types/snapshots that would still pass if core production logic were reverted.",
+          "example": "Production logic changed with 0 test changes; test mocks the unit under test and asserts only `expect(fn).toHaveBeenCalled()`."
+        },
+        {
+          "level": 2,
+          "label": "Happy path only",
+          "anchor": "Tests exercise the nominal success path, but omit the bug's regression trigger, error/refusal path, or key boundary condition.",
+          "example": "Tests valid save, but omits empty input, trimming, and max-items schema error; tests guard allow path without escape/denial paths."
+        },
+        {
+          "level": 3,
+          "label": "Behavioural with small gap",
+          "anchor": "Tests prove the main behaviour and key failure/regression path and fail if reverted; one secondary edge case or cross-platform/integration path remains untested.",
+          "example": "Regression test fails with fix reverted and covers refusal path, leaving one secondary race or platform-specific branch untested."
+        },
+        {
+          "level": 4,
+          "label": "Tight regression proof",
+          "anchor": "Tests directly exercise the ticket's contract, failure/refusal boundaries, and regression trigger through real (or faithful) paths; reverting any core hunk breaks a specific test.",
+          "example": "Regression test reproduces the exact bug/bypass before the fix, verifies both allow and fail-closed deny cases, and tests the real contract boundary cleanly."
+        }
+      ]
+    }
+  ]
+}

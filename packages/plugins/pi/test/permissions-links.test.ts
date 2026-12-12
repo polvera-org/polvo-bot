@@ -190,13 +190,20 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     expect(r.d).toEqual({
       allow: false,
       message: expect.stringMatching(/which can start programs/) as unknown,
+      rule: expect.stringMatching(/^\.(?:claude\/|pi)$/) as unknown,
+      matchedText: expect.any(String) as unknown,
     });
     expect(r.asked + r.recorded).toBe(0);
   });
 
   it("a write through a link into polvo's run folder is refused", async () => {
     const r = await decide(...write("run-link/x.md"));
-    expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/run folder/) as unknown });
+    expect(r.d).toEqual({
+      allow: false,
+      message: expect.stringMatching(/run folder/) as unknown,
+      rule: "polvo's run folder",
+      matchedText: expect.stringMatching(/^\.\/run-link\/x\.md -> .*\/x\.md$/) as unknown,
+    });
     expect(r.asked + r.recorded).toBe(0);
   });
 
@@ -205,6 +212,8 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     expect(r.d).toEqual({
       allow: false,
       message: expect.stringMatching(/a path polvo cannot follow/) as unknown,
+      rule: "a path polvo cannot follow",
+      matchedText: "./loop-a/x.md",
     });
     expect(r.asked + r.recorded).toBe(0);
   });
@@ -217,6 +226,8 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
       expect(r.d).toEqual({
         allow: false,
         message: expect.stringMatching(/a path polvo cannot follow/) as unknown,
+        rule: "a path polvo cannot follow",
+        matchedText: "./shut/x.md",
       });
       expect(r.asked + r.recorded).toBe(0);
     },
@@ -254,4 +265,52 @@ describe("decidePiPermission: a path is judged by where it lands (#450)", () => 
     expect(r.d).toEqual({ allow: true, notice: true });
     expect(r.recorded).toBe(1);
   });
+});
+
+// #491/#501: a folder the host user may not enter (the agent's own, 2770, the run user's) is a path
+// polvo cannot follow, for a read and a write, asked or not.
+describe("decidePiPermission: a folder the host may not read is refused", () => {
+  const mine = join(home, "agents", "pena");
+  mkdirSync(join(mine, "repo"), { recursive: true });
+  chmodSync(mine, 0o000);
+  afterAll(() => chmodSync(mine, 0o755));
+
+  it.skipIf(process.getuid?.() === 0)(
+    "a read or a write in it, with autonomy or without",
+    async () => {
+      const calls = [
+        ["read", { path: join(mine, "repo", "index.ts") }],
+        ["write", { path: join(mine, "note.txt"), content: "x" }],
+      ] as const;
+      for (const [tool, args] of calls)
+        for (const autonomy of [false, true]) {
+          const perms = permissions();
+          const d = await decidePiPermission({
+            call: { toolCallId: "call-1", toolName: tool, input: args },
+            req: {
+              runId: "run-1",
+              workdir: work,
+              runDir: run,
+              memoryDir: memory,
+              knowledgeDir: null,
+              extraDirs: [],
+              permission: "edit",
+              purpose: "turn",
+              profile: "standard",
+              autonomy,
+            },
+            home,
+            skillsDir: null,
+            permissions: perms,
+            space: testSpace(),
+            ready: () => true,
+          });
+          expect(d).toMatchObject({
+            allow: false,
+            message: expect.stringMatching(/a path polvo cannot follow/),
+          });
+          expect(perms.asked).toEqual([]);
+        }
+    },
+  );
 });

@@ -37,7 +37,7 @@ export const permissionToolOf = (harness: Harness, req: RunRequest): boolean =>
 export function createExecuteOps(
   c: RunCtx,
 ): Pick<RunOps, "execute" | "forgetConversation" | "chatBoundReached"> {
-  const { r, deps, log, disk, envGuard } = c;
+  const { r, deps, disk, envGuard } = c;
   const { spaces, scopes, proxy, workdirs } = r;
   const { config, redactor, budget, workspaces } = deps;
   /** The chat's line for the gate's answer: on, or why not; null when the agent did not ask. */
@@ -54,6 +54,7 @@ export function createExecuteOps(
 
   async function execute(a: Active): Promise<void> {
     const { space, rt, run } = a;
+    const log = c.log.child({ spaceId: space.id });
     if (a.ending) return;
     const harness = deps.registry(space.id).harness(run.harness);
     if (!harness)
@@ -298,6 +299,7 @@ export function createExecuteOps(
     const built = await requestOf();
     settledWith(built.credentialsSettled);
     let { req, closeNetwork, autonomy, computerReason } = built;
+    const { settingNote } = built;
     // At once: the request issued the run's tokens, and whatever throws from here on still ends
     // in finalize, which must close them. Reads `closeNetwork` when called, so a retry's counts.
     const revokeScope = a.revoke;
@@ -339,6 +341,7 @@ export function createExecuteOps(
     const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
     if (said) a.log.append({ type: "notice", code: "autonomy", message: said });
     if (computerReason) a.log.append({ type: "notice", code: "autonomy", message: computerReason });
+    if (settingNote) a.log.append({ type: "notice", code: "autonomy", message: settingNote });
     // The own-sign-in exception (autonomy.ts, condition 7): said once, when the run starts.
     if (autonomy.on && autonomy.ownLogin)
       a.log.append({
@@ -472,6 +475,7 @@ export function createExecuteOps(
     /** Called once the harness accepted the request. */
     onStarted: () => Promise<void>,
   ): Promise<{ exit: Awaited<RunHandle["exit"]> } | { thrown: unknown }> {
+    const log = c.log.child({ spaceId: a.space.id });
     let handle: RunHandle;
     try {
       handle = req.conversationId ? await harness.resume(req) : await harness.start(req);

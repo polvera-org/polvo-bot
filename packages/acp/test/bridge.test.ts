@@ -1,17 +1,18 @@
 // The permission bridge, in its decision order (design §4.3), without a process: options picked by
 // kind only, never "always"; polvo's granted tools pass; summary, untrusted and read runs refuse;
 // control files refuse; `unasked` runs allow and record; the rest asks the owner.
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { RunRequest } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import { answerPermission, landsAt, unaskedCallProblem } from "../src/bridge.js";
 import { createEventState } from "../src/events.js";
+import { acpSkillsRoot } from "../src/skills.js";
 import { answerFor, unasked, type AcpPluginOptions, type AcpProfile } from "../src/index.js";
 import { TEST_PROFILE, fakePermissions, testOptions, type FakePermissions } from "./support.js";
 
@@ -63,13 +64,32 @@ const exec = { toolCallId: "t1", kind: "execute", title: "touch x", rawInput: { 
 describe("answerFor", () => {
   it("allows with allow_once only, never an always option", () => {
     expect(answerFor(ALL, true)).toEqual(ALLOW);
-    expect(answerFor(ALL.filter((o) => o.kind !== "allow_once"), true)).toEqual(REJECT);
+    expect(answerFor(ALL.filter((o) => o.kind !== "allow_once"), true)).toMatchObject(REJECT);
     expect(answerFor([{ optionId: "a2", kind: "allow_always" }], true)).toEqual({ outcome: { outcome: "cancelled" } });
-    expect(answerFor(ALL, false)).toEqual(REJECT);
+    expect(answerFor(ALL, false)).toMatchObject(REJECT);
   });
 });
 
 describe("answerPermission", () => {
+  it("a trusted sandbox allows an expansion a checked run refuses, and a constrained run stays refused", async () => {
+    const toolCall = {
+      toolCallId: "t1",
+      kind: "execute",
+      title: "echo",
+      rawInput: { command: "n=562; echo $n" },
+    };
+    const checked = await ask({ toolCall, request: { autonomy: true } });
+    expect(checked.answer).toMatchObject(REJECT);
+    expect(checked.state.deniedLast).toMatch(/^polvo refused/);
+    const trusted = await ask({ toolCall, request: { autonomy: true, trustedSandbox: true } });
+    expect(trusted.answer).toEqual(ALLOW);
+    const untrusted = await ask({
+      toolCall,
+      request: { autonomy: true, trustedSandbox: true, profile: "untrusted" },
+    });
+    expect(untrusted.answer).toMatchObject(REJECT);
+  });
+
   it("a throw on the way is a refusal, never an error or an allow without its notice (review L5)", async () => {
     const throwing: AcpProfile = {
       ...TEST_PROFILE,
@@ -85,14 +105,14 @@ describe("answerPermission", () => {
       req: req(),
       options: testOptions(),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(state.deniedLast).toBe("polvo refused a request it could not read");
     const permissions = fakePermissions();
     permissions.allowed = () => {
       throw new Error("no notice");
     };
     const auto = await ask({ toolCall: exec, request: { runAs: { uid: 4242, gid: 4242 } }, over: { approvals: "auto" }, permissions });
-    expect(auto.answer).toEqual(REJECT);
+    expect(auto.answer).toMatchObject(REJECT);
   });
 
   it("before hardening finished, or after a fatal, refuses even in auto (review L2)", async () => {
@@ -100,11 +120,31 @@ describe("answerPermission", () => {
     const auto = { approvals: "auto" as const };
     expect((await ask({ toolCall: exec, request: { runAs }, over: auto })).answer).toEqual(ALLOW);
     const early = await ask({ toolCall: exec, request: { runAs }, over: auto, ready: () => false });
-    expect(early.answer).toEqual(REJECT);
+    expect(early.answer).toMatchObject(REJECT);
     expect(early.permissions!.asked).toEqual([]);
     expect(early.permissions!.allowedLog).toEqual([]);
     const granted = await ask({ toolCall: { toolCallId: "t2", kind: "other", title: "mcp.polvo.page_publish" }, ready: () => false });
-    expect(granted.answer).toEqual(REJECT);
+    expect(granted.answer).toMatchObject(REJECT);
+  });
+
+  it("keeps accepting the alternate spelling of a tool call id", async () => {
+    const { answer, permissions } = await ask({
+      toolCall: { kind: exec.kind, rawInput: exec.rawInput, tool_call_id: exec.toolCallId },
+    });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked[0]?.toolCallId).toBe(exec.toolCallId);
+  });
+
+  it("records a refusal when the request has no tool call id", async () => {
+    const refused = vi.fn();
+    const { answer } = await ask({
+      toolCall: { kind: exec.kind, rawInput: exec.rawInput },
+      permissions: { ...fakePermissions(), refused },
+    });
+    expect(answer).toMatchObject(REJECT);
+    expect(refused).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), expect.any(String), expect.objectContaining({ rule: "unparseable_request" }),
+    );
   });
 
   it("asks the owner and answers allow_once", async () => {
@@ -117,20 +157,20 @@ describe("answerPermission", () => {
 
   it("the owner's no is reject_once, and the denial is kept for the turn's end", async () => {
     const { answer, state } = await ask({ toolCall: exec, permissions: fakePermissions({ allow: false, message: "No." }) });
-    expect(answer).toEqual(REJECT);
-    expect(state.deniedLast).toBe("polvo refused touch x: No.");
+    expect(answer).toMatchObject(REJECT);
+    expect(state.deniedLast).toBe("the owner refused touch x: No.");
   });
 
   it("keeps a refusal whole: the engine redacts the turn's text, then cuts it", async () => {
     // An obviously fake key across the old 300-character cut stays whole for the redactor.
     const title = `touch ${"x".repeat(270)} sk-fake-not-a-real-key-0000`;
     const { state } = await ask({ toolCall: { ...exec, title }, permissions: fakePermissions({ allow: false, message: "No." }) });
-    expect(state.deniedLast).toBe(`polvo refused ${title}: No.`);
+    expect(state.deniedLast).toBe(`the owner refused ${title}: No.`);
   });
 
   it("no allow_once offered: rejected even when the owner would allow", async () => {
     const { answer } = await ask({ toolCall: exec, options: ALL.filter((o) => o.kind !== "allow_once") });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
   });
 
   it("no reject_once offered: cancelled", async () => {
@@ -139,7 +179,7 @@ describe("answerPermission", () => {
       options: [{ optionId: "a2", kind: "allow_always" }],
       permissions: fakePermissions({ allow: false, message: "" }),
     });
-    expect(answer).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(answer).toMatchObject({ outcome: { outcome: "cancelled" } });
   });
 
   it("a granted polvo tool passes without a card; one not granted is asked", async () => {
@@ -160,7 +200,7 @@ describe("answerPermission", () => {
   for (const [name, request] of refusing)
     it(`${name} refuses without asking`, async () => {
       const { answer, permissions } = await ask({ toolCall: exec, request });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
     });
 
@@ -180,7 +220,7 @@ describe("answerPermission", () => {
     { toolCallId: "t8", kind: "edit", title: "Edit", content: [{ type: "diff", path: "a/.testagent/x", newText: "y" }] },
   ])("a request naming a control file is refused without asking ($title)", async (toolCall) => {
     const { answer, permissions } = await ask({ toolCall });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
   });
 
@@ -194,7 +234,7 @@ describe("answerPermission", () => {
       req: r,
       options: testOptions({ permissions }),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions.asked).toEqual([]);
   });
 
@@ -217,7 +257,7 @@ describe("answerPermission", () => {
 
   it("no permissions service: refused", async () => {
     const { answer } = await ask({ toolCall: exec, permissions: null });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
   });
 });
 
@@ -366,7 +406,7 @@ describe("the agent's own memory folder", () => {
       symlinkSync("loop-b.md", join(mem, "loop-a.md"));
       symlinkSync("loop-a.md", join(mem, "loop-b.md"));
       const { answer, permissions, state } = await ask({ toolCall: write(join(mem, "loop-a.md")), request: at });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
       expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
     });
@@ -517,7 +557,7 @@ describe("the agent's own memory folder", () => {
       },
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
     }
   });
@@ -576,14 +616,14 @@ describe("the agent's own memory folder", () => {
       { toolCallId: "b5", kind: "search", title: "Find", rawInput: { pattern: "**/.claude/*" } },
     ]) {
       const { answer, permissions } = await ask({ toolCall, request: { memoryDir: MEM } });
-      expect(answer).toEqual(REJECT);
+      expect(answer).toMatchObject(REJECT);
       expect(permissions!.asked).toEqual([]);
     }
   });
 
   it("a read run still refuses an edit inside it", async () => {
     const { answer, permissions } = await ask({ toolCall: edit([`${MEM}/a.md`]), request: { memoryDir: MEM, permission: "read" } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
   });
 });
@@ -653,7 +693,7 @@ describe("control file names in a read-only command or a change's text", () => {
     ["a read-only command given only as the title", { toolCallId: "r2", kind: "execute", title: `grep -rn ${CT} .` }],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
@@ -669,7 +709,7 @@ describe("control file names in a read-only command or a change's text", () => {
       req: r,
       options: testOptions({ permissions }),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions.asked).toEqual([]);
   });
 
@@ -705,7 +745,7 @@ describe("control file names in a read-only command or a change's text", () => {
 
   it("without the profile's text keys the same edit is refused (they are what makes it text)", async () => {
     const { answer, permissions } = await ask({ toolCall: agyEdit(`${MEM}/MEMORY.md`), request: { memoryDir: MEM } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
   });
 
@@ -722,7 +762,7 @@ describe("control file names in a read-only command or a change's text", () => {
     ["a change naming one under a key that is not text", agyEdit(`${MEM}/MEMORY.md`, { rawInput: { Path: `${MEM}/MEMORY.md`, Other: `${CT}/hooks.json` } })],
   ])("%s is still refused", async (_name, toolCall) => {
     const { answer, permissions } = await ask({ toolCall, profile: AGY_LIKE, request: { memoryDir: MEM, autonomy: true } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
   });
@@ -760,6 +800,19 @@ describe("control file names in a command's text arguments", () => {
       "Claude's heredoc pull request",
       bash(`gh pr create --base v1 --title "acp: ${CL} in text" --body "$(cat <<'EOF'\n## Summary\n- \`${CT}/hooks.json\` $(x)\nEOF\n)"`),
     ],
+  ])("%s is asked, not refused", async (_name, toolCall) => {
+    const { answer, permissions } = await ask({ toolCall });
+    expect(answer).toEqual(ALLOW);
+    expect(permissions!.asked).toHaveLength(1);
+  });
+
+  // #492: a quoted heredoc given to a text command's `--body-file -` is its text, not a path.
+  it.each([
+    ["a body file from a heredoc", bash(`gh issue comment 492 --body-file - <<'EOF'\n| ${CT}/skills | table cell |\nEOF`)],
+    ["a heredoc with a double-quoted delimiter and `-F`", bash(`gh pr comment 1 -F - <<"END"\n${CL}/settings.json\nEND\n`)],
+    ["a heredoc after other options", bash(`gh issue create --title t --body-file - --label x <<'EOF'\n${CT}/hooks.json\nEOF`)],
+    ["a heredoc and a command after it that is harmless", bash(`gh pr comment 1 --body-file - <<'EOF'\n${CT}/x\nEOF\ngh pr view 1`)],
+    ["a heredoc in Codex's shell argv", bash(["bash", "-lc", `gh pr comment 1 --body-file - <<'EOF'\n${CT}/x\nEOF`])],
   ])("%s is asked, not refused", async (_name, toolCall) => {
     const { answer, permissions } = await ask({ toolCall });
     expect(answer).toEqual(ALLOW);
@@ -805,12 +858,112 @@ describe("control file names in a command's text arguments", () => {
     ["commands after a heredoc's delimiter", bash(`git commit -m "$(cat <<'EOF'\nx\nEOF\nrm -rf ${CL}\n)"`)],
     ["commands after a body line that ends the substitution", bash(`gh pr comment 1 --body "$(cat <<'EOF'\nx\nEOF)"\nrm -rf ${CL}\nEOF\n)"`)],
     ["a commit cluster whose letter takes a value", bash(`git commit -um ${CL}/settings.json`)],
+    // A heredoc is text only for a text command told to read its input (#492).
+    ["a heredoc run by a shell", bash(`bash <<'EOF'\nrm -rf ${CL}\nEOF`)],
+    ["a heredoc to a body option, not `-`", bash(`gh pr comment 1 --body-file notes.md <<'EOF'\n${CL}\nEOF`)],
+    ["a heredoc to an unknown gh subcommand", bash(`gh w --body-file - <<'EOF'\n${CL}\nEOF`)],
+    ["a heredoc to a body file in it", bash(`gh pr comment 1 --body-file ${CL}/x --body-file - <<'EOF'\nok\nEOF`)],
+    ["a command after the terminator", bash(`gh pr comment 1 --body-file - <<'EOF'\nok\nEOF\nrm -rf ${CL}`)],
+    ["a redirect after the heredoc marker", bash(`gh pr comment 1 --body-file - <<'EOF' > ${CL}/x\nok\nEOF`)],
+    ["an unquoted delimiter", bash(`gh pr comment 1 --body-file - <<EOF\n$(rm -rf ${CL})\nEOF`)],
+    ["a heredoc that never ends", bash(`gh pr comment 1 --body-file - <<'EOF'\n${CL}`)],
+    ["a marker inside a quote", bash(`gh pr comment 1 --body-file - -- 'x <<'"'"'E'"'"'\n${CL}\nE\n'`)],
+    ["a delimiter that only starts the line", bash(`gh pr comment 1 --body-file - <<'EOF'\nok\nEOFX\nrm -rf ${CL}`)],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: { autonomy: true } });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
+  });
+});
+
+// #548: the agent's own saved output in the run's folder (`readableInRun`) may be read, never changed.
+describe("the run's own saved output", () => {
+  const profile = (): AcpProfile => ({ ...TEST_PROFILE, readableInRun: (r) => [join(r.runDir, "agent-home", "brain")] });
+  const setup = () => {
+    const r = req();
+    const brain = join(r.runDir, "agent-home", "brain", "steps");
+    mkdirSync(brain, { recursive: true });
+    writeFileSync(join(brain, "output.txt"), "result");
+    writeFileSync(join(r.runDir, "mcp.json"), "secret");
+    symlinkSync(join(r.runDir, "mcp.json"), join(brain, "leak.txt"));
+    return { r, out: join(brain, "output.txt"), leak: join(brain, "leak.txt"), mcp: join(r.runDir, "mcp.json"), brain: join(r.runDir, "agent-home", "brain") };
+  };
+  const cmd = (command: string) => ({ toolCallId: "c1", kind: "execute", title: command, rawInput: { command } });
+  const run = async (toolCall: Record<string, unknown>, r: RunRequest, over: Partial<AcpProfile> = {}) => {
+    const state = createEventState();
+    const permissions = fakePermissions();
+    const answer = await answerPermission({
+      params: { sessionId: "s", toolCall, options: ALL },
+      state,
+      profile: { ...profile(), ...over },
+      req: r,
+      options: testOptions({ permissions }),
+    });
+    return { answer, state, permissions };
+  };
+
+  it("a read tool on a file in it is asked, not refused", async () => {
+    const s = setup();
+    const { answer, permissions } = await run({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.out }], rawInput: { path: s.out } }, s.r);
+    expect(answer).toEqual(ALLOW);
+    expect(permissions.asked).toHaveLength(1);
+  });
+
+  // A shell's reading cannot be judged by its words: any command naming the run's folder is refused (#556).
+  it.each([
+    ["cat", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out}`)],
+    ["grep with a pattern and a file", (s: ReturnType<typeof setup>) => cmd(`grep -n result ${s.out} | head -5`)],
+    ["a read-only argv", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["cat", s.out] } })],
+    ["find", (s: ReturnType<typeof setup>) => cmd(`find ${s.brain} -type f -name '*.txt'`)],
+    ["grep --deref of the folder", (s: ReturnType<typeof setup>) => cmd(`grep --deref -r x ${s.brain}`)],
+  ])("%s on a file in it is refused: the run folder", async (_n, make) => {
+    const s = setup();
+    const { answer, state, permissions } = await run(make(s), s.r);
+    expect(answer).toMatchObject(REJECT);
+    expect(permissions.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
+  });
+
+  it.each([
+    ["a command that may write", (s: ReturnType<typeof setup>) => cmd(`tee ${s.out}`)],
+    ["a redirect into it", (s: ReturnType<typeof setup>) => cmd(`cat x > ${s.out}`)],
+    ["a program that reads it", (s: ReturnType<typeof setup>) => cmd(`node -e 'require("fs").readFileSync("${s.out}")'`)],
+    ["a read beside a write", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out} && rm ${s.out}`)],
+    ["an edit of it", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "edit", title: "Edit", locations: [{ path: s.out }], rawInput: { path: s.out } })],
+    ["a read of another file in the run folder", (s: ReturnType<typeof setup>) => cmd(`cat ${s.mcp}`)],
+    ["a read of the folder's parent", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/../../mcp.json`)],
+    ["a read through a link out of it", (s: ReturnType<typeof setup>) => cmd(`cat ${s.leak}`)],
+    ...["grep -R x", "grep -r x", "grep -rL x", "grep -nR x", "grep --recursive x", "grep --dereference-recursive x", "rg -L x", "rg --follow x", "find -L", "find -follow", "find -O3", "ls -RL", "ls -R", "ls -H", "ls --dereference-command-line"].map(
+      (c): [string, (s: ReturnType<typeof setup>) => Record<string, unknown>] => [`\`${c}\` of the folder, with a planted link in it`, (s) => cmd(`${c.split(" ")[0]} ${c.split(" ").slice(1).join(" ")} ${s.brain}`.replace(/\s+/g, " "))],
+    ),
+    ["a search tool over the folder", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "search", title: "Search", locations: [{ path: s.brain }], rawInput: { path: s.brain } })],
+    ["a path split by quotes", (s: ReturnType<typeof setup>) => cmd(`cat '${s.brain}'/../../mcp.json`)],
+    ["a path split by double quotes", (s: ReturnType<typeof setup>) => cmd(`cat "${s.brain}"/../../mcp.json`)],
+    ["a path split by an empty quote", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/''../../mcp.json`)],
+    ["a path split by an escaped space", (s: ReturnType<typeof setup>) => cmd(`cat ${s.brain}/a\\ b/../../../mcp.json`)],
+    ["a read in a shell argv through a quote", (s: ReturnType<typeof setup>) => ({ ...cmd("x"), rawInput: { command: ["bash", "-lc", `cat '${s.brain}'/../../mcp.json`] } })],
+    ["a read of both", (s: ReturnType<typeof setup>) => cmd(`cat ${s.out} ${s.mcp}`)],
+    ["a read tool through a link to a file outside the run folder", (s: ReturnType<typeof setup>) => {
+      const link = join(s.brain, "steps", "out-link.txt");
+      symlinkSync("/etc/hosts", link);
+      return { toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: link }], rawInput: { path: link } };
+    }],
+    ["a read tool through a link out of it", (s: ReturnType<typeof setup>) => ({ toolCallId: "c1", kind: "read", title: "Read", locations: [{ path: s.leak }], rawInput: { path: s.leak } })],
+  ])("%s is refused: the run folder", async (_n, make) => {
+    const s = setup();
+    const { answer, state, permissions } = await run(make(s), s.r);
+    expect(answer).toMatchObject(REJECT);
+    expect(permissions.asked).toEqual([]);
+    expect(state.deniedLast).toMatch(/polvo's run folder, which can start programs/);
+  });
+
+  it("a profile that names no such folder refuses the read as before", async () => {
+    const s = setup();
+    const { answer, state } = await run(cmd(`cat ${s.out}`), s.r, { readableInRun: undefined });
+    expect(answer).toMatchObject(REJECT);
+    expect(state.deniedLast).toMatch(/run folder/);
   });
 });
 
@@ -847,7 +1000,7 @@ describe("a file change's target, resolved", () => {
   mkdirSync(join(work, "docs", "sub"));
   symlinkSync(join(work, "docs", "sub"), join(work, "deep"));
   chmodSync(join(work, "shut"), 0o000);
-  const at = { workdir: work, home, autonomy: true };
+  const at = { workdir: work, home, env: { HOME: home }, autonomy: true };
   const write = (path: string, content = "{}") => ({
     toolCallId: "w1",
     kind: "edit",
@@ -880,15 +1033,28 @@ describe("a file change's target, resolved", () => {
     ["a move into a linked folder", { toolCallId: "m1", kind: "move", title: "Move", locations: [{ path: "a.md" }], rawInput: { source: "a.md", destination: "docs/cfg/a.md" } }],
   ])("%s is refused without asking", async (_name, toolCall) => {
     const { answer, permissions, state } = await ask({ toolCall, request: at });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
   });
 
+  it("reports the string matched by the control and resolved-path guards", async () => {
+    for (const [path, matchedText] of [
+      [`${CL}/settings.json`, `${CL}/settings.json`],
+      ["docs/cfg/settings.json", `docs/cfg/settings.json -> ${join(realpathSync(work), CL, "settings.json")}`],
+    ] as const) {
+      const refused = vi.fn();
+      const permissions = { ...fakePermissions(), refused };
+      expect((await ask({ toolCall: write(path), request: at, permissions })).answer).toMatchObject(REJECT);
+      expect(refused).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(String),
+        expect.objectContaining({ toolCallId: "w1", rule: `${CL}/`, matchedText }));
+    }
+  });
+
   it("a write through links that loop is refused", async () => {
     const { answer, permissions, state } = await ask({ toolCall: write("loop-a/x.md"), request: at });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
   });
@@ -896,7 +1062,7 @@ describe("a file change's target, resolved", () => {
   // Root reads any folder, so only another user meets the closed one.
   it.skipIf(process.getuid?.() === 0)("a write where polvo cannot follow the folder is refused", async () => {
     const { answer, permissions, state } = await ask({ toolCall: write("shut/x.md"), request: at });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.asked).toEqual([]);
     expect(state.deniedLast).toMatch(/a path polvo cannot follow/);
   });
@@ -936,7 +1102,7 @@ describe("a file change's target, resolved", () => {
       req: r,
       options: testOptions({ permissions: fakePermissions() }),
     });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(state.deniedLast).toMatch(/run folder/);
   });
 
@@ -967,7 +1133,7 @@ describe("a file change's target, resolved", () => {
 
   it("an Antigravity edit whose target lands in the folder is refused", async () => {
     const { answer, permissions, state } = await ask({ toolCall: agyEdit("docs/cfg/settings.json"), request: at, profile: AGY_LIKE });
-    expect(answer).toEqual(REJECT);
+    expect(answer).toMatchObject(REJECT);
     expect(permissions!.allowedLog).toEqual([]);
     expect(state.deniedLast).toMatch(/which can start programs/);
   });
@@ -985,5 +1151,83 @@ describe("a file change's target, resolved", () => {
     const view = (path: string) => ({ toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path }] });
     expect(unaskedCallProblem(profile, req(at), view("docs/agent/hooks.json"))).toMatch(/which can start programs/);
     expect(unaskedCallProblem(profile, req(at), view(join(work, "docs", "agents.md")))).toBeNull();
+  });
+});
+
+// #505: the agent's staged skills (`<root>/.agents/skills`, a path that names a control folder) are
+// read, not refused. A folder the host may not enter (the home folder, #491/#501) is still a path
+// polvo cannot follow.
+describe("the agent's own folders", () => {
+  const root = mkdtempSync(join(tmpdir(), "polvo-acp-501-"));
+  afterAll(() => {
+    chmodSync(join(root, "home", "agents", "pena"), 0o755);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const work = join(root, "work");
+  const home = join(root, "home");
+  const mine = join(home, "agents", "pena");
+  const state = join(root, "state");
+  mkdirSync(work, { recursive: true });
+  mkdirSync(join(mine, "repo"), { recursive: true });
+  // As the run user's 2770 folder is to the host user.
+  chmodSync(mine, 0o000);
+  const CL = `.${"claude"}`;
+  const profile: AcpProfile = { ...TEST_PROFILE, controlFiles: [".agents"], skills: "extraRoot" };
+  const skills = [{ name: "Research", description: "d", body: "b", files: [{ path: "templates/brief.md", content: "x" }] }];
+  const at = { workdir: work, home, stateDir: state, skills };
+  const skillFile = (name: string) => join(acpSkillsRoot(req(at), profile)!, ".agents", "skills", "research", name);
+  const read = (path: string) => ({ toolCallId: "r1", kind: "read", title: `Read ${path}`, locations: [{ path }], rawInput: { file_path: path } });
+  const write = (path: string) => ({ toolCallId: "w1", kind: "edit", title: `Write ${path}`, locations: [{ path }], rawInput: { file_path: path, content: "x" } });
+
+  it.skipIf(process.getuid?.() === 0)("a path in a folder the host may not enter is refused as one polvo cannot follow", async () => {
+    for (const call of [read(join(mine, "repo", "src", "index.ts")), write(join(mine, "note.txt"))]) {
+      for (const autonomy of [false, true]) {
+        const { answer, permissions, state: s } = await ask({ toolCall: call, request: { ...at, autonomy }, profile });
+        expect(answer).toMatchObject(REJECT);
+        expect(permissions!.asked).toEqual([]);
+        expect(s.deniedLast).toMatch(/a path polvo cannot follow/);
+      }
+    }
+  });
+
+  it("a read of the agent's own staged skill is allowed (#505), by absolute path and from a relative one", async () => {
+    for (const path of [skillFile("SKILL.md"), skillFile("templates/brief.md"), relative(work, skillFile("SKILL.md"))]) {
+      const { answer, permissions } = await ask({ toolCall: read(path), request: at, profile });
+      expect(answer, path).toEqual(ALLOW);
+      expect(permissions!.asked, path).toEqual([]);
+    }
+  });
+
+  it("a search in the staged skills is allowed", async () => {
+    const call = { toolCallId: "s1", kind: "search", title: "Search", locations: [{ path: skillFile("") }], rawInput: { path: skillFile(""), pattern: "x" } };
+    expect((await ask({ toolCall: call, request: at, profile })).answer).toEqual(ALLOW);
+  });
+
+  it("a write to the staged skills stays refused", async () => {
+    const { answer, permissions, state: s } = await ask({ toolCall: write(skillFile("SKILL.md")), request: at, profile });
+    expect(answer).toMatchObject(REJECT);
+    expect(permissions!.asked).toEqual([]);
+    expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
+  });
+
+  it("a read of a control file outside the skills stays refused", async () => {
+    const { answer, state: s } = await ask({ toolCall: read(join(work, ".agents", "x.json")), request: at, profile });
+    expect(answer).toMatchObject(REJECT);
+    expect(s.deniedLast).toMatch(/\.agents, which can start programs/);
+  });
+
+  it("a read that leaves the skills by a link to a control folder is refused", async () => {
+    mkdirSync(join(work, CL), { recursive: true });
+    mkdirSync(dirname(skillFile("x")), { recursive: true });
+    symlinkSync(join(work, CL), skillFile("out"));
+    const { answer, state: s } = await ask({ toolCall: read(join(skillFile("out"), "settings.json")), request: at, profile });
+    expect(answer).toMatchObject(REJECT);
+    expect(s.deniedLast).toMatch(/which can start programs/);
+  });
+
+  it("a refused read is a rejection with its reason kept for the owner, and nothing throws", async () => {
+    const { answer, state: s } = await ask({ toolCall: read(join(work, ".agents", "x.json")), request: at, profile });
+    expect(answer).toMatchObject(REJECT);
+    expect(s.deniedLast).toMatch(/^polvo refused Read .*: it touches \.agents/);
   });
 });

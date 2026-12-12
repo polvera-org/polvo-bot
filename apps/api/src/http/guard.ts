@@ -138,5 +138,6 @@ export function createGuard(auth: Auth, opts: { publicOrigin: string; allowedHos
       timezone: row.timezone,
     };
     request.space = space;
+    request.log = request.log.child({ spaceId: space.id });
   };
 }

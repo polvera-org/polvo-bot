@@ -26,7 +26,7 @@ import { buildHarnessEnv } from "@polvo/kernel/harness";
 
 import type { PiAuthLender } from "./auth.js";
 import { createPiHarness } from "./harness.js";
-import { PI_MODELS } from "./models.js";
+import { PI_MODELS, piModelsFromSettings } from "./models.js";
 import { PI_PIN, PI_RECIPE_ID } from "./pin.js";
 import {
   PI_MODEL_HOSTS,
@@ -173,6 +173,9 @@ export function createPiPlugin(): Plugin {
       ...piBins(ctx.config, host),
       provider,
       auth: authLender(ctx, provider),
+      ...(provider === "openrouter" && (ctx.config.models || ctx.config.modelPrices)
+        ? { models: piModelsFromSettings(ctx.config) }
+        : {}),
       approvals: approvalsFromSettings(ctx.config),
       permissions: ctx.services.maybe(RunPermissions),
       space: ctx.space,
@@ -214,6 +217,18 @@ export function createPiPlugin(): Plugin {
             label: "API key",
             help: "The model provider's API key. Billed per use by that provider.",
             credentialType: "api_key",
+          },
+          {
+            key: "models",
+            kind: "text",
+            label: "Models",
+            help: "Additional OpenRouter model IDs, separated by commas.",
+          },
+          {
+            key: "modelPrices",
+            kind: "text",
+            label: "Model prices",
+            help: "USD per million tokens, as model = input / output. Separate prices with a semicolon.",
           },
           approvalsSettingsField(APPROVALS_HELP),
           {

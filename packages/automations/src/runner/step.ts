@@ -450,7 +450,7 @@ export function contextOf(
     trigger: job.run.triggerPayload,
     services: core.services,
     signal: controller.signal,
-    log: core.log.child({ automationRunId: job.run.id, nodeId: job.node.id }),
+    log: core.log.child({ spaceId: job.space.id, automationRunId: job.run.id, nodeId: job.node.id }),
     holdTimeout: () => holds.get(controller)?.() ?? (() => {}),
     deadline: new Date(job.startedAt.getTime() + job.policy.timeoutMs),
   };

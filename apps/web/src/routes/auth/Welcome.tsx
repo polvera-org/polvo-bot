@@ -42,7 +42,7 @@ import {
   personalityById,
   shuffledLooks,
 } from "./lead";
-import { clearHandoff, writeHandoff } from "./start";
+import { clearHandoff, writeHandoff } from "./startFlow";
 import {
   MIN_PASSWORD,
   clearDraft,

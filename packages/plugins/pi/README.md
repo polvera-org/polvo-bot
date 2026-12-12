@@ -26,6 +26,10 @@ entry.
 | `src/plugin.ts`             | `piPlugin`: manifest, settings (provider, API key, approvals, binary), health                                    |
 | `test/fake-pi.mjs`          | a scripted pi CLI for the tests and the kernel's conformance suites; loads the real gate                         |
 
+On the pi settings page, choose OpenRouter to add more model IDs to the picker. The field
+accepts pasted IDs, and suggestions from OpenRouter fill in its published token prices.
+The other providers use pi's supplied model list.
+
 ## A run's files
 
 Never the user's `~/.pi`. pi's agent dir is per run, and so is HOME except in a computer run,

@@ -273,6 +273,24 @@ export interface PermissionDeps {
   redactor: SecretRedactor;
 }
 
+type GuardRefusal = Parameters<NonNullable<RunPermissionsService["refused"]>>[2];
+
+function recordRefusal(scope: RunScope, redactor: SecretRedactor, refusal: GuardRefusal): string | undefined {
+  const rule = refusal.rule === undefined ? undefined : redactor.redact(refusal.rule);
+  scope.log.append({
+    type: "notice",
+    code: "guard_refused",
+    message: clip(redactor.redact(refusal.reason), 300),
+    toolName: redactor.redact(refusal.toolName),
+    ...(refusal.toolCallId ? { toolCallId: refusal.toolCallId } : {}),
+    ...(rule !== undefined ? { rule } : {}),
+    ...(refusal.matchedText !== undefined
+      ? { matchedText: clip(redactor.redact(refusal.matchedText), 400) }
+      : {}),
+  });
+  return rule;
+}
+
 /**
  * Asks the owner, or a stored rule, about one request of a live run: rules, then the card, then
  * the held wait, then consume-once. Resolves only when it is decided, expired, or the run ends.
@@ -285,7 +303,11 @@ async function askRequest(
   const { approvals, rules } = deps;
   // A run that works without asking has no prompts to route: whatever asks is the model, and no
   // card, and so no "always allow" rule, ever comes from it.
-  if (scope.autonomous) return no(AUTONOMOUS_NO_PROMPTS);
+  const refused = (reason: string, rule: string, matchedText?: string) => {
+    recordRefusal(scope, deps.redactor, { ...request, reason, rule, matchedText });
+    return no(reason);
+  };
+  if (scope.autonomous) return refused(AUTONOMOUS_NO_PROMPTS, "autonomous_no_prompts");
   const { toolName, input } = request;
   const toolUseId = request.toolCallId;
 
@@ -295,7 +317,7 @@ async function askRequest(
     return { allow: true, message: "An allow rule covers this." };
   if (scope.signal.aborted) return no("The run is ending.");
   const tooLong = tooLongForCard(request);
-  if (tooLong) return no(tooLong);
+  if (tooLong) return refused(tooLong, "too_long_for_card", subject);
 
   const settings = await getSpaceSettings(scope.space);
   // The hold limit is the approval's lifetime: past it the harness would give up on the call.
@@ -369,9 +391,8 @@ export function createPermissionTool(deps: PermissionDeps) {
 
   /** Serves one permission prompt of the Claude CLI, in its shape. Resolves as `askRequest` does. */
   async function ask(scope: RunScope, args: unknown, meta: unknown): Promise<ToolReply> {
-    if (scope.autonomous) return deny(AUTONOMOUS_NO_PROMPTS);
     const request = parseClaudeRequest(args, meta);
-    if (!request) return deny("Malformed permission request.");
+    if (!request) return deny(scope.autonomous ? AUTONOMOUS_NO_PROMPTS : "Malformed permission request.");
     const answer = await askRequest(deps, scope, request);
     return answer.allow ? allow(request.input) : deny(answer.message);
   }
@@ -447,6 +468,16 @@ export function createRunPermissions(deps: {
       } catch (err) {
         log.error({ err }, "permission request failed");
         return no("The app could not ask the owner.");
+      }
+    },
+    refused(space, runId, refusal) {
+      const scope = live(space, runId);
+      if (!scope) return;
+      try {
+        const rule = recordRefusal(scope, redactor, refusal);
+        log.warn({ spaceId: space.id, runId, toolName: redact(refusal.toolName), rule }, "run guard refused a tool call");
+      } catch (err) {
+        log.error({ err }, "guard refusal notice failed");
       }
     },
     allowed(space, runId, request) {

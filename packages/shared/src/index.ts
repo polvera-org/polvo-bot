@@ -35,3 +35,6 @@ export * from "./office.js";
 export * from "./memory.js";
 export * from "./calls.js";
 export * from "./updates.js";
+export * from "./change-proposals.js";
+
+export * from "./quality.js";

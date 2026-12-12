@@ -255,6 +255,42 @@ export function assertRemoteBranch(name: string, baseBranch?: string, anyBranch 
   assertBranchName(name);
 }
 
+/** Why a pull request's branch is not open to a child started for it, or the branch that is. */
+export type PrPushTarget =
+  | { ok: true; branch: string }
+  | { ok: false; rule: "closed" | "fork" | "not_polvo" | "unreadable"; message: string };
+
+/**
+ * The branch a child started for pull request #`number` may push to (#530): the head of a pull
+ * request that is open, in the folder's own repository (`repo`, `owner/name`), on a `polvo/*`
+ * branch. Anything else is refused with a sentence that names the rule.
+ */
+export function prPushTarget(
+  pr: Pick<PrState, "number" | "state" | "merged" | "headRef" | "headRepo">,
+  repo: string,
+): PrPushTarget {
+  const n = `pull request #${pr.number}`;
+  if (pr.state !== "open" || pr.merged)
+    return {
+      ok: false,
+      rule: "closed",
+      message: `${n} is ${pr.merged ? "merged" : "closed"}, so its branch is not open to you (closed pull request rule).`,
+    };
+  if (pr.headRepo === null || pr.headRepo !== repo.toLowerCase())
+    return {
+      ok: false,
+      rule: "fork",
+      message: `${n}'s branch is not in this folder's repository, so it is not open to you (own repository rule).`,
+    };
+  if (!POLVO_REMOTE_BRANCH_RE.test(pr.headRef) || pr.headRef.length > 60)
+    return {
+      ok: false,
+      rule: "not_polvo",
+      message: `${n}'s branch "${pr.headRef.slice(0, 80)}" is not a polvo/* branch, so it is not open to you (polvo/* rule).`,
+    };
+  return { ok: true, branch: pr.headRef };
+}
+
 /**
  * Refspec for one push: the local agent branch onto the same name, or onto `remoteBranch`. No `+`,
  * so never a force push.
@@ -501,6 +537,8 @@ export interface PrState {
   base: string;
   headRef: string;
   headSha: string;
+  /** `owner/repo` (lower case) the head branch lives in: a fork's differs. Null when GitHub gave none. */
+  headRepo: string | null;
   title: string;
   body: string;
   /** A merged pull request's merge, squash or rebase commit. */
@@ -571,7 +609,7 @@ function prStateOf(v: unknown): PrState | null {
     title?: unknown;
     body?: unknown;
     base?: { ref?: unknown } | null;
-    head?: { ref?: unknown; sha?: unknown } | null;
+    head?: { ref?: unknown; sha?: unknown; repo?: { full_name?: unknown } | null } | null;
   } | null;
   if (!r || typeof r.number !== "number" || (r.state !== "open" && r.state !== "closed")) return null;
   if (typeof r.base?.ref !== "string" || typeof r.head?.sha !== "string") return null;
@@ -583,6 +621,7 @@ function prStateOf(v: unknown): PrState | null {
     base: r.base.ref,
     headRef: typeof r.head.ref === "string" ? r.head.ref : "",
     headSha: r.head.sha,
+    headRepo: typeof r.head.repo?.full_name === "string" ? r.head.repo.full_name.toLowerCase() : null,
     title: typeof r.title === "string" ? r.title : "",
     body: typeof r.body === "string" ? r.body : "",
     mergeCommitSha: merged && typeof r.merge_commit_sha === "string" ? r.merge_commit_sha : null,

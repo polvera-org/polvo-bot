@@ -477,3 +477,39 @@
   gap: var(--polvo-space-2);
   min-width: 0;
 }
+
+.schema-form__add-model,
+.schema-form__model-suggestions {
+  display: grid;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.schema-form__add-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--polvo-space-2);
+}
+
+.schema-form__model-suggestions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.schema-form__model-suggestions button {
+  display: grid;
+  justify-content: start;
+  justify-items: start;
+  width: 100%;
+  height: auto;
+  padding-block: var(--polvo-space-2);
+  text-align: left;
+  white-space: normal;
+}
+
+.schema-form__model-suggestions button span {
+  color: var(--polvo-text-muted);
+  font-weight: normal;
+}

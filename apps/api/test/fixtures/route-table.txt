@@ -20,6 +20,7 @@ GET /api/agents private space -
 GET /api/agents/:id private space -
 GET /api/agents/:id/memory private space -
 GET /api/agents/:id/profile private space -
+GET /api/agents/:id/prompt-versions private space -
 GET /api/agents/:id/skills private space -
 GET /api/agents/:id/threads private space -
 GET /api/approvals private space -
@@ -38,6 +39,8 @@ GET /api/calls private space -
 GET /api/calls/:id private space -
 GET /api/calls/:id/events private space -
 GET /api/calls/voices private space -
+GET /api/change-proposals private space -
+GET /api/change-proposals/:id private space -
 GET /api/credentials private space -
 GET /api/dictation private space -
 GET /api/harnesses private space -
@@ -49,6 +52,7 @@ GET /api/market private space -
 GET /api/market/:id private space -
 GET /api/market/extras private space -
 GET /api/me private no-space -
+GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
 GET /api/pages private space -
 GET /api/pages/:name private space -
@@ -121,6 +125,7 @@ POST /api/agents private space -
 POST /api/agents/:id/chat private space -
 POST /api/agents/:id/main private space -
 POST /api/agents/:id/pause private space -
+POST /api/agents/:id/prompt-versions/:versionId/rollback private space -
 POST /api/agents/:id/threads private space -
 POST /api/approvals/:id/decision private space -
 POST /api/auth/* public no-space -
@@ -137,6 +142,7 @@ POST /api/automations/bundled/install private space -
 POST /api/automations/validate private space -
 POST /api/calls private space -
 POST /api/calls/:id/end private space -
+POST /api/change-proposals/:id/decision private space -
 POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -

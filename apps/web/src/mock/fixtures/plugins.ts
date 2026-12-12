@@ -1,8 +1,27 @@
+import { providerSettingsKeys } from "@polvo/base";
 import type { AutomationNodeType, PluginManifest } from "@polvo/shared";
 
 import type { PluginStateRow } from "../types";
 import { GITHUB_SCENARIOS, githubManifest, type GithubScenario } from "./github";
 import { ago, SPACE } from "./ids";
+
+const CRABAGENT_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  openrouter: "OpenRouter",
+  openai: "OpenAI",
+  "openai-compatible": "OpenAI-compatible",
+  anthropic: "Anthropic",
+  opencode: "OpenCode",
+  subq: "SubQ",
+};
+
+export const CRABAGENT_MODEL_IDS: Readonly<Record<string, string>> = {
+  openrouter: "openai/gpt-5.4-nano, anthropic/claude-haiku-5.5",
+  openai: "gpt-6.2-sol, gpt-6-luna, gpt-6.2-astra",
+  "openai-compatible": "",
+  anthropic: "claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5, claude-fable-5-2",
+  opencode: "kimi-k3",
+  subq: "subq-savant-1.4, subq-savant-latest",
+};
 
 /** Node types every space has, with or without plugins. */
 export const coreNodeTypes: AutomationNodeType[] = [
@@ -46,7 +65,10 @@ const approvalsField = (help: string): PluginManifest["settings"]["fields"][numb
   advanced: true,
 });
 
-const billingFields = (help: string, byDefault: "metered" | "subscription"): PluginManifest["settings"]["fields"] => [
+const billingFields = (
+  help: string,
+  byDefault: "metered" | "subscription",
+): PluginManifest["settings"]["fields"] => [
   {
     key: "billing",
     kind: "select",
@@ -485,12 +507,13 @@ export const pluginManifests: PluginManifest[] = [
           key: "provider",
           kind: "select",
           label: "Model provider",
-          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
+          help: "OpenRouter is an OpenAI-compatible service with a fixed address and one key for many vendors' models (e.g. openai/gpt-5.4-nano). OpenAI is OpenAI's own API with an API key, not a ChatGPT sign-in (e.g. gpt-6.2-sol; not checked live). OpenAI-compatible is any other server: give its base URL below. OpenCode is a preset built from its docs and not checked. OpenRouter, OpenAI, OpenCode, SubQ and Anthropic go through polvo's model proxy, so their key never reaches the agent's process.",
           options: [
             { value: "openrouter", label: "OpenRouter" },
             { value: "openai", label: "OpenAI" },
             { value: "openai-compatible", label: "OpenAI-compatible" },
             { value: "anthropic", label: "Anthropic" },
+            { value: "subq", label: "SubQ" },
             { value: "opencode", label: "OpenCode (not verified)" },
           ],
           default: "openrouter",
@@ -514,6 +537,24 @@ export const pluginManifests: PluginManifest[] = [
           label: "Model prices",
           help: "What a model costs, in USD per million tokens, separated by `;`: `model = input / output`, then cache read and cache write if the provider charges them apart, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. Overrides the list price. polvo estimates a run's cost from these where crabagent does not give it; a model with no price is estimated at $15 in / $75 out, so its budget stops early rather than late.",
         },
+        { key: "apiKeyProvider", kind: "text", label: "Provider of the existing API key" },
+        ...Object.entries(CRABAGENT_MODEL_IDS).flatMap(([provider, ids]) => {
+          const keys = providerSettingsKeys(provider);
+          return [
+            {
+              key: keys.apiKey,
+              kind: "secret" as const,
+              label: `API key (${CRABAGENT_PROVIDER_LABELS[provider]})`,
+              help: "The key of the provider chosen above, always billed per use by that provider.",
+              credentialType: "api_key" as const,
+            },
+            ...(provider !== "anthropic" && provider !== "subq"
+              ? [{ key: keys.baseUrl, kind: "text" as const, label: "Base URL" }]
+              : []),
+            { key: keys.models, kind: "text" as const, label: "Models", default: ids },
+            { key: keys.prices, kind: "text" as const, label: "Model prices" },
+          ];
+        }),
         {
           key: "baseUrl",
           kind: "text",
@@ -650,6 +691,18 @@ export const pluginManifests: PluginManifest[] = [
           label: "API key",
           help: "The model provider's API key. Billed per use by that provider.",
           credentialType: "api_key",
+        },
+        {
+          key: "models",
+          kind: "text",
+          label: "Models",
+          help: "Additional OpenRouter model IDs, separated by commas.",
+        },
+        {
+          key: "modelPrices",
+          kind: "text",
+          label: "Model prices",
+          help: "USD per million tokens, as model = input / output. Separate prices with a semicolon.",
         },
         approvalsField(
           "pi has no approval step of its own; polvo's gate asks about every command and file change outside the agent's folders. Ask: you approve each one. Auto: an agent on pi works without asking whenever polvo's checks for that pass, as if its own \"Work without asking\" switch were on; polvo notes each approval on the run. A read-only run, and anything touching `.pi`, `.claude` or polvo's own run files, is still refused.",

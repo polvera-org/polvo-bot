@@ -1,5 +1,6 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
-import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode } from "@polvo/db";
+import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode, withAgents } from "@polvo/db";
+import type { PromptVersion } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
@@ -11,6 +12,8 @@ import {
   agentReviseInput,
   agentSchema,
   POLVO_AVATAR_SEED,
+  promptVersionSchema,
+  promptVersionsSchema,
   randomAvatarSeed,
   syncTraits,
   traitsInInstructions,
@@ -31,6 +34,9 @@ import { agentSlugOf, rehashAgent } from "../../market/service.js";
 import { programOptions } from "./programs.js";
 
 const idParam = z.object({ id: z.uuid() });
+
+const promptVersionDto = (v: PromptVersion) =>
+  promptVersionSchema.parse({ ...v, createdAt: v.createdAt.toISOString() });
 
 /**
  * The default folder and the extra ones from a create or patch body (design: multi-folder).
@@ -178,6 +184,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     const changed: { autonomy: { on: boolean; harness: string | null } | null } = { autonomy: null };
     await grantsOrInvalid(() =>
       inAgentsTx(spaceOf(req), async (tx) => {
+        // Locked before the read: the prompt it compares and keeps must be the last committed one.
+        await tx.lockAgent(req.params.id);
         const g = await tx.getAgentWithGrants(req.params.id);
         if (!g || g.agent.deletedAt) throw notFound("That agent");
         const autonomy = b.autonomy ?? g.agent.autonomy;
@@ -211,6 +219,15 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.voiceId !== undefined ? { voiceId: b.voiceId } : {}),
         };
         if (Object.keys(patch).length) await tx.updateAgent(g.agent.id, patch);
+        // One history for the owner's edits and approved proposals: the prompt before is kept.
+        if (patch.instructions !== undefined)
+          await tx.recordPromptVersion({
+            agentId: g.agent.id,
+            previousInstructions: g.agent.instructions,
+            nextInstructions: patch.instructions,
+            source: "owner",
+            createdBy: userOf(req).id,
+          });
         if (b.skills !== undefined) await tx.setAgentSkills(g.agent.id, b.skills);
         if (b.credentialIds !== undefined) await tx.setAgentCredentials(g.agent.id, b.credentialIds);
         if (folders) await tx.setAgentWorkspaces(g.agent.id, folders.extras, folders.defaultWorkspaceId);
@@ -224,6 +241,54 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     if (!dto) throw notFound("That agent");
     return dto;
   });
+
+  // The saved system prompts of an agent, newest first (the editor's History).
+  app.get("/api/agents/:id/prompt-versions", { schema: { params: idParam, response: { 200: promptVersionsSchema } } }, async (req) => {
+    const items = await withAgents(spaceOf(req), async (ops) => {
+      const agent = await ops.getAgent(req.params.id);
+      if (!agent || agent.deletedAt) throw notFound("That agent");
+      return ops.listPromptVersions(agent.id);
+    });
+    return { items: items.map(promptVersionDto) };
+  });
+
+  // Restoring a saved prompt is the owner's: it adds a new version (nothing is rewritten) and
+  // makes the agent work from that text on its next run.
+  app.post(
+    "/api/agents/:id/prompt-versions/:versionId/rollback",
+    { schema: { params: idParam.extend({ versionId: z.uuid() }), response: { 200: agentSchema } } },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space's owner can restore an earlier system prompt.");
+      await inAgentsTx(spaceOf(req), async (tx) => {
+        await tx.lockAgent(req.params.id);
+        const agent = await tx.getAgent(req.params.id);
+        if (!agent || agent.deletedAt) throw notFound("That agent");
+        const target = await tx.getPromptVersion(agent.id, req.params.versionId);
+        if (!target) throw notFound("That version");
+        if (target.instructions === agent.instructions)
+          throw conflict("The agent already works from this version.", { reason: "no_change" });
+        const added = await tx.recordPromptVersion({
+          agentId: agent.id,
+          previousInstructions: agent.instructions,
+          nextInstructions: target.instructions,
+          source: "rollback",
+          note: `Rolled back to v${target.version}`,
+          createdBy: userOf(req).id,
+        });
+        await tx.updateAgent(agent.id, { instructions: target.instructions });
+        await rehashAgent(tx, agent.id);
+        await tx.writeAudit({
+          actor: { kind: "owner", ref: userOf(req).id },
+          action: "agent.prompt.rollback",
+          target: agent.id,
+          detail: { toVersion: target.version, newVersion: added.version, versionId: added.id },
+        });
+      });
+      const dto = await loadAgentDto(spaceOf(req), req.params.id, market);
+      if (!dto) throw notFound("That agent");
+      return dto;
+    },
+  );
 
   // The space's main agent: routines and channels ask it, and team lines start from it.
   app.post("/api/agents/:id/main", { schema: { params: idParam, response: { 200: agentSchema } } }, async (req) => {

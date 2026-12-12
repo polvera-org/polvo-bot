@@ -117,6 +117,12 @@ workspace or not. Nothing switches that off, so the base removes both before eve
 repository that commits them sees them deleted in the run's checkout. `AGENTS.md` and `GEMINI.md`
 stay: they steer the agent and run nothing.
 
+The run's folder is closed to the agent's calls, with one exception (`readableInRun`, #548): the
+`read` tool may open one file of the results agy's own tools saved under
+`agy-gemini/antigravity-cli/brain`, when its path lands there with every link followed. Writing
+there, a search, any command that names the run's folder (`cat` too), and any other file of the
+run's folder, the sign-in link included, stay refused.
+
 ### Hosts
 
 `daily-cloudcode-pa.googleapis.com`, `aicode.googleapis.com`, `www.googleapis.com` and

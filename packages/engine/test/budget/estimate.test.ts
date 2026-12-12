@@ -128,6 +128,8 @@ describe("createCostEstimator: cache reads (#359)", () => {
       turns: 0,
       inputTokens: 1_000_000,
       outputTokens: 10_000,
+      cacheReadTokens: 900_000,
+      cacheWriteTokens: 50_000,
     });
   });
 
@@ -180,6 +182,8 @@ describe("createCostEstimator: three tiers", () => {
       turns: 0,
       inputTokens: 500_000,
       outputTokens: 20_000,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
     });
     // The harness's total replaces the deltas, and ranks above them.
     e.observe({ kind: "usage", inputTokens: 400_000, outputTokens: 10_000, mode: "total" });
@@ -190,6 +194,8 @@ describe("createCostEstimator: three tiers", () => {
       turns: 0,
       inputTokens: 400_000,
       outputTokens: 10_000,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
     });
   });
 
@@ -279,6 +285,8 @@ describe("createCostEstimator: three tiers", () => {
       turns: 0,
       inputTokens: 0,
       outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
     });
   });
 

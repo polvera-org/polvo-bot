@@ -97,7 +97,7 @@ describe("decidePiPermission: 1-4, refusals by the run's kind", () => {
 
   it("2. a summary run refuses every tool", async () => {
     const r = await decide(input("read", { path: "a.ts" }, { req: { purpose: "summary" } }));
-    expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/summary/) as unknown });
+    expect(r.d).toEqual({ allow: false, rule: "summary", message: expect.stringMatching(/summary/) as unknown });
   });
 
   it("3. an untrusted run refuses", async () => {
@@ -111,7 +111,7 @@ describe("decidePiPermission: 1-4, refusals by the run's kind", () => {
       const r = await decide(
         input(tool, { path: "a.ts", command: "ls" }, { req: { permission: "read" } }),
       );
-      expect(r.d).toEqual({ allow: false, message: expect.stringMatching(/read only/) as unknown });
+      expect(r.d).toEqual({ allow: false, rule: "read_only", message: expect.stringMatching(/read only/) as unknown });
       expect(r.asked).toBe(0);
     },
   );
@@ -138,6 +138,20 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
     const r = await decide(input(tool, args, { req: { autonomy: true } }));
     expect(r.d).toMatchObject({ allow: false });
     expect(r.asked + r.recorded).toBe(0);
+  });
+
+  it("a trusted sandbox does not refuse a command for naming a control file", async () => {
+    const r = await decide(
+      input("bash", { command: "rm -rf '.claude'" }, { req: { autonomy: true, trustedSandbox: true } }),
+    );
+    expect(r.d).toMatchObject({ allow: true });
+  });
+
+  it("an untrusted run stays refused with the trusted flag set", async () => {
+    const r = await decide(
+      input("bash", { command: "ls" }, { req: { autonomy: true, trustedSandbox: true, profile: "untrusted" } }),
+    );
+    expect(r.d).toMatchObject({ allow: false });
   });
 
   it("a change whose text only mentions .pi is not refused for it", async () => {
@@ -293,6 +307,8 @@ describe("decidePiPermission: 6, reads inside the run's folders need no card", (
       expect(r.d).toEqual({
         allow: false,
         message: expect.stringMatching(/run folder/) as unknown,
+        rule: "polvo's run folder",
+        matchedText: `${args.path} -> ${RUN}/pi-user/${args.path.slice(2)}`,
       });
       expect(r.asked + r.recorded).toBe(0);
       const spelt = await decide(input(tool, { ...args, path: `${RUN}/pi-user/x` }));
@@ -365,7 +381,7 @@ describe("decidePiPermission: 8-9, autonomy or the owner", () => {
       { command: "rm -rf build" },
       { perms: permissions({ allow: false, message: "Not now." }) },
     );
-    expect((await decide(i)).d).toEqual({ allow: false, message: "Not now." });
+    expect((await decide(i)).d).toEqual({ allow: false, message: "Not now.", by: "owner" });
   });
 
   it("9. no with an empty message says the owner said no", async () => {
@@ -374,7 +390,7 @@ describe("decidePiPermission: 8-9, autonomy or the owner", () => {
       { command: "x" },
       { perms: permissions({ allow: false, message: "" }) },
     );
-    expect((await decide(i)).d).toEqual({ allow: false, message: "the owner said no" });
+    expect((await decide(i)).d).toEqual({ allow: false, message: "the owner said no", by: "owner" });
   });
 
   it("no RunPermissions service: refused, with autonomy too", async () => {
@@ -508,5 +524,24 @@ describe("parseGateCall", () => {
     JSON.stringify({ toolCallId: "c" }),
   ])("null for %j", (m) => {
     expect(parseGateCall(m)).toBeNull();
+  });
+});
+
+describe("decidePiPermission: an error on the way (#501)", () => {
+  it("is a fixed refusal for the model; the detail is logged, not sent", async () => {
+    const warned: { err: Error }[] = [];
+    const p = permissions();
+    p.ask = () => Promise.reject(new Error("db password=hunter2 at /srv/secret"));
+    const log = { warn: (o: { err: Error }) => warned.push(o) } as never;
+    const i = {
+      ...input("bash", { command: "npm test" }, { perms: p, req: { autonomy: false } }),
+      log,
+    };
+    const d = await decidePiPermission(i);
+    expect(d).toEqual({
+      allow: false,
+      message: "polvo could not decide on this call, so it was refused",
+    });
+    expect(warned[0]!.err.message).toContain("hunter2");
   });
 });

@@ -37,6 +37,7 @@ export function engineSettingsFrom(r: Reader, problems: string[]): EngineHostSet
     ...(modelProxyPort !== undefined ? { modelProxyPort } : {}),
     ...(checkTimeoutMs !== undefined ? { checkTimeoutMs } : {}),
     ...(sandboxConcurrency !== undefined ? { sandboxConcurrency } : {}),
+    protectedBranches: r.list("POLVO_PROTECTED_BRANCHES"),
   };
 }
 
@@ -56,6 +57,7 @@ export function engineConfigOf(c: ApiConfig, dataDir: string, over: Partial<Engi
     ...c.engine,
     dataDir,
     isolation: c.isolation,
+    sandcrab: c.sandcrab != null,
     workspaceContainer: c.workspaceContainer,
     maxRuns: c.maxRuns,
     mcpPort: c.ports.mcp,

@@ -113,6 +113,7 @@ export interface Active {
   contextTokens: number | null;
   contextLimit: number | null;
   models: HarnessModel[];
+  usageRequestN?: number;
   lastUsageAt: number;
   lastUsageKey: string;
   rolled: number;
@@ -183,6 +184,7 @@ export function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEsti
   return {
     seed: (text) => next.seed(text),
     observe: (ev) => next.observe(ev),
+    priceUsage: (ev) => next.priceUsage(ev),
     snapshot() {
       const s = next.snapshot();
       return {
@@ -192,6 +194,8 @@ export function afterAttempt(first: CostSnapshot, next: CostEstimator): CostEsti
         turns: first.turns + s.turns,
         inputTokens: first.inputTokens + s.inputTokens,
         outputTokens: first.outputTokens + s.outputTokens,
+        cacheReadTokens: first.cacheReadTokens + s.cacheReadTokens,
+        cacheWriteTokens: first.cacheWriteTokens + s.cacheWriteTokens,
       };
     },
   };
@@ -303,6 +307,8 @@ export interface BuiltRequest {
   refused: string | null;
   /** Why the run is not a computer run though it works without asking; null otherwise. */
   computerReason: string | null;
+  /** Said when the agent's setting could not be re-read and the queued one was used (#522); null otherwise. */
+  settingNote: string | null;
   /** Resolves once its credential proxy grants have nothing in flight (after `closeNetwork`). */
   credentialsSettled: () => Promise<void>;
 }
@@ -359,6 +365,8 @@ export interface RunOps {
     workdir: Workdir;
     extras: Workdir["extras"];
     computer: RunComputer;
+    threadId?: string | null;
+    ownBranches?: readonly string[];
   }): Promise<{ env: { url: string; tokenFile: string }; close: () => void } | null>;
   gitUserOf(
     space: SpaceRef,

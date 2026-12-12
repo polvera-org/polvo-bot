@@ -32,7 +32,7 @@ import {
 } from "@polvo/db";
 import type { Session, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
+import { INTERNAL_EVENT_TYPES, INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
   AgentDtoOutput as AgentDto,
   ApprovalDto,
@@ -178,8 +178,9 @@ export async function pendingSessions(engine: Engine, space: SpaceRef): Promise<
   return new Set(pending.map((a) => a.sessionId).filter((v): v is string => typeof v === "string"));
 }
 
-/** False for events the engine keeps for itself (`INTERNAL_NOTICE_CODES`): never sent to the screen. */
+/** Internal diagnostics stay in the run log, off the screen. */
 export function isVisibleEvent(e: { type: string; code?: unknown }): boolean {
+  if ((INTERNAL_EVENT_TYPES as readonly string[]).includes(e.type)) return false;
   return !(e.type === "notice" && (INTERNAL_NOTICE_CODES as readonly unknown[]).includes(e.code));
 }
 

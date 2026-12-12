@@ -62,7 +62,7 @@ sandbox of crabagent's to take down.
 
 A computer run (an agent that works without asking, on a server with `POLVO_COMPUTER=on`) is
 taken here, as on Claude Code and Codex (#345). crabagent hands its `bash` and `process_start`
-commands its own environment less the model key variables (Sandcrab v0.3.0,
+commands its own environment less the model key variables, except the key variables a run's credential proxy grants fill (`SANDCRAB_HOST_PROXY_KEY_VARS`, sandcrab#103; Sandcrab v0.3.0,
 `crates/sandcrab-agent/src/acp/host.rs` `model_key_vars`, `crates/sandcrab-guest/src/tools/exec.rs`),
 and changes neither HOME nor PATH. The process gets the engine's env unchanged (`@polvo/acp`'s
 `checkComputerLaunch`: HOME, PATH with the agent's shims first, git, the egress proxy and the
@@ -146,9 +146,14 @@ The template (`template`, default `ts-dev`; `libkrun` and `docker` only) needs t
 
 ## Settings
 
+On the settings page, **Add model** accepts any ID from the selected provider. OpenRouter
+suggestions are available as you type. When OpenRouter is the selected provider, adding a match
+fills its token prices. The page keeps each provider's model list and key separately.
+
+
 | Key | What |
 | --- | --- |
-| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
+| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `subq` (SubQ Chat Completions), `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
 | `apiKey` | secret: the provider's key |
 | `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
 | `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
@@ -194,10 +199,11 @@ run's own (`req.env`); the base refuses a run with a secret on argv.
 
 | Variable | Value |
 | --- | --- |
-| `CRABAGENT_PROVIDER` | the provider |
+| `CRABAGENT_PROVIDER` | the provider. SubQ uses the `openai-compatible` client |
 | `CRABAGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
 | `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
-| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
+| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible`, `openai`, and `subq`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
+| `SANDCRAB_HOST_PROXY_KEY_VARS` | `polvo` only (#506): comma-separated key variables of the other providers whose value in the run's env is a host-issued credential proxy token (`polvo-cred-` + 64 hex), never the active provider's variable and never a variable that merely is set. Absent without such a grant. crabagent then lets those variables reach its commands; a build that does not read the variable still scrubs them |
 | `SANDCRAB_BACKEND` | the backend (`libkrun`, `docker`); never for `polvo` |
 | `SANDCRAB_HOME` | `polvo`: `<runDir>/sandcrab-home`, new and empty each run. Otherwise from the settings, when set |
 | `SANDCRAB_CRABD` | from the settings, when set (`libkrun`, `docker`) |
@@ -305,8 +311,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
 Every provider with a fixed address goes through the engine's model proxy (S-01), as Claude and
 pi do: the run gets the proxy's URL and a per-run token in the key's place, and the proxy adds the
-key host-side. The upstreams and routes are pi's (`@polvo/plugin-pi`, `providers.ts`), one route
-each, the one crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts`):
+key host-side. Each upstream allows only the route crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts`):
 
 | Provider | The run's base URL | Route | Forwarded to, with |
 | --- | --- | --- | --- |
@@ -314,6 +319,7 @@ each, the one crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts
 | `openrouter` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://openrouter.ai/api`, `Authorization: Bearer` |
 | `opencode` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/openai`, `Authorization: Bearer` |
 | `openai` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/responses` | `https://api.openai.com`, `Authorization: Bearer` |
+| `subq` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://api.subq.ai`, `Authorization: Bearer` |
 
 The proxy cannot carry `openai-compatible` (the address is the owner's own; the proxy forwards to
 fixed upstreams only), nor a preset given another base URL than crabagent's default. Those runs
@@ -437,17 +443,27 @@ writes in it passed on as `cacheReadTokens` and `cacheWriteTokens` of the `usage
 engine's estimate prices those stored tokens at the model's price (Prices above), the cache reads
 and writes at theirs (`cacheReadMicrousdPerMTok`, `cacheWriteMicrousdPerMTok`; the input price
 where the model has none). That total comes at the end of the turn. While the
-run works, each `usage_update` (one per model answer) adds that request's `used` as a `usage`
-delta (`crabagentRequestUsage`): the provider's count of the request and its answer, all of it
-counted as read, since the update does not split the answer out; a compaction's update adds
-nothing. The first one replaces the engine's guess from the context's growth, which read the whole
+run works, each `usage_update` (one per model answer) adds that request's tokens as a `usage`
+delta (`crabagentRequestUsage`):
+
+- When the update carries `_meta.sandcrab.usage` (the request's own split), the delta is read
+  from it through `crabagentUsage`, like the answer's total: its input is the uncached
+  `inputTokens`, `cachedReadTokens` and `cachedWriteTokens` together, its output is
+  `outputTokens`, and the cache reads and writes are priced at their own prices while the run
+  works (#489).
+- An older crabagent that sends no split, or a split without valid `inputTokens` and
+  `outputTokens`, gives only `used`: the provider's count of the request and its answer, all of
+  it counted as input. Those requests are priced at the full input price, so the cost the budget
+  sees errs high until the total comes.
+- A compaction's update (`_meta.sandcrab.compaction`) adds nothing: it reports the shorter
+  context, and the summary's own request sent its own update.
+
+The first delta replaces the engine's guess from the context's growth, which read the whole
 context again on every tool call: crabagent runs an answer's calls in parallel, so a research run
 was charged several reads per request, and reached its budget on that (#402). The answer's total
-then replaces the deltas, lower or not, and the run's cost is that of the total's tokens. The
-deltas carry no cache split, so while the run works its requests are priced at the full input
-price: the cost the budget sees errs high until the total comes (sandcrab#55 asks crabagent for
-the split per request). `apps/api/test/crabagent-cost.test.ts` runs one prompt on OpenAI through
-the engine and checks the stored cost against the list price.
+then replaces the deltas, lower or not, and the run's cost is that of the total's tokens.
+`apps/api/test/crabagent-cost.test.ts` runs one prompt on OpenAI through the engine and checks
+the stored cost against the list price, with and without the answer's total.
 
 ### Checked against OpenRouter
 

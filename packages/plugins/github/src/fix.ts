@@ -95,6 +95,7 @@ import { guardFix } from "./fix-patch.js";
 import { failuresGiven, FIX_ESTIMATE_MICROUSD, firstFailures, nextAttempt, startAttempt, workspaceOf } from "./fix-try.js";
 export { FIX_ESTIMATE_MICROUSD } from "./fix-try.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixInto, type FixPrChecks } from "./markdown.js";
+import { busyReason, sayBusy } from "./busy.js";
 import { sayDailyCap } from "./daily-cap.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
@@ -256,6 +257,9 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   if (isFork(pull)) return f.end("skipped", "fork", "This PR comes from a fork, so it gets a review only.", true);
   if (pull.state !== "open" || pull.head.sha.toLowerCase() !== f.review.headSha)
     return f.end("skipped", "stale_head", "The pull request moved on after the review; the fix waits for the next one.");
+  // A branch someone else is working on is hands off (#456): no fix run; reviews go on.
+  const busy = await busyReason(s, { repo: review.fullName, prNumber: review.prNumber, headRef: pull.head.ref, headSha: f.review.headSha });
+  if (busy) return f.end("skipped", "stale_head", busy).finally(() => sayBusy(s, ctx.log, { repo: review.fullName, prNumber: review.prNumber }, busy));
 
   const day = dayOf(s.deps.now(), s.space.timezone);
   const { pr, daily } = {
@@ -404,7 +408,7 @@ async function finish(
   if (await pauseOf(s, review.fullName)) return settle("skipped", "paused", "Paused before the fix was published.");
 
   // 1. Commit: the agent cannot, the host does, as the bot when it is known (contract §3.3).
-  let committed: { sha: string | null };
+  let committed: { sha: string | null; outside: string[] };
   try {
     const identity = await getGhIdentity(s.space);
     committed = await managed.commitFix(s.space, {
@@ -487,6 +491,13 @@ async function finish(
   if (isFork(pull)) return settle("skipped", "stale_head", "The pull request changed hands; the fix was thrown away.");
   if (pull.state !== "open" || pull.head.sha.toLowerCase() !== review.headSha)
     return settle("skipped", "stale_head", "The pull request moved on while the fix ran; the fix was thrown away.");
+  // Busy again since the gate (#456): nothing lands, and no PR opens in its place.
+  const busy = await busyReason(s, { repo: review.fullName, prNumber: review.prNumber, headRef: pull.head.ref, headSha: review.headSha });
+  if (busy) {
+    const dropped = `${busy} The fix that ran was dropped, nothing was pushed.`;
+    await sayBusy(s, ctx.log, { repo: review.fullName, prNumber: review.prNumber }, dropped);
+    return settle("skipped", "stale_head", dropped);
+  }
 
   // 5. Deliver. Landing first (design §2.2): only "Review and fix issues" with `landFixes` on, all
   // checks green, the bot's own PR on a branch Polvo's server named; anything else is a stacked
@@ -513,6 +524,7 @@ async function finish(
       ledgerId: row.id,
       redact: redactorOf(ctx.services),
       ...into(),
+      ...(committed.outside.length ? { outside: committed.outside } : {}),
       ...o,
     });
   const already = verdict?.alreadyFailing ?? [];

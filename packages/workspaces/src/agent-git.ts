@@ -9,6 +9,7 @@ import { MB, SHA_RE, cleanIdent, statOf, type WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import type { LeaseOption } from "./locks.js";
 import { pendingMergeTree, refreshIndex } from "./merge.js";
+import { outsideOwn, withOutsideLine } from "./pinned-own.js";
 import { realDir } from "./paths.js";
 import { git, type GitCall } from "./proc.js";
 import { classifyRemoteUrl } from "./remote.js";
@@ -178,12 +179,23 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
       }
     });
     const base = { stat: statOf(committed), skipped: hidden, skippedFiles: s.skipped };
-    if (tree === s.tipTree && !mergeParent) return { ...base, sha: null, checkoutSynced: true };
+    if (tree === s.tipTree && !mergeParent)
+      return { ...base, sha: null, outside: [], checkoutSynced: true };
     const text = String(o.message ?? "")
       .replaceAll("\0", "")
       .trim()
       .slice(0, 10_000);
-    const message = text || `agent: ${slugOf(c.branch).replaceAll("-", " ")}`;
+    const outside = o.nameOutside
+      ? await outsideOwn(hostGit, s.mirror, {
+          checkoutPath: c.checkoutPath,
+          baseSha: c.baseSha,
+          tree,
+        })
+      : [];
+    const message = withOutsideLine(
+      text || `agent: ${slugOf(c.branch).replaceAll("-", " ")}`,
+      outside,
+    );
     const parents = ["-p", s.tip, ...(mergeParent ? ["-p", mergeParent] : [])];
     const sha = (
       await hostGit(s.mirror, ["commit-tree", tree, ...parents, "-F", "-"], {
@@ -212,7 +224,7 @@ export function createAgentGitOps(core: WsCore, snap: SnapshotOps) {
       log.warn({ err, path: c.checkoutPath }, "checkout not moved to the new commit");
       checkoutSynced = false;
     }
-    return { ...base, sha, checkoutSynced };
+    return { ...base, sha, outside, checkoutSynced };
   }
 
   async function foldAgentCommits(c: CheckoutRef): Promise<{ folded: boolean; commits: number }> {
