@@ -1,6 +1,10 @@
 // The host runs GitHub. The run gets a broker token, never the GitHub token.
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { SpaceRef } from "@polvo/kernel";
@@ -46,6 +50,27 @@ function receive(ref: string): Buffer {
   return Buffer.concat([pkt(`${Z} ${A} ${ref}`), Buffer.from("0000")]);
 }
 
+/** GitHub's smart-HTTP ref advertisement for a repository with no refs. */
+const EMPTY_RECEIVE_ADVERT = Buffer.concat([
+  pkt("# service=git-receive-pack"),
+  Buffer.from("0000"),
+  pkt(`${Z} capabilities^{}\0report-status delete-refs ofs-delta`),
+  Buffer.from("0000"),
+]);
+
+/** Real git, async: the broker answers in this process. */
+function git(cwd: string, args: string[]): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn("git", args, {
+      cwd,
+      env: { PATH: process.env.PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (c: Buffer) => (stderr += c.toString()));
+    child.on("close", (code) => resolve({ code, stderr }));
+  });
+}
+
 const lend = async (
   _space: Pick<SpaceRef, "id">,
   id: string,
@@ -72,6 +97,12 @@ function makeBroker(o: { protect?: boolean; max?: number; child?: BrokerGrant["c
     gitUpstream: (input) => {
       calls += 1;
       upstreamTokens.push(input.token);
+      if (input.search.includes("service=git-receive-pack"))
+        return Promise.resolve({
+          status: 200,
+          headers: { "content-type": "application/x-git-receive-pack-advertisement" },
+          body: EMPTY_RECEIVE_ADVERT,
+        });
       return Promise.resolve({
         status: 200,
         headers: { "content-type": "text/plain" },
@@ -163,6 +194,32 @@ describe("git proxy and gh host", () => {
     });
     expect(log.entries.some((e) => e.msg === "credential used")).toBe(true);
     issued.revoke();
+  });
+
+  it("real git asks for the broker credential and pushes through the proxy (#573)", async () => {
+    broker = makeBroker();
+    const issued = broker.issue(grant())!;
+    const dir = mkdtempSync(join(tmpdir(), "polvo-broker-git-"));
+    try {
+      const setup = (...args: string[]) => spawnSync("git", args, { cwd: dir, env: { PATH: process.env.PATH, HOME: dir } });
+      setup("init", "-q");
+      setup("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "inert");
+      // The run's settings (packages/kernel/src/harness/env.ts), with a helper that answers as git-credential-polvo does.
+      const pushed = await git(dir, [
+        "-c", `url.${base}/git/github.com/.insteadOf=https://github.com/`,
+        "-c", "protocol.http.allow=always",
+        "-c", "credential.helper=",
+        "-c", `credential.helper=!f() { echo username=x-polvo-broker; echo password=${issued.token}; }; f`,
+        "-c", "credential.useHttpPath=true",
+        "push", "--dry-run", "https://github.com/Polvera/Polvo.git", "HEAD:refs/heads/polvo/probe",
+      ]);
+      expect(pushed.stderr).not.toMatch(/Authentication failed|askpass|terminal prompts/);
+      expect(pushed.code).toBe(0);
+      expect(upstreamTokens).toEqual([FAKE]);
+    } finally {
+      issued.revoke();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses a protected-branch push while protection is on, and sends it when protection is off", async () => {
