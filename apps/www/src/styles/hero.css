@@ -29,7 +29,7 @@
 .hero__addition {
   display: inline-block;
 }
-.hero h1 [aria-hidden] {
+.product-heading [aria-hidden] {
   margin-right: 0.12em;
   font: 400 0.5em var(--polvo-font-mono);
   vertical-align: 0.32em;

@@ -7,27 +7,32 @@ import { waitlistHref } from "../waitlist/capture";
 
 import { LinkButton } from "./parts";
 
-export function Hero({ onToggleMotion }: { onToggleMotion: () => void }) {
+export function ProductHeading() {
   const [from, backlog, to, tested, pull, requests] = HERO.heading;
+  return (
+    <h1 id="hero-heading" className="product-heading">
+      <span className="hero__word">{from}</span>{" "}
+      <span className="hero__word hero__deletion">
+        <span aria-hidden="true">−</span>
+        {backlog}
+      </span>{" "}
+      <span className="hero__word">{to}</span>{" "}
+      <span className="hero__addition">
+        <span className="hero__word">
+          <span aria-hidden="true">+</span>
+          {tested}
+        </span>{" "}
+        <span className="hero__word">{pull}</span> <span className="hero__word">{requests}</span>
+      </span>
+    </h1>
+  );
+}
+
+export function Hero({ onToggleMotion }: { onToggleMotion: () => void }) {
   return (
     <section id="top" className="hero" aria-labelledby="hero-heading">
       <div className="wrap hero__in">
-        <h1 id="hero-heading">
-          <span className="hero__word">{from}</span>{" "}
-          <span className="hero__word hero__deletion">
-            <span aria-hidden="true">−</span>
-            {backlog}
-          </span>{" "}
-          <span className="hero__word">{to}</span>{" "}
-          <span className="hero__addition">
-            <span className="hero__word">
-              <span aria-hidden="true">+</span>
-              {tested}
-            </span>{" "}
-            <span className="hero__word">{pull}</span>{" "}
-            <span className="hero__word">{requests}</span>
-          </span>
-        </h1>
+        <ProductHeading />
         <p className="pitch">{HERO.pitch}</p>
         <div className="row row--center">
           <LinkButton href={waitlistHref("hero")} look="primary">
