@@ -30,7 +30,7 @@ export function TopBar({
       </nav>
       <div className="top__tools">
         <a className="top__github" href={REPOSITORY.href} aria-label={REPOSITORY.label}>
-          <Icon name="github" size={22} weight="fill" />
+          <Icon name="github" size={22} weight="regular" />
         </a>
         <ThemeToggle theme={theme} onChange={onTheme} />
         <span className="top__open">

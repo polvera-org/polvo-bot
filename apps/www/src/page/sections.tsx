@@ -131,7 +131,7 @@ export function Yours() {
             lede={YOURS.lede}
           />
           <a className="source-link" href={REPOSITORY.href}>
-            <Icon name="github" weight="fill" size={20} />
+            <Icon name="github" weight="regular" size={20} />
             {REPOSITORY.label}
             <Icon name="open" size={15} />
           </a>
