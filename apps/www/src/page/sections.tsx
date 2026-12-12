@@ -8,21 +8,20 @@ import {
   CLOSING,
   CONNECTIONS,
   FAQ_SECTION,
-  LIMITS,
   LOOP,
-  OPEN_APP,
   PHONE,
   ROUTINES,
-  START,
+  REPOSITORY,
   SUBSCRIPTIONS,
   YOURS,
 } from "../content";
 import { AppDemo } from "../demo/AppDemo";
+import { Icon } from "../lib/icons";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
-import { BudgetMock, OnboardMock, PausedMock, ReceiptMock, RoutineMock } from "../scenes/stills";
+import { BudgetMock, PausedMock, ReceiptMock, RoutineMock } from "../scenes/stills";
 
-import { Head, JoinWaitlist, OpenApp, Reveal } from "./parts";
+import { Head, JoinWaitlist, Reveal } from "./parts";
 
 export function Subscriptions() {
   const copy = SUBSCRIPTIONS;
@@ -124,12 +123,19 @@ export function Yours() {
   return (
     <section id="yours" className="block" aria-labelledby="yours-heading">
       <div className="wrap split">
-        <Head
-          id="yours-heading"
-          eyebrow={YOURS.eyebrow}
-          heading={YOURS.heading}
-          lede={YOURS.lede}
-        />
+        <div>
+          <Head
+            id="yours-heading"
+            eyebrow={YOURS.eyebrow}
+            heading={YOURS.heading}
+            lede={YOURS.lede}
+          />
+          <a className="source-link" href={REPOSITORY.href}>
+            <Icon name="github" weight="fill" size={20} />
+            {REPOSITORY.label}
+            <Icon name="open" size={15} />
+          </a>
+        </div>
         <Reveal>
           <ul className="points">
             {YOURS.points.map((point) => (
@@ -159,60 +165,6 @@ export function Routines() {
         </div>
         <Reveal>
           <RoutineMock />
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-export function Start() {
-  return (
-    <section id="start" className="block" aria-labelledby="start-heading">
-      <div className="wrap split split--mock">
-        <div>
-          <Head
-            id="start-heading"
-            eyebrow={START.eyebrow}
-            heading={START.heading}
-            lede={START.lede}
-          />
-          <ol className="steps">
-            {START.steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-          <div className="row">
-            <OpenApp />
-            <p className="small">{OPEN_APP.note}</p>
-          </div>
-        </div>
-        <Reveal>
-          <OnboardMock />
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-export function Limits() {
-  return (
-    <section id="limits" className="block" aria-labelledby="limits-heading">
-      <div className="wrap">
-        <Head
-          id="limits-heading"
-          eyebrow={LIMITS.eyebrow}
-          heading={LIMITS.heading}
-          lede={LIMITS.lede}
-        />
-        <Reveal>
-          <ul className="points points--wide">
-            {LIMITS.items.map((item) => (
-              <li key={item.title}>
-                <h3>{item.title}</h3>
-                <p>{item.text}</p>
-              </li>
-            ))}
-          </ul>
         </Reveal>
       </div>
     </section>

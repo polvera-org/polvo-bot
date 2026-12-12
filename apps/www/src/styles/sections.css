@@ -47,9 +47,30 @@
   max-width: 56ch;
   color: var(--polvo-text-muted);
 }
-.points--wide {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  column-gap: clamp(24px, 4vw, 56px);
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  min-height: 44px;
+  text-decoration: none;
+}
+.source-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (min-width: 900px) {
+  .source-link {
+    margin-top: 18px;
+  }
+}
+@media (max-width: 899px) {
+  #yours .block-head {
+    margin-bottom: 12px;
+  }
+  .source-link {
+    margin-bottom: 20px;
+  }
 }
 /* connections: a mark, a name, one sentence */
 /* Connections: a small marketplace. Entries are printed on the page under one hairline each, in
@@ -130,37 +151,6 @@
 /* not here yet: quieter, and it says so in words */
 .conn.is-soon :is(.conn__icon, h3) {
   color: var(--polvo-text-subtle);
-}
-.steps {
-  display: grid;
-  gap: 12px;
-  margin-bottom: 28px;
-  counter-reset: step;
-}
-/* The call to action under the setup steps needs air: without it, it touches the list. */
-.steps + .row {
-  margin-top: var(--polvo-space-6);
-}
-.steps li {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 10px;
-  max-width: 56ch;
-  font-size: 16px;
-}
-.steps li::before {
-  counter-increment: step;
-  content: counter(step);
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-top: 1px;
-  border-radius: 50%;
-  background: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
-  font-family: var(--polvo-font-mono);
-  font-size: 12px;
 }
 .closing__in {
   display: flex;

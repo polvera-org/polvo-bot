@@ -8,27 +8,12 @@
  */
 import type { IconName } from "./lib/icons";
 
-/**
- * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between
- * first-run setup, sign-in and the chats. `VITE_APP_URL` at build time; the dev port otherwise.
- * The only link on this page that leaves it.
- */
-export const APP_URL = appUrl(import.meta.env.VITE_APP_URL);
-
-export function appUrl(configured: unknown): string {
-  const base =
-    typeof configured === "string" && configured.trim() !== ""
-      ? configured.trim()
-      : "http://localhost:4410";
-  return `${base.replace(/\/+$/, "")}/`;
-}
-
 /** The product's home on the web. The app itself runs on the owner's machine, not there. */
 export const DOMAIN = "polvo.work";
 
-export const OPEN_APP = {
-  label: "Open the app",
-  note: "Opens the copy of polvo running on this computer.",
+export const REPOSITORY = {
+  href: "https://github.com/polvera-org/polvo-bot",
+  label: "View polvo on GitHub",
 } as const;
 
 export const NAV_LINKS = [
@@ -904,19 +889,12 @@ export const MOCK = {
     caption:
       "Settings, Budget: this month's spend against your limit, who spent it, and the three limits.",
   },
-  onboard: {
-    hello: "Hi, I'm Polvo!",
-    line: "Your own team of AI agents, running on this computer.",
-    go: "Let's start",
-    time: "About a minute",
-    caption: "The first screen of setup.",
-  },
 } as const;
 
 export const YOURS = {
   eyebrow: "Yours",
   heading: "Your infrastructure. Your AI accounts.",
-  lede: "polvo is an app you run yourself. No account on someone else's server. Self-host today; managed hosting is coming.",
+  lede: "polvo is open source under the GNU AGPLv3. Inspect the code, run it on your own server and adapt it to your workflow.",
   points: [
     {
       title: "Run isolation",
@@ -937,47 +915,6 @@ export const YOURS = {
     {
       title: "Yours to delete",
       text: "Delete a space, or your whole account, from Settings.",
-    },
-  ],
-} as const;
-
-export const START = {
-  eyebrow: "Set up",
-  heading: "Create your first workspace.",
-  lede: "After installation, Ori guides you through setup.",
-  steps: [
-    "Say who you are. Your account stays on this computer.",
-    "Meet your main agent: give it a name, a face, and a way of talking.",
-    "Pick who is on its team.",
-    "Name your first space.",
-    "polvo checks which AI programs are on this computer.",
-  ],
-} as const;
-
-export const LIMITS = {
-  eyebrow: "Limits",
-  heading: "Current limitations.",
-  lede: "What to know before you install.",
-  items: [
-    {
-      title: "One owner.",
-      text: "One person per install. There are no shared accounts for a team of people.",
-    },
-    {
-      title: "Published pages are private.",
-      text: "A page an agent publishes is visible only to you, signed in, on your network.",
-    },
-    {
-      title: "Google Workspace isn't connected.",
-      text: "Slack is the first connection. Google Workspace comes next.",
-    },
-    {
-      title: "Getting started takes a terminal.",
-      text: "The AI program the agents work through has to be installed and signed in on your computer first.",
-    },
-    {
-      title: "Agents get things wrong.",
-      text: "That is why work shows its steps, and why publishing and sending wait for you.",
     },
   ],
 } as const;

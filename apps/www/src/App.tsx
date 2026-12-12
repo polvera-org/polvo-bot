@@ -13,12 +13,10 @@ import {
   Bill,
   Closing,
   Connections,
-  Limits,
   Loop,
   Phone,
   Questions,
   Routines,
-  Start,
   Subscriptions,
   Yours,
 } from "./page/sections";
@@ -42,9 +40,9 @@ export function App() {
           <a className="skip" href="#main">
             {CONTROLS.skip}
           </a>
-          <TopBar theme={theme} onTheme={setTheme} playing={playing} onPlaying={setPlaying} />
+          <TopBar theme={theme} onTheme={setTheme} />
           <main id="main">
-            <Hero />
+            <Hero onToggleMotion={() => setPlaying((value) => !value)} />
             <Subscriptions />
             <Loop />
             <Bill />
@@ -53,11 +51,7 @@ export function App() {
               <Routines />
               <Phone />
             </div>
-            <div className="chapter">
-              <Yours />
-              <Start />
-              <Limits />
-            </div>
+            <Yours />
             <Questions />
             <Closing />
           </main>
