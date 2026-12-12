@@ -16,15 +16,17 @@ import {
   YOURS,
 } from "../content";
 import { AppDemo } from "../demo/AppDemo";
+import { useSeen } from "../lib/hooks";
 import { Icon } from "../lib/icons";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
 import { BudgetMock, PausedMock, ReceiptMock, RoutineMock } from "../scenes/stills";
 
-import { Head, JoinWaitlist, Reveal } from "./parts";
+import { Head, JoinWaitlist } from "./parts";
 
 export function Subscriptions() {
   const copy = SUBSCRIPTIONS;
+  const [ref, seen] = useSeen<HTMLUListElement>();
   return (
     <section id="subscriptions" className="block" aria-labelledby="subscriptions-heading">
       <div className="wrap">
@@ -34,7 +36,7 @@ export function Subscriptions() {
             <strong>{copy.lead}</strong> {copy.body}
           </p>
         </header>
-        <ul className="providers">
+        <ul ref={ref} className="providers" data-seen={seen}>
           {copy.providers.map(({ id, name, access }) => (
             <li key={id}>
               <span aria-hidden="true" className="provider-mark" data-provider={id} />
@@ -78,9 +80,7 @@ export function Phone() {
           heading={PHONE.heading}
           body={PHONE.body}
         />
-        <Reveal>
-          <PhoneDemo />
-        </Reveal>
+        <PhoneDemo />
       </div>
     </section>
   );
@@ -96,9 +96,7 @@ export function Connections() {
           heading={CONNECTIONS.heading}
           lede={CONNECTIONS.lede}
         />
-        <Reveal>
-          <Market />
-        </Reveal>
+        <Market />
       </div>
     </section>
   );
@@ -109,11 +107,11 @@ export function Bill() {
     <section id="bill" className="block" aria-labelledby="bill-heading">
       <div className="wrap">
         <Head id="bill-heading" eyebrow={BILL.eyebrow} heading={BILL.heading} body={BILL.body} />
-        <Reveal className="mocks">
+        <div className="mocks">
           <ReceiptMock />
           <BudgetMock />
           <PausedMock />
-        </Reveal>
+        </div>
       </div>
     </section>
   );
@@ -136,16 +134,14 @@ export function Yours() {
             <Icon name="open" size={15} />
           </a>
         </div>
-        <Reveal>
-          <ul className="points">
-            {YOURS.points.map((point) => (
-              <li key={point.title}>
-                <h3>{point.title}</h3>
-                <p>{point.text}</p>
-              </li>
-            ))}
-          </ul>
-        </Reveal>
+        <ul className="points">
+          {YOURS.points.map((point) => (
+            <li key={point.title}>
+              <h3>{point.title}</h3>
+              <p>{point.text}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );
@@ -163,9 +159,7 @@ export function Routines() {
             body={ROUTINES.body}
           />
         </div>
-        <Reveal>
-          <RoutineMock />
-        </Reveal>
+        <RoutineMock />
       </div>
     </section>
   );

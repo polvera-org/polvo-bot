@@ -1,4 +1,4 @@
-/* The page itself: paper, type, links, and the helpers every part shares (reveal, enter, a line
+/* The page itself: paper, type, links, and the helpers every part shares (enter, a line
    Polvo says, the beats of a scene). */
 
 /* ------------------------------------------------------------------ */
@@ -154,19 +154,6 @@ html.polvo-a:has(.no-motion) {
 }
 .skip:focus {
   top: 12px;
-}
-
-/* content eases in the first time it comes on screen */
-.reveal {
-  opacity: 0;
-  transform: translateY(14px);
-  transition:
-    opacity 0.5s ease,
-    transform 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
-}
-.reveal.is-seen {
-  opacity: 1;
-  transform: none;
 }
 
 /* something new in a scene: a message, a card, a result */
