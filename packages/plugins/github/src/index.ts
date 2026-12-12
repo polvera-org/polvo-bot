@@ -28,6 +28,8 @@ export {
   type WorkChecks,
   type WorkPull,
 } from "./work.js";
+export type { ScorecardCandidate, ScorecardFact, ScorecardSize } from "./scorecard-api.js";
+export type { ScorecardEvidence, ScorecardPullEvidence, ScorecardReadOptions } from "./scorecard.js";
 export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
 export {
   bundle,

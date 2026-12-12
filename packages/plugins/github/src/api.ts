@@ -9,6 +9,7 @@ import { limitedText, qualityReads } from "./quality-api.js";
 import { CodedError } from "@polvo/base";
 import { z } from "zod";
 
+import { scorecardReads } from "./scorecard-api.js";
 import type { GithubEnv } from "./env.js";
 import { isLogHost, JOB_LOG_BYTES, lastBytes } from "./log-hosts.js";
 import {
@@ -404,6 +405,7 @@ export function createGithubApi(o: GithubApiOptions) {
     pull: async (fullName: string, n: number) =>
       (await json("GET", `${repoPath(fullName)}/pulls/${n}`, pull, { what: `${fullName}#${n}` })).data,
     ...qualityReads(json, pages, pull, repoPath),
+    ...scorecardReads(json, repoPath),
     pullFiles: async (fullName: string, n: number) =>
       (await pages(`${repoPath(fullName)}/pulls/${n}/files`, prFile, { maxPages: 30, what: `the files of ${fullName}#${n}` }))
         .items,
