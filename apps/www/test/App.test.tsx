@@ -11,7 +11,9 @@ import { scene } from "./scenes";
 describe("landing page", () => {
   it("opens with the product, one heading and one line, and names every section", () => {
     const { container } = render(<App />);
-    expect(screen.getByRole("heading", { level: 1, name: content.HERO.heading })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 1, name: content.HERO.heading.join(" ") }),
+    ).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
     for (const section of [
       content.SUBSCRIPTIONS,

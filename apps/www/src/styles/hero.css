@@ -12,6 +12,13 @@
   line-height: 1.04;
   letter-spacing: -0.035em;
 }
+.hero h1 em {
+  color: var(--polvo-char-sil-lagoon);
+  font-style: normal;
+  text-decoration: underline;
+  text-decoration-thickness: 0.055em;
+  text-underline-offset: 0.09em;
+}
 @media (min-width: 600px) {
   .polvo-home .hero h1 {
     font-size: clamp(48px, 5.85vw, 64px);
