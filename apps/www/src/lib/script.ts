@@ -1,7 +1,7 @@
 /*
  * The engine every scripted scene on the page runs on, as plain data and pure functions: a loop
  * of steps, where it is, and what it has reached. Each scene keeps what is on screen at each
- * step next to its drawing (demo/view.ts, scenes/phone-view.ts, diagrams/org-view.ts), so the
+ * step next to its drawing (demo/view.ts, scenes/phone-view.ts), so the
  * story can be tested without a clock or a browser.
  *
  * A scene never rests on "thinking": every step has a length, and the last one is the result.

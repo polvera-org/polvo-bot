@@ -18,7 +18,7 @@ page's sections in order.
 | `demo/`      | The simulated app below the board: `AppDemo.tsx`, its frame in `shell.tsx`, `TeamChart.tsx` with `team-model.ts`, and what each step shows in `view.ts`           |
 | `scenes/`    | The app drawn elsewhere on the page: `PhoneDemo.tsx` with `phone-view.ts`, and the still screens in `stills.tsx`                                              |
 | `screen/`    | What every drawn screen shares: `parts.tsx`, `Beats.tsx`, `types.ts`                                                                                          |
-| `diagrams/`  | `OrgDiagram.tsx`, `WorkBoard.tsx`, `org-view.ts`                                                                                                            |
+| `diagrams/`  | `WorkBoard.tsx` shows the release board and its approval step                                                                                                            |
 | `market/`    | `Market.tsx`, the list of connections                                                                                                                         |
 | `lib/`       | Helpers with no page in them: the script engine (`script.ts`), `hooks.ts`, `theme.ts`, `icons.tsx`, `geometry.ts`                                             |
 | `styles/`    | The page's styles, one file per concern, `@polvo/ui` tokens only. `index.css` imports them in cascade order                                                   |

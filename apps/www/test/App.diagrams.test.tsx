@@ -5,76 +5,9 @@ import { describe, expect, it } from "vitest";
 import { App } from "../src/App";
 import * as content from "../src/content";
 
-import { advance, fakeClock, playUntil, scene } from "./scenes";
+import { advance, fakeClock, scene } from "./scenes";
 
 describe("the diagrams", () => {
-  it("draws the team as an org picture: you, Ori, and a curve to each agent", () => {
-    const { container } = render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
-    const org = scene(container, ".org-fig");
-    const o = within(org);
-    expect(org.dataset.step).toBe("still");
-    expect(o.getByText(content.TEAM.you)).toBeInTheDocument();
-    expect(o.getByText(content.TEAM.lead)).toBeInTheDocument();
-    const agents = [...org.querySelectorAll<HTMLElement>("[data-agent]")];
-    expect(agents.map((a) => a.dataset.agent)).toEqual(content.TEAM.agents.map((a) => a.id));
-    for (const agent of content.TEAM.agents) {
-      expect(o.getByText(agent.name)).toBeInTheDocument();
-      expect(o.getByText(agent.role)).toBeInTheDocument();
-    }
-    expect(org.querySelectorAll(".org__curve")).toHaveLength(content.TEAM.agents.length);
-    expect(org.querySelectorAll(".org__owner")).toHaveLength(1);
-    /* printed on the page: characters, names and lines, no boxes; still when motion is off */
-    expect(org.querySelectorAll("svg.polvo-character")).toHaveLength(5);
-    expect(org.querySelector(".packet, .is-busy")).toBeNull();
-    /* the old grid of agents is gone */
-    expect(container.querySelector(".team__list")).toBeNull();
-  });
-
-  it("sends work down the curves and brings results back up", () => {
-    fakeClock();
-    const { container } = render(<App />);
-    const org = scene(container, ".org-fig");
-    const state = (id: string) => scene(org, `[data-agent="${id}"]`).dataset.state;
-
-    playUntil(org, "ask");
-    expect(org.querySelectorAll(".packet")).toHaveLength(1);
-
-    playUntil(org, "handoff");
-    expect(org.querySelectorAll(".packet:not(.packet--up)")).toHaveLength(2);
-    expect(org.querySelectorAll(".org__curve.is-busy")).toHaveLength(2);
-    expect([state("scout"), state("pixel"), state("quill"), state("juno")]).toEqual([
-      "working",
-      "working",
-      "idle",
-      "idle",
-    ]);
-
-    playUntil(org, "work");
-    expect(org.querySelector(".packet")).toBeNull();
-    expect(scene(org, '[data-agent="scout"] .polvo-agent-character')).toHaveAttribute(
-      "data-expression",
-      "working",
-    );
-
-    playUntil(org, "report");
-    expect(org.querySelectorAll(".packet--up")).toHaveLength(2);
-    expect([state("scout"), state("pixel")]).toEqual(["done", "done"]);
-
-    playUntil(org, "answer");
-    expect(org.querySelectorAll(".packet--up")).toHaveLength(1);
-
-    /* the next pass hands the work to other agents */
-    playUntil(org, "rest");
-    playUntil(org, "handoff");
-    expect([state("scout"), state("pixel"), state("quill"), state("juno")]).toEqual([
-      "idle",
-      "idle",
-      "working",
-      "working",
-    ]);
-  });
-
   it("hands an issue from planning to coding to review and stops for approval", () => {
     fakeClock();
     const { container } = render(<App />);

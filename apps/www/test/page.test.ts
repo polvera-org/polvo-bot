@@ -24,7 +24,9 @@ describe("what the page says about itself", () => {
   it("gives /waitlist its own title, description and address, on the same app", () => {
     expect(waitlistHtml).toContain(`<title>${content.WAITLIST.title}</title>`);
     expect(waitlistHtml).toContain('<link rel="canonical" href="https://polvo.work/waitlist" />');
-    expect(waitlistHtml).toContain('<meta property="og:url" content="https://polvo.work/waitlist" />');
+    expect(waitlistHtml).toContain(
+      '<meta property="og:url" content="https://polvo.work/waitlist" />',
+    );
     expect(waitlistHtml).toMatch(/<meta\s+name="description"\s+content="[^"]*waitlist/);
     expect(waitlistHtml).toMatch(/<meta\s+property="og:title"\s+content="[^"]*waitlist/);
     expect(waitlistHtml).toMatch(/<meta\s+property="og:description"/);
@@ -52,7 +54,6 @@ describe("what the page says about itself", () => {
     /* the domain is the product's home; your polvo runs on your own computer */
     expect(words.split(content.DOMAIN)).toHaveLength(2);
     expect(content.APP_URL).not.toContain(content.DOMAIN);
-    expect(content.MOCK.approval.summary).toContain("visible only to you");
     expect(content.DEMO.approval.summary).toContain("visible only to you");
     expect(words).not.toMatch(/app store listing|sign up|our servers|our cloud/i);
     expect(content.YOURS.lede).toContain("Self-host today; managed hosting is coming.");
