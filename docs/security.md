@@ -591,22 +591,30 @@ computer" group ([deploy/workspace/README.md](../deploy/workspace/README.md#chec
   forwards smart HTTP to `https://github.com`, and replaces the token in the answer with the same
   number of asterisks. It does not follow redirects.
 - **gh** is `/opt/polvo/agent/bin/gh`, first on PATH. It posts the arguments to `POST /broker/gh`.
-  The host runs the real gh (`libexec/gh`) with `GH_TOKEN` set only in that child, in a temporary
-  home that is removed when the command ends. The answer is redacted before it is sent back. If
-  the binary is missing, the broker says so and does not lend the token.
+  The host runs the real gh (`libexec/gh`) as the API's user, with `GH_TOKEN` set only in that
+  child, in a temporary folder that is removed when the command ends. It never runs in the run's
+  checkout, whose `.git` the agent writes: that folder holds a `.git` the host writes, naming only
+  one of the grant's repositories and the branch the shim read from the checkout's HEAD (checked
+  first), and `gh pr create` gets that branch as `--head` when it names none. A file named in
+  `--body-file`, `-F field=@file` or `--input` is read by the shim, as the run user, and sent as
+  text. The answer is redacted before it is sent back. If the binary is missing, the broker says
+  so and does not lend the token.
 - **What the broker checks before it lends:** a live bearer, compared in constant time; host
   `github.com`; the credential's own `allowedHosts`; a repository that is one of the run's
   folders (gh uses the space's default credential); never a `basic` credential; at most 600 uses
-  per run. A receive-pack is read as pkt-lines first. Another space's token, a revoked one and an
-  untrusted run get nothing.
+  per run. A receive-pack is read as pkt-lines first, and one it cannot read is refused in both
+  switch positions. Another space's token, a revoked one and an untrusted run get nothing.
 - **Production branches.** The space setting Protect production branches is on unless the owner
   turns it off (Settings, Security). The broker reads it on each push and each `gh` command. On:
   a push to `main`, `master`, `dev`, `develop`, `development`, each folder's base branch, or a
-  name in the host's `POLVO_PROTECTED_BRANCHES`, and `gh pr merge` (and a non-GET `gh api` to a
-  merge or one of those refs), are refused with a reason. Off: the same action is sent when the
-  key and GitHub allow it. Tags, deletes of a branch polvo did not make, repository admin,
-  secrets, variables, workflows and `gh auth token` stay refused in both positions. A child
-  started for one pull request may push only that branch and its own, in both positions.
+  name in the host's `POLVO_PROTECTED_BRANCHES`, and `gh pr merge` are refused with a reason. So
+  is a `gh api` write that merges or lands on one of those branches: a pull request merge,
+  `merges`, `merge-upstream`, a `contents` write (one naming no branch counts as the default), a
+  ref write, and the GraphQL mutations that merge or write a branch. Off: the same action is sent
+  when the key and GitHub allow it. Tags, deletes of a branch polvo did not make, repository
+  admin, secrets, variables, workflows and `gh auth token` stay refused in both positions. A
+  child started for one pull request may push, or write through `gh api`, only that branch and
+  its own, and does not merge, in both positions.
 - **Logged:** each use as a log line (run, host, repository), and the first of each host and
   repository in a run as an audit row `computer.credential`. Never a header, body or token.
 
@@ -656,8 +664,9 @@ The broker is the wall for which refs a push may update and which `gh` commands 
 read the pack. `git push --no-verify` skips the hook. It does not skip the broker: the proxy reads
 the receive-pack commands again.
 
-- **The broker** refuses tags; a push it cannot classify while production protection is on; a
-  protected branch while that switch is on; a delete of a branch that is not under `polvo/` or
+- **The broker** refuses tags; a push it cannot read; a ref outside `refs/heads/` while
+  production protection is on, or for a pull-request child; a protected branch while that switch
+  is on; a delete of a branch that is not under `polvo/` or
   `agent/`; and, for a child started for one pull request, any branch but that head and the
   child's own. Turning protection off does not widen the child's grant.
 - **The pre-push hook** (`core.hooksPath` from the env) asks the broker when `POLVO_BROKER_URL`
@@ -667,7 +676,13 @@ the receive-pack commands again.
   `id_rsa*` and similar, `.netrc`). Those checks need the git objects. `--no-verify` skips them.
   When the broker URL is unset, the hook keeps the older local ref rules as well. A repository's
   own hooks (`.husky/`) do not run.
-- **`gh` policy** is decided on the host before `gh` runs. The shim only forwards.
+- **`gh` policy** is decided on the host before `gh` runs
+  (`packages/engine/src/computer/gh-policy.ts`). Only a list of commands runs: `api`, `auth
+  status`, `cache list`, `issue`, `label`, `org`, `pr`, `project`, `release view|list`, `repo
+  view|list|gitignore|license`, `ruleset`, `run` (not `rerun`, `cancel`, `delete` or `download`),
+  `search` and `status`. Nothing that clones, checks out, downloads or opens a shell (`codespace`,
+  `extension`, `alias`) runs on the host, and a file argument other than `-` is refused there; the
+  shim sends a file's text instead.
 
 The other limits that hold are the run's OS user, its network, which repositories the grant
 names, and the token's own permissions on GitHub.

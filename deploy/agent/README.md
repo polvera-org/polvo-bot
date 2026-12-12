@@ -8,7 +8,7 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 | `bin/gh` | The `gh` shim, first on PATH. Posts the command to the host broker. The GitHub token stays on the host. |
 | `libexec/gh` | The real gh, pinned by version and sha256 in `deploy/workspace/Dockerfile`. |
 | `libexec/git-credential-polvo` | git's credential helper. For the loopback git proxy, prints the broker token. For github.com, prints nothing. `store` and `erase` do nothing. |
-| `libexec/gh-forward.mjs` | The program `bin/gh` runs. Posts `{args, stdin}` to `POST /broker/gh` and prints the answer. |
+| `libexec/gh-forward.mjs` | The program `bin/gh` runs. Posts `{args, stdin, repo, branch}` to `POST /broker/gh` and prints the answer. A file named in `--body-file`, `-F field=@file` or `--input` is read here and sent as text. Reads stdin only when an argument is `-` or `@-`. |
 | `bin/agent-browser` | The `agent-browser` shim, also on PATH as `/usr/local/bin/agent-browser`. Sets the engine, a short `0700` socket dir per uid and run (`/tmp/ab-<uid>-<run id>` from `POLVO_RUN_ID`; outside a run, per run slot: `/tmp/ab-<uid>-<slot>`; the run's end closes the browser in it and removes it), no version check, `--disable-dev-shm-usage` and `--no-sandbox` (the workspace's seccomp profile refuses the namespaces Chromium's own sandbox needs; a value you set wins), then runs the real CLI. |
 | `libexec/agent-browser` | The real `agent-browser` CLI, pinned in `browser.pin`. |
 | `libexec/chrome-headless-shell/` | Chrome for Testing's `chrome-headless-shell`, the browser engine, pinned in `browser.pin`. Its libraries and fonts come from the image's Debian packages. |
@@ -25,6 +25,7 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 - Do not delete, close or unlink project boards, or delete their fields. Reading items, adding them and setting their fields work.
 - Do not read or set secrets or variables, and do not change or start workflows. `gh run view` and `gh run list` work.
 - Sign-in is handled for you: no `gh auth login`, no `gh auth token`. Run the gh command you need.
+- gh runs on the host, not in your checkout. It does not clone, check out or download (`gh repo clone`, `gh pr checkout`, `gh run download`) and does not create or change releases: use git in your checkout. `--body-file <file>` works: the file is read here and sent as text.
 - The GitHub token stays on the host. Your env has a broker token, which is not the GitHub token.
 - A repository's own hooks (`.husky/` and the like) do not run here.
 
