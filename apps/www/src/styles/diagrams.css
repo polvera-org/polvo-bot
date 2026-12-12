@@ -1,20 +1,4 @@
-/* The team diagram. */
-
-/* ------------------------------------------------------------------ */
-/* The team picture: you, Polvo, and the curves out to its agents.     */
-/* Everything is placed in pixels from the measured width              */
-/* (diagrams/OrgDiagram.tsx) and printed on the page: no boxes.        */
-/* ------------------------------------------------------------------ */
-.org-fig {
-  display: grid;
-  gap: 18px;
-  justify-items: center;
-}
-.org {
-  position: relative;
-  width: 100%;
-  max-width: 860px;
-}
+/* Team chart inside the workspace demo. */
 .org__lines {
   position: absolute;
   left: 0;

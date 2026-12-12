@@ -15,12 +15,11 @@ import {
   Connections,
   Limits,
   Loop,
-  Ok,
   Phone,
   Questions,
   Routines,
   Start,
-  Team,
+  Subscriptions,
   Yours,
 } from "./page/sections";
 import { TopBar } from "./page/TopBar";
@@ -46,12 +45,9 @@ export function App() {
           <TopBar theme={theme} onTheme={setTheme} playing={playing} onPlaying={setPlaying} />
           <main id="main">
             <Hero />
+            <Subscriptions />
             <Loop />
-            <Team />
-            <div className="chapter">
-              <Ok />
-              <Bill />
-            </div>
+            <Bill />
             <div className="chapter">
               <Connections />
               <Routines />

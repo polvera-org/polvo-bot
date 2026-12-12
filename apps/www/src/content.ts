@@ -33,6 +33,7 @@ export const OPEN_APP = {
 
 export const NAV_LINKS = [
   { label: "Product", href: "#board" },
+  { label: "Subscriptions", href: "#subscriptions" },
   { label: "How it works", href: "#loop" },
   { label: "FAQ", href: "#faq" },
 ] as const;
@@ -446,64 +447,22 @@ export const PLACE_NOTES = {
 } as const;
 
 /* ------------------------------------------------------------------ */
-/* Team: the org picture                                               */
+/* Subscriptions                                                      */
 /* ------------------------------------------------------------------ */
 
-export type OrgStepId = "rest" | "ask" | "handoff" | "work" | "report" | "answer" | "hold";
-
-export const ORG_STEPS: readonly { id: OrgStepId; seconds: number }[] = [
-  { id: "rest", seconds: 1.4 },
-  { id: "ask", seconds: 1.2 },
-  { id: "handoff", seconds: 1.3 },
-  { id: "work", seconds: 2.6 },
-  { id: "report", seconds: 1.3 },
-  { id: "answer", seconds: 1.2 },
-  { id: "hold", seconds: 2.2 },
-];
-
-export const TEAM = {
-  eyebrow: "The team",
-  heading: "One conversation, several specialists.",
-  body: [
-    "Tell Ori what you need. Ori assigns each part to a specialist and brings the results back to the same chat.",
-    "See every handoff, change the team or talk directly to any agent.",
+export const SUBSCRIPTIONS = {
+  heading: "Bring your own subscriptions.",
+  lead: "Use the AI plans you already pay for.",
+  body: "Choose a different coding tool for each agent. Let Codex implement the fix and Claude review the diff, all in the same workspace.",
+  providers: [
+    { id: "claude", name: "Claude", access: "Claude Code" },
+    { id: "codex", name: "Codex", access: "ChatGPT account" },
+    { id: "cursor", name: "Cursor", access: "Cursor CLI" },
+    { id: "pi", name: "Pi", access: "Provider API key" },
+    { id: "sandcrab", name: "Sandcrab", access: "Provider API key" },
   ],
-  you: "You",
-  lead: "Ori",
-  beats: [
-    { label: "You ask", from: "ask" },
-    { label: "Ori hands off", from: "handoff" },
-    { label: "They work", from: "work" },
-    { label: "Results come back", from: "report" },
-    { label: "Ori answers", from: "answer" },
-  ],
-  /* Names are the bundled team's own. `role` is their job in one word, printed under the name. */
-  agents: [
-    { id: "scout", name: "Mila", role: "Research" },
-    { id: "pixel", name: "Pixel", role: "Pages" },
-    { id: "quill", name: "Pena", role: "Writing" },
-    { id: "juno", name: "Iza", role: "Planning" },
-  ],
-  caption:
-    "You at the top, Ori under you, four agents under Ori. Work travels down the lines and results come back up.",
+  note: "Sandcrab is our open-source Rust harness. It runs tools in a temporary sandbox. Your provider’s rates and usage limits apply.",
 } as const;
-
-/* ------------------------------------------------------------------ */
-/* Your OK                                                             */
-/* ------------------------------------------------------------------ */
-
-export const OK = {
-  eyebrow: "Approvals",
-  heading: "You decide what goes out.",
-  body: [
-    "Review a page before it goes live, a Slack message before it sends or a command before it runs.",
-    "Each request shows exactly what will happen. If it expires, the action is denied.",
-  ],
-} as const;
-
-/* ------------------------------------------------------------------ */
-/* The loop                                                            */
-/* ------------------------------------------------------------------ */
 
 export const LOOP = {
   eyebrow: "Inside the workspace",
@@ -857,47 +816,6 @@ export const ROUTINES = {
 export const MOCK = {
   tag: "The screens on this page are drawn from the app's real components, in the new look. The jobs are made up.",
   lead: "Ori",
-  approval: {
-    status: "Needs your OK",
-    title: "Needs your OK: Publish page",
-    summary:
-      "Version 1 of class-prices goes live at 127.0.0.1:4430/studio/class-prices, visible only to you.",
-    facts: [
-      ["Page", "class-prices"],
-      ["Address", "127.0.0.1:4430/studio/class-prices"],
-      ["Version", "1"],
-      ["Size", "48 KB"],
-      ["Who can see it", "Only you, signed in to polvo, on your network."],
-    ],
-    allow: "Allow",
-    deny: "Not now",
-    note: "Waits for you until 14:30. After that the answer is no.",
-    caption:
-      "The approval card for publishing a page. Plain on purpose: what goes live, where, who can see it. The button that lets it happen is ink, not sky.",
-  },
-  inbox: {
-    title: "Chats",
-    rows: [
-      { who: "polvo", name: "Ori", preview: "Needs your OK", time: "14:02", kind: "needs" },
-      { who: "pixel", name: "Pixel", preview: "Working…", time: "14:02", kind: "working" },
-      {
-        who: "scout",
-        name: "Mila",
-        preview: "Three prices found, each with its source.",
-        time: "13:58",
-        kind: "done",
-      },
-      {
-        who: "quill",
-        name: "Pena",
-        preview: "Couldn't finish. Open to see why.",
-        time: "Tue",
-        kind: "failed",
-      },
-    ],
-    caption:
-      "The chat list shows who needs you. Lime marks the one waiting for your OK. Everything else can wait.",
-  },
   receipt: {
     title: "Pixel",
     sub: "Helping Ori",

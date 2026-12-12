@@ -10,58 +10,41 @@ import {
   FAQ_SECTION,
   LIMITS,
   LOOP,
-  OK,
   OPEN_APP,
   PHONE,
   ROUTINES,
   START,
-  TEAM,
+  SUBSCRIPTIONS,
   YOURS,
 } from "../content";
 import { AppDemo } from "../demo/AppDemo";
-import { OrgDiagram } from "../diagrams/OrgDiagram";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
-import {
-  ApprovalMock,
-  BudgetMock,
-  InboxMock,
-  OnboardMock,
-  PausedMock,
-  ReceiptMock,
-  RoutineMock,
-} from "../scenes/stills";
+import { BudgetMock, OnboardMock, PausedMock, ReceiptMock, RoutineMock } from "../scenes/stills";
 
 import { Head, JoinWaitlist, OpenApp, Reveal } from "./parts";
 
-export function Team() {
+export function Subscriptions() {
+  const copy = SUBSCRIPTIONS;
   return (
-    <section id="team" className="block" aria-labelledby="team-heading">
+    <section id="subscriptions" className="block" aria-labelledby="subscriptions-heading">
       <div className="wrap">
-        <Head
-          id="team-heading"
-          eyebrow={TEAM.eyebrow}
-          heading={TEAM.heading}
-          body={TEAM.body}
-          center
-        />
-        <Reveal>
-          <OrgDiagram />
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-export function Ok() {
-  return (
-    <section id="ok" className="block" aria-labelledby="ok-heading">
-      <div className="wrap">
-        <Head id="ok-heading" eyebrow={OK.eyebrow} heading={OK.heading} body={OK.body} />
-        <Reveal className="mocks">
-          <ApprovalMock />
-          <InboxMock />
-        </Reveal>
+        <header className="plans-intro">
+          <h2 id="subscriptions-heading">{copy.heading}</h2>
+          <p>
+            <strong>{copy.lead}</strong> {copy.body}
+          </p>
+        </header>
+        <ul className="providers">
+          {copy.providers.map(({ id, name, access }) => (
+            <li key={id}>
+              <span aria-hidden="true" className="provider-mark" data-provider={id} />
+              <h3>{name}</h3>
+              <p>{access}</p>
+            </li>
+          ))}
+        </ul>
+        <p className="small plans-note">{copy.note}</p>
       </div>
     </section>
   );

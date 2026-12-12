@@ -14,8 +14,7 @@ describe("landing page", () => {
     expect(screen.getByRole("heading", { level: 1, name: content.HERO.heading })).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
     for (const section of [
-      content.TEAM,
-      content.OK,
+      content.SUBSCRIPTIONS,
       content.LOOP,
       content.PHONE,
       content.CONNECTIONS,
@@ -47,13 +46,9 @@ describe("landing page", () => {
 
   it("keeps decisions free of decorative characters and explains isolation", () => {
     const { container } = render(<App />);
-    expect(
-      container.querySelector(
-        "#ok .block-head .polvo-agent-character, #bill .block-head .polvo-agent-character, .says",
-      ),
-    ).toBeNull();
+    expect(container.querySelector("#bill .block-head .polvo-agent-character, .says")).toBeNull();
     expect(screen.getByText(/On supported servers, Sandcrab/)).toBeVisible();
-    for (const section of [content.OK, content.BILL, content.ROUTINES]) {
+    for (const section of [content.BILL, content.ROUTINES]) {
       for (const text of section.body) expect(screen.getByText(text)).toBeInTheDocument();
     }
   });
@@ -113,8 +108,6 @@ describe("landing page", () => {
     const figures = [...container.querySelectorAll<HTMLElement>(".mock-fig")];
     expect(figures.map((f) => f.dataset.mock)).toEqual([
       "demo",
-      "approval",
-      "inbox",
       "receipt",
       "budget",
       "paused",
@@ -135,24 +128,27 @@ describe("landing page", () => {
     }
   });
 
-  it("keeps the mascot off consent: the approval and paused cards are plain, and act in ink", () => {
+  it("keeps the paused card free of mascots and uses ink for consent", () => {
     render(<App />);
-    for (const id of ["approval-card", "paused-card"]) {
-      const card = screen.getByTestId(id);
-      expect(card.querySelector("svg.polvo-character, svg.polvo-icon")).toBeNull();
-      const [act] = within(card).getAllByRole("button");
-      expect(act).toHaveClass("polvo-button--primary");
-      expect(act).not.toHaveClass("polvo-button--sky");
-    }
-    const approval = within(screen.getByTestId("approval-card"));
-    expect(approval.getByText(content.MOCK.approval.summary)).toBeInTheDocument();
-    expect(approval.getByRole("button", { name: "Allow" })).toBeInTheDocument();
-    expect(approval.getByRole("button", { name: "Not now" })).toBeInTheDocument();
-    expect(approval.getByText(/After that the answer is no\./)).toBeInTheDocument();
-    for (const [label, value] of content.MOCK.approval.facts) {
-      expect(approval.getByText(label)).toBeInTheDocument();
-      expect(approval.getByText(value)).toBeInTheDocument();
-    }
+    const card = screen.getByTestId("paused-card");
+    expect(card.querySelector("svg.polvo-character, svg.polvo-icon")).toBeNull();
+    const [act] = within(card).getAllByRole("button");
+    expect(act).toHaveClass("polvo-button--primary");
+    expect(act).not.toHaveClass("polvo-button--sky");
+  });
+
+  it("shows the five tool choices and separates provider keys from subscriptions", () => {
+    const { container } = render(<App />);
+    expect(container.querySelector("#team, #ok")).toBeNull();
+    const section = within(scene(container, "#subscriptions"));
+    expect(section.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Claude",
+      "Codex",
+      "Cursor",
+      "Pi",
+      "Sandcrab",
+    ]);
+    expect(section.getAllByText("Provider API key")).toHaveLength(2);
   });
 
   it("switches theme with one icon button: light by default, dark remembered", () => {

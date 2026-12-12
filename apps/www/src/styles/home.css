@@ -82,3 +82,106 @@
   font-family: var(--polvo-font-sans);
   letter-spacing: normal;
 }
+
+#subscriptions {
+  background: var(--polvo-surface);
+}
+.plans-intro {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 8vw;
+}
+.polvo-home .plans-intro h2 {
+  font-size: clamp(38px, 4.5vw, 60px);
+  line-height: 1.04;
+  max-width: 14ch;
+}
+.plans-intro p {
+  color: var(--polvo-text-muted);
+  font-size: clamp(17px, 1.5vw, 20px);
+  line-height: 1.6;
+}
+.plans-intro strong {
+  font-weight: 550;
+  color: var(--polvo-text);
+}
+.page .providers {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  text-align: center;
+  margin-block: clamp(48px, 6vw, 90px) 48px;
+}
+.providers li:nth-child(even) {
+  padding-top: 42px;
+}
+.providers li:nth-child(3) {
+  padding-top: 12px;
+}
+.providers li:last-child {
+  padding-top: 22px;
+}
+.provider-mark {
+  display: block;
+  width: clamp(56px, 6.6vw, 88px);
+  aspect-ratio: 1;
+  margin: 0 auto 20px;
+  background: var(--polvo-text);
+  mask: var(--mark) center/contain no-repeat;
+}
+[data-provider="claude"] {
+  --mark: url("/marks/claude.svg");
+}
+[data-provider="codex"] {
+  --mark: url("/marks/codex.svg");
+}
+[data-provider="cursor"] {
+  --mark: url("/marks/cursor.svg");
+}
+[data-provider="pi"] {
+  --mark: url("/marks/pi.svg");
+}
+[data-provider="sandcrab"] {
+  mask: none;
+  background: url("/marks/sandcrab.svg") center/contain no-repeat;
+}
+.providers p {
+  font-size: 14px;
+  color: var(--polvo-text-muted);
+  margin-top: 4px;
+}
+.plans-note {
+  border-top: 1px solid var(--polvo-border);
+  padding-top: 18px;
+}
+@media (max-width: 760px) {
+  .plans-intro {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .page .providers {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 24px;
+  }
+  .providers li {
+    width: 33.33%;
+  }
+  .providers li:nth-child(n) {
+    padding-top: 0;
+  }
+  .providers li:nth-child(2),
+  .providers li:last-child {
+    padding-top: 18px;
+  }
+  .provider-mark {
+    width: 48px;
+    margin-bottom: 12px;
+  }
+  .polvo-home .providers h3 {
+    font-size: 16px;
+  }
+  .providers p {
+    font-size: 12px;
+  }
+}
