@@ -9,26 +9,31 @@ import {
 
 import { SCRIPT_START, scriptNext, type ScriptAt, type ScriptStep } from "./script";
 
-/**
- * True once the element has come on screen, and it stays true. Without an IntersectionObserver
- * everything counts as seen, so nothing can stay hidden.
- */
-export function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
-  const ref = useRef<T>(null);
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
+/** Observe the static homepage sections once, independently of their interactive demos. */
+export function usePageReveals() {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const main = ref.current;
+    if (!main || typeof IntersectionObserver === "undefined") return;
+
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setSeen(true);
-        observer.disconnect();
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        target.setAttribute("data-seen", "true");
+        observer.unobserve(target);
       }
     });
-    observer.observe(node);
+    // Observe individual examples so a tall stack on mobile doesn't enter all at once.
+    const groups = main.querySelectorAll(
+      ".block .wrap > :not(.mocks), .mocks > figure, .budget .bar",
+    );
+    for (const group of groups) {
+      group.setAttribute("data-seen", "false");
+      observer.observe(group);
+    }
     return () => observer.disconnect();
   }, []);
-  return [ref, seen];
+  return ref;
 }
 
 /**

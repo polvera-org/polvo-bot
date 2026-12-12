@@ -6,6 +6,7 @@ import { PolvoMotion, ThemeProvider } from "@polvo/ui";
 import { useEffect, useState } from "react";
 
 import { CONTROLS } from "./content";
+import { usePageReveals } from "./lib/hooks";
 import { prefersReducedMotion, usePageTheme } from "./lib/theme";
 import { Footer } from "./page/Footer";
 import { Hero } from "./page/Hero";
@@ -26,6 +27,7 @@ import { TopBar } from "./page/TopBar";
 const SCOPE = "polvo-a";
 
 export function App() {
+  const main = usePageReveals();
   const { theme, setTheme } = usePageTheme();
   const [playing, setPlaying] = useState(() => !prefersReducedMotion());
 
@@ -41,7 +43,7 @@ export function App() {
             {CONTROLS.skip}
           </a>
           <TopBar theme={theme} onTheme={setTheme} />
-          <main id="main">
+          <main ref={main} id="main">
             <Hero onToggleMotion={() => setPlaying((value) => !value)} />
             <Subscriptions />
             <Loop />
