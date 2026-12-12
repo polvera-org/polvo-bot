@@ -8,12 +8,21 @@ import { waitlistHref } from "../waitlist/capture";
 import { LinkButton } from "./parts";
 
 export function Hero({ onToggleMotion }: { onToggleMotion: () => void }) {
-  const [start, emphasis, end] = HERO.heading;
+  const [from, backlog, to, result] = HERO.heading;
   return (
     <section id="top" className="hero" aria-labelledby="hero-heading">
       <div className="wrap hero__in">
         <h1 id="hero-heading">
-          {start} <em>{emphasis}</em> {end}
+          {from}{" "}
+          <span className="hero__deletion">
+            <span aria-hidden="true">−</span>
+            {backlog}
+          </span>{" "}
+          {to}{" "}
+          <span className="hero__addition">
+            <span aria-hidden="true">+</span>
+            {result}
+          </span>
         </h1>
         <p className="pitch">{HERO.pitch}</p>
         <div className="row row--center">
