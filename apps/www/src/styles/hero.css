@@ -8,20 +8,28 @@
   text-align: center;
 }
 .polvo-home .hero h1 {
-  font-size: clamp(36px, 10.6vw, 48px);
+  font-size: clamp(30px, 9.6vw, 48px);
   line-height: 1.04;
   letter-spacing: -0.035em;
 }
-.hero h1 em {
-  color: var(--polvo-char-sil-lagoon);
-  font-style: normal;
-  text-decoration: underline;
-  text-decoration-thickness: 0.055em;
-  text-underline-offset: 0.09em;
+.hero__deletion {
+  color: var(--polvo-diff-del);
+}
+.hero__addition {
+  color: var(--polvo-diff-add);
+}
+.hero__deletion,
+.hero__addition {
+  display: inline-block;
+}
+.hero h1 [aria-hidden] {
+  margin-right: 0.06em;
+  font: 500 0.85em var(--polvo-font-mono);
+  vertical-align: 0.04em;
 }
 @media (min-width: 600px) {
   .polvo-home .hero h1 {
-    font-size: clamp(48px, 5.85vw, 64px);
+    font-size: clamp(48px, 5.35vw, 64px);
   }
 }
 .pitch {
