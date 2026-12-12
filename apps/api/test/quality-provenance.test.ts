@@ -1,9 +1,9 @@
 import type { SpaceRef } from "@polvo/kernel";
 import { describe, expect, it, vi } from "vitest";
 
-import type { GitHubWorkService } from "../src/plugins/registry.js";
+import { GithubError, type GitHubWorkService } from "../src/plugins/registry.js";
 import { escapedDefects } from "../src/quality/escaped-defects.js";
-import { mergedPull } from "../src/quality/provenance.js";
+import { baselineOf, mergedPull } from "../src/quality/provenance.js";
 
 type Pull = Awaited<ReturnType<GitHubWorkService["pullDetail"]>>;
 const repo = "acme/app";
@@ -25,7 +25,7 @@ function github() {
     commitPulls: vi.fn((_space: SpaceRef, _repo: string, sha: string) => Promise.resolve({
       items: [pull(Number.parseInt(sha[0]!, 16))], truncated: false,
     })),
-    mergeFiles: vi.fn(), sourceFile: vi.fn(), mergeParent: vi.fn(), linkedIssues: vi.fn(() => Promise.resolve([])), pullDiff: vi.fn(), botId: vi.fn(), branchHead: vi.fn(), pullsByHead: vi.fn(), checks: vi.fn(),
+    mergeFiles: vi.fn(), sourceFile: vi.fn(), mergeParents: vi.fn(), linkedIssues: vi.fn(() => Promise.resolve([])), pullDiff: vi.fn(), botId: vi.fn(), branchHead: vi.fn(), pullsByHead: vi.fn(), checks: vi.fn(),
   } satisfies GitHubWorkService;
 }
 
@@ -38,9 +38,34 @@ describe("quality provenance", () => {
     expect(mergedPull("other/app", 42, fix)).toBeNull();
   });
 
+  it("uses the first parent for merge commits or proven single-commit PRs", () => {
+    const sha = merge.mergeSha;
+    const parent = "d".repeat(40);
+    expect(baselineOf(sha, [parent, "e".repeat(40)], undefined)).toBe(parent);
+    expect(baselineOf(sha, [parent], 1)).toBe(parent);
+    expect(baselineOf(sha, [parent], 2)).toBe("");
+    expect(baselineOf(sha, [parent], undefined)).toBe("");
+    expect(baselineOf(sha, [parent], null)).toBe("");
+    expect(baselineOf(sha, [sha], 1)).toBe("");
+    expect(baselineOf(sha, null, 1)).toBe("");
+  });
+
+  it("continues after a causal reference returns a typed 404 and propagates other upstream failures", async () => {
+    const api = github();
+    const body = "Regression from #6. Regression from #7.";
+    api.pullDetail.mockRejectedValueOnce(new GithubError("not_found", "fixture", { status: 404 }));
+    expect(await escapedDefects(api, space, merge, { ...fix, body })).toMatchObject([{ introducedPrNumber: 7 }]);
+    const denied = new GithubError("forbidden", "fixture", { status: 403 });
+    api.pullDetail.mockRejectedValueOnce(denied);
+    await expect(escapedDefects(api, space, merge, { ...fix, body })).rejects.toBe(denied);
+  });
+
   it("links explicit regressions and reverts, ignoring ordinary references", async () => {
     const api = github();
     expect(await escapedDefects(api, space, merge, { ...fix, body: "Closes #7 and mentions #8." })).toEqual([]);
+    for (const body of ["This is not caused by #7", "Not a regression from #7", "regression from #7 is unrelated"]) {
+      expect(await escapedDefects(api, space, merge, { ...fix, body })).toEqual([]);
+    }
     expect(api.pullDetail).not.toHaveBeenCalled();
     expect(await escapedDefects(api, space, merge, { ...fix, body: "Regression from #7." }))
       .toMatchObject([{ introducedPrNumber: 7, tier: 1, confidence: "high" }]);

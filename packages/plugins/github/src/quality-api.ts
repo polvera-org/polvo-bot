@@ -102,12 +102,12 @@ export function qualityReads<P>(json: Json, pages: Pages, pull: z.ZodType<P>, re
       const content = Buffer.from(data.content, "base64");
       return data.path === path && content.length === data.size ? content.toString("utf8") : null;
     },
-    async mergeParent(fullName: string, sha: string) {
+    async mergeParents(fullName: string, sha: string) {
       const commit = z.object({ sha: z.string(), parents: z.array(z.object({ sha: z.string() })).min(1).max(16) });
       const { data } = await json("GET", `${repoPath(fullName)}/commits/${encodeURIComponent(sha)}?per_page=1&page=1`, commit, {
         what: "merge commit", maxBytes: 1024 * 1024,
       });
-      return data.sha === sha ? data.parents[0]!.sha : null;
+      return data.sha === sha ? data.parents.map((parent) => parent.sha) : null;
     },
     qualityPull: async (fullName: string, n: number) =>
       (await json("GET", `${repoPath(fullName)}/pulls/${n}`, pull, { what: "merged pull request", maxBytes: 512 * 1024 })).data,

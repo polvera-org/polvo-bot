@@ -40,7 +40,7 @@ export interface GitHubWorkService {
     filename: string; previous_filename?: string | undefined; status: "added" | "modified" | "removed" | "renamed" | "changed";
   }[] | null>;
   sourceFile(space: SpaceRef, repo: string, sha: string, path: string): Promise<string | null>;
-  mergeParent(space: SpaceRef, repo: string, sha: string): Promise<string | null>;
+  mergeParents(space: SpaceRef, repo: string, sha: string): Promise<string[] | null>;
   pullDetail(space: SpaceRef, repo: string, number: number): Promise<GhPull>;
   pullDiff(space: SpaceRef, repo: string, number: number): Promise<{
     items: { filename: string; patch?: string | undefined; status: string; additions: number; deletions: number }[];
@@ -119,7 +119,7 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
     },
     mergeFiles: async (space, repo, base, head) => qualityRead(space, (api) => api.mergeFiles(repo, base, head)),
     sourceFile: async (space, repo, sha, path) => qualityRead(space, (api) => api.sourceFile(repo, sha, path)),
-    mergeParent: async (space, repo, sha) => qualityRead(space, (api) => api.mergeParent(repo, sha)),
+    mergeParents: async (space, repo, sha) => qualityRead(space, (api) => api.mergeParents(repo, sha)),
     pullDetail: async (space, repo, number) => qualityRead(space, (api) => api.qualityPull(repo, number)),
     pullDiff: async (space, repo, number) => qualityRead(space, (api) => api.qualityFiles(repo, number)),
     linkedIssues: async (space, repo, number) => qualityRead(space, (api) => api.linkedIssues(repo, number)),

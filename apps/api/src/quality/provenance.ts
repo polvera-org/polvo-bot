@@ -19,3 +19,10 @@ export function mergedPull(repo: string, number: number, pull: Pull) {
 }
 
 export type Merge = NonNullable<ReturnType<typeof mergedPull>>;
+
+export const unverifiedBaseline = "Static analysis is unavailable because GitHub could not verify the merge baseline. This includes single-parent merges of multiple PR commits, such as some squash merges.";
+
+export function baselineOf(mergeSha: string, parents: string[] | null, commits: number | null | undefined): string {
+  if (!parents?.length || parents.some((sha) => !fullSha.test(sha) || sha === mergeSha)) return "";
+  return parents.length > 1 || commits === 1 ? parents[0]! : "";
+}

@@ -28,3 +28,15 @@ it("rejects a GitHub response beyond the byte cap", async () => {
   const api = createGithubApi({ env: githubEnv({}), token: "fixture", fetch });
   await expect(api.qualityPull("acme/app", 7)).rejects.toThrow("size limit");
 });
+
+it("returns all parents of the requested authenticated merge object", async () => {
+  const sha = "c".repeat(40);
+  const parents = ["a".repeat(40), "b".repeat(40)];
+  const fakeFetch = vi.fn((_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture");
+    return Promise.resolve(Response.json({ sha, parents: parents.map((parent) => ({ sha: parent })) }));
+  });
+  const api = createGithubApi({ env: githubEnv({}), token: "fixture", fetch: fakeFetch });
+  expect(await api.mergeParents("acme/app", sha)).toEqual(parents);
+  expect(await api.mergeParents("acme/app", "d".repeat(40))).toBeNull();
+});

@@ -34,6 +34,6 @@ export function qualityRoutes(app: ZApp, ctx: RouteContext) {
   });
   app.post(`${route}/static`, { bodyLimit: 256 * 1024, schema: { params, body: prStaticUploadSchema } }, async (req) => {
     await requireSpaceOwner(req, "Only the space owner can upload static results.");
-    return quality().upload(spaceOf(req), repository(req.params), req.params.number, req.body.mergeSha, req.body.staticDelta);
+    return quality().upload(spaceOf(req), repository(req.params), req.params.number, req.body);
   });
 }

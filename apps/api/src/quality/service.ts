@@ -10,14 +10,16 @@ import {
   PR_QUALITY_RUBRIC_VERSION,
   prRubricScoresSchema,
   prStaticDeltaSchema,
+  type prStaticUploadSchema,
   type PrStaticDelta,
 } from "@polvo/shared";
+import type { z } from "zod";
 import { KeyedMutex } from "@polvo/workspaces";
 
 import { ApiError, conflict } from "../http/errors.js";
 import type { GitHubWorkService } from "../plugins/registry.js";
 import { escapedDefects } from "./escaped-defects.js";
-import { fullSha, mergedPull, type Merge } from "./provenance.js";
+import { baselineOf, mergedPull, unverifiedBaseline, type Merge } from "./provenance.js";
 
 const identity = {
   rubricVersion: PR_QUALITY_RUBRIC_VERSION,
@@ -43,7 +45,7 @@ interface Options {
 function skipped(merge: Merge): PrQualityInput {
   return {
     ...merge, ...identity, state: "skipped", skipReason: null,
-    errorMessage: "Rubric scoring is unavailable pending calibration approval.",
+    errorMessage: merge.baseSha ? "Rubric scoring is unavailable pending calibration approval." : unverifiedBaseline,
     staticDelta: null, rubricScores: null, costMicrousd: 0, diffTruncated: false, scoredAt: null,
   };
 }
@@ -55,6 +57,11 @@ function completePatch({ patch, additions, deletions }: Patch): boolean {
   const lines = patch.split("\n");
   return lines.filter((line) => line.startsWith("+")).length === additions &&
     lines.filter((line) => line.startsWith("-")).length === deletions;
+}
+
+// Older callers can have written a delta before the baseline was classified.
+function visibleQuality<T extends { baseSha: string; staticDelta: PrStaticDelta | null }>(row: T | null) {
+  return row && !row.baseSha ? { ...row, staticDelta: null } : row;
 }
 
 export function createQuality(options: Options) {
@@ -73,10 +80,11 @@ export function createQuality(options: Options) {
       const pull = await api.pullDetail(space, repo, number);
       const merge = mergedPull(repo, number, pull);
       if (!merge) return { pull, merge };
-      const parent = await api.mergeParent(space, merge.fullName, merge.mergeSha);
-      if (!parent || !fullSha.test(parent) || parent === merge.mergeSha)
-        throw new Error("GitHub did not confirm a merge parent.");
-      return { pull, merge: { ...merge, baseSha: parent } };
+      const parents = await api.mergeParents(space, merge.fullName, merge.mergeSha).catch(() => {
+        // ignore: Confirmed merge provenance is sufficient for Tier 1 even without commit metadata.
+        return null;
+      });
+      return { pull, merge: { ...merge, baseSha: baselineOf(merge.mergeSha, parents, pull.commits) } };
     } catch {
       // ignore: GitHub errors can contain upstream text that does not belong in the API response or logs.
       throw new ApiError("upstream_error", "GitHub could not confirm this pull request.");
@@ -135,41 +143,52 @@ export function createQuality(options: Options) {
         getPrQuality(space, fullName, number, identity.rubricVersion),
         listPrEscapedDefects(space, { introducedRepo: fullName, introducedPrNumbers: [number] }),
       ]);
-      return { quality, escapedDefects: defects };
+      return { quality: visibleQuality(quality), escapedDefects: defects };
     },
-    score(space: SpaceRef, repo: string, number: number, { force = false, automatic = false } = {}) {
+    score(space: SpaceRef, repo: string, number: number, { force = false, automatic = false, signal }: { force?: boolean; automatic?: boolean; signal?: AbortSignal } = {}) {
       return locks.run(lock(space, repo, number), async () => {
+        if (signal?.aborted) return null;
         const api = github();
         const { pull, merge } = await confirmed(api, space, repo, number);
-        if (!merge) return null;
+        if (!merge || signal?.aborted) return null;
         const previous = await getPrQuality(space, merge.fullName, number, identity.rubricVersion);
-        if (previous?.mergeSha === merge.mergeSha && previous.rubricSha256 === identity.rubricSha256 &&
-            previous.state !== "pending" && (!force || automatic)) return previous;
+        if (previous?.mergeSha === merge.mergeSha && previous.baseSha === merge.baseSha && previous.rubricSha256 === identity.rubricSha256 &&
+            previous.state !== "pending" && (!force || automatic)) return visibleQuality(previous);
 
         const row = skipped(merge);
-        const delta = await options.staticDelta?.(space, merge);
+        const delta = merge.baseSha ? await options.staticDelta?.(space, merge) : null;
+        if (signal?.aborted) return null;
         if (delta) row.staticDelta = sanitizeStatic(delta);
-        if (options.judge && !automatic) await scoreFixture(options.judge, api, space, merge, row, pull.changed_files);
+        if (merge.baseSha && options.judge && !automatic) await scoreFixture(options.judge, api, space, merge, row, pull.changed_files);
 
         const defects = await escapedDefects(api, space, merge, pull, options.blame);
+        if (signal?.aborted) return null;
         const current = (await confirmed(api, space, repo, number)).merge;
         if (!current || JSON.stringify(current) !== JSON.stringify(merge))
           throw conflict("The merge context changed. Try again.");
+        if (signal?.aborted) return null;
         const recorded = await getPrQuality(space, merge.fullName, number, identity.rubricVersion);
         if (recorded?.mergeSha !== previous?.mergeSha && recorded?.mergeSha !== merge.mergeSha)
           throw conflict("The recorded merge changed. Try again.");
-        for (const defect of defects) await recordPrEscapedDefect(space, defect);
-        return upsertPrQuality(space, row);
+        for (const defect of defects) {
+          if (signal?.aborted) return null;
+          await recordPrEscapedDefect(space, defect);
+        }
+        if (signal?.aborted) return null;
+        return visibleQuality(await upsertPrQuality(space, row));
       });
     },
-    upload(space: SpaceRef, repo: string, number: number, mergeSha: string, staticDelta: PrStaticDelta) {
+    upload(space: SpaceRef, repo: string, number: number, { baseSha, mergeSha, staticDelta }: z.infer<typeof prStaticUploadSchema>) {
       return locks.run(lock(space, repo, number), async () => {
         const { merge } = await confirmed(github(), space, repo, number);
         if (!merge || merge.mergeSha !== mergeSha) throw conflict("Static results must match the confirmed merge.");
+        if (!merge.baseSha) throw conflict(unverifiedBaseline);
+        if (merge.baseSha !== baseSha) throw conflict("Static results must match the verified merge baseline.");
         const key = { fullName: merge.fullName, prNumber: number, rubricVersion: identity.rubricVersion, mergeSha };
         const previous = await getPrQuality(space, merge.fullName, number, identity.rubricVersion);
         staticDelta = sanitizeStatic(staticDelta);
         if (!previous) return upsertPrQuality(space, { ...skipped(merge), state: "pending", staticDelta });
+        if (previous.baseSha !== baseSha) throw conflict("The recorded baseline changed. Refresh it before uploading static results.");
         const updated = await mergePrStaticDelta(space, { ...key, staticDelta });
         if (!updated) throw conflict("The recorded merge changed. Refresh it before uploading static results.");
         return updated;

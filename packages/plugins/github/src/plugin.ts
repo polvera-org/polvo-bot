@@ -178,7 +178,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
         secrets: [TOKEN_SLOT],
         // The token's hosts, then the CI log hosts, which never get the token (github-loop §3.1).
         hosts: [...env.allowedHosts, ...LOG_HOSTS],
-        emits: [GITHUB_EVENT],
+        emits: [GITHUB_EVENT, "github.pull.closed"],
       },
       settings: {
         fields: [

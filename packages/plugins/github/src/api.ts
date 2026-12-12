@@ -100,6 +100,7 @@ const pull = z.object({
   merged: z.boolean().optional(),
   merged_at: z.string().nullable().optional(),
   merge_commit_sha: z.string().nullable().optional(),
+  commits: z.number().int().positive().nullish().catch(null),
   changed_files: z.number().int().nonnegative().optional(),
   user: z.object({ login: z.string(), id: z.number().optional() }).nullable(),
   head: branchRef,

@@ -517,9 +517,11 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       return read ? blamedLines(read, merge, changedFiles) : null;
     },
   });
+  const qualityClosing = new AbortController();
   const qualityEvents = kernel.events.on("github.pull.closed", async ({ spaceId, repo, prNumber }) => {
     const space = await getSpace(spaceId);
-    if (space) await quality.score(spaceRefOf(space), repo, prNumber, { automatic: true });
+    if (space && !qualityClosing.signal.aborted)
+      await quality.score(spaceRefOf(space), repo, prNumber, { automatic: true, signal: qualityClosing.signal });
   });
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
@@ -699,6 +701,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         const voiceClosing = voiceApp ? voiceApp.close() : Promise.resolve();
         voiceApp?.server.closeAllConnections();
         const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
+        qualityClosing.abort();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
         await qualityEvents.dispose();

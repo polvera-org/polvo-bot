@@ -35,8 +35,9 @@ test("requires a full authoritative merge SHA in static uploads", async () => {
   const { prStaticUploadSchema } = await import("../src/quality.js");
   const staticDelta = { lang: "ts", eslint: null, importGraph: null, largeFiles: [], largeFilesGrown: 0 };
   const mergeSha = "a".repeat(40);
-  expect(prStaticUploadSchema.safeParse({ mergeSha, staticDelta }).success).toBe(true);
+  const baseSha = "b".repeat(40);
+  expect(prStaticUploadSchema.safeParse({ baseSha, mergeSha, staticDelta }).success).toBe(true);
   expect(prStaticUploadSchema.safeParse(staticDelta).success).toBe(false);
-  expect(prStaticUploadSchema.safeParse({ mergeSha: "abcdef0", staticDelta }).success).toBe(false);
-  expect(prStaticUploadSchema.safeParse({ mergeSha, staticDelta, force: true }).success).toBe(false);
+  expect(prStaticUploadSchema.safeParse({ baseSha, mergeSha: "abcdef0", staticDelta }).success).toBe(false);
+  expect(prStaticUploadSchema.safeParse({ baseSha, mergeSha, staticDelta, force: true }).success).toBe(false);
 });
