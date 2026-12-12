@@ -417,7 +417,11 @@ export function createCredentialBroker(deps: CredentialBrokerDeps): CredentialBr
     if (!methodOk) return refuse(req, res, 405, "error=wrong method\n");
     const token = tokenOf(req.headers.authorization);
     const l = token ? find(token) : null;
-    if (!l) return refuse(req, res, 401, "error=unauthorized\n");
+    if (!l) {
+      // git sends the helper's credential only to a 401 that names a scheme it can answer.
+      res.setHeader("www-authenticate", 'Basic realm="polvo"');
+      return refuse(req, res, 401, "error=unauthorized\n");
+    }
     const row = l.grant.repos.find((r) => r.repo.toLowerCase() === target.repo);
     if (!row) {
       deps.log.warn({ runId: l.grant.runId, repo: target.repo }, "broker refused a repository");

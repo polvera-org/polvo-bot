@@ -140,14 +140,31 @@ test("helper get: github.com prints nothing and does not call the broker", async
   assert.ok(!r.stdout.includes(SECRET));
 });
 
-test("helper get: the loopback git proxy gets the broker token, never a GitHub token", async () => {
+/** git's own credential request for `target`, answered by the helper as the run configures it. */
+function gitFill(target, env = baseEnv()) {
+  return run(
+    "git",
+    ["-c", "credential.helper=", "-c", `credential.helper=${HELPER}`, "-c", "credential.useHttpPath=true", "credential", "fill"],
+    { env: { ...env, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false" }, input: `url=${target}\n\n` },
+  );
+}
+
+test("helper get: git's request for the broker's git proxy gets the broker token, never a GitHub token (#573)", async () => {
   requests = [];
-  const r = await run(HELPER, ["get"], { input: "protocol=http\nhost=127.0.0.1\n\n" });
-  assert.equal(r.code, 0);
-  assert.equal(r.stderr, "");
-  assert.equal(r.stdout, `username=x-polvo-broker\npassword=${TOKEN}\n`);
+  const r = await gitFill(`${url}/git/github.com/o/r.git`);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^username=x-polvo-broker$/m);
+  assert.match(r.stdout, new RegExp(`^password=${TOKEN}$`, "m"));
   assert.ok(!r.stdout.includes(SECRET));
   assert.equal(requests.length, 0);
+});
+
+test("helper get: another loopback port or github.com gets nothing", async () => {
+  for (const target of ["http://127.0.0.1:9/git/github.com/o/r.git", "https://github.com/o/r.git"]) {
+    const r = await gitFill(target);
+    assert.notEqual(r.code, 0, target);
+    assert.ok(!r.stdout.includes(TOKEN), target);
+  }
 });
 
 test("helper get: a refusal or a dead broker prints nothing and exits 0", async () => {
