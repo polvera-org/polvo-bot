@@ -335,3 +335,25 @@
     gap: 3px;
   }
 }
+
+.page .creator-quote {
+  margin: clamp(48px, 6vw, 84px) auto 0;
+  max-width: 48rem;
+  text-align: center;
+}
+.creator-quote blockquote {
+  margin: 0;
+  font-size: clamp(20px, 2.1vw, 28px);
+  letter-spacing: -0.03em;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.creator-quote figcaption {
+  margin-top: 18px;
+  color: var(--polvo-text-muted);
+  font-size: 14px;
+}
+.creator-quote strong {
+  font-weight: 600;
+  color: var(--polvo-text);
+}

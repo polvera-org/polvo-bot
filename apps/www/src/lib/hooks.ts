@@ -25,7 +25,7 @@ export function usePageReveals() {
     });
     // Observe individual examples so a tall stack on mobile doesn't enter all at once.
     const groups = main.querySelectorAll(
-      ".block .wrap > :not(.mocks), .mocks > figure, .budget .bar",
+      ".creator-quote, .block .wrap > :not(.mocks), .mocks > figure, .budget .bar",
     );
     for (const group of groups) {
       group.setAttribute("data-seen", "false");
