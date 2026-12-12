@@ -51,7 +51,7 @@ describe("phone and connections", () => {
     expect(card.querySelector("svg.polvo-character, svg.polvo-icon")).toBeNull();
     expect(within(card).getByText(m.approval.action)).toBeInTheDocument();
     expect(within(card).getByText(m.approval.message)).toBeInTheDocument();
-    expect(within(card).getByText("#studio")).toBeInTheDocument();
+    expect(within(card).getByText("#releases")).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: m.approval.allow })).toHaveClass(
       "polvo-button--primary",
     );
