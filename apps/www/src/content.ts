@@ -985,7 +985,6 @@ export const PRICING = {
 } as const;
 
 export const FOOTER = {
-  line: "polvo, by polvera.",
   privacy: "This page sends one anonymous visit count: no cookies, nothing that identifies you.",
 } as const;
 

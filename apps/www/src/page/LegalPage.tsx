@@ -5,7 +5,7 @@
  */
 import { Markdown, PolvoIcon, PolvoWordmark, ThemeProvider } from "@polvo/ui";
 
-import { DOMAIN, FOOTER, LEGAL } from "../content";
+import { DOMAIN, LEGAL } from "../content";
 import { LEGAL_DOCS } from "../legal/docs";
 import type { LegalPageName } from "../legal/pages";
 import { useHydrated } from "../lib/hooks";
@@ -38,9 +38,7 @@ export function LegalPage({ name }: { name: LegalPageName }) {
         </main>
         <footer className="foot">
           <div className="wrap foot__in">
-            <p>
-              {FOOTER.line} <span className="mono">{DOMAIN}</span>
-            </p>
+            <p className="mono">{DOMAIN}</p>
             <LegalLinks />
           </div>
         </footer>
