@@ -1022,14 +1022,13 @@ export const JOIN = {
 
 export const WAITLIST = {
   title: "Join the polvo waitlist",
-  eyebrow: "Waitlist",
-  heading: "Get your own small team of AI agents.",
-  pitch: [
-    "One chat with your main agent, and a team behind it that asks before anything goes out.",
-    "A minute of questions, so we invite the right people first.",
-  ],
-  polvo: "Ori, Polvo's main agent",
-  team: "Ori and the team: Mila, Pixel, Pena and Iza",
+  pitch:
+    "Polvo assigns issues to coding agents in isolated sandboxes. They write the code, test it and review each other’s changes. You approve the diff.",
+  polvo: "Polvo",
+  plan: `Hosted founding plan · ${PRICING.price}${PRICING.period}`,
+  planDetails: `${PRICING.limit}. Bring your own API key and pay your provider for model usage.`,
+  fairPrice: "What would you pay per month for hosting alone, with model usage billed separately?",
+  optionalSteps: "You can skip the next four steps.",
   progress: (step: number, total: number) => `${step} of ${total}`,
   continue: "Continue",
   next: "Next",
@@ -1038,7 +1037,7 @@ export const WAITLIST = {
   optional: "optional",
   finish: "Join the waitlist",
   emailInvalid: "Enter an email address, like you@example.com.",
-  termsRequired: "Tick this to join. The Terms and the Privacy policy say what we keep and why.",
+  termsRequired: "Accept the Terms of Use and Privacy Policy to join.",
   failed: "That didn't save. Check your connection and try again.",
   alreadyJoined: "You're already on the waitlist. We'll be in touch.",
   tooMany: "Too many tries from here. Wait a minute and try again.",
@@ -1047,10 +1046,9 @@ export const WAITLIST = {
     "That took a while, so the form started over. Your answers are still here: press Continue.",
   /** Link words for the pages a question points at, by path. */
   pages: LEGAL.pages,
-  doneSays: "You're on the list.",
-  doneHeading: "Thanks. We'll write when your spot opens.",
-  doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
-  home: "Back to the home page",
+  doneHeading: "You’re on the waitlist.",
+  doneText: (email: string) => `We’ll send your invite to ${email} when a spot opens.`,
+  home: "Back to Polvo",
   /** `/waitlist?characters`: every shape and colour of the character style, for review. */
   gallery: {
     heading: "Every character",
@@ -1062,5 +1060,5 @@ export const WAITLIST = {
   },
   /** Names everything capture.ts sends without asking, as well as the answers. */
   privacy:
-    "What you type here goes to the polvo forms server, and only there. With it go a few things the page notes without asking: the page that sent you here, any campaign tags in the link, which button brought you, and your browser's language.",
+    "Only Polvo’s forms server receives your answers. We save each step along with the page that sent you here, campaign tags, which button brought you here and your browser's language.",
 } as const;

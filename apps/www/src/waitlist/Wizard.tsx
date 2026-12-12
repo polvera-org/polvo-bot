@@ -5,7 +5,15 @@
  * on by itself.
  */
 import { Button, Checkbox, Input, Textarea } from "@polvo/ui";
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import { WAITLIST } from "../content";
 
@@ -191,7 +199,9 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
   return (
     <form className="wl" aria-labelledby="wl-step" noValidate onSubmit={onSubmit}>
       <Progress step={step} />
-      {FORM.honeypot && step === 1 ? <Trap name={FORM.honeypot} value={trap} onChange={setTrap} /> : null}
+      {FORM.honeypot && step === 1 ? (
+        <Trap name={FORM.honeypot} value={trap} onChange={setTrap} />
+      ) : null}
       <h2 id="wl-step" className="wl__title" ref={heading} tabIndex={-1}>
         {stepTitle(step)}
       </h2>
@@ -211,6 +221,7 @@ export function Wizard({ save, hidden, random, onDone }: WizardProps) {
         ))}
       </div>
 
+      {step === 1 && <p className="wl__hint">{WAITLIST.optionalSteps}</p>}
       {failed ? (
         <p className="wl__failed" role="alert">
           {failed}
@@ -276,13 +287,13 @@ function Actions({
           {WAITLIST.back}
         </Button>
       ) : null}
-      <span className="wl__push" />
+      {step > 1 && <span className="wl__push" />}
       {step > 1 && !last ? (
         <Button type="button" variant="ghost" disabled={busy} onClick={onSkip}>
           {WAITLIST.skip}
         </Button>
       ) : null}
-      <Button type="submit" variant="sky" size="lg" loading={busy}>
+      <Button type="submit" variant="primary" size="lg" loading={busy}>
         {step === 1 ? WAITLIST.continue : last ? WAITLIST.finish : WAITLIST.next}
       </Button>
     </div>
@@ -306,7 +317,8 @@ function Field({
   onChange: (value: Answer) => void;
   onChoose: (value: string) => void;
 }) {
-  const label = field.required ? field.label : <Optional label={field.label} />;
+  const question = field.name === "fair_price" ? WAITLIST.fairPrice : field.label;
+  const label = field.required ? question : <Optional label={question} />;
   switch (field.type) {
     case "email":
       return (
