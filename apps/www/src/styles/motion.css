@@ -103,7 +103,7 @@
       opacity 360ms ease-out;
     transition-delay: var(--beat, 0ms);
   }
-  .block :is(.workspace-demo, .market, .mock-fig, .points, .polvo-site-faq, .closing__copy) {
+  .block :is(.workspace-demo, .market, .mock-fig, .points, .polvo-site-faq, .pricing-alternative) {
     --beat: 80ms;
   }
   @media (min-width: 1040px) {

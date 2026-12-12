@@ -96,21 +96,10 @@
 .chapter > .block:not(:last-child) {
   padding-bottom: clamp(44px, 6vw, 88px);
 }
-.polvo-home :is(#connections, .closing) {
-  background-color: var(--polvo-surface);
-}
 .polvo-home #connections {
+  background-color: var(--polvo-surface);
   border-bottom: 1px solid var(--polvo-border);
   margin-bottom: clamp(56px, 8vw, 96px);
-}
-.polvo-home .closing__in {
-  flex-direction: column;
-  text-align: center;
-}
-.polvo-home .closing__copy {
-  flex: none;
-  justify-items: center;
-  gap: 20px;
 }
 .polvo-home .mock-fig:not(.demo) {
   font-family: var(--polvo-font-sans);
