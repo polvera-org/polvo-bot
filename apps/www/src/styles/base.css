@@ -156,14 +156,6 @@ html.polvo-a:has(.no-motion) {
   top: 12px;
 }
 
-/* a line Polvo says: each word lights as it is spoken */
-.w {
-  display: inline-block;
-  transition:
-    opacity 0.18s ease,
-    transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.3);
-}
-
 /* content eases in the first time it comes on screen */
 .reveal {
   opacity: 0;

@@ -34,20 +34,15 @@ export const OPEN_APP = {
 } as const;
 
 export const NAV_LINKS = [
-  { label: "Team", href: "#team" },
-  { label: "Your OK", href: "#ok" },
-  { label: "The loop", href: "#loop" },
-  { label: "Phone", href: "#phone" },
-  { label: "Connections", href: "#connections" },
-  { label: "Yours", href: "#yours" },
+  { label: "Product", href: "#team" },
+  { label: "How it works", href: "#loop" },
+  { label: "FAQ", href: "#faq" },
 ] as const;
 
 export const HERO = {
-  eyebrow: "Runs on your own computer",
-  greeting: "Hi, I'm Polvo!",
-  pitch: "One chat with your main agent, a small team of AI agents behind it, all running on your own computer.",
-  secondary: { label: "See how it works", href: "#team" },
-  polvo: "Polvo, saying hello",
+  heading: "Your own team of AI agents.",
+  pitch: "One chat. A team of agents working together in isolated environments, under your control.",
+  secondary: { label: "See how it works", href: "#loop" },
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -67,7 +62,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
   /* these two are watched in the overview: who got what, and who hands on */
   { id: "handoff", seconds: 2.4 },
   { id: "scout", seconds: 2.6 },
-  { id: "ask", seconds: 2.4 },
+  { id: "ask", seconds: 4 },
   { id: "tap", seconds: 0.7 },
   { id: "allowed", seconds: 1.6 },
   { id: "result", seconds: 6 },

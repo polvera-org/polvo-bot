@@ -9,10 +9,9 @@ import * as content from "../src/content";
 import { scene } from "./scenes";
 
 describe("landing page", () => {
-  it("opens with Polvo, one heading and one line, and names every section", () => {
+  it("opens with the product, one heading and one line, and names every section", () => {
     const { container } = render(<App />);
-    expect(screen.getByRole("heading", { level: 1, name: content.HERO.greeting })).toBeVisible();
-    expect(screen.getByRole("img", { name: content.HERO.polvo })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: content.HERO.heading })).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
     for (const section of [
       content.TEAM,
@@ -32,15 +31,13 @@ describe("landing page", () => {
     }
 
     const hero = scene(container, ".hero__in");
-    /* the micro text, the heading, the pitch, two buttons: no feature pills */
-    expect(within(hero).getByText(content.HERO.eyebrow)).toHaveClass("eyebrow");
-    expect(hero.querySelectorAll(".eyebrow")).toHaveLength(1);
+    expect(hero.querySelector("img, .polvo-agent-character")).toBeNull();
     expect(within(hero).getByText(content.HERO.pitch)).toBeInTheDocument();
     expect(hero.querySelector("ul, ol")).toBeNull();
     expect(within(hero).getAllByRole("link")).toHaveLength(2);
-    /* "Polvo!" is the underlined word */
-    const marked = hero.querySelectorAll("h1 .u");
-    expect([...marked].map((w) => w.textContent)).toEqual(["Polvo!"]);
+    expect(within(hero).getByRole("link", { name: content.JOIN.label })).toHaveClass(
+      "polvo-button--primary",
+    );
   });
 
   it("never calls itself unfinished", () => {
@@ -78,7 +75,9 @@ describe("landing page", () => {
     );
     const app = outbound.filter((a) => a.getAttribute("href") === content.APP_URL);
     const join = outbound.filter((a) => a.getAttribute("href")!.startsWith("/waitlist?from="));
-    const legal = outbound.filter((a) => Object.hasOwn(content.LEGAL.pages, a.getAttribute("href")!));
+    const legal = outbound.filter((a) =>
+      Object.hasOwn(content.LEGAL.pages, a.getAttribute("href")!),
+    );
     expect(app.length + join.length + legal.length).toBe(outbound.length);
     /* the footer links the Terms and the Privacy Policy, by path, in this tab */
     expect(legal.map((a) => a.getAttribute("href"))).toEqual(["/terms", "/privacy"]);

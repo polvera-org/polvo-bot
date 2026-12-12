@@ -20,7 +20,7 @@ export function LinkButton({
   children,
 }: {
   href: string;
-  look?: "sky" | "secondary" | "ghost";
+  look?: "primary" | "secondary" | "ghost";
   size?: "sm" | "md" | "lg";
   children: ReactNode;
 }) {
@@ -39,7 +39,7 @@ export function LinkButton({
 
 export function OpenApp({ size = "lg" }: { size?: "sm" | "lg" }) {
   return (
-    <LinkButton href={APP_URL} look="sky" size={size}>
+    <LinkButton href={APP_URL} look="primary" size={size}>
       {OPEN_APP.label}
     </LinkButton>
   );
@@ -48,7 +48,7 @@ export function OpenApp({ size = "lg" }: { size?: "sm" | "lg" }) {
 /** The way to the waitlist. `section` names where on the landing it sits, for the form to keep. */
 export function JoinWaitlist({ section, size = "lg" }: { section: string; size?: "sm" | "lg" }) {
   return (
-    <LinkButton href={waitlistHref(section)} look="sky" size={size}>
+    <LinkButton href={waitlistHref(section)} look="primary" size={size}>
       {JOIN.label}
     </LinkButton>
   );
@@ -61,26 +61,6 @@ export function Reveal({ className, children }: { className?: string; children: 
     <div ref={ref} className={["reveal", seen && "is-seen", className].filter(Boolean).join(" ")}>
       {children}
     </div>
-  );
-}
-
-/**
- * A line Polvo says: each word lights as it is spoken. `lit` is how many words are lit. `mark`
- * is one word to underline.
- */
-export function SpokenLine({ text, lit, mark }: { text: string; lit: number; mark?: string }) {
-  return (
-    <>
-      {text.split(" ").map((word, i) => (
-        <Fragment key={`${i}-${word}`}>
-          <span
-            className={["w", i < lit && "is-on", word === mark && "u"].filter(Boolean).join(" ")}
-          >
-            {word}
-          </span>{" "}
-        </Fragment>
-      ))}
-    </>
   );
 }
 

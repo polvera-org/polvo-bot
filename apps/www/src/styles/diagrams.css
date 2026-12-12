@@ -26,19 +26,19 @@
 .org__owner {
   fill: none;
   stroke: var(--polvo-border-strong);
-  stroke-width: 3;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-dasharray: 0.1 9;
 }
 .org__curve {
   fill: none;
   stroke: var(--polvo-sky);
-  stroke-width: 2.5;
+  stroke-width: 1.25;
   stroke-linecap: round;
   transition: stroke-width 0.3s ease;
 }
 .org__curve.is-busy {
-  stroke-width: 5;
+  stroke-width: 2.25;
 }
 .org__you,
 .org__node {
