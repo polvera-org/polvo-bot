@@ -1,7 +1,7 @@
 // The composition root of the engine: builds every area from the injected dependencies, wires
 // them to each other, and returns one object. `apps/api` calls `createEngine` once; see
 // "What the API must call" in the README for the order.
-import { createTestDatabases } from "@polvo/db";
+import { createTestDatabases, getSpaceSettings } from "@polvo/db";
 import type { TestDatabases } from "@polvo/db";
 import type { Disposable, Services, SpaceRef } from "@polvo/kernel";
 import {
@@ -26,6 +26,7 @@ import type { EngineApprovals } from "../approvals/index.js";
 import { createAudit } from "../audit/index.js";
 import type { EngineAudit } from "../audit/index.js";
 import { createCredentialBroker } from "../computer/index.js";
+import { runGhOnHost } from "../computer/gh-host.js";
 import { Spaces, enginePaths } from "../core/context.js";
 import type { EngineDeps } from "../core/context.js";
 import { Tasks } from "../core/util.js";
@@ -173,6 +174,9 @@ export function createEngine(o: EngineOptions): Engine {
     audit,
     redactor,
     log: log.child({ area: "broker" }),
+    protectProduction: async (space) => (await getSpaceSettings(space)).protectProduction,
+    protectedBranches: config.protectedBranches ?? [],
+    runGh: runGhOnHost,
   });
   const proxy = createToolProxy({
     host: config.mcpHost,

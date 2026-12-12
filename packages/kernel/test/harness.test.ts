@@ -225,6 +225,11 @@ describe("buildHarnessEnv", () => {
     // The empty value resets helpers from config files (an agent's own `store`) before ours.
     expect(helpers).toEqual(["", "/opt/polvo/agent/libexec/git-credential-polvo"]);
     expect(gitPairs(env)).toContainEqual(["credential.useHttpPath", "true"]);
+    expect(gitPairs(env)).toContainEqual(["protocol.http.allow", "always"]);
+    expect(gitPairs(env)).toContainEqual([
+      "url.http://127.0.0.1:4421/git/github.com/.insteadOf",
+      "https://github.com/",
+    ]);
     expect(() => computerEnv({ broker: { url: "http://127.0.0.1:4421", tokenFile: "rel" } })).toThrow(/absolute/);
   });
 

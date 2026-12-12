@@ -149,7 +149,14 @@ export default function polvoGate(pi) {
     } catch {
       why = "";
     }
-    return { block: true, reason: why ? "polvo refused this tool call: " + why : "polvo refused this tool call." };
+    var reason = "polvo refused this tool call.";
+    if (why) {
+      reason =
+        why.indexOf("the owner refused") === 0 || why.indexOf("polvo refused") === 0
+          ? why
+          : "polvo refused this tool call: " + why;
+    }
+    return { block: true, reason: reason };
   });
   if (cwd)
     pi.on("before_agent_start", (event) => {

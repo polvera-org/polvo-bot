@@ -234,6 +234,7 @@ RUN set -eu; \
     /opt/polvo/agent/libexec/gh --version
 COPY --chmod=0755 deploy/agent/bin/gh /opt/polvo/agent/bin/gh
 COPY --chmod=0755 deploy/agent/libexec/git-credential-polvo /opt/polvo/agent/libexec/git-credential-polvo
+COPY --chmod=0644 deploy/agent/libexec/gh-forward.mjs /opt/polvo/agent/libexec/gh-forward.mjs
 COPY --chmod=0755 deploy/agent/hooks/pre-push /opt/polvo/agent/hooks/pre-push
 COPY --chmod=0644 deploy/agent/README.md /opt/polvo/agent/README.md
 

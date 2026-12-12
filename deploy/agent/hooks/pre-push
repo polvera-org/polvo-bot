@@ -1,20 +1,14 @@
 #!/bin/bash
-# pre-push in a computer run (agent's computer design 6.1): refuses the whole push when one ref
-# updates or deletes a protected branch: main, master, dev, develop, development, the remote's
-# default branch, the folder's base branch ($POLVO_BASE_BRANCH) and any listed in
-# $POLVO_PROTECTED_BRANCHES (names split on spaces, commas or newlines; it adds to the others, never
-# removes one); deletes or rewrites a branch
-# not under polvo/ or agent/; changes files under .github/workflows/; adds a secret-looking file
-# (.env*, *.pem, *.key, id_rsa*, .netrc); or is a tag.
-# A child started for a pull request (#530; $POLVO_PR_NUMBER is set) may push to that pull request's
-# branch ($POLVO_PR_BRANCH, a polvo/* name) and to its own ($POLVO_OWN_BRANCHES, spaces) and to no
-# other: on the pull request's branch only plain commits on top of the remote's head (never a
-# delete, a force push or a rewrite) with no merge commit among them (rebase onto the head
-# instead). $POLVO_PR_REFUSED, when set, is why that branch is closed to it (the pull request is
-# closed, a fork's, not a polvo/* branch): the engine reads the pull request at each run's start.
-# Installed root-owned, 0755, as /opt/polvo/agent/hooks/pre-push; the run's env points
-# core.hooksPath here (packages/kernel/src/harness/env.ts), so a repository's config cannot turn it
-# off. Guidance, not a security boundary: `git push --no-verify` skips it.
+# pre-push in a computer run (agent's computer design 6.1).
+#
+# When POLVO_BROKER_URL is set, ref policy is the host broker's: production branches follow the
+# owner's switch, read at this push, and a pull-request child's grant is the one issued for the
+# run. This hook then only checks workflow files and secret-looking names. `git push --no-verify`
+# skips those content checks. It does not skip the broker: the git proxy checks refs again.
+#
+# When the broker URL is not set, this hook keeps the local ref rules (main, master, dev, develop,
+# development, the remote default, $POLVO_BASE_BRANCH, $POLVO_PROTECTED_BRANCHES, tags, deletes,
+# and the child-branch variables). That path is guidance. The proxy is the boundary.
 #
 # git gives: $1 the remote's name, $2 its URL; on stdin one line per ref,
 # `<local ref> <local sha> <remote ref> <remote sha>`.
@@ -23,13 +17,8 @@ set -uo pipefail
 AGENT=/opt/polvo/agent
 remote=${1:-origin}
 
-# dev, develop and development: the integration branches pull requests usually target (a plain
-# `git push` from a branch that tracks origin/dev goes there under push.default=upstream).
 protected=" main master dev develop development "
 [[ -z ${POLVO_BASE_BRANCH:-} ]] || protected+="$POLVO_BASE_BRANCH "
-# The whole value: -d '' reads past newlines (read then returns 1 at the end of input, hence || true).
-# An empty list leaves the array empty, which bash 3.2 (the Mac's) under set -u calls unbound, hence
-# the ${listed[@]+...} form.
 IFS=$', \t\n' read -d '' -ra listed <<<"${POLVO_PROTECTED_BRANCHES:-}" || true
 for name in ${listed[@]+"${listed[@]}"}; do protected+="$name "; done
 head=$(git symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null) || head=""
@@ -41,7 +30,6 @@ say() {
 }
 is_zero() { [[ $1 =~ ^0+$ ]]; }
 known() { git cat-file -e "$1^{commit}" 2>/dev/null; }
-# A file name that looks like a secret (design 6.1, the redactor's isSensitivePath list).
 sensitive() {
   local base=${1##*/}
   case $base in
@@ -50,33 +38,93 @@ sensitive() {
   return 1
 }
 
-status=0
-while read -r _local_ref local_sha remote_ref remote_sha; do
-  case $remote_ref in
-    refs/tags/*)
-      say "polvo: agents do not push tags. Ask the owner."
-      continue
-      ;;
-    refs/heads/*) ;;
-    *) continue ;;
-  esac
-  branch=${remote_ref#refs/heads/}
-  if [[ $protected == *" $branch "* ]]; then
-    say "polvo: you tried to update '$branch'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base $branch. The owner merges."
-    continue
+use_broker=0
+broker_url=${POLVO_BROKER_URL:-}
+broker_file=${POLVO_BROKER_TOKEN_FILE:-}
+[[ $broker_url =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?/?$ && -n $broker_file && -f $broker_file ]] && use_broker=1
+
+# Prints the broker's reason when the ref is refused, nothing when it is allowed.
+# Returns 1 when the broker cannot be asked. The token stays in this process.
+ask_broker() {
+  local token out code msg
+  token=$(<"$broker_file") 2>/dev/null || return 1
+  [[ $token =~ ^[0-9a-f]{64}$ ]] || return 1
+  out=$(mktemp "${TMPDIR:-/tmp}/polvo-push.XXXXXX") || return 1
+  code=$(printf '%s %s %s %s\n' "$1" "$2" "$3" "$4" | curl -q -sS --noproxy '*' --proto '=http' --max-time 20 \
+    -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+    -H 'Content-Type: text/plain' \
+    -o "$out" -w '%{http_code}' \
+    --data-binary @- \
+    "${broker_url%/}/broker/push-check" 2>/dev/null) || { rm -f "$out"; return 1; }
+  unset token
+  if [[ $code == 200 ]]; then
+    rm -f "$out"
+    return 0
   fi
-  # A child started for a pull request (#530).
-  if [[ -n ${POLVO_PR_NUMBER:-} ]]; then
+  msg=$(cat "$out" 2>/dev/null || true)
+  rm -f "$out"
+  msg=${msg#error=}
+  printf '%s' "${msg%%$'\n'*}"
+  return 0
+}
+
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ $use_broker == 1 ]]; then
+    why=$(ask_broker "$local_ref" "$local_sha" "$remote_ref" "$remote_sha") || {
+      say "polvo could not check this push, so it was not sent."
+      continue
+    }
+    if [[ -n $why ]]; then
+      say "$why"
+      continue
+    fi
+  else
+    case $remote_ref in
+      refs/tags/*)
+        say "polvo: agents do not push tags. Ask the owner."
+        continue
+        ;;
+      refs/heads/*) ;;
+      *) continue ;;
+    esac
+    branch=${remote_ref#refs/heads/}
+    if [[ $protected == *" $branch "* ]]; then
+      say "polvo: you tried to update '$branch'. Agents do not push to it. Push your own branch and open a pull request: git push -u origin HEAD:polvo/<name>, then gh pr create --base $branch. The owner merges."
+      continue
+    fi
+    if [[ -n ${POLVO_PR_NUMBER:-} ]]; then
+      pr_branch=${POLVO_PR_BRANCH:-}
+      if [[ -n $pr_branch && $branch == "$pr_branch" ]]; then
+        if [[ -n ${POLVO_PR_REFUSED:-} ]]; then
+          say "polvo: $POLVO_PR_REFUSED"
+          continue
+        fi
+        if [[ ! $branch =~ ^polvo/[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+          say "polvo: '$branch' is not a polvo/* branch, so you may not push to it (polvo/* rule)."
+          continue
+        fi
+      elif [[ " ${POLVO_OWN_BRANCHES:-} " != *" $branch "* ]]; then
+        say "polvo: you were started for pull request #$POLVO_PR_NUMBER, so you may push only to its branch${pr_branch:+ ($pr_branch)} and your own${POLVO_OWN_BRANCHES:+ ($POLVO_OWN_BRANCHES)}, not to '$branch' (other branch rule)."
+        continue
+      fi
+    fi
+    case $branch in polvo/* | agent/*) ;; *)
+      if is_zero "$local_sha" || { ! is_zero "$remote_sha" && ! { known "$remote_sha" &&
+        git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; }; }; then
+        say "polvo: '$branch' is not a branch polvo made, so it is not rewritten or deleted. Make a new commit on top, or push to a polvo/ branch."
+        continue
+      fi
+      ;;
+    esac
+  fi
+  # Fast-forward and merge-commit checks need the git objects, so they stay in this hook. They run
+  # when the broker allowed the ref too. `git push --no-verify` skips them. The proxy does not
+  # read ancestry.
+  if [[ $remote_ref == refs/heads/* && -n ${POLVO_PR_NUMBER:-} ]]; then
+    branch=${remote_ref#refs/heads/}
     pr_branch=${POLVO_PR_BRANCH:-}
-    if [[ -n $pr_branch && $branch == "$pr_branch" ]]; then
-      if [[ -n ${POLVO_PR_REFUSED:-} ]]; then
-        say "polvo: $POLVO_PR_REFUSED"
-        continue
-      fi
-      if [[ ! $branch =~ ^polvo/[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
-        say "polvo: '$branch' is not a polvo/* branch, so you may not push to it (polvo/* rule)."
-        continue
-      fi
+    if [[ -n $pr_branch && $branch == "$pr_branch" && -z ${POLVO_PR_REFUSED:-} ]]; then
       if is_zero "$local_sha" || is_zero "$remote_sha"; then
         say "polvo: you may only add commits on top of '$branch', never delete or recreate it (no force push rule)."
         continue
@@ -89,22 +137,10 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
         say "polvo: this push to '$branch' has a merge commit (no merge commit rule). Rebase instead: git fetch origin $branch && git rebase origin/$branch, then push again."
         continue
       fi
-    elif [[ " ${POLVO_OWN_BRANCHES:-} " != *" $branch "* ]]; then
-      say "polvo: you were started for pull request #$POLVO_PR_NUMBER, so you may push only to its branch${pr_branch:+ ($pr_branch)} and your own${POLVO_OWN_BRANCHES:+ ($POLVO_OWN_BRANCHES)}, not to '$branch' (other branch rule)."
-      continue
     fi
   fi
-  # A delete, or a tip that does not contain the remote's (a rewrite), of a branch polvo did not make.
-  case $branch in polvo/* | agent/*) ;; *)
-    if is_zero "$local_sha" || { ! is_zero "$remote_sha" && ! { known "$remote_sha" &&
-      git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; }; }; then
-      say "polvo: '$branch' is not a branch polvo made, so it is not rewritten or deleted. Make a new commit on top, or push to a polvo/ branch."
-      continue
-    fi
-    ;;
-  esac
   is_zero "$local_sha" && continue
-  # The commits this push sends: not on any of the remote's branches we know, nor on its old tip.
+  branch=${remote_ref#refs/heads/}
   not=(--not "--remotes=$remote")
   if ! is_zero "$remote_sha" && known "$remote_sha"; then not+=("$remote_sha"); fi
   workflows=$(git log --format= --name-only --no-renames "$local_sha" "${not[@]}" -- .github/workflows/ 2>/dev/null |

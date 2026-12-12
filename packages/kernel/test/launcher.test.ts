@@ -659,6 +659,16 @@ describe("launchSpecOf", () => {
     ]);
   });
 
+  it("mounts the host authority folder read-only when the run has one", () => {
+    const req = request({ authorityDir: "/var/lib/polvo/authority/space/run" });
+    const folders = launchSpecOf(req, prepared(["/opt/cli"]), { stdin: "end" }).folders!;
+    expect(folders).toContainEqual({
+      path: "/var/lib/polvo/authority/space/run",
+      mode: "ro",
+      role: "authority",
+    });
+  });
+
   it("declares exactly the loopback ports it was told to use; open in development, with no proxy", () => {
     const req = request({
       mcp: { name: "polvo", url: "http://127.0.0.1:4421/mcp", token: "t", tools: [] },

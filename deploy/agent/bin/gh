@@ -1,79 +1,8 @@
 #!/bin/bash
-# gh, as a computer run sees it (agent's computer design 4.2, 6.2): first on PATH, it refuses a few
-# commands that are the owner's, asks the credential broker for the space's GitHub token, and execs
-# the real gh with GH_TOKEN set for that one process. Installed root-owned, 0755, as
-# /opt/polvo/agent/bin/gh. The token is never in the harness's env, a file, argv or an error.
-#
-# Guidance, not a security boundary: an agent can call the real gh, or the broker, itself. The
-# refusals keep a well-meaning agent on its side of the line (merges are the owner's).
+# gh, as a computer run sees it. Forwards argv and stdin to the host broker, which runs the real
+# gh. This process never receives the GitHub token. Installed root-owned, 0755, as
+# /opt/polvo/agent/bin/gh.
 set -uo pipefail
 
 AGENT=/opt/polvo/agent
-REAL_GH=$AGENT/libexec/gh
-HELPER=$AGENT/libexec/git-credential-polvo
-RULES="Rules: $AGENT/README.md"
-
-refuse() {
-  printf 'polvo: %s\n%s\n' "$1" "$RULES" >&2
-  exit 1
-}
-MERGE="agents do not merge. The owner merges on GitHub. Say the pull request is ready and stop."
-REPO="agents do not create or change repositories. Ask the owner."
-SECRET="agents do not read or set repository secrets or variables."
-WORKFLOW="agents do not change or start workflows. gh run view and gh run list work."
-AUTH="sign-in is handled for you. Just run the gh command you need."
-PROJECT="agents do not delete, close or unlink project boards, or delete their fields. Ask the owner. Reading items, adding them and setting their fields work."
-
-case "${1:-} ${2:-}" in
-  "pr merge") refuse "$MERGE" ;;
-  "repo create" | "repo delete" | "repo rename" | "repo archive" | "repo edit") refuse "$REPO" ;;
-  "secret "* | "variable "*) refuse "$SECRET" ;;
-  "workflow "* | "run rerun" | "run cancel" | "cache delete") refuse "$WORKFLOW" ;;
-  "auth login" | "auth token" | "auth refresh" | "ssh-key "* | "gpg-key "*) refuse "$AUTH" ;;
-  "gist "*) refuse "agents do not create gists." ;;
-  "project delete" | "project close" | "project unlink" | "project field-delete") refuse "$PROJECT" ;;
-esac
-
-# gh api with a method other than GET on a merge, a branch ref or Actions.
-if [[ ${1:-} == api ]]; then
-  method=GET endpoint=""
-  args=("${@:2}")
-  for ((i = 0; i < ${#args[@]}; i++)); do
-    a=${args[i]}
-    case $a in
-      -X | --method) method=${args[i + 1]:-GET} && i=$((i + 1)) ;;
-      -X?*) method=${a#-X} ;;
-      --method=*) method=${a#--method=} ;;
-      # Flags that take a value: skip it, so it is not read as the endpoint.
-      -f | -F | --field | --raw-field | -H | --header | --input | -q | --jq | -t | --template | \
-        --hostname | --cache | -p | --preview) i=$((i + 1)) ;;
-      -*) ;;
-      *) [[ -n $endpoint ]] || endpoint=$a ;;
-    esac
-  done
-  method=$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')
-  if [[ $method != GET ]]; then
-    endpoint=${endpoint%%\?*}
-    case $endpoint in
-      */merge | */merge/) refuse "$MERGE" ;;
-      */git/refs/heads/*) refuse "$REPO" ;;
-      */actions/*) refuse "$WORKFLOW" ;;
-    esac
-  fi
-fi
-
-# No repository path: the space's default credential. On anything but a token, no gh runs.
-answer=$(printf 'protocol=https\nhost=github.com\n\n' | "$HELPER" get 2>/dev/null) || answer=""
-# Parameter expansion, not a here-string: older bash writes those to a temp file.
-token=""
-answer=$'\n'$answer
-if [[ $answer == *$'\n'password=* ]]; then
-  token=${answer#*$'\n'password=}
-  token=${token%%$'\n'*}
-fi
-unset answer
-[[ -n $token ]] || {
-  printf 'polvo: no GitHub credential for this run, so gh did not run. Ask the owner to connect GitHub for this space.\n%s\n' "$RULES" >&2
-  exit 1
-}
-GH_TOKEN=$token GH_PROMPT_DISABLED=1 exec "$REAL_GH" "$@"
+exec node "$AGENT/libexec/gh-forward.mjs" "$@"

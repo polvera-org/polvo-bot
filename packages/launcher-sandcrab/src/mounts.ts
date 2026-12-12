@@ -44,6 +44,7 @@ const ROLES: Record<LaunchFolderRole, string> = {
   home: "the harness home",
   run: "the run folder",
   state: "the harness state folder",
+  authority: "the host authority folder",
 };
 
 type Named = LaunchFolder & { program?: true };

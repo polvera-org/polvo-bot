@@ -4444,7 +4444,7 @@ test("S5 with S4's polvo: on an install this script made, polvo sandbox check pa
   cpSync(archive, served);
   writeFileSync(path.join(w.state, "up"), "users");
   // What Polvo makes in its host folders on its first real start (the stand-in's start does not).
-  for (const d of ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted"])
+  for (const d of ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "runs", "untrusted", "authority"])
     mkdirSync(path.join(w.root, "var/lib/polvo", d), { recursive: true });
   const polvo = (args) => {
     const p = spawnSync("/bin/bash", [path.join(w.dir, "bin/polvo"), ...args], {

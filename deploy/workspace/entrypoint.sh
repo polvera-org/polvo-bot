@@ -152,7 +152,7 @@ fi
 # The data folder's roots, created as polvo when missing; existing ones are left exactly as they
 # are. "<path> <mode>" pairs.
 dirs=()
-for d in repos checkouts scratch memory agent-home harness-state runs untrusted; do dirs+=("$d 0711"); done
+for d in repos checkouts scratch memory agent-home harness-state runs untrusted authority; do dirs+=("$d 0711"); done
 if ((ufirst)); then
   for ((uid = ufirst; uid <= ulast; uid++)); do dirs+=("untrusted/slot-$uid 0711"); done
   dirs+=("untrusted/bin 0755")

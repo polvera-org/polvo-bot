@@ -236,13 +236,22 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.patch("/api/space/settings", { schema: { body: spaceSettingsPatch, response: { 200: spaceSettingsSchema } } }, async (req) => {
     const space = spaceOf(req);
-    const { timezone: tz, mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren } = req.body;
-    // The orchestration numbers: owner-written only (this route); the schema holds the bounds.
-    const limits = { mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren };
+    const { timezone: tz, mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren, protectProduction } = req.body;
+    // The orchestration numbers and production protection: owner-written only (this route).
+    if (protectProduction !== undefined)
+      await requireSpaceOwner(req, "Only the space's owner can change production protection.");
+    const limits = { mergeMaxLines, mergeMaxFiles, mergeMaxConflictFiles, maxChildren, protectProduction };
     const newTz = tz !== undefined && tz !== space.timezone ? tz : null;
     // Refuse a bad zone before saving anything, so a refused PATCH changes nothing.
     if (newTz !== null) await checkTimezone(spaceOf(req), newTz);
     if (Object.values(limits).some((v) => v !== undefined)) await updateSpaceSettings(spaceOf(req), limits);
+    if (protectProduction !== undefined)
+      await writeAudit(spaceOf(req), {
+        actor: { kind: "owner", ref: userOf(req).id },
+        action: "space.protect_production",
+        target: space.id,
+        detail: { on: protectProduction },
+      });
     if (newTz === null) return settingsOf(spaceOf(req), space.timezone);
     const row = await updateSpace(space.id, { timezone: newTz });
     if (!row) throw notFound("That space");

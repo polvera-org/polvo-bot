@@ -265,6 +265,12 @@ const ROWS: Row[] = [
   { name: "POLVO_AUTONOMY", pick: (c) => c.engine.autonomyOff, valid: [" ON ", false], empty: value(false), invalid: ["of", value(true)] },
   { name: "POLVO_COMPUTER", pick: (c) => c.engine.computerOn, valid: [" ON ", true], empty: value(false), invalid: ["onn", value(false)] },
   {
+    name: "POLVO_PROTECTED_BRANCHES",
+    pick: (c) => c.engine.protectedBranches,
+    valid: ["release, prod", ["release", "prod"]],
+    empty: value([]),
+  },
+  {
     name: "POLVO_MIN_FREE_GB",
     pick: (c) => c.engine.minFreeGb,
     valid: ["2.5", 2.5],
