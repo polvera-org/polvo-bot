@@ -14,7 +14,7 @@ describe("the team picture", () => {
 describe("board assignments", () => {
   it("uses bundled specialists for every issue and handoff", () => {
     const agents = CONNECTIONS.agents.map((agent) => agent.name);
-    for (const name of [...BOARD.owners, ...BOARD.tasks.map((task) => task.owner)]) {
+    for (const name of Object.values(BOARD.owners).flat()) {
       expect(agents).toContain(name);
     }
   });

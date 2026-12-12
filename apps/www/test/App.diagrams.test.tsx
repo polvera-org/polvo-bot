@@ -8,31 +8,46 @@ import * as content from "../src/content";
 import { advance, fakeClock, scene } from "./scenes";
 
 describe("the diagrams", () => {
-  it("hands an issue from planning to coding to review and stops for approval", () => {
+  it("keeps handing off work without approving anything on a timer", () => {
     fakeClock();
     const { container } = render(<App />);
     const board = scene(container, "#board");
+    const first = scene(board, '[data-ticket="122"]');
     const task = scene(board, '[data-ticket="128"]');
-    for (const [i, owner] of content.BOARD.owners.entries()) {
-      expect(task).toHaveTextContent(owner);
-      expect(task).toHaveAttribute("data-lane", String(Math.min(i, 3)));
-      if (i < 3) advance(4);
-      if (i === 3) {
-        advance(30);
-        fireEvent.click(within(board).getByRole("button", { name: "Approve ENG-128" }));
-      }
+    expect(task).toHaveTextContent("Iza");
+    advance(4);
+    expect(task).toHaveTextContent("Ayan");
+    advance(4);
+    advance(4);
+    expect(task).toHaveTextContent("Vero");
+    for (let i = 0; i < 24; i++) advance(4);
+    expect(board.querySelectorAll(".ticket")).toHaveLength(8);
+    expect(first).toHaveAttribute("data-lane", "3");
+    expect(first).not.toHaveAttribute("data-offset");
+    expect(board.querySelector("[data-approved]")).toBeNull();
+    expect(board.querySelector('.lane[data-lane="3"] span')).toHaveTextContent("29");
+    for (let id = 122; id < 128; id++) {
+      const card = scene(board, `[data-ticket="${id}"]`);
+      fireEvent.click(within(board).getByRole("button", { name: `Approve ENG-${id}` }));
+      expect(card).toHaveTextContent("Approved");
+      expect(card).toHaveAttribute("data-offset");
     }
-    expect(task).toHaveTextContent("Approved");
-    fireEvent.click(within(board).getByRole("button", { name: "Replay" }));
-    expect(task).toHaveAttribute("data-lane", "0");
+    expect(scene(board, '.ticket[data-lane="3"]:not([data-offset])')).toHaveTextContent("ENG-128");
+    expect(board).toHaveTextContent("18 tests passed");
   });
-  it("lets you step through the board with motion paused", () => {
+
+  it("lets you empty and refill the queue with motion paused", () => {
     fakeClock();
     const { container } = render(<App />);
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
     const board = scene(container, "#board");
+    const button = (name: string) => within(board).getByRole("button", { name });
     advance(15);
-    fireEvent.click(within(board).getByRole("button", { name: "Assign issue" }));
+    fireEvent.click(button("Approve ENG-122"));
+    fireEvent.click(button("Approve ENG-123"));
+    expect(button(content.BOARD.empty)).toBeDisabled();
+    fireEvent.click(button(content.BOARD.next));
+    expect(button("Approve ENG-124")).toBeEnabled();
     expect(scene(board, '[data-ticket="128"]')).toHaveTextContent("Ayan");
   });
 });
