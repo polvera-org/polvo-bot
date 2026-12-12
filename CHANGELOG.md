@@ -1,5 +1,115 @@
 # Changelog
 
+## 0.5.1 (2026-12-12)
+
+Agents can propose changes to skills, system prompts and automations for you to approve in
+Review. Computer mode requires `POLVO_COMPUTER=on`. Runs that qualify for it can push to GitHub
+through Polvo using a GitHub token kept on the host. This release also adds custom model IDs
+for crabagent and pi and records guard refusals and priced usage in the run log.
+
+Upgrading from 0.5.0 works from Settings › Updates or with `sudo polvo upgrade` once this release
+is published. The same paths update a server on a 0.5.1 pre-release forward to the final release.
+The upgrade takes a backup first.
+
+### Agents
+
+- Agents can propose a new skill or a change to one they use (a lead can propose for any skill). The
+  Review queue shows the skill's name and description, the agents that use it, and the whole text as
+  a diff. Nothing is saved until the owner approves it, and a proposal holding a secret is refused
+  (#140).
+- **Agents can propose changes to their own system prompt, and you can go back.** An agent that
+  finds a rule worth keeping reads its saved prompt and proposes a new version. The Review queue
+  shows the whole prompt with the lines that go and the lines that come; nothing changes until the
+  owner approves. Every saved prompt is kept: your own edits, approved proposals and restores share
+  one history, and **History** in the agent editor lists the versions, shows each against the
+  current text, and restores one (the space's owner only) as a new version (#176).
+- **The run log keeps guard refusals and priced usage reports for diagnostics.** Refusals redact
+  secrets, and run usage records cache reads and writes when the harness reports them (#519).
+- The review queue supports proposed changes. The space owner can approve a proposal, request a
+  revision with a note, or reject it (#523).
+- **Add a model by ID in crabagent and pi settings.** OpenRouter suggestions fill in model IDs
+  and prices. You can still enter an ID by hand. crabagent keeps model settings per provider
+  and can reach SubQ through Polvo's model proxy (#531).
+
+### Routines
+
+- Agents can propose a new automation or a change to one (its schedule, steps, daily limit or on/off
+  switch). The Review queue shows the change in plain words, with each step added, removed or
+  edited. Nothing is saved until the owner approves it, and it is then saved as the owner (#178).
+
+### Review loop
+
+- **A branch stacked on another open pull request is reviewed without that pull request's commits.**
+  When a pull request's branch holds the head of another open pull request of the same repository
+  (built on it with plain commits, same base branch) that was reviewed at that head, the review and
+  the fix diff start from that head, and `meta.json` lists those commits as `mergedIn`. A fix that
+  changes an existing file outside the pull request's own diff is still delivered, but its commit
+  message and its pull request say which files: "also changed outside this PR" (#335).
+- **The review loop keeps its hands off a branch someone else is working on.** It no longer runs a
+  fix or a base sync on a pull request while a fix PR is open into its branch, a run is working on
+  the pull request, or an agent pushed to its head in the last 10 minutes. The pull request gets one
+  comment saying why, edited rather than repeated. A fix that ran while the branch became busy is
+  dropped, with no PR opened in its place. Reviews go on as usual (#456).
+
+### Work loop
+
+- A lead can start an independent child for one open pull request (`spawn` with `pr` and `base:
+  "branch"`). On a computer run that child may push fast-forward commits to the pull request's
+  `polvo/*` branch and to its own branch, and to no other branch. It rebases onto the branch when it
+  moved. The pre-push hook refuses a force push, a push to a closed pull request's branch and a
+  merge commit (it says to rebase instead), so fixes no longer need a second, stacked pull request
+  (#530).
+
+### Security
+
+- **Eligible trusted Sandcrab runs skip both shell-text and file-path checks.** A run must be
+  working without asking, have edit access and at most three extra folders, and be neither an
+  untrusted run nor a summary. Other runs retain these checks. Sandcrab still enforces OS-level
+  isolation, and Polvo still enforces its own tool permissions and approval rules (#568).
+- **Computer runs can use a saved GitHub token through Polvo.** Computer mode requires
+  `POLVO_COMPUTER=on`. Polvo handles Git and gh authentication on the host. Protect production
+  branches, on by default in Settings › Security, blocks pushes to production branches and
+  merges. With it off, those actions still depend on the token's permissions and GitHub's rules.
+  Harness-native sign-ins follow the harness's own rules. Codex and Antigravity keep their
+  sign-ins in their harness homes (#568).
+
+### Fixes
+
+- Run budgets use the cache-read and cache-write prices as soon as sandcrab-agent reports those
+  tokens during a run (#489).
+- When shell-text and file-path checks are enabled, the guard treats a quoted heredoc sent to
+  `gh --body-file -` as text, like a quoted `--body`. The text may name a control folder. The
+  guard still checks heredocs passed to other commands or to a `gh` option that takes a file
+  path. On Antigravity, the `read` tool may open one saved tool result from the run folder. Commands that name that folder, searches,
+  writes there, and reads of other files in that folder are still refused (#492, #548).
+- When file-path checks are enabled, agents can read their own staged skills. The guard allows
+  reads of skills Polvo stages for ACP agents under `.agents` and still refuses writes. When pi
+  refuses a tool call, the model is told why (#505).
+- crabagent scrubs every provider key variable from the agent's commands, so a granted key of
+  another provider (OpenAI, OpenRouter) never reached them. Polvo now tells crabagent which key
+  variables hold the run's proxy tokens (`SANDCRAB_HOST_PROXY_KEY_VARS`), taken only from the grants
+  the run was given. A crabagent build that reads the variable then passes those keys to its
+  commands. The active model provider's variable and any variable without a proxy token
+  stay scrubbed (#506).
+- **A message no longer drops out of "work without asking" because one read of the agent's setting failed.**
+  When the engine could not re-read the agent's setting as a run started, it took that as "off" and
+  said nothing, so one message of a chat ran on the agent's own computer and the next asked for
+  approval. It now keeps the setting the message was queued with, logs the failed read and says so
+  in the run log (#522).
+- Automation steps can take a list typed one entry per line, such as the Checks of a fix step,
+  instead of failing with "expected array, received string" (#525).
+- When shell-text and file-path checks are enabled, the guard resolves paths before checking
+  them. A leading `~`, `$HOME` or `${HOME}` means the run's home. Relative paths start in the
+  folder the command runs in (the working folder, or
+  where a `cd`, `pushd`, `git -C`, `env -C` or `tar --directory` went), so `cat ~/../…` or `cd
+  ~/../.. && cat run/…` into the run's folder is refused like the full path. A glob is judged by its
+  literal directory, so `cat src/*.ts` is fine. A path it cannot place is asked about, or refused
+  when the run works without asking: any other variable or `$(…)`, a glob that may reach the run's
+  folder, and a relative path after `cd -`, `popd` or a `cd` it cannot place. A file tool's `~` path
+  is resolved against the run's home, and one with a `$` is refused (#556).
+- **Computer runs can push to GitHub through Polvo.** Git now authenticates through Polvo
+  using the GitHub token kept on the host (#573).
+
 ## 0.5.0 (2026-12-10)
 
 Polvo updates itself from Settings › Updates, and every change to the next version is built as a

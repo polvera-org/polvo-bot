@@ -192,7 +192,7 @@ export function sidePorts(env: Env): SidePorts {
   return ports;
 }
 
-const API_VERSION = "0.5.0";
+const API_VERSION = "0.5.1";
 
 /**
  * The version /health and /api/about report: the one given (tests), else the one the image was
