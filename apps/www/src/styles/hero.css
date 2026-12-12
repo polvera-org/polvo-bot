@@ -18,7 +18,7 @@
 .hero__addition {
   color: var(--polvo-diff-add);
 }
-.hero__deletion,
+.hero__word,
 .hero__addition {
   display: inline-block;
 }
