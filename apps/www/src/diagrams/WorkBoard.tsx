@@ -20,7 +20,7 @@ function Ticket({
   const agent = CONNECTIONS.agents.find((person) => person.name === owner);
   return (
     <>
-      <span className="mono">#{id}</span>
+      <span className="mono">ENG-{id}</span>
       <strong>{title}</strong>
       <span className="ticket-owner">
         {agent && <Character seed={agent.seed} size={30} label="" />}
