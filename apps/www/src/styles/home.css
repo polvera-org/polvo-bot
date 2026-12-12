@@ -116,6 +116,8 @@
 .polvo-home .mock-fig:not(.demo) {
   font-family: var(--polvo-font-sans);
   letter-spacing: normal;
+  justify-self: center;
+  gap: 14px;
 }
 
 #subscriptions {
@@ -221,5 +223,89 @@
   }
   .providers p {
     font-size: 12px;
+  }
+}
+
+/* Let the product examples share the page grid, with copy alongside on wide screens. */
+.polvo-home .mock {
+  background: var(--polvo-surface);
+  border-color: var(--polvo-border);
+  border-radius: var(--polvo-radius-card);
+}
+.polvo-home .mock :is(.m-title, .routine__name, .budget__top b) {
+  font-weight: 600;
+}
+.polvo-home .budget__top b {
+  font-family: var(--polvo-font-mono);
+}
+.polvo-home .receipt__steps {
+  padding-left: 12px;
+}
+.polvo-home [data-mock="paused"] .approve {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.polvo-home .approve__title {
+  font-weight: 600;
+}
+.polvo-home .demo__app {
+  max-width: none;
+}
+.polvo-home .conn {
+  padding-block: 24px;
+}
+.polvo-home .conn p:not(.conn__note) {
+  font-size: 15px;
+}
+.polvo-home .conn__note {
+  margin-top: 6px;
+}
+.polvo-home .points li {
+  padding-block: 20px;
+  gap: 8px;
+}
+@media (min-width: 900px) {
+  :is(#bill, #connections) .block-head {
+    max-width: none;
+    grid-template-columns: 1fr 1fr;
+    column-gap: clamp(40px, 6vw, 96px);
+    row-gap: 10px;
+    align-content: start;
+  }
+  :is(#bill, #connections) .eyebrow {
+    grid-column: span 2;
+  }
+  :is(#bill, #connections) h2 {
+    grid-row: 2 / span 2;
+  }
+  :is(#bill, #connections) .lede {
+    grid-column: 2;
+  }
+  .polvo-home .split--mock {
+    align-items: center;
+  }
+  .polvo-home .split--mock .block-head {
+    max-width: 46ch;
+    margin-bottom: 0;
+  }
+  .polvo-home .foot__in {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: 24px;
+  }
+  .polvo-home .foot__in p {
+    grid-column: 1;
+  }
+  .polvo-home .foot__legal {
+    grid-area: 1 / 2;
+  }
+}
+@media (min-width: 700px) and (max-width: 1039px) {
+  .polvo-home .mocks {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mocks [data-mock="budget"] {
+    grid-row: span 2;
   }
 }
