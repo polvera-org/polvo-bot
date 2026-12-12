@@ -79,6 +79,19 @@
     }
   }
 
+  /* The owner changes with the lane, settling just as the card arrives. */
+  .ticket:not([data-lane="0"]) .ticket-owner {
+    transition:
+      opacity 260ms ease-out 180ms,
+      transform 380ms var(--settle) 180ms;
+  }
+  @starting-style {
+    .ticket:not([data-lane="0"]) .ticket-owner {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
   /* Headings lead, followed by their supporting copy and product examples. */
   .page:not(.no-motion) [data-seen="false"]:not(.providers, .bar, :focus-within) {
     opacity: 0.35;
