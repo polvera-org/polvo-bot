@@ -23,9 +23,9 @@
   display: inline-block;
 }
 .hero h1 [aria-hidden] {
-  margin-right: 0.06em;
-  font: 500 0.85em var(--polvo-font-mono);
-  vertical-align: 0.04em;
+  margin-right: 0.12em;
+  font: 400 0.5em var(--polvo-font-mono);
+  vertical-align: 0.32em;
 }
 @media (min-width: 600px) {
   .polvo-home .hero h1 {
