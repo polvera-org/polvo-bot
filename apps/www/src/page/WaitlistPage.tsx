@@ -3,7 +3,7 @@ import { AgentCharacter, PolvoIcon, PolvoMotion, PolvoWordmark, ThemeProvider } 
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CAST_SEEDS } from "../cast";
-import { DOMAIN, FOOTER, PRICING, REPOSITORY, WAITLIST } from "../content";
+import { DOMAIN, PRICING, REPOSITORY, WAITLIST } from "../content";
 import { Icon } from "../lib/icons";
 import { prefersReducedMotion, usePageTheme } from "../lib/theme";
 import { captureHidden } from "../waitlist/capture";
@@ -102,9 +102,7 @@ export function WaitlistPage({ save, random }: { save: SaveStep; random?: () => 
           </main>
           <footer className="foot">
             <div className="wrap foot__in">
-              <p>
-                {FOOTER.line} <span className="mono">{DOMAIN}</span>
-              </p>
+              <p className="mono">{DOMAIN}</p>
               <p>{WAITLIST.privacy}</p>
               <LegalLinks />
             </div>
