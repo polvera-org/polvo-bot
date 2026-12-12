@@ -97,16 +97,62 @@ describe.skipIf(!(await postgresReachable()))("PR quality storage", () => {
   it("patches only static delta and update time and refuses a missing or stale row", async () => {
     const { space } = await db.space();
     const { fullName, prNumber, rubricVersion } = score;
-    const patch = { fullName, prNumber, rubricVersion, staticDelta };
+    const patch = { fullName, prNumber, rubricVersion, mergeSha, staticDelta };
     expect(await quality.mergePrStaticDelta(space, patch)).toBeNull();
     const before = await quality.upsertPrQuality(space, score);
     expect(
       await quality.mergePrStaticDelta(space, { ...patch, mergeSha: "f".repeat(40) }),
     ).toBeNull();
-    const after = await quality.mergePrStaticDelta(space, { ...patch, mergeSha });
+    const after = await quality.mergePrStaticDelta(space, patch);
     expect(after?.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
     expect(after).toEqual({ ...before, staticDelta, updatedAt: after?.updatedAt });
   });
+
+  it.each([null, staticDelta])(
+    "preserves an uploaded delta on same-merge scoring (%j)",
+    async (baseline) => {
+      const { space } = await db.space();
+      const uploaded = {
+        ...staticDelta,
+        largeFiles: [{ path: "example.ts", linesBefore: 499, linesAfter: 501, linesDelta: 2 }],
+        largeFilesGrown: 1,
+      };
+      await quality.upsertPrQuality(space, score);
+      expect((await quality.upsertPrQuality(space, { ...score, staticDelta })).staticDelta).toEqual(
+        staticDelta,
+      );
+      expect(
+        await quality.mergePrStaticDelta(space, { ...score, staticDelta: uploaded }),
+      ).toMatchObject({
+        staticDelta: uploaded,
+      });
+      const rescored = await quality.upsertPrQuality(space, {
+        ...score,
+        staticDelta: baseline,
+        costMicrousd: 42,
+      });
+      expect(rescored).toMatchObject({ staticDelta: uploaded, costMicrousd: 42 });
+
+      const replacement = "f".repeat(40);
+      expect(
+        await quality.upsertPrQuality(space, {
+          ...score,
+          mergeSha: replacement,
+          staticDelta: baseline,
+        }),
+      ).toMatchObject({
+        mergeSha: replacement,
+        staticDelta: baseline,
+      });
+      expect(
+        await quality.mergePrStaticDelta(space, { ...score, staticDelta: uploaded }),
+      ).toBeNull();
+      expect(await quality.getPrQuality(space, fullName, 1)).toMatchObject({
+        mergeSha: replacement,
+        staticDelta: baseline,
+      });
+    },
+  );
 
   it("keeps deterministic bounded pages, half-open dates, and empty PR filters", async () => {
     const { space } = await db.space();

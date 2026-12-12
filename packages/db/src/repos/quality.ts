@@ -114,34 +114,41 @@ export function listPrQuality(db: Db, q: ReadPrQuality = {}) {
   );
 }
 
+/** Keep any stored static delta for this merge. A scorer can only fill a missing delta. */
 export async function upsertPrQuality(db: Db, input: PrQualityInput): Promise<PrQualityRow> {
   const { fullName, prNumber, rubricVersion, ...values } = input;
   const updatedAt = now();
   const patch = { ...values, updatedAt };
+  const scoreColumns = quality.columns(patch).filter((column) => column !== "static_delta");
   const row = await quality.one(
     db,
     sql`
     ${insertInto(db, quality, { ...patch, id: newId(), fullName, prNumber, rubricVersion, createdAt: updatedAt })}
     ON CONFLICT (full_name, pr_number, rubric_version) DO UPDATE
-    SET ${setExcluded(quality.columns(patch))}
+    SET ${setExcluded(scoreColumns)},
+      static_delta = CASE
+        WHEN ${quality.ref}.merge_sha = excluded.merge_sha
+          THEN COALESCE(${quality.ref}.static_delta, excluded.static_delta)
+        ELSE excluded.static_delta
+      END
     RETURNING *`,
   );
   if (!row) throw new Error("PR quality upsert returned no row");
   return row;
 }
 
+/** Replace the static delta only if the row still describes the confirmed merge. */
 export function mergePrStaticDelta(
   db: Db,
-  q: PrQualityKey & { staticDelta: PrStaticDelta; mergeSha?: string },
+  q: PrQualityKey & { staticDelta: PrStaticDelta; mergeSha: string },
 ) {
   const patch = { staticDelta: q.staticDelta, updatedAt: now() };
   return quality.one(
     db,
     sql`UPDATE ${quality.ref} SET ${assign(db, quality, patch, "id")}
-    ${where(
-      sql`full_name = ${q.fullName} AND pr_number = ${q.prNumber} AND rubric_version = ${q.rubricVersion}`,
-      q.mergeSha !== undefined && sql`merge_sha = ${q.mergeSha}`,
-    )} RETURNING *`,
+    WHERE full_name = ${q.fullName} AND pr_number = ${q.prNumber}
+      AND rubric_version = ${q.rubricVersion} AND merge_sha = ${q.mergeSha}
+    RETURNING *`,
   );
 }
 
