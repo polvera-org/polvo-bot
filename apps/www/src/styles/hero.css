@@ -13,17 +13,17 @@
   letter-spacing: -0.035em;
 }
 .hero__deletion {
-  color: var(--polvo-diff-del);
+  color: var(--polvo-flame);
 }
 .hero__addition {
-  color: var(--polvo-diff-add);
+  color: var(--polvo-lime);
 }
-/* Soften the app's diff ink against the light homepage paper. */
+/* Darken the brand fills for large text on light paper. */
 .polvo-home[data-theme="light"] .hero__deletion {
-  color: color-mix(in srgb, var(--polvo-diff-del) 72%, var(--polvo-bg));
+  color: color-mix(in srgb, var(--polvo-flame) 85%, var(--polvo-danger));
 }
 .polvo-home[data-theme="light"] .hero__addition {
-  color: color-mix(in srgb, var(--polvo-diff-add) 72%, var(--polvo-bg));
+  color: color-mix(in srgb, var(--polvo-lime-line) 35%, var(--polvo-lime-text));
 }
 .hero__word,
 .hero__addition {
