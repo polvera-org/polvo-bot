@@ -12,6 +12,7 @@ import type { Workspaces } from "@polvo/workspaces";
 import type { Logger } from "pino";
 
 import type { ChangeProposalService } from "./change-proposals/index.js";
+import type { QualityService } from "./quality/service.js";
 import type { ApiConfig } from "./config.js";
 import type { LogStore } from "./diagnostics/log-store.js";
 import type { UpdateHistory } from "./diagnostics/update-history.js";
@@ -53,6 +54,7 @@ export interface ApiDeps {
   assist: Assist;
   /** Masks secrets in what the API logs or echoes. */
   redactor: Redactor;
+  quality?: QualityService;
   /**
    * The engine's `@polvo/workspaces`, for deleting a space: in users isolation its folders are
    * removed as its run user (`removeDirectory`). Absent (tests): the host removes alone.

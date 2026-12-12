@@ -63,6 +63,22 @@ describe.skipIf(!available)("github.pull_request", () => {
   };
   const repoRow = () => getGhRepo(w.space, REPO);
 
+  it("emits a close notification only when a previously open PR disappears", async () => {
+    w = await world(db);
+    const closed = () => w.emitted.filter(({ key }) => key === "github.pull.closed");
+    const t = trigger();
+    w.gh.pull(REPO, { number: 1, sha: sha("a") });
+    await t.poll();
+    expect(closed()).toEqual([]);
+    w.gh.pull(REPO, { number: 1, sha: sha("a"), state: "closed" });
+    await t.poll();
+    await t.poll();
+    expect(closed()).toEqual([{
+      key: "github.pull.closed",
+      payload: { spaceId: w.space.id, repo: REPO, prNumber: 1 },
+    }]);
+  });
+
   it("debounces a head, fires it once with its key, and polls with the ETag", async () => {
     w = await world(db);
     w.gh.pull(REPO, { number: 1, sha: sha("a") });

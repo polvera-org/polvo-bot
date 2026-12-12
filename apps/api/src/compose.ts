@@ -15,7 +15,7 @@ import path from "node:path";
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
-import { closeDatabase, describeDb, getMemberSpace, implicitSqliteWarning, listSpaces, migrateAll, openDatabase } from "@polvo/db";
+import { closeDatabase, describeDb, getMemberSpace, getSpace, implicitSqliteWarning, listSpaces, listWorkspaces, migrateAll, openDatabase } from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
@@ -45,7 +45,7 @@ import type {
   OrchestrationConfig,
 } from "@polvo/engine";
 import { Budget, BundledAgents, FastModel, PluginFailures, Redact, createKernel } from "@polvo/kernel";
-import type { Kernel, Plugin } from "@polvo/kernel";
+import type { Kernel, Plugin, SpaceRef } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
@@ -60,7 +60,7 @@ import type { PagesServer, PagesService } from "@polvo/pages";
 import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { prereleaseOf } from "@polvo/shared";
-import { createWorkspaces } from "@polvo/workspaces";
+import { createWorkspaces, parseGithubRemote } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
 import { createApp, createVoiceApp } from "./app.js";
@@ -95,6 +95,8 @@ import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { startSandcrab } from "./sandcrab.js";
 import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
+import { bareStatic, blamedLines, githubStatic, mirrorGit } from "./quality/bare-static.js";
+import { createQuality } from "./quality/service.js";
 import { spaceRefOf } from "./spaces.js";
 import { readStatus, STATUS_DIR } from "./updates.js";
 import { webKeys } from "./web-keys.js";
@@ -481,6 +483,44 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     onPull: (space, sessionId, change) => orchestration.linkPull(space, sessionId, change),
   });
   kernel.services.provide(WorkWatcherService, work);
+  const runtimeSpaces = engine.internals.spaces;
+  const findMirror = async (space: SpaceRef, repo: string) => {
+    const runtime = runtimeSpaces.get(space.id);
+    if (!runtime) return null;
+    const folder = (await listWorkspaces(space)).find(({ remoteUrl, status }) => {
+      const remote = remoteUrl ? parseGithubRemote(remoteUrl) : null;
+      return status === "ready" && remote && `${remote.owner}/${remote.repo}`.toLowerCase() === repo;
+    });
+    return folder ? mirrorGit(runtimeSpaces.paths(runtime).mirror(folder.id)) : null;
+  };
+  const quality = createQuality({
+    github: () => kernel.services.maybe(GitHubWork) ?? null,
+    redactor,
+    async staticDelta(space, merge) {
+      try {
+        const read = await findMirror(space, merge.fullName);
+        if (read) {
+          const measured = await bareStatic(read, merge);
+          if (measured) return measured;
+        }
+      } catch {
+        // ignore: The exact merge objects may be absent from the local mirror.
+      }
+      const remote = kernel.services.maybe(GitHubWork);
+      return remote ? githubStatic(remote, space, merge).catch(() => {
+        // ignore: Unreadable or incomplete snapshot data leaves static measurements unavailable.
+        return null;
+      }) : null;
+    },
+    async blame(space, merge, changedFiles) {
+      const read = await findMirror(space, merge.fullName);
+      return read ? blamedLines(read, merge, changedFiles) : null;
+    },
+  });
+  const qualityEvents = kernel.events.on("github.pull.closed", async ({ spaceId, repo, prNumber }) => {
+    const space = await getSpace(spaceId);
+    if (space) await quality.score(spaceRefOf(space), repo, prNumber, { automatic: true });
+  });
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
@@ -537,6 +577,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     automations,
     pages: { service: pages, live: { secret: pagesLiveSecret, baseUrl: pagesBase } },
     catalog,
+    quality,
     assist: createAssist({ ...routerCfg, redact }),
     redactor,
     spaces: { open: spaces.open, close: spaces.close, degraded: spaces.degraded },
@@ -660,6 +701,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
+        await qualityEvents.dispose();
         orchestration.dispose();
         await work.stop();
         await engine.shutdown();

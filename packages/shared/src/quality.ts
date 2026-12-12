@@ -92,6 +92,11 @@ export const prStaticDeltaSchema = z.strictObject({
 });
 export type PrStaticDelta = z.infer<typeof prStaticDeltaSchema>;
 
+export const prStaticUploadSchema = z.strictObject({
+  mergeSha: z.string().regex(/^[a-f0-9]{40}$/),
+  staticDelta: prStaticDeltaSchema,
+});
+
 export const prEscapedDefectSchema = z.strictObject({
   id: z.uuid(),
   introducedRepo: z.string(),

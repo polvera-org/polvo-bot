@@ -162,7 +162,7 @@ async function uploadStatic(apiUrl, input, staticDelta, spaceId) {
   const response = await fetch(new URL(route, url), {
     method: "POST",
     headers,
-    body: JSON.stringify(staticDelta),
+    body: JSON.stringify({ mergeSha: input.mergeSha, staticDelta }),
     redirect: "error",
     signal: AbortSignal.timeout(60_000),
   });

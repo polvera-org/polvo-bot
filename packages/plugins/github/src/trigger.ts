@@ -115,6 +115,8 @@ async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } 
   if (!answer) return null;
   const now = s.deps.now();
   const { closed, deferred } = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now, fetchedAt);
+  for (const prNumber of closed)
+    s.ctx.events.emit("github.pull.closed", { spaceId: s.space.id, repo, prNumber });
   await dropCaches(s, repo, closed);
   return { etag: deferred.length ? null : answer.etag };
 }
