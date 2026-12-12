@@ -350,6 +350,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     return {
       tools,
       programs: await programOptions(deps, space),
+      canManageDiagnostics: await isSpaceOwner(req),
       autonomy: { available: host === null, reason: host },
     };
   });

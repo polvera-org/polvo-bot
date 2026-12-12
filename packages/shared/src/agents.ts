@@ -302,6 +302,8 @@ export type AgentProgramOption = z.infer<typeof agentProgramOption>;
 
 /** `GET /agent-editor/options`. */
 export const agentEditorOptions = z.object({
+  /** Whether the signed-in person can change diagnostics access for agents in this space. */
+  canManageDiagnostics: z.boolean().optional(),
   tools: z.array(agentToolOption),
   programs: z.array(agentProgramOption).default([]),
   /**

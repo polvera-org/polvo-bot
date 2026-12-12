@@ -110,8 +110,15 @@ describe.skipIf(!(await dbReachable()))("read-only diagnostics through the MCP p
     expect(created.json.canReadDiagnostics).toBe(false);
     const patch = (on: boolean) =>
       m.c.call("PATCH", `/api/agents/${agentId}`, { canReadDiagnostics: on });
+    const editorOptions = () => m.c.get("/api/agent-editor/options");
+    const ownerOptions = await editorOptions();
+    expect(ownerOptions.status).toBe(200);
+    expect(ownerOptions.json).toMatchObject({ canManageDiagnostics: true });
     await addMember({ spaceId: space.id, userId: owner.userId, role: "member" });
     try {
+      const memberOptions = await editorOptions();
+      expect(memberOptions.status).toBe(200);
+      expect(memberOptions.json).toMatchObject({ canManageDiagnostics: false });
       expect((await patch(true)).status).toBe(403);
       expect((await add("Refused reader", true)).status).toBe(403);
       expect(await listAudit(space, { action: "agent.diagnostics" })).toEqual([]);
