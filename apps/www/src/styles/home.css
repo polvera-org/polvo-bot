@@ -21,9 +21,27 @@
   width: min(1160px, 100% - clamp(36px, 9vw, 128px));
 }
 .polvo-home .top {
-  padding-inline: max(4.5vw, (100% - 1160px) / 2);
+  padding-inline: max(18px, 4.5vw, (100% - 1160px) / 2);
   min-height: 68px;
   gap: clamp(8px, 2vw, 32px);
+}
+@media (min-width: 1040px) {
+  .polvo-home .top {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .polvo-home .top__tools {
+    justify-self: end;
+  }
+  .polvo-home .brand {
+    justify-self: start;
+  }
+}
+.polvo-home .top__github {
+  color: var(--polvo-text-muted);
+}
+.polvo-home .top__github:hover {
+  color: var(--polvo-text);
 }
 .polvo-home .top__nav a {
   font-weight: 500;
@@ -35,6 +53,23 @@
     600 14px "Inter Variable",
     var(--polvo-font-sans);
   letter-spacing: -0.015em;
+}
+@media (pointer: coarse) {
+  .polvo-home .top__tools :is(button, .top__github) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .polvo-home :is(.source-link, .hero__in a) svg {
+    transition: translate 160ms ease-out;
+  }
+  .polvo-home :is(.source-link, .hero__in .polvo-button--primary):hover svg:last-child {
+    translate: 2px -2px;
+  }
+  .polvo-home .hero__in .polvo-button--ghost:hover svg {
+    translate: 0 3px;
+  }
 }
 .polvo-home .eyebrow {
   font-size: 11px;
