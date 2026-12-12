@@ -5,7 +5,6 @@
 // plugin's CLI install (the workspace container's one-click install) is `/install`, signing
 // that CLI in from the page ("Log in with your Claude account") is `/sign-in`, and removing a
 // sign-in the server keeps as a file (Codex, Antigravity) is `/sign-out`.
-import { providerSettingsKeys } from "@polvo/base";
 import { getBootstrap, listPluginStates, writeAudit } from "@polvo/db";
 import type { HarnessInstallStatus, HarnessInstaller, LoginStatus } from "@polvo/engine";
 import { TRUSTED_SENDERS_KEY, guard, parseTrustedSenders, validatePluginConfig } from "@polvo/kernel";
@@ -279,11 +278,6 @@ function slotSecret(key: string, type: string, value: string): SecretValue {
   return { type: type === "bearer" || type === "token" ? type : "api_key", value };
 }
 
-function crabagentKeySlot(key: string, provider: unknown, legacyProvider: unknown): string {
-  const selected = typeof provider === "string" ? provider : "openrouter";
-  return key === "apiKey" && selected !== legacyProvider ? providerSettingsKeys(selected).apiKey : key;
-}
-
 export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
 
@@ -322,13 +316,8 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     // A channel's sender allowlist hands the agent's computer to whoever is on it (design 19): the
     // space's owner alone changes it. A harness cannot reach the API, so no agent can either.
     let senders: { before: string[]; after: string[] } | null = null;
-    const stored = b.config !== undefined || (id === "crabagent" && b.secrets?.apiKey !== undefined)
-      ? (await stateMap(req)).get(id)?.config as Record<string, unknown> | undefined
-      : undefined;
-    const legacyProvider = stored?.apiKeyProvider ?? stored?.provider ?? "openrouter";
     if (b.config !== undefined) {
-      // The old shared slot remains bound to the provider that held it before this save.
-      if (id === "crabagent") b.config.apiKeyProvider = legacyProvider;
+      const stored = (await stateMap(req)).get(id)?.config as Record<string, unknown> | undefined;
       const before = parseTrustedSenders(stored?.[TRUSTED_SENDERS_KEY]).sort();
       const after = parseTrustedSenders(b.config[TRUSTED_SENDERS_KEY]).sort();
       if (before.join(",") !== after.join(",")) {
@@ -345,10 +334,7 @@ export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
     }
     const secretFields = new Map(fields.filter((f) => f.kind === "secret").map((f) => [f.key, f]));
     const secrets: [string, SecretValue | null, string][] = [];
-    for (const [requestedKey, value] of Object.entries(b.secrets ?? {})) {
-      const key = id === "crabagent"
-        ? crabagentKeySlot(requestedKey, (b.config ?? stored)?.provider, legacyProvider)
-        : requestedKey;
+    for (const [key, value] of Object.entries(b.secrets ?? {})) {
       const field = secretFields.get(key);
       if (!field) {
         issues.push({ key, message: "This plugin has no key by that name." });

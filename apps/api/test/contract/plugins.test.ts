@@ -182,8 +182,8 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
         const legacy = plugin(await web.updatePlugin(pluginId, { secrets: { apiKey: "mock-openrouter-key" } }));
         expect(legacy.state.secretsSet).toContain("apiKey");
         const subq = plugin(await web.updatePlugin(pluginId, {
-          config: { ...config, provider: "subq" },
-          secrets: { apiKey: "mock-subq-key" },
+          config: { ...config, provider: "subq", apiKeyProvider: "openrouter" },
+          secrets: { apiKey_subq: "mock-subq-key" },
         }));
         expect(subq.state.config.apiKeyProvider).toBe("openrouter");
         expect(subq.state.secretsSet).toEqual(expect.arrayContaining(["apiKey", "apiKey_subq"]));

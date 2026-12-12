@@ -141,7 +141,19 @@ export function useSchemaForm(plugin: Plugin) {
     setIssues({});
   }, []);
 
-  const build = () => buildPatch(fields, values, secrets);
+  const build = () => {
+    const result = buildPatch(fields, values, secrets);
+    // Keep the legacy slot bound to the saved provider when switching providers.
+    if (
+      plugin.id === "crabagent" &&
+      plugin.state.secretsSet.includes("apiKey") &&
+      result.patch.config
+    ) {
+      const saved = plugin.state.config;
+      result.patch.config.apiKeyProvider = saved.apiKeyProvider ?? saved.provider ?? "openrouter";
+    }
+    return result;
+  };
 
   return {
     fields,

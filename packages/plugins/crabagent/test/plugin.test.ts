@@ -92,6 +92,7 @@ describe("settings", () => {
     expect(profileOptions({ provider: "openai-compatible", baseUrl: " https://llm.example/v1 " }).baseUrl).toBe("https://llm.example/v1");
     expect(profileOptions({ provider: "openai-compatible", baseUrl: "llm.example" }).baseUrl).toBeNull();
     expect(profileOptions({ provider: "anthropic", baseUrl: "https://llm.example/v1" }).baseUrl).toBeNull();
+    expect(profileOptions({ provider: "subq", baseUrl: "https://llm.example/v1" }).baseUrl).toBeNull();
   });
 
   it("paths must be absolute, and a template a template's name", () => {

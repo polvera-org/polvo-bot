@@ -76,3 +76,41 @@ describe("harness settings model saves", () => {
     );
   });
 });
+
+it.each(["OpenAI", "SubQ"])(
+  "accepts a custom %s model without OpenRouter suggestions",
+  async (provider) => {
+    const user = userEvent.setup();
+    renderApp("/plugins/crabagent", { spaceId: SPACE.polvera });
+    await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
+    await user.click(await screen.findByRole("option", { name: provider }));
+    const input = await screen.findByRole("textbox", { name: "Add model" });
+    expect(input).toHaveAccessibleDescription("Enter a model ID.");
+    await user.type(input, "qwen coder");
+    expect(screen.queryByRole("button", { name: /Qwen3 Coder/ })).toBeNull();
+    await user.clear(input);
+    await user.type(input, "custom-model{Enter}");
+    expect(screen.getByText("Added custom-model.")).toBeVisible();
+  },
+);
+
+it("keeps the old key bound and saves a new SubQ key in its own slot", async () => {
+  const user = userEvent.setup();
+  const { server } = renderApp("/plugins/crabagent", { spaceId: SPACE.polvera });
+  const path = "/api/plugins/crabagent";
+  const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
+  await server.fetch(path, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ secrets: { apiKey: "mock-openrouter-key" } }),
+  });
+  await user.click(await screen.findByRole("combobox", { name: "Model provider" }));
+  await user.click(await screen.findByRole("option", { name: "SubQ" }));
+  await user.type(screen.getByLabelText(/^API key/, { selector: "input" }), "mock-subq-key");
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(async () => {
+    const saved = (await (await server.fetch(path, { headers })).json()) as PluginDto;
+    expect(saved.state.config).toMatchObject({ provider: "subq", apiKeyProvider: "openrouter" });
+    expect(saved.state.secretsSet).toEqual(expect.arrayContaining(["apiKey", "apiKey_subq"]));
+  });
+});

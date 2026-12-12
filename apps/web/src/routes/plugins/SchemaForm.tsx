@@ -70,12 +70,7 @@ export function SchemaForm({
       {main.map((f) => (
         <Fragment key={f.key}>
           {f.key === modelKeys.models && hasAddModel && (
-            <CatalogModelField
-              key={provider}
-              form={form}
-              keys={modelKeys}
-              openRouter={provider === "openrouter"}
-            />
+            <CatalogModelField key={provider} form={form} keys={modelKeys} provider={provider} />
           )}
           <Field field={f} plugin={plugin} form={form} />
         </Fragment>
@@ -138,19 +133,25 @@ function shownSetting(
 function CatalogModelField({
   form,
   keys,
-  openRouter,
+  provider,
 }: {
   form: SchemaFormState;
   keys: { models: string; prices: string };
-  openRouter: boolean;
+  provider: string;
 }) {
-  const catalog = useOpenRouterCatalog();
+  const showCatalog = provider === "openrouter" || provider === "opencode";
+  const catalog = useOpenRouterCatalog(showCatalog);
   const ids = modelIdsFromSetting(form.values[keys.models]);
   return (
     <AddModel
-      catalog={catalog.data ?? (catalog.isError ? { available: false, items: [] } : undefined)}
+      catalog={
+        showCatalog
+          ? (catalog.data ?? (catalog.isError ? { available: false, items: [] } : undefined))
+          : undefined
+      }
       ids={ids}
-      openRouter={openRouter}
+      showCatalog={showCatalog}
+      openRouter={provider === "openrouter"}
       onAdd={(id, price) => {
         form.setValue(keys.models, [...ids, id].join(", "));
         if (!price) return;

@@ -37,11 +37,13 @@ export function matchModels(items: readonly Item[], query: string): Item[] {
 
 export function AddModel({
   catalog,
+  showCatalog = true,
   openRouter,
   ids,
   onAdd,
 }: {
   catalog: ModelCatalog | undefined;
+  showCatalog?: boolean;
   openRouter: boolean;
   ids: readonly string[];
   onAdd: (id: string, price?: Item["price"]) => void;
@@ -60,7 +62,9 @@ export function AddModel({
       ? "Model ID not found on OpenRouter."
       : catalog?.available === false
         ? "The OpenRouter catalog is unavailable. Enter a model ID to add it."
-        : "Enter a model ID. Tab fills the first suggestion.";
+        : showCatalog
+          ? "Enter a model ID. Tab fills the first suggestion."
+          : "Enter a model ID.";
 
   function add() {
     if (!valid || exists) return;

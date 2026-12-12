@@ -146,10 +146,11 @@ export const installHarness = (id: string) =>
 
 export const getOpenRouterCatalog = () => request<ModelCatalog>("/model-catalog/openrouter");
 
-export function useOpenRouterCatalog() {
+export function useOpenRouterCatalog(enabled: boolean) {
   return useQuery({
     queryKey: ["openrouter-model-catalog"],
     queryFn: getOpenRouterCatalog,
+    enabled,
     staleTime: (query) => (query.state.data?.available ? 15 * 60_000 : 30_000),
     retry: false,
   });

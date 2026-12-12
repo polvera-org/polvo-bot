@@ -139,8 +139,8 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
   const baseUrl = text(config[modelKeys.baseUrl] ?? config.baseUrl);
   return {
     provider,
-    // Only a URL with a host; never for Anthropic (the model proxy sets its own).
-    baseUrl: provider !== "anthropic" && hostOf(baseUrl) ? baseUrl : null,
+    // Anthropic and SubQ always use their fixed addresses.
+    baseUrl: provider !== "anthropic" && provider !== "subq" && hostOf(baseUrl) ? baseUrl : null,
     backend: unset(config.backend) ? CRABAGENT_DEFAULT_BACKEND : oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
     template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
     models: modelsFromSetting(config.models ?? config[modelKeys.models], provider, config.modelPrices ?? config[modelKeys.prices]),

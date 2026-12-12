@@ -416,7 +416,8 @@ function crabagentRouted(cfg: Record<string, unknown>): boolean {
   const preset = CRABAGENT_ROUTED_BASE_URLS[provider];
   if (!preset) return false;
   if (provider === "anthropic") return true;
-  const base = cfg[providerSettingsKeys(provider).baseUrl] ?? cfg.baseUrl;
+  const base =
+    provider === "subq" ? undefined : (cfg[providerSettingsKeys(provider).baseUrl] ?? cfg.baseUrl);
   const raw = typeof base === "string" ? base.trim() : "";
   let baseUrl = "";
   try {
@@ -1101,9 +1102,6 @@ export const routes = [
     const enabled = v.enabled ?? current.state.enabled;
     const enabling = enabled && !current.state.enabled;
     const disabling = !enabled && current.state.enabled;
-    const legacyProvider =
-      current.state.config.apiKeyProvider ?? current.state.config.provider ?? "openrouter";
-    if (id === "crabagent" && v.config) v.config.apiKeyProvider = legacyProvider;
     const config = v.config
       ? Object.fromEntries(
           Object.entries(v.config).filter(([, x]) => x !== "" && x !== undefined && x !== null),
@@ -1122,15 +1120,10 @@ export const routes = [
     const rt = runtimeOf(ctx, id);
     const patch: Partial<PluginRuntimeRow> = {};
     if (v.secrets) {
-      const provider = typeof config.provider === "string" ? config.provider : "openrouter";
       const slots = new Set(rt.secretsSet);
       for (const [key, value] of Object.entries(v.secrets)) {
-        const slot =
-          id === "crabagent" && key === "apiKey" && provider !== legacyProvider
-            ? providerSettingsKeys(provider).apiKey
-            : key;
-        if (value) slots.add(slot);
-        else slots.delete(slot);
+        if (value) slots.add(key);
+        else slots.delete(key);
       }
       patch.secretsSet = [...slots];
     }
