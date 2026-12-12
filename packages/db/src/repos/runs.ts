@@ -184,17 +184,20 @@ export async function listChildRuns(db: Db, parentRunId: string): Promise<Run[]>
   );
 }
 
-/** queued → running. Stamps `started_at` once. Null when the run is not queued or running. */
+/** queued → running. Sets the first start time and fingerprint. Null for a terminal run. */
 export function markRunRunning(
   db: Db,
   id: string,
-  opts: { pid?: number | null } = {},
+  opts: { pid?: number | null; agentVersionHash?: string } = {},
 ): Promise<Run | null> {
   const at = stamp(db.kind);
   const pid = opts.pid !== undefined ? sql`, pid = ${opts.pid}` : sql``;
+  const version = opts.agentVersionHash === undefined
+    ? sql``
+    : sql`, agent_version_hash = coalesce(agent_version_hash, ${opts.agentVersionHash})`;
   return updateOne(
     db,
-    sql`UPDATE runs SET status = 'running', started_at = coalesce(started_at, ${at})${pid},
+    sql`UPDATE runs SET status = 'running', started_at = coalesce(started_at, ${at})${pid}${version},
       updated_at = ${at}
     WHERE id = ${id} AND ${IS_ACTIVE}
     RETURNING *`,

@@ -284,6 +284,8 @@ export interface Run {
   memoryFiles: number | null;
   /** The commit that undid this run's memory change, once the owner undid it. */
   memoryUndoSha: string | null;
+  /** Fingerprint of the agent instructions and skills dispatched for this run. */
+  agentVersionHash: string | null;
   startedAt: Date | null;
   finishedAt: Date | null;
   createdAt: Date;
@@ -326,6 +328,7 @@ export function runRow(r: Row, d: Dialect): Run {
     memoryDir: strN(r.memory_dir),
     memoryFiles: numN(r.memory_files),
     memoryUndoSha: strN(r.memory_undo_sha),
+    agentVersionHash: strN(r.agent_version_hash),
     startedAt: tsN.dec(r.started_at, d),
     finishedAt: tsN.dec(r.finished_at, d),
     createdAt: ts.dec(r.created_at, d),

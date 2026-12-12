@@ -328,7 +328,16 @@ export function createRequestOps(
       }
     }
     // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
-    const skills = untrusted ? [] : await listAgentSkills(space, a.agent.id);
+    const skills = untrusted
+      ? []
+      : x.agentVersion?.skills ?? (await listAgentSkills(space, a.agent.id)).map((s) => ({
+          name: s.name,
+          description: s.description,
+          body: s.body,
+          ...(Array.isArray(s.files) && s.files.length > 0
+            ? { files: s.files as { path: string; content: string }[] }
+            : {}),
+        }));
     const mcp = untrusted ? null : x.mcp;
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
     // The space's shared folder: with the agent's own, never without it.
@@ -380,14 +389,7 @@ export function createRequestOps(
       conversationId,
       model: x.model,
       instructions: "",
-      skills: skills.map((s) => ({
-        name: s.name,
-        description: s.description,
-        body: s.body,
-        ...(Array.isArray(s.files) && s.files.length > 0
-          ? { files: s.files as { path: string; content: string }[] }
-          : {}),
-      })),
+      skills,
       mcp,
       permission: untrusted ? untrusted.mode : "edit",
       ...(untrusted ? { profile: "untrusted" as const } : {}),
@@ -583,10 +585,11 @@ export function createRequestOps(
       // Context: what changes per run (the time, the memory index, a carried summary, the
       // record), with the prompt.
       const at = now();
+      const agent = x.agentVersion ? { ...a.agent, instructions: x.agentVersion.instructions } : a.agent;
       req.instructions =
         (untrusted
           ? untrustedInstructions({
-              agent: a.agent,
+              agent,
               ownerName: rt.owner.name,
               mode: untrusted.mode,
               hiddenLine: strippedNotice(untrusted.stripped),
@@ -594,7 +597,7 @@ export function createRequestOps(
           : null) ??
         [
           runInstructions({
-            agent: a.agent,
+            agent,
             ownerName: rt.owner.name,
             session: a.session,
             workspace: x.workdir.workspace,
