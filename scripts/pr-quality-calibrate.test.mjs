@@ -32,7 +32,9 @@ test("requires exactly one complete label for each snapshot", () => {
   assert.throws(() => parseLabels([{ ...rows[0], tests: 5 }], [{ id: "A1" }]));
 });
 
-function runCalibration(t, set, ratings, { swapOrder = true } = {}) {
+const calibrationScript = fileURLToPath(new URL("./pr-quality-calibrate.mjs", import.meta.url));
+
+function runCalibration(t, set, ratings, { swapOrder = true, substituteJudge = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "quality-calibration-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const labels = set.map(({ id }, index) => ({
@@ -46,10 +48,12 @@ function runCalibration(t, set, ratings, { swapOrder = true } = {}) {
     writeFileSync(path.join(dir, name), JSON.stringify(data));
   }
   const judgeSource = `
+      import assert from "node:assert/strict";
       import { readFileSync } from "node:fs";
       const ratings = JSON.parse(readFileSync(process.env.TEST_RATINGS, "utf8"));
       export const loadQualityInput = ({ id }) => id;
-      export const qualityRunner = () => async (id, { swapOrder } = {}) => {
+      export const qualityRunner = () => async (id, { swapOrder, spentMicrousd } = {}) => {
+        assert.equal(spentMicrousd, swapOrder ? 7 : undefined);
         process.stderr.write("stub scored " + id + "\\n");
         const index = ratings.ids.indexOf(id);
         const level = ratings.judge[index];
@@ -64,12 +68,25 @@ function runCalibration(t, set, ratings, { swapOrder = true } = {}) {
         };
       };
   `;
-  const stub = `
+  const preload = `
+    import assert from "node:assert/strict";
+    import { execFileSync } from "node:child_process";
     import { registerHooks } from "node:module";
     const url = ${JSON.stringify("data:text/javascript," + encodeURIComponent(judgeSource))};
+    assert.equal(process.permission.has("child"), false);
+    assert.equal(process.permission.has("net"), false);
+    if (!${substituteJudge}) {
+      assert.throws(() => execFileSync(process.execPath, ["-e", ""]), {
+        code: "ERR_ACCESS_DENIED",
+      });
+      await assert.rejects(fetch("http://127.0.0.1:65534"), (error) =>
+        error.cause?.code === "ERR_ACCESS_DENIED"
+      );
+      process.stderr.write("child process and fetch denied\\n");
+    }
     registerHooks({
       resolve(specifier, context, nextResolve) {
-        if (specifier === "./pr-quality-judge.mjs") {
+        if (${substituteJudge} && specifier === "./pr-quality-judge.mjs") {
           return { shortCircuit: true, url };
         }
         return nextResolve(specifier, context);
@@ -80,12 +97,19 @@ function runCalibration(t, set, ratings, { swapOrder = true } = {}) {
     path.join(dir, "ratings"),
     JSON.stringify({ ...ratings, ids: set.map(({ id }) => id) }),
   );
+  // Keep the real judge module outside the file allowlist even if the import hook misses.
+  const readableFiles = [
+    calibrationScript,
+    ...["set", "labels", "ratings"].map((name) => path.join(dir, name)),
+  ];
   return spawnSync(
     process.execPath,
     [
+      "--permission",
+      ...readableFiles.map((file) => `--allow-fs-read=${file}`),
       "--import",
-      "data:text/javascript," + encodeURIComponent(stub),
-      fileURLToPath(new URL("./pr-quality-calibrate.mjs", import.meta.url)),
+      "data:text/javascript," + encodeURIComponent(preload),
+      calibrationScript,
       "--set",
       path.join(dir, "set"),
       "--labels",
@@ -112,10 +136,31 @@ test("requires order swapping before calling the judge", (t) => {
   assert.match(result.stderr, /--swap-order/);
 });
 
-test("the pinned 10 merged and 5 pre-fix snapshots pass with two swaps but fail with three", (t) => {
-  const set = JSON.parse(
+function pinnedSet() {
+  return JSON.parse(
     readFileSync(new URL("fixtures/quality-calibration-set.json", import.meta.url), "utf8"),
   );
+}
+
+test("a missed judge substitution fails closed", (t) => {
+  const set = pinnedSet();
+  const ratings = set.map((_, index) => (index % 4) + 1);
+  const result = runCalibration(
+    t,
+    set,
+    { human: ratings, judge: ratings, swapped: ratings },
+    { substituteJudge: false },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /child process and fetch denied/);
+  assert.match(result.stderr, /ERR_ACCESS_DENIED/);
+  assert.match(result.stderr, /pr-quality-judge\.mjs/);
+  assert.doesNotMatch(result.stderr, /stub scored/);
+});
+
+test("the pinned 10 merged and 5 pre-fix snapshots pass with two swaps but fail with three", (t) => {
+  const set = pinnedSet();
   assert.equal(new Set(set.map(({ id }) => id)).size, 15);
   assert.equal(set.filter(({ kind }) => kind === "merged").length, 10);
   assert.equal(set.filter(({ kind }) => kind === "pre_fix").length, 5);
