@@ -78,6 +78,29 @@
     }
   }
 
+  /* Headings lead, followed by their supporting copy and product examples. */
+  .page:not(.no-motion) [data-seen="false"]:not(.providers, .bar, :focus-within) {
+    opacity: 0.35;
+    transform: translateY(14px);
+  }
+  [data-seen="true"]:not(.providers, .bar) {
+    transition:
+      transform 560ms var(--settle),
+      opacity 360ms ease-out;
+    transition-delay: var(--beat, 0ms);
+  }
+  .block :is(.workspace-demo, .market, .mock-fig, .points, .polvo-site-faq, .closing__copy) {
+    --beat: 80ms;
+  }
+  @media (min-width: 1040px) {
+    .mocks > figure:nth-child(2) {
+      --beat: 140ms;
+    }
+    .mocks > figure:nth-child(3) {
+      --beat: 200ms;
+    }
+  }
+
   /* Leave the names in place and settle just the marks, in reading order. */
   .page:not(.no-motion) .providers[data-seen="false"] .provider-mark {
     opacity: 0.5;

@@ -16,7 +16,6 @@ import {
   YOURS,
 } from "../content";
 import { AppDemo } from "../demo/AppDemo";
-import { useSeen } from "../lib/hooks";
 import { Icon } from "../lib/icons";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
@@ -26,7 +25,6 @@ import { Head, JoinWaitlist } from "./parts";
 
 export function Subscriptions() {
   const copy = SUBSCRIPTIONS;
-  const [ref, seen] = useSeen<HTMLUListElement>();
   return (
     <section id="subscriptions" className="block" aria-labelledby="subscriptions-heading">
       <div className="wrap">
@@ -36,7 +34,7 @@ export function Subscriptions() {
             <strong>{copy.lead}</strong> {copy.body}
           </p>
         </header>
-        <ul ref={ref} className="providers" data-seen={seen}>
+        <ul className="providers">
           {copy.providers.map(({ id, name, access }) => (
             <li key={id}>
               <span aria-hidden="true" className="provider-mark" data-provider={id} />

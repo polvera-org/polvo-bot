@@ -11,7 +11,6 @@ import { Button, Switch } from "@polvo/ui";
 
 import { castColor } from "../cast";
 import { MOCK } from "../content";
-import { useSeen } from "../lib/hooks";
 import { Icon } from "../lib/icons";
 import { Face, MockFigure, MockHead } from "../screen/parts";
 
@@ -100,7 +99,6 @@ export function RoutineMock() {
 
 /** This month's spend, who spent it, and where agents stop. */
 export function BudgetMock() {
-  const [ref, seen] = useSeen<HTMLDivElement>();
   const b = MOCK.budget;
   const month = new Intl.DateTimeFormat("en", { month: "long" }).format(new Date());
   const cents = (amount: string) => Math.round(Number(amount.replace(/[^0-9.]/g, "")) * 100);
@@ -116,7 +114,7 @@ export function BudgetMock() {
           <b>{b.amount}</b>
           <span className="mono">{b.of}</span>
         </p>
-        <div ref={ref} data-seen={seen} className="bar" role="img" aria-label={b.barLabel}>
+        <div className="bar" role="img" aria-label={b.barLabel}>
           {b.who.map((row) => (
             <i
               key={row.who}
