@@ -18,6 +18,13 @@
 .hero__addition {
   color: var(--polvo-diff-add);
 }
+/* Soften the app's diff ink against the light homepage paper. */
+.polvo-home[data-theme="light"] .hero__deletion {
+  color: color-mix(in srgb, var(--polvo-diff-del) 72%, var(--polvo-bg));
+}
+.polvo-home[data-theme="light"] .hero__addition {
+  color: color-mix(in srgb, var(--polvo-diff-add) 72%, var(--polvo-bg));
+}
 .hero__word,
 .hero__addition {
   display: inline-block;
