@@ -1,11 +1,9 @@
 /*
- * The parts the page's own sections share: a link that looks like a button, content that eases in, a section's heading, and the links to the legal
- * pages.
+ * Shared page parts: button links, section headings and legal links.
  */
 import { Fragment, type ReactNode } from "react";
 
 import { JOIN, LEGAL } from "../content";
-import { useSeen } from "../lib/hooks";
 import { waitlistHref } from "../waitlist/capture";
 
 /** A link that looks like the kit's Button: the same classes, on an anchor. */
@@ -39,16 +37,6 @@ export function JoinWaitlist({ section, size = "lg" }: { section: string; size?:
     <LinkButton href={waitlistHref(section)} look="primary" size={size}>
       {JOIN.label}
     </LinkButton>
-  );
-}
-
-/** Content that eases in the first time it comes on screen. Still, and shown, with motion off. */
-export function Reveal({ className, children }: { className?: string; children: ReactNode }) {
-  const [ref, seen] = useSeen<HTMLDivElement>();
-  return (
-    <div ref={ref} className={["reveal", seen && "is-seen", className].filter(Boolean).join(" ")}>
-      {children}
-    </div>
   );
 }
 

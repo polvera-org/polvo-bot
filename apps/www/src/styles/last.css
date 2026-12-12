@@ -10,10 +10,6 @@
   transition: none !important;
   animation: none !important;
 }
-.no-motion .reveal {
-  opacity: 1;
-  transform: none;
-}
 @media (max-width: 380px) {
   .wrap {
     width: calc(100% - 32px);

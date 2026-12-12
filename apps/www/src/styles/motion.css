@@ -1,0 +1,74 @@
+/* Only first paint gets a starting style. Resuming motion never restarts the hero. */
+@media (prefers-reduced-motion: no-preference) {
+  .polvo-home .page {
+    --settle: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .hero__in > *,
+  .hero__demo {
+    transition:
+      transform 560ms var(--settle),
+      opacity 360ms ease-out;
+  }
+  .hero__in .pitch {
+    transition-delay: 55ms;
+  }
+  .hero__in .row {
+    transition-delay: 100ms;
+  }
+  .hero__demo {
+    transition-delay: 140ms;
+    transform-origin: center top;
+  }
+  @starting-style {
+    .hero__in > * {
+      opacity: 0.35;
+      transform: translateY(12px);
+    }
+    .hero__demo {
+      opacity: 0.45;
+      transform: translateY(18px) scale(0.99);
+    }
+  }
+
+  /* Leave the names in place and settle just the marks, in reading order. */
+  .page:not(.no-motion) .providers[data-seen="false"] .provider-mark {
+    opacity: 0.5;
+    transform: translateY(16px) scale(0.9);
+  }
+  .providers[data-seen="true"] .provider-mark {
+    transition:
+      transform 520ms var(--settle),
+      opacity 320ms ease-out;
+    transition-delay: var(--beat, 0ms);
+  }
+  .providers li:nth-child(2) {
+    --beat: 45ms;
+  }
+  .providers li:nth-child(3) {
+    --beat: 90ms;
+  }
+  .providers li:nth-child(4) {
+    --beat: 135ms;
+  }
+  .providers li:nth-child(5) {
+    --beat: 180ms;
+  }
+
+  /* Wipe the track colour away without changing the widths of the spend segments. */
+  .budget .bar {
+    position: relative;
+  }
+  .budget .bar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: inherit;
+    transform: translateX(100%);
+  }
+  .page:not(.no-motion) .budget .bar[data-seen="false"]::after {
+    transform: none;
+  }
+  .budget .bar[data-seen="true"]::after {
+    transition: transform 850ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
