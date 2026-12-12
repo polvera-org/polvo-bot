@@ -1,9 +1,12 @@
 # Design system: direction A
 
-The app (`apps/web`) and the landing page (`apps/www`) share one look and one source, the kit in
-`packages/ui`. The authority is [packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md); the tokens are
-described in [packages/ui/src/theme/README.md](../packages/ui/src/theme/README.md). This page is the
-short version.
+This page summarises the current app kit in `packages/ui`. See
+[packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md) and the
+[theme tokens](../packages/ui/src/theme/README.md) for details.
+
+The landing page and waitlist opt into a separate theme. Open the
+[landing design system](landing-design-system.html) locally in a browser for the visual
+reference and recommendations for future app work.
 
 ## The rules
 
