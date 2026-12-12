@@ -48,7 +48,9 @@ describe("landing page", () => {
   it("keeps decisions free of decorative characters and explains isolation", () => {
     const { container } = render(<App />);
     expect(
-      container.querySelector("#ok .polvo-agent-character, #bill .polvo-agent-character"),
+      container.querySelector(
+        "#ok .block-head .polvo-agent-character, #bill .block-head .polvo-agent-character, .says",
+      ),
     ).toBeNull();
     expect(screen.getByText(/On supported servers, Sandcrab/)).toBeVisible();
     for (const section of [content.OK, content.BILL, content.ROUTINES]) {
@@ -113,11 +115,11 @@ describe("landing page", () => {
       "demo",
       "approval",
       "inbox",
-      "phone",
       "receipt",
       "budget",
       "paused",
       "routine",
+      "phone",
       "onboard",
     ]);
     for (const figure of figures) {

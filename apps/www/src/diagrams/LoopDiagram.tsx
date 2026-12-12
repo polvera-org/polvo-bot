@@ -173,6 +173,7 @@ export function LoopDiagram() {
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label={stage.gate ? stage.label + ". " + stage.text : undefined}
                 aria-pressed={selected === i}
                 onClick={() => select(selected === i ? null : i)}
               >
