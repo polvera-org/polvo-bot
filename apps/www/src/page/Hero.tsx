@@ -7,7 +7,7 @@ import { waitlistHref } from "../waitlist/capture";
 
 import { LinkButton } from "./parts";
 
-export function Hero() {
+export function Hero({ onToggleMotion }: { onToggleMotion: () => void }) {
   return (
     <section id="top" className="hero" aria-labelledby="hero-heading">
       <div className="wrap hero__in">
@@ -23,7 +23,7 @@ export function Hero() {
         </div>
       </div>
       <div className="wrap hero__demo">
-        <WorkBoard />
+        <WorkBoard onToggleMotion={onToggleMotion} />
       </div>
     </section>
   );

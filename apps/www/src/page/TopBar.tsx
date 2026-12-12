@@ -1,7 +1,7 @@
 import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
 import { IconButton, Popover, PolvoIcon, PolvoWordmark } from "@polvo/ui";
 
-import { CONTROLS, NAV_LINKS } from "../content";
+import { CONTROLS, NAV_LINKS, REPOSITORY } from "../content";
 import { Icon } from "../lib/icons";
 import type { PageTheme } from "../lib/theme";
 
@@ -11,13 +11,9 @@ import { ThemeToggle } from "./ThemeToggle";
 export function TopBar({
   theme,
   onTheme,
-  playing,
-  onPlaying,
 }: {
   theme: PageTheme;
   onTheme: (theme: PageTheme) => void;
-  playing: boolean;
-  onPlaying: (playing: boolean) => void;
 }) {
   return (
     <header className="top">
@@ -33,12 +29,9 @@ export function TopBar({
         ))}
       </nav>
       <div className="top__tools">
-        <IconButton
-          size="sm"
-          aria-label={playing ? CONTROLS.pause : CONTROLS.play}
-          icon={<Icon name={playing ? "pause" : "play"} size={16} weight="fill" />}
-          onClick={() => onPlaying(!playing)}
-        />
+        <a className="top__github" href={REPOSITORY.href} aria-label={REPOSITORY.label}>
+          <Icon name="github" size={22} weight="fill" />
+        </a>
         <ThemeToggle theme={theme} onChange={onTheme} />
         <span className="top__open">
           <JoinWaitlist section="top" size="sm" />

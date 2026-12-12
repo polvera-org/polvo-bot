@@ -69,7 +69,10 @@
   font-size: 15px;
   font-weight: 500;
 }
-.dispatch .polvo-button {
+.dispatch-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -244,7 +247,7 @@
   .dispatch p {
     font-size: 14px;
   }
-  .dispatch .polvo-button {
+  .dispatch-tools {
     grid-column: 2;
     grid-row: 1;
   }

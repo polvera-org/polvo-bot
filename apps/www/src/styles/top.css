@@ -89,3 +89,14 @@
 .mobile-links a:not(.polvo-button):hover {
   background: var(--polvo-surface-2);
 }
+
+.top__github {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+.top__github:hover {
+  background: var(--polvo-surface-2);
+}

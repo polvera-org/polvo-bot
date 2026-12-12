@@ -1,11 +1,10 @@
 /*
- * The parts the page's own sections share: a link that looks like a button, the way into the
- * app, content that eases in, a section's heading, and the links to the legal
+ * The parts the page's own sections share: a link that looks like a button, content that eases in, a section's heading, and the links to the legal
  * pages.
  */
 import { Fragment, type ReactNode } from "react";
 
-import { APP_URL, JOIN, LEGAL, OPEN_APP } from "../content";
+import { JOIN, LEGAL } from "../content";
 import { useSeen } from "../lib/hooks";
 import { waitlistHref } from "../waitlist/capture";
 
@@ -31,14 +30,6 @@ export function LinkButton({
     >
       {children}
     </a>
-  );
-}
-
-export function OpenApp({ size = "lg" }: { size?: "sm" | "lg" }) {
-  return (
-    <LinkButton href={APP_URL} look="primary" size={size}>
-      {OPEN_APP.label}
-    </LinkButton>
   );
 }
 

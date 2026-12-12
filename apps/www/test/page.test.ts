@@ -53,10 +53,9 @@ describe("what the page says about itself", () => {
   it("does not put the app, or anything an agent publishes, on polvo.work", () => {
     /* the domain is the product's home; your polvo runs on your own computer */
     expect(words.split(content.DOMAIN)).toHaveLength(2);
-    expect(content.APP_URL).not.toContain(content.DOMAIN);
     expect(content.DEMO.approval.summary).toContain("visible only to you");
     expect(words).not.toMatch(/app store listing|sign up|our servers|our cloud/i);
-    expect(content.YOURS.lede).toContain("Self-host today; managed hosting is coming.");
+    expect(content.YOURS.lede).toContain("open source under the GNU AGPLv3");
     expect(words).not.toMatch(/no hosted (version|service)/i);
   });
 
@@ -79,7 +78,5 @@ describe("what the page says about itself", () => {
     expect(soon).toEqual(["Google Workspace"]);
     expect(content.CONNECTIONS.items.map((item) => item.name)).toContain("Slack");
     expect(content.CONNECTIONS.items[0]!.name).toBe("Slack");
-    /* it is also on the list of what it can't do yet */
-    expect(content.LIMITS.items.map((item) => item.title).join(" ")).toContain("Google Workspace");
   });
 });

@@ -172,21 +172,3 @@ export function PausedMock() {
     </MockFigure>
   );
 }
-
-/** The first screen of setup. Polvo says hello; nothing here asks for access. */
-export function OnboardMock() {
-  const o = MOCK.onboard;
-  return (
-    <MockFigure name="onboard" caption={o.caption}>
-      <div className="onb">
-        <Face who="polvo" size={112} expression="hello" />
-        <h4 className="onb__hello">{o.hello}</h4>
-        <p>{o.line}</p>
-        <Button variant="sky" size="lg">
-          {o.go}
-        </Button>
-        <p className="mono onb__time">{o.time}</p>
-      </div>
-    </MockFigure>
-  );
-}

@@ -21,8 +21,6 @@ describe("landing page", () => {
       content.BILL,
       content.YOURS,
       content.ROUTINES,
-      content.START,
-      content.LIMITS,
       content.FAQ_SECTION,
       content.CLOSING,
     ]) {
@@ -63,17 +61,19 @@ describe("landing page", () => {
     }
   });
 
-  it("leaves the page only for the app, the waitlist and the legal pages, and has no form", () => {
+  it("leaves the page only for GitHub, the waitlist and the legal pages, and has no form", () => {
     const { container } = render(<App />);
     const outbound = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
       (a) => !a.getAttribute("href")!.startsWith("#"),
     );
-    const app = outbound.filter((a) => a.getAttribute("href") === content.APP_URL);
+    const repo = outbound.filter(
+      (a) => a.getAttribute("href") === "https://github.com/polvera-org/polvo-bot",
+    );
     const join = outbound.filter((a) => a.getAttribute("href")!.startsWith("/waitlist?from="));
     const legal = outbound.filter((a) =>
       Object.hasOwn(content.LEGAL.pages, a.getAttribute("href")!),
     );
-    expect(app.length + join.length + legal.length).toBe(outbound.length);
+    expect(repo.length + join.length + legal.length).toBe(outbound.length);
     /* the footer links the Terms and the Privacy Policy, by path, in this tab */
     expect(legal.map((a) => a.getAttribute("href"))).toEqual(["/terms", "/privacy"]);
     for (const a of legal) {
@@ -81,11 +81,11 @@ describe("landing page", () => {
       expect(a).not.toHaveAttribute("target");
       expect(a).toHaveTextContent(content.LEGAL.pages[a.getAttribute("href")!]!);
     }
-    expect(app.length).toBeGreaterThanOrEqual(1);
-    for (const a of app) {
-      expect(a).toHaveAttribute("rel", "noopener noreferrer");
-      expect(a).toHaveTextContent(content.OPEN_APP.label);
-    }
+    expect(repo).toHaveLength(2);
+    expect(repo[0]?.closest(".top")).not.toBeNull();
+    expect(repo[1]?.closest("#yours")).not.toBeNull();
+    for (const link of repo) expect(link).toHaveAccessibleName(content.REPOSITORY.label);
+    expect(container.querySelector("#start, #limits")).toBeNull();
     /* the hero, the top bar and the closing each say where the visitor came from */
     expect(join.map((a) => a.getAttribute("href")).sort()).toEqual([
       "/waitlist?from=closing",
@@ -113,7 +113,6 @@ describe("landing page", () => {
       "paused",
       "routine",
       "phone",
-      "onboard",
     ]);
     for (const figure of figures) {
       /* the first fold can be used: its places and chats open, and what you type into stays a picture */
@@ -179,10 +178,16 @@ describe("landing page", () => {
     const { container } = render(<App />);
     const page = container.querySelector(".page")!;
     expect(page).not.toHaveClass("no-motion");
+    expect(
+      screen.getByRole("button", { name: content.CONTROLS.pause }).closest("#board"),
+    ).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.pause }));
     expect(page).toHaveClass("no-motion");
     fireEvent.click(screen.getByRole("button", { name: content.CONTROLS.play }));
     expect(page).not.toHaveClass("no-motion");
+    expect(
+      screen.getByRole("button", { name: content.CONTROLS.pause }).closest("#board"),
+    ).not.toBeNull();
   });
 
   it("answers the questions it lists", () => {
@@ -191,13 +196,6 @@ describe("landing page", () => {
       expect(screen.getByText(item.question)).toBeInTheDocument();
     }
     expect(container.querySelectorAll("details").length).toBe(content.FAQ_SECTION.items.length);
-  });
-
-  it("takes the app's address from the build, without a trailing slash pile-up", () => {
-    expect(content.appUrl(undefined)).toBe("http://localhost:4410/");
-    expect(content.appUrl("")).toBe("http://localhost:4410/");
-    expect(content.appUrl("https://polvo.tailnet.example/")).toBe("https://polvo.tailnet.example/");
-    expect(content.appUrl(" http://192.168.1.20:4410// ")).toBe("http://192.168.1.20:4410/");
   });
 
   it("keeps to the brand's rules that a test can see", () => {

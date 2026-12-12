@@ -1,9 +1,10 @@
-import { AgentCharacter, Button, useCharacterCues, usePolvoMotion } from "@polvo/ui";
+import { AgentCharacter, Button, IconButton, useCharacterCues, usePolvoMotion } from "@polvo/ui";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { CAST_SEEDS } from "../cast";
 import { Character } from "../Character";
-import { BOARD, CONNECTIONS } from "../content";
+import { BOARD, CONNECTIONS, CONTROLS } from "../content";
+import { Icon } from "../lib/icons";
 import { useInView } from "../lib/hooks";
 
 function Ticket({
@@ -31,7 +32,7 @@ function Ticket({
   );
 }
 
-export function WorkBoard() {
+export function WorkBoard({ onToggleMotion }: { onToggleMotion: () => void }) {
   const [ref, visible] = useInView<HTMLDivElement>();
   const motion = usePolvoMotion();
   const [step, setStep] = useState(0);
@@ -80,9 +81,17 @@ export function WorkBoard() {
           </span>
           <p>{BOARD.updates[step]}</p>
         </div>
-        <Button size="sm" variant={step === 3 ? "primary" : "secondary"} onClick={advance}>
-          {BOARD.action[step]}
-        </Button>
+        <div className="dispatch-tools">
+          <IconButton
+            size="sm"
+            aria-label={motion ? CONTROLS.pause : CONTROLS.play}
+            icon={<Icon name={motion ? "pause" : "play"} size={15} weight="fill" />}
+            onClick={onToggleMotion}
+          />
+          <Button size="sm" variant={step === 3 ? "primary" : "secondary"} onClick={advance}>
+            {BOARD.action[step]}
+          </Button>
+        </div>
       </div>
       <div className="lanes">
         {BOARD.columns.map((name, i) => (
