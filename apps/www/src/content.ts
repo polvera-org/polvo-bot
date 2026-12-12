@@ -16,11 +16,14 @@ export const REPOSITORY = {
   label: "View polvo on GitHub",
 } as const;
 
+// Enable the section and both navigation links together once the FAQ is ready.
+export const SHOW_FAQ = false;
+
 export const NAV_LINKS = [
   { label: "Product", href: "#board" },
   { label: "Subscriptions", href: "#subscriptions" },
   { label: "How it works", href: "#loop" },
-  { label: "FAQ", href: "#faq" },
+  ...(SHOW_FAQ ? [{ label: "FAQ", href: "#faq" }] : []),
 ] as const;
 
 export const HERO = {

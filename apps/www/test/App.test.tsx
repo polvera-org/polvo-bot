@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { App } from "../src/App";
 import * as content from "../src/content";
+import { Questions } from "../src/page/sections";
 
 import { scene } from "./scenes";
 
@@ -23,7 +24,6 @@ describe("landing page", () => {
       content.BILL,
       content.YOURS,
       content.ROUTINES,
-      content.FAQ_SECTION,
       content.CLOSING,
     ]) {
       expect(screen.getByRole("heading", { level: 2, name: section.heading })).toBeInTheDocument();
@@ -192,8 +192,14 @@ describe("landing page", () => {
     ).not.toBeNull();
   });
 
-  it("answers the questions it lists", () => {
+  it("keeps the FAQ and its navigation link in sync", () => {
     const { container } = render(<App />);
+    expect(!!container.querySelector('a[href="#faq"]')).toBe(content.SHOW_FAQ);
+    expect(!!container.querySelector("#faq")).toBe(content.SHOW_FAQ);
+  });
+
+  it("answers the questions it lists", () => {
+    const { container } = render(<Questions />);
     for (const item of content.FAQ_SECTION.items) {
       expect(screen.getByText(item.question)).toBeInTheDocument();
     }
