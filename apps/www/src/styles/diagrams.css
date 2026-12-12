@@ -275,3 +275,14 @@
   color: var(--polvo-on-lime);
   box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
 }
+.loop__list .polvo-button {
+  font: inherit;
+  letter-spacing: inherit;
+  padding-inline: 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+}
+.loop__list .polvo-button[aria-pressed="true"] {
+  background: var(--polvo-surface-2);
+  color: var(--polvo-text);
+}

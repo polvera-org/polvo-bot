@@ -1,13 +1,10 @@
 /*
  * The parts the page's own sections share: a link that looks like a button, the way into the
- * app, content that eases in, a line Polvo says, a section's heading, and the links to the legal
+ * app, content that eases in, a section's heading, and the links to the legal
  * pages.
  */
-import type { PolvoExpression } from "@polvo/ui";
 import { Fragment, type ReactNode } from "react";
 
-import { CAST_SEEDS } from "../cast";
-import { Character } from "../Character";
 import { APP_URL, JOIN, LEGAL, OPEN_APP } from "../content";
 import { useSeen } from "../lib/hooks";
 import { waitlistHref } from "../waitlist/capture";
@@ -60,29 +57,6 @@ export function Reveal({ className, children }: { className?: string; children: 
   return (
     <div ref={ref} className={["reveal", seen && "is-seen", className].filter(Boolean).join(" ")}>
       {children}
-    </div>
-  );
-}
-
-/** Polvo in one state, with the line it says. The state is in the drawing and in its name. */
-export function Says({
-  state,
-  label,
-  says,
-}: {
-  state: PolvoExpression;
-  label: string;
-  says: string;
-}) {
-  return (
-    <div className="says" data-state={state}>
-      <Character
-        seed={CAST_SEEDS.polvo}
-        size={88}
-        expression={state}
-        label={`Polvo, ${label.toLowerCase()}`}
-      />
-      <p className="says__line">“{says}”</p>
     </div>
   );
 }

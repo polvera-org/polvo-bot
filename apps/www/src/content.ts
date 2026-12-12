@@ -41,7 +41,8 @@ export const NAV_LINKS = [
 
 export const HERO = {
   heading: "Your own team of AI agents.",
-  pitch: "One chat. A team of agents working together in isolated environments, under your control.",
+  pitch:
+    "One chat. A team of agents working together in isolated environments, under your control.",
   secondary: { label: "See how it works", href: "#loop" },
 } as const;
 
@@ -464,10 +465,10 @@ export const ORG_STEPS: readonly { id: OrgStepId; seconds: number }[] = [
 
 export const TEAM = {
   eyebrow: "The team",
-  heading: "You talk to Ori. Ori hands the work to its team.",
+  heading: "One conversation, several specialists.",
   body: [
-    "Behind Ori is a small team, and each agent does one kind of work. Ori works out who should do what, hands each part over, and brings the results back to you.",
-    "Every hand-off is printed in the chat: who was asked, what for, and what came back. You choose who is on the team, and you can chat with any of them directly.",
+    "Tell Ori what you need. Ori assigns each part to a specialist and brings the results back to the same chat.",
+    "See every handoff, change the team or talk directly to any agent.",
   ],
   you: "You",
   lead: "Ori",
@@ -494,14 +495,11 @@ export const TEAM = {
 /* ------------------------------------------------------------------ */
 
 export const OK = {
-  eyebrow: "Your OK",
-  state: "needs" as PolvoExpression,
-  stateLabel: "Needs you",
-  says: "This one is your call.",
-  heading: "Nothing goes out without your OK.",
+  eyebrow: "Approvals",
+  heading: "You decide what goes out.",
   body: [
-    "Publishing a page, opening a pull request, posting to Slack, running a command you haven't allowed yet: the work waits for you.",
-    "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
+    "Review a page before it goes live, a Slack message before it sends or a command before it runs.",
+    "Each request shows exactly what will happen. If it expires, the action is denied.",
   ],
 } as const;
 
@@ -531,8 +529,8 @@ export const LOOP: {
   stages: readonly LoopStage[];
 } = {
   eyebrow: "How a job runs",
-  heading: "Every job runs the same loop.",
-  lede: "Five steps, and two places where nothing moves until you say yes.",
+  heading: "From a request to a result.",
+  lede: "Review the plan before work starts and the result before it goes live.",
   gateWaiting: "Waiting for you",
   caption:
     "A loop of five steps: research, planning, building, reviewing, learning. You confirm twice: after planning and after reviewing.",
@@ -599,14 +597,11 @@ export const LOOP: {
 /* ------------------------------------------------------------------ */
 
 export const BILL = {
-  eyebrow: "The bill",
-  state: "done" as PolvoExpression,
-  stateLabel: "Done",
-  says: "Done. Here's what it took.",
-  heading: "Done comes with a receipt. At your limit, the work stops.",
+  eyebrow: "Budgets and receipts",
+  heading: "Set limits. See what each job cost.",
   body: [
-    "Every answer, Ori's or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
-    "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. Nothing is lost.",
+    "Set a monthly budget or a limit for one job or agent. At the limit, work pauses and the agent asks you how to proceed.",
+    "Open the receipt under a reply to see each step, its duration and the cost. Estimates are marked.",
   ],
 } as const;
 
@@ -627,10 +622,10 @@ export const PHONE_STEPS: readonly { id: PhoneStepId; seconds: number }[] = [
 
 export const PHONE = {
   eyebrow: "Anywhere",
-  heading: "Your polvo, in your pocket.",
+  heading: "Review work on the go.",
   body: [
-    "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
-    "There is no app store in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
+    "Add the web app to your phone’s home screen to read a reply or approve a request.",
+    "Connect to your installation over your home network or a private tunnel.",
   ],
   mock: {
     title: "Pena",
@@ -676,8 +671,8 @@ export type SkillIcon =
  */
 export const CONNECTIONS = {
   eyebrow: "Connections",
-  heading: "Add what the work needs: apps, agents and skills.",
-  lede: "They are in the app today, under Plugins and Marketplace, unless one says Soon. An app is switched on per space, with your own keys. Anything that sends something outside asks you first.",
+  heading: "Connect the tools you use.",
+  lede: "Choose apps, agents and skills for each space. Use your own keys. Upcoming integrations are marked Soon.",
   soon: "Soon",
   kindLabel: "Kind",
   kinds: [
@@ -892,13 +887,9 @@ export const CONNECTIONS = {
 
 export const ROUTINES = {
   eyebrow: "Automations",
-  state: "talking" as PolvoExpression,
-  stateLabel: "Reporting",
-  says: "Every weekday at eight. No need to ask.",
-  heading: "Some work starts by itself.",
+  heading: "Put recurring work on a schedule.",
   body: [
-    "An automation runs on a schedule, or when you press Run. It reports in your chats like any other work, and it can stop and wait for your OK.",
-    "A few come ready-made. Each one is a switch: on or off.",
+    "Run a task on demand or set a schedule. The result lands in your chat, with the same approval steps as any other job.",
   ],
 } as const;
 
@@ -1046,11 +1037,15 @@ export const MOCK = {
 
 export const YOURS = {
   eyebrow: "Yours",
-  heading: "It runs on your computer, with the AI you already use.",
+  heading: "Your infrastructure. Your AI accounts.",
   lede: "polvo is an app you run yourself. No account on someone else's server. Self-host today; managed hosting is coming.",
   points: [
     {
-      title: "Your computer",
+      title: "Run isolation",
+      text: "Server installs run agents under separate Linux users. On supported servers, Sandcrab can give each run its own sandbox and remove it when the run ends.",
+    },
+    {
+      title: "Your installation",
       text: "The app, your chats and your account live on the machine you run it on.",
     },
     {
@@ -1058,7 +1053,7 @@ export const YOURS = {
       text: "Agents work through a program you already have, like Claude Code or Cursor, signed in as you. polvo only looks for it; it never installs one.",
     },
     {
-      title: "No surprises about where words go",
+      title: "Where your prompts go",
       text: "What you ask an agent is sent to that program's AI service, the same as when you use the program yourself.",
     },
     {
@@ -1070,8 +1065,8 @@ export const YOURS = {
 
 export const START = {
   eyebrow: "Set up",
-  heading: "About a minute to set up.",
-  lede: "Setup is a short conversation, not a form to study.",
+  heading: "Create your first workspace.",
+  lede: "After installation, Ori guides you through setup.",
   steps: [
     "Say who you are. Your account stays on this computer.",
     "Meet your main agent: give it a name, a face, and a way of talking.",
@@ -1083,9 +1078,8 @@ export const START = {
 
 export const LIMITS = {
   eyebrow: "Limits",
-  heading: "What it can't do yet.",
-  lede: "Better you read it here than find out later.",
-  says: "Couldn't do these. Not yet.",
+  heading: "Current limitations.",
+  lede: "What to know before you install.",
   items: [
     {
       title: "One owner.",
@@ -1112,7 +1106,7 @@ export const LIMITS = {
 
 export const FAQ_SECTION = {
   eyebrow: "Questions",
-  heading: "Short answers.",
+  heading: "Frequently asked questions.",
   items: [
     {
       question: "Is polvo a chatbot?",
@@ -1148,9 +1142,8 @@ export const FAQ_SECTION = {
 } as const;
 
 export const CLOSING = {
-  says: "Ready when you are.",
-  heading: "Give Ori a job.",
-  text: "Join the waitlist. We will write when your spot opens.",
+  heading: "Bring your team together.",
+  text: "We’ll email you when your spot opens.",
 } as const;
 
 export const FOOTER = {
@@ -1173,7 +1166,9 @@ export const CONTROLS = {
 
 export const LEGAL = {
   /** Link words for each legal page, by path. */
-  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
+  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<
+    Record<string, string>
+  >,
   home: "polvo. Back to the home page.",
   links: "Terms and privacy",
 } as const;
@@ -1210,7 +1205,8 @@ export const WAITLIST = {
   alreadyJoined: "You're already on the waitlist. We'll be in touch.",
   tooMany: "Too many tries from here. Wait a minute and try again.",
   refused: "We could not save this. Try again later.",
-  expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
+  expired:
+    "That took a while, so the form started over. Your answers are still here: press Continue.",
   /** Link words for the pages a question points at, by path. */
   pages: LEGAL.pages,
   doneSays: "You're on the list.",
