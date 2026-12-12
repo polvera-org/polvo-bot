@@ -109,6 +109,40 @@ export async function childPrEnv(
   return prPushEnv(child.prNumber, read, o.own);
 }
 
+/** The child limit stored on the broker grant. Null when this chat is not a pull-request child. */
+export interface ChildPushGrant {
+  prNumber: number;
+  prBranch: string | null;
+  ownBranches: readonly string[];
+  refused: string | null;
+}
+
+const POLVO_BRANCH = /^polvo\/[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * The same read as `childPrEnv`, as a grant the broker keeps. The run cannot widen it by
+ * unsetting `POLVO_PR_*`. Null when the chat is not a child started for a pull request.
+ */
+export async function childPushGrant(
+  d: PrBranchDeps,
+  space: SpaceRef,
+  o: Parameters<typeof childPrEnv>[2],
+): Promise<ChildPushGrant | null> {
+  const child = o.threadId ? await getChildByThread(space, o.threadId) : null;
+  if (!child || child.prNumber === null) return null;
+  const read = o.folder
+    ? await readPrBranch(d, space, o.folder, child.prNumber)
+    : refused("unreadable", `pull request #${child.prNumber} cannot be read: this chat has no folder.`);
+  const name = read.target.ok ? read.target.branch : read.headRef;
+  const prBranch = name && POLVO_BRANCH.test(name) ? name : null;
+  return {
+    prNumber: child.prNumber,
+    prBranch: read.target.ok ? prBranch : null,
+    ownBranches: [...o.own],
+    refused: read.target.ok ? null : read.target.message,
+  };
+}
+
 /**
  * What `buildRequest` adds to a run's env for the pull request its chat's child was started for:
  * only on the computer's box grant (the only runs with git and the hook), else nothing.

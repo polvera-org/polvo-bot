@@ -377,8 +377,13 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = (req.url ?? "").split("?")[0];
-    if (url === BROKER_PATH && deps.broker) return deps.broker.handle(req, res);
+    const url = (req.url ?? "").split("?")[0] ?? "";
+    // The credential broker: git smart HTTP, gh, and the push check, besides the old helper path.
+    if (
+      deps.broker &&
+      (url === BROKER_PATH || url.startsWith("/broker/") || url.startsWith("/git/"))
+    )
+      return deps.broker.handle(req, res);
     if (url !== "/mcp") return send(res, 404, { error: "not found" });
     if (req.method !== "POST") return send(res, 405, { error: "POST only" });
     const token = BEARER.exec(req.headers.authorization ?? "")?.[1];

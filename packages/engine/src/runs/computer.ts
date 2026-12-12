@@ -243,14 +243,21 @@ export const BROKER_TOKEN_FILE = "broker-token";
  * push credential, else the space's GitHub token (`slot`). A folder with neither gets nothing.
  */
 export function brokerReposOf(
-  folders: readonly (Pick<Workspace, "remoteUrl" | "pushCredentialId"> | null)[],
+  folders: readonly (Pick<Workspace, "remoteUrl" | "pushCredentialId"> & { baseBranch?: string | null } | null)[],
   slot: string | null,
 ): BrokerGrant["repos"][number][] {
   const out: BrokerGrant["repos"][number][] = [];
   for (const w of folders) {
-    const gh = w?.remoteUrl ? parseGithubRemote(w.remoteUrl) : null;
-    const credentialId = w?.pushCredentialId ?? slot;
-    if (gh && credentialId) out.push({ repo: `${gh.owner}/${gh.repo}`, credentialId });
+    if (!w) continue;
+    const gh = w.remoteUrl ? parseGithubRemote(w.remoteUrl) : null;
+    const credentialId = w.pushCredentialId ?? slot;
+    if (gh && credentialId) {
+      out.push({
+        repo: `${gh.owner}/${gh.repo}`,
+        credentialId,
+        ...(w.baseBranch ? { baseBranch: w.baseBranch } : {}),
+      });
+    }
   }
   return out;
 }

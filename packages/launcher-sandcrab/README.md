@@ -25,7 +25,7 @@ const launcher = createSandcrabLauncher({
   programDirs: ["/opt/polvo-harness"],          // read-only in every sandbox
   mountRoots: [                                 // the server config's [[mount_roots]], real paths
     { path: "/var/lib/polvo/checkouts", mode: "rw" },
-    // ...one per data folder: repos, scratch, memory, agent-home, harness-state, runs, untrusted
+    // ...one per data folder: repos, scratch, memory, agent-home, harness-state, runs, untrusted, authority
     { path: "/opt/polvo-harness", mode: "ro" },
   ],
   sandboxUser: "runAs",         // `runAs`: the spec's uid:gid (Docker); `peer`: the server's default

@@ -94,5 +94,9 @@ path = "/var/lib/polvo/untrusted"
 mode = "rw"
 
 [[mount_roots]]
+path = "/var/lib/polvo/authority"
+mode = "rw"
+
+[[mount_roots]]
 path = "/opt/polvo-harness"
 mode = "ro"

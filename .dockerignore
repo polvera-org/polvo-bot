@@ -9,8 +9,8 @@
 #          and @polvo/web, which read turbo.json, tsconfig.base.json and vitest.shared.ts, the
 #          last one imported by apps/web/vite.config.ts)
 #   base   COPY deploy/workspace/polvo.nft, deploy/workspace/entrypoint.sh, and deploy/agent's
-#          gh and agent-browser shims, credential helper, pre-push hook and README (not its
-#          tests); a bind mount of deploy/agent/browser.pin (the browser's versions and sha256s)
+#          gh and agent-browser shims, gh forwarder, credential helper, pre-push hook and README
+#          (not its tests); a bind mount of deploy/agent/browser.pin (the browser's versions and sha256s)
 # Adding a COPY of anything else means adding it here too; the build fails loudly when it is
 # missing.
 
@@ -33,6 +33,7 @@
 !deploy/agent/bin/agent-browser
 !deploy/agent/browser.pin
 !deploy/agent/libexec/git-credential-polvo
+!deploy/agent/libexec/gh-forward.mjs
 !deploy/agent/hooks/pre-push
 !deploy/agent/README.md
 # The Sandcrab SDK tarball that packages/launcher-sandcrab installs from (pnpm install reads it).

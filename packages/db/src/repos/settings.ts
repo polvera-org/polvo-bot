@@ -21,6 +21,8 @@ export interface SpaceSettings {
   mergeMaxFiles: number;
   mergeMaxConflictFiles: number;
   maxChildren: number;
+  /** On unless the owner turns it off. A missing column is read as on. */
+  protectProduction: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -39,6 +41,7 @@ const COLUMNS: Record<keyof SpaceSettingsPatch, string> = {
   mergeMaxFiles: "merge_max_files",
   mergeMaxConflictFiles: "merge_max_conflict_files",
   maxChildren: "max_children",
+  protectProduction: "protect_production",
 };
 
 function toSettings(r: Raw): SpaceSettings {
@@ -56,6 +59,7 @@ function toSettings(r: Raw): SpaceSettings {
     mergeMaxFiles: num(r.merge_max_files),
     mergeMaxConflictFiles: num(r.merge_max_conflict_files),
     maxChildren: num(r.max_children),
+    protectProduction: r.protect_production == null ? true : bool.dec(r.protect_production, "pg"),
     createdAt: at(r.created_at),
     updatedAt: at(r.updated_at),
   };
@@ -80,7 +84,10 @@ export async function updateSpaceSettings(
 ): Promise<SpaceSettings> {
   await getSpaceSettings(db);
   const set: Raw = { updated_at: stamp(db.kind) };
-  for (const [k, col] of Object.entries(COLUMNS)) set[col] = patch[k as keyof SpaceSettingsPatch];
+  for (const [k, col] of Object.entries(COLUMNS)) {
+    const v = patch[k as keyof SpaceSettingsPatch];
+    set[col] = typeof v === "boolean" ? bool.enc(v, db.kind) : v;
+  }
   return toSettings(
     one(
       await db.all(sql`UPDATE space_settings SET ${setList(set)} WHERE id = 1 RETURNING *`),

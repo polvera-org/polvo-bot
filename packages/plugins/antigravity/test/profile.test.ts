@@ -293,7 +293,7 @@ describe("permissions", () => {
     expect(result(events)).toMatchObject({
       ok: true,
       stopReason: "end_turn",
-      text: "Stopped: polvo refused touch denied.txt: Not now.",
+      text: "Stopped: the owner refused touch denied.txt: Not now.",
     });
   });
 

@@ -111,10 +111,12 @@ const REFUSALS_MAX = 100;
 function keepRefusal(
   refusals: Map<string, string>,
   call: { toolCallId: string; toolName: string },
-  { message, rule, matchedText }: Extract<PiDecision, { allow: false }>,
+  decision: Extract<PiDecision, { allow: false }>,
   { log, req, permissions: { permissions, space } }: PiDriverOptions,
 ): void {
-  refusals.set(call.toolCallId, message.slice(0, REASON_MAX));
+  const { message, rule, matchedText } = decision;
+  const who = decision.by === "owner" ? "the owner refused" : "polvo refused";
+  refusals.set(call.toolCallId, `${who} this tool call: ${message}`.slice(0, REASON_MAX));
   // Only a gate that never asks leaves one behind: the oldest go first.
   if (refusals.size > REFUSALS_MAX) refusals.delete(refusals.keys().next().value!);
   log?.info({ runId: req.runId, tool: call.toolName, why: message }, "pi tool call refused");

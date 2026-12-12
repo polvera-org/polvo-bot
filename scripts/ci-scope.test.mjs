@@ -171,6 +171,7 @@ describe("decide: changed packages only", () => {
       "deploy/agent/bin/agent-browser",
       "deploy/agent/bin/gh",
       "deploy/agent/libexec/git-credential-polvo",
+      "deploy/agent/libexec/gh-forward.mjs",
       "deploy/agent/hooks/pre-push",
     ])
       assert.equal(run([f]).isolation, true, f);

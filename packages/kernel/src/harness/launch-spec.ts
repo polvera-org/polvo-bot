@@ -138,6 +138,7 @@ export function launchSpecOf(
       { path: req.home, mode: "rw", role: "home" },
       { path: req.runDir, mode: "rw", role: "run" },
       { path: req.stateDir, mode: "rw", role: "state" },
+      { path: req.authorityDir, mode: "ro", role: "authority" },
       ...(req.mirrorDirs ?? []).map((path): Wanted => ({ path, mode: "ro", role: "mirror" })),
     ]),
     network: runNetworkOf(req, prepared.env),

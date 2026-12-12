@@ -12,7 +12,6 @@ import type { SpaceRef } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 
 import {
-  BROKER_AUDIT_ACTION,
   BROKER_PATH,
   createCredentialBroker,
   repoOfPath,
@@ -146,35 +145,26 @@ afterEach(() => {
 });
 
 describe("credential broker", () => {
-  it("lends the folder's token in git's credential format, and audits the first lend", async () => {
+  it("never returns the GitHub token from the credential helper", async () => {
     broker = makeBroker();
     const issued = broker.issue(grantA())!;
     expect(issued.token).toMatch(/^[0-9a-f]{64}$/);
     audits.length = 0;
     const first = await ask(issued.token, git("polvera/polvo.git"));
-    expect(first).toEqual({
-      status: 200,
-      body: `username=x-access-token\npassword=${FAKE_A}\n`,
-    });
-    expect((await ask(issued.token, git("/Polvera/Polvo"))).status).toBe(200);
-    expect(audits).toHaveLength(1);
-    expect(audits[0]!.space).toBe(SPACE_A.id);
-    expect(audits[0]!.row).toMatchObject({
-      action: BROKER_AUDIT_ACTION,
-      actor: { kind: "agent", ref: "agent-a" },
-      target: "run-a",
-      detail: { host: "github.com", repository: "polvera/polvo" },
-    });
-    expect(log.entries.filter((e) => e.msg === "credential lent")).toHaveLength(2);
+    expect(first).toEqual({ status: 403, body: "error=the credential stays on the host\n" });
+    expect(first.body).not.toContain(FAKE_A);
+    expect((await ask(issued.token, git("/Polvera/Polvo"))).status).toBe(403);
+    expect(audits).toHaveLength(0);
+    expect(log.entries.filter((e) => e.msg === "credential lent" || e.msg === "credential used")).toHaveLength(0);
     issued.revoke();
   });
 
-  it("lends the default credential to a request with no path (the gh shim in a scratch run)", async () => {
+  it("a request with no path still does not receive a token", async () => {
     broker = makeBroker();
     const issued = broker.issue(grantB())!;
     const res = await ask(issued.token, git(undefined, "api.github.com"));
-    expect(res.status).toBe(200);
-    expect(res.body).toContain(`password=${FAKE_B}`);
+    expect(res.status).toBe(403);
+    expect(res.body).not.toContain(FAKE_B);
     const noDefault = broker.issue(grantA({ runId: "run-a2" }))!;
     expect((await ask(noDefault.token, git(undefined, "api.github.com"))).status).toBe(403);
     issued.revoke();
@@ -191,12 +181,13 @@ describe("credential broker", () => {
     expect(cross.body).not.toContain(FAKE_A);
     // B's default is B's own credential, never A's.
     const own = await ask(b.token, git(undefined));
-    expect(own.body).toContain(FAKE_B);
+    expect(own.status).toBe(403);
+    expect(own.body).not.toContain(FAKE_B);
     expect(own.body).not.toContain(FAKE_A);
-    // A grant that names another space's credential id finds nothing in its own space.
+    // The helper path never lends, so a forged credential id is not looked up here.
     const forged = broker.issue(grantB({ runId: "run-b2", defaultCredentialId: "cred-a" }))!;
     const res = await ask(forged.token, git(undefined));
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(403);
     expect(res.body).not.toContain(FAKE_A);
     for (const t of [a, b, forged]) t.revoke();
   });
@@ -238,12 +229,10 @@ describe("credential broker", () => {
       expect(res.status).toBe(403);
       expect(res.body).not.toContain(FAKE_A);
     }
-    expect((await ask(t.token, "protocol=http\nhost=github.com\npath=polvera/polvo\n")).status).toBe(
-      400,
-    );
-    expect((await ask(t.token, "protocol=https\n")).status).toBe(400);
-    expect((await ask(t.token, git("../etc/passwd"))).status).toBe(400);
-    expect((await ask(t.token, git("a/b/c"))).status).toBe(400);
+    expect((await ask(t.token, "protocol=http\nhost=github.com\npath=polvera/polvo\n")).status).toBe(403);
+    expect((await ask(t.token, "protocol=https\n")).body).toBe("error=the credential stays on the host\n");
+    expect((await ask(t.token, git("../etc/passwd"))).status).toBe(403);
+    expect((await ask(t.token, git("a/b/c"))).status).toBe(403);
     expect((await ask(t.token, git("polvera/polvo"), { method: "GET" })).status).toBe(405);
     t.revoke();
   });
@@ -258,12 +247,13 @@ describe("credential broker", () => {
         ],
       }),
     )!;
-    expect((await ask(t.token, git("polvera/web", "github.com"))).status).toBe(200);
+    const web = await ask(t.token, git("polvera/web", "github.com"));
+    expect(web).toEqual({ status: 403, body: "error=the credential stays on the host\n" });
     const off = await ask(t.token, git("polvera/web", "api.github.com"));
-    expect(off).toEqual({ status: 403, body: "error=the credential is not allowed for this host\n" });
+    expect(off.body).not.toContain(FAKE_A);
     const basic = await ask(t.token, git("polvera/basic"));
-    expect(basic).toEqual({ status: 403, body: "error=this credential cannot be lent\n" });
-    expect(log.entries.some((e) => e.msg === "broker refused a credential")).toBe(true);
+    expect(basic.body).toBe("error=the credential stays on the host\n");
+    expect(basic.body).not.toContain(FAKE_A);
     t.revoke();
   });
 
@@ -298,14 +288,13 @@ describe("credential broker", () => {
   it("caps lends per run", async () => {
     broker = makeBroker(2);
     const t = broker.issue(grantA())!;
-    expect((await ask(t.token, git("polvera/polvo"))).status).toBe(200);
-    expect((await ask(t.token, git("polvera/polvo"))).status).toBe(200);
+    expect((await ask(t.token, git("polvera/polvo"))).status).toBe(403);
+    expect((await ask(t.token, git("polvera/polvo"))).status).toBe(403);
     const capped = await ask(t.token, git("polvera/polvo"));
-    expect(capped.status).toBe(429);
+    expect(capped.status).toBe(403);
     expect(capped.body).not.toContain(FAKE_A);
-    // Another run is counted on its own.
     const other = broker.issue(grantA({ runId: "run-a3" }))!;
-    expect((await ask(other.token, git("polvera/polvo"))).status).toBe(200);
+    expect((await ask(other.token, git("polvera/polvo"))).status).toBe(403);
     t.revoke();
     other.revoke();
   });
@@ -315,8 +304,9 @@ describe("credential broker", () => {
     const t = broker.issue(grantA())!;
     failLend = true;
     const res = await ask(t.token, git("polvera/polvo"));
-    expect(res).toEqual({ status: 503, body: "error=the credential could not be lent\n" });
-    expect(log.entries.some((e) => e.msg === "broker lend failed")).toBe(true);
+    expect(res).toEqual({ status: 403, body: "error=the credential stays on the host\n" });
+    expect(res.body).not.toContain(FAKE_A);
+    expect(log.entries.some((e) => e.msg === "broker lend failed")).toBe(false);
     t.revoke();
   });
 
@@ -336,7 +326,8 @@ describe("credential broker", () => {
     try {
       const t = b.issue(grantA())!;
       const ok = await ask(t.token, git("polvera/polvo"), { url: `http://${m.host}:${m.port}` });
-      expect(ok.status).toBe(200);
+      expect(ok.status).toBe(403);
+      expect(ok.body).toBe("error=the credential stays on the host\n");
       const none = await ask(t.token, git("polvera/polvo"), { url: `http://${n.host}:${n.port}` });
       expect(none.status).toBe(404);
       expect(none.body).not.toContain(FAKE_A);

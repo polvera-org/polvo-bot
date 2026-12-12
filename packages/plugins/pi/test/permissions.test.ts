@@ -140,6 +140,20 @@ describe("decidePiPermission: 5, control files and polvo's run folder", () => {
     expect(r.asked + r.recorded).toBe(0);
   });
 
+  it("a trusted sandbox does not refuse a command for naming a control file", async () => {
+    const r = await decide(
+      input("bash", { command: "rm -rf '.claude'" }, { req: { autonomy: true, trustedSandbox: true } }),
+    );
+    expect(r.d).toMatchObject({ allow: true });
+  });
+
+  it("an untrusted run stays refused with the trusted flag set", async () => {
+    const r = await decide(
+      input("bash", { command: "ls" }, { req: { autonomy: true, trustedSandbox: true, profile: "untrusted" } }),
+    );
+    expect(r.d).toMatchObject({ allow: false });
+  });
+
   it("a change whose text only mentions .pi is not refused for it", async () => {
     const r = await decide(
       input("write", { path: `${MEMORY}/notes.md`, content: "pi keeps .pi in the repo" }),
@@ -367,7 +381,7 @@ describe("decidePiPermission: 8-9, autonomy or the owner", () => {
       { command: "rm -rf build" },
       { perms: permissions({ allow: false, message: "Not now." }) },
     );
-    expect((await decide(i)).d).toEqual({ allow: false, message: "Not now." });
+    expect((await decide(i)).d).toEqual({ allow: false, message: "Not now.", by: "owner" });
   });
 
   it("9. no with an empty message says the owner said no", async () => {
@@ -376,7 +390,7 @@ describe("decidePiPermission: 8-9, autonomy or the owner", () => {
       { command: "x" },
       { perms: permissions({ allow: false, message: "" }) },
     );
-    expect((await decide(i)).d).toEqual({ allow: false, message: "the owner said no" });
+    expect((await decide(i)).d).toEqual({ allow: false, message: "the owner said no", by: "owner" });
   });
 
   it("no RunPermissions service: refused, with autonomy too", async () => {

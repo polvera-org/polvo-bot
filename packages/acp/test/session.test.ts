@@ -511,7 +511,7 @@ describe("the end of a turn", () => {
     expect(last(events)).toEqual({
       kind: "result",
       ok: true,
-      text: "Stopped: polvo refused touch x: Not now.",
+      text: "Stopped: the owner refused touch x: Not now.",
       stopReason: stop,
       numTurns: 1,
     });

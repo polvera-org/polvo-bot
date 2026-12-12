@@ -57,7 +57,7 @@ depth.
 | **Forks.** Skipped by the trigger unless its `forks` setting is `review` (the default `skip` holds for a trigger saved before it); then reviewed only, under a daily cap of their own (`forkReviewsPerDay`, default 3, `gh_daily.fork_reviews`) that never takes from the owner's. Refused twice in the fix flow, and their checks never run | `trigger.ts`, `review.ts`, `fix.ts` | Running a stranger's code with the bot's push rights; outsiders using up the owner's reviews |
 | **Outsiders' comments.** The review prompt carries only comments by the pull request's author, the bot's account, the accounts in "Who may answer" (by id), and accounts whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`; a comment without it is left out. Branch names are in the same data block. With "Who may answer" empty, a question's answer reads only the resolver's (GitHub's own gate decides who may resolve), the pull request author's (by id) and such comments | `packages/plugins/github/src/review.ts` (`discussionOf`), `questions.ts` (`answerOf`), `common.ts` (`isInsider`) | A stranger's comment steering a finding, or becoming the owner's decision a fix follows |
 | **Loop guard.** A head is Polvo's own only if the bot account wrote it **and** its `Auto-Run:` trailer carries an HMAC only this install can make (key derived from `CREDENTIALS_MASTER_KEY`, per space). The old trailer name, `Polvo-Run:`, is still read: the HMAC does not cover the name, so fix commits made before the rename still count. `polvo/fix-*` heads (and `agent/fix-*`, the name before) are skipped. Escalation comments are matched by the bot's id and marker | `packages/plugins/github/src/mark.ts`, `trigger.ts`, `escalate.ts` | Endless self-review; anyone skipping review by typing a trailer; the owner's own commits being silenced (R-05, R-10) |
-| **The GitHub token stays host-side** for untrusted runs, sandbox slots and standard runs. A computer run can obtain it through the broker ([The agent's computer](#the-github-token-sealed-lent-per-command)). Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. Used only by the host's API client and by git at command scope. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts` | The token in a checkout, env, prompt or on a redirected host |
+| **The GitHub token stays host-side** for untrusted runs, sandbox slots, standard runs and computer runs. A computer run uses it through the host broker ([The agent's computer](#the-github-token-stays-on-the-host)); the token does not enter the run. Stored encrypted with `allowedHosts` of GitHub's hosts plus the configured bases; the plugin's client refuses any other host. `POLVO_GITHUB_API_BASE` and `POLVO_GITHUB_GIT_BASE` are host env, never settings | `packages/plugins/github/src/env.ts`, `api.ts`, `scope.ts`, `packages/engine/src/computer/broker.ts` | The token in a checkout, env, prompt, tool answer or on a redirected host |
 | **Loopback http only for a fake GitHub,** and only when `POLVO_GITHUB_GIT_BASE` is itself loopback http and `NODE_ENV` is not `production` (the image sets `production`) | `packages/workspaces/src/remote.ts` | Clear-text git in production |
 | **Caps and pause.** Per-repo daily caps and per-PR caps, checked and counted in one transaction, with schema ceilings; a per-tick limit on new PRs; global and per-repo pause checked at every tick and every node | `packages/shared/src/github.ts`, `trigger.ts`, `review.ts`, `fix.ts` | Cost and noise from a burst of PRs |
 | **Consent cannot be manufactured.** Bundle and instance installs land switched off, and no agent tool creates or enables an automation | `packages/automations/src/service/installs.ts`, `service/instances.ts` | An agent turning on posting by itself |
@@ -175,8 +175,8 @@ editor say the same.
 
 Two things are not grants. A harness plugin's own key (Claude Code, Cursor and the others) is the
 plugin's, whoever is ticked; [the model proxy](#s-01-the-model-proxy) says how it reaches a run. The
-GitHub token of a computer run is lent one command at a time by
-[the broker](#the-github-token-sealed-lent-per-command). A key saved for any other website has no
+GitHub token of a computer run stays on the host and is used there by
+[the broker](#the-github-token-stays-on-the-host). A key saved for any other website has no
 tool that uses it yet, so ticking agents for it gives them nothing (#383).
 
 ### The credential proxy: an inference key used, never held
@@ -517,7 +517,9 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
 1. **The instance switch:** `POLVO_COMPUTER=on` in `polvo.env`. Only `on` counts; unset, empty,
    `off` or a typo leave it off.
 2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`). `sandcrab` counts
-   as `users` here; a computer run in a Sandcrab sandbox has not been tried.
+   as `users` here. A trusted Sandcrab run also skips the checks that read a command's text, and
+   only when it is autonomous, not untrusted, not a summary, not read-only, and has at most three
+   extra folders. That skip has not been tried in a live sandbox.
 3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
    a hand-over).
 4. **Work without asking** said yes for this run: the agent's own switch (or its plugin's
@@ -574,31 +576,50 @@ A probe that times out or did not run is a failure. `polvo verify` prints them i
 computer" group ([deploy/workspace/README.md](../deploy/workspace/README.md#check-the-walls)), and
 **Settings › Security** shows the same lines.
 
-### The GitHub token: sealed, lent per command
+### The GitHub token stays on the host
 
 - **Stored** as before: the GitHub plugin's `token` slot, encrypted with `CREDENTIALS_MASTER_KEY`.
   One token serves reviews and computer runs.
-- **Lent by a broker**, `POST /broker/git-credential` on the tool proxy's loopback listener
-  (`packages/engine/src/computer/broker.ts`). A run with the token grant gets a random broker
-  token (64 hex) in `<run folder>/broker-token`, mode 0600, owned by the run user, revoked when
-  the run's network closes. The env names only `POLVO_BROKER_URL` and `POLVO_BROKER_TOKEN_FILE`.
-- **git** asks through `/opt/polvo/agent/libexec/git-credential-polvo`, set as the only credential
-  helper at command scope (a helper in the agent's own `~/.gitconfig` is cleared first). It answers
-  `get` only; `store` and `erase` do nothing, so git never writes the token.
-- **gh** is the shim at `/opt/polvo/agent/bin/gh`, first on PATH. It asks the broker, then runs
-  the real gh (`libexec/gh`, pinned by version and sha256) with `GH_TOKEN` set for that one
-  process. `env` in the agent's shell shows no token.
-- **What the broker checks:** a live bearer, compared in constant time; host `github.com` or
-  `api.github.com`; the credential's own `allowedHosts`; a repository that is the remote of one of
-  the run's folders (no path: the space's default credential, for gh); never a `basic` credential;
-  a body under 4 KiB that arrives within 5 s; at most 600 lends per run. Another space's token, a
-  revoked one and an untrusted run all get nothing.
-- **Logged:** every lend as a log line (run, host, repository), and the first of each host and
+- **A broker token, not the GitHub token.** A run with the grant gets a random broker token (64
+  hex) in `<run folder>/broker-token`, mode 0600, owned by the run user, revoked when the run's
+  network closes. The env names only `POLVO_BROKER_URL` and `POLVO_BROKER_TOKEN_FILE`.
+  `POST /broker/git-credential` answers 403. It does not return a password.
+- **git** is rewritten to a loopback proxy, `http://127.0.0.1:<tool proxy>/git/github.com/…`. The
+  helper (`/opt/polvo/agent/libexec/git-credential-polvo`) prints the broker token only when the
+  host is `127.0.0.1` or `localhost`. For `github.com` it prints nothing. `store` and `erase` do
+  nothing. The proxy checks the broker token, lends the GitHub token inside the API process,
+  forwards smart HTTP to `https://github.com`, and replaces the token in the answer with the same
+  number of asterisks. It does not follow redirects.
+- **gh** is `/opt/polvo/agent/bin/gh`, first on PATH. It posts the arguments to `POST /broker/gh`.
+  The host runs the real gh (`libexec/gh`) as the API's user, with `GH_TOKEN` set only in that
+  child, in a temporary folder that is removed when the command ends. It never runs in the run's
+  checkout, whose `.git` the agent writes: that folder holds a `.git` the host writes, naming only
+  one of the grant's repositories and the branch the shim read from the checkout's HEAD (checked
+  first), and `gh pr create` gets that branch as `--head` when it names none. A file named in
+  `--body-file`, `-F field=@file` or `--input` is read by the shim, as the run user, and sent as
+  text. The answer is redacted before it is sent back. If the binary is missing, the broker says
+  so and does not lend the token.
+- **What the broker checks before it lends:** a live bearer, compared in constant time; host
+  `github.com`; the credential's own `allowedHosts`; a repository that is one of the run's
+  folders (gh uses the space's default credential); never a `basic` credential; at most 600 uses
+  per run. A receive-pack is read as pkt-lines first, and one it cannot read is refused in both
+  switch positions. Another space's token, a revoked one and an untrusted run get nothing.
+- **Production branches.** The space setting Protect production branches is on unless the owner
+  turns it off (Settings, Security). The broker reads it on each push and each `gh` command. On:
+  a push to `main`, `master`, `dev`, `develop`, `development`, each folder's base branch, or a
+  name in the host's `POLVO_PROTECTED_BRANCHES`, and `gh pr merge` are refused with a reason. So
+  is a `gh api` write that merges or lands on one of those branches: a pull request merge,
+  `merges`, `merge-upstream`, a `contents` write (one naming no branch counts as the default), a
+  ref write, and the GraphQL mutations that merge or write a branch. Off: the same action is sent
+  when the key and GitHub allow it. Tags, deletes of a branch polvo did not make, repository
+  admin, secrets, variables, workflows and `gh auth token` stay refused in both positions. A
+  child started for one pull request may push, or write through `gh api`, only that branch and
+  its own, and does not merge, in both positions.
+- **Logged:** each use as a log line (run, host, repository), and the first of each host and
   repository in a run as an audit row `computer.credential`. Never a header, body or token.
 
-What does **not** stop it: code that runs inside a computer run with the token grant (an install
-script, a test, a tool the agent downloaded) can ask the helper just as git does, and get the
-token. That is the model: the box holds the agent's own credential. See
+The helper does not hand the GitHub token to the run. A command in the run can still ask the
+proxy to fetch or push a repository the grant names, inside the rules above. See
 [What it can still do](#what-a-computer-run-can-still-do).
 
 ### The network and its log
@@ -637,48 +658,57 @@ closed at the caller's end. The run user's sweep stays the backstop, for example
 gone, when no process of the session still has the run's socket dir in its environment, or when the
 engine stopped mid-run.
 
-### The rules layer is guidance, not a wall
+### Ref names are the broker's; content checks stay in the hook
 
-Two root-owned pieces in `/opt/polvo/agent` ([deploy/agent/README.md](../deploy/agent/README.md))
-keep a well-meaning agent on its side of the line. **They are not a security control.** An agent
-can skip them with `git push --no-verify`, by clearing the env, or by calling the real binary.
+The broker is the wall for which refs a push may update and which `gh` commands run. It does not
+read the pack. `git push --no-verify` skips the hook. It does not skip the broker: the proxy reads
+the receive-pack commands again.
 
-- **The pre-push hook** (`core.hooksPath` from the env, so a repository's config cannot turn it
-  off) refuses a push to `main`, `master`, `dev`, `develop`, `development`, the folder's base
-  branch, the remote's default branch and any branch listed in `POLVO_PROTECTED_BRANCHES` (spaces,
-  commas or newlines; it adds, never removes); a delete or rewrite of a branch not under `polvo/`
-  or `agent/`; for a child the lead started for a pull request (`spawn` with `pr`, independent children only), any branch but
-  that pull request's head (a `polvo/*` branch of the folder's own repository, open when the run
-  started) and its own, and on that head a delete, a force push, a push that is not a
-  fast-forward (rebase onto it) or a merge commit among the new commits (the engine reads the pull
-  request at each of the child's runs and gives the hook the variables); changes under
-  `.github/workflows/`; a secret-looking file (`.env*`, `*.pem`, `*.key`, `id_rsa*` and similar,
-  `.netrc`); and tags. A repository's own hooks (`.husky/`) do not run.
-- **The gh shim** refuses `pr merge`, `repo create|delete|rename|archive|edit`, `secret`,
-  `variable`, `workflow`, `run rerun|cancel`, `cache delete`, `auth login|token|refresh`,
-  `ssh-key`, `gpg-key`, `gist`, and `gh api` with a method other than GET on a merge, a branch
-  ref or Actions.
+- **The broker** refuses tags; a push it cannot read; a ref outside `refs/heads/` while
+  production protection is on, or for a pull-request child; a protected branch while that switch
+  is on; a delete of a branch that is not under `polvo/` or
+  `agent/`; and, for a child started for one pull request, any branch but that head and the
+  child's own. Turning protection off does not widen the child's grant.
+- **The pre-push hook** (`core.hooksPath` from the env) asks the broker when `POLVO_BROKER_URL`
+  is loopback and the token file is present, and fails closed when that ask fails. It then checks
+  what the proxy does not: a fast-forward and no merge commit on the pull request's branch, a
+  change under `.github/workflows/`, and a secret-looking added file (`.env*`, `*.pem`, `*.key`,
+  `id_rsa*` and similar, `.netrc`). Those checks need the git objects. `--no-verify` skips them.
+  When the broker URL is unset, the hook keeps the older local ref rules as well. A repository's
+  own hooks (`.husky/`) do not run.
+- **`gh` policy** is decided on the host before `gh` runs
+  (`packages/engine/src/computer/gh-policy.ts`). Only a list of commands runs: `api`, `auth
+  status`, `cache list`, `issue`, `label`, `org`, `pr`, `project`, `release view|list`, `repo
+  view|list|gitignore|license`, `ruleset`, `run` (not `rerun`, `cancel`, `delete` or `download`),
+  `search` and `status`. Nothing that clones, checks out, downloads or opens a shell (`codespace`,
+  `extension`, `alias`) runs on the host, and a file argument other than `-` is refused there; the
+  shim sends a file's text instead.
 
-The limits that hold are the run's OS user, its network, which repositories the broker lends for,
-and the token's own permissions.
+The other limits that hold are the run's OS user, its network, which repositories the grant
+names, and the token's own permissions on GitHub.
 
 ### What a computer run can still do
 
-The bot account has Write, and on GitHub Free nothing on GitHub stops its token from pushing to
-any branch of the repositories it was given, the default branch included. Polvo does not stop it
-either: the hook and the shim are guidance, and any code inside a computer run can ask for the
-token and send it anywhere on the internet. So a tricked agent or a poisoned package can leak the
-code of every repository the token reaches, leak the token, push or rewrite branches, and open or
-close issues and pull requests under the bot's name, until the owner revokes the token. It cannot
-change workflows or read CI secrets directly, because the token has no Workflows, Secrets or
-Administration permission, but a pushed branch does run the repository's existing workflows with
-whatever secrets those workflows use. What bounds the damage: the token (few repositories, few
-permissions, an expiry), the owner's review at merge, and branch protection if the owner turns it
-on (private repositories need a paid plan). The agent's processes also share a container and a
-kernel with the app's own secrets, apart only by OS user; the four self-test lines check that
-separation, but a kernel or container escape reaches everything in the container. Under
-`sandcrab` the harness's own processes are in a container of their own instead, still on the
-host's kernel.
+The bot account has Write. While Protect production branches is on, the broker refuses a push to
+a production branch and a merge through Polvo. Turning it off lets that push or merge through
+when the key and GitHub allow it. The GitHub token stays in the API process either way: a command
+in the run can ask the proxy to use it, and cannot read it back from the helper, the proxy's
+answer, or `gh`.
+
+A tricked agent or a poisoned package can still leak the code of every repository the grant
+names, push a branch the policy allows, and open or close issues and pull requests under the
+bot's name, until the owner revokes the token. It cannot change workflows or read CI secrets
+through `gh`, because the broker refuses those commands and the token has no Workflows, Secrets
+or Administration permission. A pushed branch does run the repository's existing workflows with
+whatever secrets those workflows use. The hook's check for workflow files and secret-looking
+names is skipped by `git push --no-verify`; the proxy does not read the pack. What bounds the
+damage: the token (few repositories, few permissions, an expiry), the production switch, the
+owner's review at merge, and branch protection on GitHub (private repositories need a paid plan).
+The agent's processes also share a container and a kernel with the app's own secrets, apart only
+by OS user; the four self-test lines check that separation, but a kernel or container escape
+reaches everything in the container. Under `sandcrab` the harness's own processes are in a
+container of their own instead, still on the host's kernel. A Codex or Antigravity sign-in stays
+in that process, because the binary refreshes it. A key saved in Settings does not.
 
 Also accepted:
 
@@ -1361,7 +1391,9 @@ on your ElevenLabs account.
   - The audit row `plugin.trusted_senders` is written after the settings are saved, not in the same
     transaction: a crash between the two leaves a change of the list without its row.
   - The egress proxy allows port 443 only, so a tool that needs another port does not work.
-  - The default branch is not protected by Polvo, and agent text on GitHub is not cleaned. See
+  - A push or merge of a production branch is refused while Protect production branches is on.
+    Agent text on GitHub is not cleaned. `git push --no-verify` still skips the hook's workflow
+    and secret-name checks; the proxy does not read the pack. See
     [What a computer run can still do](#what-a-computer-run-can-still-do).
 - **Open nits from the review:** the service worker's link check (R-16), Web Push following
   redirects (R-17), `POLVO_GITHUB_*` not refused at boot when not `https` in production (R-18), and the review diff taken against the mirror's base, which
@@ -1381,6 +1413,14 @@ on your ElevenLabs account.
 
 Things the code or a review assumes that nobody has yet seen work against the real service. Each
 stays here until someone checks it, then moves out with the date and the result.
+
+- **Trusted Sandcrab runs, live.** The engine sets the trusted flag only for an autonomous
+  Sandcrab run that is not untrusted, not a summary, not read-only, and has at most three extra
+  folders. Command-text checks stay on for `users` and `none`. The flag and the host GitHub
+  broker were checked by tests. A live Sandcrab session of the December 12 shell probes was not
+  run: this change was built on a machine that cannot host Sandcrab. The Protect production
+  branches switch was checked in the app in mock mode, in light and dark: it starts on, and a
+  change survives a reload. It was not checked against a rebuilt API.
 
 - **Cursor with permissions skipped.** `--force` (alias `--yolo`) exists on the pinned Cursor CLI
   (2026.11.17). From reading its bundled code it also trusts the workspace and approves web fetch
