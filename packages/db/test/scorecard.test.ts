@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   createAgent,
   createChild,
+  createSession,
   createThread,
   createWorkspace,
   ensureCurrentSegment,
@@ -11,7 +12,7 @@ import {
   upsertSessionWork,
   upsertSessionWorkspace,
 } from "../src/index.js";
-import type { SpaceRef } from "../src/index.js";
+import type { ScorecardObservation, SpaceRef } from "../src/index.js";
 import { openTestDb, postgresReachable } from "./helpers.js";
 import type { TestSpaces } from "./helpers.js";
 
@@ -122,6 +123,31 @@ describe.skipIf(!(await postgresReachable()))("scorecard observations", () => {
     expect(await listScorecardObservations(s, 2)).toEqual({
       rows: all.rows.slice(0, 2),
       truncated: true,
+    });
+  });
+
+  it("keeps a routine observation with no agent as competing evidence", async () => {
+    expectTypeOf<ScorecardObservation["agentId"]>().toEqualTypeOf<string | null>();
+    const s = await space("routine-scorecard");
+    const ws = await createWorkspace(s, {
+      name: "Routine workspace",
+      sourceKind: "clone",
+      cloneUrl: "https://github.com/acme/app.git",
+    });
+    const routine = await createSession(s, {
+      kind: "routine",
+      originKind: "automation",
+      agentId: null,
+      workspaceId: ws.id,
+    });
+    await upsertSessionWork(s, routine.id, ws.id, {
+      prNumber: 17,
+      prUrl: "https://github.com/acme/app/pull/17",
+      seenAt: old,
+    });
+    expect(await listScorecardObservations(s)).toMatchObject({
+      rows: [{ sessionId: routine.id, agentId: null, threadId: null, childId: null, prNumber: 17 }],
+      truncated: false,
     });
   });
 });

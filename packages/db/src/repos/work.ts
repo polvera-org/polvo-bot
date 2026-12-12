@@ -150,7 +150,8 @@ export async function listSessionWork(db: Db, sessionIds: string[]): Promise<Ses
 export interface ScorecardObservation {
   sessionId: string;
   threadId: string | null;
-  agentId: string;
+  /** A routine without an agent can supply evidence but cannot receive builder credit. */
+  agentId: string | null;
   workspaceId: string;
   remoteUrl: string | null;
   branch: string | null;
@@ -160,6 +161,7 @@ export interface ScorecardObservation {
   prUrl: string;
   seenAt: Date;
   childId: string | null;
+  /** The fix PR named at child launch, which does not establish contribution. */
   childPrNumber: number | null;
   childCreatedAt: Date | null;
 }
@@ -168,7 +170,8 @@ const SCORECARD_OBSERVATION_LIMIT = 500;
 
 /**
  * Keep every observation within the bound, including competing observations from other agents.
- * The poll time is not the merge time, so historical observations and stale PR states count.
+ * These are latest watcher observations, which can be replaced or disappear. Poll time is not
+ * merge time, so keep older observations and stale PR states within the bound.
  * A truncated result cannot prove uniqueness: a conflicting observation could be beyond the cap.
  */
 export async function listScorecardObservations(
@@ -197,7 +200,7 @@ export async function listScorecardObservations(
     rows: rows.slice(0, size).map((r) => ({
       sessionId: r.session_id as string,
       threadId: strN(r.thread_id),
-      agentId: r.agent_id as string,
+      agentId: strN(r.agent_id),
       workspaceId: r.workspace_id as string,
       remoteUrl: strN(r.remote_url),
       branch: strN(r.branch),
