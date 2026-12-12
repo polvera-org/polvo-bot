@@ -1,3 +1,4 @@
+import { providerSettingsKeys } from "@polvo/base";
 import type { PluginPatchInput, SettingsField } from "@polvo/shared";
 import { useCallback, useState } from "react";
 
@@ -80,8 +81,15 @@ const same = (a: Values, b: Values) => Object.keys(a).every((k) => a[k] === b[k]
 
 /** The form's state: values, typed secrets, which saved secrets are being replaced, and the problems to show. */
 export function useSchemaForm(plugin: Plugin) {
-  const fields = plugin.settings.fields;
-  const stored = initialValues(fields, plugin.state.config);
+  const fields =
+    plugin.id === "crabagent"
+      ? plugin.settings.fields.filter(
+          (f) => !legacyFields.includes(f.key) && f.key !== "apiKeyProvider",
+        )
+      : plugin.settings.fields;
+  const config =
+    plugin.id === "crabagent" ? crabagentConfig(plugin.state.config) : plugin.state.config;
+  const stored = initialValues(fields, config);
   const storedKey = JSON.stringify(stored);
   const [baseline, setBaseline] = useState(stored);
   const [baselineKey, setBaselineKey] = useState(storedKey);
@@ -133,7 +141,19 @@ export function useSchemaForm(plugin: Plugin) {
     setIssues({});
   }, []);
 
-  const build = () => buildPatch(fields, values, secrets);
+  const build = () => {
+    const result = buildPatch(fields, values, secrets);
+    // Keep the legacy slot bound to the saved provider when switching providers.
+    if (
+      plugin.id === "crabagent" &&
+      plugin.state.secretsSet.includes("apiKey") &&
+      result.patch.config
+    ) {
+      const saved = plugin.state.config;
+      result.patch.config.apiKeyProvider = saved.apiKeyProvider ?? saved.provider ?? "openrouter";
+    }
+    return result;
+  };
 
   return {
     fields,
@@ -151,6 +171,22 @@ export function useSchemaForm(plugin: Plugin) {
     afterSave,
     build,
   };
+}
+
+const legacyFields = ["models", "modelPrices", "baseUrl"];
+
+function crabagentConfig(config: Record<string, unknown>): Record<string, unknown> {
+  const provider = typeof config.provider === "string" ? config.provider : "openrouter";
+  const scoped = providerSettingsKeys(provider);
+  const keys = [scoped.models, scoped.prices, scoped.baseUrl];
+  const next = { ...config };
+  for (const [index, legacy] of legacyFields.entries()) {
+    const key = keys[index]!;
+    if (typeof config[legacy] === "string" && !Object.hasOwn(config, key))
+      next[key] = config[legacy];
+    delete next[legacy];
+  }
+  return next;
 }
 
 export type SchemaFormState = ReturnType<typeof useSchemaForm>;

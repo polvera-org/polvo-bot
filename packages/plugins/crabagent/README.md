@@ -146,9 +146,14 @@ The template (`template`, default `ts-dev`; `libkrun` and `docker` only) needs t
 
 ## Settings
 
+On the settings page, **Add model** accepts any ID from the selected provider. OpenRouter
+suggestions are available as you type. When OpenRouter is the selected provider, adding a match
+fills its token prices. The page keeps each provider's model list and key separately.
+
+
 | Key | What |
 | --- | --- |
-| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
+| `provider` | `openrouter` (default), `openai` (OpenAI's API over Responses, an API key), `openai-compatible`, `anthropic`, `subq` (SubQ Chat Completions), `opencode` (a preset built from OpenCode's docs, not verified). Never `codex`: crabagent refuses it in ACP mode |
 | `apiKey` | secret: the provider's key |
 | `models` | model ids, comma-separated, the default first, e.g. `openai/gpt-5.4-nano, anthropic/claude-haiku-5.5` (OpenRouter) or `gpt-6.2-sol` (OpenAI). Empty: a short list per provider, with list prices (`src/models.ts`; OpenRouter's is those two; none for `openai-compatible`) |
 | `modelPrices` | a model's price, one per line or separated by `;`: `model = input / output [/ cache read [/ cache write]]`, USD per million tokens, e.g. `my-model = 0.5 / 2 / 0.05; other = 1 / 4`. The settings form is one line, so use `;` there. Replaces a listed price; a line for a model not in `models` is not used. Health lists the lines it could not use (Cost) |
@@ -194,10 +199,10 @@ run's own (`req.env`); the base refuses a run with a secret on argv.
 
 | Variable | Value |
 | --- | --- |
-| `CRABAGENT_PROVIDER` | the provider |
+| `CRABAGENT_PROVIDER` | the provider. SubQ uses the `openai-compatible` client |
 | `CRABAGENT_BASE_URL` | through the model proxy (a provider with a route, on crabagent's default address; not `openai-compatible`, nor a preset given another base URL): the proxy's URL plus `/v1`, and never for `anthropic` (`ANTHROPIC_BASE_URL` is the proxy's URL). Otherwise the base URL, when set |
 | `CRABAGENT_MODEL` | the run's model, else the first of the list. Absent for `anthropic` with neither (crabagent's own default); any other provider with neither is refused |
-| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible` and `openai`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
+| the key | `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (`openai-compatible`, `openai`, and `subq`), `ANTHROPIC_API_KEY` or `OPENCODE_API_KEY`, by provider (crabagent's defaults; `CRABAGENT_API_KEY_ENV` is not set). Through the model proxy it holds the run's token, not the key ("The key") |
 | `SANDCRAB_HOST_PROXY_KEY_VARS` | `polvo` only (#506): comma-separated key variables of the other providers whose value in the run's env is a host-issued credential proxy token (`polvo-cred-` + 64 hex), never the active provider's variable and never a variable that merely is set. Absent without such a grant. crabagent then lets those variables reach its commands; a build that does not read the variable still scrubs them |
 | `SANDCRAB_BACKEND` | the backend (`libkrun`, `docker`); never for `polvo` |
 | `SANDCRAB_HOME` | `polvo`: `<runDir>/sandcrab-home`, new and empty each run. Otherwise from the settings, when set |
@@ -306,8 +311,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
 
 Every provider with a fixed address goes through the engine's model proxy (S-01), as Claude and
 pi do: the run gets the proxy's URL and a per-run token in the key's place, and the proxy adds the
-key host-side. The upstreams and routes are pi's (`@polvo/plugin-pi`, `providers.ts`), one route
-each, the one crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts`):
+key host-side. Each upstream allows only the route crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts`):
 
 | Provider | The run's base URL | Route | Forwarded to, with |
 | --- | --- | --- | --- |
@@ -315,6 +319,7 @@ each, the one crabagent's client calls (`CRABAGENT_UPSTREAMS` in `src/profile.ts
 | `openrouter` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://openrouter.ai/api`, `Authorization: Bearer` |
 | `opencode` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://opencode.ai/inference/openai`, `Authorization: Bearer` |
 | `openai` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/responses` | `https://api.openai.com`, `Authorization: Bearer` |
+| `subq` | `CRABAGENT_BASE_URL` = the proxy + `/v1` | `POST /v1/chat/completions` | `https://api.subq.ai`, `Authorization: Bearer` |
 
 The proxy cannot carry `openai-compatible` (the address is the owner's own; the proxy forwards to
 fixed upstreams only), nor a preset given another base URL than crabagent's default. Those runs

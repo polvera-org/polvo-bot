@@ -23,6 +23,15 @@ describe("list prices", () => {
       for (const m of CRABAGENT_PROVIDER_MODELS[provider]) {
         expect(harnessModelSchema.parse(m)).toEqual(m);
         expect(m.price, m.id).toBeDefined();
+        if (provider === "subq") {
+          expect(m.price).toEqual({
+            inputMicrousdPerMTok: 0,
+            outputMicrousdPerMTok: 0,
+            cacheReadMicrousdPerMTok: 0,
+            pricedAt: "2026-12-11",
+          });
+          continue;
+        }
         expect(m.price!.pricedAt).toBe(CRABAGENT_PRICED_AT);
         expect(m.price!.cacheReadMicrousdPerMTok, m.id).toBeLessThan(m.price!.inputMicrousdPerMTok);
       }

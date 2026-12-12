@@ -52,6 +52,7 @@ GET /api/market private space -
 GET /api/market/:id private space -
 GET /api/market/extras private space -
 GET /api/me private no-space -
+GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
 GET /api/pages private space -
 GET /api/pages/:name private space -

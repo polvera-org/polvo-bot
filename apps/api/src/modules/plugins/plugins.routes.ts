@@ -15,6 +15,7 @@ import {
   harnessSignInCancelInput,
   harnessSignInCodeInput,
   harnessSignInSchema,
+  modelCatalogSchema,
   pluginActionResultSchema,
   pluginDtoSchema,
   pluginPatchInput,
@@ -33,6 +34,7 @@ import { ApiError, SETTINGS_ISSUES_MESSAGE, conflict, notFound } from "../../htt
 import { createRateLimiter } from "../../http/rate-limit.js";
 import { MARKET_PLUGIN } from "../../market/service.js";
 import { factsOf, offContributes } from "./facts.js";
+import { createOpenRouterCatalog } from "./openrouter-catalog.js";
 import { APPROVALS_KEY } from "../../plugins/registry.js";
 
 const idParam = z.object({ id: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/) });
@@ -278,6 +280,9 @@ function slotSecret(key: string, type: string, value: string): SecretValue {
 
 export function pluginRoutes(app: ZApp, ctx: RouteContext): void {
   const { deps } = ctx;
+
+  const catalog = createOpenRouterCatalog();
+  app.get("/api/model-catalog/openrouter", { schema: { response: { 200: modelCatalogSchema } } }, catalog);
 
   const stateMap = async (req: FastifyRequest) =>
     new Map((await listPluginStates(spaceOf(req))).map((r) => [r.pluginId, { enabledAt: r.enabledAt, config: r.config }]));

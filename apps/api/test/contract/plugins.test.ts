@@ -160,4 +160,38 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
     const after = z.array(marketEntrySchema).parse((await m.c.get<{ items: unknown[] }>("/api/market")).json.items);
     expect(after.some((e) => e.pluginId === "research")).toBe(false);
   });
+  it("offers added IDs and prices through the harness picker and keeps crabagent keys with their providers", async () => {
+    const id = "vendor/new-model";
+    const modelPrices = id + " = 0.125 / 2";
+    for (const pluginId of ["crabagent", "pi"]) {
+      const config = pluginId === "crabagent"
+        ? {
+          provider: "openrouter",
+          models_openrouter: id,
+          modelPrices_openrouter: modelPrices,
+          models_subq: "subq-savant-1.4",
+        }
+        : { provider: "openrouter", models: id, modelPrices };
+      const enabled = plugin(await web.updatePlugin(pluginId, { enabled: true, config }));
+      expect(enabled.state.config).toMatchObject(config);
+      const picker = z.array(harnessDtoSchema).parse(await web.listHarnesses());
+      expect(picker.find((h) => h.id === pluginId)?.models).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id }),
+      ]));
+      if (pluginId === "crabagent") {
+        const legacy = plugin(await web.updatePlugin(pluginId, { secrets: { apiKey: "mock-openrouter-key" } }));
+        expect(legacy.state.secretsSet).toContain("apiKey");
+        const subq = plugin(await web.updatePlugin(pluginId, {
+          config: { ...config, provider: "subq", apiKeyProvider: "openrouter" },
+          secrets: { apiKey_subq: "mock-subq-key" },
+        }));
+        expect(subq.state.config.apiKeyProvider).toBe("openrouter");
+        expect(subq.state.secretsSet).toEqual(expect.arrayContaining(["apiKey", "apiKey_subq"]));
+        const next = z.array(harnessDtoSchema).parse(await web.listHarnesses());
+        expect(next.find((h) => h.id === pluginId)?.models.map((model) => model.id)).toEqual(["subq-savant-1.4"]);
+      }
+      await web.updatePlugin(pluginId, { enabled: false });
+    }
+  });
+
 });

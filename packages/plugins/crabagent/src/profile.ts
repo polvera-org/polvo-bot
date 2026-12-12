@@ -94,6 +94,7 @@ export const CRABAGENT_KEY_ENV: Record<CrabagentProvider, string> = {
   openrouter: "OPENROUTER_API_KEY",
   "openai-compatible": "OPENAI_API_KEY",
   openai: "OPENAI_API_KEY",
+  subq: "OPENAI_API_KEY",
 };
 
 /** The model hosts of the providers with a fixed address. */
@@ -103,6 +104,7 @@ export const CRABAGENT_PROVIDER_HOSTS: Record<CrabagentProvider, string[]> = {
   openrouter: ["openrouter.ai"],
   "openai-compatible": [],
   openai: ["api.openai.com"],
+  subq: ["api.subq.ai"],
 };
 
 export const ANTHROPIC_API_BASE = "https://api.anthropic.com";
@@ -155,6 +157,13 @@ export const CRABAGENT_UPSTREAMS: Readonly<Partial<Record<CrabagentProvider, Cra
     proxyPath: "/v1",
     headers: bearer,
   },
+  subq: {
+    defaultBaseUrl: "https://api.subq.ai/v1",
+    baseUrl: "https://api.subq.ai",
+    routes: ["POST /v1/chat/completions"],
+    proxyPath: "/v1",
+    headers: bearer,
+  },
   openai: {
     defaultBaseUrl: "https://api.openai.com/v1",
     baseUrl: "https://api.openai.com",
@@ -190,7 +199,7 @@ export const NO_RUN_USER =
   "crabagent's tools run in its own process with polvo's isolation, and this install runs agents as polvo's own user (POLVO_ISOLATION=none): nothing would keep its commands out of the read-only folders or end what they leave running. Choose libkrun or docker as the Sandcrab backend under Advanced on the crabagent plugin page.";
 
 export const UNROUTABLE_PROVIDER =
-  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.";
+  "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode, SubQ or Anthropic, with no base URL, on the crabagent plugin page.";
 /**
  * A routed run the engine gave no proxy token. The profile sees only `req.modelProxy`, not why it
  * is missing: no API key saved (the upstream auth gave none), the proxy off or down, or a failed
@@ -602,14 +611,20 @@ export function crabagentProxyKeyVars(o: Pick<CrabagentProfileOptions, "provider
   return [...new Set(vars)].filter((v) => v !== own && isCredentialProxyToken(env[v])).sort();
 }
 
+/** Only SubQ needs both a preset address and a different client. */
+function modelClientEnv(o: CrabagentProfileOptions, proxied: boolean): Record<string, string> {
+  const route = crabagentRouteOf(o);
+  const provider = o.provider === "subq" ? "openai-compatible" : o.provider;
+  const baseUrl = route ? (o.provider === "subq" && !proxied ? route.defaultBaseUrl : null) : o.baseUrl;
+  return { CRABAGENT_PROVIDER: provider, ...(baseUrl ? { CRABAGENT_BASE_URL: baseUrl } : {}) };
+}
+
 function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; env: Record<string, string> } {
   const { req, bins } = i;
   // Refused here, before anything starts: crabagent would exit with its own error, and polvo
   // never chooses a backend for the owner.
   if (!o.backend) throw new AcpError("refused_run", NO_BACKEND);
   if (o.provider === "openai-compatible" && !o.baseUrl) throw new AcpError("refused_run", NO_BASE_URL);
-  // With a route, the base URL is crabagent's default (or the proxy's, from `proxyEnv`).
-  const route = crabagentRouteOf(o);
   const model = req.model ?? o.models[0]?.id ?? null;
   // Anthropic has crabagent's own default; every other provider needs a model.
   if (!model && o.provider !== "anthropic") throw new AcpError("refused_run", NO_MODEL);
@@ -619,9 +634,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
   return {
     argv: argvOf(o, bins[CRABAGENT_BIN] ?? CRABAGENT_BIN),
     env: {
-      CRABAGENT_PROVIDER: o.provider,
-      // Only without a route, so never for Anthropic: it would win over the proxy's base URL.
-      ...(o.baseUrl && !route ? { CRABAGENT_BASE_URL: o.baseUrl } : {}),
+      ...modelClientEnv(o, req.modelProxy != null),
       ...(model ? { CRABAGENT_MODEL: model } : {}),
       ...sandcrabEnv(o),
       ...(proxyKeys.length > 0 ? { SANDCRAB_HOST_PROXY_KEY_VARS: proxyKeys.join(",") } : {}),

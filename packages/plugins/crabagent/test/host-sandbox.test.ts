@@ -29,6 +29,7 @@ import {
   NO_RUN_USER,
   PROBE_KEY,
   crabagentProfile,
+  crabagentRouteOf,
   crabagentSettleMs,
   crabagentSkillsRoot,
   type CrabagentProfileOptions,
@@ -99,6 +100,26 @@ const last = (events: HarnessEvent[]) => events.at(-1);
 const started = (req: RunRequest) => existsSync(req.env.FAKE_ACP_RECORD!);
 
 describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)", () => {
+  it("routes SubQ through the compatible client without exposing the key", async () => {
+    const profile = polvo({ provider: "subq" });
+    const req = request(profile, { model: "subq-savant-1.4" });
+    const { events } = await run(profile, req);
+    expect(last(events)).toMatchObject({ kind: "result", ok: true });
+    expect(launched(req).env).toMatchObject({
+      CRABAGENT_PROVIDER: "openai-compatible",
+      CRABAGENT_BASE_URL: PROXY.url + "/v1",
+      OPENAI_API_KEY: PROXY.token,
+      CRABAGENT_MODEL: "subq-savant-1.4",
+    });
+    expect(JSON.stringify(launched(req))).not.toContain(API_KEY);
+    expect(await harness({ profile }).withUpstreamAuth!((up) => up)).toEqual({
+      baseUrl: "https://api.subq.ai",
+      headers: { authorization: "Bearer " + API_KEY },
+      routes: ["POST /v1/chat/completions"],
+    });
+    expect(crabagentRouteOf({ provider: "subq", baseUrl: "https://other.example/v1" })).toBeNull();
+  });
+
   it("is the default", () => {
     expect(CRABAGENT_DEFAULT_BACKEND).toBe("polvo");
   });

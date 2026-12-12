@@ -1,3 +1,4 @@
+import { modelIdsFromSetting, providerSettingsKeys } from "@polvo/base";
 import {
   pluginPatchInput,
   type AgentProgramOption,
@@ -13,6 +14,7 @@ import {
 } from "@polvo/shared";
 
 import {
+  CRABAGENT_MODEL_IDS,
   defaultRuntime,
   pluginManifests,
   SCENARIOS,
@@ -203,7 +205,14 @@ interface MockSignIn {
   paste: boolean;
 }
 const SIGN_IN: Record<string, MockSignIn> = {
-  claude: { slot: "token", name: "Claude Code", account: "Claude", url: MOCK_SIGN_IN_URL, code: null, paste: true },
+  claude: {
+    slot: "token",
+    name: "Claude Code",
+    account: "Claude",
+    url: MOCK_SIGN_IN_URL,
+    code: null,
+    paste: true,
+  },
   codex: {
     slot: null,
     name: "Codex",
@@ -392,6 +401,7 @@ const CRABAGENT_ROUTED_BASE_URLS: Record<string, string> = {
   anthropic: "https://api.anthropic.com",
   openrouter: "https://openrouter.ai/api/v1",
   opencode: "https://opencode.ai/inference/openai/v1",
+  subq: "https://api.subq.ai/v1",
   openai: "https://api.openai.com/v1",
 };
 
@@ -406,7 +416,9 @@ function crabagentRouted(cfg: Record<string, unknown>): boolean {
   const preset = CRABAGENT_ROUTED_BASE_URLS[provider];
   if (!preset) return false;
   if (provider === "anthropic") return true;
-  const raw = typeof cfg.baseUrl === "string" ? cfg.baseUrl.trim() : "";
+  const base =
+    provider === "subq" ? undefined : (cfg[providerSettingsKeys(provider).baseUrl] ?? cfg.baseUrl);
+  const raw = typeof base === "string" ? base.trim() : "";
   let baseUrl = "";
   try {
     const u = raw ? new URL(raw) : null;
@@ -443,7 +455,7 @@ function crabagentHealth(
     return {
       status: "unavailable",
       message:
-        "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode or Anthropic, with no base URL, on the crabagent plugin page.",
+        "crabagent's tools run in its own process here, so it may not hold a provider key, and polvo's model proxy cannot reach this provider or base URL. Choose OpenRouter, OpenAI, OpenCode, SubQ or Anthropic, with no base URL, on the crabagent plugin page.",
       checks: [
         check("installed", "Installed on this machine", "unknown"),
         check("signed-in", "Signed in", "problem"),
@@ -467,7 +479,12 @@ function crabagentHealth(
       ],
     };
   const installed = check("installed", "Installed on this machine", "ok", `Version ${version}`);
-  if (!rt.secretsSet.includes("apiKey"))
+  const provider = typeof cfg.provider === "string" ? cfg.provider : "openrouter";
+  const legacyProvider = cfg.apiKeyProvider ?? provider;
+  if (
+    !rt.secretsSet.includes(providerSettingsKeys(provider).apiKey) &&
+    !(provider === legacyProvider && rt.secretsSet.includes("apiKey"))
+  )
     return {
       status: "unavailable",
       message: "crabagent has no API key.",
@@ -759,7 +776,7 @@ export function programOptions(ctx: MockContext): AgentProgramOption[] {
           : on
             ? (dto.status.health?.message ?? `${h.name} is not ready.`)
             : `${m.name} is switched off. Switch it on in Plugins to use it.`,
-        models: on ? h.models : [],
+        models: on ? harnessModels(h, dto.state.config) : [],
         // The real API reads this from each harness's capabilities: Claude, Codex and Antigravity
         // always take more folders, Cursor only on a 2026.x CLI. The mock plays an older Cursor
         // CLI, so the single-folder note has a harness to show on.
@@ -792,6 +809,36 @@ function locksOf(id: string, rt: PluginRuntimeRow): Record<string, string> {
   const tools = checkLockOf(rt.toolsChecked, rt.toolsFailed, "Check tools");
   if (tools) out.appTools = tools;
   return out;
+}
+
+function harnessModels(
+  harness: Pick<HarnessDto, "id" | "models">,
+  config: Record<string, unknown>,
+): HarnessDto["models"] {
+  const provider =
+    typeof config.provider === "string"
+      ? config.provider
+      : harness.id === "pi"
+        ? "anthropic"
+        : "openrouter";
+  const byId = new Map(harness.models.map((model) => [model.id, model]));
+  let ids: string[];
+  if (harness.id === "crabagent") {
+    const keys = providerSettingsKeys(provider);
+    ids = modelIdsFromSetting(config.models ?? config[keys.models]);
+    if (ids.length === 0) ids = modelIdsFromSetting(CRABAGENT_MODEL_IDS[provider]);
+  } else if (harness.id === "pi" && provider === "openrouter") {
+    ids = [
+      ...new Set(
+        [...byId.keys()]
+          .filter((id) => id.includes("/"))
+          .concat(modelIdsFromSetting(config.models)),
+      ),
+    ];
+  } else {
+    return harness.models;
+  }
+  return ids.map((id) => byId.get(id) ?? { id, name: id });
 }
 
 function toDto(ctx: MockContext, id: string): PluginDto {
@@ -1018,6 +1065,22 @@ async function runAction(
 
 /** Plugins: host-level manifests joined with this space's enablement. Harnesses come from them. */
 export const routes = [
+  route("GET", "/model-catalog/openrouter", () => ({
+    available: true,
+    items: [
+      {
+        id: "openai/gpt-5.4-nano",
+        name: "OpenAI GPT-5.4 nano",
+        price: { inputMicrousdPerMTok: 200_000, outputMicrousdPerMTok: 1_250_000 },
+      },
+      {
+        id: "qwen/qwen3-coder",
+        name: "Qwen3 Coder",
+        price: { inputMicrousdPerMTok: 220_000, outputMicrousdPerMTok: 950_000 },
+      },
+    ],
+  })),
+
   route("GET", "/plugins", (ctx) => ({ items: pluginManifests.map((m) => toDto(ctx, m.id)) })),
 
   route("GET", "/plugins/:id", (ctx) => toDto(ctx, ctx.params.id ?? "")),
@@ -1056,7 +1119,14 @@ export const routes = [
     else states.insert(row);
     const rt = runtimeOf(ctx, id);
     const patch: Partial<PluginRuntimeRow> = {};
-    if (v.secrets) patch.secretsSet = [...new Set([...rt.secretsSet, ...Object.keys(v.secrets)])];
+    if (v.secrets) {
+      const slots = new Set(rt.secretsSet);
+      for (const [key, value] of Object.entries(v.secrets)) {
+        if (value) slots.add(key);
+        else slots.delete(key);
+      }
+      patch.secretsSet = [...slots];
+    }
     if (v.config || v.secrets) patch.checkedAt = ctx.now();
     if (Object.keys(patch).length > 0) ctx.db.table<PluginRuntimeRow>(RUNTIME).update(rt.id, patch);
     if (enabling) for (const b of current.contributes.bundles) installEntry(ctx, b);
@@ -1203,7 +1273,9 @@ export const routes = [
     const on = enabledPlugins(ctx);
     const out: HarnessDto[] = [];
     for (const m of pluginManifests)
-      if (on.has(m.id)) for (const h of m.contributes.harnesses) out.push({ ...h, pluginId: m.id });
+      if (on.has(m.id))
+        for (const h of m.contributes.harnesses)
+          out.push({ ...h, pluginId: m.id, models: harnessModels(h, stateOf(ctx, m.id).config) });
     return { items: out };
   }),
 ];
