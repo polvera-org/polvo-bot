@@ -125,6 +125,10 @@
   width: clamp(56px, 6.6vw, 88px);
   aspect-ratio: 1;
   margin: 0 auto 20px;
+  background: var(--mark) center/contain no-repeat;
+}
+/* Cursor and Pi supply monochrome marks that follow the page theme. */
+.provider-mark:is([data-provider="cursor"], [data-provider="pi"]) {
   background: var(--polvo-text);
   mask: var(--mark) center/contain no-repeat;
 }
@@ -141,8 +145,7 @@
   --mark: url("/marks/pi.svg");
 }
 [data-provider="sandcrab"] {
-  mask: none;
-  background: url("/marks/sandcrab.svg") center/contain no-repeat;
+  --mark: url("/marks/sandcrab.svg");
 }
 .providers p {
   font-size: 14px;
