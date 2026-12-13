@@ -193,7 +193,7 @@ steps:
       emit postTokens. HARNESS_CONTRACT_VERSION changes only if the ticket says so. Every existing
       harness still type-checks without edits (new fields are optional). Kernel tests pass.
     test: "pnpm --filter @polvo/kernel test && pnpm --filter @polvo/shared test"
-    status: pending
+    status: done
 
   - id: C-P2
     phase: implement
@@ -205,7 +205,7 @@ steps:
     artifacts: ["packages/kernel/src/points/harness.ts", "packages/kernel/test/**"]
     done_when: "buildSummaryPrompt exists with the seven sections and the size parameter #553 names; SUMMARY_PROMPT equals buildSummaryPrompt() with defaults; summaryRequest uses it. A test pins the section headings."
     test: "pnpm --filter @polvo/kernel test"
-    status: pending
+    status: done
 
   - id: C-P3
     phase: implement
@@ -217,7 +217,7 @@ steps:
     artifacts: ["packages/acp/src/session.ts", "packages/acp/src/skills.ts", "packages/acp/src/computer.ts", "packages/acp/src/bridge.ts", "packages/acp/test/**"]
     done_when: "As #553's ACP section: the client advertises session.compaction to every ACP agent; a run with purpose compact sends the bare /compact prompt with no instructions, skills or computer preamble; the purpose checks at session.ts ~293 and bridge.ts ~70 and ~712 use isAuxiliaryPurpose. Tests cover the advertised capability and the bare prompt."
     test: "pnpm --filter @polvo/acp test"
-    status: pending
+    status: done
 
   - id: C-P4
     phase: implement
@@ -235,7 +235,7 @@ steps:
       ~365) still works and the two never both emit for one compaction. Tests: both orders, failed,
       legacy only, both present.
     test: "pnpm --filter @polvo/acp exec vitest run test/events.test.ts"
-    status: pending
+    status: done
 
   - id: C-P5
     phase: implement
@@ -247,7 +247,7 @@ steps:
     artifacts: ["packages/plugins/codex/src/profile.ts", "packages/plugins/codex/test/**"]
     done_when: "As #553's Codex section: compaction is self (profile.ts ~73), manualCompact is set, the post count is marked estimated where the ticket says. Tests updated."
     test: "pnpm --filter @polvo/plugin-codex test"
-    status: pending
+    status: done
 
   - id: C-P6
     phase: implement
@@ -259,7 +259,7 @@ steps:
     artifacts: ["packages/plugins/antigravity/src/profile.ts", "packages/plugins/antigravity/test/**"]
     done_when: "As #553's Antigravity section: compaction is self (profile.ts ~55), compactionDropDetect and manualCompact are set, the bare /compact runs under FolderGuard and counts no unasked writes. Tests updated."
     test: "pnpm --filter @polvo/plugin-antigravity test"
-    status: pending
+    status: done
 
   - id: C-P7
     phase: implement
@@ -271,7 +271,7 @@ steps:
     artifacts: ["packages/plugins/claude/src/harness.ts", "packages/plugins/claude/src/args.ts", "packages/plugins/claude/src/stream.ts", "packages/plugins/claude/test/**"]
     done_when: "As #553's Claude section: manualCompact is set; a compact run sends the bare /compact; stream.ts (~289-306) reports postTokens from the context that follows compact_boundary. A new fixture compact-manual.jsonl drives a stream test; args.test.ts covers the bare prompt."
     test: "pnpm --filter @polvo/plugin-claude test"
-    status: pending
+    status: done
 
   - id: C-P8
     phase: implement
@@ -283,7 +283,7 @@ steps:
     artifacts: ["packages/plugins/pi/src/harness.ts", "packages/plugins/pi/src/rpc.ts", "packages/plugins/pi/src/stream.ts", "packages/plugins/pi/test/**"]
     done_when: "As #553's pi section: manualCompact is set; a compact run sends {\"type\":\"compact\"} over rpc; mapCompactionEnd (stream.ts ~234) reports tokensBefore and estimatedTokensAfter. Tests cover the call and the mapping."
     test: "pnpm --filter @polvo/plugin-pi test"
-    status: pending
+    status: done
 
   - id: C-P9
     phase: implement
@@ -295,7 +295,7 @@ steps:
     artifacts: ["packages/plugins/crabagent/src/profile.ts", "packages/plugins/crabagent/test/**"]
     done_when: "crabagentCompaction (profile.ts ~417) returns preTokens and postTokens from _meta.sandcrab on a compaction_update and, as today, from _meta.sandcrab.compaction on a usage_update. manualCompact stays unset until C-P26. Tests cover both shapes."
     test: "pnpm --filter @polvo/plugin-crabagent test"
-    status: pending
+    status: done
 
   - id: C-P10
     phase: verify
