@@ -60,8 +60,6 @@ export const SETTINGS_TABLES = {
       pages: "published pages (content, not settings)",
       page_deployments: "published pages (content, not settings)",
       pr_proposals: "work history",
-      pr_quality: "work history",
-      pr_escaped_defects: "work history",
       eval_results: "work history",
       eval_defect_links: "work history",
       change_proposals: "work history",
