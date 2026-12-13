@@ -39,10 +39,16 @@ const reply = (cost: number, content = JSON.stringify(score)) =>
       prompt_tokens_details: { cached_tokens: 2 },
     },
   });
+// Same limits as @polvo/shared prRubricDimensionSchema, which the real callers pass.
 const scoreParser = z.strictObject({
-  evidence: z.array(z.string()).min(1).max(6),
+  evidence: z.array(z.string().trim().min(1).max(240)).min(1).max(6),
   level: z.literal([1, 2, 3, 4]),
-  reason: z.string().min(1).max(240),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(240)
+    .regex(/^[^\r\n]+$/),
 });
 const options = {
   canonicalRubricJson: JSON.stringify,
@@ -81,8 +87,8 @@ test("uses three pinned sequential calls with a shared scrubbed prefix", async (
   expect(bodies[0]).toMatchObject({
     model: "deepseek/deepseek-v4.1-flash-1017",
     provider: { order: ["deepinfra/fp8"], allow_fallbacks: false },
-    reasoning: { effort: "low" },
-    max_tokens: 1024,
+    reasoning: { enabled: false },
+    max_tokens: 2048,
     response_format: {
       type: "json_schema",
       json_schema: { name: "pr_rubric_score", strict: true },
@@ -218,4 +224,70 @@ test("escapes reserved prompt tags with whitespace", async () => {
   expect(prompt).toContain("&lt;/merged_diff >");
   expect(prompt).toContain("&lt; linked_issues >");
   expect(prompt).not.toContain("</merged_diff >");
+});
+
+// Replies of deepseek-v4.1-flash on deepinfra/fp8 in the 2026-12-13 calibration run. With reasoning
+// on, correctness_scope on a large diff reasoned until max_tokens and returned no content (effort low
+// or medium; temperature 0, 0.6 or the provider's default), and smaller budgets were spent on
+// reasoning before the answer. The answers keep the schema's shape but not its maxLength or maxItems.
+function deepinfraLike(answer: unknown) {
+  const content = JSON.stringify(answer);
+  return vi.fn<typeof globalThis.fetch>().mockImplementation((_url, init) => {
+    if (typeof init?.body !== "string") throw new Error("Expected a JSON request body");
+    const body = JSON.parse(init.body) as {
+      max_tokens: number;
+      reasoning?: { enabled?: boolean };
+    };
+    const reasoningOn = body.reasoning?.enabled !== false;
+    const room = reasoningOn ? 0 : body.max_tokens;
+    const fits = Math.ceil(content.length / 4) <= room;
+    const text = fits ? content : room > 0 ? content.slice(0, room * 4) : null;
+    return Promise.resolve(
+      Response.json({
+        choices: [
+          {
+            finish_reason: fits ? "stop" : "length",
+            message: { content: text, reasoning: reasoningOn ? "A. B. C. ".repeat(50) : null },
+          },
+        ],
+        usage: { cost: 0.001, prompt_tokens: 10, completion_tokens: body.max_tokens },
+      }),
+    );
+  });
+}
+
+test("scores the provider's over-long answers instead of failing every dimension", async () => {
+  vi.useFakeTimers();
+  try {
+    const long = (word: string) => `${word} `.repeat(200).trim();
+    const answer = {
+      evidence: [long("src.ts:1"), "src.ts:2", long("😀"), "4", "5", "6", "seventh"],
+      level: 3,
+      reason: `${long("Line one.")}\nLine two.`,
+    };
+    const fetch = deepinfraLike(answer);
+    const pending = judgeQuality(input, { ...options, fetch });
+    await vi.advanceTimersByTimeAsync(10_000);
+    const result = await pending;
+    expect(result).toMatchObject({ state: "scored", errors: {} });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    for (const id of ["correctness_scope", "simplicity", "tests"] as const) {
+      const scored = result.scores[id]!;
+      expect(scored.level).toBe(3);
+      expect(scored.evidence).toHaveLength(6);
+      expect(scored.evidence[0]).toMatch(/^src\.ts:1 src\.ts:1 .*…$/);
+      expect(scored.evidence[0]!.length).toBeLessThanOrEqual(240);
+      expect(scored.evidence[1]).toBe("src.ts:2");
+      expect(scored.evidence[2]).not.toMatch(/\p{Cs}/u);
+      expect(scored.reason).toMatch(/^Line one\. Line one\. .*…$/);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("keeps a short reason whole when it only spans lines", async () => {
+  const fetch = deepinfraLike({ ...score, reason: "One focused\n  change." });
+  const result = await judgeQuality(input, { ...options, fetch });
+  expect(result.scores.tests?.reason).toBe("One focused change.");
 });

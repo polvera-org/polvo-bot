@@ -17,7 +17,10 @@ export const DEFAULT_QUALITY_MAX_PR_MICROUSD = 100_000;
 export const QUALITY_MONTHLY_REFERENCE_MICROUSD = 4_000_000;
 const DIMENSIONS = ["correctness_scope", "simplicity", "tests"] as const;
 const DIFF_LIMIT = 200_000;
-const MAX_TOKENS = 1024;
+// Room for one answer with reasoning off: real answers ran to ~650 tokens before fitting.
+const MAX_TOKENS = 2048;
+const TEXT_MAX = 240;
+const EVIDENCE_MAX = 6;
 
 type Dimension = (typeof DIMENSIONS)[number];
 type Score = { evidence: string[]; level: 1 | 2 | 3 | 4; reason: string };
@@ -84,13 +87,40 @@ const scoreSchema = {
     evidence: {
       type: "array",
       minItems: 1,
-      maxItems: 6,
-      items: { type: "string", minLength: 1, maxLength: 240 },
+      maxItems: EVIDENCE_MAX,
+      items: { type: "string", minLength: 1, maxLength: TEXT_MAX },
     },
     level: { type: "integer", enum: [1, 2, 3, 4] },
-    reason: { type: "string", minLength: 1, maxLength: 240 },
+    reason: { type: "string", minLength: 1, maxLength: TEXT_MAX },
   },
 };
+
+function clipText(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= TEXT_MAX) return trimmed;
+  let end = TEXT_MAX - 1;
+  // Do not split a surrogate pair.
+  if (/[\uD800-\uDBFF]/.test(trimmed[end - 1] ?? "")) end--;
+  return trimmed.slice(0, end).trimEnd() + "…";
+}
+
+// The provider keeps the schema's shape but not its maxLength or maxItems.
+// Fit the text to them so an over-long answer keeps its level.
+function fitScore(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  const { evidence, reason } = value as Record<string, unknown>;
+  return {
+    ...value,
+    ...(Array.isArray(evidence)
+      ? {
+          evidence: evidence
+            .slice(0, EVIDENCE_MAX)
+            .map((item: unknown) => (typeof item === "string" ? clipText(item) : item)),
+        }
+      : {}),
+    ...(typeof reason === "string" ? { reason: clipText(reason.replace(/\s+/g, " ")) } : {}),
+  };
+}
 
 function escapePattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -305,7 +335,8 @@ export async function judgeQuality(
     provider: { order: [provider], allow_fallbacks: false },
     temperature: options.temperature,
     sessionId,
-    reasoning: { effort: "low" },
+    // With reasoning on, correctness_scope on large diffs reasoned until max_tokens without answering.
+    reasoning: { enabled: false },
     system: prompt.system,
     schemaName: "pr_rubric_score",
     schema: scoreSchema,
@@ -334,7 +365,9 @@ function dimensionPrompt(options: QualityJudgeOptions, id: Dimension): string {
       title,
       question,
       levels: options.swapOrder ? levels.slice().reverse() : levels,
-    }) + "\nReturn one JSON object with evidence first, then level and reason."
+    }) +
+    "\nReturn one JSON object with evidence first, then level and reason." +
+    ` Keep each evidence item and the reason under ${TEXT_MAX} characters.`
   );
 }
 
@@ -366,7 +399,9 @@ async function scoreDimension(
     account(result, response);
     // Keep budget for requests that may have incurred a charge without reporting it.
     if (response.costMicrousd === 0) budget.unreconciled += projected;
-    const score = response.ok ? options.parseScore(parseFirstJsonObject(response.content)) : null;
+    const score = response.ok
+      ? options.parseScore(fitScore(parseFirstJsonObject(response.content)))
+      : null;
     if (score) {
       result.scores[id] = score;
       delete result.errors[id];
