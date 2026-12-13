@@ -27,6 +27,7 @@ export {
   crabagentAllowedRoots,
   crabagentClassifyError,
   crabagentCompaction,
+  crabagentCompactionCounts,
   crabagentStopMessage,
   ANTHROPIC_API_BASE,
   CRABAGENT_BACKENDS,

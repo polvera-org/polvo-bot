@@ -39,6 +39,7 @@ import {
   crabagentAppTool,
   crabagentClassifyError,
   crabagentCompaction,
+  crabagentCompactionCounts,
   crabagentCost,
   crabagentUsage,
   crabagentRequestUsage,
@@ -519,11 +520,42 @@ describe("context", () => {
     const { events } = await run(req);
     expect(events.filter((e) => e.kind === "context" || e.kind === "compacted")).toEqual([
       { kind: "context", usedTokens: 110_000, limitTokens: 128_000 },
-      { kind: "compacted", trigger: "auto", preTokens: 110_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 110_000, postTokens: 30_000, postTokensEstimated: true },
       { kind: "context", usedTokens: 30_000, limitTokens: 128_000 },
     ]);
     expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { reason: "manual" } } } })).toEqual({ trigger: "manual" });
     expect(crabagentCompaction({ _meta: { sandcrab: { runCostUsd: 1 } } })).toBeNull();
+    // A bad count is no count.
+    expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { tokensBefore: -1, tokensAfter: Number.NaN } } } })).toEqual({ trigger: "auto" });
+  });
+
+  it("a compaction_update carries both counts in _meta.sandcrab; the profile reads them, once per compaction", async () => {
+    expect(crabagentCompactionCounts({ _meta: { sandcrab: { tokensBefore: 110_000.4, tokensAfter: 30_000 } } })).toEqual({
+      preTokens: 110_000,
+      postTokens: 30_000,
+      postTokensEstimated: true,
+    });
+    expect(crabagentCompactionCounts({ _meta: { sandcrab: { tokensBefore: 5 } } })).toEqual({ preTokens: 5 });
+    expect(crabagentCompactionCounts({ status: "completed" })).toBeNull();
+    const cu = (status: string, extra: Record<string, unknown> = {}) => ({ update: { sessionUpdate: "compaction_update", status, ...extra } });
+    const req = request({
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 90_000, size: 128_000 } },
+        cu("in_progress"),
+        cu("completed", { _meta: { sandcrab: { tokensBefore: 110_000, tokensAfter: 30_000 } } }),
+        { update: { sessionUpdate: "usage_update", used: 31_000, size: 128_000 } },
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "auto", preTokens: 110_000, postTokens: 30_000, postTokensEstimated: true },
+    ]);
+  });
+
+  it("manual compaction stays off until crabagent runs /compact", () => {
+    expect(capabilitiesOf("anthropic").manualCompact).toBeUndefined();
+    expect(capabilitiesOf("anthropic").compaction).toBe("self");
   });
 });
 

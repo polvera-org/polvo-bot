@@ -68,7 +68,7 @@
 import { isAbsolute, join } from "node:path";
 
 import { CREDENTIAL_PROXY_SPECS, isCredentialProxyToken, isRecord } from "@polvo/base";
-import { AcpError, acpSkillsRoot, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
+import { AcpError, acpSkillsRoot, type AcpAuth, type AcpCompaction, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
 import { CRABAGENT_PROVIDER_MODELS, type CrabagentProvider } from "./models.js";
@@ -310,7 +310,8 @@ export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities
     toolCallHoldMs: CRABAGENT_TOOL_CALL_HOLD_MS,
     contextUsage: true,
     // crabagent compacts its own conversation (at 80 % of the window, and when a request does
-    // not fit) and says so in a `usage_update`.
+    // not fit) and says so in a `compaction_update` (its counts in `_meta.sandcrab`) or, older, in a
+    // `usage_update`. `manualCompact` stays unset until crabagent runs a bare `/compact` (C-P26).
     compaction: "self",
     // crabagent asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
     permissionPrompt: false,
@@ -413,12 +414,24 @@ export function crabagentAllowedRoots(req: RunRequest): string | null {
 const sandcrabOf = (value: Record<string, unknown>): Record<string, unknown> =>
   isRecord(value._meta) && isRecord(value._meta.sandcrab) ? value._meta.sandcrab : {};
 
+/** The counts of a compaction in crabagent's shape (`tokensBefore`, `tokensAfter`); crabagent counts the size after itself. */
+function crabagentCounts(c: Record<string, unknown>): Omit<AcpCompaction, "trigger"> {
+  const pre = tokenCount(c.tokensBefore);
+  const post = tokenCount(c.tokensAfter);
+  return { ...(pre !== null ? { preTokens: pre } : {}), ...(post !== null ? { postTokens: post, postTokensEstimated: true } : {}) };
+}
+
 /** A compaction crabagent reports in a `usage_update` (`reason`: `auto`, `manual` or `overflow`). */
-export function crabagentCompaction(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null {
+export function crabagentCompaction(update: Record<string, unknown>): AcpCompaction | null {
   const c = sandcrabOf(update).compaction;
   if (!isRecord(c)) return null;
-  const pre = typeof c.tokensBefore === "number" && Number.isFinite(c.tokensBefore) && c.tokensBefore >= 0 ? Math.round(c.tokensBefore) : null;
-  return { trigger: c.reason === "manual" ? "manual" : "auto", ...(pre !== null ? { preTokens: pre } : {}) };
+  return { trigger: c.reason === "manual" ? "manual" : "auto", ...crabagentCounts(c) };
+}
+
+/** The counts a `compaction_update` carries in `_meta.sandcrab` (`tokensBefore`, `tokensAfter`); null when it has none. */
+export function crabagentCompactionCounts(update: Record<string, unknown>): Omit<AcpCompaction, "trigger"> | null {
+  const counts = crabagentCounts(sandcrabOf(update));
+  return Object.keys(counts).length > 0 ? counts : null;
 }
 
 export const STOPPED_AT_REQUESTS = "crabagent stopped this turn at its limit of model requests. Say continue to go on.";
@@ -731,6 +744,7 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     requestUsage: crabagentRequestUsage,
     ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
+    compactionCounts: crabagentCompactionCounts,
     stopMessage: crabagentStopMessage,
     classifyError: crabagentClassifyError,
     // crabagent reads AGENTS.md and CLAUDE.md of the session's folders as instructions and

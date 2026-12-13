@@ -4,6 +4,7 @@
 export { createAcpHarness, acpBilling, type AcpHarness } from "./harness.js";
 export type {
   AcpAuth,
+  AcpCompaction,
   AcpAuthLender,
   AcpAuthProfile,
   AcpFailure,
