@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, getGhRepo, getGhRun, insertGhRun, listGhQuestions, saveGhChecks, saveGhIdentity, seeGhPr, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
+import { getGhPr, getGhRepo, getGhRun, insertGhRun, listGhQuestions, listOpenGhPrsAll, saveGhChecks, saveGhIdentity, seeGhPr, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -15,7 +15,7 @@ import {
   type GithubPullRequestPayload,
   type GithubPullRequestTriggerConfig,
 } from "@polvo/shared";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createControl } from "../src/control.js";
 import { questionMarker } from "../src/markdown.js";
@@ -443,8 +443,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   });
 
   // ── #542: the two symptoms (R-1 of ui-qol-pass-review-retry) ────────────────────────────────
-  // Causes: docs/reviews/ui-qol-pass-review-retry.causes.md. `it.fails` marks a symptom that still
-  // reproduces; the step that fixes it drops the mark.
+  // Causes: docs/reviews/ui-qol-pass-review-retry.causes.md.
 
   /** The head commit `h` as an agent pushed it with the token's account, a minute ago (#456). */
   const byAgent = (h: string) => {
@@ -458,28 +457,51 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   };
   const merge = () => w.gh.pull(REPO, { number: 1, sha: prHead(), state: "closed", merged: true });
 
-  it.fails("#545: a merged PR recorded as seen again after the poll closed it stays In progress (the list's 304 never closes it again)", async () => {
+  /**
+   * A review (or "Try again") that read PR #1 as open, and, before it recorded it as seen, the poll
+   * read the list with the PR closed (`how`) and closed the row: the race of #545. The review then
+   * writes the row open again. Three more polls follow, as the list does not change any more.
+   */
+  async function raced(how: { merged: boolean }) {
     await setup({ own: false });
     const t = trigger();
     await t.poll();
-    await review(sha("a"), v2([minor()]));
-    const before = await seenRow();
-    merge();
-    later(60_000);
-    await t.poll();
-    expect(await all()).toEqual([]); // the poll closed it
-    // A review (review.ts: `seeGhPr` right after `readPull`) or a "Try again" (control.ts
-    // `prepareRerun`) that read the pull just before the merge records it as open just after.
-    await seeGhPr(w.space, before, w.clock.now);
+    const real = globalThis.fetch;
+    let racing = false;
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const res = await real(input, init);
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (!racing && (init?.method ?? "GET") === "GET" && url.pathname === `/repos/${REPO}/pulls/1`) {
+        racing = true;
+        w.gh.pull(REPO, { number: 1, sha: prHead(), state: "closed", merged: how.merged });
+        later(60_000);
+        await t.poll();
+        expect(await all()).toEqual([]); // the poll closed it
+      }
+      return res;
+    });
+    try {
+      await review(sha("a"), v2([minor()]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(racing).toBe(true);
+    expect((await getGhPr(w.space, REPO, 1))?.closedAt).toBeNull(); // the review wrote it open again
+    expect((await getGhRepo(w.space, REPO))?.etag).toBeNull(); // and forgot the list's ETag
     for (let i = 0; i < 3; i++) {
       later(5 * 60_000);
       await t.poll();
     }
-    expect((await getGhRepo(w.space, REPO))?.lastPollOutcome).toBe("not_modified");
+    expect((await getGhPr(w.space, REPO, 1))?.closedAt).not.toBeNull();
     expect(await all()).toEqual([]);
-  });
+    expect((await getGhRepo(w.space, REPO))?.lastPollOutcome).toBe("not_modified"); // read in full once, then 304 again
+  }
 
-  it.fails("#545: a PR recorded under another letter case of its repo is never closed by the poll", async () => {
+  it("#545: a merged PR recorded as seen again after the poll closed it closes again on the next poll", () => raced({ merged: true }));
+
+  it("#545: a PR closed without merging, recorded as seen again after the poll closed it, closes again too", () => raced({ merged: false }));
+
+  it("#545: a PR recorded under another letter case of its repo is the same row, and the poll closes it", async () => {
     await setup({ own: false });
     const t = trigger();
     await t.poll();
@@ -487,6 +509,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     // A review asked for "ACME/app" (a tool, the owner) records the PR under that name (review.ts
     // `seenOf(req.repo, pull)`); `gh_prs` is keyed case-sensitively, `listGhRuns` reads either case.
     await seeGhPr(w.space, await seenRow(REPO.toUpperCase()), w.clock.now);
+    expect((await listOpenGhPrsAll(w.space)).filter((p) => p.number === 1)).toHaveLength(1); // not a second row
     merge();
     later(60_000);
     await t.poll();

@@ -16,6 +16,7 @@ import {
   getGhRun,
   insertGhRun,
   listGhQuestions,
+  listGhRepos,
   listGhRuns,
   seeGhPr,
   setGhPrRerun,
@@ -308,7 +309,7 @@ export async function startReview(s: Scope, services: Services, req: ReviewReque
   c.pull = pull;
   // Only an open PR is recorded as seen: a closed one would be reopened in `gh_prs`, and a poll
   // whose list was read before this (`closeGhPrsExcept`'s `fetchedAt`) would leave it open.
-  if (pull.state === "open") await seeGhPr(s.space, seenOf(req.repo, pull), s.deps.now());
+  if (pull.state === "open") await forgetListEtag(s, req.repo, await seeGhPr(s.space, seenOf(req.repo, pull), s.deps.now()));
   if (pull.state !== "open" || (req.headSha && pull.head.sha.toLowerCase() !== req.headSha.toLowerCase()))
     return end(c, "skipped", "stale_head", message("stale_head"));
   if (pull.draft && !req.allowDraft && automationOf(req.origin)) return end(c, "skipped", "draft", message("draft"));
@@ -326,6 +327,18 @@ export async function startReview(s: Scope, services: Services, req: ReviewReque
 
 const isTerminal = (r: GhRun) => !["queued", "running"].includes(r.state);
 const step = (row: GhRun): ReviewStep => (isTerminal(row) ? { kind: "done", row } : { kind: "waiting", row });
+
+/**
+ * A pull request this call read and recorded as seen, which the poll had closed (`reopened`): the
+ * list's stored ETag is cleared, so the next poll reads the list in full and closes the row again
+ * if GitHub has it closed. With the ETag kept, every later poll would be a 304 and the row would
+ * stay open for good (#542, #545). The repository's rows in any letter case.
+ */
+export async function forgetListEtag(s: Scope, repo: string, seen: { reopened: boolean }): Promise<void> {
+  if (!seen.reopened) return;
+  const name = repo.toLowerCase();
+  for (const row of await listGhRepos(s.space)) if (row.fullName.toLowerCase() === name && row.etag !== null) await upsertGhRepo(s.space, row.fullName, { etag: null });
+}
 
 export function seenOf(repo: string, p: GhPull) {
   return {

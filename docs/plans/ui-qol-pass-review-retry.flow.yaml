@@ -157,7 +157,7 @@ steps:
       "#545: a PR recorded under another letter case of its repo is never closed by the poll",
       and both pass; a third test covers the reopen case for a PR closed without merging.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/queue.test.ts test/trigger.test.ts"
-    status: pending
+    status: done
 
   - id: R-8
     phase: implement
