@@ -1,3 +1,4 @@
+import { listScorecardObservationsForPrs } from "@polvo/db";
 import type { ScorecardObservation } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { gitSha, isoDate } from "@polvo/shared";
@@ -26,6 +27,8 @@ interface Snapshot {
 
 const MAX_READS = 100;
 const REMOTE_MS = 5_000;
+// Give the adapter time to return verified merges after its deadline aborts pending reads.
+const CORE_TIMEOUT_MS = REMOTE_MS + 250;
 const TTL_MS = 30_000;
 const MAX_SPACES = 32;
 const unavailable: Snapshot = { items: [], partial: true };
@@ -56,7 +59,7 @@ async function remote(
     timer = setTimeout(() => {
       resolve(null);
       controller.abort();
-    }, REMOTE_MS);
+    }, CORE_TIMEOUT_MS);
     timer.unref();
   });
   try {
@@ -79,10 +82,17 @@ async function remote(
 
 async function snapshot(deps: EvidenceDeps, space: SpaceRef): Promise<Snapshot> {
   const local = await deps.observations(space);
-  if (local.truncated) return unavailable;
   const { claims, partial } = claimsOf(local.rows);
-  if (!claims.length) return { items: [], partial };
-  const selected = claims.slice(0, MAX_READS);
+  let incomplete = local.truncated || partial || claims.length > MAX_READS;
+  let selected = claims.slice(0, MAX_READS);
+  if (local.truncated && selected.length) {
+    const complete = await listScorecardObservationsForPrs(
+      space,
+      selected.map((claim) => claim.candidate),
+    );
+    selected = claimsOf(complete).claims;
+  }
+  if (!selected.length) return { items: [], partial: incomplete };
   const response = await remote(
     deps,
     space,
@@ -91,7 +101,6 @@ async function snapshot(deps: EvidenceDeps, space: SpaceRef): Promise<Snapshot> 
   if (!response || response.results.length !== selected.length || response.reads > MAX_READS)
     return unavailable;
   const items: Attributed[] = [];
-  let incomplete = partial || selected.length < claims.length;
   for (const [i, result] of response.results.entries()) {
     const claim = selected[i]!;
     if (result.status === "not_merged") continue;

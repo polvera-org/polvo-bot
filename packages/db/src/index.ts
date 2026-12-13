@@ -474,6 +474,7 @@ export const {
   getSessionWork,
   listSessionWork,
   listScorecardObservations,
+  listScorecardObservationsForPrs,
   listDueSessionWork,
   listActiveSessionWorkOnPr,
   markSessionWorkTried,

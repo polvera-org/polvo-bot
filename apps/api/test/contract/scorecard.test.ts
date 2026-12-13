@@ -9,6 +9,7 @@ import {
   upsertPrQuality,
   upsertSessionWork,
 } from "@polvo/db";
+import { insertGhRun } from "@polvo/db/github";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
 import { agentScorecardSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -85,7 +86,7 @@ describe.skipIf(!(await dbReachable()))("scorecard consumer contract", () => {
       cloneUrl: "https://github.com/acme/app.git",
       remoteUrl: "https://github.com/acme/app.git",
     });
-    for (let n = 1; n <= 21; n++) {
+    for (let n = 1; n <= 22; n++) {
       const session = await createSession(space, { agentId: builder, workspaceId: workspace.id });
       await updateSession(space, session.id, { branch: `agent/build-${n}` });
       await upsertSessionWork(space, session.id, workspace.id, {
@@ -95,6 +96,31 @@ describe.skipIf(!(await dbReachable()))("scorecard consumer contract", () => {
         seenAt: time(2),
       });
     }
+    // Older evidence is outside the discovery page. Only the exact canonical key competes.
+    for (let n = 0; n < 501; n++) {
+      const session = await createSession(space, { agentId: other, workspaceId: workspace.id });
+      await upsertSessionWork(space, session.id, workspace.id, {
+        prNumber: n === 0 ? 22 : 21,
+        prUrl:
+          n === 0 ? "https://github.com/ACME/App/pull/22" : "https://github.com/acme/other/pull/21",
+        remoteBranch: "polvo/other",
+        seenAt: time(4),
+      });
+    }
+    await insertGhRun(space, {
+      kind: "review",
+      state: "posted",
+      source: "automation",
+      harness: "claude",
+      fullName: "Acme/App",
+      prNumber: 21,
+      prTitle: "Synthetic",
+      prUrl: "https://github.com/Acme/App/pull/21",
+      headSha: sha,
+      fromFork: false,
+      finishedAt: time(2),
+      reviewUrl: "https://github.com/Acme/App/pull/21#pullrequestreview-123",
+    });
     await upsertPrQuality(space, {
       fullName: repo,
       prNumber: 21,
@@ -131,6 +157,8 @@ describe.skipIf(!(await dbReachable()))("scorecard consumer contract", () => {
     const first = agentScorecardSchema.parse(page.json);
     expect(first.rows).toHaveLength(20);
     expect(first.totals.all.pulls).toBe(21);
+    expect(first.partial).toBe(true);
+    expect(first.rows[0]).toMatchObject({ number: 21, reviews: { postedRounds: 1 } });
     expect(page.text).not.toContain(secret);
     expect(
       first.rows.find((row) => row.number === 21)?.quality?.rubricScores.correctness_scope?.reason,

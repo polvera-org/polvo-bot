@@ -1,6 +1,6 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { sql } from "../sql.js";
+import { sql, type Sql } from "../sql.js";
 import { ACTIVE_RUN_STATES } from "../types.js";
 import {
   at,
@@ -181,6 +181,23 @@ export async function listScorecardObservations(
   const size = Number.isSafeInteger(limit)
     ? Math.max(1, Math.min(limit, SCORECARD_OBSERVATION_LIMIT))
     : SCORECARD_OBSERVATION_LIMIT;
+  const rows = await scorecardObservations(db, sql``, sql`LIMIT ${size + 1}`);
+  return { rows: rows.slice(0, size), truncated: rows.length > size };
+}
+
+/** Load every observation for the selected base PR keys, including older competitors. */
+export async function listScorecardObservationsForPrs(
+  db: Db,
+  keys: readonly { repo: string; number: number }[],
+): Promise<ScorecardObservation[]> {
+  if (!keys.length) return [];
+  const matches = keys.map(({ repo, number }) =>
+    sql`(w.pr_number = ${number} AND lower(w.pr_url) = ${`https://github.com/${repo.toLowerCase()}/pull/${number}`})`,
+  );
+  return scorecardObservations(db, sql`AND (${sql.join(matches, sql` OR `)})`, sql``);
+}
+
+async function scorecardObservations(db: Db, filter: Sql, limit: Sql): Promise<ScorecardObservation[]> {
   const rows = await db.all(sql`
     SELECT w.session_id, w.workspace_id, w.remote_branch, w.pr_number, w.pr_url, w.seen_at,
            s.thread_id, s.agent_id, ws.remote_url,
@@ -193,28 +210,25 @@ export async function listScorecardObservations(
       LEFT JOIN session_workspaces extra
         ON extra.session_id = w.session_id AND extra.workspace_id = w.workspace_id
       LEFT JOIN children c ON c.child_thread_id = s.thread_id
-      WHERE w.pr_number > 0 AND w.pr_url IS NOT NULL AND w.seen_at IS NOT NULL
+      WHERE w.pr_number > 0 AND w.pr_url IS NOT NULL AND w.seen_at IS NOT NULL ${filter}
       ORDER BY w.seen_at DESC, w.session_id, w.workspace_id
-      LIMIT ${size + 1}`);
-  return {
-    rows: rows.slice(0, size).map((r) => ({
-      sessionId: r.session_id as string,
-      threadId: strN(r.thread_id),
-      agentId: strN(r.agent_id),
-      workspaceId: r.workspace_id as string,
-      remoteUrl: strN(r.remote_url),
-      branch: strN(r.branch),
-      baseSha: strN(r.base_sha),
-      remoteBranch: strN(r.remote_branch),
-      prNumber: num(r.pr_number),
-      prUrl: r.pr_url as string,
-      seenAt: at(r.seen_at),
-      childId: strN(r.child_id),
-      childPrNumber: numN(r.child_pr_number),
-      childCreatedAt: atN(r.child_created_at),
-    })),
-    truncated: rows.length > size,
-  };
+      ${limit}`);
+  return rows.map((r) => ({
+    sessionId: r.session_id as string,
+    threadId: strN(r.thread_id),
+    agentId: strN(r.agent_id),
+    workspaceId: r.workspace_id as string,
+    remoteUrl: strN(r.remote_url),
+    branch: strN(r.branch),
+    baseSha: strN(r.base_sha),
+    remoteBranch: strN(r.remote_branch),
+    prNumber: num(r.pr_number),
+    prUrl: r.pr_url as string,
+    seenAt: at(r.seen_at),
+    childId: strN(r.child_id),
+    childPrNumber: numN(r.child_pr_number),
+    childCreatedAt: atN(r.child_created_at),
+  }));
 }
 
 /**

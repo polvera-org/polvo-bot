@@ -368,7 +368,7 @@ export const listGhRuns = (
   q: { fullName?: string; prNumber?: number; limit: number; cursor?: { at: Date; id: string }; kind?: string; state?: string | string[]; since?: Date },
 ): Promise<GhRun[]> => {
   const where: Sql[] = [];
-  if (q.fullName) where.push(sql`full_name = ${q.fullName}`);
+  if (q.fullName) where.push(sql`lower(full_name) = ${q.fullName.toLowerCase()}`);
   if (q.prNumber) where.push(sql`pr_number = ${q.prNumber}`);
   if (q.kind) where.push(sql`kind = ${q.kind}`);
   const states = typeof q.state === "string" ? [q.state] : q.state;

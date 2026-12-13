@@ -90,9 +90,9 @@ describe("scorecard attribution and window", () => {
     ]);
   });
 
-  it("leaves truncated local observations uncredited and distinguishes a known empty result", async () => {
+  it("returns partial for empty truncated discovery and distinguishes a known empty result", async () => {
     const { service, observations, evidence } = fixtures([]);
-    observations.mockResolvedValueOnce({ rows: [observation(1)], truncated: true });
+    observations.mockResolvedValueOnce({ rows: [], truncated: true });
     expect(await service.read(space, "builder")).toMatchObject({ rows: [], partial: true });
     expect(await service.read(other, "builder")).toMatchObject({ rows: [], partial: false });
     expect(evidence).not.toHaveBeenCalled();
@@ -318,6 +318,29 @@ describe("scorecard measured facts", () => {
     });
   });
 
+  it("keeps verified merges returned at the adapter deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, evidence } = fixtures([observation(1)]);
+      const respond = evidence.getMockImplementation()!;
+      evidence.mockImplementationOnce(async (space, keys, options) => {
+        await new Promise((resolve) => setTimeout(resolve, options.deadlineAt - Date.now()));
+        const response = await respond(space, keys, options);
+        const merge = response.results[0]!;
+        if (merge.status !== "merged") throw new Error("Expected a fixture merge.");
+        return {
+          ...response,
+          results: [{ ...merge, size: { status: "incomplete", reason: "deadline" } }],
+        };
+      });
+      const pending = service.read(space, "builder");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toMatchObject({ rows: [{ number: 1 }], partial: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels a timed-out evidence refresh and returns partial coverage", async () => {
     vi.useFakeTimers();
     try {
@@ -329,7 +352,7 @@ describe("scorecard measured facts", () => {
           }),
       );
       const pending = service.read(space, "builder");
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(5_250);
       const result = await pending;
       expect(result).toMatchObject({ rows: [], partial: true });
       expect(evidence.mock.calls[0]?.[2].signal?.aborted).toBe(true);
