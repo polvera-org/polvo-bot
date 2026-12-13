@@ -14,6 +14,7 @@ import {
   Bill,
   Connections,
   Loop,
+  Memory,
   Phone,
   Pricing,
   Questions,
@@ -47,6 +48,7 @@ export function App() {
             <Hero onToggleMotion={() => setPlaying((value) => !value)} />
             <Subscriptions />
             <Loop />
+            <Memory />
             <Bill />
             <div className="chapter">
               <Connections />

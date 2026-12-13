@@ -458,6 +458,15 @@ export const LOOP = {
   lede: "See how Ori turns the fix for ENG-128 into release notes and asks before publishing.",
 } as const;
 
+export const MEMORY = {
+  eyebrow: "Agent memory",
+  heading: "Your agents learn how you work.",
+  body: [
+    "Each agent keeps its own notes. Start a new conversation and it remembers how you like to work, what you decided and why.",
+    "A dedicated agent, Brain, maintains your shared knowledge base. It checks facts and records what changed so the next agent knows why a fix works.",
+  ],
+} as const;
+
 export const CREATOR_QUOTE = {
   text: "“I had to leave the desk early for a family dinner and came back to 18 pull requests from polvo for me to review.”",
   name: "Nicolas Leão",

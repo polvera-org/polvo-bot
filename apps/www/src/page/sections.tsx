@@ -8,6 +8,7 @@ import {
   CONNECTIONS,
   FAQ_SECTION,
   LOOP,
+  MEMORY,
   PHONE,
   PRICING,
   ROUTINES,
@@ -64,6 +65,22 @@ export function Loop() {
         <div className="workspace-demo">
           <AppDemo />
         </div>
+      </div>
+    </section>
+  );
+}
+
+export function Memory() {
+  return (
+    <section id="memory" className="block" aria-labelledby="memory-heading">
+      <div className="wrap split split--mock">
+        <Head
+          id="memory-heading"
+          eyebrow={MEMORY.eyebrow}
+          heading={MEMORY.heading}
+          body={MEMORY.body}
+        />
+        <Character className="memory-brain" seed="brain" size={280} label="Brain" alive />
       </div>
     </section>
   );

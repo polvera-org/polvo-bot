@@ -19,6 +19,7 @@ describe("landing page", () => {
     for (const section of [
       content.SUBSCRIPTIONS,
       content.LOOP,
+      content.MEMORY,
       content.PHONE,
       content.CONNECTIONS,
       content.BILL,
@@ -37,6 +38,15 @@ describe("landing page", () => {
     expect(within(hero).getByRole("link", { name: content.JOIN.label })).toHaveClass(
       "polvo-button--primary",
     );
+  });
+
+  it("shows Brain between the workspace and budgets", () => {
+    render(<App />);
+    const memory = screen.getByRole("region", { name: content.MEMORY.heading });
+    expect(memory.previousElementSibling).toHaveAttribute("id", "loop");
+    expect(memory.nextElementSibling).toHaveAttribute("id", "bill");
+    const brain = within(memory).getByRole("img", { name: "Brain" });
+    expect(brain.querySelector('svg[data-shape="brain"]')).toBeInTheDocument();
   });
 
   it("states the hosting offer separately from the free self-hosted option", () => {

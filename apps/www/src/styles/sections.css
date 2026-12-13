@@ -33,6 +33,18 @@
     margin-bottom: 28px;
   }
 }
+#memory {
+  background-color: color-mix(in srgb, var(--polvo-char-sil-rose) 14%, var(--polvo-bg));
+}
+.memory-brain {
+  place-self: center;
+}
+@media (max-width: 899px) {
+  .memory-brain {
+    width: 168px;
+    height: 168px;
+  }
+}
 /* points are printed on the page, one hairline between them: no cards */
 .points {
   display: grid;
