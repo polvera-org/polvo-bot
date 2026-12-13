@@ -52,7 +52,7 @@ import { answersWaitForCi, pausedWork } from "./ci-pause.js";
 import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
-import { busyReason } from "./busy.js";
+import { busyReason, sayFree } from "./busy.js";
 import { dayOf, isBusySkip, nextMidnight, skippedAt } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
@@ -397,6 +397,7 @@ export async function pollOnce(
     if (!due) continue;
     asked.add(due.key);
     if (!(await fireRetry(s, tctx, pr, due, now))) continue;
+    if (retryableSkip(due.skip) === "free") await sayFree(s, s.ctx.log, { repo: pr.fullName, prNumber: pr.number });
     again++;
   }
   if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);

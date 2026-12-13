@@ -20,7 +20,7 @@ import { DEFERRED_REFUSALS } from "./questions.js";
 import { loopOf, type LoopState } from "./loop.js";
 import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
 import { redactorOf, type Scope } from "./scope.js";
-import { nextMidnight, skippedAt } from "./store.js";
+import { isBusySkip, nextMidnight, skippedAt } from "./store.js";
 
 /**
  * - `question`: a `needs_human` thread is open ("Question for you").
@@ -199,6 +199,9 @@ async function fixItems(s: Scope, f: PrFacts): Promise<{ items: GithubQueueItem[
   return { items, suppressedAt };
 }
 
+/** The `answered` card of answers whose fix has not been refused: the next check starts it. */
+const ANSWERS_NEXT_CHECK = "The answers start on the next check.";
+
 /** Everything one open PR leaves for the owner, but what the owner dismissed. */
 async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   const out = await questionItems(s, f);
@@ -212,8 +215,24 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   const newestFix = f.runs.find((r) => r.kind === "fix") ?? null;
   const answered = f.questions.filter((q) => q.state === "answered");
   const refused = newestFix?.state === "skipped" && !!newestFix.reason && (newestFix.reason in DEFERRED_REFUSALS || newestFix.reason === "rounds_used");
-  if (answered.length && newestFix && refused)
-    keep(newestFix, { ...base(f, newestFix, newestFix.createdAt), kind: "answered", id: newestFix.id, url: f.pr.url, count: answered.length, reason: newestFix.reason, message: newestFix.message });
+  if (answered.length && newestFix && refused) {
+    // A busy skip of the review's findings fix that is older than the answer (#541, #542) says
+    // nothing about the answers: they were never refused, and the branch may be free for hours.
+    // A fix of answers skipped as busy is the answers' own refusal (they fired before it): it stays.
+    const answeredAt = answered.reduce<Date | null>((m, q) => (q.answeredAt && (!m || q.answeredAt > m) ? q.answeredAt : m), null);
+    const at = skippedAt(newestFix);
+    const ofAnswers = answered.some((q) => q.firedAnswerAt !== null && q.firedAnswerAt <= at);
+    const passed = isBusySkip(newestFix) && !ofAnswers && answeredAt !== null && at < answeredAt;
+    keep(newestFix, {
+      ...base(f, newestFix, newestFix.createdAt),
+      kind: "answered",
+      id: newestFix.id,
+      url: f.pr.url,
+      count: answered.length,
+      reason: newestFix.reason,
+      message: passed ? ANSWERS_NEXT_CHECK : newestFix.message,
+    });
+  }
   if (f.pr.readySha && f.pr.readySha === f.pr.headSha) {
     const review = f.runs.find((r) => r.kind === "review" && r.headSha === f.pr.headSha && r.state === "posted");
     if (review)

@@ -11,7 +11,7 @@ import { createMemoryLogger } from "@polvo/kernel/testing";
 import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubFixNodeOutput, type GithubPullRequestPayload, type GithubPullRequestTriggerConfig, type GithubSyncNodeOutput } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { BUSY_MARKER, RECENT_PUSH_MS } from "../src/busy.js";
+import { BUSY_MARKER, FREE_TEXT, RECENT_PUSH_MS } from "../src/busy.js";
 import { buildNodes } from "../src/nodes.js";
 import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
@@ -327,6 +327,44 @@ describe.skipIf(!available)("a busy branch is hands off (#456)", () => {
       later(60_000);
       await t.poll();
       expect(t.retries()).toHaveLength(1); // and none once it has
+    });
+
+    it("the waiting comment is edited once to say the wait is over, when the retry fires and again when the fix starts; busy again, it says so again", async () => {
+      const r = await setup();
+      pushedBy(BOT.id, 60_000);
+      await fix(r);
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain("Waiting: an agent pushed to this branch in the last 10 minutes.");
+      const t = await settled();
+      expect(waiting()[0]!.body).toContain("Waiting: an agent pushed"); // still busy: unchanged
+      later(6 * 60_000);
+      const edits = () => w.gh.state.writes.filter((x) => x.method === "PATCH" && x.path.includes("/issues/comments/")).length;
+      const before = edits();
+      await t.poll();
+      expect(t.retries()).toHaveLength(1);
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain(FREE_TEXT);
+      expect(waiting()[0]!.body).not.toContain("Waiting:");
+      expect(edits()).toBe(before + 1);
+      // The fix starting finds it said already: no second edit.
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+      expect(edits()).toBe(before + 1);
+      // Busy once more: the same comment is edited back.
+      stack();
+      await fix(r);
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain("Waiting: fix PR #2 is open into this branch.");
+    });
+
+    it("a fix that starts on a branch that is free says the wait is over, with no tick between", async () => {
+      const r = await setup();
+      stack();
+      await fix(r);
+      expect(waiting()[0]!.body).toContain("Waiting: fix PR #2");
+      unstack();
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain(FREE_TEXT);
     });
 
     it("a fix skipped while a run is active starts on the tick after the run ends", async () => {

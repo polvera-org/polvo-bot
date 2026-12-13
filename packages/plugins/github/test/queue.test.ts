@@ -512,7 +512,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await fixAll(ctx({ reviewId: p.reviewId, findings: "answered", headSha: p.headSha, questionIds: p.questionIds }, p))).toMatchObject({ output: { state: "fixed" } });
   });
 
-  it.fails("#541: answered questions on a branch free again for hours do not show the busy reason stored at the skip", async () => {
+  it("#541: answered questions on a branch free again for hours do not show the busy reason stored at the skip", async () => {
     await setup({ own: false });
     checks();
     byAgent(sha("a"));
@@ -525,6 +525,27 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     // fix of these answers, and repeats that row's stored reason.
     const card = (await queue()).find((i) => i.kind === "answered");
     expect(card?.message ?? "").not.toContain("in the last 10 minutes");
+    expect(card).toMatchObject({ kind: "answered", message: "The answers start on the next check." });
+    // The loop card does not show the busy skip as a stop either.
+    expect((await all()).find((i) => i.kind === "loop")?.loop?.lastStop ?? null).toBeNull();
+  });
+
+  it("#542: a busy skip newer than the answer, and a fix of answers skipped as busy, still show their reason on the answered card", async () => {
+    await setup({ own: false });
+    checks();
+    byAgent(sha("a"));
+    const t = trigger();
+    await t.poll();
+    const first = await review(sha("a"), v2([minor(), ask()]));
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    later(3 * 60 * 60_000);
+    const [q] = await questions();
+    await answerInApp(w.scope, q!.id, { choice: "Postgres" });
+    // The branch is busy again, and a fix of the findings is skipped after the answer: that reason holds.
+    byAgent(sha("a"));
+    later(1000);
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    expect((await queue()).find((i) => i.kind === "answered")?.message).toContain("in the last 10 minutes");
   });
 
   // ── Dismissed by the owner (#153) ──────────────────────────────────────────────────────────

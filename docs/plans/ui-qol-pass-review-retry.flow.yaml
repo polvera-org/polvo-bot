@@ -132,7 +132,7 @@ steps:
       "#541: answered questions on a branch free again for hours do not show the busy reason
       stored at the skip", and it passes. Tests for the comment edit in busy.test.ts.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/busy.test.ts test/queue.test.ts"
-    status: pending
+    status: done
 
   - id: R-7
     phase: implement
