@@ -158,10 +158,10 @@ const ROWS: Row[] = [
   // Isolation and the uid pools.
   {
     name: "POLVO_ISOLATION",
-    pick: (c) => c.isolation,
-    valid: ["users", "users"],
-    empty: value("users"),
-    invalid: ["nonee", problem('POLVO_ISOLATION must be "users", "sandcrab" or "none"')],
+    pick: (c) => [c.isolation, c.sandcrab?.template ?? null],
+    valid: ["sandcrab", ["users", "polvo"]],
+    empty: value(["users", "polvo"]),
+    invalid: ["users", warning(["users", null], "POLVO_ISOLATION=users is an internal test/dev mode, not for installs")],
   },
   {
     name: "POLVO_SANDCRAB_SOCKET",
