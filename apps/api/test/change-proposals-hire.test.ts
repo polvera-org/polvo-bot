@@ -3,10 +3,12 @@
 // rejection leaves nothing; at most 3 open per space; only a lead proposes.
 import { expect, it } from "vitest";
 import {
+  addMember,
   createAgent,
   createSkill,
   getChangeProposal,
   listAgents,
+  listAudit,
   listDelegates,
   listThreads,
   removeDelegationEdge,
@@ -81,7 +83,7 @@ async function setup() {
     threads: (await listThreads(space)).length,
     team: (await listDelegates(space, lead.id)).map((a) => a.id).sort(),
   });
-  return { w, space, lead, worker, skill, service, call, propose, proposed, refused, decide, agentDto, footprint };
+  return { w, space, spaceId, userId, cookie, lead, worker, skill, service, call, propose, proposed, refused, decide, agentDto, footprint };
 }
 
 it.skipIf(!(await dbReachable()))(
@@ -222,3 +224,124 @@ it.skipIf(!(await dbReachable()))(
     }
   },
 );
+
+// The owner edits an open hire in the card (H-5): PATCH /api/change-proposals/:id.
+it.skipIf(!(await dbReachable()))(
+  "the owner edits name, description and system prompt of an open hire; the hash is refreshed and audited",
+  async () => {
+    const { w, space, spaceId, userId, cookie, proposed, service, decide, footprint } = await setup();
+    try {
+      const id = await proposed("Scribe");
+      const before = await service.get(space, id);
+      const patch = (body: unknown, pid = id) =>
+        w.call("PATCH", `/api/change-proposals/${pid}`, { space: spaceId, cookie, body });
+      const res = await patch({ name: "Editor", job: "Edits the notes", instructions: "You edit release notes." });
+      expect(res.statusCode).toBe(200);
+      const edited = res.json();
+      expect(edited.payload).toMatchObject({
+        name: "Editor",
+        job: "Edits the notes",
+        instructions: "You edit release notes.",
+        // What the lead drafted and the owner did not touch stays.
+        harness: "fake",
+        model: "fake-fast",
+        gap: before.payload.gap,
+      });
+      expect(edited.currentHash).not.toBe(before.currentHash);
+      expect(edited.baseHash).toBe(edited.currentHash);
+      expect(edited).toMatchObject({ state: "open", drifted: false });
+      expect(await listAudit(space, { target: id, action: "change_proposal.edited" })).toEqual([
+        expect.objectContaining({ actorKind: "owner", actorRef: userId }),
+      ]);
+      // A partial edit keeps the other two.
+      expect((await patch({ job: "Edits and checks" })).json().payload).toMatchObject({
+        name: "Editor",
+        instructions: "You edit release notes.",
+      });
+      // Only those three, and at least one.
+      for (const body of [{}, { gap: "x" }, { harness: "fake" }, { skills: [] }, { name: "" }])
+        expect((await patch(body)).statusCode).toBe(400);
+      // The edit is validated like a draft: a secret, a taken name.
+      expect((await patch({ instructions: `Use ${KEY}` })).statusCode).toBe(400);
+      expect((await patch({ name: "Worker" })).statusCode).toBe(409);
+      expect((await service.get(space, id)).payload).toMatchObject({ name: "Editor" });
+      // The edited draft is what approval creates.
+      const before2 = await footprint();
+      const approved = await decide(id, "approve");
+      expect(approved).toMatchObject({ state: "approved", agentName: "Editor" });
+      expect((await footprint()).agents.length).toBe(before2.agents.length + 1);
+      // A decided proposal is not editable any more.
+      expect((await patch({ name: "Late" })).statusCode).toBe(409);
+      expect(await getChangeProposal(space, id)).toMatchObject({ state: "approved" });
+    } finally {
+      await w.close();
+    }
+  },
+);
+
+it.skipIf(!(await dbReachable()))("an edit is refused for any other kind, a decided hire, and a non-owner", async () => {
+  const { w, space, spaceId, userId, cookie, lead, proposed, service, decide } = await setup();
+  try {
+    const patch = (pid: string, body: unknown) =>
+      w.call("PATCH", `/api/change-proposals/${pid}`, { space: spaceId, cookie, body });
+    // Another kind (an agent prompt) is refused.
+    const other = await w.deps.changeProposals.propose(
+      space,
+      { kind: "agent_prompt", targetId: lead.id, title: "Prompt", reason: "Better", payload: { instructions: "New prompt." } },
+      { proposerAgentId: lead.id },
+    );
+    expect((await patch(other.id, { name: "x" })).statusCode).toBe(409);
+    expect(await getChangeProposal(space, other.id)).toMatchObject({ state: "open", payload: { instructions: "New prompt." } });
+    // A rejected hire.
+    const rejected = await proposed("Gone");
+    await decide(rejected, "reject");
+    expect((await patch(rejected, { name: "Back" })).statusCode).toBe(409);
+    expect(await getChangeProposal(space, rejected)).toMatchObject({ state: "rejected" });
+    // A plain member is not the owner.
+    const id = await proposed("Scribe");
+    await addMember({ spaceId, userId, role: "member" });
+    try {
+      expect((await patch(id, { name: "Hacked" })).statusCode).toBe(403);
+    } finally {
+      await addMember({ spaceId, userId, role: "owner" });
+    }
+    expect((await service.get(space, id)).payload).toMatchObject({ name: "Scribe" });
+    expect(await listAudit(space, { target: id, action: "change_proposal.edited" })).toEqual([]);
+    expect((await patch("00000000-0000-4000-8000-000000000001", { name: "x" })).statusCode).toBe(404);
+  } finally {
+    await w.close();
+  }
+});
+
+it.skipIf(!(await dbReachable()))("an approval sent with the hash from before the edit is refused as stale", async () => {
+  const { w, space, spaceId, cookie, proposed, service, footprint } = await setup();
+  try {
+    const id = await proposed("Scribe");
+    const seen = (await service.get(space, id)).currentHash!;
+    expect(seen).toMatch(/^[0-9a-f]{64}$/);
+    const patch = await w.call("PATCH", `/api/change-proposals/${id}`, {
+      space: spaceId,
+      cookie,
+      body: { instructions: "You write changelogs, and nothing else." },
+    });
+    const fresh = patch.json().currentHash as string;
+    expect(fresh).not.toBe(seen);
+    const before = await footprint();
+    const approve = (reviewedHash: string) =>
+      w.call("POST", `/api/change-proposals/${id}/decision`, {
+        space: spaceId,
+        cookie,
+        body: { decision: "approve", reviewedHash },
+      });
+    const stale = await approve(seen);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.details).toMatchObject({ reason: "stale" });
+    expect(await footprint()).toEqual(before);
+    expect(await getChangeProposal(space, id)).toMatchObject({ state: "open" });
+    // The hash of the edited draft goes through.
+    expect((await approve(fresh)).statusCode).toBe(200);
+    expect(await getChangeProposal(space, id)).toMatchObject({ state: "approved" });
+  } finally {
+    await w.close();
+  }
+});

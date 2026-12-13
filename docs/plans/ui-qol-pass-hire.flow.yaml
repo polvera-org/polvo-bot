@@ -114,7 +114,7 @@ steps:
       decided proposal, and for anyone but the owner. An approve sent with the hash from before the
       edit is refused as stale. Tests for each.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
-    status: pending
+    status: done
 
   - id: H-6
     phase: implement

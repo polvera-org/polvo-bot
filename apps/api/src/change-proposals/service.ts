@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   getAgent,
@@ -6,6 +7,7 @@ import {
   listChangeProposals,
   setChangeProposalState,
   submitChangeProposal,
+  updateChangeProposalPayload,
   writeAudit,
 } from "@polvo/db";
 import type { ChangeProposal, ChangeProposalKind } from "@polvo/db";
@@ -14,15 +16,35 @@ import {
   AGENT_HIRE_MAX_OPEN,
   CHANGE_PROPOSAL_MAX_OPEN,
   changeProposalDecisionInput,
+  changeProposalEditInput,
   changeProposalDetailSchema,
   changeProposalPayloads,
   changeProposalSummarySchema,
 } from "@polvo/shared";
-import type { ChangeProposalDecision } from "@polvo/shared";
+import type { ChangeProposalDecision, ChangeProposalEdit } from "@polvo/shared";
 import { KeyedMutex } from "@polvo/workspaces";
 import type { ApiDeps } from "../deps.js";
 import { ApiError, conflict, notFound } from "../http/errors.js";
 import type { ChangeProposalHandler } from "./types.js";
+
+/**
+ * A hire has no target to hash, so its own content is the hash the owner reviewed: what the card
+ * shows, and what an approval must still match (`currentHash` of the detail, `reviewedHash` of the
+ * decision). Keys are sorted so a re-read payload hashes the same.
+ */
+export function hireHash(payload: unknown): string {
+  const canon = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(canon)
+      : v && typeof v === "object"
+        ? Object.fromEntries(
+            Object.entries(v as Record<string, unknown>)
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .map(([k, x]) => [k, canon(x)]),
+          )
+        : v;
+  return createHash("sha256").update(JSON.stringify(canon(payload))).digest("hex");
+}
 
 export function proposalDecisions(
   deps: Pick<ApiDeps, "kernel" | "engine" | "log" | "redactor">,
@@ -69,10 +91,10 @@ export function proposalDecisions(
       payload,
       beforeSnapshot,
       redacted: masked,
-      currentHash: current?.hash ?? null,
+      currentHash: row.kind === "agent_hire" ? hireHash(row.payload) : (current?.hash ?? null),
       current: live,
       targetMissing: row.targetId !== null && !current,
-      drifted: (current?.hash ?? null) !== row.baseHash,
+      drifted: row.kind === "agent_hire" ? false : (current?.hash ?? null) !== row.baseHash,
     });
   }
   async function wake(space: SpaceRef, row: ChangeProposal, userId: string) {
@@ -115,7 +137,7 @@ export function proposalDecisions(
             reason,
             payload,
             beforeSnapshot: current?.snapshot ?? null,
-            baseHash: current?.hash ?? null,
+            baseHash: input.kind === "agent_hire" ? hireHash(payload) : (current?.hash ?? null),
           },
           CHANGE_PROPOSAL_MAX_OPEN,
           // Hires have their own, smaller cap (owner's decision 14), counted apart.
@@ -158,8 +180,15 @@ export function proposalDecisions(
           const current = await h.readTarget(space, row.targetId);
           if (row.targetId !== null && !current)
             throw conflict("The target was deleted.", { reason: "target_missing" });
-          const expectedHash = force ? (reviewedHash ?? null) : row.baseHash;
-          if ((current?.hash ?? null) !== expectedHash)
+          const hire = row.kind === "agent_hire";
+          // A hire has no target: what must still match is the draft the owner reviewed.
+          if (hire && reviewedHash != null && reviewedHash !== hireHash(row.payload))
+            throw conflict("The draft changed since you looked at it. Read it again.", {
+              reason: "stale",
+              proposal: await detail(space, row),
+            });
+          const expectedHash = hire ? hireHash(row.payload) : force ? (reviewedHash ?? null) : row.baseHash;
+          if (!hire && (current?.hash ?? null) !== expectedHash)
             throw conflict("The target changed.", { reason: "target_changed", proposal: await detail(space, row) });
           if ((await detail(space, row)).redacted)
             throw conflict("Some text of this proposal is hidden, so it cannot be approved.", {
@@ -202,6 +231,33 @@ export function proposalDecisions(
               "change proposals: could not tell the proposing agent about the requested changes",
             ),
           );
+        return detail(space, moved);
+      });
+    },
+    /** The owner edits the name, description or system prompt of an open hire (#177). */
+    async edit(space: SpaceRef, id: string, input: ChangeProposalEdit, userId: string) {
+      const patch = changeProposalEditInput.parse(input);
+      return mutex.run(id, async () => {
+        const row = await read(space, id);
+        if (row.kind !== "agent_hire")
+          throw conflict("Only a hire proposal can be edited.", { reason: "not_editable" });
+        if (row.state !== "open")
+          throw conflict("This proposal is no longer open.", { reason: "not_open" });
+        const payload = changeProposalPayloads.agent_hire.parse({
+          ...(row.payload as object),
+          ...patch,
+        });
+        await handler(row.kind).validate(space, row.targetId, payload);
+        const moved = await updateChangeProposalPayload(space, id, {
+          payload,
+          baseHash: hireHash(payload),
+        });
+        if (!moved) throw conflict("This proposal is no longer open.", { reason: "not_open" });
+        await writeAudit(space, {
+          actor: { kind: "owner", ref: userId },
+          action: "change_proposal.edited",
+          target: id,
+        });
         return detail(space, moved);
       });
     },

@@ -2,6 +2,7 @@ import {
   changeProposalDecisionInput,
   changeProposalDecisionResult,
   changeProposalDetailSchema,
+  changeProposalEditInput,
   changeProposalListQuery,
   changeProposalSummarySchema,
 } from "@polvo/shared";
@@ -49,6 +50,20 @@ export function changeProposalRoutes(app: ZApp, ctx: RouteContext) {
           userOf(req).id,
         ),
       };
+    },
+  );
+  app.patch(
+    "/api/change-proposals/:id",
+    {
+      schema: {
+        params,
+        body: changeProposalEditInput,
+        response: { 200: changeProposalDetailSchema },
+      },
+    },
+    async (req) => {
+      await requireSpaceOwner(req, "Only the space owner can edit a change proposal.");
+      return ctx.deps.changeProposals.edit(spaceOf(req), req.params.id, req.body, userOf(req).id);
     },
   );
 }

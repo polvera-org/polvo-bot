@@ -150,6 +150,16 @@ export const changeProposalDecisionInput = z
   .refine((v) => !v.force || v.reviewedHash !== undefined, {
     message: "A forced approval needs the reviewed target hash.",
   });
+/**
+ * `PATCH /api/change-proposals/:id` on an open hire proposal: the owner edits the draft in the
+ * card. Only these three; the rest of the draft stays the lead's.
+ */
+export const changeProposalEditInput = changeProposalPayloads.agent_hire
+  .pick({ name: true, job: true, instructions: true })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "Change at least one of name, job and instructions." });
+export type ChangeProposalEdit = z.infer<typeof changeProposalEditInput>;
 export const changeProposalDecisionResult = z.object({ proposal: changeProposalDetailSchema });
 export type ChangeProposalDetail = z.infer<typeof changeProposalDetailSchema>;
 export type ChangeProposalSummary = z.infer<typeof changeProposalSummarySchema>;

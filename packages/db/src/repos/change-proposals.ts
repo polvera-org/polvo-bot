@@ -127,6 +127,19 @@ export async function setChangeProposalState(
   );
 }
 
+/** Replaces an open proposal's payload (the owner edited it) and its content hash. */
+export async function updateChangeProposalPayload(
+  db: Db,
+  id: string,
+  patch: Pick<ChangeProposal, "payload" | "baseHash">,
+) {
+  const set = T.set({ ...patch, updatedAt: now() }, db.kind);
+  return T.one(
+    db,
+    sql`UPDATE ${T.ref} SET ${sql.join(set)} WHERE id = ${id} AND state = 'open' RETURNING *`,
+  );
+}
+
 /**
  * Called in a space transaction. Serialize submissions so concurrent creates share the cap.
  * `kindLimit` caps the open proposals of `input.kind` too (`kind_open_limit`); a revision of an
