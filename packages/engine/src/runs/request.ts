@@ -330,7 +330,7 @@ export function createRequestOps(
     // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
     const skills = untrusted
       ? []
-      : x.agentVersion?.skills ?? (await listAgentSkills(space, a.agent.id)).map((s) => ({
+      : x.pinnedSkills ?? (await listAgentSkills(space, a.agent.id)).map((s) => ({
           name: s.name,
           description: s.description,
           body: s.body,
@@ -585,11 +585,10 @@ export function createRequestOps(
       // Context: what changes per run (the time, the memory index, a carried summary, the
       // record), with the prompt.
       const at = now();
-      const agent = x.agentVersion ? { ...a.agent, instructions: x.agentVersion.instructions } : a.agent;
       req.instructions =
         (untrusted
           ? untrustedInstructions({
-              agent,
+              agent: a.agent,
               ownerName: rt.owner.name,
               mode: untrusted.mode,
               hiddenLine: strippedNotice(untrusted.stripped),
@@ -597,7 +596,7 @@ export function createRequestOps(
           : null) ??
         [
           runInstructions({
-            agent,
+            agent: a.agent,
             ownerName: rt.owner.name,
             session: a.session,
             workspace: x.workdir.workspace,

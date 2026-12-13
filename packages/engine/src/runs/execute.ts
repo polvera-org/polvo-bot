@@ -253,7 +253,7 @@ export function createExecuteOps(
       // Each attempt is decided again; until then the scope is a standard run's.
       scope.computer = null;
       return c.ops.buildRequest(a, {
-        agentVersion: { instructions, ...(skills ? { skills } : {}) },
+        ...(skills ? { pinnedSkills: skills } : {}),
         carried,
         extraEnv,
         guides,
