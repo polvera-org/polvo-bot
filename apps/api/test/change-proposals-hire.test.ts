@@ -1,7 +1,7 @@
 // Hire proposals (#177): the lead drafts a new agent, the owner approves or rejects it. Approval
 // creates the agent on the lead's team, never with autonomy, lead rights, logins or folders;
 // rejection leaves nothing; at most 3 open per space; only a lead proposes.
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   addMember,
   createAgent,
@@ -83,7 +83,7 @@ async function setup() {
     threads: (await listThreads(space)).length,
     team: (await listDelegates(space, lead.id)).map((a) => a.id).sort(),
   });
-  return { w, space, spaceId, userId, cookie, lead, worker, skill, service, call, propose, proposed, refused, decide, agentDto, footprint };
+  return { w, space, spaceId, userId, cookie, lead, worker, skill, service, call, propose, proposed, refused, decide, agentDto, footprint, draft };
 }
 
 it.skipIf(!(await dbReachable()))(
@@ -345,3 +345,65 @@ it.skipIf(!(await dbReachable()))("an approval sent with the hash from before th
     await w.close();
   }
 });
+
+// The redraft loop (H-7): send back with a note, the lead revises with supersedesId.
+it.skipIf(!(await dbReachable()))(
+  "sending a hire back wakes the lead with the note; its revision replaces the first, counts once toward the cap, and can be approved",
+  async () => {
+    const { w, space, userId, lead, service, call, propose, proposed, refused, draft, footprint } = await setup();
+    try {
+      const send = vi.spyOn(w.engine.threads, "send");
+      const first = await proposed("Scribe");
+      const two = await proposed("Two");
+      const three = await proposed("Three");
+      const before = await footprint();
+
+      const sentBack = await service.decide(
+        space,
+        first,
+        { decision: "request_changes", note: "Name it Editor and drop the skill." },
+        userId,
+      );
+      expect(sentBack).toMatchObject({ state: "changes_requested", decisionNote: "Name it Editor and drop the skill." });
+      // The lead is woken, in its own chat, with the owner's note (as data) and the id to revise.
+      expect(send).toHaveBeenCalledTimes(1);
+      const [, threadId, message] = send.mock.calls[0]!;
+      expect(threadId).toBe((await w.engine.threads.open(space, lead.id)).threadId);
+      expect(message).toMatchObject({
+        origin: { kind: "owner", userId },
+        idempotencyKey: `cp:revise:${first}`,
+        text: expect.stringContaining("Name it Editor and drop the skill."),
+      });
+      expect(message.text).toContain(`supersedesId ${first}`);
+      // Sending back creates nothing, and frees the place: two are open now.
+      expect(await footprint()).toEqual(before);
+      expect((await service.list(space, { states: ["open"] })).map((p) => p.id).sort()).toEqual([two, three].sort());
+
+      // The lead's revision: one proposal replaces the first.
+      const r = await call("propose_hire", { ...draft("Editor", { skills: [] }), supersedesId: first });
+      expect(r).toMatchObject({ ok: true });
+      const revision = (r as { output: { id: string } }).output.id;
+      expect(revision).not.toBe(first);
+      expect(await service.get(space, revision)).toMatchObject({ state: "open", supersedesId: first });
+      expect(await getChangeProposal(space, first)).toMatchObject({ state: "changes_requested" });
+      const open = (await service.list(space, { states: ["open"] })).map((p) => p.id);
+      expect(open.sort()).toEqual([revision, two, three].sort());
+      // Three open: the revision counted once, so a new hire is refused, and a second revision is not.
+      await refused(propose("Four"), /already has 3 open hire proposals/);
+      expect(await getChangeProposal(space, first)).toMatchObject({ state: "changes_requested" });
+      // The sent-back one is closed to the cap: a second revision of it is refused too.
+      await refused(
+        call("propose_hire", { ...draft("Again"), supersedesId: first }),
+        /already has 3 open hire proposals/,
+      );
+
+      // And it can be approved: the agent is the revised draft.
+      const approved = await service.decide(space, revision, { decision: "approve" }, userId);
+      expect(approved).toMatchObject({ state: "approved", agentName: "Editor" });
+      expect((await footprint()).agents.length).toBe(before.agents.length + 1);
+      expect(await getChangeProposal(space, first)).toMatchObject({ state: "changes_requested" });
+    } finally {
+      await w.close();
+    }
+  },
+);

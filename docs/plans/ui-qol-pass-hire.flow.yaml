@@ -148,7 +148,7 @@ steps:
     artifacts: ["apps/api/test/change-proposals-hire.test.ts"]
     done_when: "A test: the owner sends a hire proposal back with a note; the lead is woken with that note (service.ts ~86); the lead's revision with supersedesId replaces the first in the queue, counts as one toward the cap of 3, and can be approved. No file under src is edited; if the test cannot pass without one, stop and report."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
-    status: pending
+    status: done
 
   - id: H-8
     phase: verify
