@@ -61,6 +61,9 @@ describe("waitlist page", () => {
       expect(
         screen.getByRole("heading", { level: 2, name: WAITLIST.gallery.heading }),
       ).toBeInTheDocument();
+      expect(
+        document.querySelector('#shape-brain .polvo-agent-character svg[data-shape="brain"]'),
+      ).toBeInTheDocument();
       const cells = document.querySelectorAll(".wl-gallery__matrix svg");
       expect(
         Array.from(cells, (svg) => [

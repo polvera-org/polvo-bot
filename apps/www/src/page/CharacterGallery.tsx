@@ -54,6 +54,13 @@ function ShapePreview({
   size?: number;
 }) {
   const seed = silhouetteSpecForSeed(shape);
+  if (size === 72 && seed.shape === shape && !color) {
+    return (
+      <div className="polvo-agent-avatar" style={{ width: size, height: size }}>
+        <AgentCharacter seed={shape} characterStyle={CHARACTER_STYLE} size={size} alive />
+      </div>
+    );
+  }
   const spec = { ...seed, shape, color: color ?? seed.color, tilt: 0 };
   return (
     <div
