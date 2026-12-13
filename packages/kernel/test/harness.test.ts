@@ -26,6 +26,8 @@ import {
   harnessEventSchema,
   isAuxiliaryPurpose,
   summaryRequest,
+  buildSummaryPrompt,
+  SUMMARY_PROMPT,
   type RunRequest,
 } from "../src/index.js";
 import {
@@ -811,6 +813,42 @@ describe("summaryRequest", () => {
     expect(s.limits.maxTurns).toBeLessThanOrEqual(4);
     expect(s.limits.timeoutMs).toBeLessThanOrEqual(5 * 60_000);
     expect(s.env).toBe(req.env);
+  });
+});
+
+describe("buildSummaryPrompt", () => {
+  const headings = [
+    "## Goal & requirements",
+    "## Decisions & dead ends",
+    "## Files",
+    "## Commands, tests & checks",
+    "## Current state",
+    "## Progress",
+    "## Standing instructions",
+  ];
+
+  it("pins the seven section headings in order and the closing line", () => {
+    const p = buildSummaryPrompt();
+    const found = p.split("\n").filter((l) => l.startsWith("## "));
+    expect(found).toEqual(headings);
+    expect(p.endsWith("Reply with the note only. Do not call tools. Do not change files.")).toBe(
+      true,
+    );
+  });
+
+  it("scales the word guidance and merges an earlier summary only when asked", () => {
+    expect(buildSummaryPrompt()).toContain("520\u2013680 words");
+    const p = buildSummaryPrompt({ targetWordsLow: 900, targetWordsHigh: 1100, hasEarlierSummary: true });
+    expect(p).toContain("900\u20131100 words");
+    expect(p).toMatch(/earlier summary/);
+    expect(buildSummaryPrompt()).not.toMatch(/earlier summary/);
+  });
+
+  it("is what SUMMARY_PROMPT and summaryRequest use", () => {
+    expect(SUMMARY_PROMPT).toBe(buildSummaryPrompt());
+    const req = tempRunRequest({ conversationId: "c" });
+    made.push(req);
+    expect(summaryRequest(req).prompt).toBe(SUMMARY_PROMPT);
   });
 });
 

@@ -604,15 +604,47 @@ export function checkHarness(h: Harness): string[] {
 // asked; the engine then builds the summary from the stored transcript itself.
 // ---------------------------------------------------------------------------------------------
 
-export const SUMMARY_PROMPT = [
-  "This conversation is about to continue in a fresh context. Write the hand-over note for it.",
-  "Reply with the note only, in plain text, at most 400 words:",
-  "1. What the owner asked for, in their words where it matters.",
-  "2. What is done, with the files touched.",
-  "3. What is in progress or decided but not done.",
-  "4. Anything the owner said to do or avoid that still applies.",
-  "Do not call tools. Do not change files.",
-].join("\n");
+export interface SummaryPromptOptions {
+  /** Lower word bound of the note; default 520. */
+  targetWordsLow?: number;
+  /** Upper word bound of the note; default 680. */
+  targetWordsHigh?: number;
+  /** An earlier summary leads the conversation: merge new work into it. */
+  hasEarlierSummary?: boolean;
+}
+
+/** The hand-over note prompt: seven fixed sections, sized by the word bounds. */
+export function buildSummaryPrompt(opts: SummaryPromptOptions = {}): string {
+  const low = opts.targetWordsLow ?? 520;
+  const high = opts.targetWordsHigh ?? 680;
+  const lines = [
+    "This conversation is about to continue in a fresh context. Write the hand-over note for it.",
+    `Reply in plain text, ${low}\u2013${high} words, with exactly these sections:`,
+    "## Goal & requirements",
+    "Quote constraints, preferences and exact IDs or numbers verbatim.",
+    "## Decisions & dead ends",
+    "Choices made, alternatives tried and dropped, corrections from the owner.",
+    "## Files",
+    "Exact paths edited and key files read, with symbols or lines and what changed.",
+    "## Commands, tests & checks",
+    "Exact commands run, pass or fail outcomes, and exact unresolved error messages.",
+    "## Current state",
+    "Branch, uncommitted or committed state, what works and what is broken or unverified.",
+    "## Progress",
+    "Done (with the exact values and IDs needed later); In progress / Remaining; Next step.",
+    "## Standing instructions",
+    "Owner rules and boundaries still in force.",
+  ];
+  if (opts.hasEarlierSummary) {
+    lines.push(
+      "An earlier summary leads this conversation. Merge the new work into it section by section; do not re-summarize its older facts into vaguer prose.",
+    );
+  }
+  lines.push("Reply with the note only. Do not call tools. Do not change files.");
+  return lines.join("\n");
+}
+
+export const SUMMARY_PROMPT = buildSummaryPrompt();
 
 /** Turns the request of a segment's next run into the request for its summary. */
 export function summaryRequest(req: RunRequest): RunRequest {
