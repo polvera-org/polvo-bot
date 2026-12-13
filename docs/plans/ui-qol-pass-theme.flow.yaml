@@ -117,7 +117,7 @@ steps:
       disabled states are legible in light and dark. No prop, markup or class name changes. The
       components' tests pass.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Input src/components/Textarea src/components/Select src/components/Checkbox src/components/Switch src/components/FormField src/components/DatePicker src/components/FilePicker src/components/SegmentedControl"
-    status: pending
+    status: done
 
   - id: T-5
     phase: implement
