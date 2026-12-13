@@ -644,7 +644,7 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     expect(refused.events).toEqual([expect.objectContaining({ kind: "error", fatal: true, retry: false, message: ANTIGRAVITY_NO_READ_ONLY })]);
   });
 
-  it("in the guarded ask a command or a write outside the folder is refused with no card, whatever allows unasked", async () => {
+  it("in the guarded ask a command or a write outside the folder stops the run with no card, whatever allows unasked", async () => {
     for (const call of [AGY_CALLS.shell, AGY_CALLS.write]) {
       const permissions = fakePermissions();
       const ask = request({
@@ -655,8 +655,46 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
       const { events } = await run(ask, { permissions, approvals: "auto" });
       expect(permissions.asked).toEqual([]);
       expect(permissions.allowedLog).toEqual([]);
-      expect(result(events)).toMatchObject({ ok: true, text: expect.stringContaining("a summary run does not use tools") });
+      // A call agy reports in a guarded run is a change it made unasked: the run is stopped (#553).
+      expect(events.find((e) => e.kind === "error")).toMatchObject({ fatal: true, retry: false, message: expect.stringContaining("without asking") });
+      expect(result(events)).toBeUndefined();
     }
+  });
+
+  it("declares native compaction: self, manual /compact and drop detection", () => {
+    expect(antigravityProfile.capabilities).toMatchObject({ compaction: "self", manualCompact: true, compactionDropDetect: true });
+  });
+
+  it("a compact run (edit permission, guarded) sends the bare /compact and reports one compacted", async () => {
+    const h = createAcpHarness(antigravityProfile, agyOptions());
+    const req = request({
+      request: { purpose: "compact", prompt: "/compact", permission: "edit", mcp: null, autonomy: false, context: "Now: x" },
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 90_000, size: 1_000_000 } },
+        { update: { sessionUpdate: "compaction_update", status: "in_progress" } },
+        { update: { sessionUpdate: "usage_update", used: 8_000, size: 1_000_000 } },
+        { update: { sessionUpdate: "compaction_update", status: "completed" } },
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await collectRun(await h.start(req));
+    expect(sent(req, "session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([{ kind: "compacted", trigger: "manual", preTokens: 90_000, postTokens: 8_000 }]);
+    expect(result(events)).toMatchObject({ ok: true });
+  });
+
+  it("a compact run that changes a file without asking is stopped, never counted as compacting", async () => {
+    const h = createAcpHarness(antigravityProfile, agyOptions());
+    const req = request({
+      request: { purpose: "compact", prompt: "/compact", permission: "edit", mcp: null, autonomy: false },
+      turn: [...edit("notes.txt"), say("Done."), { stop: "end_turn" }],
+    });
+    const { events } = await collectRun(await h.start(req));
+    const error = events.find((e) => e.kind === "error");
+    expect(error).toMatchObject({ fatal: true, retry: false });
+    expect(error && "message" in error ? error.message : "").toContain("without asking");
+    expect(events.some((e) => e.kind === "compacted")).toBe(false);
+    expect(result(events)).toBeUndefined();
   });
 
   it("an edit naming .agents/ ends the run with no card, never retried", async () => {
