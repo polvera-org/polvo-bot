@@ -292,6 +292,19 @@ describe("createSecretRedactor", () => {
     expect((out.cause as Record<string, unknown>).cause).toBe("[circular]");
   });
 
+  it("redactJson repeats a shared, non-circular value in full", () => {
+    const r = createSecretRedactor();
+    const d = new Date(0);
+    expect(r.redactJson({ a: d, b: d })).toEqual({
+      a: "1970-01-01T00:00:00.000Z",
+      b: "1970-01-01T00:00:00.000Z",
+    });
+    const obj = { x: 1, y: "two" };
+    expect(r.redactJson({ a: obj, b: obj })).toEqual({ a: obj, b: obj });
+    const arr = [1, { z: 2 }];
+    expect(r.redactJson({ a: arr, b: arr })).toEqual({ a: arr, b: arr });
+  });
+
   it("redactError gives a one-line message and never the stack", () => {
     const r = createSecretRedactor({ secrets: ["fake-error-secret"] });
     const msg = r.redactError(new TypeError("bad fake-error-secret"));

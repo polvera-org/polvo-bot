@@ -28,7 +28,7 @@ steps:
       existing cycle tests (self at ~248, the error cause loop at ~292) pass unchanged. The
       changelog entry exists.
     test: "pnpm --filter @polvo/engine exec vitest run test/redact/redactor.test.ts"
-    status: pending
+    status: done
 
   - id: X-2
     phase: implement
