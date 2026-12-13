@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Session } from "../src/index.js";
 import type { TenantContext, TestSpaces } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, SQLITE, withSpaceDb } from "./helpers.js";
+import { recordNativeCompaction } from "../src/usecases/engine.js";
 import { createAgent } from "../src/repos/agents.js";
 import { appendMessage, listSessionMessages } from "../src/repos/messages.js";
 import {
@@ -18,6 +19,7 @@ import {
   ensureCurrentSegment,
   getOrCreateAgentThread,
   getThread,
+  startSegment,
 } from "../src/repos/threads.js";
 
 const reachable = SQLITE || (await postgresReachable());
@@ -37,6 +39,7 @@ describe.skipIf(!reachable)("compaction records and context tokens", () => {
     await t.cleanup();
   });
 
+  const ref = () => ({ id: S.spaceId, schemaName: S.schemaName });
   const card = (session: Session) =>
     withSpaceDb(S, (db) =>
       appendMessage(db, { sessionId: session.id, author: { kind: "system", ref: null }, text: "", card: CARD, silent: true }),
@@ -158,5 +161,53 @@ describe.skipIf(!reachable)("compaction records and context tokens", () => {
     const asking = await run(session, [usage(8_000)]);
     await card(session);
     expect(await withSpaceDb(S, (db) => lastRunCompacted(db, session.id, asking.id))).toBe(false);
+  });
+
+  it("recordNativeCompaction puts the divider above the messages queued while it ran", async () => {
+    const { thread, session } = await chat("native-queue");
+    await withSpaceDb(S, (db) =>
+      appendMessage(db, { sessionId: session.id, author: { kind: "agent" }, text: "earlier" }),
+    );
+    const queued = await withSpaceDb(S, async (db) => [
+      (await appendMessage(db, { sessionId: session.id, author: { kind: "owner" }, text: "q1", status: "queued" })).message,
+      (await appendMessage(db, { sessionId: session.id, author: { kind: "owner" }, text: "q2", status: "queued" })).message,
+    ]);
+    const before = (await withSpaceDb(S, (db) => getThread(db, thread)))!;
+    const card = await recordNativeCompaction(ref(), session.id, CARD);
+    expect(card).toMatchObject({ authorKind: "system", text: "", card: CARD, sessionId: session.id });
+    const all = await withSpaceDb(S, (db) => listSessionMessages(db, session.id));
+    expect(all.map((m) => m.text)).toEqual(["earlier", "", "q1", "q2"]);
+    const [q1, q2] = queued.map((m) => m.id);
+    const byId = new Map(all.map((m) => [m.id, m.seq]));
+    expect(byId.get(q1!)!).toBeGreaterThan(card.seq);
+    expect(byId.get(q2!)!).toBeGreaterThan(byId.get(q1!)!);
+    expect(all.filter((m) => m.status === "queued")).toHaveLength(2);
+    const after = (await withSpaceDb(S, (db) => getThread(db, thread)))!;
+    expect(after.lastMessagePreview).toBe(before.lastMessagePreview);
+    expect(after.unreadCount).toBe(before.unreadCount);
+  });
+
+  it("SegmentStart.compactionCard lands in the new segment strictly above the moved queue", async () => {
+    const { thread, session } = await chat("segment-card");
+    await withSpaceDb(S, async (db) => {
+      await appendMessage(db, { sessionId: session.id, author: { kind: "owner" }, text: "q1", status: "queued" });
+      await appendMessage(db, { sessionId: session.id, author: { kind: "owner" }, text: "q2", status: "queued" });
+    });
+    const card = { kind: "compaction", path: "engine", trigger: "manual", tokensBefore: 5, fallbackNotice: "n" };
+    const next = (await withSpaceDb(S, (db) =>
+      startSegment(db, thread, { reason: "compact", summary: "s", compactionCard: card }),
+    ))!;
+    const all = await withSpaceDb(S, (db) => listSessionMessages(db, next.id));
+    expect(all.map((m) => m.text)).toEqual(["", "q1", "q2"]);
+    expect(all[0]).toMatchObject({ authorKind: "system", card });
+    expect(all[1]!.seq).toBeGreaterThan(all[0]!.seq);
+    expect(all[2]!.seq).toBeGreaterThan(all[1]!.seq);
+    expect(await withSpaceDb(S, (db) => listSessionMessages(db, session.id))).toEqual([]);
+    // Silent: the chat list shows nothing of the divider.
+    expect(await withSpaceDb(S, (db) => getThread(db, thread))).toMatchObject({ unreadCount: 0 });
+    // Without a card no message is written.
+    const plain = (await withSpaceDb(S, (db) => startSegment(db, thread, { reason: "new" })))!;
+    const moved = await withSpaceDb(S, (db) => listSessionMessages(db, plain.id));
+    expect(moved.map((m) => m.text)).toEqual(["q1", "q2"]);
   });
 });

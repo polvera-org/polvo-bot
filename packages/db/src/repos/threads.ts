@@ -6,6 +6,7 @@ import { ACTIVE_RUN_STATES } from "../types.js";
 import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
+import { appendMessage } from "./messages.js";
 import type { ChannelBinding } from "./channels.js";
 import {
   messageRow,
@@ -69,6 +70,11 @@ export interface SegmentStart {
   model?: string | null;
   pickedBy?: PickedBy | null;
   pickReason?: string | null;
+  /**
+   * The divider's record: a silent `system` message with this card, written into the new segment
+   * before the queued messages move in, so the divider sits strictly above them.
+   */
+  compactionCard?: Record<string, unknown>;
 }
 
 type Row = Record<string, unknown>;
@@ -470,7 +476,7 @@ export async function startSegment(
   start: SegmentStart,
 ): Promise<Session | null> {
   const opened = await insertSegment(db, threadId, start, false);
-  return opened ? openedSegment(db, opened) : null;
+  return opened ? openedSegment(db, opened, start) : null;
 }
 
 /**
@@ -577,7 +583,17 @@ async function insertSegment(
 async function openedSegment(
   db: Db,
   opened: { id: string; previous: string | null },
+  start: Pick<SegmentStart, "compactionCard"> = {},
 ): Promise<Session | null> {
+  if (start.compactionCard) {
+    await appendMessage(db, {
+      sessionId: opened.id,
+      author: { kind: "system", ref: null },
+      text: "",
+      card: start.compactionCard,
+      silent: true,
+    });
+  }
   if (opened.previous) await moveQueuedMessages(db, opened.previous, opened.id);
   const row = await db.one(sql`SELECT * FROM sessions WHERE id = ${opened.id}`);
   return row ? sessionRow(row, db.kind) : null;
