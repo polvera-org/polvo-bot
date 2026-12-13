@@ -17,6 +17,7 @@ import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/ha
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
 import {
+  CRABAGENT_HOST_OWNED,
   CRABAGENT_KEY_ENV,
   CRABAGENT_MCP_CALL_TIMEOUT_SECS,
   CRABAGENT_PERMISSION_TIMEOUT_SECS,
@@ -112,6 +113,7 @@ describe("the launch", () => {
       CRABAGENT_SESSIONS_DIR: join(req.runDir, "crabagent", "sessions"),
       CRABAGENT_ALLOWED_ROOTS: req.workdir,
       SANDCRAB_BACKEND: "libkrun",
+      SANDCRAB_AGENT_HOST_OWNED: "skills",
       OPENROUTER_API_KEY: API_KEY,
     });
     // HOME is the engine's: crabagent gets no home of its own.
@@ -280,6 +282,17 @@ describe("the session", () => {
     );
     // Bodies stay in the files.
     expect(text).not.toContain("Read the diff first.");
+  });
+
+  it("tells crabagent polvo owns skills, so it does not load the staged folder a second time", async () => {
+    // Sandcrab 0.4 loads `.agents/skills` of every session folder itself; with `skills` host-owned
+    // it loads none, and only polvo's index lists them. Every run kind, with or without skills.
+    for (const over of [{ skills: [SKILL] }, {}, { purpose: "summary" as const }, { profile: "untrusted" as const }]) {
+      const req = request({ request: { stateDir: temp(), ...over } });
+      await run(req);
+      expect(CRABAGENT_HOST_OWNED).toBe("skills");
+      expect(launched(req).env.SANDCRAB_AGENT_HOST_OWNED).toBe("skills");
+    }
   });
 
   it("the same skills are the same folder and the same index on the next run, resumed or not", async () => {

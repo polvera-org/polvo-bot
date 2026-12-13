@@ -39,11 +39,15 @@
 // - Modes: `ask` for both run kinds. Every call that can change something is a request polvo
 //   answers; `auto` is never current.
 //
-// Skills (#488): crabagent loads none itself yet (sandcrab#38). The base stages the run's skills
-// as SKILL.md folders (`@polvo/acp`'s `skills: "index"`), in `CRABAGENT_SKILLS_STATE_DIR` of the
-// space's state folder, and appends an index of them to the instructions; the folder is a session
-// folder, read-only and an allowed root. When crabagent loads skills itself, `CRABAGENT_SKILLS`
-// is the one switch.
+// Skills (#488): the base stages the run's skills as SKILL.md folders (`@polvo/acp`'s
+// `skills: "index"`), in `CRABAGENT_SKILLS_STATE_DIR` of the space's state folder, and appends an
+// index of them to the instructions; the folder is a session folder, read-only and an allowed
+// root. Since Sandcrab 0.4.0 crabagent also loads `.agents/skills` from every session folder
+// itself, which would list each staged skill twice; `SANDCRAB_AGENT_HOST_OWNED=skills`
+// (`CRABAGENT_HOST_OWNED`) tells it polvo owns skills, so it loads none. That switch turns off
+// crabagent's skill loading and nothing else (Sandcrab v0.4.1, `host_mode.rs`; `acp/server.rs`
+// reads `skills` only to skip loading and the resume note). `CRABAGENT_SKILLS` and
+// `CRABAGENT_HOST_OWNED` change together.
 //
 // Everything reaches the agent through the environment (no `.env` file is read in ACP mode, no
 // secret on argv):
@@ -60,6 +64,7 @@
 //   CRABAGENT_MCP_CALL_TIMEOUT_SECS                             longer than polvo holds a tool call
 //   CRABAGENT_ALLOWED_ROOTS                                     the session's folders, nothing else
 //   CRABAGENT_CONTEXT_WINDOW                                    optional, from the plugin settings
+//   SANDCRAB_AGENT_HOST_OWNED                                   `skills`: polvo gives the skills
 import { isAbsolute, join } from "node:path";
 
 import { CREDENTIAL_PROXY_SPECS, isCredentialProxyToken, isRecord } from "@polvo/base";
@@ -362,9 +367,17 @@ export const CRABAGENT_SKILLS_STATE_DIR = "crabagent-skills";
 
 /**
  * How crabagent gets the agent's skills: the staged folder and an index in its instructions
- * (`index`), until it loads them itself (sandcrab#38).
+ * (`index`). crabagent's own loading is off (`CRABAGENT_HOST_OWNED`).
  */
 export const CRABAGENT_SKILLS = { skills: "index", skillsStateDir: CRABAGENT_SKILLS_STATE_DIR } as const;
+
+/**
+ * `SANDCRAB_AGENT_HOST_OWNED`: the features polvo provides in crabagent's place. `skills`, because
+ * polvo indexes the staged skills (`CRABAGENT_SKILLS`); without it crabagent would load the same
+ * folder's `.agents/skills` itself and the agent would see every skill twice. Set for every run,
+ * a summary or untrusted one too: those get no skills from polvo and must not pick up a checkout's.
+ */
+export const CRABAGENT_HOST_OWNED = "skills";
 
 /** The run's skills folder (`acpSkillsRoot`), or null: none for a summary or untrusted run. */
 export const crabagentSkillsRoot = (req: RunRequest): string | null =>
@@ -644,6 +657,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
       CRABAGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
       ...(roots ? { CRABAGENT_ALLOWED_ROOTS: roots } : {}),
       ...(o.contextWindow ? { CRABAGENT_CONTEXT_WINDOW: String(o.contextWindow) } : {}),
+      SANDCRAB_AGENT_HOST_OWNED: CRABAGENT_HOST_OWNED,
     },
   };
 }

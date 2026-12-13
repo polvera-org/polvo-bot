@@ -213,6 +213,8 @@ describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)"
       CRABAGENT_SESSIONS_DIR: join(req.stateDir!, "crabagent", "sessions"),
       CRABAGENT_ALLOWED_ROOTS: req.workdir,
       SANDCRAB_HOME: join(req.runDir, CRABAGENT_STATE_DIR),
+      // With `--host-sandbox` too: only `isolation` is refused as a startup feature, not `skills`.
+      SANDCRAB_AGENT_HOST_OWNED: "skills",
     });
   });
 

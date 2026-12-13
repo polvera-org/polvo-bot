@@ -294,8 +294,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   The class is read from `data`, never from words in the message.
 - A computer run is refused: its tools would run in crabagent's sandbox, not in the agent's
   computer. Use the `polvo` backend for one.
-- Skills (#488): crabagent loads none itself yet (sandcrab#38), so the profile sets `@polvo/acp`'s
-  `skills: "index"` (its README, "Skills"). The run's skills are staged as `SKILL.md` folders in
+- Skills (#488): the profile sets `@polvo/acp`'s `skills: "index"` (its README, "Skills"). The run's skills are staged as `SKILL.md` folders in
   `<stateDir>/crabagent-skills/skills/<hash>` (`CRABAGENT_SKILLS_STATE_DIR`), beside
   `<stateDir>/crabagent`, which the run may write, never inside it. That folder is the host's
   (2750, files 0640), and it is in `additionalDirectories`, in `_meta.sandcrab.readOnlyDirectories`
@@ -304,8 +303,12 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   before using it, then per skill its folder name, the path of its `SKILL.md` and its description
   on one line, cut at 300 characters (`SKILLS_INDEX_DESCRIPTION_MAX`). Bodies are not inlined. The
   same skills give the same folder and the same index, so the prompt cache holds across runs. A
-  summary or untrusted run gets neither. `CRABAGENT_SKILLS` in `src/profile.ts` is the one switch
-  to change when crabagent loads skills itself.
+  summary or untrusted run gets neither. Since Sandcrab 0.4.0 crabagent loads `.agents/skills`
+  from every session folder itself, which would list each staged skill a second time, so every run
+  starts with `SANDCRAB_AGENT_HOST_OWNED=skills` (`CRABAGENT_HOST_OWNED`): polvo owns skills and
+  crabagent loads none, not even a checkout's own `.agents/skills`. In Sandcrab 0.4.1 that value
+  turns off crabagent's skill loading and nothing else. `CRABAGENT_SKILLS` and
+  `CRABAGENT_HOST_OWNED` in `src/profile.ts` are the switches to change together.
 
 ## The key
 
