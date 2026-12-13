@@ -98,9 +98,10 @@ export async function listChangeProposals(
   );
 }
 
-export async function countOpenChangeProposals(db: Db) {
+/** Open proposals in the space, or of one kind. */
+export async function countOpenChangeProposals(db: Db, kind?: ChangeProposalKind) {
   const row = await db.one<{ n: number }>(
-    sql`SELECT count(*) AS n FROM ${T.ref} WHERE state = 'open'`,
+    sql`SELECT count(*) AS n FROM ${T.ref} WHERE state = 'open'${kind ? sql` AND kind = ${kind}` : sql``}`,
   );
   return Number(row?.n ?? 0);
 }
@@ -126,8 +127,17 @@ export async function setChangeProposalState(
   );
 }
 
-/** Called in a space transaction. Serialize submissions so concurrent creates share the cap. */
-export async function submitChangeProposal(db: Db, input: Create, limit: number) {
+/**
+ * Called in a space transaction. Serialize submissions so concurrent creates share the cap.
+ * `kindLimit` caps the open proposals of `input.kind` too (`kind_open_limit`); a revision of an
+ * open one replaces it, so it counts once.
+ */
+export async function submitChangeProposal(
+  db: Db,
+  input: Create,
+  limit: number,
+  kindLimit?: number,
+) {
   if (db.kind === "pg") await db.all(sql`LOCK TABLE change_proposals IN SHARE ROW EXCLUSIVE MODE`);
   const prior = input.supersedesId ? await getChangeProposal(db, input.supersedesId) : null;
   if (
@@ -139,6 +149,13 @@ export async function submitChangeProposal(db: Db, input: Create, limit: number)
     return { refused: "invalid_supersedes" } as const;
   if ((await countOpenChangeProposals(db)) - Number(prior?.state === "open") >= limit)
     return { refused: "open_limit" } as const;
+  if (
+    kindLimit !== undefined &&
+    (await countOpenChangeProposals(db, input.kind)) -
+      Number(prior?.state === "open" && prior.kind === input.kind) >=
+      kindLimit
+  )
+    return { refused: "kind_open_limit" } as const;
   const actor = { kind: "agent" as const, ref: input.proposerAgentId };
   if (prior?.state === "open") {
     const moved = await setChangeProposalState(db, prior.id, ["open"], "withdrawn");

@@ -80,6 +80,7 @@ import { callsLeft, writeUpCalls, type LeftCall } from "./call-write-up.js";
 import { createChangeProposals } from "./change-proposals/index.js";
 import type { ChangeProposalService } from "./change-proposals/index.js";
 import { registered } from "./change-proposals/types.js";
+import { agentHireHandler } from "./change-proposals/handlers/agent-hire.js";
 import { agentPromptHandler } from "./change-proposals/handlers/agent-prompt.js";
 import { automationHandler } from "./change-proposals/handlers/automation.js";
 import { skillHandler } from "./change-proposals/handlers/skill.js";
@@ -473,6 +474,15 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     ),
     registered(
       skillHandler({ redactor, propose: (...args) => changeProposals.propose(...args) }),
+    ),
+    registered(
+      agentHireHandler({
+        engine,
+        kernel,
+        log,
+        redactor,
+        propose: (...args) => changeProposals.propose(...args),
+      }),
     ),
   ]);
   engine.extend(changeProposals.extension);

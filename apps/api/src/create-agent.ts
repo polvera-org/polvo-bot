@@ -5,11 +5,11 @@ import type { SpaceRef } from "@polvo/kernel";
 import { POLVO_AVATAR_SEED, randomAvatarSeed, syncTraits, traitsInInstructions } from "@polvo/shared";
 import type { AgentInput } from "@polvo/shared";
 
-import { auditAutonomy } from "../../agent-autonomy.js";
-import type { ApiDeps } from "../../deps.js";
-import { microusdOrNull } from "../../dto/map.js";
-import { conflict } from "../../http/errors.js";
-import { agentSlugOf } from "../../market/service.js";
+import { auditAutonomy } from "./agent-autonomy.js";
+import type { ApiDeps } from "./deps.js";
+import { microusdOrNull } from "./dto/map.js";
+import { conflict } from "./http/errors.js";
+import { agentSlugOf } from "./market/service.js";
 
 /** The default folder and the extra ones from a create or patch body (see `foldersOf` in the routes). */
 export interface AgentFolders {

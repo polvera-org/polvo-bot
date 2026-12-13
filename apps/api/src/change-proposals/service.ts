@@ -11,6 +11,7 @@ import {
 import type { ChangeProposal, ChangeProposalKind } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
+  AGENT_HIRE_MAX_OPEN,
   CHANGE_PROPOSAL_MAX_OPEN,
   changeProposalDecisionInput,
   changeProposalDetailSchema,
@@ -117,10 +118,17 @@ export function proposalDecisions(
             baseHash: current?.hash ?? null,
           },
           CHANGE_PROPOSAL_MAX_OPEN,
+          // Hires have their own, smaller cap (owner's decision 14), counted apart.
+          input.kind === "agent_hire" ? AGENT_HIRE_MAX_OPEN : undefined,
         );
       const result = input.supersedesId
         ? await mutex.run(input.supersedesId, submit)
         : await submit();
+      if (result.refused === "kind_open_limit")
+        throw conflict(
+          `This space already has ${AGENT_HIRE_MAX_OPEN} open hire proposals, the most it holds. Wait until the owner decides one, or revise one of yours with its supersedesId.`,
+          { reason: result.refused },
+        );
       if (!result.proposal)
         throw conflict("The proposal could not be opened.", { reason: result.refused });
       deps.kernel.events.emit("change_proposal.created", {
