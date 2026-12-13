@@ -109,7 +109,7 @@ steps:
     artifacts: ["packages/plugins/github/src/daily-cap.ts", "packages/plugins/github/test/daily-cap.test.ts"]
     done_when: "The text for kind \"fix\" (daily-cap.ts ~58, 'A new commit after midnight…') says the fix is tried again by itself after the cap resets, with the reset time, and no longer says a new commit is needed. The test's assertions match."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/daily-cap.test.ts"
-    status: pending
+    status: done
 
   - id: R-6
     phase: implement

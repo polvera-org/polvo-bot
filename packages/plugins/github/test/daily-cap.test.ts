@@ -332,7 +332,7 @@ describe("the daily cap comment", () => {
     expect(capText({ ...o, kind: "fix_again" })).toBe(
       "[auto-fix] waits for tomorrow: today's 5 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (America/Maceio). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
     );
-    expect(capText({ ...o, kind: "fix" })).toContain("[auto-fix] did not run: today's 5 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (America/Maceio), is reviewed and fixed again.");
+    expect(capText({ ...o, kind: "fix" })).toContain("[auto-fix] did not run: today's 5 fix runs for this repo are used. It is tried again by itself after midnight, 2026-11-11 00:00 (America/Maceio); no new commit is needed.");
     expect(capText({ ...o, kind: "review" })).toMatch(/^\[auto-review\] waits for tomorrow: today's 5 reviews for this repo are used\./);
     // A zone Intl does not know counts in UTC, and says so.
     expect(capText({ ...o, kind: "review", timezone: "Nowhere/Else" })).toContain("after midnight, 2026-11-11 00:00 (UTC).");
