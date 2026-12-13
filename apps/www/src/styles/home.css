@@ -1,19 +1,11 @@
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/inter-tight";
-
 .polvo-home {
-  --polvo-font-sans: "Inter Variable", system-ui, sans-serif;
   --polvo-radius-button: 9px;
   --polvo-radius-card: 12px;
 }
-.polvo-home body {
-  font-family: var(--polvo-font-sans);
-  letter-spacing: -0.015em;
-}
 .polvo-home :is(h1, h2, h3) {
-  font-family: "Inter Tight Variable", var(--polvo-font-sans);
-  font-weight: 600;
-  letter-spacing: -0.035em;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .polvo-home h2 {
   font-size: clamp(32px, 4vw, 46px);

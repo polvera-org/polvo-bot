@@ -269,25 +269,34 @@
        iOS Safari frosts a band below the status bar and would blur the bar's top half. */
     --polvo-top-edge: max(var(--polvo-space-1), env(safe-area-inset-top));
 
-    /* typography. Figtree speaks, DM Mono counts.
-       sans    = Figtree: everything said in words, headings included (800, tight);
+    /* typography. Inter speaks, Inter Tight titles, DM Mono counts.
+       sans    = Inter: everything said in words;
+       heading = Inter Tight 600, tight: titles (display is the older name for the same role);
        mono    = DM Mono: money, time, receipts, small uppercase labels, code.
-       display, serif and hand are older role names; all three are Figtree now. */
+       serif and hand are older role names; both are Inter now. */
     --polvo-font-sans:
-      "Figtree Variable", "Figtree", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+      "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
       "Helvetica Neue", Arial, sans-serif;
+    --polvo-font-heading: "Inter Tight Variable", "Inter Tight", var(--polvo-font-sans);
     --polvo-font-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    --polvo-font-display: var(--polvo-font-sans);
+    --polvo-font-display: var(--polvo-font-heading);
     --polvo-font-serif: var(--polvo-font-sans);
     --polvo-font-hand: var(--polvo-font-sans);
-    --polvo-display-weight: 800;
+    --polvo-heading-weight: 600;
+    /* titles 24px and up; under 24px (row, card, section titles) use the -sm pair */
+    --polvo-heading-tracking: -0.035em;
+    --polvo-heading-tracking-sm: -0.02em;
+    --polvo-heading-leading: 1.08;
+    --polvo-heading-leading-sm: 1.15;
+    --polvo-display-weight: var(--polvo-heading-weight);
     --polvo-display-stretch: 100%;
-    --polvo-display-leading: 1.1;
-    --polvo-display-tracking: -0.025em;
+    --polvo-display-leading: var(--polvo-heading-leading);
+    --polvo-display-tracking: var(--polvo-heading-tracking);
+    --polvo-body-tracking: -0.015em;
     --polvo-text-xs: 0.75rem;
     --polvo-text-sm: 0.875rem;
     /* the size a button, a chip and a tab speak in */
-    --polvo-text-control: 0.9375rem;
+    --polvo-text-control: 0.875rem;
     --polvo-text-md: 1rem;
     --polvo-text-lg: 1.125rem;
     --polvo-text-xl: 1.5rem;
@@ -296,12 +305,15 @@
     --polvo-weight-medium: 500;
     --polvo-weight-semibold: 600;
     --polvo-weight-bold: 700;
-    --polvo-weight-heavy: 800;
+    /* kept so old readers lose 800; new code reads --polvo-heading-weight */
+    --polvo-weight-heavy: var(--polvo-heading-weight);
     --polvo-leading-tight: 1.25;
     --polvo-leading-normal: 1.55;
     --polvo-tracking-tight: -0.01em;
     /* a small uppercase mono label (a group title, an eyebrow) */
-    --polvo-tracking-label: 0.04em;
+    --polvo-tracking-label: 0.1em;
+    --polvo-text-label: 0.6875rem;
+    --polvo-label-weight: 400;
     --polvo-numeric: tabular-nums;
 
     /* control sizing. md is what a person reaches for: 44px everywhere, phone or desk. sm is for

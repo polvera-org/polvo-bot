@@ -84,7 +84,7 @@ steps:
       exist as tokens. apps/www/src/styles/home.css no longer sets what is now the default. No file
       outside the artifacts is edited: titles that still say 800 are for the batch steps.
     test: "pnpm --filter @polvo/ui test && pnpm --filter @polvo/www test"
-    status: pending
+    status: done
 
   - id: T-3
     phase: implement
