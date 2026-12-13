@@ -85,7 +85,7 @@ export const POLVO_SEED = "polvo";
 export const SILHOUETTE_PRESETS: Readonly<
   Record<string, Pick<SilhouetteSpec, "shape" | "color"> & { tilt?: number }>
 > = {
-  brain: { shape: "brain", color: "rose" },
+  brain: { shape: "brain", color: "rose", tilt: 0 },
   polvo: { shape: "octopus", color: "lagoon", tilt: 0 },
   ori: { shape: "octopus", color: "lagoon", tilt: 0 },
   "otto-lead": { shape: "octopus", color: "lagoon", tilt: 0 },

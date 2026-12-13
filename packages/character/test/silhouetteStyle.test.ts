@@ -71,8 +71,16 @@ describe("the silhouette style's looks", () => {
     });
   });
 
-  it("draws the brain preset in rose", () => {
-    expect(silhouetteSpecForSeed("Brain")).toMatchObject({ shape: "brain", color: "rose" });
+  it("keeps the rose brain upright with its eyes at the front of the profile", () => {
+    const brain = silhouetteSpecForSeed("Brain");
+    expect(brain).toMatchObject({ shape: "brain", color: "rose", tilt: 0 });
+    expect(SILHOUETTE_SHAPE_TABLE[brain.shape].face).toEqual({
+      x: 33,
+      y: 45,
+      gap: 9,
+      k: 1,
+      safe: [6, 4],
+    });
   });
 
   it("uses every non-exclusive shape and every colour across hashed seeds", () => {
