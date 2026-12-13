@@ -34,7 +34,7 @@ steps:
       Tests: the schema accepts a full draft and refuses each forbidden field; the migration test
       passes with rows present.
     test: "pnpm --filter @polvo/shared test && POLVO_TEST_DB=sqlite pnpm --filter @polvo/db exec vitest run test/migrate.test.ts"
-    status: pending
+    status: done
 
   - id: H-2
     phase: implement
