@@ -1400,15 +1400,15 @@ test("releasing.md requires every environment image.yml names to exist, limited 
   }
 });
 
-test("S1: the Sandcrab pin is 0.1.0's x86_64 Linux archive, with a sha256", () => {
+test("S1: the Sandcrab pin is 0.4.1's x86_64 Linux archive, with a sha256", () => {
   const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
   assert.deepEqual(Object.keys(pin).sort(), [
     "SANDCRAB_ARCHIVE",
     "SANDCRAB_SHA256",
     "SANDCRAB_VERSION",
   ]);
-  assert.equal(pin.SANDCRAB_VERSION, "0.1.0");
-  assert.equal(pin.SANDCRAB_ARCHIVE, "sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz");
+  assert.equal(pin.SANDCRAB_VERSION, "0.4.1");
+  assert.equal(pin.SANDCRAB_ARCHIVE, "sandcrab-0.4.1-x86_64-unknown-linux-gnu.tar.gz");
   assert.match(pin.SANDCRAB_SHA256, /^[0-9a-f]{64}$/);
 });
 
@@ -3538,7 +3538,7 @@ test("S5: on a terminal the wizard asks the URL and the pages URL (the sandbox i
   assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes \(one per agent run\)$/m);
   assert.match(r.out, /^ {2}Files {7}\/opt\/polvo \(settings and secrets, readable by root only\)$/m);
   assert.match(r.out, /^ {2}Data {8}\/var\/lib\/polvo, \/opt\/polvo-harness$/m);
-  assert.match(r.out, /^ {2}Sandcrab {4}0\.1\.0: \/usr\/local\/bin\/sandcrab, \/etc\/sandcrab, \/var\/lib\/sandcrab,$/m);
+  assert.match(r.out, /^ {2}Sandcrab {4}0\.4\.1: \/usr\/local\/bin\/sandcrab, \/etc\/sandcrab, \/var\/lib\/sandcrab,$/m);
   assert.ok(r.out.indexOf("will be installed:") < r.out.indexOf("==> Fetching the files"));
   const pe = envOf(path.join(w.dir, "polvo.env"));
   assert.equal(pe.POLVO_PUBLIC_URL, "https://polvo.example.com");
@@ -4413,14 +4413,14 @@ case $url in
   *) echo "curl: (6) not in these tests: $url" >&2; exit 6 ;;
 esac
 `;
-/** A Sandcrab 0.1.0 archive holding the fake sandcrab, crabd and crabd.sha256; returns its file. */
+/** A Sandcrab 0.4.1 archive (the pinned version) holding the fake sandcrab, crabd and crabd.sha256; returns its file. */
 function sandcrabArchive() {
-  const name = "sandcrab-0.1.0-x86_64-unknown-linux-gnu";
+  const name = "sandcrab-0.4.1-x86_64-unknown-linux-gnu";
   const src = mkdtempSync(path.join(TMP, "sc-"));
   const top = path.join(src, name);
   mkdirSync(top);
   writeFileSync(path.join(top, "sandcrab"), S4_SANDCRAB, { mode: 0o755 });
-  writeFileSync(path.join(top, "crabd"), "crabd 0.1.0\n", { mode: 0o755 });
+  writeFileSync(path.join(top, "crabd"), "crabd 0.4.1\n", { mode: 0o755 });
   writeFileSync(path.join(top, "crabd.sha256"), `${sha(path.join(top, "crabd"))}  crabd\n`);
   const file = path.join(src, `${name}.tar.gz`);
   const r = spawnSync("tar", ["-czf", file, "-C", src, name], { encoding: "utf8" });
@@ -4442,7 +4442,7 @@ test("S5 with S4's polvo: on an install this script made, polvo sandbox check pa
   for (const [name, body] of Object.entries({ docker: S4_DOCKER, systemctl: S4_SYSTEMCTL, curl: S4_CURL }))
     writeFileSync(path.join(w.bin, name), body, { mode: 0o755 });
   writeFileSync(path.join(w.bin, "chown"), `#!/bin/bash\nprintf 'chown %s\\n' "$*" >>"$STUB_STATE/log"\n`, { mode: 0o755 });
-  const served = path.join(w.state, "www/sandcrab/v0.1.0", path.basename(archive));
+  const served = path.join(w.state, "www/sandcrab/v0.4.1", path.basename(archive));
   mkdirSync(path.dirname(served), { recursive: true });
   cpSync(archive, served);
   writeFileSync(path.join(w.state, "up"), "users");
@@ -4476,7 +4476,7 @@ test("S5 with S4's polvo: on an install this script made, polvo sandbox check pa
   const env = envOf(path.join(w.dir, ".env"));
   assert.equal(env.POLVO_ISOLATION, "sandcrab");
   assert.equal(env.POLVO_SANDBOX_DIGEST, SANDBOX_DIGEST, "polvo read the pins from the installed install.sh");
-  assert.equal(env.POLVO_SANDCRAB_VERSION, "0.1.0");
+  assert.equal(env.POLVO_SANDCRAB_VERSION, "0.4.1");
   // polvo took the Sandcrab files from where this script put them.
   assert.deepEqual(
     readFileSync(path.join(w.root, "etc/sandcrab/server.toml")),

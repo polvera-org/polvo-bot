@@ -62,15 +62,15 @@ sandbox of crabagent's to take down.
 
 A computer run (an agent that works without asking, on a server with `POLVO_COMPUTER=on`) is
 taken here, as on Claude Code and Codex (#345). crabagent hands its `bash` and `process_start`
-commands its own environment less the model key variables, except the key variables a run's credential proxy grants fill (`SANDCRAB_HOST_PROXY_KEY_VARS`, sandcrab#103; Sandcrab v0.3.0,
+commands its own environment less the model key variables, except the key variables a run's credential proxy grants fill (`SANDCRAB_HOST_PROXY_KEY_VARS`, sandcrab#103; Sandcrab v0.4.1,
 `crates/sandcrab-agent/src/acp/host.rs` `model_key_vars`, `crates/sandcrab-guest/src/tools/exec.rs`),
 and changes neither HOME nor PATH. The process gets the engine's env unchanged (`@polvo/acp`'s
 `checkComputerLaunch`: HOME, PATH with the agent's shims first, git, the egress proxy and the
 broker's variables), and starts from the harness root only (`/opt/polvo-harness`, where the recipe
 installs it; a `binaryPath` or `POLVO_CRABAGENT_BIN` elsewhere refuses a computer run). crabagent
 reads nothing in HOME: its state root is `SANDCRAB_HOME`, the run's own. Under the engine's gate
-every request is allowed and noted (`auto_approved`), never asked. Checked against the pinned
-v0.3.0 binary: `test/live/computer.test.ts` (set `CRABAGENT_HOST_SANDBOX_BIN`) runs a real
+every request is allowed and noted (`auto_approved`), never asked. Checked against the
+v0.3.0 binary, pinned then (not run again on 0.4.1): `test/live/computer.test.ts` (set `CRABAGENT_HOST_SANDBOX_BIN`) runs a real
 `bash` call through a loopback model and reads what the command saw.
 
 A computer run can use the browser: `agent-browser` is the shim in `/opt/polvo/agent/bin`, first on
@@ -175,12 +175,12 @@ time, budget) end a run, and crabagent's defaults stand below them.
 
 In the workspace container, **Install crabagent** on the plugin page (or
 `POLVO_HARNESS_AUTO_INSTALL=crabagent`) runs the engine's `HarnessInstaller` with `crabagentRecipe`
-(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.3.0`,
-`crabagent-0.3.0-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
+(`src/recipe.ts`) and the pin in `src/pin.ts`: Sandcrab's release `v0.4.1`,
+`crabagent-0.4.1-<x86_64|aarch64>-unknown-linux-musl.tar.gz` from
 `https://github.com/polvera-org/sandcrab/releases/download`. The archive's SHA-256 is checked, then
-`crabagent-0.3.0-<triple>/crabagent` alone is unpacked (`tar --no-same-owner
+`crabagent-0.4.1-<triple>/crabagent` alone is unpacked (`tar --no-same-owner
 --no-same-permissions`) and its own SHA-256 checked; only then is it put in place, 0755. The
-installer runs `crabagent --version` (`crabagent 0.3.0`) as its check user with the network refused,
+installer runs `crabagent --version` (`crabagent 0.4.1`) as its check user with the network refused,
 and switches `/opt/polvo-harness/crabagent/current` to it. That path reaches the plugin as
 `POLVO_CRABAGENT_BIN`; a `POLVO_CRABAGENT_BIN` set in the host's environment, or `binaryPath`,
 wins over it. `/opt/polvo-harness` is mounted read-only in every Sandcrab sandbox, so the same path
@@ -294,8 +294,7 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   The class is read from `data`, never from words in the message.
 - A computer run is refused: its tools would run in crabagent's sandbox, not in the agent's
   computer. Use the `polvo` backend for one.
-- Skills (#488): crabagent loads none itself yet (sandcrab#38), so the profile sets `@polvo/acp`'s
-  `skills: "index"` (its README, "Skills"). The run's skills are staged as `SKILL.md` folders in
+- Skills (#488): the profile sets `@polvo/acp`'s `skills: "index"` (its README, "Skills"). The run's skills are staged as `SKILL.md` folders in
   `<stateDir>/crabagent-skills/skills/<hash>` (`CRABAGENT_SKILLS_STATE_DIR`), beside
   `<stateDir>/crabagent`, which the run may write, never inside it. That folder is the host's
   (2750, files 0640), and it is in `additionalDirectories`, in `_meta.sandcrab.readOnlyDirectories`
@@ -304,8 +303,12 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   before using it, then per skill its folder name, the path of its `SKILL.md` and its description
   on one line, cut at 300 characters (`SKILLS_INDEX_DESCRIPTION_MAX`). Bodies are not inlined. The
   same skills give the same folder and the same index, so the prompt cache holds across runs. A
-  summary or untrusted run gets neither. `CRABAGENT_SKILLS` in `src/profile.ts` is the one switch
-  to change when crabagent loads skills itself.
+  summary or untrusted run gets neither. Since Sandcrab 0.4.0 crabagent loads `.agents/skills`
+  from every session folder itself, which would list each staged skill a second time, so every run
+  starts with `SANDCRAB_AGENT_HOST_OWNED=skills` (`CRABAGENT_HOST_OWNED`): polvo owns skills and
+  crabagent loads none, not even a checkout's own `.agents/skills`. In Sandcrab 0.4.1 that value
+  turns off crabagent's skill loading and nothing else. `CRABAGENT_SKILLS` and
+  `CRABAGENT_HOST_OWNED` in `src/profile.ts` are the switches to change together.
 
 ## The key
 
@@ -598,7 +601,16 @@ runs as the caller):
 - a `setsid sleep` started by `bash` was still running after the run ended, as Sandcrab says:
   what the run user's sweep and the run's sandbox are for.
 
-### The release install (Sandcrab `v0.3.0`)
+### The release install (Sandcrab `v0.4.1`)
+
+13 December 2026, the pin moved to `v0.4.1`. Both archives downloaded from the release; each
+SHA-256 equals its `SHA256SUMS` line and GitHub's asset digest, and the binary digests in
+`src/pin.ts` were taken from the unpacked archives. Sandcrab 0.4.0 renamed the agent to
+`sandcrab-agent`; the 0.4.x releases still publish the `crabagent-*` archives with the same
+layout, and the binary started as `crabagent` keeps its name in `--version` and reads the
+`CRABAGENT_*` variables. x86_64: `file` says static-pie. Not run: neither binary was started on
+this pin, and the install through `HarnessInstaller` was not repeated; aarch64 is checked by
+digest only. What follows is the record of the `v0.3.0` pin.
 
 7 December 2026, Linux x86_64. Both archives downloaded from the release; each SHA-256 equals the
 release's `<archive>.sha256`, its `SHA256SUMS` and GitHub's asset digest (the pins in
