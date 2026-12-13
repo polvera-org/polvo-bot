@@ -466,6 +466,24 @@ describe("opening", () => {
     expect(sent(req, "session/new")[0]).toMatchObject({ mcpServers: [] });
   });
 
+  it("a completed compaction with no usage_update after it is still reported at the turn end", async () => {
+    const self: AcpProfile = { ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "self" } };
+    const req = request({
+      request: { purpose: "compact", prompt: "/compact" },
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 9000, size: 100000 } },
+        { update: { sessionUpdate: "compaction_update", status: "in_progress" } },
+        { update: { sessionUpdate: "compaction_update", status: "completed" } },
+        { stop: "end_turn" },
+      ],
+    });
+    const h = createAcpHarness(self, testOptions());
+    const { events } = await collectRun(await h.start(req));
+    const compacted = events.filter((e) => e.kind === "compacted");
+    expect(compacted).toEqual([{ kind: "compacted", trigger: "manual", preTokens: 9000 }]);
+    expect(events.findIndex((e) => e.kind === "compacted")).toBeLessThan(events.findIndex((e) => e.kind === "result"));
+  });
+
   it("frames the context ahead of the prompt with one nonce; none without context", () => {
     const base = request({ request: { prompt: "Look." } });
     expect(promptText(base)).toBe("Look.");
