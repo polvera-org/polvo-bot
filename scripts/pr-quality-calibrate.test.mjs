@@ -61,9 +61,11 @@ function runCalibration(t, set, ratings, { swapOrder = true, substituteJudge = t
         return {
           costMicrousd: 7,
           scores: {
-            correctness_scope: { level },
-            simplicity: { level },
-            tests: { level: testLevel },
+            dimensions: {
+              correctness_scope: { level },
+              simplicity: { level },
+              tests: { level: testLevel },
+            },
           },
         };
       };

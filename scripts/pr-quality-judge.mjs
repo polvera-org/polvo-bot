@@ -137,29 +137,66 @@ export async function qualityRunner({ model, provider, temperature, maxPrMicrous
   const apiKey = env.OPENROUTER_API_KEY || env.POLVO_OPENROUTER_API_KEY || null;
   const { judgeQuality, DEFAULT_QUALITY_MODEL, DEFAULT_QUALITY_MAX_PR_MICROUSD } =
     await import("../packages/router/dist/index.js");
-  const { canonicalRubricJson, PR_QUALITY_RUBRIC_V1, prRubricDimensionSchema } =
+  const { canonicalRubricJson, PR_QUALITY_RUBRIC, rubricDimensionScoreSchema } =
     await import("../packages/shared/dist/index.js");
+  const { prEvalSections } = await import("../packages/plugins/github/dist/index.js");
   const capMicrousd = cap === undefined ? DEFAULT_QUALITY_MAX_PR_MICROUSD : Number(cap);
-  return (input, { swapOrder = false, spentMicrousd = 0 } = {}) =>
-    judgeQuality(input, {
-      apiKey,
-      baseUrl: env.OPENROUTER_BASE_URL || env.OPENROUTER_API_BASE,
-      model: chosenModel,
-      provider: chosenProvider,
-      temperature:
-        degrees ??
-        (degrees === null || (chosenModel && chosenModel !== DEFAULT_QUALITY_MODEL)
-          ? null
-          : undefined),
-      maxPrMicrousd: Math.max(0, capMicrousd - spentMicrousd),
-      swapOrder,
-      rubric: PR_QUALITY_RUBRIC_V1,
-      canonicalRubricJson,
-      parseScore(value) {
-        const parsed = prRubricDimensionSchema.safeParse(value);
-        return parsed.success ? parsed.data : null;
-      },
+  return (input, { swapOrder = false, spentMicrousd = 0 } = {}) => {
+    const { sections, redact } = prEvalSections({
+      repo: input.repo,
+      number: input.prNumber,
+      changedFiles: input.changedFiles,
+      additions: input.additions,
+      deletions: input.deletions,
+      title: input.title,
+      body: input.body,
+      diff: input.diff,
+      diffStats: input.diffStats,
+      issues: input.issues,
+      identities: [
+        input.authorLogin,
+        input.authorId,
+        input.authorName,
+        input.authorEmail,
+        input.headBranch,
+        ...(input.committerNames ?? []),
+        ...(input.committerEmails ?? []),
+      ],
     });
+    return judgeQuality(
+      {
+        rubric: PR_QUALITY_RUBRIC,
+        subject: {
+          key: {
+            source: "github",
+            ref: `${input.repo}#${input.prNumber}`,
+            version: input.mergeSha,
+          },
+          kind: PR_QUALITY_RUBRIC.subjectKind,
+          sections,
+          redact,
+        },
+      },
+      {
+        apiKey,
+        baseUrl: env.OPENROUTER_BASE_URL || env.OPENROUTER_API_BASE,
+        model: chosenModel,
+        provider: chosenProvider,
+        temperature:
+          degrees ??
+          (degrees === null || (chosenModel && chosenModel !== DEFAULT_QUALITY_MODEL)
+            ? null
+            : undefined),
+        maxPrMicrousd: Math.max(0, capMicrousd - spentMicrousd),
+        swapOrder,
+        canonicalRubricJson,
+        parseScore(value) {
+          const parsed = rubricDimensionScoreSchema.safeParse(value);
+          return parsed.success ? parsed.data : null;
+        },
+      },
+    );
+  };
 }
 
 async function uploadStatic(apiUrl, input, staticDelta, spaceId) {

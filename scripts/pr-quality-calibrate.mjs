@@ -77,8 +77,8 @@ function reportOf(set, labels, results, swapped) {
   return Object.fromEntries(
     DIMENSIONS.map((name) => {
       const human = set.map(({ id }) => labels.get(id)[name]);
-      const judge = results.map((result) => result.scores[name]?.level);
-      const swap = swapped?.map((result) => result.scores[name]?.level);
+      const judge = results.map((result) => result.scores.dimensions[name]?.level);
+      const swap = swapped?.map((result) => result.scores.dimensions[name]?.level);
       if ([...judge, ...(swap ?? [])].some((score) => !isLevel(score))) {
         return [name, { passed: false, reason: "Missing judge scores" }];
       }
