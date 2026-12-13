@@ -424,4 +424,63 @@ describe.skipIf(!(await dbReachable()))("read-only diagnostics through the MCP p
       (await listAudit(space, { action: "agent.diagnostics" })).map((row) => row.detail),
     ).toEqual([{ on: false }, { on: true }]);
   });
+
+  it("diagnostics_runs hands back a cursor that fetches the next page", async () => {
+    const space = spaceRefOf((await getSpace(m.spaceId))!);
+    const owner = (await listMembers(space.id)).find((row) => row.role === "owner")!;
+    const origin = { kind: "owner", userId: owner.userId } as const;
+    const reader = await m.c.call<{ id: string }>("POST", "/api/agents", {
+      name: "Paging reader",
+      harness: "claude",
+      autonomy: false,
+      canReadDiagnostics: true,
+    });
+    expect(reader.status, reader.text).toBe(201);
+    const thread = await m.composed.engine.threads.open(space, reader.json.id);
+    m.fake!.script([{ hang: true }]);
+    const started = await m.composed.engine.threads.send(space, thread.threadId, {
+      origin,
+      text: "Paging.",
+    });
+    if (started.kind !== "started") throw new Error("Test run did not start");
+    const mcp = await vi.waitFor(() => {
+      const config = m.fake!.runs.find((r) => r.runId === started.runId)?.mcp;
+      expect(config).toBeTruthy();
+      return config!;
+    });
+
+    const paged = await createAgent(space, { name: "Paged", slug: "paged" });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const session = await createSession(space, { agentId: paged.id });
+      const run = await createRun(space, {
+        sessionId: session.id,
+        agentId: paged.id,
+        harness: "claude",
+        origin: "owner",
+      });
+      if (!run.ok) throw new Error("Paging fixture run did not start");
+      ids.push(run.run.id);
+    }
+
+    type Page = { items: { id: string }[]; nextCursor: { at: string; id: string } | null };
+    const first = (await callTool(mcp, "diagnostics_runs", {
+      agentSlug: "paged",
+      limit: 2,
+    })) as Page;
+    expect(first.items).toHaveLength(2);
+    expect(first.nextCursor).not.toBeNull();
+    expect(typeof first.nextCursor!.at).toBe("string");
+    expect(new Date(first.nextCursor!.at).toISOString()).toBe(first.nextCursor!.at);
+    const next = (await callTool(mcp, "diagnostics_runs", {
+      agentSlug: "paged",
+      limit: 2,
+      cursor: first.nextCursor,
+    })) as Page;
+    expect(next.items).toHaveLength(1);
+    expect(next.nextCursor).toBeNull();
+    const seen = [...first.items, ...next.items].map((item) => item.id);
+    expect(new Set(seen).size).toBe(3);
+    expect([...seen].sort()).toEqual([...ids].sort());
+  });
 });
