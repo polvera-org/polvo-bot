@@ -1,4 +1,5 @@
 // The waitlist page: the steps a visitor walks, what each one saves, and the thanks at the end.
+import { SILHOUETTE_COLORS, SILHOUETTE_SHAPES, silhouetteColor } from "@polvo/ui";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -60,8 +61,16 @@ describe("waitlist page", () => {
       expect(
         screen.getByRole("heading", { level: 2, name: WAITLIST.gallery.heading }),
       ).toBeInTheDocument();
-      expect(document.querySelectorAll(".wl-gallery__matrix .polvo-agent-avatar")).toHaveLength(
-        16 * 12,
+      const cells = document.querySelectorAll(".wl-gallery__matrix svg");
+      expect(
+        Array.from(cells, (svg) => [
+          svg.getAttribute("data-shape"),
+          svg.querySelector('[data-part="shape"]')?.getAttribute("style"),
+        ]),
+      ).toEqual(
+        SILHOUETTE_SHAPES.flatMap((shape) =>
+          SILHOUETTE_COLORS.map((color) => [shape, `fill:${silhouetteColor(color)}`]),
+        ),
       );
     } finally {
       window.history.pushState({}, "", "/");
