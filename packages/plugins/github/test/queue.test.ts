@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, getGhRun, insertGhRun, listGhQuestions, saveGhChecks, saveGhIdentity, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
+import { getGhPr, getGhRepo, getGhRun, insertGhRun, listGhQuestions, saveGhChecks, saveGhIdentity, seeGhPr, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { createControl } from "../src/control.js";
 import { questionMarker } from "../src/markdown.js";
+import { answerInApp } from "../src/questions.js";
 import { buildNodes } from "../src/nodes.js";
 import { githubQueue } from "../src/queue.js";
 import { sayReady } from "../src/ready.js";
@@ -439,6 +440,91 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await fixAll(answersCtx(second.payload))).toMatchObject({ output: { state: "fixed" } });
     expect((await questions())[0]).toMatchObject({ state: "fixed" });
     expect((await queue()).filter((i) => i.kind === "answered")).toEqual([]);
+  });
+
+  // ── #542: the two symptoms (R-1 of ui-qol-pass-review-retry) ────────────────────────────────
+  // Causes: docs/reviews/ui-qol-pass-review-retry.causes.md. `it.fails` marks a symptom that still
+  // reproduces; the step that fixes it drops the mark.
+
+  /** The head commit `h` as an agent pushed it with the token's account, a minute ago (#456). */
+  const byAgent = (h: string) => {
+    const c = w.gh.state.repos[REPO]!.commits.find((x) => x.sha === h)!;
+    Object.assign(c, { authorId: BOT.id, committerId: BOT.id, message: "Fix by an agent", committedAt: new Date(w.clock.now.getTime() - 60_000).toISOString() });
+  };
+  /** PR #1 as `gh_prs` has it, in the shape the poll and a review record it with. */
+  const seenRow = async (fullName = REPO) => {
+    const r = (await getGhPr(w.space, REPO, 1))!;
+    return { fullName, number: r.number, headSha: r.headSha, headRef: r.headRef, baseRef: r.baseRef, fromFork: r.fromFork, draft: r.draft, title: r.title, url: r.url, authorLogin: r.authorLogin, labels: r.labels };
+  };
+  const merge = () => w.gh.pull(REPO, { number: 1, sha: prHead(), state: "closed", merged: true });
+
+  it.fails("#545: a merged PR recorded as seen again after the poll closed it stays In progress (the list's 304 never closes it again)", async () => {
+    await setup({ own: false });
+    const t = trigger();
+    await t.poll();
+    await review(sha("a"), v2([minor()]));
+    const before = await seenRow();
+    merge();
+    later(60_000);
+    await t.poll();
+    expect(await all()).toEqual([]); // the poll closed it
+    // A review (review.ts: `seeGhPr` right after `readPull`) or a "Try again" (control.ts
+    // `prepareRerun`) that read the pull just before the merge records it as open just after.
+    await seeGhPr(w.space, before, w.clock.now);
+    for (let i = 0; i < 3; i++) {
+      later(5 * 60_000);
+      await t.poll();
+    }
+    expect((await getGhRepo(w.space, REPO))?.lastPollOutcome).toBe("not_modified");
+    expect(await all()).toEqual([]);
+  });
+
+  it.fails("#545: a PR recorded under another letter case of its repo is never closed by the poll", async () => {
+    await setup({ own: false });
+    const t = trigger();
+    await t.poll();
+    await review(sha("a"), v2([minor()]));
+    // A review asked for "ACME/app" (a tool, the owner) records the PR under that name (review.ts
+    // `seenOf(req.repo, pull)`); `gh_prs` is keyed case-sensitively, `listGhRuns` reads either case.
+    await seeGhPr(w.space, await seenRow(REPO.toUpperCase()), w.clock.now);
+    merge();
+    later(60_000);
+    await t.poll();
+    expect(await all()).toEqual([]);
+  });
+
+  it("#541 (not reproduced): an answer given in Polvo hours after the push window fires on the next tick and starts the fix", async () => {
+    await setup({ own: false });
+    checks();
+    byAgent(sha("a"));
+    const t = trigger();
+    await t.poll();
+    const first = await review(sha("a"), v2([minor(), ask()]));
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    later(3 * 60 * 60_000);
+    const [q] = await questions();
+    expect(await answerInApp(w.scope, q!.id, { choice: "Postgres" })).toMatchObject({ ok: true });
+    await t.poll();
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(1);
+    const p = t.answered()[0]!.payload;
+    expect(await fixAll(ctx({ reviewId: p.reviewId, findings: "answered", headSha: p.headSha, questionIds: p.questionIds }, p))).toMatchObject({ output: { state: "fixed" } });
+  });
+
+  it.fails("#541: answered questions on a branch free again for hours do not show the busy reason stored at the skip", async () => {
+    await setup({ own: false });
+    checks();
+    byAgent(sha("a"));
+    const first = await review(sha("a"), v2([minor(), ask()]));
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    later(3 * 60 * 60_000);
+    const [q] = await questions();
+    await answerInApp(w.scope, q!.id, { choice: "Postgres" });
+    // The card is anchored on the review's findings fix (`newestFix`, queue.ts ~212-216), not on a
+    // fix of these answers, and repeats that row's stored reason.
+    const card = (await queue()).find((i) => i.kind === "answered");
+    expect(card?.message ?? "").not.toContain("in the last 10 minutes");
   });
 
   // ── Dismissed by the owner (#153) ──────────────────────────────────────────────────────────
