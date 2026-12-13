@@ -67,7 +67,7 @@ steps:
       apps/web/index.html matches the new bg values. The contrast tests pass with the new values,
       with a pair added for each re-toned derived value.
     test: "pnpm --filter @polvo/ui exec vitest run test/contrast.test.ts test/polvoTheme.test.ts && pnpm --filter @polvo/www exec vitest run test/tokens.test.ts"
-    status: pending
+    status: done
 
   - id: T-2
     phase: implement

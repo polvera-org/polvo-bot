@@ -200,6 +200,30 @@ function pairs(dark: boolean): Pair[] {
   // crayon is for large handwritten notes only: the large-text threshold applies
   add("crayon", "bg", 3);
   add("crayon", "surface-2", 3);
+  // the pressed ghost button: text on the border tone
+  add("text", "border", 4.5);
+  // the map's attribution over a white and a mid-grey tile, and the lightbox over white
+  const push = (label: string, fg: Rgb, bg: Rgb, min: number) =>
+    out.push({ label, ratio: contrast(fg, bg), min });
+  for (const tile of [[255, 255, 255], [128, 128, 128]] as Rgb[]) {
+    const bg = over(resolve(vars, "--polvo-map-attribution-bg"), tile);
+    for (const fg of ["text-muted", "sky-text"]) {
+      push(`${fg} on map-attribution-bg over ${tile[0]}`, color(fg), bg, 4.5);
+    }
+  }
+  push(
+    "site-lightbox-fg on site-lightbox-bg over white",
+    color("site-lightbox-fg"),
+    over(resolve(vars, "--polvo-site-lightbox-bg"), [255, 255, 255]),
+    4.5,
+  );
+  // a modal stands off the scrimmed page: its surface in light, its hairline in dark
+  push(
+    dark ? "border-strong on overlay-scrim over bg" : "surface on overlay-scrim over bg",
+    color(dark ? "border-strong" : "surface"),
+    over(resolve(vars, "--polvo-overlay-scrim"), color("bg")),
+    3,
+  );
   return out;
 }
 
@@ -239,14 +263,14 @@ describe("polvera theme contrast", () => {
   it("uses direction A's exact palette", () => {
     const light = themeVars(false);
     const dark = themeVars(true);
-    expect(resolve(light, "--polvo-bg")).toBe("#f1faee");
-    expect(resolve(light, "--polvo-text")).toBe("#252422");
+    expect(resolve(light, "--polvo-bg")).toBe("#f6f7f5");
+    expect(resolve(light, "--polvo-text")).toBe("#141615");
     expect(resolve(light, "--polvo-sky")).toBe("#48cae4");
     expect(resolve(light, "--polvo-lime")).toBe("#d9ed92");
     expect(resolve(light, "--polvo-flame")).toBe("#eb5e28");
     // dark swaps paper and ink; sky, lime and flame are the same fills in both
-    expect(resolve(dark, "--polvo-bg")).toBe("#252422");
-    expect(resolve(dark, "--polvo-text")).toBe("#f1faee");
+    expect(resolve(dark, "--polvo-bg")).toBe("#101110");
+    expect(resolve(dark, "--polvo-text")).toBe("#f4f5f3");
     for (const fill of ["sky", "lime", "flame"]) {
       expect(resolve(dark, `--polvo-${fill}`)).toBe(resolve(light, `--polvo-${fill}`));
     }
@@ -266,14 +290,15 @@ describe("polvera theme contrast", () => {
     }
   });
 
-  it("orders the paper tones the same way in both themes", () => {
-    for (const dark of [false, true]) {
-      const vars = themeVars(dark);
-      const lum = (name: string) => luminance(hex(resolve(vars, `--polvo-${name}`)));
-      // a surface lifts off the page, the sunken tone sits under it
-      expect(lum("surface"), "surface lifts").toBeGreaterThan(lum("bg"));
-      expect(lum("surface-2"), "surface-2 sinks").toBeLessThan(lum("bg"));
-    }
+  it("orders the paper tones in each theme", () => {
+    const lum = (dark: boolean, name: string) =>
+      luminance(hex(resolve(themeVars(dark), `--polvo-${name}`)));
+    // light: a surface lifts off the page, the sunken tone sits under it
+    expect(lum(false, "surface"), "surface lifts").toBeGreaterThan(lum(false, "bg"));
+    expect(lum(false, "surface-2"), "surface-2 sinks").toBeLessThan(lum(false, "bg"));
+    // dark: surface-2 is set apart above surface, which sits above the page
+    expect(lum(true, "surface-2")).toBeGreaterThan(lum(true, "surface"));
+    expect(lum(true, "surface")).toBeGreaterThan(lum(true, "bg"));
   });
 
   it("is flat: every elevation is a hairline, not a shadow", () => {
