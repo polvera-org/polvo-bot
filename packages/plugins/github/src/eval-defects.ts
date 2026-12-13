@@ -1,5 +1,5 @@
-// Escaped defects of a merged GitHub pull request (evals seam, #602). Copied from
-// `apps/api/src/quality/escaped-defects.ts`, which step 4 removes; it emits core's
+// Escaped defects of a merged GitHub pull request (evals seam, #602). The logic lives here now
+// (it was `apps/api/src/quality/escaped-defects.ts` before the seam moved); it emits core's
 // `EvalDefectLinkInput` (fix_pr -> fix, bug_issue -> issue).
 import type { EvalSubject } from "@polvo/base";
 import type { EvalBlame, EvalDefectLinkInput, SpaceRef } from "@polvo/kernel";

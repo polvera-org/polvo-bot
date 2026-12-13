@@ -1,5 +1,6 @@
 // Which GitHub pull request is a confirmed merge, and what it is compared against (evals seam,
-// #602). Copied from `apps/api/src/quality/provenance.ts`, which step 4 removes.
+// #602). The logic lives here now (it was `apps/api/src/quality/provenance.ts` before the seam
+// moved).
 import type { EvalSubject } from "@polvo/base";
 import { GIT_SHA_RE as fullSha, githubFullName, isoDate } from "@polvo/shared";
 
