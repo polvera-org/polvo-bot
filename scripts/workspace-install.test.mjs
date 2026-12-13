@@ -488,8 +488,9 @@ function world({
 }
 
 /** piped: the script is fed on stdin (`curl … | bash -s -- <args>`), from the folder `cwd`. */
-function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } = {}) {
-  const env = {
+/** The environment every run of install.sh gets in these tests. */
+function runEnv(w, extraEnv = {}) {
+  return {
     PATH: `${w.bin}:${realTools()}`,
     HOME: w.home,
     TMPDIR: w.base,
@@ -503,6 +504,9 @@ function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } 
     POLVO_INSTALL_TEST: "1",
     ...extraEnv,
   };
+}
+function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } = {}) {
+  const env = runEnv(w, extraEnv);
   if (tty !== undefined) {
     const f = path.join(w.base, "tty");
     writeFileSync(f, tty);
@@ -584,6 +588,12 @@ test("runtime present: uses it as it is, scoped to its own processes, and instal
   assert.equal(env.POLVO_PG_VOLUME, undefined);
   assert.equal(env.POLVO_HOST_PORT, String(p1));
   assert.equal(env.POLVO_MEMORY, "5g");
+  // A user install has no sandbox, and says so once (#572).
+  assert.equal(
+    r.out.split("Isolation: this install runs without Sandcrab sandboxes (each agent run as its own user inside Polvo's container); root installs on Linux servers get them.").length - 1,
+    1,
+    r.out,
+  );
   const l = log(w);
   assert.match(env.POLVO_INSTALL_ID, /^[0-9a-f]{32}$/);
   const label = `--label org.polvera.polvo.install=${env.POLVO_INSTALL_ID} --label org.polvera.polvo.dir=${w.dir}`;
@@ -3329,6 +3339,8 @@ case $1 in
         if [ "$rc" = 0 ]; then echo "Sandboxes are supported on this server: each agent run can start in a Sandcrab sandbox of its own."; exit 0; fi
         cat "$S/sandbox-check-out"; exit "$rc" ;;
       on)
+        # sandbox-on-hang: a long sandbox on (the download, the pin), marked as begun.
+        if [ -f "$S/sandbox-on-hang" ]; then touch "$S/on-started"; sleep 30; fi
         rc=$(cat "$S/sandbox-on-rc" 2>/dev/null || echo 0)
         if [ "$rc" = 0 ]; then iso sandcrab; echo "Sandcrab: reachable, self-test passed (docker; /run/sandcrab-server/server.sock, template polvo)."; exit 0; fi
         cat "$S/sandbox-on-out" 2>/dev/null
@@ -3483,11 +3495,12 @@ test("S5: no terminal takes every default: localhost, the sandbox (supported her
   // Data in host folders, made root 0755; the command on the PATH.
   for (const d of ["var/lib/polvo", "opt/polvo-harness"]) assert.equal(mode(path.join(w.root, d)), 0o755, d);
   assert.equal(readlinkSync(path.join(w.root, "usr/local/bin/polvo")), path.join(w.dir, "bin/polvo"));
-  // No volumes for data and harness; the order: pull, start, verify, then the sandbox.
+  // No volumes for data and harness; the order: pull, the installer's own first start (before the
+  // sandbox: the container makes the host folders), verify, then the sandbox.
   const l = log(w);
   assert.doesNotMatch(l, /volume create/);
   assert.ok(l.indexOf("polvo sandbox check\n") >= 0 && l.indexOf("polvo sandbox check\n") < l.indexOf("polvo pull\n"), l);
-  const order = ["polvo pull", "polvo start", "polvo verify", "polvo sandbox on --yes"].map((c) =>
+  const order = ["polvo pull", "polvo start --before-sandbox", "polvo verify", "polvo sandbox on --yes"].map((c) =>
     l.indexOf(`${c}\n`),
   );
   assert.ok(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), l);
@@ -3498,11 +3511,11 @@ test("S5: no terminal takes every default: localhost, the sandbox (supported her
   assertNoSecrets(w, r, { tokenShown: false });
 });
 
-test("S5: on a terminal the wizard asks the URL, the pages URL and the sandbox, shows the summary, then ends with the design's block word for word", async () => {
+test("S5: on a terminal the wizard asks the URL and the pages URL (the sandbox is not a question), shows the summary, then ends with the design's block word for word", async () => {
   const w = serverWorld();
   const [p1, p2] = await ports();
   const r = srv(w, ["--port", String(p1), "--pages-port", String(p2)], {
-    tty: "polvo.example.com\n\n\n\n",
+    tty: "polvo.example.com\n\n\n",
   });
   assert.equal(r.code, 0, r.all);
   assert.ok(
@@ -3516,7 +3529,7 @@ test("S5: on a terminal the wizard asks the URL, the pages URL and the sandbox, 
       "Published pages need an address of their own. Pages URL: [https://pages.polvo.example.com] ",
     ),
   );
-  assert.ok(r.err.includes("Run each agent run in its own Sandcrab sandbox? [Y/n] "));
+  assert.doesNotMatch(r.err, /Sandcrab sandbox\?/);
   assert.ok(r.err.includes("Go ahead? [Y/n] "));
   // The summary, before anything changes.
   assert.match(r.out, new RegExp(String.raw`^Polvo ${VERSION_RX} will be installed:$`, "m"));
@@ -3576,7 +3589,7 @@ Next:
 
 test("S5: on a terminal whose output goes to a file (| tee install.log), the setup code is not printed", async () => {
   const w = serverWorld();
-  const r = srv(w, ["--public-url", "polvo.example.com", "--sandbox", "no", ...(await portArgs())], {
+  const r = srv(w, ["--public-url", "polvo.example.com", ...(await portArgs())], {
     tty: "\n\n",
     extraEnv: { POLVO_TTY_OUT: "" },
   });
@@ -3589,12 +3602,12 @@ test("S5: on a terminal whose output goes to a file (| tee install.log), the set
 test("S5: localhost on a terminal: the tunnel instead of the proxy, the warning names the port", async () => {
   const w = serverWorld();
   const [p1, p2] = await ports();
-  const r = srv(w, ["--public-url", "localhost", "--sandbox", "no", "--port", String(p1), "--pages-port", String(p2)], {
+  const r = srv(w, ["--public-url", "localhost", "--port", String(p1), "--pages-port", String(p2)], {
     tty: "\n\n",
   });
   assert.equal(r.code, 0, r.all);
   assert.doesNotMatch(r.err, /What URL should/, "--public-url answers the question");
-  assert.doesNotMatch(log(w), /polvo sandbox/, "--sandbox no: no check, no sandbox");
+  assert.match(log(w), /^polvo sandbox on --yes$/m);
   const { token } = secretsOf(w);
   const url = `http://localhost:${p1}`;
   const pages = `http://localhost:${p2}`;
@@ -3604,7 +3617,7 @@ test("S5: localhost on a terminal: the tunnel instead of the proxy, the warning 
 
   URL        ${url.padEnd(33)}  (on this server only)
   Pages      ${pages.padEnd(33)}  (127.0.0.1:${p2})
-  Isolation  users: each agent run has its own user inside Polvo's container
+  Isolation  Sandcrab: each agent run starts in a sandbox of its own
   Install    /opt/polvo   (the command: polvo)
 
 WARNING: this Polvo is not claimed yet.
@@ -3625,7 +3638,7 @@ Next:
 
 test("S5: answering no at Go ahead changes nothing", async () => {
   const w = serverWorld({ docker: true });
-  const r = srv(w, await portArgs(), { tty: "\n\n\nn\n" });
+  const r = srv(w, await portArgs(), { tty: "\n\nn\n" });
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /stopped at your answer; nothing was changed/);
   assert.ok(!existsSync(w.dir));
@@ -3718,30 +3731,32 @@ test("S5: DNS is a warning, never a refusal: no record, a record elsewhere, a re
   assert.doesNotMatch(log(w), /^getent /m);
 });
 
-const TAIL = ", so each agent run will use users isolation instead: its own user inside Polvo's container.";
+const TAIL =
+  ", so Polvo cannot isolate its agents here. Without isolation it runs only outside the container: by hand, with POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1.";
+/** --sandbox no on a server: refused (#572). */
+const NO_SANDBOX_REFUSED =
+  "--sandbox no: a server install runs each agent run in a Sandcrab sandbox; Polvo's container has no mode without it. Without isolation Polvo runs only outside the container: by hand, with POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1. Nothing was changed.";
 /** polvo sandbox check will say no, with this sentence. */
 function checkSays(w, why) {
   writeFileSync(path.join(w.state, "sandbox-check-rc"), "10");
   writeFileSync(path.join(w.state, "sandbox-check-out"), `${why}${TAIL}\n`);
 }
-test("S5: where polvo sandbox check says no, its one sentence is shown and the install uses users; --sandbox yes there is refused before any change", async () => {
+test("S5: where polvo sandbox check says no, the install stops before any change with its sentence and the way to none outside the container", async () => {
   const pa = await portArgs();
   for (const why of [
     "Sandboxes are not offered on Linux arm64 yet",
     "This system's C library is 2.35 and Sandcrab needs 2.39 or newer (Ubuntu 24.04, Debian 13 or later)",
   ]) {
-    const w = serverWorld();
-    checkSays(w, why);
-    const r = srv(w, ["--dry-run", ...pa]);
-    assert.equal(r.code, 0, `${why}: ${r.all}`);
-    assert.ok(r.out.includes(`${why}${TAIL}`), `${why}: ${r.out}`);
-    assert.equal(r.out.split(why).length - 1, 1, "said once");
-    assert.match(r.out, /^ {2}Isolation {3}users /m);
-    const y = srv(w, [...pa, "--sandbox", "yes"]);
-    assert.equal(y.code, 1, y.all);
-    assert.ok(y.all.includes(`--sandbox yes, but: ${why}. Nothing was changed.`), y.all);
-    assert.ok(!existsSync(w.dir));
-    assert.doesNotMatch(log(w), MUTATING);
+    for (const args of [[], ["--dry-run"], ["--sandbox", "yes"]]) {
+      const w = serverWorld();
+      checkSays(w, why);
+      const r = srv(w, [...pa, ...args]);
+      assert.equal(r.code, 1, `${why} ${args}: ${r.all}`);
+      assert.ok(r.all.includes(`${why}${TAIL} Nothing was changed.`), `${why}: ${r.all}`);
+      assert.doesNotMatch(r.out, /will be installed:/);
+      assert.ok(!existsSync(w.dir));
+      assert.doesNotMatch(log(w), MUTATING);
+    }
   }
   // A changed polvo in the release is refused before it runs.
   let w = serverWorld();
@@ -3751,115 +3766,113 @@ test("S5: where polvo sandbox check says no, its one sentence is shown and the i
   assert.equal(r.code, 1, r.all);
   assert.match(r.all, /polvo does not match the checksum built into this install\.sh/);
   assert.ok(!existsSync(path.join(w.state, "ran")));
-  // A clone has no published template image: no sandbox from a clone, and no check is run.
+  // A clone has no published template image: no server install from a clone, and no check is run.
   w = serverWorld();
   r = run(w, ["--dry-run", ...pa], { extraEnv: { POLVO_SERVER_ROOT: w.root } });
-  assert.equal(r.code, 0, r.all);
-  assert.ok(r.out.includes(`An install from a clone has no published sandbox template image${TAIL}`), r.out);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes(`An install from a clone has no published sandbox template image${TAIL} Nothing was changed.`), r.all);
   assert.doesNotMatch(log(w), /sandbox check/);
 });
 
-test("S5: under 4 GB of memory the sandbox defaults to no, with one sentence; it can still be chosen", async () => {
+test("S5: under 4 GB of memory the sandbox is still the one mode, with one warning; --sandbox no is refused", async () => {
   const pa = await portArgs();
-  const w = serverWorld({ memKb: 3 * GiB });
-  let r = srv(w, ["--dry-run", ...pa]);
+  let r = srv(serverWorld({ memKb: 3 * GiB }), ["--dry-run", ...pa]);
   assert.equal(r.code, 0, r.all);
-  assert.match(r.out, /This server has 3 GB of memory and each sandbox takes 2 GB outside Polvo's own limit, so the sandbox is off by default here\./);
-  assert.match(r.out, /^ {2}Isolation {3}users /m);
-  r = srv(w, ["--dry-run", ...pa], { tty: "\n\ny\n\n" });
-  assert.ok(r.err.includes("Run each agent run in its own Sandcrab sandbox? [y/N] "), r.err);
+  assert.match(r.all, /WARN: this server has 3 GB of memory and each sandbox takes 2 GB outside Polvo's own limit: one run at a time/);
   assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
-  // A server sold as 4 GB reports a little less, and still defaults to yes.
+  // A server sold as 4 GB reports a little less: no warning.
   r = srv(serverWorld({ memKb: 3_900_000 }), ["--dry-run", ...pa]);
-  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes/m);
+  assert.doesNotMatch(r.all, /GB of memory and each sandbox/);
   // A 4 GB sandbox raises the line by 2 GB: 5 GiB is under it, and the sentence says 4 GB.
   r = srv(serverWorld({ memKb: 5 * GiB }), ["--dry-run", ...pa], { extraEnv: { POLVO_SANDBOX_MEMORY_MB: "4096" } });
   assert.equal(r.code, 0, r.all);
-  assert.match(r.out, /This server has 5 GB of memory and each sandbox takes 4 GB outside Polvo's own limit, so the sandbox is off by default here\./);
-  assert.match(r.out, /^ {2}Isolation {3}users /m);
-  // --sandbox no on a supported host: users, not asked.
-  r = srv(serverWorld(), ["--dry-run", ...pa, "--sandbox", "no"], { tty: "\n\n\n" });
-  assert.match(r.out, /^ {2}Isolation {3}users /m);
-  assert.doesNotMatch(r.err, /Sandcrab sandbox\? \[/);
+  assert.match(r.all, /this server has 5 GB of memory and each sandbox takes 4 GB outside Polvo's own limit/);
+  // --sandbox no: refused before anything, with the way to none outside the container.
+  const w = serverWorld();
+  r = srv(w, [...pa, "--sandbox", "no"]);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes(NO_SANDBOX_REFUSED), r.all);
+  assert.ok(!existsSync(w.dir));
+  assert.doesNotMatch(log(w), MUTATING);
   assert.equal(srv(serverWorld(), [...pa, "--sandbox", "maybe"]).code, 2);
 });
 
-const SANDBOX_FAILED =
-  "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on\n";
-test("S5: a sandbox that cannot be turned on falls back to users: chosen by default it is a WARN and exit 0; asked for by name, exit 7 unless you answer y on a terminal (Enter, no answer and --yes are not that answer)", async () => {
-  const iso = "  Isolation  users (the sandbox could not be turned on: sandcrab doctor: template:polvo is not ok; sudo polvo sandbox on)\n";
-  // The terminal's first three lines answer the two addresses and "Go ahead?".
-  for (const [args, tty, code, asked] of [
-    [[], undefined, 0, false],
-    [["--sandbox", "yes"], undefined, 7, false],
-    [["--sandbox", "yes"], "\n\n\nn\n", 7, true],
-    [["--sandbox", "yes"], "\n\n\n\n", 7, true],
-    [["--sandbox", "yes"], "\n\n\n", 7, true],
-    [["--sandbox", "yes"], "\n\n\ny\n", 0, true],
-    [["--sandbox", "yes"], "\n\n\nyes\n", 0, true],
-    [["--sandbox", "yes", "--yes"], "\n\n\ny\n", 7, false],
-  ]) {
-    const w = serverWorld();
-    writeFileSync(path.join(w.state, "sandbox-on-rc"), "11");
-    writeFileSync(path.join(w.state, "sandbox-on-out"), SANDBOX_FAILED);
-    const r = srv(w, [...(await portArgs()), ...args], { tty });
-    assert.equal(r.code, code, `${args} ${tty}: ${r.all}`);
-    assert.ok(final(r).includes(iso), r.out);
-    assert.match(r.all, /WARN: the sandbox could not be turned on: sandcrab doctor: template:polvo is not ok\. Polvo runs with users isolation\./);
-    assert.equal(r.err.includes("Continue without the sandbox? [y/N] "), asked, `${args} ${tty}: ${r.err}`);
-    assert.doesNotMatch(r.err, /Continue without the sandbox\? \[Y\/n\]/);
-    assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
-  }
-  // Exit 10 (not supported after all): its sentence is the reason.
-  const w = serverWorld();
-  writeFileSync(path.join(w.state, "sandbox-on-rc"), "10");
-  writeFileSync(path.join(w.state, "sandbox-on-out"), `Sandcrab needs rootful Docker${TAIL}\n`);
-  const r = srv(w, await portArgs());
-  assert.equal(r.code, 0, r.all);
-  assert.ok(final(r).includes("users (the sandbox could not be turned on: Sandcrab needs rootful Docker; sudo polvo sandbox on)"), r.out);
-});
-
-test("S5: polvo sandbox on failing without a fallback (users failed too) fails the install: no final block; exit 5 when its isolation check failed, else 1", async () => {
-  for (const [rc, code, said] of [
-    ["5", 5, "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. The isolation check then failed on users isolation too, so the stack was stopped: agents would not be walled off. polvo doctor shows more.\n"],
-    ["1", 1, "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor\n"],
+test("S5: a sandbox that cannot be turned on fails the install with polvo's reason (exit 11): polvo is stopped, no final block, the setting left as it was", async () => {
+  for (const [rc, said, reason] of [
+    [
+      "11",
+      "The sandbox could not be turned on: sandcrab doctor: template:polvo is not ok. POLVO_ISOLATION and polvo.env are as they were. Fix that and run: sudo polvo sandbox on\n",
+      "sandcrab doctor: template:polvo is not ok",
+    ],
+    ["10", `Sandcrab needs rootful Docker${TAIL}\n`, "Sandcrab needs rootful Docker"],
+    ["1", "polvo: ERROR: the sandbox needs polvo's data in host folders. Nothing changed\n", "the sandbox needs polvo's data in host folders. Nothing changed"],
   ]) {
     for (const args of [[], ["--sandbox", "yes"]]) {
       const w = serverWorld();
       writeFileSync(path.join(w.state, "sandbox-on-rc"), rc);
       writeFileSync(path.join(w.state, "sandbox-on-out"), said);
       const r = srv(w, [...(await portArgs()), ...args]);
-      assert.equal(r.code, code, `${rc} ${args}: ${r.all}`);
-      assert.ok(r.out.includes(said.trim()), "polvo's sentence is shown");
-      assert.match(r.out, /^ {4}FAILED: /m);
+      assert.equal(r.code, 11, `${rc} ${args}: ${r.all}`);
+      assert.ok(
+        r.out.includes(
+          `FAILED: the sandbox could not be turned on: ${reason}. Polvo is stopped: a server install runs only with the sandbox. Fix that and run: sudo polvo sandbox on`,
+        ),
+        `${rc}: ${r.out}`,
+      );
+      assert.match(log(w), /^polvo sandbox on --yes\npolvo stop$/m);
       assert.doesNotMatch(r.out, /is running\.|WARNING: this Polvo is not claimed yet/, "the final block was printed");
-      assert.doesNotMatch(r.all, /WARN: the sandbox could not be turned on|Continue without the sandbox/);
-      // Whether the stack was stopped is polvo's to say (its stop may have failed): never claimed here.
-      assert.doesNotMatch(r.out, /FAILED: .*polvo stopped the stack/);
-      if (rc === "5") assert.match(r.out, /^ {4}FAILED: polvo sandbox on failed its isolation check on users isolation too, so agents would not be walled off; polvo's message above says whether the stack was stopped\. .*doctor shows more\.$/m);
+      assert.doesNotMatch(r.all, /Continue without the sandbox/);
+      assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
       assertNoSecrets(w, r);
     }
   }
 });
 
-test("S5: a second run with --sandbox no fails as polvo sandbox off does: exit 5 when its isolation check failed, else 1", async () => {
-  for (const [rc, code, said] of [
-    ["5", 5, "polvo: ERROR: the isolation check failed after turning the sandbox off, so the stack was stopped: agents would not be walled off. polvo doctor shows more.\n"],
-    ["1", 1, "polvo: ERROR: http://127.0.0.1:4420/health did not answer within 180 s\n"],
-  ]) {
+test("S5: an installer stopped during polvo sandbox on (Ctrl-C, a kill) stops polvo, which ran without the sandbox, and says how to go on", async () => {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     const w = serverWorld();
-    assert.equal(srv(w, await portArgs()).code, 0);
-    writeFileSync(path.join(w.state, "sandbox-off-rc"), rc);
-    writeFileSync(path.join(w.state, "sandbox-off-out"), said);
-    const r = srv(w, ["--sandbox", "no"]);
-    assert.equal(r.code, code, `${rc}: ${r.all}`);
-    assert.ok(r.all.includes(said.trim()), "polvo's sentence is shown");
-    assert.match(log(w), /^polvo sandbox off$/m);
-    assert.match(r.out, /^ {4}FAILED: polvo sandbox off failed/m);
-    if (rc === "5") assert.match(r.out, /^ {4}FAILED: polvo sandbox off failed its isolation check; polvo's message above says whether the stack was stopped\. .*doctor shows more\.$/m);
-    assert.doesNotMatch(r.out, /is running\.|WARNING: this Polvo is not claimed yet/, "the final block was printed");
-    assertNoSecrets(w, r);
+    writeFileSync(path.join(w.state, "sandbox-on-hang"), "");
+    const child = spawn("/bin/bash", [path.join(w.rel, "install.sh"), ...(await portArgs())], {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: runEnv(w, { ...RELEASE_ENV, POLVO_SERVER_ROOT: w.root }),
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const done = new Promise((res) => child.on("close", (c, sig) => res({ c, sig })));
+    const t0 = Date.now();
+    while (!existsSync(path.join(w.state, "on-started"))) {
+      assert.ok(Date.now() - t0 < 50_000, `sandbox on never began: ${out}`);
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    // The whole process group, as a terminal's Ctrl-C (or a kill of the session) does.
+    process.kill(-child.pid, signal);
+    const { c } = await done;
+    assert.ok(Date.now() - t0 < 25_000, "it waited for sandbox on to end");
+    assert.equal(c, code, `${signal}: ${out}`);
+    const l = log(w);
+    assert.match(l, /^polvo start --before-sandbox$/m, l);
+    assert.ok(l.lastIndexOf("polvo stop\n") > l.lastIndexOf("polvo sandbox on --yes\n"), `${signal}: polvo was left running: ${l}`);
+    assert.match(out, /Polvo was stopped: a server install runs only with the sandbox\. Run this installer again, or: sudo polvo sandbox on/);
+    assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
   }
+  // A run that ends well stops nothing.
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  assert.doesNotMatch(log(w), /^polvo stop$/m);
+});
+
+test("S5: a second run with --sandbox no is refused before any change; the sandbox stays on", async () => {
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  const before = [".env", "polvo.env"].map((f) => sha(path.join(w.dir, f)));
+  const r = srv(w, ["--sandbox", "no"]);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes(NO_SANDBOX_REFUSED), r.all);
+  assert.doesNotMatch(log(w), /^polvo sandbox off$/m);
+  assert.deepEqual([".env", "polvo.env"].map((f) => sha(path.join(w.dir, f))), before);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "sandcrab");
 });
 
 test("S5: no Docker and no consent: the choice is explained, nothing is downloaded or changed, exit 3", async () => {
@@ -3897,7 +3910,7 @@ test("S5: a port in use: the next free one is taken without a terminal, and the 
   const p2 = await freePort();
   try {
     const w = serverWorld();
-    const r = srv(w, ["--port", String(p1), "--pages-port", String(p2), "--sandbox", "no"]);
+    const r = srv(w, ["--port", String(p1), "--pages-port", String(p2)]);
     assert.equal(r.code, 0, r.all);
     assert.match(r.all, new RegExp(`port ${p1} on 127\\.0\\.0\\.1 is in use by something else \\(it is left alone\\)`));
     const port = Number(envOf(path.join(w.dir, ".env")).POLVO_HOST_PORT);
@@ -3988,8 +4001,6 @@ test("S5: data folders and an install dir this install did not make are refused 
   assert.ok(!existsSync(w.dir));
 });
 
-/** The repair's one line when the sandbox is off on a server that supports it. */
-const SANDBOX_OFF_HINT = "\n             The sandbox is off, and this server supports it: sudo polvo sandbox on\n";
 test("S5: an install cut short (the run killed during the pull) is finished by running it again", async () => {
   const w = serverWorld();
   const pa = await portArgs();
@@ -4002,7 +4013,8 @@ test("S5: an install cut short (the run killed during the pull) is finished by r
   const r2 = srv(w, []);
   assert.equal(r2.code, 0, r2.all);
   assert.match(r2.all, /took over a stale lock/);
-  assert.match(r2.all, /A repair fetches the files again/);
+  // The cut run never reached polvo sandbox on: this one turns it on.
+  assert.match(r2.out, /^ {2}Isolation {3}Sandcrab sandboxes, turned on now \(polvo sandbox on\)$/m);
   // The secrets of the cut run are kept; the Web Push keys (after the pull) come now.
   const after = secretsOf(w);
   assert.equal(after.token, before.token);
@@ -4011,9 +4023,8 @@ test("S5: an install cut short (the run killed during the pull) is finished by r
   assert.match(envOf(path.join(w.dir, "polvo.env")).POLVO_VAPID_PRIVATE_KEY, /^StubPrivateKey/);
   assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_PUBLIC_URL, "https://polvo.example.com");
   assert.match(final(r2), /^ {2}URL {8}https:\/\/polvo\.example\.com /m);
-  // The cut run never reached polvo sandbox on: the repair says how to turn it on.
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
-  assert.ok(final(r2).includes(SANDBOX_OFF_HINT), r2.out);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "sandcrab");
+  assert.match(log(w), /^polvo start --before-sandbox\n(.*\n)*polvo sandbox on --yes$/m);
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
   assertNoSecrets(w, r2);
 });
@@ -4040,32 +4051,35 @@ test("S5: a second run of the same version repairs without the wizard; a claimed
   assert.match(r2.all, /not repaired, at your answer; nothing was changed/);
 });
 
-test("S5: a repair on users isolation where the server supports the sandbox names sudo polvo sandbox on, in one line; nowhere else", async () => {
+test("S5: a second run on an install whose sandbox on failed starts it before the sandbox and turns it on; where it cannot, it stops before any change", async () => {
   const w = serverWorld();
-  const first = srv(w, ["--sandbox", "no", ...(await portArgs())]);
-  assert.equal(first.code, 0, first.all);
-  assert.ok(!first.out.includes(SANDBOX_OFF_HINT), "a new install with --sandbox no is not told");
-  let r = srv(w, []);
-  assert.equal(r.code, 0, r.all);
-  assert.ok(
-    final(r).includes(`  Isolation  users: each agent run has its own user inside Polvo's container${SANDBOX_OFF_HINT}`),
-    r.out,
-  );
-  assert.doesNotMatch(log(w), /^polvo sandbox on/m, "a repair does not turn it on by itself");
-  // Where polvo sandbox check says no: nothing to offer.
+  writeFileSync(path.join(w.state, "sandbox-on-rc"), "11");
+  writeFileSync(path.join(w.state, "sandbox-on-out"), "The sandbox could not be turned on: a download failed. POLVO_ISOLATION and polvo.env are as they were. Fix that and run: sudo polvo sandbox on\n");
+  assert.equal(srv(w, await portArgs()).code, 11);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  // Where polvo sandbox check now says no: refused, nothing run.
   checkSays(w, "Sandboxes are not offered on Linux arm64 yet");
-  r = srv(w, []);
-  assert.equal(r.code, 0, r.all);
-  assert.ok(!r.out.includes("The sandbox is off"), r.out);
-  // With the sandbox on: nothing either.
+  let r = srv(w, []);
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes(`Sandboxes are not offered on Linux arm64 yet${TAIL} Nothing was changed.`), r.all);
+  // Fixed: the second run turns it on.
   rmSync(path.join(w.state, "sandbox-check-rc"));
-  assert.equal(srv(w, ["--sandbox", "yes"]).code, 0);
+  rmSync(path.join(w.state, "sandbox-on-rc"));
+  clearLog(w);
   r = srv(w, []);
   assert.equal(r.code, 0, r.all);
-  assert.ok(!r.out.includes("The sandbox is off"), r.out);
+  assert.match(r.out, /^This run changes:$/m);
+  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "sandcrab");
+  assert.match(log(w), /^polvo start --before-sandbox$/m);
+  assert.match(final(r), /^ {2}Isolation {2}Sandcrab: each agent run starts in a sandbox of its own$/m);
+  // A repair of an install on the sandbox does not turn it on again, and starts polvo as usual.
+  clearLog(w);
+  r = srv(w, []);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(log(w), /^polvo sandbox on|--before-sandbox/m);
 });
 
-test("S5: a second run applies a changed flag: a new URL (pages worked out again, polvo restarted), the sandbox off and on", async () => {
+test("S5: a second run applies a changed flag: a new URL (pages worked out again, polvo restarted)", async () => {
   const w = serverWorld();
   const pa = await portArgs();
   assert.equal(srv(w, pa).code, 0);
@@ -4083,14 +4097,10 @@ test("S5: a second run applies a changed flag: a new URL (pages worked out again
   assert.deepEqual(["test-postgres.env"].map((f) => sha(path.join(w.dir, f))), keep);
   assert.match(log(w), /^polvo restart$/m);
   assert.match(pe.POLVO_VAPID_PUBLIC_KEY, /^BStub/, "the URL became https: Web Push keys now");
-  r = srv(w, ["--sandbox", "no"]);
-  assert.equal(r.code, 0, r.all);
-  assert.match(r.out, /^ {2}Isolation {3}Sandcrab sandboxes -> users/m);
-  assert.match(log(w), /^polvo sandbox off$/m);
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  // --sandbox yes on the sandbox already: nothing to change.
   r = srv(w, ["--sandbox", "yes"]);
   assert.equal(r.code, 0, r.all);
-  assert.equal(log(w).match(/^polvo sandbox on --yes$/gm).length, 2);
+  assert.equal(log(w).match(/^polvo sandbox on --yes$/gm).length, 1);
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "sandcrab");
   assertNoSecrets(w, r);
 });
@@ -4278,25 +4288,16 @@ test("S5: uninstall on a server removes polvo's link to the command, and no othe
   assert.equal(readFileSync(link, "utf8"), "#!/bin/sh\n");
 });
 
-test("S5: a server install from a clone: the Sandcrab files under their asset names, install.sh without pins, users isolation", async () => {
+test("S5: a server install from a clone is refused: a clone has no published sandbox template image", async () => {
   const w = serverWorld();
-  // The test's copy of the clone, whose polvo is the stand-in (the real one checks the real
-  // /var/lib/polvo), run as that clone's own install.sh.
   const clone = path.join(w.state, "clone");
   const r = run(w, await portArgs(), {
     cmd: path.join(clone, "deploy/workspace/install.sh"),
     extraEnv: { POLVO_SERVER_ROOT: w.root },
   });
-  assert.equal(r.code, 0, r.all);
-  assert.match(r.out, /from the clone at /);
-  assert.deepEqual(readdirSync(path.join(w.dir, "sandcrab")).sort(), Object.keys(SANDCRAB_ASSETS).sort());
-  for (const [asset, src] of Object.entries(SANDCRAB_ASSETS))
-    assert.deepEqual(readFileSync(path.join(w.dir, "sandcrab", asset)), readFileSync(path.join(ROOT, src)), asset);
-  // The clone's install.sh, as it is: its pins are empty, so polvo sandbox on refuses here too.
-  const pins = keyValues(path.join(w.dir, "install.sh"));
-  assert.equal(pins.DEFAULT_SANDBOX_DIGEST, "");
-  assert.equal(pins.SANDCRAB_SHA256, "");
-  assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  assert.equal(r.code, 1, r.all);
+  assert.ok(r.all.includes(`An install from a clone has no published sandbox template image${TAIL} Nothing was changed.`), r.all);
+  assert.ok(!existsSync(w.dir));
   assert.doesNotMatch(log(w), /sandbox (check|on)/);
 });
 
@@ -4430,8 +4431,10 @@ function sandcrabArchive() {
 test("S5 with S4's polvo: on an install this script made, polvo sandbox check passes and sandbox on --yes switches it to Sandcrab", { skip: !S4_POLVO && "waits for S4 (deploy/workspace/polvo without polvo sandbox)" }, async () => {
   const archive = sandcrabArchive();
   const w = serverWorld({ sandcrabSha: sha(archive) });
-  const r = srv(w, ["--sandbox", "no", ...(await portArgs())]);
-  assert.equal(r.code, 0, r.all);
+  // The stand-in's sandbox on fails, so the install stops on its first start's `users`.
+  writeFileSync(path.join(w.state, "sandbox-on-rc"), "11");
+  const r = srv(w, await portArgs());
+  assert.equal(r.code, 11, r.all);
   assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
   // The install's polvo becomes the repository's; the host gets systemd, Docker and Sandcrab.
   writeFileSync(path.join(w.dir, "bin/polvo"), readFileSync(REPO_POLVO), { mode: 0o755 });

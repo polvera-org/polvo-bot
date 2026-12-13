@@ -84,8 +84,9 @@ against the `crabd.sha256` inside, writes this folder's files as the release shi
 digest the release pins (not a local `polvo-isolation:base`), writes it into the template and
 pins it, runs the doctor and requires the lines below to say `ok`, starts the service, waits for
 its socket, then switches polvo to `sandcrab`, restarts it and checks that `polvo verify` passes
-with `Sandcrab: reachable, self-test passed`. Any failure
-leaves polvo on `users`. It records what it installed in `/opt/polvo/.env` (`POLVO_SANDCRAB_*`,
+with `Sandcrab: reachable, self-test passed`. Any failure leaves `POLVO_ISOLATION` and
+`polvo.env` as they were, and stops polvo when it had been switched (a server install has no other
+mode). It records what it installed in `/opt/polvo/.env` (`POLVO_SANDCRAB_*`,
 `POLVO_SANDBOX_*`), and never touches a Sandcrab it did not install. `sudo polvo sandbox status`
 says where it stands. What follows is the same by hand, for a stack you run yourself.
 
@@ -189,7 +190,9 @@ container what it needs to call the server:
   `RuntimeDirectoryPreserve=yes`). Docker makes the directory when polvo starts first;
 - no extra group: the socket's group is polvo's own gid (60999), the main group of the container;
 - polvo's data and harness folders at the same host path (`/var/lib/polvo`, `/opt/polvo-harness`);
-- `POLVO_ISOLATION` from the stack's `.env`: `users` until the switch, then `sandcrab`.
+- `POLVO_ISOLATION` from the stack's `.env`: `sandcrab` (the default). An install made by
+  `install.sh` starts once on the internal `users` value, which makes the data folders, then
+  switches.
 
 Removing `/run/sandcrab-server` (the uninstall below) while polvo runs leaves polvo's container
 holding the removed directory: recreate it (`docker compose up -d --force-recreate`) after the
@@ -199,7 +202,7 @@ server is back.
 
 Once polvo runs on host folders at `/var/lib/polvo` and `/opt/polvo-harness` and has started once
 on them (its entrypoint makes the data folders), install this folder's `server.toml` and
-`polvo.conf`. A restart ends every sandbox; under `users` polvo has none.
+`polvo.conf`. A restart ends every sandbox; before the switch polvo has none.
 
 ```sh
 ls -d /var/lib/polvo/{repos,checkouts,scratch,memory,agent-home,harness-state,runs,untrusted,authority} /opt/polvo-harness
@@ -223,9 +226,9 @@ polvo image is pulled, it stops polvo and brings Sandcrab and the template to th
 pins (a new archive only when the pinned sha256 changed, never an older Sandcrab than the one
 installed; a new template digest written under a raised `version` and pinned), then starts polvo
 and checks it. `sudo polvo rollback` pins the previous template again and keeps the Sandcrab
-binary. `sudo polvo sandbox repin` does the same step on its own. When the step fails, polvo
-finishes on `users` with a warning, and the upgrade still exits 0: check `sudo polvo sandbox
-status` after an upgrade, then `sudo polvo sandbox on` once the cause is fixed. By hand:
+binary. `sudo polvo sandbox repin` does the same step on its own. When the step fails during an
+upgrade, the upgrade goes back to the previous version (exit 12); during a rollback or a repin,
+polvo is stopped with the reason: `sudo polvo sandbox on` once the cause is fixed. By hand:
 
 A restart ends every sandbox, and nothing is kept across it (decision Q11: stop polvo's runs
 first, or pick a time with none). Under `sandcrab` each run in flight ends within about a second
@@ -261,13 +264,12 @@ is removed from Docker.
 
 ## Uninstall (the way back)
 
-On a server install made by `install.sh`, `sudo polvo sandbox off` goes back to `users` and keeps
-the service; `sudo polvo uninstall` removes the service and all of the files below, only when
-polvo installed them. By hand:
+On a server install made by `install.sh` the sandbox is the only mode: `sudo polvo sandbox off`
+is refused, and `sudo polvo uninstall` removes polvo's stack first, then the service and all of
+the files below, only when polvo installed them. By hand:
 
-Nothing of polvo depends on the service in phases 1 and 2, so removing it is safe at any time;
-under `POLVO_ISOLATION=sandcrab` switch polvo back to `users` first (its API does not start
-without the server). A stop destroys every sandbox it made. With `compose.sandcrab.yaml`, polvo's
+Under `POLVO_ISOLATION=sandcrab` polvo's API does not start without the server: stop polvo
+first. A stop destroys every sandbox it made. With `compose.sandcrab.yaml`, polvo's
 container holds `/run/sandcrab-server` (above).
 
 ```sh

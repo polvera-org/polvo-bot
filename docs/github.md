@@ -388,7 +388,7 @@ so a repository's code would run as you. So Polvo does not run them, and opens t
 request as a **draft** that says: "Checks were not run: this install runs in development mode,
 where repository code would run as your own user." Read it with that in mind before you merge.
 
-On a server set up with `POLVO_ISOLATION=users` but without the locked-down users the checks need,
+On a server with isolation (`sandcrab`) but without the locked-down users the checks need,
 fixes do not open drafts. They stop and escalate with the reason. The admin's guide is
 [deploy/workspace/README.md](../deploy/workspace/README.md#sandboxed-checks-github-auto-fix).
 

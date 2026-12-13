@@ -40,7 +40,12 @@ const D1 = `sha256:${"1".repeat(64)}`;
 const D2 = `sha256:${"2".repeat(64)}`;
 const POLVO_D1 = `sha256:${"a".repeat(64)}`;
 const POLVO_D2 = `sha256:${"b".repeat(64)}`;
-const TAIL = ", so each agent run will use users isolation instead: its own user inside Polvo's container.";
+const TAIL =
+  ", so Polvo cannot isolate its agents here. Without isolation it runs only outside the container: by hand, with POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1.";
+/** The end of every sentence of a failed `sandbox on` or re-pin: nothing was switched (#572). */
+const KEPT = "POLVO_ISOLATION and polvo.env are as they were";
+const STOPPED = `${KEPT}; Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on`;
+const polvoEnv = (w) => readFileSync(path.join(w.dir, "polvo.env"), "utf8");
 
 // ── Stubs ───────────────────────────────────────────────────────────────────────────────────
 
@@ -71,12 +76,9 @@ case $1 in
     case $1 in
       up)
         [ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\n' "$(sed -n 's/^  "step": "\(.*\)",$/\1/p' "$POLVO_STATUS_FILE")" >>"$S/log"
-        # Under sandcrab the API does not start without the server's socket.
+        # Under sandcrab the API does not start without the server's socket, nor with sandcrab-up-fail.
         if [ "$iso" = sandcrab ] && [ ! -e "$STUB_ROOT/run/sandcrab-server/server.sock" ]; then exit 1; fi
-        # users-up-fail, users-verify-fail: Polvo does not start, or fails its walls, on users;
-        # users-up-unhealthy: its containers start but never become healthy (up --wait fails).
-        if [ "$iso" != sandcrab ] && [ -f "$S/users-up-fail" ]; then exit 1; fi
-        if [ "$iso" != sandcrab ] && [ -f "$S/users-up-unhealthy" ]; then printf users >"$S/up"; exit 1; fi
+        if [ "$iso" = sandcrab ] && [ -f "$S/sandcrab-up-fail" ]; then exit 1; fi
         # up-slow: a first start that takes a few seconds (migrations on a slow host).
         [ -f "$S/up-slow" ] && sleep "$(cat "$S/up-slow")"
         printf '%s' "${"${iso:-users}"}" >"$S/up"; exit 0 ;;
@@ -87,7 +89,6 @@ case $1 in
             [ -z "$POLVO_STATUS_FILE" ] || printf 'status %s\n' "$(sed -n 's/^  "step": "\(.*\)",$/\1/p' "$POLVO_STATUS_FILE")" >>"$S/log"
             [ -f "$S/up" ] || exit 2
             if [ -f "$S/verify-fail-$ver" ]; then echo "  FAIL  a pool uid reached 1.1.1.1:443"; exit 1; fi
-            if [ "$(cat "$S/up")" = users ] && [ -f "$S/users-verify-fail" ]; then echo "  FAIL  a pool uid reached 1.1.1.1:443"; exit 1; fi
             echo "Isolation self-test passed, as uid 60998 at now."
             echo "  pass  every wall"
             if [ "$(cat "$S/up")" = sandcrab ]; then
@@ -338,12 +339,14 @@ const POLVO_DATA = ["repos", "checkouts", "scratch", "memory", "agent-home", "ha
 let n = 0;
 const GiB = 1048576; // in kB, as /proc/meminfo counts
 /**
- * A server install of polvo 0.2.0 on host folders, running under `users`, on a supported host
+ * A server install of polvo 0.2.0 on host folders right after install.sh's first start, which runs
+ * on the internal `users` walls before `polvo sandbox on` (#572), on a supported host
  * (Linux x86_64, root, glibc 2.39, systemd, cgroup v2, rootful Docker, 8 GiB of memory), with the
- * release's Sandcrab 0.1.0 archive served. Its run limit is the one install.sh sized for users
+ * release's Sandcrab 0.1.0 archive served. `iso: "sandcrab"`: .env already says sandcrab (an
+ * upgrade brings Sandcrab to the release's pins before the start), for tests of the upgrade itself. Its run limit is the one install.sh sized for users
  * (POLVO_MEMORY 6g: 4 runs), recorded as such. Options change the host.
  */
-function world({ install = {} } = {}) {
+function world({ install = {}, iso = "users" } = {}) {
   const base = path.join(TMP, `w${++n}`);
   const bin = path.join(base, "bin");
   const state = path.join(base, "state");
@@ -393,14 +396,14 @@ function world({ install = {} } = {}) {
       "POLVO_SOURCE=release",
       "POLVO_LAYOUT=host-folders",
       "COMPOSE_FILE=compose.yaml:compose.sandcrab.yaml",
-      "POLVO_ISOLATION=users",
+      `POLVO_ISOLATION=${iso}`,
       "POLVO_MEMORY=6g",
       "POLVO_MAX_RUNS_AUTO=4",
       "",
     ].join("\n"),
     { mode: 0o600 },
   );
-  writeFileSync(path.join(state, "up"), "users");
+  writeFileSync(path.join(state, "up"), iso);
   return { base, bin, state, root, dir, scSha };
 }
 
@@ -475,7 +478,7 @@ test("check: a supported host exits 0 with one sentence", () => {
   assert.doesNotMatch(log(w), /^(systemctl|curl|chown) /m);
 });
 
-test("check: each unsupported host exits 10 with its sentence and the users tail, on stdout", () => {
+test("check: each unsupported host exits 10 with its sentence and the tail naming none outside the container, on stdout", () => {
   const cases = [
     ["not root", (w) => writeFileSync(path.join(w.state, "uid"), "1000"), "Sandboxes need a root install (sudo)"],
     ["macOS", (w) => writeFileSync(path.join(w.state, "os"), "Darwin"), "Sandboxes need a root install (sudo)"],
@@ -635,23 +638,45 @@ test("on repairs: a lost pin is pinned again, a missing binary installed again, 
   assert.equal(tplValue(w, "version"), "0.1.0");
 });
 
-test("on: an archive that does not match the pin is not installed; back on users, exit 11", () => {
+test("on: an archive that does not match the pin is not installed; nothing is switched, and a polvo on users is stopped, exit 11", () => {
   const w = world({ install: { scSha: "f".repeat(64) } });
+  const before = polvoEnv(w);
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
   assert.equal(
     lastLine(r.out),
-    "The sandbox could not be turned on: the Sandcrab archive does not match the sha256 this release pins; not installed. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on",
+    `The sandbox could not be turned on: the Sandcrab archive does not match the sha256 this release pins; not installed. ${STOPPED}`,
   );
   assert.ok(!existsSync(at(w, "usr/local/bin/sandcrab")));
   assert.ok(!existsSync(at(w, "etc/sandcrab")));
   const e = env(w);
   assert.equal(e.POLVO_ISOLATION, "users");
   assert.equal(e.POLVO_SANDCRAB_OWNED, undefined);
+  assert.equal(polvoEnv(w), before);
   assert.doesNotMatch(log(w), /^systemctl /m);
-  // Polvo was on users and stayed: not restarted.
-  assert.doesNotMatch(log(w), /compose .* (stop|up)/);
+  // Polvo, on the internal users value, is stopped, never restarted on it.
+  assert.match(log(w), /compose .* stop$/m);
+  assert.doesNotMatch(log(w), /compose .* up /);
+  assert.ok(!existsSync(path.join(w.state, "up")));
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
+});
+
+test("on and repin: a copy of polvo.env left by a run that was killed is not taken for this run's", () => {
+  // A failure before the keep (an archive that does not match), and one after it.
+  const early = world({ install: { scSha: "f".repeat(64) } });
+  for (const [w, args, fail] of [
+    [early, ["sandbox", "on", "--yes"], null],
+    [world(), ["sandbox", "on", "--yes"], "sandcrab-verify-fail"],
+    [sandboxed(), ["sandbox", "repin"], "sandcrab-verify-fail"],
+  ]) {
+    writeFileSync(path.join(w.dir, ".polvo.env.kept"), "POLVO_MAX_RUNS=99\n");
+    const before = polvoEnv(w);
+    if (fail) writeFileSync(path.join(w.state, fail), "");
+    const r = polvo(w, args);
+    assert.equal(r.code, 11, `${args}: ${r.all}`);
+    assert.equal(polvoEnv(w), before, args.join(" "));
+    assert.ok(!existsSync(path.join(w.dir, ".polvo.env.kept")), args.join(" "));
+  }
 });
 
 test("on: a crabd that does not match the archive's crabd.sha256 is not installed (exit 11)", () => {
@@ -663,7 +688,7 @@ test("on: a crabd that does not match the archive's crabd.sha256 is not installe
   );
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
-  assert.match(lastLine(r.out), /: crabd does not match the crabd\.sha256 inside the Sandcrab archive; not installed\. Polvo runs with users isolation/);
+  assert.match(lastLine(r.out), /: crabd does not match the crabd\.sha256 inside the Sandcrab archive; not installed\. POLVO_ISOLATION and polvo\.env are as they were/);
   assert.ok(!existsSync(at(w, "usr/local/bin/sandcrab")));
 });
 
@@ -680,7 +705,7 @@ test("on: a doctor line that FAILs stops it before the service starts (exit 11);
   writeFileSync(path.join(w.state, "doctor-fail"), "server:mount_root:/var/lib/polvo/repos");
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
-  assert.match(lastLine(r.out), /^The sandbox could not be turned on: sandcrab doctor: server:mount_root:\/var\/lib\/polvo\/repos is FAIL \(exists\)\. Polvo runs with users isolation/);
+  assert.match(lastLine(r.out), /^The sandbox could not be turned on: sandcrab doctor: server:mount_root:\/var\/lib\/polvo\/repos is FAIL \(exists\)\. POLVO_ISOLATION and polvo\.env are as they were/);
   assert.doesNotMatch(log(w), /^systemctl (enable|restart)/m);
   assert.ok(existsSync(at(w, "etc/sandcrab/server.toml")), "the files were removed");
   assert.equal(env(w).POLVO_ISOLATION, "users");
@@ -697,7 +722,7 @@ test("on: the doctor's exit code is not the gate; a template that stays unpinned
   writeFileSync(path.join(w.state, "pin-noop"), "");
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
-  assert.match(lastLine(r.out), /: sandcrab doctor: template:polvo is warn \(present but not pinned: run "sandcrab template pin polvo"\)\. Polvo runs/);
+  assert.match(lastLine(r.out), /: sandcrab doctor: template:polvo is warn \(present but not pinned: run "sandcrab template pin polvo"\)\. POLVO_ISOLATION and polvo\.env are as they were/);
   // It pinned the new template once; pinning again in the same run would change nothing.
   assert.equal(count(log(w), /template pin polvo/g), 1);
   assert.doesNotMatch(log(w), /^systemctl enable/m);
@@ -712,9 +737,10 @@ test("on: a doctor that prints no checks fails it", () => {
   );
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
-  assert.match(lastLine(r.out), /: sandcrab doctor reported no checks: error: unknown flag --json\. Polvo runs with users isolation/);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+  assert.match(lastLine(r.out), /: sandcrab doctor reported no checks: error: unknown flag --json\. POLVO_ISOLATION and polvo\.env are as they were/);
+  // Already on the sandbox: the setting stays, and polvo, never switched, is left as it runs.
+  assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
 });
 
 test("on: a service that never makes its socket is stopped and disabled again (exit 11)", () => {
@@ -744,61 +770,45 @@ test("on: a template image that cannot be pulled is reported (exit 11)", () => {
   assert.doesNotMatch(log(w), /template pin/);
 });
 
-test("on: a failed verify under the sandbox goes back to users, restarts and verifies there (exit 11)", () => {
+test("on: a failed verify under the sandbox puts the settings back and stops polvo (exit 11)", () => {
   const w = world();
+  const before = polvoEnv(w);
   writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
-  assert.match(lastLine(r.out), /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: Sandcrab: reachable, self-test FAILED .*\. Polvo runs with users isolation\. Fix that and run: sudo polvo sandbox on$/);
+  assert.equal(
+    lastLine(r.out).replace(/FAILED .*\. POLVO/, "FAILED …. POLVO"),
+    `The sandbox could not be turned on: polvo verify did not pass with the sandbox: Sandcrab: reachable, self-test FAILED …. ${STOPPED}`,
+  );
+  // As it was before the run: the setting, polvo.env byte for byte, and the run limit's record.
   assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
-  assert.match(log(w), /^systemctl disable --now sandcrab-server$/m);
+  assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "4");
+  assert.equal(polvoEnv(w), before);
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.env.kept")));
+  // Never left running on walls it did not verify, and never restarted on users.
+  assert.ok(!existsSync(path.join(w.state, "up")));
+  const l = log(w);
+  assert.ok((l.match(/compose .* up /gm) ?? []).length === 1, l);
+  assert.ok([...l.matchAll(/compose .* stop$/gm)].at(-1).index > l.lastIndexOf("polvo.mjs verify"), l);
+  assert.match(l, /^systemctl disable --now sandcrab-server$/m);
   // The service files stay for the next try.
   assert.ok(existsSync(at(w, "etc/systemd/system/sandcrab-server.service")));
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
 });
 
-test("on: when users fails too after a fallback it is not reported as one: a restart that fails exits 1", () => {
+test("on: polvo that does not start with the sandbox is stopped; the settings are put back (exit 11)", () => {
   const w = world();
-  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
-  writeFileSync(path.join(w.state, "users-up-fail"), "");
+  const before = polvoEnv(w);
+  writeFileSync(path.join(w.state, "sandcrab-up-fail"), "");
   const r = polvo(w, ["sandbox", "on", "--yes"]);
-  assert.equal(r.code, 1, r.all);
-  assert.match(r.out, /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. Polvo did not start again on users isolation either, so the stack was stopped: polvo logs workspace; polvo doctor$/m);
-  assert.doesNotMatch(r.out, /Polvo runs with users isolation/);
+  assert.equal(r.code, 11, r.all);
+  assert.equal(
+    lastLine(r.out),
+    `The sandbox could not be turned on: Polvo did not start with the sandbox (polvo logs workspace). ${STOPPED}`,
+  );
+  assert.equal(env(w).POLVO_ISOLATION, "users");
+  assert.equal(polvoEnv(w), before);
   assert.ok(!existsSync(path.join(w.state, "up")));
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
-});
-
-test("on: when users does not become healthy after a fallback, its containers are stopped (exit 1)", () => {
-  const w = world();
-  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
-  writeFileSync(path.join(w.state, "users-up-unhealthy"), "");
-  const r = polvo(w, ["sandbox", "on", "--yes"]);
-  assert.equal(r.code, 1, r.all);
-  assert.match(r.out, /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. Polvo did not start again on users isolation either, so the stack was stopped: polvo logs workspace; polvo doctor$/m);
-  assert.doesNotMatch(r.out, /Polvo runs with users isolation/);
-  assert.ok(!existsSync(path.join(w.state, "up")), "the stack still runs without verified walls");
-  const l = log(w);
-  const lastStop = [...l.matchAll(/compose .* stop$/gm)].at(-1)?.index ?? -1;
-  assert.ok(lastStop > [...l.matchAll(/compose .* up /gm)].at(-1).index, l);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
-});
-
-test("on: when the wall check fails on users after a fallback, the stack is stopped and it exits 5", () => {
-  const w = world();
-  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
-  writeFileSync(path.join(w.state, "users-verify-fail"), "");
-  const r = polvo(w, ["sandbox", "on", "--yes"]);
-  assert.equal(r.code, 5, r.all);
-  assert.match(lastLine(r.out), /^The sandbox could not be turned on: polvo verify did not pass with the sandbox: .*\. The isolation check then failed on users isolation too, so the stack was stopped: agents would not be walled off\. polvo doctor shows more\.$/);
-  assert.ok(!existsSync(path.join(w.state, "up")), "the stack still runs without verified walls");
-  const l = log(w);
-  // Stopped after the failed check on users.
-  const lastStop = [...l.matchAll(/compose .* stop$/gm)].at(-1)?.index ?? -1;
-  assert.ok(lastStop > l.lastIndexOf("polvo.mjs verify"), l);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
 });
 
@@ -841,25 +851,27 @@ test("on asks first: no --yes and no terminal is refused; 'n' at the prompt canc
 
 // ── off, status, repin ──────────────────────────────────────────────────────────────────────
 
-test("off: back on users, restarted and verified; the service stays installed", () => {
+test("off: refused, as the container has no mode without isolation; it names none outside the container and changes nothing", () => {
   const w = sandboxed();
+  const before = polvoEnv(w);
+  clearLog(w);
   const r = polvo(w, ["sandbox", "off"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
-  assert.match(log(w), /polvo\.mjs verify/);
-  assert.doesNotMatch(log(w), /^systemctl /m);
-  assert.ok(existsSync(at(w, "usr/local/bin/sandcrab")));
-  assert.equal(polvo(w, ["sandbox", "status"]).out, `state=off supported=yes sandcrab=0.1.0 template=${D1}\n`);
-  // A second off: still users, verified.
-  assert.equal(polvo(w, ["sandbox", "off"]).code, 0);
+  assert.equal(r.code, 1, r.all);
+  assert.equal(
+    r.err,
+    "polvo: ERROR: polvo sandbox off: Polvo's container has no mode without isolation, so the sandbox stays on. To run Polvo without isolation, run it by hand outside the container, with POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1 (deploy/workspace/README.md). Nothing changed\n",
+  );
+  assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
+  assert.equal(polvoEnv(w), before);
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
+  assert.equal(log(w), "");
 });
 
 // ── The run limit ───────────────────────────────────────────────────────────────────────────
 
 const runs = (w) => envOf(path.join(w.dir, "polvo.env")).POLVO_MAX_RUNS;
 
-test("the run limit follows the isolation by install.sh's formula: 8 GiB, on lowers 4 to 1, off raises it to 4 again, a fallback too", () => {
+test("the run limit follows the sandbox by install.sh's formula: 8 GiB, on lowers 4 to 1; a failed on keeps it", () => {
   const w = world();
   let r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 0, r.all);
@@ -870,26 +882,15 @@ test("the run limit follows the isolation by install.sh's formula: 8 GiB, on low
   assert.doesNotMatch(r.all, /is kept/);
   assert.equal(mode(path.join(w.dir, "polvo.env")), 0o600);
   assert.equal(envOf(path.join(w.dir, "polvo.env")).POLVO_REQUIRE_ISOLATION, "1", "another line of polvo.env was lost");
-  r = polvo(w, ["sandbox", "off"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(runs(w), "4");
-  assert.equal(env(w).POLVO_MAX_RUNS_AUTO, "4");
-  // A fallback to users sizes it for users again.
-  writeFileSync(path.join(w.state, "sandcrab-verify-fail"), "");
-  r = polvo(w, ["sandbox", "on", "--yes"]);
+  assert.ok(!existsSync(path.join(w.dir, ".polvo.env.kept")));
+  // A failed on puts back the limit it had sized.
+  const f = world();
+  writeFileSync(path.join(f.state, "sandcrab-verify-fail"), "");
+  r = polvo(f, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(runs(w), "4");
-  // And a re-pin that fails during an upgrade.
-  rmSync(path.join(w.state, "sandcrab-verify-fail"));
-  assert.equal(polvo(w, ["sandbox", "on", "--yes"]).code, 0);
-  assert.equal(runs(w), "1");
-  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
-  writeFileSync(path.join(w.state, "template-pull-fail"), "");
-  r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(runs(w), "4");
+  assert.match(r.out, /runs at once: 4 -> 1/);
+  assert.equal(runs(f), "4");
+  assert.equal(env(f).POLVO_MAX_RUNS_AUTO, "4");
   // 16 GiB: (16 - 6) / 2 = 5, capped at 2 runs.
   const w16 = world();
   writeFileSync(at(w16, "proc/meminfo"), `MemTotal:       ${16 * GiB} kB\nMemFree:  1 kB\n`);
@@ -934,7 +935,7 @@ test("sandbox memory: 2048 by default; POLVO_SANDBOX_MEMORY_MB is rendered into 
   assert.equal(memoryMb(w2), "4096");
   assert.equal(tplValue(w2, "version"), "0.1.0");
   assert.doesNotMatch(log(w2), /template pin/);
-  // A value that is not a whole number of MB from 512: refused, back to users.
+  // A value that is not a whole number of MB from 512: refused.
   setEnv(w2, "POLVO_SANDBOX_MEMORY_MB", "4g");
   r = polvo(w2, ["sandbox", "repin"]);
   assert.match(r.all, /POLVO_SANDBOX_MEMORY_MB=4g .* is not a whole number of MB from 512/);
@@ -970,7 +971,7 @@ test("sandbox memory: a changed value raises the version once; upgrade sizes aga
   assert.match(r.err, /runs at once: POLVO_MAX_RUNS=3 \(polvo\.env\) is kept, above the 1/);
 });
 
-test("the run limit set by hand is never changed by sandbox on or off; nor one with no record of what polvo set", () => {
+test("the run limit set by hand is never changed by sandbox on; nor one with no record of what polvo set", () => {
   const w = world();
   const pe = path.join(w.dir, "polvo.env");
   writeFileSync(pe, readFileSync(pe, "utf8").replace(/^POLVO_MAX_RUNS=.*$/m, "POLVO_MAX_RUNS=3"));
@@ -982,10 +983,6 @@ test("the run limit set by hand is never changed by sandbox on or off; nor one w
   // Above what the sandbox's formula gives (1 at 8 GiB with POLVO_MEMORY 6g): said, in one line.
   assert.equal(count(r.err, /runs at once: .* is kept/g), 1, r.err);
   assert.match(r.err, /^polvo: WARN: runs at once: POLVO_MAX_RUNS=3 \(polvo\.env\) is kept, above the 1 the sandbox's formula gives on this server; it was not set by the installer, so it is left alone$/m);
-  r = polvo(w, ["sandbox", "off"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(runs(w), "3");
-  assert.doesNotMatch(r.all, /is kept/);
   // An install with no POLVO_MAX_RUNS_AUTO: what polvo.env says may be anyone's; kept.
   const w2 = world();
   const e = path.join(w2.dir, ".env");
@@ -1019,6 +1016,37 @@ test("status: one line before anything is installed, and on an unsupported host"
   const r = polvo(w, ["sandbox", "status"]);
   assert.equal(r.code, 0);
   assert.equal(r.out, "state=off supported=no sandcrab=none template=none\n");
+});
+
+test("a server install on users is refused by start, restart, upgrade and rollback, naming sandbox on; the installer's first start is not", () => {
+  const w = world();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
+  for (const args of [["start"], ["restart"], ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"], ["rollback"]]) {
+    clearLog(w);
+    const r = polvo(w, args);
+    assert.equal(r.code, 1, `${args[0]}: ${r.all}`);
+    assert.equal(
+      r.err,
+      "polvo: ERROR: POLVO_ISOLATION=users in .env is not a mode for a server install (it is an internal test/dev value): agents run in Sandcrab sandboxes here. Run: sudo polvo sandbox on\n",
+      args[0],
+    );
+    assert.doesNotMatch(log(w), /compose .* (up|stop)/, args[0]);
+  }
+  assert.equal(env(w).POLVO_VERSION, "0.2.0");
+  // install.sh's own first start, before the sandbox exists.
+  // Its host folders are the test root's, never this machine's /var/lib/polvo.
+  const bare = world();
+  rmSync(at(bare, "var/lib/polvo"), { recursive: true });
+  const missing = polvo(bare, ["start", "--before-sandbox"]);
+  assert.equal(missing.code, 1, missing.all);
+  assert.match(missing.err, /the folder \/var\/lib\/polvo is missing/);
+  const r = polvo(w, ["start", "--before-sandbox"]);
+  assert.equal(r.code, 0, r.all);
+  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+  // An install on volumes (not a root server install) has no sandbox, and starts as before.
+  const v = world();
+  setEnv(v, "POLVO_LAYOUT", "volumes");
+  assert.equal(polvo(v, ["restart"]).code, 0);
 });
 
 test("usage: an unknown subcommand is refused", () => {
@@ -1058,8 +1086,9 @@ test("repin: off does nothing; on with nothing changed pins nothing; a new diges
   assert.equal(env(s).POLVO_PREVIOUS_SANDBOX_DIGEST, D1);
 });
 
-test("repin: a failure goes back to users, exit 11", () => {
+test("repin: a failure leaves the settings as they were and polvo stopped, exit 11", () => {
   const w = sandboxed();
+  const before = polvoEnv(w);
   writeFileSync(
     path.join(w.dir, "install.sh"),
     installSh({ version: "0.2.0", digest: POLVO_D1, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha }),
@@ -1067,15 +1096,17 @@ test("repin: a failure goes back to users, exit 11", () => {
   writeFileSync(path.join(w.state, "template-pull-fail"), "");
   const r = polvo(w, ["sandbox", "repin"]);
   assert.equal(r.code, 11, r.all);
-  assert.match(lastLine(r.out), /^The sandbox could not be re-pinned: the template image .* could not be pulled: denied\. Polvo runs with users isolation\. Fix that and run: sudo polvo sandbox on$/);
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
+  assert.match(lastLine(r.out), /^The sandbox could not be re-pinned: the template image .* could not be pulled: denied\. /);
+  assert.ok(lastLine(r.out).endsWith(`. ${STOPPED}`), r.out);
+  assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
+  assert.equal(polvoEnv(w), before);
+  assert.ok(!existsSync(path.join(w.state, "up")));
 });
 
 // ── a slow start ────────────────────────────────────────────────────────────────────────────
 
 test("a slow start prints that it is still starting, so a long wait does not look hung; the health budget is 10 min by default and set in .env", () => {
-  const w = world();
+  const w = sandboxed();
   writeFileSync(path.join(w.state, "up-slow"), "3");
   const r = polvo(w, ["restart"], { extraEnv: { POLVO_START_NOTE_EVERY: "1" } });
   assert.equal(r.code, 0, r.all);
@@ -1115,7 +1146,7 @@ test("a slow start prints that it is still starting, so a long wait does not loo
 
 test("an interrupted start leaves no note loop behind: Ctrl-C to the group or TERM to polvo ends it, and the output closes", async () => {
   for (const how of ["SIGINT to the group", "SIGTERM to polvo"]) {
-    const w = world();
+    const w = sandboxed();
     writeFileSync(path.join(w.state, "up-slow"), "4");
     // Its own process group, as a terminal runs it. Node gives the child every signal at its
     // default (SIGINT included), so the shell's own handling is what is tested.
@@ -1164,7 +1195,7 @@ test("an interrupted start leaves no note loop behind: Ctrl-C to the group or TE
 // ── upgrade and rollback ────────────────────────────────────────────────────────────────────
 
 test("upgrade with no version reads the newest published release's install.sh", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
   // Nothing published: says so, changes nothing.
   let r = polvo(w, ["upgrade", "--no-backup"]);
@@ -1195,7 +1226,7 @@ test("upgrade with no version reads the newest published release's install.sh", 
 });
 
 test("upgrade: release candidates are ordered (rc.1 < rc.2 < the release)", () => {
-  const w = world({ install: { version: "0.2.0-rc.1" } });
+  const w = world({ install: { version: "0.2.0-rc.1" }, iso: "sandcrab" });
   latest(w, { version: "0.2.0-rc.2", digest: POLVO_D2, sandboxDigest: D1 });
   release(w, { version: "0.2.0-rc.2", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
   let r = polvo(w, ["upgrade", "--no-backup"]);
@@ -1232,7 +1263,7 @@ const LIST_ENV = {
 };
 
 test("upgrade with no version on a release candidate looks at every published release, pre-releases included (latest skips them)", () => {
-  const w = world({ install: { version: "0.2.0-rc.1" } });
+  const w = world({ install: { version: "0.2.0-rc.1" }, iso: "sandcrab" });
   const extraEnv = LIST_ENV;
   // The list cannot be read: says so, changes nothing.
   let r = polvo(w, ["upgrade", "--no-backup"], { extraEnv });
@@ -1270,7 +1301,7 @@ test("upgrade with no version on a release candidate looks at every published re
 });
 
 test("upgrade with no version on a release candidate refuses a release whose install.sh names another version", () => {
-  const w = world({ install: { version: "0.2.0-rc.1" } });
+  const w = world({ install: { version: "0.2.0-rc.1" }, iso: "sandcrab" });
   releaseList(w, ["0.2.0-rc.2", "0.2.0-rc.1"]);
   published(w, { version: "0.2.9", digest: POLVO_D2, sandboxDigest: D1 });
   mkdirSync(path.join(w.state, "www/rel/v0.2.0-rc.2"), { recursive: true });
@@ -1283,7 +1314,7 @@ test("upgrade with no version on a release candidate refuses a release whose ins
 });
 
 test("upgrade to the installed version without --digest does nothing (rc.1 live QA, finding 6)", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   const r = polvo(w, ["upgrade", "0.2.0", "--no-backup"]);
   assert.equal(r.code, 0, r.all);
   assert.match(r.out, /already on 0\.2\.0; nothing to do/);
@@ -1293,7 +1324,7 @@ test("upgrade to the installed version without --digest does nothing (rc.1 live 
 });
 
 test("upgrade <version> without --digest reads that release's own install.sh for the digest (#129)", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
   release(w, { version: "0.3.0-rc.1", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
   // Not published (or offline): says so and how to give the digest by hand; nothing changes.
@@ -1330,7 +1361,7 @@ test("upgrade <version> without --digest reads that release's own install.sh for
 
 test("upgrade: a digest read from a release's install.sh that is not the one in the install.sh install.sh verifies is refused; .env unchanged", () => {
   // Named version: polvo reads one install.sh (POLVO_D2), the release install.sh fetches pins another.
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
   const before = env(w);
   published(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 });
@@ -1342,7 +1373,7 @@ test("upgrade: a digest read from a release's install.sh that is not the one in 
   assert.match(r.err, /could not fetch 0\.3\.0; still on 0\.2\.0/);
   assert.deepEqual(env(w), before);
   // No version: the newest release's install.sh is read the same way, and checked the same way.
-  const w2 = world();
+  const w2 = world({ iso: "sandcrab" });
   const before2 = env(w2);
   latest(w2, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1 });
   release(w2, { version: "0.3.0", digest: POLVO_D1, sandboxDigest: D1, scVersion: "0.1.0", scSha: w2.scSha });
@@ -1359,7 +1390,7 @@ test("upgrade: a digest read from a release's install.sh that is not the one in 
 });
 
 test("upgrade <version> with --digest or --allow-unpinned, or not like 1.2.3, reads no release's install.sh", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   const extraEnv = { POLVO_RELEASE_BASE_URL: "https://example.test/rel" };
   // A version that is not one is refused before anything is fetched.
   let r = polvo(w, ["upgrade", "../x", "--no-backup"], { extraEnv });
@@ -1456,68 +1487,32 @@ test("upgrade with a new Sandcrab pin installs that archive; rollback never down
   assert.doesNotMatch(log(w), /^curl /m);
 });
 
-test("upgrade: a re-pin that fails finishes the upgrade on users and says why; a rollback keeps users, and sandbox on turns it on again", () => {
+test("upgrade: a re-pin that fails rolls back to the old version, its template pinned again, the sandbox on (exit 12)", () => {
   const w = sandboxed();
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
   writeFileSync(path.join(w.state, "template-pull-fail"), "");
-  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
-  assert.equal(r.code, 0, r.all);
-  assert.match(r.all, /The sandbox could not be re-pinned: the template image .*@sha256:2+ could not be pulled: denied\. Polvo runs with users isolation\. Fix that and run: sudo polvo sandbox on/);
-  assert.equal(env(w).POLVO_VERSION, "0.3.0");
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
-  rmSync(path.join(w.state, "template-pull-fail"));
-  clearLog(w);
-  r = polvo(w, ["rollback"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(env(w).POLVO_VERSION, "0.2.0");
-  assert.equal(env(w).POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
-  r = polvo(w, ["sandbox", "on", "--yes"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(env(w).POLVO_ISOLATION, "sandcrab");
-  assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
-});
-
-test("rollback keeps the isolation of now: a sandbox turned on after the upgrade stays on, its old template pinned again", () => {
-  const w = world();
-  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
-  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(readFileSync(path.join(w.dir, "rollback/.env"), "utf8").match(/^POLVO_ISOLATION=(.*)$/m)[1], "users");
-  r = polvo(w, ["sandbox", "on", "--yes"]);
-  assert.equal(r.code, 0, r.all);
-  assert.equal(tplValue(w, "image"), `${IMAGE}@${D2}`);
-  clearLog(w);
-  r = polvo(w, ["rollback"]);
-  assert.equal(r.code, 0, r.all);
+  const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 12, r.all);
+  assert.match(r.err, /upgrade to 0\.3\.0 failed \(the sandbox could not be re-pinned: the template image .*@sha256:2+ could not be pulled: denied\); back on 0\.2\.0/);
+  assert.doesNotMatch(r.all, /users/);
   const e = env(w);
   assert.equal(e.POLVO_VERSION, "0.2.0");
   assert.equal(e.POLVO_ISOLATION, "sandcrab");
   assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
-  assert.match(log(w), /template pin polvo/);
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
-  assert.doesNotMatch(r.all, /could not be re-pinned/);
 });
 
-test("rollback keeps the isolation of now: a sandbox turned off after the upgrade stays off, and nothing is pinned", () => {
+test("upgrade: when the automatic rollback cannot re-pin the old template either, polvo stays stopped and it exits 11, as polvo rollback does", () => {
   const w = sandboxed();
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
-  let r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
-  assert.equal(r.code, 0, r.all);
-  r = polvo(w, ["sandbox", "off"]);
-  assert.equal(r.code, 0, r.all);
-  clearLog(w);
-  r = polvo(w, ["rollback"]);
-  assert.equal(r.code, 0, r.all);
-  const e = env(w);
-  assert.equal(e.POLVO_VERSION, "0.2.0");
-  assert.equal(e.POLVO_ISOLATION, "users");
-  assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
-  assert.doesNotMatch(log(w), /template pin|^systemctl /m);
-  // The template on the host is still the one the upgrade pinned: nothing touched it.
-  assert.equal(tplValue(w, "image"), `${IMAGE}@${D2}`);
+  writeFileSync(path.join(w.state, "template-pull-fail"), "");
+  // The old template's image is gone too, so its pin needs a pull, which fails.
+  for (const f of readdirSync(w.state)) if (f.startsWith("img-") && f.includes("polvo-isolation")) rmSync(path.join(w.state, f));
+  const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 11, r.all);
+  assert.match(r.err, /the rollback to 0\.2\.0 could not re-pin the sandbox either: .*\. Polvo was stopped, as it does not run without a working sandbox\. Fix that and run: sudo polvo sandbox on$/m);
+  assert.doesNotMatch(r.err, /as they were/);
+  assert.ok(!existsSync(path.join(w.state, "up")));
 });
 
 test("upgrade: when the new version fails its checks, the automatic rollback pins the old template again", () => {
@@ -1541,7 +1536,7 @@ test("upgrade: when the new version fails its checks, the automatic rollback pin
 });
 
 test("upgrade: when the old version fails its wall check after the automatic rollback too, the stack is stopped (exit 5)", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
   writeFileSync(path.join(w.state, "verify-fail-0.3.0"), "");
   writeFileSync(path.join(w.state, "verify-fail-0.2.0"), "");
@@ -1584,7 +1579,7 @@ function publishedAt(w, tag, rel) {
 }
 /** A server world with three v0.3.0 builds, one v0.2.0 build (older than the 0.2.0 installed) and the 0.2.0 release listed. */
 function preWorld(opts) {
-  const w = world(opts);
+  const w = world({ ...opts, iso: "sandcrab" });
   const builds = [
     [preV("0.3.0", 10, SHA_A), POLVO_D1],
     [preV("0.3.0", 12, SHA_B), POLVO_D2],
@@ -1635,7 +1630,7 @@ test("upgrade --branch --sha: a commit prefix (any case, 7 to 40 hex) picks that
     assert.equal(env(w).POLVO_VERSION, "0.2.0");
   }
   // The list cannot be read: exit 1, nothing changed.
-  w = world();
+  w = world({ iso: "sandcrab" });
   r = polvo(w, ["upgrade", "--branch", "v0.3.0"], { extraEnv: LIST_ENV });
   assert.equal(r.code, 1, r.all);
   assert.match(r.err, /cannot read the list of releases/);
@@ -2047,7 +2042,7 @@ test("update-request: a release older than the install is refused, though polvo 
 });
 
 test("polvo update-request is listed in polvo help, for the polvo-update service", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   const r = polvo(w, ["help"]);
   assert.match(r.out, /polvo update-request .*polvo-update service/);
   assert.match(r.out, /polvo upgrade --branch vX\.Y\.Z \[--sha <commit>\]/);
@@ -2059,7 +2054,7 @@ test("uninstall on a server install asks nothing about volumes it does not have;
   const hint =
     "the data is in the host folders /var/lib/polvo and /opt/polvo-harness, which polvo never deletes. To remove the rest by hand (cannot be undone): sudo rm -rf /var/lib/polvo /opt/polvo-harness; sudo rm /usr/local/bin/polvo";
   for (const args of [[], ["--delete-data", "--yes"]]) {
-    const w = world();
+    const w = world({ iso: "sandcrab" });
     const r = polvo(w, ["uninstall", ...args], { tty: "y\ndelete\n" });
     assert.equal(r.code, 0, `${args}: ${r.all}`);
     assert.doesNotMatch(r.all, /Also delete all of polvo's data|Type "delete"|Lost for good|volume polvo-ws_\w+ does not exist|kept the volumes/, `${args}`);
@@ -2091,8 +2086,9 @@ test("uninstall removes the Sandcrab service and files only when polvo installed
   // Polvo's data is never touched, and its settings no longer name the sandbox.
   assert.ok(existsSync(at(w, "var/lib/polvo/repos")));
   const e = env(w);
-  assert.equal(e.POLVO_ISOLATION, "users");
+  assert.equal(e.POLVO_ISOLATION, "sandcrab");
   assert.equal(e.POLVO_SANDCRAB_OWNED, "");
+  assert.doesNotMatch(r.all, /users/);
   // A Sandcrab polvo did not install is left alone.
   const f = world();
   writeFileSync(at(f, "usr/local/bin/sandcrab"), "#!/bin/sh\n", { mode: 0o755 });
@@ -2106,7 +2102,7 @@ test("uninstall removes the Sandcrab service and files only when polvo installed
 });
 
 test("uninstall removes the polvo-update units and the status folder install.sh made; without them it does nothing of the kind", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   for (const u of ["polvo-update.path", "polvo-update.service"]) writeFileSync(at(w, `etc/systemd/system/${u}`), "[Unit]\n");
   mkdirSync(at(w, "var/lib/polvo-update"), { recursive: true });
   writeFileSync(at(w, "var/lib/polvo-update/helper.env"), "schema=1\n");
@@ -2124,7 +2120,7 @@ test("uninstall removes the polvo-update units and the status folder install.sh 
 });
 
 test("upgrade uses POLVO_UPGRADE_INSTALLER only when it is an install.sh in a .bridge folder of the install dir", () => {
-  const w = world();
+  const w = world({ iso: "sandcrab" });
   release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
   const bridged = path.join(w.dir, ".bridge.abc123", "install.sh");
   mkdirSync(path.dirname(bridged), { recursive: true });
@@ -2136,7 +2132,7 @@ test("upgrade uses POLVO_UPGRADE_INSTALLER only when it is an install.sh in a .b
   assert.equal(r.code, 0, r.all);
   assert.doesNotMatch(log(w), /^bridged install\.sh /m);
   assert.match(log(w), /^install\.sh --dir /m);
-  const w2 = world();
+  const w2 = world({ iso: "sandcrab" });
   release(w2, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w2.scSha });
   const b2 = path.join(w2.dir, ".bridge.abc123", "install.sh");
   mkdirSync(path.dirname(b2), { recursive: true });
@@ -2335,7 +2331,7 @@ test("update-request: verified only from install.sh's own signature line; status
 test("upgrade takes POLVO_UPGRADE_INSTALLER only by the exact shape $DIR/.bridge.<6+ alnum>/install.sh, in a real folder: no .., no link", () => {
   const evilBody = (w) => `#!/bin/bash\nprintf 'EVIL install.sh %s\\n' "$*" >>"${w.state}/log"\nexit 1\n`;
   for (const shape of ["dotdot", "link", "short"]) {
-    const w = world();
+    const w = world({ iso: "sandcrab" });
     release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D1, scVersion: "0.1.0", scSha: w.scSha });
     const evil = path.join(w.base, "evil", "install.sh");
     mkdirSync(path.dirname(evil), { recursive: true });

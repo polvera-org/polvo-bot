@@ -178,7 +178,6 @@ describe("POLVO_REQUIRE_ISOLATION", () => {
     POLVO_DATA_DIR: "/tmp/x",
     POLVO_PUBLIC_URL: "http://127.0.0.1:4420",
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-0123",
-    POLVO_ISOLATION: "users",
     POLVO_AGENT_POOL: "61000-61009",
   };
   const problems = (env: Record<string, string>) => {
@@ -197,7 +196,7 @@ describe("POLVO_REQUIRE_ISOLATION", () => {
     expect(loadConfig({ ...BASE, POLVO_REQUIRE_ISOLATION: "1" }).requireIsolation).toBe(true);
     expect(problems({ POLVO_REQUIRE_ISOLATION: "yes" })).toMatch(/must be 1 or 0/);
     expect(problems({ POLVO_REQUIRE_ISOLATION: "1", POLVO_ISOLATION: "none" })).toMatch(
-      /needs POLVO_ISOLATION=users/,
+      /needs POLVO_ISOLATION=sandcrab/,
     );
   });
 
@@ -244,12 +243,25 @@ describe("POLVO_ISOLATION and POLVO_UNSAFE_NO_ISOLATION", () => {
     }
   };
 
-  it("defaults to users when unset or empty, and then wants the agent pool", () => {
-    expect(loadConfig(BASE).isolation).toBe("users");
-    expect(loadConfig({ ...BASE, POLVO_ISOLATION: " " }).isolation).toBe("users");
-    expect(loadConfig({ ...BASE, POLVO_ISOLATION: "users" }).isolation).toBe("users");
-    expect(loadConfig({ ...BASE, ...IN_CONTAINER }).isolation).toBe("users");
+  it("defaults to sandcrab when unset or empty, and then wants the agent pool", () => {
+    for (const env of [{}, { POLVO_ISOLATION: " " }, { POLVO_ISOLATION: "sandcrab" }, IN_CONTAINER]) {
+      const c = loadConfig({ ...BASE, ...env });
+      expect(c.isolation).toBe("users");
+      expect(c.sandcrab).toEqual({ socketPath: "/run/sandcrab-server/server.sock", template: "polvo", owner: "polvo" });
+    }
     expect(problems({ POLVO_AGENT_POOL: "" })).toMatch(/POLVO_AGENT_POOL is missing/);
+  });
+
+  it("accepts users only as the internal test/dev value: the walls without Sandcrab, with a warning", () => {
+    for (const env of [{}, IN_CONTAINER]) {
+      const c = loadConfig({ ...BASE, POLVO_ISOLATION: "users", ...env });
+      expect(c.isolation).toBe("users");
+      expect(c.sandcrab).toBeNull();
+      expect(c.warnings.join("\n")).toMatch(
+        /POLVO_ISOLATION=users is an internal test\/dev mode, not for installs: .*sandcrab/,
+      );
+    }
+    expect(problems({ POLVO_ISOLATION: "users", POLVO_AGENT_POOL: "" })).toMatch(/POLVO_AGENT_POOL is missing/);
   });
 
   it("refuses none without the flag, saying what none means and how to opt in", () => {
@@ -272,8 +284,10 @@ describe("POLVO_ISOLATION and POLVO_UNSAFE_NO_ISOLATION", () => {
       );
   });
 
-  it("the flag changes nothing with users, and takes only 1 or 0", () => {
-    expect(loadConfig({ ...BASE, POLVO_UNSAFE_NO_ISOLATION: "1" }).isolation).toBe("users");
+  it("the flag changes nothing with sandcrab, and takes only 1 or 0", () => {
+    const c = loadConfig({ ...BASE, POLVO_UNSAFE_NO_ISOLATION: "1" });
+    expect(c.isolation).toBe("users");
+    expect(c.sandcrab).not.toBeNull();
     expect(problems({ POLVO_UNSAFE_NO_ISOLATION: "yes" })).toMatch(/POLVO_UNSAFE_NO_ISOLATION must be 1 or 0/);
     expect(problems({ POLVO_ISOLATION: "none", POLVO_UNSAFE_NO_ISOLATION: "true" })).toMatch(
       /POLVO_ISOLATION=none is unsafe/,
@@ -282,7 +296,7 @@ describe("POLVO_ISOLATION and POLVO_UNSAFE_NO_ISOLATION", () => {
 
   it("refuses any other value, without also asking for the pool", () => {
     const p = problems({ POLVO_AGENT_POOL: "", POLVO_ISOLATION: "off" });
-    expect(p).toMatch(/POLVO_ISOLATION must be "users", "sandcrab" or "none" \(got "off"\)/);
+    expect(p).toMatch(/POLVO_ISOLATION must be "sandcrab" or "none" \(got "off"\)/);
     expect(p).not.toMatch(/POLVO_AGENT_POOL/);
   });
 });
@@ -345,7 +359,7 @@ describe("polvo verify", () => {
       out: { log: (m: string) => lines.push(m), error: (m: string) => lines.push(m) },
     };
   };
-  const env = { POLVO_ISOLATION: "users", POLVO_WORKSPACE: "container", POLVO_DATA_DIR: dir };
+  const env = { POLVO_ISOLATION: "sandcrab", POLVO_WORKSPACE: "container", POLVO_DATA_DIR: dir };
   // The harness install root the API writes into, here a folder this user owns.
   const harnessRoot = mkdtempSync(path.join(tmpdir(), "polvo-verify-harness-"));
   afterAll(() => rmSync(harnessRoot, { recursive: true, force: true }));
@@ -384,7 +398,7 @@ describe("polvo verify", () => {
       // `docker compose exec` gets the container's environment, not the API's: no POLVO_WORKSPACE.
       // The socket is there, so the API is asked and its own answer printed (review m2).
       c = capture();
-      expect(await verify({ POLVO_ISOLATION: "users", POLVO_DATA_DIR: dir }, c.out, o)).toBe(0);
+      expect(await verify({ POLVO_ISOLATION: "sandcrab", POLVO_DATA_DIR: dir }, c.out, o)).toBe(0);
       expect(c.lines[0]).toMatch(/^Isolation self-test passed/);
 
       probes = failing;

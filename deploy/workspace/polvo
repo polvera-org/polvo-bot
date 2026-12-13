@@ -40,9 +40,9 @@
 #                                  each agent run in a Sandcrab sandbox of its own (root, Linux
 #                                  x86_64, a server install): check (exit 0, or 10 and why not),
 #                                  on [--yes] (install, pin, start, switch, verify; 11: failed,
-#                                  back on users and verified there; 5: users failed its wall
-#                                  check too, the stack stopped; 1: polvo did not start again),
-#                                  off, repin (this release's pins), status
+#                                  POLVO_ISOLATION and polvo.env as they were, polvo stopped when
+#                                  it had been switched), repin (this release's pins), status;
+#                                  off is refused: the container has no mode without isolation
 #   polvo update-request           used by the polvo-update service: runs the upgrade the app
 #                                  asked for (a server install, as root); --recover only marks
 #                                  failed a run that stopped half-way
@@ -471,8 +471,9 @@ require_volumes() {
   local v l
   if [ "$SAME_PATH" -eq 1 ]; then
     [ -f "$DIR/compose.sandcrab.yaml" ] || die ".env names compose.sandcrab.yaml in COMPOSE_FILE, but it is not in $DIR"
+    # Under the tests' host root (HOST_ROOT, as the sandbox's checks of the same folders); "" here.
     for v in "$SAME_PATH_DATA" "$SAME_PATH_HARNESS"; do
-      [ -d "$v" ] || die "the folder $v is missing (compose.sandcrab.yaml binds it); nothing was started. README.md, \"Same path for Sandcrab\""
+      [ -d "$HOST_ROOT$v" ] || die "the folder $v is missing (compose.sandcrab.yaml binds it); nothing was started. README.md, \"Same path for Sandcrab\""
     done
   fi
   run_volumes
@@ -515,7 +516,23 @@ start_failed() {
   die "$1"
 }
 
+# A server install (host folders) runs on the sandbox: POLVO_ISOLATION=users in its .env is the
+# internal test/dev value (#572), refused by every command that starts or replaces polvo. Only
+# install.sh's own first start (`polvo start --before-sandbox`, installer-only, not for people)
+# runs on it, before `polvo sandbox on` can make the sandbox. Installs on volumes (not root, or not
+# Linux) have no sandbox and are left as they are.
+refuse_users_on_server() {
+  [ "$(kv_get "$ENV_FILE" POLVO_LAYOUT)" = host-folders ] && [ "$(sb_isolation)" = users ] || return 0
+  die "POLVO_ISOLATION=users in .env is not a mode for a server install (it is an internal test/dev value): agents run in Sandcrab sandboxes here. Run: sudo polvo sandbox on"
+}
+
 cmd_start() {
+  if [ "${1:-}" = --before-sandbox ]; then
+    shift
+  else
+    refuse_users_on_server
+  fi
+  [ $# -eq 0 ] || die "usage: polvo start"
   ensure_runtime
   take_lock
   require_own
@@ -978,9 +995,10 @@ cmd_upgrade() {
   fi
   # 4b. With the sandbox on: Sandcrab and the template of the new release, polvo stopped first.
   progress start
-  sb_before_start
-  # 5. Start, health, the wall check. Any failure goes back.
-  if ! up_wait; then
+  # 5. The sandbox's pins, start, health, the wall check. Any failure goes back.
+  if ! sb_before_start; then
+    why="the sandbox could not be re-pinned: ${SB_WHY%.}"
+  elif ! up_wait; then
     why="the stack did not become healthy"
   elif ! wait_health 180; then
     why="$HEALTH_URL did not answer"
@@ -996,7 +1014,7 @@ cmd_upgrade() {
     progress rollback
     restore_snapshot
     load_cfg
-    sb_before_start
+    sb_before_start || die_with 11 "the rollback to $old could not re-pin the sandbox either: ${SB_WHY%.}. Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on"
     up_wait || start_failed "the rollback to $old did not become healthy either. See: polvo logs workspace"
     wait_health 180 || start_failed "$old did not answer $HEALTH_URL after the rollback either. See: polvo logs workspace"
     verify_or_stop "the rollback to $old"
@@ -1005,7 +1023,6 @@ cmd_upgrade() {
   fi
   trap - INT TERM HUP
   say "upgraded to $new at $URL${backup_file:+ (backup from before: $backup_file)}"
-  [ -z "$SB_FELL_BACK" ] || warn "$SB_FELL_BACK"
 }
 
 # The newest published release: GitHub's latest/download redirect to its install.sh (not the API,
@@ -1130,11 +1147,10 @@ cmd_rollback() {
   restore_snapshot rollback
   load_cfg
   cmd_pull
-  sb_before_start
+  sb_before_start || die_with 11 "The sandbox could not be re-pinned: ${SB_WHY%.}. Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on"
   up_wait || start_failed "$to did not become healthy. See: polvo logs workspace"
   verify_or_stop "the rollback"
   say "back on $to at $URL"
-  [ -z "$SB_FELL_BACK" ] || warn "$SB_FELL_BACK"
 }
 
 # POLVO_TTY (a file of answers) is a hook for the tests and counts only with POLVO_INSTALL_TEST=1;
@@ -1276,18 +1292,18 @@ SC_SOCKET_SHOWN=/run/sandcrab-server/server.sock
 # pins, so a mirror (or the tests) may serve it.
 SC_RELEASES=${POLVO_SANDCRAB_BASE_URL:-https://github.com/polvera-org/sandcrab/releases/download}
 POLVO_SANDBOX_UID=60999
-SB_TAIL=", so each agent run will use users isolation instead: its own user inside Polvo's container."
+# What follows a reason this host cannot run the sandbox: the container has no other mode (#572).
+SB_TAIL=", so Polvo cannot isolate its agents here. Without isolation it runs only outside the container: by hand, with POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1."
 
 sb_owned() { [ "$(kv_get "$ENV_FILE" POLVO_SANDCRAB_OWNED)" = 1 ]; }
 sb_isolation() { kv_get "$ENV_FILE" POLVO_ISOLATION; }
 
-# sb_size_runs <isolation>: POLVO_MAX_RUNS in polvo.env for that isolation, by install.sh's
-# formula with this server's memory and POLVO_MEMORY: users 4 runs at once when polvo has 6 GB, 2
-# at 4-5 GB, else 1; sandcrab (memory - POLVO_MEMORY) / POLVO_SANDBOX_MEMORY_MB, from 1 to 2, as
-# each sandbox takes that much outside polvo's limit. Only a value polvo or install.sh wrote is changed: POLVO_MAX_RUNS_AUTO in
-# .env records it, and a POLVO_MAX_RUNS that differs from it (set by hand), or no record, is kept;
-# for sandcrab, one warning when what is kept (the app's default, 4, when unset) is above the
-# formula's. Read when polvo starts: called before the restart that follows.
+# sb_size_runs: POLVO_MAX_RUNS in polvo.env for the sandbox, by install.sh's formula with this
+# server's memory and POLVO_MEMORY: (memory - POLVO_MEMORY) / POLVO_SANDBOX_MEMORY_MB, from 1 to 2,
+# as each sandbox takes that much outside polvo's limit. Only a value polvo or install.sh wrote is
+# changed: POLVO_MAX_RUNS_AUTO in .env records it, and a POLVO_MAX_RUNS that differs from it (set by
+# hand), or no record, is kept, with one warning when what is kept (the app's default, 4, when
+# unset) is above the formula's. Read when polvo starts: called before the restart that follows.
 sb_size_runs() {
   local cur auto kb mem sbmb want kept why=$SB_WHY
   cur=$(kv_get "$DIR/polvo.env" POLVO_MAX_RUNS)
@@ -1296,22 +1312,16 @@ sb_size_runs() {
   mem=$(kv_get "$ENV_FILE" POLVO_MEMORY)
   mem=${mem%g}
   case $kb:$mem in *[!0-9:]* | :* | *:) return 0 ;; esac
-  if [ "$1" = sandcrab ]; then
-    # A bad value leaves the limit alone; the reason the caller may hold in SB_WHY stays.
-    sb_memory_mb || { SB_WHY=$why; return 0; }
-    sbmb=$SB_MEMORY_MB
-    want=$(((kb / 1048576 - mem) * 1024 / sbmb))
-    [ "$want" -ge 1 ] || want=1
-    [ "$want" -le 2 ] || want=2
-  else
-    want=4
-    [ "$mem" -ge 6 ] || want=2
-    [ "$mem" -ge 4 ] || want=1
-  fi
+  # A bad value leaves the limit alone; the reason the caller may hold in SB_WHY stays.
+  sb_memory_mb || { SB_WHY=$why; return 0; }
+  sbmb=$SB_MEMORY_MB
+  want=$(((kb / 1048576 - mem) * 1024 / sbmb))
+  [ "$want" -ge 1 ] || want=1
+  [ "$want" -le 2 ] || want=2
   if [ -z "$auto" ] || [ "$cur" != "$auto" ]; then
     kept=${cur:-4}
     case $kept in *[!0-9]*) return 0 ;; esac
-    if [ "$1" = sandcrab ] && [ "$kept" -gt "$want" ]; then
+    if [ "$kept" -gt "$want" ]; then
       if [ -n "$cur" ]; then kept="POLVO_MAX_RUNS=$cur (polvo.env)"; else kept="the app's default of 4 (no POLVO_MAX_RUNS in polvo.env)"; fi
       warn "runs at once: $kept is kept, above the $want the sandbox's formula gives on this server; it was not set by the installer, so it is left alone"
     fi
@@ -1411,7 +1421,6 @@ SB_CHANGED=0   # the binary, a config file or the template changed: the server m
 SB_RELOAD=0    # the unit or its drop-in changed: systemctl daemon-reload
 SB_STARTED=0   # this run started the service (it was not running)
 SB_PINNED=0    # this run ran `template pin`
-SB_FELL_BACK="" # set by sb_before_start: the sentence when it went back to users
 sb_fail() {
   SB_WHY=$1
   return 1
@@ -1720,61 +1729,61 @@ sb_verify_sandcrab() {
   sb_fail "polvo verify did not pass with the sandbox: ${bad:-it exited $rc}"
 }
 
-# sb_fall_back <head> <isolation now>: back to users. When polvo ran with the sandbox it is
-# switched, restarted and verified; then the one sentence, exit 11. When users fails too, it is
-# never reported as a fallback: a restart that fails stops the stack and exits 1 (5 when
-# start_failed stopped it for a failed self-test), and a wall check that fails stops the stack and
-# exits 5, as verify_or_stop does, so agents never run without verified walls.
-sb_fall_back() {
-  local why=${SB_WHY%.} rc=0
+# The settings a switch to the sandbox changes (POLVO_ISOLATION and the run limit's record in .env,
+# polvo.env), kept by sb_keep before it and put back by sb_failed: a failure never leaves another
+# mode or limit behind (#572). What Sandcrab installed stays recorded in .env.
+SB_KEPT=0 SB_KEPT_ISO="" SB_KEPT_AUTO=""
+sb_keep() {
+  SB_KEPT_ISO=$(sb_isolation)
+  SB_KEPT_AUTO=$(kv_get "$ENV_FILE" POLVO_MAX_RUNS_AUTO)
+  cp -p -- "$DIR/polvo.env" "$DIR/.polvo.env.kept" || die "could not keep a copy of polvo.env; nothing changed"
+  SB_KEPT=1
+}
+sb_kept_done() {
+  [ "$SB_KEPT" -eq 0 ] || rm -f -- "$DIR/.polvo.env.kept"
+  SB_KEPT=0
+}
+
+# sb_failed <head> [stopped]: the one sentence, exit 11. The settings sb_keep kept are put back
+# and a service this run started is stopped again. With `stopped`, polvo had been stopped or
+# switched to the sandbox, so it is stopped (or left stopped): it never runs on walls it did not
+# verify, and there is no other mode to go back to. A stop that fails exits 1.
+sb_failed() {
+  local why=${SB_WHY%.}
   sb_unstart
-  if [ "$2" = sandcrab ]; then
-    kv_set "$ENV_FILE" POLVO_ISOLATION users
-    sb_size_runs users
-    (cmd_restart) || rc=$?
-    if [ "$rc" -eq 5 ]; then
-      printf '%s: %s. Polvo did not start again on users isolation either: polvo logs workspace; polvo doctor\n' "$1" "$why"
-      exit 5
-    elif [ "$rc" -ne 0 ]; then
-      if dc stop; then
-        printf '%s: %s. Polvo did not start again on users isolation either, so the stack was stopped: polvo logs workspace; polvo doctor\n' "$1" "$why"
-      else
-        printf '%s: %s. Polvo did not start again on users isolation either, and stopping the stack failed: stop it yourself (polvo stop). polvo logs workspace; polvo doctor\n' "$1" "$why"
-      fi
+  if [ "$SB_KEPT" -eq 1 ]; then
+    kv_set "$ENV_FILE" POLVO_ISOLATION "$SB_KEPT_ISO"
+    kv_set "$ENV_FILE" POLVO_MAX_RUNS_AUTO "$SB_KEPT_AUTO"
+    mv -f -- "$DIR/.polvo.env.kept" "$DIR/polvo.env"
+    SB_KEPT=0
+  fi
+  if [ "${2:-}" = stopped ]; then
+    if ! dc stop; then
+      printf '%s: %s. POLVO_ISOLATION and polvo.env are as they were, and stopping polvo failed: stop it yourself (polvo stop). Fix that and run: sudo polvo sandbox on\n' "$1" "$why"
       exit 1
     fi
-    if ! cmd_verify; then
-      if dc stop; then
-        printf '%s: %s. The isolation check then failed on users isolation too, so the stack was stopped: agents would not be walled off. polvo doctor shows more.\n' "$1" "$why"
-      else
-        printf '%s: %s. The isolation check then failed on users isolation too, and stopping the stack failed: stop it yourself (polvo stop).\n' "$1" "$why"
-      fi
-      exit 5
-    fi
+    printf '%s: %s. POLVO_ISOLATION and polvo.env are as they were; Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on\n' "$1" "$why"
+    exit 11
   fi
-  printf '%s: %s. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on\n' "$1" "$why"
+  printf '%s: %s. POLVO_ISOLATION and polvo.env are as they were. Fix that and run: sudo polvo sandbox on\n' "$1" "$why"
   exit 11
 }
 
 # Upgrade and rollback, after the pull and before the start: with the sandbox on, polvo is
 # stopped and Sandcrab and the template brought to this release's pins (nothing happens when they
-# are). On a failure .env goes to users, so the start that follows runs without the sandbox, and
-# SB_FELL_BACK holds the sentence.
+# are). Fails with SB_WHY, polvo stopped and the settings as they were: there is no other mode to
+# start on.
 sb_before_start() {
-  SB_FELL_BACK=""
   [ "$(sb_isolation)" = sandcrab ] || return 0
   say "stopping polvo to bring the sandbox to this release's pins"
   dc stop || warn "polvo could not be stopped; runs in flight may be cut short"
   if sb_load_pins && sandcrab_converge; then
     # A run limit polvo sized may follow a changed POLVO_SANDBOX_MEMORY_MB; one set by hand stays.
-    sb_size_runs sandcrab
+    sb_size_runs
     return 0
   fi
   sb_unstart
-  kv_set "$ENV_FILE" POLVO_ISOLATION users
-  sb_size_runs users
-  SB_FELL_BACK="The sandbox could not be re-pinned: $SB_WHY. Polvo runs with users isolation. Fix that and run: sudo polvo sandbox on"
-  warn "$SB_FELL_BACK"
+  return 1
 }
 
 cmd_sandbox_check() {
@@ -1811,32 +1820,34 @@ cmd_sandbox_on() {
   ensure_runtime
   take_lock
   require_own
+  # A copy of polvo.env left by a run killed between its keep and its end is stale (lock held).
+  rm -f -- "$DIR/.polvo.env.kept"
   was=$(sb_isolation)
-  [ "$was" = sandcrab ] || was=users
   say "turning the sandbox on: Sandcrab $SC_WANT_VERSION, template $SB_IMAGE@$SB_DIGEST"
-  sandcrab_converge || sb_fall_back "The sandbox could not be turned on" "$was"
+  # On a polvo not on the sandbox yet (the internal users value) a failure stops it too: a server
+  # install never runs on that value once the sandbox was asked for.
+  if [ "$was" = sandcrab ]; then
+    sandcrab_converge || sb_failed "The sandbox could not be turned on"
+  else
+    sandcrab_converge || sb_failed "The sandbox could not be turned on" stopped
+  fi
+  sb_keep
   if [ "$was" != sandcrab ] || [ "$SB_CHANGED" -eq 1 ]; then
     kv_set "$ENV_FILE" POLVO_ISOLATION sandcrab
-    sb_size_runs sandcrab
+    sb_size_runs
     if ! (cmd_restart); then
       SB_WHY="Polvo did not start with the sandbox (polvo logs workspace)"
-      sb_fall_back "The sandbox could not be turned on" sandcrab
+      sb_failed "The sandbox could not be turned on" stopped
     fi
   fi
-  sb_verify_sandcrab || sb_fall_back "The sandbox could not be turned on" sandcrab
+  sb_verify_sandcrab || sb_failed "The sandbox could not be turned on" stopped
+  sb_kept_done
   say "the sandbox is on: each agent run starts in a Sandcrab sandbox of its own"
 }
 
+# Refused (#572): the container has no mode without isolation, and none is refused inside it.
 cmd_sandbox_off() {
-  [ $# -eq 0 ] || die "usage: polvo sandbox off"
-  ensure_runtime
-  take_lock
-  require_own
-  kv_set "$ENV_FILE" POLVO_ISOLATION users
-  sb_size_runs users
-  cmd_restart
-  verify_or_stop "turning the sandbox off"
-  say "the sandbox is off: each agent run uses its own user inside polvo's container. sandcrab-server stays installed (sudo polvo sandbox on turns it on again)"
+  die "polvo sandbox off: Polvo's container has no mode without isolation, so the sandbox stays on. To run Polvo without isolation, run it by hand outside the container, with POLVO_ISOLATION=none and POLVO_UNSAFE_NO_ISOLATION=1 (deploy/workspace/README.md). Nothing changed"
 }
 
 cmd_sandbox_repin() {
@@ -1849,15 +1860,18 @@ cmd_sandbox_repin() {
   ensure_runtime
   take_lock
   require_own
+  rm -f -- "$DIR/.polvo.env.kept"
+  sb_keep
   say "stopping polvo to bring the sandbox to this release's pins"
   dc stop || warn "polvo could not be stopped; runs in flight may be cut short"
-  sandcrab_converge || sb_fall_back "The sandbox could not be re-pinned" sandcrab
-  sb_size_runs sandcrab
+  sandcrab_converge || sb_failed "The sandbox could not be re-pinned" stopped
+  sb_size_runs
   if ! (cmd_restart); then
     SB_WHY="Polvo did not start with the sandbox (polvo logs workspace)"
-    sb_fall_back "The sandbox could not be re-pinned" sandcrab
+    sb_failed "The sandbox could not be re-pinned" stopped
   fi
-  sb_verify_sandcrab || sb_fall_back "The sandbox could not be re-pinned" sandcrab
+  sb_verify_sandcrab || sb_failed "The sandbox could not be re-pinned" stopped
+  sb_kept_done
   say "the sandbox is on this release's pins: template $SB_IMAGE@$SB_DIGEST"
 }
 
@@ -1896,10 +1910,8 @@ sb_uninstall() {
   rm -rf -- "$SC_UNIT" "$SC_UNIT.d"
   systemctl daemon-reload >/dev/null 2>&1 || warn "systemctl daemon-reload failed"
   rm -rf -- "$SC_ETC" "$SC_HOME" "$SC_RUN" "$SC_BIN" "$SC_LIB" "$SC_SCRATCH"
-  kv_set "$ENV_FILE" POLVO_ISOLATION users
-  sb_size_runs users
   for p in POLVO_SANDCRAB_OWNED POLVO_SANDCRAB_VERSION POLVO_SANDCRAB_SHA256; do kv_set "$ENV_FILE" "$p" ""; done
-  say "Sandcrab removed; polvo's settings say users isolation (the template image stays in Docker)"
+  say "Sandcrab removed (the template image stays in Docker)"
 }
 
 cmd_sandbox() {
@@ -2228,16 +2240,25 @@ load_cfg
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case $cmd in
-  start) cmd_start ;;
+  start) cmd_start "$@" ;;
   stop) cmd_stop ;;
-  restart) cmd_restart ;;
+  restart)
+    refuse_users_on_server
+    cmd_restart
+    ;;
   status) cmd_status ;;
   logs) cmd_logs "$@" ;;
   verify) cmd_verify ;;
   doctor) cmd_doctor ;;
   pull) cmd_pull ;;
-  upgrade) cmd_upgrade "$@" ;;
-  rollback) cmd_rollback ;;
+  upgrade)
+    refuse_users_on_server
+    cmd_upgrade "$@"
+    ;;
+  rollback)
+    refuse_users_on_server
+    cmd_rollback
+    ;;
   backup) cmd_backup "$@" ;;
   restore) cmd_restore "$@" ;;
   uninstall) cmd_uninstall "$@" ;;

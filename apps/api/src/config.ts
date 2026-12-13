@@ -30,7 +30,6 @@ export {
   UNSAFE_NO_ISOLATION,
   isWorkspaceContainer,
   isolationFrom,
-  isolationModeOf,
   isolationOf,
   requireIsolationFrom,
 } from "./config/isolation.js";
@@ -101,15 +100,15 @@ export interface ApiConfig {
    */
   testPgUrl?: string | null;
   /**
-   * `POLVO_ISOLATION`, default `users` on every install. `none` (agents run as this OS user, no
-   * wall) is the explicit unsafe option: accepted only with `POLVO_UNSAFE_NO_ISOLATION=1`, and
+   * The walls: `users` with `POLVO_ISOLATION=sandcrab`, the default on every install. `none`
+   * (agents run as this OS user, no wall) is the explicit unsafe option: accepted only with `POLVO_UNSAFE_NO_ISOLATION=1`, and
    * never inside the workspace container (design 7.3 and 14, amendment 2).
    */
   isolation: Isolation;
   /**
    * `POLVO_ISOLATION=sandcrab`: `isolation` is `users`, and each harness run starts in a Sandcrab
    * sandbox of its own (`src/sandcrab.ts`); every other process stays on the local launcher. Null
-   * (and absent, in hand-built configs) with `users` or `none`: nothing of Sandcrab is touched.
+   * (and absent, in hand-built configs) with `none` or the internal `users`: nothing of Sandcrab is touched.
    */
   sandcrab?: SandcrabSettings | null;
   /** `POLVO_AGENT_POOL`: the OS user pool range, `first-last` uids from 1 up. Null with isolation `none`. */
@@ -285,7 +284,7 @@ export function loadConfig(env: Env): ApiConfig {
     problems.push("CREDENTIALS_MASTER_KEY must be 64 hex characters (32 bytes).");
 
   const workspaceContainer = isWorkspaceContainer(env);
-  const { isolation, mode: isolationMode, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems);
+  const { isolation, mode: isolationMode, valid: isolationValid } = isolationFrom(r, workspaceContainer, problems, warnings);
   const sandcrab = sandcrabFrom(r, isolationMode, problems, warnings);
 
   const agentPool = r.uidRange("POLVO_AGENT_POOL");

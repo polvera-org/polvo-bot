@@ -123,7 +123,7 @@ above are kept by review.
 | 4410 | the app (`apps/web`, Vite; proxies `/api` to 4420) | this machine |
 | 4420 | the API (`POLVO_PORT`) | `POLVO_HOST`, default `127.0.0.1` |
 | 4421 | the MCP tool proxy (`POLVO_MCP_PORT`) | loopback only |
-| 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=users` or `sandcrab` | loopback only |
+| 4422 | the egress proxy (`POLVO_EGRESS_PORT`), only with `POLVO_ISOLATION=sandcrab` (or the internal `users`) | loopback only |
 | 4423 | the model proxy (`POLVO_MODEL_PROXY_PORT`; `POLVO_MODEL_PROXY=off` turns off only the harnesses' route, the listener still serves granted keys' `/cred/…`) | loopback only |
 | 4430 | published pages and previews (`POLVO_PAGES_PORT`) | `POLVO_HOST` |
 | 4440 | the voice listener (`POLVO_VOICE_PORT`), ElevenLabs' one route, only when `POLVO_VOICE_URL` is set | `POLVO_HOST`; in the container published on `127.0.0.1` for a Funnel or proxy |
@@ -151,7 +151,7 @@ environment; every problem is reported together and the process exits with code 
    (`polvo.db.lock`) is taken, so a second polvo on the same folder stops with
    `DatabaseLockedError`.
 3. The safety layer: credential store, budget, workspaces, the local launcher, and the egress
-   proxy when isolation is `users` or `sandcrab`. With `sandcrab`, before the egress proxy, the Sandcrab server
+   proxy when isolation is `sandcrab` (or the internal `users`). With `sandcrab`, before the egress proxy, the Sandcrab server
    (`apps/api/src/sandcrab.ts`): polvo connects, checks the server can run its runs (it answers,
    the template's self-test passed, it mounts folders and forwards ports) and destroys the
    sandboxes an earlier process of this install left (by the owner label). A server that cannot be
@@ -631,7 +631,7 @@ requests. They use a separate path through the engine. The threat model and limi
   (`ManagedWorkspaces.commitFix`), with sensitive files left out. `publishFix` pushes the local
   `agent/<slug>` branch as `polvo/<slug>`, never forced, and refuses CI, hook and package-manager files, `package.json`
   script changes, sensitive paths, or a head that moved. Then it opens the pull request.
-- **`Sandbox.exec`.** Runs repository commands (a fix's checks) in users mode only: as a slot
+- **`Sandbox.exec`.** Runs repository commands (a fix's checks) with the pool walls only (`sandcrab`, or the internal `users`): as a slot
   user from `POLVO_UNTRUSTED_POOL`, in a copy of the committed tree in the slot's own folder, with
   a fresh HOME, an env built from nothing, no network (or only `POLVO_SANDBOX_REGISTRY` for an
   install), per-process limits and a timeout. In development mode `Sandbox.available()` says no
@@ -670,18 +670,20 @@ tables. It is off without `POLVO_VAPID_*` keys. Guide: [notifications.md](notifi
 | Redaction | `packages/engine/src/redact` | Known secret values are masked in run events, logs and tool results before anything is stored or streamed |
 | Budget | `packages/engine/src/budget` | Caps per space, per agent, per run and per automation day, in integer micro-USD. At a cap the run stops and says so. A harness set to subscription billing counts $0 for its own work and stops on turns and time instead ([engine README](../packages/engine/README.md#budget-srcbudget)) |
 | Approvals | `packages/engine/src/approvals` | The row is the truth. The first decision wins, an approval is used at most once, and no answer in time means no |
-| Egress proxy | `packages/engine/src/egress` | With `POLVO_ISOLATION=users` or `sandcrab`: a CONNECT-only proxy that limits which hosts a run can reach |
+| Egress proxy | `packages/engine/src/egress` | With `POLVO_ISOLATION=sandcrab` (or the internal `users`): a CONNECT-only proxy that limits which hosts a run can reach |
 | Model proxy | `packages/engine/src/egress/model-proxy.ts` | Keeps the model credential out of the run's environment (S-01) |
-| Sandbox | `packages/engine/src/sandbox` | Runs repository commands as a slot user in users mode; refuses in development |
+| Sandbox | `packages/engine/src/sandbox` | Runs repository commands as a slot user with the pool walls; refuses in development |
 | Audit | `packages/engine/src/audit` | An append-only log of outward actions, and of plugins' undeclared service use |
 
-**Isolation.** `POLVO_ISOLATION` has three values. `users`, the default, is what a deployed host
-and the development stack (`pnpm dev:stack`, in the workspace container) run: each space gets its
-own OS user from `POLVO_AGENT_POOL`, network access goes through the egress proxy, and untrusted
-commands run as slot users from `POLVO_UNTRUSTED_POOL`. `sandcrab`, opt-in on a Linux host with a
-Sandcrab server ([deploy/sandcrab](../deploy/sandcrab/README.md)), is `users` plus a sandbox per
-harness run: the run sees only its own folders and reaches nothing but polvo's proxies. The rest
-of polvo reads it as `users`. `none` is the explicit unsafe option, by
+**Isolation.** `POLVO_ISOLATION` has two modes (#572). `sandcrab`, the default and what a server
+install runs ([deploy/sandcrab](../deploy/sandcrab/README.md)), is the pool walls plus a sandbox
+per harness run: each space gets its own OS user from `POLVO_AGENT_POOL`, network access goes
+through the egress proxy, untrusted commands run as slot users from `POLVO_UNTRUSTED_POOL`, and
+each harness run sees only its own folders and reaches nothing but polvo's proxies. Inside polvo
+the walls are the `Isolation` value `users`; `POLVO_ISOLATION=users` alone (the walls without
+Sandcrab) is an internal value, not a mode for installs, for the stacks with no Sandcrab server:
+an install made as a normal user, CI's image smoke, the isolation suite and the development stack
+(`pnpm dev:stack`); the API logs a warning when it runs on it. `none` is the explicit unsafe option, by
 hand on the host with `POLVO_UNSAFE_NO_ISOLATION=1`: agents run as your own OS user with your own
 login, inside the harness's own sandbox. [dev.md](dev.md#without-the-container-unsafe) says
 plainly what `none` does and does not protect; [security.md](security.md) covers every mode and

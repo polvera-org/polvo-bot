@@ -4,8 +4,10 @@ This is the setup that has been run and checked, on macOS with Docker Desktop (a
 Linux Docker go through the same commands; they have not been run with it yet.
 
 One command starts the whole product for development; one stops it. The API runs in the
-**workspace container** with `POLVO_ISOLATION=users`, the path a deployed polvo runs: every space's
-runs as its own Linux user behind the per-user firewall. The web app and the landing page run on
+**workspace container** with `POLVO_ISOLATION=users`: every space's runs as its own Linux user
+behind the per-user firewall, the walls a deployed polvo runs on. `users` here is the internal
+test and development value (the API logs a warning that says so): a server install adds a
+Sandcrab sandbox per harness run (`sandcrab`), which this stack has no server for. The web app and the landing page run on
 your machine with Vite, as before.
 
 ```
@@ -274,7 +276,8 @@ is in [voice.md](voice.md#proven-on-a-real-call).
 
 `POLVO_ISOLATION=none` still works by hand, on the host. It is the explicit unsafe option, so
 the API refuses it unless `POLVO_UNSAFE_NO_ISOLATION=1` is set as well (and refuses it inside the
-workspace container whatever the flag says). Left unset, `POLVO_ISOLATION` is `users`. With
+workspace container whatever the flag says). Left unset, `POLVO_ISOLATION` is `sandcrab`, which
+needs a Sandcrab server. With
 `none`:
 
 - **Agents run as you.** They use your user account and your own Claude Code login.
