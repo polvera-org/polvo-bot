@@ -44,7 +44,16 @@ import type {
   IsolationProbes,
   OrchestrationConfig,
 } from "@polvo/engine";
-import { Budget, BundledAgents, FastModel, PluginFailures, Redact, createKernel } from "@polvo/kernel";
+import {
+  Budget,
+  BundledAgents,
+  FastModel,
+  PluginFailures,
+  Redact,
+  ScorecardEvidenceSource,
+  createKernel,
+  evalSourceKey,
+} from "@polvo/kernel";
 import type { Kernel, Plugin, SpaceRef } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
@@ -59,7 +68,7 @@ import {
 import type { PagesServer, PagesService } from "@polvo/pages";
 import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
-import { prereleaseOf } from "@polvo/shared";
+import { evalRubricsFor, prereleaseOf } from "@polvo/shared";
 import { createWorkspaces, parseGithubRemote } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
@@ -96,8 +105,8 @@ import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { startSandcrab } from "./sandcrab.js";
 import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
-import { bareStatic, blamedLines, githubStatic, mirrorGit } from "./quality/bare-static.js";
-import { createQuality } from "./quality/service.js";
+import { createEvals } from "./evals/service.js";
+import { mirrorGit } from "./evals/static.js";
 import { spaceRefOf } from "./spaces.js";
 import { readStatus, STATUS_DIR } from "./updates.js";
 import { webKeys } from "./web-keys.js";
@@ -494,35 +503,19 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     });
     return folder ? mirrorGit(runtimeSpaces.paths(runtime).mirror(folder.id)) : null;
   };
-  const quality = createQuality({
-    github: () => kernel.services.maybe(GitHubWork) ?? null,
+  const evals = createEvals({
+    source: (id) => kernel.services.maybe(evalSourceKey(id)) ?? null,
+    mirror: findMirror,
     redactor,
-    async staticDelta(space, merge) {
-      try {
-        const read = await findMirror(space, merge.fullName);
-        if (read) {
-          const measured = await bareStatic(read, merge);
-          if (measured) return measured;
-        }
-      } catch {
-        // ignore: The exact merge objects may be absent from the local mirror.
-      }
-      const remote = kernel.services.maybe(GitHubWork);
-      return remote ? githubStatic(remote, space, merge).catch(() => {
-        // ignore: Unreadable or incomplete snapshot data leaves static measurements unavailable.
-        return null;
-      }) : null;
-    },
-    async blame(space, merge, changedFiles) {
-      const read = await findMirror(space, merge.fullName);
-      return read ? blamedLines(read, merge, changedFiles) : null;
-    },
   });
-  const qualityClosing = new AbortController();
-  const qualityEvents = kernel.events.on("github.pull.closed", async ({ spaceId, repo, prNumber }) => {
+  const evalsClosing = new AbortController();
+  const evalEvents = kernel.events.on("evals.subject.ready", async ({ spaceId, source, ref, kind }) => {
     const space = await getSpace(spaceId);
-    if (space && !qualityClosing.signal.aborted)
-      await quality.score(spaceRefOf(space), repo, prNumber, { automatic: true, signal: qualityClosing.signal });
+    if (!space) return;
+    for (const rubric of evalRubricsFor(kind)) {
+      if (evalsClosing.signal.aborted) return;
+      await evals.score(spaceRefOf(space), { rubricId: rubric.id, source, ref }, { automatic: true, signal: evalsClosing.signal });
+    }
   });
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
@@ -567,7 +560,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
   const scorecard = createScorecard({
     evidence: (space, candidates, options) =>
-      kernel.services.maybe(GitHubWork)?.scorecardEvidence?.(space, candidates, options) ??
+      kernel.services.maybe(ScorecardEvidenceSource)?.read(space, candidates, options) ??
       Promise.resolve({ reads: 0, results: candidates.map(() => ({ status: "unavailable" })) }),
   });
   const deps: ApiDeps = {
@@ -586,7 +579,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     automations,
     pages: { service: pages, live: { secret: pagesLiveSecret, baseUrl: pagesBase } },
     catalog,
-    quality,
+    evals,
     assist: createAssist({ ...routerCfg, redact }),
     redactor,
     spaces: { open: spaces.open, close: spaces.close, degraded: spaces.degraded },
@@ -708,10 +701,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         const voiceClosing = voiceApp ? voiceApp.close() : Promise.resolve();
         voiceApp?.server.closeAllConnections();
         const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
-        qualityClosing.abort();
+        evalsClosing.abort();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
-        await qualityEvents.dispose();
+        await evalEvents.dispose();
         orchestration.dispose();
         await work.stop();
         await engine.shutdown();
