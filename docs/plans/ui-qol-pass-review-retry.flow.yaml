@@ -73,7 +73,7 @@ steps:
       it. A fix skipped while a run is active starts on the tick after the run ends. A retry that
       finds the branch busy again is skipped again and retried later.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/busy.test.ts test/daily-cap.test.ts test/trigger.test.ts"
-    status: pending
+    status: done
 
   - id: R-4
     phase: implement
