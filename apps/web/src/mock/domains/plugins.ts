@@ -97,8 +97,8 @@ const PINNED: Record<string, { name: string; version: string; bytes: number; hos
   },
   crabagent: {
     name: "crabagent",
-    version: "0.3.0",
-    bytes: 5_413_658,
+    version: "0.4.1",
+    bytes: 5_971_258,
     host: "github.com",
   },
   pi: {

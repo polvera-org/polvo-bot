@@ -18,7 +18,7 @@
 //   `/login` is in it, and only the model proxy's token is in the environment: a provider the
 //   proxy cannot carry, or a run it was not granted, is refused (`crabagentKeyRefusal`).
 // - A computer run (#345): crabagent hands its `bash` and `process_start` commands its own
-//   environment less the model key variables (sandcrab v0.3.0, `acp/host.rs` `model_key_vars`,
+//   environment less the model key variables (sandcrab v0.4.1, `acp/host.rs` `model_key_vars`,
 //   `sandcrab-guest` `tools/exec.rs`), and changes neither HOME nor PATH. Its process gets the
 //   engine's env unchanged (`@polvo/acp`'s `checkComputerLaunch`), so its commands see HOME, PATH
 //   with the agent's shims first, git and the broker's variables, as Claude Code's do. It reads
