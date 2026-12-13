@@ -88,7 +88,7 @@ is tested every time.
 | VM | Image | Memory | What it covers |
 | --- | --- | --- | --- |
 | x86_64, sandbox | Ubuntu 24.04 amd64, KVM | 4 GB | The default server install with the Sandcrab sandbox. `-cpu host` passes nested KVM through, so `/dev/kvm` exists in the guest |
-| x86_64, no sandbox | Ubuntu 22.04 amd64, KVM | 2 GB | `users` isolation: glibc 2.35 is below the sandbox's 2.39, and below 3.5 GiB the sandbox is off by default anyway |
+| x86_64, no sandbox | Ubuntu 22.04 amd64, KVM | 2 GB | A server that cannot run the sandbox: glibc 2.35 is below the sandbox's 2.39, so the server install stops before any change with that reason (#572) |
 | arm64 | Ubuntu 24.04 arm64, emulated | 4 GB (a suggestion) | The arm64 image, and the sentence that the sandbox is not offered on arm64. Slow: see below |
 | public HTTPS | Ubuntu 24.04 amd64, ports 80 and 443 forwarded | 4 GB, 2 vCPUs | The reverse proxy recipe with real certificates: [A public HTTPS test](#a-public-https-test) |
 
