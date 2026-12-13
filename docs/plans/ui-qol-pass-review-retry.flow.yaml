@@ -97,7 +97,7 @@ steps:
       ends and is not fired twice. If any of the three fails, fix the cause in src/questions.ts
       and say so in the report; otherwise no source change.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/questions.test.ts"
-    status: pending
+    status: done
 
   - id: R-5
     phase: implement
