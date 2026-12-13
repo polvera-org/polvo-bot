@@ -4,6 +4,7 @@ import type { Redactor, SpaceRef } from "@polvo/kernel";
 import type { Logger } from "pino";
 import type { z } from "zod";
 
+import { InvalidScorecardWindow } from "../scorecard/window.js";
 import { checkDiagnosticAccess } from "./acl.js";
 import type { DiagnosticActor, DiagnosticResource } from "./acl.js";
 
@@ -18,7 +19,8 @@ interface DiagnosticTool<T> {
   input: z.ZodType<T>;
   resource: DiagnosticResource["kind"];
   targetId?: (input: T) => string | undefined;
-  read(space: SpaceRef, input: T): unknown;
+  selfScoped?: true;
+  read(space: SpaceRef, input: T, agentId: string): unknown;
 }
 
 export class DiagnosticMissing extends Error {}
@@ -101,7 +103,7 @@ async function runDiagnosticTool<T>(
   scope: RunScope,
   input: T,
 ): Promise<HostToolResult> {
-  const targetId = definition.targetId?.(input);
+  const targetId = definition.selfScoped ? scope.agentId : definition.targetId?.(input);
   const resource = {
     kind: definition.resource,
     spaceId: scope.space.id,
@@ -115,14 +117,15 @@ async function runDiagnosticTool<T>(
   let output: unknown;
   try {
     output = boundValue(
-      deps.redactor.redactJson(await definition.read(scope.space, input)),
+      deps.redactor.redactJson(await definition.read(scope.space, input, scope.agentId)),
       MAX_REPLY_BYTES,
     );
   } catch (err) {
-    const missing = err instanceof DiagnosticMissing;
-    await record(deps, scope, definition.name, resource, missing ? "not_found" : "read_failed");
-    if (!missing) throw err;
-    return { ok: false, status: "refused", reason: "not_found", message: err.message };
+    const reason = err instanceof DiagnosticMissing ? "not_found"
+      : err instanceof InvalidScorecardWindow ? "invalid_input" : null;
+    await record(deps, scope, definition.name, resource, reason ?? "read_failed");
+    if (!reason || !(err instanceof Error)) throw err;
+    return { ok: false, status: "refused", reason, message: err.message };
   }
   await record(deps, scope, definition.name, resource);
   return { ok: true, output };
@@ -130,7 +133,10 @@ async function runDiagnosticTool<T>(
 
 export function diagnosticTool<T>(deps: ToolDeps, definition: DiagnosticTool<T>): HostTool {
   const { name, description, input, resource } = definition;
-  const resourceOf = (scope: RunScope) => ({ kind: resource, spaceId: scope.space.id });
+  const resourceOf = (scope: RunScope) => ({
+    kind: resource, spaceId: scope.space.id,
+    ...(definition.selfScoped ? { targetId: scope.agentId } : {}),
+  });
   return {
     name,
     description,

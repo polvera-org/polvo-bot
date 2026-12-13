@@ -26,6 +26,7 @@ import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
 import { useMessageAgent } from "../../lib/messageAgent";
+import { ScorecardSection } from "./ScorecardSection";
 import { ProfileBody } from "./ProfileBody";
 import { copyName, PRESENCE_TONE, presenceOf } from "./profileText";
 import "./agents.css";
@@ -230,6 +231,7 @@ export function AgentProfile() {
             ) : (
               <ProfileBody agent={ag} profile={profile.data} thread={thread} />
             )}
+            <ScorecardSection key={ag.id} agentId={ag.id} />
           </div>
         )}
       </QueryView>

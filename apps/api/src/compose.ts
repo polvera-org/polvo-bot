@@ -85,6 +85,7 @@ import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createLogStore } from "./diagnostics/log-store.js";
 import { createUpdateHistory } from "./diagnostics/update-history.js";
+import { createScorecard } from "./scorecard/index.js";
 import { createDiagnosticsExtension } from "./diagnostics/index.js";
 import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
@@ -564,7 +565,13 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const spaces = createSpaceOpener({ config, kernel, engine, automations, log });
   // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
   const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
+  const scorecard = createScorecard({
+    evidence: (space, candidates, options) =>
+      kernel.services.maybe(GitHubWork)?.scorecardEvidence?.(space, candidates, options) ??
+      Promise.resolve({ reads: 0, results: candidates.map(() => ({ status: "unavailable" })) }),
+  });
   const deps: ApiDeps = {
+    scorecard,
     changeProposals,
     config,
     log,

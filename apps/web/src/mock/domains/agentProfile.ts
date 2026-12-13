@@ -1,5 +1,6 @@
 import {
   agentPauseInput,
+  agentScorecardQuery,
   type AgentProfileDto,
   type AgentReadiness,
   type AgentStatusDto,
@@ -7,6 +8,7 @@ import {
   type PluginDto,
 } from "@polvo/shared";
 
+import { demoScorecard } from "../fixtures/scorecard";
 import { agentTools } from "../fixtures/agents";
 import { pluginManifests } from "../fixtures/plugins";
 import { profileExtras, startPaused, TOOL_FACTS, unknownTool } from "../fixtures/agentProfile";
@@ -256,6 +258,12 @@ export const routes = [
   route("GET", "/agents/:id/profile", (ctx) =>
     buildProfile(ctx, getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent")),
   ),
+
+  route("GET", "/agents/:id/scorecard", (ctx) => {
+    const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
+    const { days } = parse(agentScorecardQuery, Object.fromEntries(ctx.query));
+    return demoScorecard(agent.id, days ?? 30);
+  }),
 
   route("GET", "/agents/:id/skills", (ctx) => {
     const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");

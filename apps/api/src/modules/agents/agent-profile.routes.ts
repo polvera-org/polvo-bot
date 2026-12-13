@@ -19,7 +19,7 @@ import {
 } from "@polvo/db";
 import type { Agent } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { agentPauseInput, agentProfileSchema, agentSkillSchema, agentStatusSchema } from "@polvo/shared";
+import { agentScorecardQuery, agentScorecardSchema, agentPauseInput, agentProfileSchema, agentSkillSchema, agentStatusSchema } from "@polvo/shared";
 import type {
   AgentProfileDto,
   AgentProfilePerson,
@@ -32,7 +32,9 @@ import { z } from "zod";
 import type { RouteContext, ZApp } from "../../app.js";
 import { spaceOf } from "../../http/context.js";
 import { loadAgentDto } from "../../dto/load.js";
-import { notFound } from "../../http/errors.js";
+import { scorecardDto } from "../../dto/scorecard.js";
+import { createScorecard, InvalidScorecardWindow } from "../../scorecard/index.js";
+import { invalid, notFound } from "../../http/errors.js";
 import { programOptions } from "./programs.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -224,6 +226,22 @@ export function agentProfileRoutes(app: ZApp, ctx: RouteContext): void {
     const p = await profileOf(ctx, spaceOf(req), req.params.id);
     if (!p) throw notFound("That agent");
     return p;
+  });
+
+  const scorecard = ctx.deps.scorecard ?? createScorecard();
+  app.get("/api/agents/:id/scorecard", { schema: {
+    params: idParam, querystring: agentScorecardQuery, response: { 200: agentScorecardSchema },
+  } }, async (req) => {
+    const space = spaceOf(req);
+    const agent = await getAgent(space, req.params.id);
+    if (!agent || agent.deletedAt) throw notFound("That agent");
+    try {
+      const result = await scorecard.read(space, agent.id, req.query);
+      return scorecardDto(result, ctx.deps.redactor);
+    } catch (err) {
+      if (err instanceof InvalidScorecardWindow) throw invalid(err.message);
+      throw err;
+    }
   });
 
   // The skills its runs get (the same list as `runs/request.ts`), for "/" in the composer.
