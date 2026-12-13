@@ -40,7 +40,7 @@ import { voiceRoutes } from "./modules/calls/voice.routes.js";
 import { childrenRoutes } from "./modules/children/children.routes.js";
 import { reviewRoutes } from "./modules/review/review.routes.js";
 import { changeProposalRoutes } from "./modules/change-proposals/change-proposals.routes.js";
-import { qualityRoutes } from "./modules/quality/quality.routes.js";
+import { evalsRoutes } from "./modules/evals/evals.routes.js";
 import { githubRoutes } from "./modules/github/github.routes.js";
 import { instanceRoutes } from "./modules/instance/instance.routes.js";
 import { updateRoutes } from "./modules/instance/update.routes.js";
@@ -210,7 +210,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   marketRoutes(z, ctx);
   automationRoutes(z, ctx);
   githubRoutes(z, ctx);
-  qualityRoutes(z, ctx);
+  evalsRoutes(z, ctx);
   pushRoutes(z, ctx);
   dictationRoutes(z, ctx);
   callsRoutes(z, ctx);

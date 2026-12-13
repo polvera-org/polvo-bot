@@ -44,6 +44,7 @@ GET /api/change-proposals private space -
 GET /api/change-proposals/:id private space -
 GET /api/credentials private space -
 GET /api/dictation private space -
+GET /api/evals/:rubric/:source/:subjectRef private space -
 GET /api/harnesses private space -
 GET /api/instance/capacity private no-space -
 GET /api/instance/isolation private no-space -
@@ -149,6 +150,8 @@ POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -
 POST /api/dictation private space -
+POST /api/evals/:rubric/:source/:subjectRef/score private space -
+POST /api/evals/:rubric/:source/:subjectRef/static private space -
 POST /api/instance/update private no-space -
 POST /api/market/:id/install private space -
 POST /api/market/:id/undo private space -
