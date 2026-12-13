@@ -638,14 +638,14 @@ test("on repairs: a lost pin is pinned again, a missing binary installed again, 
   assert.equal(tplValue(w, "version"), "0.1.0");
 });
 
-test("on: an archive that does not match the pin is not installed; nothing is switched, exit 11", () => {
+test("on: an archive that does not match the pin is not installed; nothing is switched, and a polvo on users is stopped, exit 11", () => {
   const w = world({ install: { scSha: "f".repeat(64) } });
   const before = polvoEnv(w);
   const r = polvo(w, ["sandbox", "on", "--yes"]);
   assert.equal(r.code, 11, r.all);
   assert.equal(
     lastLine(r.out),
-    `The sandbox could not be turned on: the Sandcrab archive does not match the sha256 this release pins; not installed. ${KEPT}. Fix that and run: sudo polvo sandbox on`,
+    `The sandbox could not be turned on: the Sandcrab archive does not match the sha256 this release pins; not installed. ${STOPPED}`,
   );
   assert.ok(!existsSync(at(w, "usr/local/bin/sandcrab")));
   assert.ok(!existsSync(at(w, "etc/sandcrab")));
@@ -654,9 +654,29 @@ test("on: an archive that does not match the pin is not installed; nothing is sw
   assert.equal(e.POLVO_SANDCRAB_OWNED, undefined);
   assert.equal(polvoEnv(w), before);
   assert.doesNotMatch(log(w), /^systemctl /m);
-  // Polvo was not switched: not restarted.
-  assert.doesNotMatch(log(w), /compose .* (stop|up)/);
+  // Polvo, on the internal users value, is stopped, never restarted on it.
+  assert.match(log(w), /compose .* stop$/m);
+  assert.doesNotMatch(log(w), /compose .* up /);
+  assert.ok(!existsSync(path.join(w.state, "up")));
   assert.ok(!existsSync(path.join(w.dir, ".polvo.lock")));
+});
+
+test("on and repin: a copy of polvo.env left by a run that was killed is not taken for this run's", () => {
+  // A failure before the keep (an archive that does not match), and one after it.
+  const early = world({ install: { scSha: "f".repeat(64) } });
+  for (const [w, args, fail] of [
+    [early, ["sandbox", "on", "--yes"], null],
+    [world(), ["sandbox", "on", "--yes"], "sandcrab-verify-fail"],
+    [sandboxed(), ["sandbox", "repin"], "sandcrab-verify-fail"],
+  ]) {
+    writeFileSync(path.join(w.dir, ".polvo.env.kept"), "POLVO_MAX_RUNS=99\n");
+    const before = polvoEnv(w);
+    if (fail) writeFileSync(path.join(w.state, fail), "");
+    const r = polvo(w, args);
+    assert.equal(r.code, 11, `${args}: ${r.all}`);
+    assert.equal(polvoEnv(w), before, args.join(" "));
+    assert.ok(!existsSync(path.join(w.dir, ".polvo.env.kept")), args.join(" "));
+  }
 });
 
 test("on: a crabd that does not match the archive's crabd.sha256 is not installed (exit 11)", () => {
@@ -1474,6 +1494,19 @@ test("upgrade: a re-pin that fails rolls back to the old version, its template p
   assert.equal(e.POLVO_ISOLATION, "sandcrab");
   assert.equal(tplValue(w, "image"), `${IMAGE}@${D1}`);
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "sandcrab");
+});
+
+test("upgrade: when the automatic rollback cannot re-pin the old template either, polvo stays stopped and it exits 11, as polvo rollback does", () => {
+  const w = sandboxed();
+  release(w, { version: "0.3.0", digest: POLVO_D2, sandboxDigest: D2, scVersion: "0.1.0", scSha: w.scSha });
+  writeFileSync(path.join(w.state, "template-pull-fail"), "");
+  // The old template's image is gone too, so its pin needs a pull, which fails.
+  for (const f of readdirSync(w.state)) if (f.startsWith("img-") && f.includes("polvo-isolation")) rmSync(path.join(w.state, f));
+  const r = polvo(w, ["upgrade", "0.3.0", "--digest", POLVO_D2, "--no-backup"]);
+  assert.equal(r.code, 11, r.all);
+  assert.match(r.err, /the rollback to 0\.2\.0 could not re-pin the sandbox either: .*\. Polvo was stopped, as it does not run without a working sandbox\. Fix that and run: sudo polvo sandbox on$/m);
+  assert.doesNotMatch(r.err, /as they were/);
+  assert.ok(!existsSync(path.join(w.state, "up")));
 });
 
 test("upgrade: when the new version fails its checks, the automatic rollback pins the old template again", () => {

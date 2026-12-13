@@ -1013,7 +1013,7 @@ cmd_upgrade() {
     progress rollback
     restore_snapshot
     load_cfg
-    sb_before_start || die "the rollback to $old could not re-pin the sandbox either: ${SB_WHY%.}. Polvo is stopped. Fix that and run: sudo polvo sandbox on"
+    sb_before_start || die_with 11 "the rollback to $old could not re-pin the sandbox either: ${SB_WHY%.}. Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on"
     up_wait || start_failed "the rollback to $old did not become healthy either. See: polvo logs workspace"
     wait_health 180 || start_failed "$old did not answer $HEALTH_URL after the rollback either. See: polvo logs workspace"
     verify_or_stop "the rollback to $old"
@@ -1146,7 +1146,7 @@ cmd_rollback() {
   restore_snapshot rollback
   load_cfg
   cmd_pull
-  sb_before_start || die_with 11 "The sandbox could not be re-pinned: ${SB_WHY%.}. POLVO_ISOLATION and polvo.env are as they were; Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on"
+  sb_before_start || die_with 11 "The sandbox could not be re-pinned: ${SB_WHY%.}. Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on"
   up_wait || start_failed "$to did not become healthy. See: polvo logs workspace"
   verify_or_stop "the rollback"
   say "back on $to at $URL"
@@ -1819,9 +1819,17 @@ cmd_sandbox_on() {
   ensure_runtime
   take_lock
   require_own
+  # A copy of polvo.env left by a run killed between its keep and its end is stale (lock held).
+  rm -f -- "$DIR/.polvo.env.kept"
   was=$(sb_isolation)
   say "turning the sandbox on: Sandcrab $SC_WANT_VERSION, template $SB_IMAGE@$SB_DIGEST"
-  sandcrab_converge || sb_failed "The sandbox could not be turned on"
+  # On a polvo not on the sandbox yet (the internal users value) a failure stops it too: a server
+  # install never runs on that value once the sandbox was asked for.
+  if [ "$was" = sandcrab ]; then
+    sandcrab_converge || sb_failed "The sandbox could not be turned on"
+  else
+    sandcrab_converge || sb_failed "The sandbox could not be turned on" stopped
+  fi
   sb_keep
   if [ "$was" != sandcrab ] || [ "$SB_CHANGED" -eq 1 ]; then
     kv_set "$ENV_FILE" POLVO_ISOLATION sandcrab
@@ -1851,6 +1859,7 @@ cmd_sandbox_repin() {
   ensure_runtime
   take_lock
   require_own
+  rm -f -- "$DIR/.polvo.env.kept"
   sb_keep
   say "stopping polvo to bring the sandbox to this release's pins"
   dc stop || warn "polvo could not be stopped; runs in flight may be cut short"

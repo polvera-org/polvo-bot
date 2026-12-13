@@ -488,8 +488,9 @@ function world({
 }
 
 /** piped: the script is fed on stdin (`curl … | bash -s -- <args>`), from the folder `cwd`. */
-function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } = {}) {
-  const env = {
+/** The environment every run of install.sh gets in these tests. */
+function runEnv(w, extraEnv = {}) {
+  return {
     PATH: `${w.bin}:${realTools()}`,
     HOME: w.home,
     TMPDIR: w.base,
@@ -503,6 +504,9 @@ function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } 
     POLVO_INSTALL_TEST: "1",
     ...extraEnv,
   };
+}
+function run(w, args, { tty, extraEnv = {}, cmd = INSTALL, cwd, piped = false } = {}) {
+  const env = runEnv(w, extraEnv);
   if (tty !== undefined) {
     const f = path.join(w.base, "tty");
     writeFileSync(f, tty);
@@ -3335,6 +3339,8 @@ case $1 in
         if [ "$rc" = 0 ]; then echo "Sandboxes are supported on this server: each agent run can start in a Sandcrab sandbox of its own."; exit 0; fi
         cat "$S/sandbox-check-out"; exit "$rc" ;;
       on)
+        # sandbox-on-hang: a long sandbox on (the download, the pin), marked as begun.
+        if [ -f "$S/sandbox-on-hang" ]; then touch "$S/on-started"; sleep 30; fi
         rc=$(cat "$S/sandbox-on-rc" 2>/dev/null || echo 0)
         if [ "$rc" = 0 ]; then iso sandcrab; echo "Sandcrab: reachable, self-test passed (docker; /run/sandcrab-server/server.sock, template polvo)."; exit 0; fi
         cat "$S/sandbox-on-out" 2>/dev/null
@@ -3820,6 +3826,41 @@ test("S5: a sandbox that cannot be turned on fails the install with polvo's reas
       assertNoSecrets(w, r);
     }
   }
+});
+
+test("S5: an installer stopped during polvo sandbox on (Ctrl-C, a kill) stops polvo, which ran without the sandbox, and says how to go on", async () => {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    const w = serverWorld();
+    writeFileSync(path.join(w.state, "sandbox-on-hang"), "");
+    const child = spawn("/bin/bash", [path.join(w.rel, "install.sh"), ...(await portArgs())], {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: runEnv(w, { ...RELEASE_ENV, POLVO_SERVER_ROOT: w.root }),
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const done = new Promise((res) => child.on("close", (c, sig) => res({ c, sig })));
+    const t0 = Date.now();
+    while (!existsSync(path.join(w.state, "on-started"))) {
+      assert.ok(Date.now() - t0 < 50_000, `sandbox on never began: ${out}`);
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    // The whole process group, as a terminal's Ctrl-C (or a kill of the session) does.
+    process.kill(-child.pid, signal);
+    const { c } = await done;
+    assert.ok(Date.now() - t0 < 25_000, "it waited for sandbox on to end");
+    assert.equal(c, code, `${signal}: ${out}`);
+    const l = log(w);
+    assert.match(l, /^polvo start --before-sandbox$/m, l);
+    assert.ok(l.lastIndexOf("polvo stop\n") > l.lastIndexOf("polvo sandbox on --yes\n"), `${signal}: polvo was left running: ${l}`);
+    assert.match(out, /Polvo was stopped: a server install runs only with the sandbox\. Run this installer again, or: sudo polvo sandbox on/);
+    assert.equal(envOf(path.join(w.dir, ".env")).POLVO_ISOLATION, "users");
+  }
+  // A run that ends well stops nothing.
+  const w = serverWorld();
+  assert.equal(srv(w, await portArgs()).code, 0);
+  assert.doesNotMatch(log(w), /^polvo stop$/m);
 });
 
 test("S5: a second run with --sandbox no is refused before any change; the sandbox stays on", async () => {

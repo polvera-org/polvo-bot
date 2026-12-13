@@ -452,7 +452,23 @@ GD_TMP=""
 LOCK=""
 SB_TMP=""
 SB_CHECK_TMP=""
+# 1 from the installer's own first start (`polvo start --before-sandbox`) until `polvo sandbox on`
+# succeeded. Any exit meanwhile (a failure, Ctrl-C, a lost SSH session, a kill) stops polvo, which
+# would otherwise keep running on the internal `users` value and come back after a reboot (#572).
+BEFORE_SANDBOX=0
+stop_before_sandbox() {
+  [ "$BEFORE_SANDBOX" -eq 1 ] || return 0
+  BEFORE_SANDBOX=0
+  # The sandbox went on after all (the signal came as it finished): nothing to stop.
+  [ "$(kv_get "$DIR/.env" POLVO_ISOLATION)" != sandcrab ] || return 0
+  if "$POLVO_CMD" stop >/dev/null 2>&1; then
+    human "Polvo was stopped: a server install runs only with the sandbox. Run this installer again, or: sudo polvo sandbox on" 2>/dev/null || true
+  else
+    human "Polvo runs without the sandbox and stopping it failed: stop it ($POLVO_CMD stop), then run: sudo polvo sandbox on" 2>/dev/null || true
+  fi
+}
 cleanup() {
+  stop_before_sandbox
   [ -z "$STAGE" ] || rm -rf -- "$STAGE"
   [ -z "$SECRETS_STAGE" ] || rm -rf -- "$SECRETS_STAGE"
   [ -z "$GD_TMP" ] || rm -rf -- "$GD_TMP"
@@ -1910,6 +1926,13 @@ start_stack() {
   if [ "$SERVER" -eq 1 ] && [ "$(kv_get "$DIR/.env" POLVO_ISOLATION)" = users ]; then
     [ "$RESTART" -eq 0 ] || run "$POLVO_CMD" stop || rc=$?
     [ "$rc" -ne 0 ] || run "$POLVO_CMD" start --before-sandbox || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      # Until server_sandbox turns the sandbox on: a signal ends the run, and the EXIT trap stops polvo.
+      BEFORE_SANDBOX=1
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
+      trap 'exit 129' HUP
+    fi
   elif [ "$RESTART" -eq 1 ]; then
     run "$POLVO_CMD" restart || rc=$?
   else
@@ -2760,9 +2783,13 @@ server_sandbox() {
   rm -f -- "$SB_TMP"
   SB_TMP=""
   if [ "$rc" -eq 0 ]; then
+    BEFORE_SANDBOX=0
+    trap - INT TERM HUP
     step sandbox ok "on: each agent run starts in a Sandcrab sandbox of its own"
     return 0
   fi
+  # This function stops polvo itself below, with the reason.
+  BEFORE_SANDBOX=0
   reason=$(printf '%s\n' "$out" | sed -n 's/^.*The sandbox could not be turned on: \(.*\)\. POLVO_ISOLATION and polvo\.env are as they were.*$/\1/p' | tail -n 1)
   [ -n "$reason" ] || reason=$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1)
   reason=${reason%%"$SB_TAIL"}
