@@ -18,6 +18,7 @@ import {
   type EdgeRow,
   type RunRow,
   type SessionRow,
+  type SpaceRow,
   type SkillRow,
   type WorkspaceRow,
 } from "../types";
@@ -64,9 +65,23 @@ function checkAutonomy(ctx: Parameters<typeof inSpace>[0], on: boolean, harness:
   if (!p?.autonomy) throw invalid(p?.autonomyReason ?? autonomyUnsupported(harness));
 }
 
+function canManageDiagnostics(ctx: Parameters<typeof inSpace>[0]): boolean {
+  return ctx.db.table<SpaceRow>(T.spaces).get(ctx.space())?.role === "owner";
+}
+
+function requireDiagnosticsOwner(ctx: Parameters<typeof inSpace>[0]) {
+  if (!canManageDiagnostics(ctx))
+    throw new HttpError("forbidden", "Only the space's owner can change whether an agent can read diagnostics.");
+}
+
+function withDiagnosticsDefault(agent: AgentRow) {
+  return { ...agent, canReadDiagnostics: agent.canReadDiagnostics ?? false };
+}
+
 export const routes = [
   route("GET", "/agent-editor/options", (ctx) => ({
     tools: agentTools(),
+    canManageDiagnostics: canManageDiagnostics(ctx),
     programs: programOptions(ctx),
     // The mock plays a server inside the workspace container whose self-test passed.
     autonomy: { available: true, reason: null },
@@ -88,11 +103,11 @@ export const routes = [
   }),
 
   route("GET", "/agents", (ctx) =>
-    items(inSpace<AgentRow>(ctx, T.agents).sort((a, b) => a.name.localeCompare(b.name))),
+    items(inSpace<AgentRow>(ctx, T.agents).sort((a, b) => a.name.localeCompare(b.name)).map(withDiagnosticsDefault)),
   ),
 
   route("GET", "/agents/:id", (ctx) =>
-    strip(getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent")),
+    strip(withDiagnosticsDefault(getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent"))),
   ),
 
   route(
@@ -100,6 +115,7 @@ export const routes = [
     "/agents",
     (ctx) => {
       const v = parse(agentInputSchema, ctx.body);
+      if (v.canReadDiagnostics) requireDiagnosticsOwner(ctx);
       checkRefs(ctx, v);
       // As the API: left out means on where the harness allows it (the mock plays the owner).
       const autonomy =
@@ -120,6 +136,7 @@ export const routes = [
         defaultWorkspaceId:
           v.defaultWorkspaceId === undefined ? (v.workspaceIds?.[0] ?? null) : v.defaultWorkspaceId,
         canLead: v.canLead ?? false,
+        canReadDiagnostics: v.canReadDiagnostics ?? false,
         autonomy,
         id: ctx.uuid(),
         spaceId: ctx.space(),
@@ -139,6 +156,8 @@ export const routes = [
   route("PATCH", "/agents/:id", (ctx) => {
     const agent = getInSpace<AgentRow>(ctx, T.agents, ctx.params.id ?? "", "Agent");
     const v = parse(agentPatchSchema, ctx.body);
+    if (v.canReadDiagnostics !== undefined && v.canReadDiagnostics !== (agent.canReadDiagnostics ?? false))
+      requireDiagnosticsOwner(ctx);
     checkRefs(ctx, v);
     const autonomy = v.autonomy ?? agent.autonomy ?? false;
     const harness = v.harness !== undefined ? v.harness : agent.harness;
@@ -150,7 +169,7 @@ export const routes = [
       ...(agent.isBundled ? { editedSinceInstall: true } : {}),
       updatedAt: ctx.now(),
     });
-    return strip(next ?? agent);
+    return strip(withDiagnosticsDefault(next ?? agent));
   }),
 
   // As the API: stored as the main agent, Can lead on, the catalog lead's skills added.

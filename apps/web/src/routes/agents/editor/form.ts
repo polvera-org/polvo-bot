@@ -40,6 +40,7 @@ export interface EditorForm {
   directChat: boolean;
   /** May start helper chats (children) and merge their work. */
   canLead: boolean;
+  canReadDiagnostics: boolean;
   /** Work without asking: its harness skips its own permission prompts (Claude Code only). */
   autonomy: boolean;
   /** ElevenLabs voice id for calls; "" = the Voice calls plugin's default voice. */
@@ -66,6 +67,7 @@ export const blankForm = (): EditorForm => ({
   credentialIds: [],
   directChat: true,
   canLead: false,
+  canReadDiagnostics: false,
   // On by default (owner's decision, 2026-11-23); the API keeps it off where it cannot be on.
   autonomy: true,
   voiceId: "",
@@ -91,6 +93,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   credentialIds: a.credentialIds ?? [],
   directChat: a.directChat,
   canLead: a.canLead ?? false,
+  canReadDiagnostics: a.canReadDiagnostics ?? false,
   autonomy: a.autonomy ?? false,
   voiceId: a.voiceId ?? "",
 });
@@ -133,6 +136,7 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     sameList(a.credentialIds, b.credentialIds) &&
     a.directChat === b.directChat &&
     a.canLead === b.canLead &&
+    a.canReadDiagnostics === b.canReadDiagnostics &&
     a.autonomy === b.autonomy &&
     a.voiceId === b.voiceId
   );
@@ -239,20 +243,26 @@ function fields(f: EditorForm) {
  * On, the default, is left out: the API turns it on where the harness allows it and the space's
  * owner creates the agent, so a member's save is not refused for a toggle they never touched.
  */
-export function toCreateInput(f: EditorForm): AgentCreateInput {
+export function toCreateInput(f: EditorForm, canManageDiagnostics = false): AgentCreateInput {
   const { autonomy, ...all } = fields(f);
   // a new agent's empty seed field is the slug of its name, as the hero shows it
-  const rest = { ...all, avatarSeed: all.avatarSeed ?? blankSeedOf(f) };
+  const rest = {
+    ...all,
+    avatarSeed: all.avatarSeed ?? blankSeedOf(f),
+    ...(canManageDiagnostics ? { canReadDiagnostics: f.canReadDiagnostics } : {}),
+  };
   return autonomy ? rest : { ...rest, autonomy };
 }
 
 /** Only what differs from the saved agent, so a save never resets what the owner did not touch. */
-export function toPatch(base: EditorForm, f: EditorForm): AgentPatch {
+export function toPatch(base: EditorForm, f: EditorForm, canManageDiagnostics = false): AgentPatch {
   const a = fields(base) as Record<string, unknown>;
   const b = fields(f) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
   for (const k of Object.keys(b))
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) patch[k] = b[k];
+  if (canManageDiagnostics && base.canReadDiagnostics !== f.canReadDiagnostics)
+    patch.canReadDiagnostics = f.canReadDiagnostics;
   return patch;
 }
 
@@ -311,6 +321,8 @@ function foldersText(f: Pick<EditorForm, "workspaceId" | "extraWorkspaceIds">, l
 const money = (t: string) =>
   t.trim() === "" ? "the space's limit" : `$${t.trim().replace(/^\$/, "")}`;
 
+const onOff = (on: boolean) => (on ? "On" : "Off");
+
 /** What differs between the saved agent and the form, in words, for the "What changed" sheet. */
 export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[] {
   const out: Change[] = [];
@@ -365,6 +377,12 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
     "Can lead",
     base.canLead ? "Yes, starts helpers and merges their work" : "No",
     f.canLead ? "Yes, starts helpers and merges their work" : "No",
+  );
+  add(
+    "canReadDiagnostics",
+    "Can read Polvo's diagnostics",
+    onOff(base.canReadDiagnostics),
+    onOff(f.canReadDiagnostics),
   );
   if (base.voiceId !== f.voiceId) {
     const voice = (id: string) => (id ? (l.voice?.(id) ?? id) : "Default voice");

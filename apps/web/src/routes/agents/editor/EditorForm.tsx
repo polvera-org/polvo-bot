@@ -85,6 +85,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   const harnesses = useHarnesses();
   const credentials = useCredentials();
   const options = useAgentEditorOptions();
+  const canManageDiagnostics = options.isSuccess && options.data.canManageDiagnostics === true;
   // The voice picker shows only while the Voice calls plugin can reach ElevenLabs.
   const voiceOn = useDictationStatus().data?.available === true;
   const voices = useCallVoices(voiceOn);
@@ -97,13 +98,18 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
   // The draft, if there is one for this same agent as it is now.
   const [start] = useState(() => {
-    const d = readDraft(key);
+    const d = readDraft(key, base.canReadDiagnostics);
     const usable = d && (!agent || d.baseUpdatedAt === agent.updatedAt) && !sameForm(d.form, base);
     return usable
       ? { form: d.form, restored: true, skillsSeen: d.skillsSeen }
       : { form: base, restored: false, skillsSeen: null };
   });
-  const [form, setForm] = useState<EditorForm>(start.form);
+  const [draftForm, setForm] = useState<EditorForm>(start.form);
+  // Retain the draft while options load, but use the saved grant until capability is confirmed.
+  const form =
+    canManageDiagnostics || draftForm.canReadDiagnostics === base.canReadDiagnostics
+      ? draftForm
+      : { ...draftForm, canReadDiagnostics: base.canReadDiagnostics };
   const [restored, setRestored] = useState(start.restored);
   const [tried, setTried] = useState(false);
   const [serverName, setServerName] = useState<string | null>(null);
@@ -132,6 +138,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     }));
 
   const dirty = !sameForm(form, base);
+  const draftDirty = !sameForm(draftForm, base);
   // Long instructions reach `form` once typing pauses; leaving in that pause still asks.
   const [typing, setTyping] = useState(false);
 
@@ -139,21 +146,22 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   useEffect(() => {
     if (created) return;
     const t = setTimeout(() => {
-      if (dirty)
+      if (draftDirty)
         writeDraft(key, {
-          form,
+          form: draftForm,
           baseUpdatedAt: agent?.updatedAt ?? null,
           skillsSeen: skillsSeen.current,
         });
       else clearDraft(key);
     }, 350);
     return () => clearTimeout(t);
-  }, [form, dirty, key, agent?.updatedAt, created]);
+  }, [draftForm, draftDirty, key, agent?.updatedAt, created]);
 
   // Closing the tab inside the debounce must not lose the last words typed.
-  const latest = useRef({ form, dirty, created: false });
+  const draft = { form: draftForm, dirty: draftDirty };
+  const latest = useRef({ ...draft, created: false, canManageDiagnostics });
   useEffect(() => {
-    latest.current = { form, dirty, created: created !== null };
+    latest.current = { ...draft, created: created !== null, canManageDiagnostics };
   });
   useEffect(() => {
     const onHide = () => {
@@ -218,9 +226,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
   );
 
   const flush = () => {
-    if (dirty)
+    if (draftDirty)
       writeDraft(key, {
-        form,
+        form: draftForm,
         baseUpdatedAt: agent?.updatedAt ?? null,
         skillsSeen: skillsSeen.current,
       });
@@ -253,7 +261,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     setSaving(true);
     try {
       if (editing) {
-        const changes = toPatch(base, form);
+        const changes = toPatch(base, form, latest.current.canManageDiagnostics);
         if (Object.keys(changes).length > 0)
           await updateAgent.mutateAsync({ id: agent.id, patch: changes });
         clearDraft(key);
@@ -277,7 +285,9 @@ export function EditorForm({ agent }: { agent?: Agent }) {
         }
         instructions = ensureTraits(instructions, form.traits);
       }
-      const made = await createAgent.mutateAsync(toCreateInput({ ...form, instructions }));
+      const made = await createAgent.mutateAsync(
+        toCreateInput({ ...form, instructions }, latest.current.canManageDiagnostics),
+      );
       // Its main chat, for the hello (get or make: it need not exist yet).
       const threadId = made.directChat
         ? await openAgentChat(made.id).then(
@@ -397,7 +407,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
           void save();
         }}
       >
-        {restored ? (
+        {restored && dirty ? (
           <Banner
             tone="info"
             title="Picked up where you left off"
@@ -479,6 +489,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
             form={form}
             errors={errors}
             defaultOpen={focus === "advanced" || advancedKey > 0}
+            canManageDiagnostics={canManageDiagnostics}
             onChange={patch}
             onLeaveTo={leaveTo}
           />

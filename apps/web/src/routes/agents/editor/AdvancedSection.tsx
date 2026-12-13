@@ -52,6 +52,7 @@ export function AdvancedSection({
   form,
   errors,
   defaultOpen,
+  canManageDiagnostics,
   onChange,
   onLeaveTo,
   agentId,
@@ -61,6 +62,7 @@ export function AdvancedSection({
   form: EditorForm;
   errors: FormErrors;
   defaultOpen: boolean;
+  canManageDiagnostics: boolean;
   onChange: (patch: Partial<EditorForm>) => void;
   /** Go somewhere else (add a folder or a key) without losing this draft. */
   onLeaveTo: (path: string) => void;
@@ -207,6 +209,14 @@ export function AdvancedSection({
               />
             ),
           )}
+          {canManageDiagnostics ? (
+            <Switch
+              label="Can read Polvo's diagnostics"
+              description="Read-only snapshots of server logs, this space's runs and chats, automation and review records, updates, plugin health and per-request usage. Secrets are redacted. Only this space's records are visible."
+              checked={form.canReadDiagnostics}
+              onCheckedChange={(on) => onChange({ canReadDiagnostics: on })}
+            />
+          ) : null}
         </RowGroup>
 
         <RowGroup
