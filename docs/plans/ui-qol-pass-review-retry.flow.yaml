@@ -201,7 +201,7 @@ steps:
       a row under another letter case closes, a still-open PR is untouched, and the second poll
       sends the ETag again (If-None-Match set, w.gh.state.requests).
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/sweep.test.ts"
-    status: pending
+    status: done
 
   - id: R-10
     phase: verify

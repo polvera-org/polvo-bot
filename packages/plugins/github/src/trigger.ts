@@ -53,6 +53,7 @@ import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadT
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
 import { busyReason, sayFree } from "./busy.js";
+import { markSwept, sweepDue } from "./sweep.js";
 import { dayOf, isBusySkip, nextMidnight, skippedAt } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
@@ -114,10 +115,13 @@ async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<voi
 async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
   const row = await getGhRepo(s.space, repo);
   const fetchedAt = s.deps.now();
-  const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
+  // The first poll after the upgrade reads the list in full whatever the stored ETag says (#542).
+  const sweeping = sweepDue(s, repo);
+  const answer = await withApi(s, (api) => api.openPulls(repo, sweeping ? null : (row?.etag ?? null)));
   if (!answer) return null;
   const now = s.deps.now();
   const { closed, deferred } = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now, fetchedAt);
+  if (sweeping) await markSwept(s, repo);
   for (const prNumber of closed) {
     try {
       s.ctx.events.emit("github.pull.closed", { spaceId: s.space.id, repo, prNumber });
