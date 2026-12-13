@@ -142,3 +142,4 @@ export {
 export { dayOf, nextMidnight, runDto } from "./store.js";
 export { NoToken, type PluginDeps, type Scope } from "./scope.js";
 export { hasValidMark, isOwnCommit, MARK_KEY_ENV, markKeyOf, runMark, type MarkKey } from "./mark.js";
+export { prEvalSections, type PrSectionsInput } from "./eval-sections.js";

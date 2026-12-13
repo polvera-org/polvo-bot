@@ -7,18 +7,7 @@ export const PR_QUALITY_RUBRIC_VERSION = "v1";
 export const PR_QUALITY_DIMENSIONS = ["correctness_scope", "simplicity", "tests"] as const;
 export const PR_QUALITY_RUBRIC_V1 = rubric;
 
-/** Canonical JSON for hashing on the server. Keep object order independent of the loader. */
-export function canonicalRubricJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown): unknown => {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
-    const record = item as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.keys(record)
-        .sort()
-        .map((key) => [key, record[key]]),
-    );
-  });
-}
+export { canonicalRubricJson } from "./evals.js";
 
 const count = z.number().int().nonnegative();
 const delta = z.number().int();

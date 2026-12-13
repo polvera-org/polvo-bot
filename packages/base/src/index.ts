@@ -27,3 +27,4 @@ export {
 } from "./credential-proxy.js";
 export type { CredentialProxyProvider, CredentialProxySpec } from "./credential-proxy.js";
 export { MODEL_ID, modelIdsFromSetting, modelPriceLines, modelPricesFromSetting, parseModelPriceLine, providerSettingsKeys } from "./model-settings.js";
+export * from "./evals.js";
