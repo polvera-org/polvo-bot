@@ -451,6 +451,21 @@ describe("opening", () => {
     }
   });
 
+  it("advertises session.compaction to the agent on initialize", async () => {
+    const req = request();
+    await run(req);
+    expect(sent(req, "initialize")[0]).toMatchObject({ clientCapabilities: { session: { compaction: {} } } });
+  });
+
+  it("a compact run sends the bare prompt: no frame, no attachments, no tools", async () => {
+    const req = request({ request: { purpose: "compact", prompt: "/compact", context: "Now: x", instructions: "Be Tidy", attachments: [{ path: "a.png", mime: "image/png" }] } });
+    expect(promptText(req)).toBe("/compact");
+    await run(req);
+    expect(sent(req, "session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
+    // The persona is the session's, the same bytes as every other run (prompt cache); mcp is off.
+    expect(sent(req, "session/new")[0]).toMatchObject({ mcpServers: [] });
+  });
+
   it("frames the context ahead of the prompt with one nonce; none without context", () => {
     const base = request({ request: { prompt: "Look." } });
     expect(promptText(base)).toBe("Look.");

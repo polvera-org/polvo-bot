@@ -6,7 +6,7 @@
 // strings only, nothing read from the disk.
 import { isAbsolute, relative, resolve } from "node:path";
 
-import type { RunRequest } from "@polvo/kernel";
+import { isAuxiliaryPurpose, type RunRequest } from "@polvo/kernel";
 
 import { AcpError } from "./errors.js";
 import type { AcpProfile } from "./profile.js";
@@ -16,7 +16,7 @@ export const HARNESS_ROOT = "/opt/polvo-harness";
 
 /** A computer run: the engine's gate set `computer.box`. Never an untrusted or summary run. */
 export function acpComputerRun(req: Pick<RunRequest, "computer" | "profile" | "purpose">): boolean {
-  return req.computer?.box === true && req.profile !== "untrusted" && req.purpose !== "summary";
+  return req.computer?.box === true && req.profile !== "untrusted" && !isAuxiliaryPurpose(req.purpose);
 }
 
 /** Why a profile without `computer` does not take a computer run. Never retried. */

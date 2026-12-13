@@ -22,7 +22,7 @@
 import { isAbsolute, join, relative, resolve } from "node:path";
 
 import { sha256Hex } from "@polvo/base/node";
-import type { RunRequest, RunSkill } from "@polvo/kernel";
+import { isAuxiliaryPurpose, type RunRequest, type RunSkill } from "@polvo/kernel";
 
 import { AcpError } from "./errors.js";
 import type { AcpProfile } from "./profile.js";
@@ -114,7 +114,7 @@ export function acpHasSkills(req: RunRequest, profile: Pick<AcpProfile, "skills"
   return (
     profile.skills !== undefined &&
     req.skills.length > 0 &&
-    req.purpose !== "summary" &&
+    !isAuxiliaryPurpose(req.purpose) &&
     req.profile !== "untrusted" &&
     req.stateDir !== undefined
   );
