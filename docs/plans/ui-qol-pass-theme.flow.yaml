@@ -33,7 +33,7 @@ steps:
       what fields, menus and sheets become) and the border width. Steps T-1 to T-3 can be done from
       this file without a design judgement.
     test: "none (documents)"
-    status: pending
+    status: done
 
   - id: T-0b
     phase: plan
