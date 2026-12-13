@@ -56,7 +56,7 @@ steps:
       only from s.deps.now(). sync.ts's skips (~266, ~318) get the same treatment if the ticket's
       "fix or sync" applies; say which in the report.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/trigger.test.ts test/fix.test.ts"
-    status: pending
+    status: done
 
   - id: R-3
     phase: implement

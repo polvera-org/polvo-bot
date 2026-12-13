@@ -199,8 +199,8 @@ const fixOf = async (s: Scope, ctx: Ctx, review: GhRun, head: string, states: st
 
 /**
  * Today's fix cap held the fix back (#451): said on the PR once a day (`sayDailyCap`). A fix of
- * answers fires again after midnight (`deferAnswers`); a fix of a review's findings does not, so
- * its comment says a new commit starts it again.
+ * answers fires again after midnight (`deferAnswers`), and so does a fix of a review's findings
+ * (#542: the trigger's `FIX_RETRIES`, like a fix skipped for a busy branch once it is free).
  */
 const sayFixCapped = (f: Fix, row: GhRun) =>
   sayDailyCap(f.s, { repo: row.fullName, prNumber: row.prNumber, row, kind: f.answered.length ? "fix_again" : "fix", perDay: f.ctx.config.fixesPerDay });
