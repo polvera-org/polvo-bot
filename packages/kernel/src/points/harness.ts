@@ -131,6 +131,17 @@ export interface HarnessCapabilities {
    * folder is compared before and after and put back if it changed. Absent = false.
    */
   unaskedWrites?: boolean;
+  /**
+   * Compacts its own conversation when the engine asks (`compactRequest`: a resumed run whose
+   * prompt is a bare `/compact`), whatever its automatic `compaction`. Absent = false: a manual
+   * `/compact` then falls back to the engine's summary.
+   */
+  manualCompact?: boolean;
+  /**
+   * Compacts by itself without a `compacted` event (Antigravity): the engine detects compaction
+   * from a sharp drop of `context.usedTokens` between two reports. Absent = false.
+   */
+  compactionDropDetect?: boolean;
 }
 
 /** The credential the engine's model proxy adds on the host side (S-01). */
@@ -327,9 +338,11 @@ export interface RunRequest {
   runAs: RunAs | null;
   /**
    * `summary`: the engine is asking for a summary of the conversation so far (see
-   * `summaryRequest`). Adapters may skip skills and tools for it. Default `turn`.
+   * `summaryRequest`). Adapters may skip skills and tools for it. `compact`: the engine is asking
+   * the harness to compact its own conversation (see `compactRequest`); the prompt is a bare
+   * `/compact`, sent unframed. `isAuxiliaryPurpose` is true for both. Default `turn`.
    */
-  purpose?: "turn" | "summary";
+  purpose?: "turn" | "summary" | "compact";
   /**
    * Resume only, and only for a harness with `capabilities.fork`: continue a copy of the
    * conversation, so the original is left as it was. Used for short asks mid-conversation (a
@@ -438,7 +451,16 @@ export type HarnessEvent =
   /** Tokens the conversation now holds. `limitTokens` null: unknown, use the model's `contextWindowTokens`. */
   | { kind: "context"; usedTokens: number; limitTokens: number | null }
   /** The harness compacted its own context (capability `compaction: 'self'`). */
-  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }
+  | {
+      kind: "compacted";
+      trigger: "auto" | "manual";
+      /** Tokens the conversation held before compacting, when the harness says. */
+      preTokens?: number;
+      /** Tokens the conversation holds after compacting, when the harness says. */
+      postTokens?: number;
+      /** `postTokens` is the harness's own estimate, not a count from the provider. */
+      postTokensEstimated?: boolean;
+    }
   /** Exactly one per run that ended by itself, and the last event. Absent after a crash or cancel. */
   | {
       kind: "result";
@@ -615,6 +637,23 @@ export function summaryRequest(req: RunRequest): RunRequest {
   };
 }
 
+/**
+ * True for a run where the engine asks the harness about its conversation rather than continuing
+ * it (`summary`, `compact`). Adapters skip skills, tools, framing and folder access for these.
+ */
+export function isAuxiliaryPurpose(purpose: RunRequest["purpose"]): boolean {
+  return purpose === "summary" || purpose === "compact";
+}
+
+/**
+ * Turns the request of a segment's next run into a request that the harness compact its own
+ * conversation (for `harness.resume`): read-only, no tools, a bare `/compact` that is never framed.
+ * Only for a harness with `capabilities.manualCompact`.
+ */
+export function compactRequest(req: RunRequest): RunRequest {
+  return { ...summaryRequest(req), purpose: "compact", prompt: "/compact" };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Schemas. Adapters build events by hand; the engine and the conformance suite check them here.
 // ---------------------------------------------------------------------------------------------
@@ -670,6 +709,8 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("compacted"),
     trigger: z.enum(["auto", "manual"]),
     preTokens: count.optional(),
+    postTokens: count.optional(),
+    postTokensEstimated: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal("result"),
@@ -705,6 +746,8 @@ export const harnessCapabilitiesSchema = z.strictObject({
   fork: z.boolean().optional(),
   autonomy: z.boolean().optional(),
   unaskedWrites: z.boolean().optional(),
+  manualCompact: z.boolean().optional(),
+  compactionDropDetect: z.boolean().optional(),
 });
 
 export const harnessModelSchema = z.strictObject({

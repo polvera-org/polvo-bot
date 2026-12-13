@@ -237,15 +237,32 @@ export const fakeScripts = {
   },
   /**
    * Context compaction by the harness itself (capability `compaction: 'self'`): context usage near
-   * the limit, a `compacted` signal, usage low again, then a reply.
+   * the limit, a `compacted` signal with the counts before and after, usage low again, then a reply.
    */
-  compaction(o: { limitTokens?: number; reply?: string } = {}): FakeStep[] {
+  compaction(
+    o: {
+      limitTokens?: number;
+      reply?: string;
+      trigger?: "auto" | "manual";
+      /** Mark `postTokens` as the harness's own estimate. */
+      postTokensEstimated?: boolean;
+    } = {},
+  ): FakeStep[] {
     const limit = o.limitTokens ?? 200_000;
     const pre = Math.round(limit * 0.96);
+    const post = Math.round(limit * 0.2);
     return [
       { emit: { kind: "context", usedTokens: pre, limitTokens: limit } },
-      { emit: { kind: "compacted", trigger: "auto", preTokens: pre } },
-      { emit: { kind: "context", usedTokens: Math.round(limit * 0.2), limitTokens: limit } },
+      {
+        emit: {
+          kind: "compacted",
+          trigger: o.trigger ?? "auto",
+          preTokens: pre,
+          postTokens: post,
+          ...(o.postTokensEstimated ? { postTokensEstimated: true } : {}),
+        },
+      },
+      { emit: { kind: "context", usedTokens: post, limitTokens: limit } },
       ...fakeScripts.reply(o.reply ?? "done after compaction"),
     ];
   },

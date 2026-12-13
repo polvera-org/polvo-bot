@@ -342,6 +342,9 @@ export const runEventBodySchema = z.discriminatedUnion("type", [
     type: z.literal("context.compacted"),
     trigger: z.enum(["auto", "manual"]),
     preTokens: count.optional(),
+    /** Tokens after compacting, when the harness says; `postTokensEstimated` when it guessed. */
+    postTokens: count.optional(),
+    postTokensEstimated: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal("notice"),

@@ -21,7 +21,13 @@ import {
 } from "../src/harness/index.js";
 import { dropPrivileges, spawnHarness } from "../src/harness/local/index.js";
 import { probeChildCaps } from "../src/harness/proc.js";
-import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
+import {
+  compactRequest,
+  harnessEventSchema,
+  isAuxiliaryPurpose,
+  summaryRequest,
+  type RunRequest,
+} from "../src/index.js";
 import {
   FAKE_CLI_PATH,
   collectRun,
@@ -805,5 +811,49 @@ describe("summaryRequest", () => {
     expect(s.limits.maxTurns).toBeLessThanOrEqual(4);
     expect(s.limits.timeoutMs).toBeLessThanOrEqual(5 * 60_000);
     expect(s.env).toBe(req.env);
+  });
+});
+
+describe("compactRequest", () => {
+  it("asks the same conversation to compact itself with a bare /compact, read-only and without tools", () => {
+    const req = tempRunRequest({
+      conversationId: "conv-1",
+      prompt: "carry on",
+      context: "<polvo-context>framed</polvo-context>",
+      autonomy: true,
+      permission: "edit",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["a"] },
+      network: true,
+    });
+    made.push(req);
+    const c = compactRequest(req);
+    expect(c).toMatchObject({
+      purpose: "compact",
+      prompt: "/compact",
+      conversationId: "conv-1",
+      autonomy: false,
+      permission: "read",
+      mcp: null,
+      network: false,
+      skills: [],
+      attachments: [],
+    });
+    expect(c.context).toBeUndefined();
+    expect(c.limits.maxTurns).toBe(Math.min(req.limits.maxTurns, 4));
+    expect(c.limits.timeoutMs).toBe(Math.min(req.limits.timeoutMs, 5 * 60_000));
+    expect(c.limits.idleTimeoutMs).toBe(Math.min(req.limits.idleTimeoutMs, 2 * 60_000));
+    expect(c.env).toBe(req.env);
+    // The input request is untouched.
+    expect(req.purpose).not.toBe("compact");
+    expect(req.prompt).toBe("carry on");
+  });
+});
+
+describe("isAuxiliaryPurpose", () => {
+  it("is true for summary and compact runs, false for a turn", () => {
+    expect(isAuxiliaryPurpose("summary")).toBe(true);
+    expect(isAuxiliaryPurpose("compact")).toBe(true);
+    expect(isAuxiliaryPurpose("turn")).toBe(false);
+    expect(isAuxiliaryPurpose(undefined)).toBe(false);
   });
 });
