@@ -193,6 +193,34 @@ describe("mapUpdate", () => {
       }
     });
 
+    it("failed carries the agent's error; nothing to compact is no error when the profile says so", () => {
+      const a = mapperFor(SELF);
+      a.map(cu("in_progress"));
+      const out = a.map(cu("failed", { error: "budget spent" }));
+      expect((out[0] as { message: string }).message).toContain("failed: budget spent");
+
+      const nothing = (u: Record<string, unknown>) =>
+        (u._meta as { sandcrab?: { nothingToCompact?: boolean } } | undefined)?.sandcrab?.nothingToCompact === true;
+      const b = mapperFor({ ...SELF, compactionNothingToCompact: nothing });
+      b.map(usage(3_000));
+      b.map(cu("in_progress", { _meta: { sandcrab: { reason: "manual" } } }));
+      expect(b.map(cu("failed", { error: "nothing to compact", _meta: { sandcrab: { reason: "manual", nothingToCompact: true } } }))).toEqual([]);
+      expect(b.state.compacting).toBeNull();
+      // A real failure is still an error with the same profile.
+      b.map(cu("in_progress"));
+      expect(b.map(cu("failed", { _meta: { sandcrab: { reason: "manual" } } }))[0]).toMatchObject({ kind: "error", fatal: false });
+    });
+
+    it("a failed after a completed whose size after never came still reports the completed one", () => {
+      const { map } = mapperFor(SELF);
+      map(usage(100_000));
+      map(cu("in_progress"));
+      map(cu("completed"));
+      const out = map(cu("failed"));
+      expect(out[0]).toEqual({ kind: "compacted", trigger: "auto", preTokens: 100_000 });
+      expect(out[1]).toMatchObject({ kind: "error", fatal: false });
+    });
+
     it("the profile's _meta counts win, and emit at completed with no usage_update", () => {
       const { map } = mapperFor({ ...SELF, compactionCounts: sandcrabCounts });
       map(usage(140_000));

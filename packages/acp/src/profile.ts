@@ -248,6 +248,12 @@ export interface AcpProfile {
    */
   compactionCounts?(update: Record<string, unknown>): Omit<AcpCompaction, "trigger"> | null;
   /**
+   * A `failed` `compaction_update` that only says there was nothing to compact (crabagent:
+   * `_meta.sandcrab.nothingToCompact`): the conversation is unchanged and that is no error, so the
+   * base reports nothing; the agent's own message says so. Absent: every `failed` is an error.
+   */
+  compactionNothingToCompact?(update: Record<string, unknown>): boolean;
+  /**
    * The size after a compaction that the `usage_update` around a `compaction_update` carries is the
    * agent's own estimate, not a count from the provider (Codex: `recompute_token_usage()`): the
    * `compacted` event then says `postTokensEstimated`. Absent: false.

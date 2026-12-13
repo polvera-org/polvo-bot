@@ -450,15 +450,19 @@ function compactionEvents({ update, state, profile, req }: MapInput): HarnessEve
     return out;
   }
   if (status === "failed" || status === "cancelled") {
+    // An earlier compaction that completed is still reported; this one changed nothing.
+    const out = state.compacting?.done ? flushCompaction(state, req) : [];
     state.compacting = null;
     state.legacyReported = false;
-    return [
-      {
-        kind: "error",
-        message: `${profile.name} could not compact the conversation (${status}). It goes on as it was.`,
-        fatal: false,
-      },
-    ];
+    // Nothing to compact is a normal answer to `/compact`, not an error (sandcrab §5.7).
+    if (status === "failed" && profile.compactionNothingToCompact?.(update) === true) return out;
+    const why = str(update.error)?.trim();
+    out.push({
+      kind: "error",
+      message: `${profile.name} could not compact the conversation (${status}${why ? `: ${why}` : ""}). It goes on as it was.`,
+      fatal: false,
+    });
+    return out;
   }
   if (status !== "completed") return [];
   if (!state.compacting && state.legacyReported) {
