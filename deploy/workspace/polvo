@@ -471,8 +471,9 @@ require_volumes() {
   local v l
   if [ "$SAME_PATH" -eq 1 ]; then
     [ -f "$DIR/compose.sandcrab.yaml" ] || die ".env names compose.sandcrab.yaml in COMPOSE_FILE, but it is not in $DIR"
+    # Under the tests' host root (HOST_ROOT, as the sandbox's checks of the same folders); "" here.
     for v in "$SAME_PATH_DATA" "$SAME_PATH_HARNESS"; do
-      [ -d "$v" ] || die "the folder $v is missing (compose.sandcrab.yaml binds it); nothing was started. README.md, \"Same path for Sandcrab\""
+      [ -d "$HOST_ROOT$v" ] || die "the folder $v is missing (compose.sandcrab.yaml binds it); nothing was started. README.md, \"Same path for Sandcrab\""
     done
   fi
   run_volumes

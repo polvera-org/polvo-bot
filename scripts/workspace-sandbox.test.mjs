@@ -1034,6 +1034,12 @@ test("a server install on users is refused by start, restart, upgrade and rollba
   }
   assert.equal(env(w).POLVO_VERSION, "0.2.0");
   // install.sh's own first start, before the sandbox exists.
+  // Its host folders are the test root's, never this machine's /var/lib/polvo.
+  const bare = world();
+  rmSync(at(bare, "var/lib/polvo"), { recursive: true });
+  const missing = polvo(bare, ["start", "--before-sandbox"]);
+  assert.equal(missing.code, 1, missing.all);
+  assert.match(missing.err, /the folder \/var\/lib\/polvo is missing/);
   const r = polvo(w, ["start", "--before-sandbox"]);
   assert.equal(r.code, 0, r.all);
   assert.equal(readFileSync(path.join(w.state, "up"), "utf8"), "users");
