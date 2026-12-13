@@ -147,7 +147,7 @@ steps:
       keeps readable text in light and dark (the selected rule is not beaten by a more specific
       hover rule). Titles use the heading role. The components' tests pass.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Tabs src/components/WindowTabs src/components/NavRow src/components/ListRow src/components/ChatRow src/components/RowGroup src/components/Toolbar src/components/Dock src/components/PageHeader src/components/Screen src/components/Table src/components/ToolRow src/components/PropertyList"
-    status: pending
+    status: done
 
   - id: T-7
     phase: implement
