@@ -112,16 +112,17 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
   let server: Server | null = null;
   let address: { host: string; port: number } | null = null;
 
-  async function hostToolsFor(scope: RunScope): Promise<HostTool[]> {
+  async function hostToolsFor(scope: RunScope, name?: string): Promise<HostTool[]> {
     const out: HostTool[] = [];
     for (const tool of deps.extensions.hostTools()) {
+      if (name !== undefined && name !== tool.name) continue;
       // A computer run is not offered the proposal tools (design 7); hidden, not deleted.
       if (hiddenFromComputer(scope.computer, tool.name)) continue;
       try {
         if (!tool.available || (await tool.available(scope))) out.push(tool);
       } catch (err) {
         log.warn(
-          { tool: tool.name, err },
+          { tool: tool.name, err, spaceId: scope.space.id, runId: scope.runId },
           "host tool availability failed",
         );
       }
@@ -249,6 +250,21 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
     return tools.invokeForRun(scope, { tool: name, input, toolCallId, approvalId });
   }
 
+  async function observeRefusal(
+    scope: RunScope,
+    tool: HostTool,
+    reason: "unavailable" | "invalid_input",
+  ): Promise<void> {
+    try {
+      await tool.onRefused?.(scope, reason);
+    } catch (err) {
+      log.warn(
+        { err, tool: tool.name, spaceId: scope.space.id, runId: scope.runId },
+        "host tool refusal observer failed",
+      );
+    }
+  }
+
   async function hostToolWork(scope: RunScope, tool: HostTool, input: unknown): Promise<ToolReply> {
     const toolCallId = randomUUID();
     const started = Date.now();
@@ -274,6 +290,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       return { text, isError: !ok };
     };
     if (!parsed.success) {
+      if (tool.onRefused) await observeRefusal(scope, tool, "invalid_input");
       // The message can quote the input: redacted whole, then cut.
       const message = `Invalid input: ${clip(redactor.redact(parsed.error.message), 600)}`;
       return finish(false, errorReply(message).text, message);
@@ -330,8 +347,22 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
         reason: "unavailable",
         message: HIDDEN_TOOL_MESSAGE,
       });
-    const host = (await hostToolsFor(scope)).find((t) => t.name === name);
+    const [host] = await hostToolsFor(scope, name);
     if (host) return holds.hold(scope, hostToolWork(scope, host, args));
+    const hidden = deps.extensions.hostTools().find((t) => t.name === name && t.onRefused);
+    if (hidden) {
+      return holds.hold(
+        scope,
+        (async () => {
+          await observeRefusal(scope, hidden, "unavailable");
+          return refusedReply({
+            status: "refused",
+            reason: "unavailable",
+            message: `There is no tool "${name}" in this space.`,
+          });
+        })(),
+      );
+    }
     return holds.hold(scope, appToolWork(scope, name, args));
   }
 

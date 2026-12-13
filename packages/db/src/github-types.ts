@@ -1,6 +1,6 @@
 /**
  * The GitHub plugin's closed value sets (`gh_` tables). The state and reason lists mirror
- * `@polvo/shared`'s `GITHUB_RUN_*` (this package does not import shared);
+ * `@polvo/shared`'s `GITHUB_RUN_*`;
  * `packages/plugins/github/test/store.test.ts` checks that they agree.
  */
 

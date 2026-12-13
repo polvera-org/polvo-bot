@@ -77,8 +77,8 @@ function reportOf(set, labels, results, swapped) {
   return Object.fromEntries(
     DIMENSIONS.map((name) => {
       const human = set.map(({ id }) => labels.get(id)[name]);
-      const judge = results.map((result) => result.scores[name]?.level);
-      const swap = swapped?.map((result) => result.scores[name]?.level);
+      const judge = results.map((result) => result.scores.dimensions[name]?.level);
+      const swap = swapped?.map((result) => result.scores.dimensions[name]?.level);
       if ([...judge, ...(swap ?? [])].some((score) => !isLevel(score))) {
         return [name, { passed: false, reason: "Missing judge scores" }];
       }
@@ -121,6 +121,7 @@ async function main() {
       "max-pr-microusd": { type: "string" },
     },
   });
+  if (!values["swap-order"]) throw new Error("Calibration requires --swap-order");
   const set = JSON.parse(readFileSync(values.set, "utf8"));
   const labels = parseLabels(JSON.parse(readFileSync(values.labels, "utf8")), set);
   if (!process.env.OPENROUTER_API_KEY && !process.env.POLVO_OPENROUTER_API_KEY)
@@ -129,16 +130,15 @@ async function main() {
   const run = await qualityRunner({ ...values, maxPrMicrousd: values["max-pr-microusd"] });
   const inputs = set.map(loadQualityInput);
   const results = [];
-  const swapped = values["swap-order"] ? [] : null;
+  const swapped = [];
   for (const input of inputs) {
     const result = await run(input);
     results.push(result);
-    if (swapped)
-      swapped.push(await run(input, { swapOrder: true, spentMicrousd: result.costMicrousd }));
+    swapped.push(await run(input, { swapOrder: true, spentMicrousd: result.costMicrousd }));
   }
   const metrics = reportOf(set, labels, results, swapped);
   const { model, provider, rubricSha256, rubricVersion } = results[0];
-  const costMicrousd = [...results, ...(swapped ?? [])].reduce(
+  const costMicrousd = [...results, ...swapped].reduce(
     (sum, result) => sum + result.costMicrousd,
     0,
   );
@@ -149,7 +149,7 @@ async function main() {
     rubricVersion,
     costMicrousd,
     metrics,
-    samples: set.map(({ id }, i) => ({ id, result: results[i], swapped: swapped?.[i] })),
+    samples: set.map(({ id }, i) => ({ id, result: results[i], swapped: swapped[i] })),
     passed: Object.values(metrics).every((dimension) => dimension.passed),
   };
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");

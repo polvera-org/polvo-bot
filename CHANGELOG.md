@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.5.2 (2026-12-13)
+
+Agents can read Polvo's diagnostics when you allow it, and agent profiles show a scorecard for
+merged pull requests. Quality results are now stored and served as generic evals, so a source other
+than GitHub can plug in later. Server installs run every agent in a Sandcrab sandbox and move to
+Sandcrab 0.4.1. A helper that finishes with changes no longer asks you for a pull request.
+
+Upgrading from 0.5.1 works from Settings › Updates or with `sudo polvo upgrade` once this release
+is published. A server install set to `POLVO_ISOLATION=users` is not switched for you: the new
+`polvo` refuses to start, restart, upgrade or roll back until you run `sudo polvo sandbox on`, which
+moves it to `sandcrab`. The new quality tables start empty. The same paths update a server on a
+0.5.2 pre-release forward to the final release.
+
+### Server install
+
+- **A server install runs every agent run in a Sandcrab sandbox, with no other mode.**
+  `POLVO_ISOLATION=users` is no longer a mode for installs: on a server install `polvo` refuses it,
+  and `sudo polvo sandbox on` moves you to `sandcrab`, which is now the default when the setting is
+  unset. Where Sandcrab cannot run, the installer stops before any change and says why. `--sandbox no`
+  and `polvo sandbox off` are refused. A `polvo sandbox on` or re-pin that fails leaves the settings
+  as they were, stops Polvo and exits non-zero; an upgrade whose re-pin fails goes back to the
+  previous version. Without isolation (`POLVO_ISOLATION=none` with `POLVO_UNSAFE_NO_ISOLATION=1`),
+  Polvo runs only outside its container. An install made as a normal user (a Mac, Docker Desktop,
+  rootless Docker) works as before, without Sandcrab sandboxes, and says so (#572).
+
+### Agents
+
+- **Agent profiles show a scorecard for merged pull requests.** See timing and review effort by
+  ticket size, alongside static checks, separate rubric results and recorded escaped defects.
+  Agents with diagnostics access can read their own scorecard (#513).
+- **A helper that finishes with changes no longer asks you for a pull request.** The Review queue
+  has no "Ready to merge" or "Ready for a pull request" cards for helpers, and the helpers strip in
+  the lead's chat has no "Open pull request" button. The strip says the work is not pushed yet. The
+  lead merges its stacked helpers and has its independent helpers' work pushed and proposed. A
+  pull request that is proposed or opened, and a merge past the space's limits, still come to you
+  (#517).
+- **Agents can read Polvo's diagnostics when the space owner grants access.** The tools show
+  redacted snapshots of logs, runs and chats in the space, routine and GitHub activity, system
+  status and usage. Access is off by default, and each diagnostic read or refusal is audited (#520).
+- **Space owners can switch diagnostics access on or off in the agent editor.** Find the switch
+  under Advanced. New agents start with access off (#521).
+- **crabagent and the Sandcrab server move to Sandcrab 0.4.1.** The one-click crabagent install now
+  takes crabagent 0.4.1 (it was 0.3.0), and a sandboxed server install, on its next upgrade, takes
+  the Sandcrab 0.4.1 server and `crabd` (it was 0.1.0); both are checked against SHA-256 values
+  pinned in this release. crabagent 0.4 also reads skills from its session folders by itself, so
+  polvo now tells it that polvo provides them: each of the agent's skills is listed once, as before.
+
+### Review loop
+
+- **Polvo records static results and escaped-defect links for merged pull requests.** Space owners
+  can upload static results tied to the verified baseline and merge. Static results are unavailable
+  for ambiguous single-parent merges, including some squash merges. Rubric scoring awaits
+  calibration approval (#547).
+- **Quality results and escaped-defect links are stored as generic evals.** They are read and scored
+  at `/api/evals/<rubric>/<source>/<subject>`; the pull request address
+  `/api/quality/prs/<owner>/<repo>/<number>` stays as an alias (#602).
+- **Merged-PR quality results and escaped-defect links now use the general evals tables.** Quality
+  scoring, static results and the agent scorecard read and write one table for every kind of
+  evaluated work, so a source other than GitHub can add its own. The PR-only tables from this
+  release cycle never shipped and are gone. The text for an unverified baseline no longer names
+  GitHub (#607).
+
 ## 0.5.1 (2026-12-12)
 
 Agents can propose changes to skills, system prompts and automations for you to approve in

@@ -60,6 +60,8 @@ export const SETTINGS_TABLES = {
       pages: "published pages (content, not settings)",
       page_deployments: "published pages (content, not settings)",
       pr_proposals: "work history",
+      eval_results: "work history",
+      eval_defect_links: "work history",
       change_proposals: "work history",
       agent_prompt_versions: "history of each agent's prompt (the current prompt is exported with the agent)",
       review_items: "work history",

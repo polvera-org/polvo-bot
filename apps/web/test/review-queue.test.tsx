@@ -102,7 +102,7 @@ describe("the queue's logic", () => {
     entry({ id: "a", blocking: true }),
     entry({ id: "b", kind: "merge", actions: ["approve", "reject", "send_back"] }),
     entry({ id: "c", kind: "proposal", actions: [], state: "in_progress" }),
-    entry({ id: "d", kind: "child_pr", actions: ["merge", "close"] }),
+    entry({ id: "d", kind: "pr_tick", actions: ["done"] }),
   ];
 
   it("filters by kind or by what holds a run, and leaves out the chips that keep nothing", () => {

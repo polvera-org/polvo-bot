@@ -5,6 +5,7 @@
  * See README.md for the schema map and conventions.
  */
 
+import * as evals from "./repos/evals.js";
 import { landlordFns, spaceFns, spaceTxFns } from "./scope.js";
 import * as landlord from "./repos/landlord.js";
 import * as push from "./repos/push.js";
@@ -297,6 +298,7 @@ export const {
   getMessage,
   getMessageByKey,
   listSessionMessages,
+  listDiagnosticMessages,
   listQueuedMessages,
   settleQueuedMessage,
   setMessageRun,
@@ -308,9 +310,12 @@ export type { MessageAppend, Message } from "./repos/messages.js";
 export const {
   createRun,
   getRun,
+  listRuns,
+  diagnosticUsageTotals,
   getRunByIdempotencyKey,
   getActiveRun,
   listSessionRuns,
+  listScorecardRunIntervals,
   listActiveRuns,
   listChildRuns,
   markRunRunning,
@@ -333,6 +338,7 @@ export { runSpend } from "./repos/runs.js";
 export type {
   Grants,
   RunCreate,
+  RunListOptions,
   RunCreateResult,
   RunEventInsert,
   Run,
@@ -364,6 +370,7 @@ export const {
   getAutomationRun,
   lockAutomationRun,
   listAutomationRuns,
+  listRecentAutomationRuns,
   getLatestAutomationRun,
   listActiveAutomationRuns,
   startAutomationRun,
@@ -466,11 +473,13 @@ export const {
   upsertSessionWork,
   getSessionWork,
   listSessionWork,
+  listScorecardObservations,
+  listScorecardObservationsForPrs,
   listDueSessionWork,
   listActiveSessionWorkOnPr,
   markSessionWorkTried,
 } = spaceFns(work);
-export type { ActiveWorkOnPr, SessionWork, SessionWorkPatch } from "./repos/work.js";
+export type { ActiveWorkOnPr, ScorecardObservation, SessionWork, SessionWorkPatch } from "./repos/work.js";
 
 export const { addRunEgress, listRunEgress, listSpaceEgress, deleteRunEgressBefore } =
   spaceFns(egress);
@@ -514,3 +523,20 @@ export const { submitChangeProposal } = spaceTxFns(changeProposals);
 export const { listPromptVersions, getPromptVersion } = spaceFns(promptVersions);
 export { promptHash } from "./repos/prompt-versions.js";
 export type { PromptVersion, PromptVersionInput } from "./repos/prompt-versions.js";
+
+export type {
+  EvalDefectLinkInput,
+  EvalDefectLinkRow,
+  EvalResultInput,
+  EvalResultKey,
+  EvalResultRow,
+} from "./repos/evals.js";
+
+export const {
+  getEvalResult,
+  listEvalResults,
+  upsertEvalResult,
+  mergeEvalStaticDelta,
+  recordEvalDefectLink,
+  listEvalDefectLinks,
+} = spaceFns(evals);

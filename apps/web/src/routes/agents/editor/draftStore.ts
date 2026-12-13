@@ -34,7 +34,7 @@ function monthlyFromDraft(f: Record<string, unknown>): string {
 }
 
 /** Anything stored may be stale or hand-edited: take only what has the right shape. */
-export function readDraft(key: string): StoredDraft | null {
+export function readDraft(key: string, savedDiagnostics = false): StoredDraft | null {
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
@@ -58,6 +58,8 @@ export function readDraft(key: string): StoredDraft | null {
       credentialIds: strs(f.credentialIds),
       directChat: typeof f.directChat === "boolean" ? f.directChat : true,
       canLead: typeof f.canLead === "boolean" ? f.canLead : false,
+      canReadDiagnostics:
+        typeof f.canReadDiagnostics === "boolean" ? f.canReadDiagnostics : savedDiagnostics,
       autonomy: typeof f.autonomy === "boolean" ? f.autonomy : d.autonomy,
       voiceId: str(f.voiceId, ""),
     };

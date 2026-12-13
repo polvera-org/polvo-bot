@@ -6,8 +6,6 @@ import type { SpaceRef } from "@polvo/kernel";
 export const QUEUE_KINDS = [
   "approval",
   "merge",
-  "ready_child",
-  "child_pr",
   "proposal",
   "change",
   "pr_tick",

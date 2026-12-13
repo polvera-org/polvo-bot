@@ -20,7 +20,7 @@ import { SandcrabStartError, type SandcrabClient } from "@polvo/launcher-sandcra
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { compose } from "../src/compose.js";
-import { ConfigError, isolationModeOf, loadConfig } from "../src/config.js";
+import { ConfigError, loadConfig } from "../src/config.js";
 import { reportLines, sandcrabOk } from "../src/ops/isolation.js";
 import {
   SANDCRAB_DATA_FOLDERS,
@@ -53,29 +53,29 @@ const problems = (env: Record<string, string>) => {
 };
 
 describe("POLVO_ISOLATION=sandcrab", () => {
-  it("is users with the Sandcrab settings, at deploy/sandcrab's defaults", () => {
-    const c = loadConfig({ ...BASE, POLVO_ISOLATION: "sandcrab" });
-    expect(c.isolation).toBe("users");
-    expect(c.sandcrab).toEqual({ socketPath: "/run/sandcrab-server/server.sock", template: "polvo", owner: "polvo" });
-    expect(isolationModeOf(c)).toBe("sandcrab");
-    expect(c.warnings).toEqual([]);
+  it("is the pool users with the Sandcrab settings, at deploy/sandcrab's defaults, set or unset", () => {
+    for (const env of [{ POLVO_ISOLATION: "sandcrab" }, {}]) {
+      const c = loadConfig({ ...BASE, ...env });
+      expect(c.isolation).toBe("users");
+      expect(c.sandcrab).toEqual({ socketPath: "/run/sandcrab-server/server.sock", template: "polvo", owner: "polvo" });
+      expect(c.warnings).toEqual([]);
+    }
   });
 
-  it("needs what users needs: the agent pool", () => {
+  it("needs the agent pool", () => {
     expect(problems({ POLVO_ISOLATION: "sandcrab", POLVO_AGENT_POOL: "" })).toMatch(/POLVO_AGENT_POOL is missing/);
   });
 
   it("users and none have no Sandcrab settings; one given anyway is a warning and ignored", () => {
-    const users = loadConfig({ ...BASE, POLVO_SANDCRAB_SOCKET: "/run/x.sock" });
+    const users = loadConfig({ ...BASE, POLVO_ISOLATION: "users", POLVO_SANDCRAB_SOCKET: "/run/x.sock" });
     expect(users.sandcrab).toBeNull();
-    expect(isolationModeOf(users)).toBe("users");
     expect(users.warnings.join("\n")).toMatch(/POLVO_SANDCRAB_SOCKET is ignored: POLVO_ISOLATION is not sandcrab/);
-    const none = loadConfig({ ...BASE, POLVO_ISOLATION: "none", POLVO_UNSAFE_NO_ISOLATION: "1" });
+    const none = loadConfig({ ...BASE, POLVO_ISOLATION: "none", POLVO_UNSAFE_NO_ISOLATION: "1", POLVO_SANDCRAB_SOCKET: "/run/x.sock" });
     expect(none.sandcrab).toBeNull();
-    expect(isolationModeOf(none)).toBe("none");
+    expect(none.warnings.join("\n")).toMatch(/POLVO_SANDCRAB_SOCKET is ignored: POLVO_ISOLATION is not sandcrab/);
   });
 
-  it("POLVO_REQUIRE_ISOLATION=1 is allowed with it, as with users", () => {
+  it("POLVO_REQUIRE_ISOLATION=1 is allowed with it", () => {
     expect(loadConfig({ ...BASE, POLVO_ISOLATION: "sandcrab", POLVO_REQUIRE_ISOLATION: "1" }).requireIsolation).toBe(true);
   });
 });
@@ -448,7 +448,7 @@ describe.skipIf(!reachable)("compose", () => {
     return { env, dataDir, db };
   }
 
-  it("users: no client is made, no socket touched; harness runs and everything else share the local launcher", async () => {
+  it("users (internal test/dev value): no client is made, no socket touched; harness runs and everything else share the local launcher", async () => {
     const { env, db } = await envFor("users");
     delete (env as Record<string, string | undefined>).POLVO_SANDCRAB_OWNER;
     const open = vi.fn();

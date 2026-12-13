@@ -168,6 +168,7 @@ export function agentDto(
     weeklyLimitUsd: usdOrNull(a.weekCapMicrousd),
     canLead: a.canLead,
     autonomy: a.autonomy,
+    canReadDiagnostics: a.canReadDiagnostics,
     characterStyle: a.characterStyle,
     characterLook: a.characterLook,
     voiceId: a.voiceId,

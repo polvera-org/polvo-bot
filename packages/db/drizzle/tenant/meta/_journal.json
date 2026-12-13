@@ -302,6 +302,41 @@
       "when": 1795484667246,
       "tag": "0042_protect_production",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795484727246,
+      "tag": "0043_agent_diagnostics",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1795484787246,
+      "tag": "0044_pr_quality",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1795484847246,
+      "tag": "0045_agent_version_hash",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1795484907246,
+      "tag": "0046_evals",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795484967246,
+      "tag": "0047_drop_pr_quality",
+      "breakpoints": true
     }
   ]
 }

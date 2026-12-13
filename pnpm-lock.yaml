@@ -353,6 +353,9 @@ importers:
       '@polvo/base':
         specifier: workspace:*
         version: link:../base
+      '@polvo/shared':
+        specifier: workspace:*
+        version: link:../shared
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@types/pg@8.20.0)(gel@2.2.1)(kysely@0.29.8)(pg@8.22.0)
@@ -578,6 +581,9 @@ importers:
       '@polvo/automations':
         specifier: workspace:*
         version: link:../../automations
+      '@polvo/router':
+        specifier: workspace:*
+        version: link:../../router
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)

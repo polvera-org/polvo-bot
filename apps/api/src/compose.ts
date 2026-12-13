@@ -15,7 +15,7 @@ import path from "node:path";
 import { createAutomations } from "@polvo/automations";
 import type { Automations, AutomationsDeps } from "@polvo/automations";
 import { catalog } from "@polvo/bundles";
-import { closeDatabase, describeDb, getMemberSpace, implicitSqliteWarning, listSpaces, migrateAll, openDatabase } from "@polvo/db";
+import { closeDatabase, describeDb, getMemberSpace, getSpace, implicitSqliteWarning, listSpaces, listWorkspaces, migrateAll, openDatabase } from "@polvo/db";
 import type { DbConfig, OpenDatabase } from "@polvo/db";
 import {
   createBudgetService,
@@ -44,8 +44,17 @@ import type {
   IsolationProbes,
   OrchestrationConfig,
 } from "@polvo/engine";
-import { Budget, BundledAgents, FastModel, PluginFailures, Redact, createKernel } from "@polvo/kernel";
-import type { Kernel, Plugin } from "@polvo/kernel";
+import {
+  Budget,
+  BundledAgents,
+  FastModel,
+  PluginFailures,
+  Redact,
+  ScorecardEvidenceSource,
+  createKernel,
+  evalSourceKey,
+} from "@polvo/kernel";
+import type { Kernel, Plugin, SpaceRef } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, createLocalLauncher } from "@polvo/kernel/harness";
 import {
   createDbPagesRepo,
@@ -59,8 +68,8 @@ import {
 import type { PagesServer, PagesService } from "@polvo/pages";
 import { createAssist, createRouter, createStreamChat } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
-import { prereleaseOf } from "@polvo/shared";
-import { createWorkspaces } from "@polvo/workspaces";
+import { evalRubricsFor, prereleaseOf } from "@polvo/shared";
+import { createWorkspaces, parseGithubRemote } from "@polvo/workspaces";
 import type { DestinationStream, Logger } from "pino";
 
 import { createApp, createVoiceApp } from "./app.js";
@@ -85,6 +94,8 @@ import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createLogStore } from "./diagnostics/log-store.js";
 import { createUpdateHistory } from "./diagnostics/update-history.js";
+import { createScorecard } from "./scorecard/index.js";
+import { createDiagnosticsExtension } from "./diagnostics/index.js";
 import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
@@ -94,6 +105,8 @@ import { createHostNotifier } from "./push/index.js";
 import type { PushSender } from "./push/index.js";
 import { startSandcrab } from "./sandcrab.js";
 import type { SandcrabRuns, StartSandcrabOptions } from "./sandcrab.js";
+import { createEvals } from "./evals/service.js";
+import { mirrorGit } from "./evals/static.js";
 import { spaceRefOf } from "./spaces.js";
 import { readStatus, STATUS_DIR } from "./updates.js";
 import { webKeys } from "./web-keys.js";
@@ -192,7 +205,7 @@ export function sidePorts(env: Env): SidePorts {
   return ports;
 }
 
-const API_VERSION = "0.5.1";
+const API_VERSION = "0.5.2";
 
 /**
  * The version /health and /api/about report: the one given (tests), else the one the image was
@@ -480,6 +493,30 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     onPull: (space, sessionId, change) => orchestration.linkPull(space, sessionId, change),
   });
   kernel.services.provide(WorkWatcherService, work);
+  const runtimeSpaces = engine.internals.spaces;
+  const findMirror = async (space: SpaceRef, repo: string) => {
+    const runtime = runtimeSpaces.get(space.id);
+    if (!runtime) return null;
+    const folder = (await listWorkspaces(space)).find(({ remoteUrl, status }) => {
+      const remote = remoteUrl ? parseGithubRemote(remoteUrl) : null;
+      return status === "ready" && remote && `${remote.owner}/${remote.repo}`.toLowerCase() === repo;
+    });
+    return folder ? mirrorGit(runtimeSpaces.paths(runtime).mirror(folder.id)) : null;
+  };
+  const evals = createEvals({
+    source: (id) => kernel.services.maybe(evalSourceKey(id)) ?? null,
+    mirror: findMirror,
+    redactor,
+  });
+  const evalsClosing = new AbortController();
+  const evalEvents = kernel.events.on("evals.subject.ready", async ({ spaceId, source, ref, kind }) => {
+    const space = await getSpace(spaceId);
+    if (!space) return;
+    for (const rubric of evalRubricsFor(kind)) {
+      if (evalsClosing.signal.aborted) return;
+      await evals.score(spaceRefOf(space), { rubricId: rubric.id, source, ref }, { automatic: true, signal: evalsClosing.signal });
+    }
+  });
   engine.provide();
   // `engine.provide()` may or may not register these (a parallel step adds Budget): never twice.
   if (!kernel.services.maybe(Budget)) kernel.services.provide(Budget, budget);
@@ -517,14 +554,17 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     }),
     ...(opts.extraPlugins ?? []),
   ]);
-  const { mcpUrl } = await engine.start();
-  work.start();
-
   const auth = createAuth(config);
   const spaces = createSpaceOpener({ config, kernel, engine, automations, log });
   // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
   const push = createHostNotifier({ vapid: config.vapid ?? null, events: kernel.events, engine, log, sender: opts.pushSender });
+  const scorecard = createScorecard({
+    evidence: (space, candidates, options) =>
+      kernel.services.maybe(ScorecardEvidenceSource)?.read(space, candidates, options) ??
+      Promise.resolve({ reads: 0, results: candidates.map(() => ({ status: "unavailable" })) }),
+  });
   const deps: ApiDeps = {
+    scorecard,
     changeProposals,
     config,
     log,
@@ -539,6 +579,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     automations,
     pages: { service: pages, live: { secret: pagesLiveSecret, baseUrl: pagesBase } },
     catalog,
+    evals,
     assist: createAssist({ ...routerCfg, redact }),
     redactor,
     spaces: { open: spaces.open, close: spaces.close, degraded: spaces.degraded },
@@ -552,6 +593,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);
+  engine.extend(createDiagnosticsExtension({ ...deps, logStore }, startedAt));
+  const { mcpUrl } = await engine.start();
+  work.start();
 
   // Every active space, recovered, then the scheduler. One space that cannot open is kept degraded.
   const active = (await listSpaces()).map(spaceRefOf);
@@ -657,8 +701,10 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
         const voiceClosing = voiceApp ? voiceApp.close() : Promise.resolve();
         voiceApp?.server.closeAllConnections();
         const opsClosing = opsSocket ? opsSocket.close() : Promise.resolve();
+        evalsClosing.abort();
         await automations.stop();
         // No report is delivered while the engine shuts down: the next start delivers it.
+        await evalEvents.dispose();
         orchestration.dispose();
         await work.stop();
         await engine.shutdown();

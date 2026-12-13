@@ -129,6 +129,7 @@ const agentFields = {
    * refused for a harness that cannot (Cursor).
    */
   autonomy: z.boolean(),
+  canReadDiagnostics: z.boolean(),
   /**
    * Character style id, kept as saved; the app no longer writes one. Null, `polvo`, the removed
    * `dither` or an unknown id: drawn as `silhouette`.
@@ -161,6 +162,7 @@ export const agentInputSchema = z.object({
   weeklyLimitUsd: agentFields.weeklyLimitUsd.default(null),
   canLead: agentFields.canLead.optional(),
   autonomy: agentFields.autonomy.optional(),
+  canReadDiagnostics: agentFields.canReadDiagnostics.optional(),
   characterStyle: agentFields.characterStyle.default(null),
   characterLook: agentFields.characterLook.default(null),
   voiceId: agentFields.voiceId.default(null),
@@ -201,6 +203,7 @@ export const agentSchema = z.object({
   canLead: z.boolean().default(false),
   /** Work without asking. Optional in the type, like `canLead`; the API sends it. */
   autonomy: z.boolean().default(false),
+  canReadDiagnostics: z.boolean().default(false),
   // Character and voice (null: the `silhouette` style, the look from the seed, the default voice;
   // `polvo`, `dither` or an unknown style is drawn as `silhouette` too, its look unread).
   // Optional so rows built before them type-check; the API always sends them.
@@ -218,9 +221,10 @@ export const agentSchema = z.object({
   createdAt: isoDate,
   updatedAt: isoDate,
 });
-export type AgentDto = Omit<z.infer<typeof agentSchema>, "canLead" | "autonomy"> & {
+export type AgentDto = Omit<z.infer<typeof agentSchema>, "canLead" | "autonomy" | "canReadDiagnostics"> & {
   canLead?: boolean | undefined;
   autonomy?: boolean | undefined;
+  canReadDiagnostics?: boolean | undefined;
 };
 /** What the API serves: every field present. */
 export type AgentDtoOutput = z.infer<typeof agentSchema>;
@@ -298,6 +302,8 @@ export type AgentProgramOption = z.infer<typeof agentProgramOption>;
 
 /** `GET /agent-editor/options`. */
 export const agentEditorOptions = z.object({
+  /** Whether the signed-in person can change diagnostics access for agents in this space. */
+  canManageDiagnostics: z.boolean().optional(),
   tools: z.array(agentToolOption),
   programs: z.array(agentProgramOption).default([]),
   /**

@@ -21,6 +21,7 @@ GET /api/agents/:id private space -
 GET /api/agents/:id/memory private space -
 GET /api/agents/:id/profile private space -
 GET /api/agents/:id/prompt-versions private space -
+GET /api/agents/:id/scorecard private space -
 GET /api/agents/:id/skills private space -
 GET /api/agents/:id/threads private space -
 GET /api/approvals private space -
@@ -43,6 +44,7 @@ GET /api/change-proposals private space -
 GET /api/change-proposals/:id private space -
 GET /api/credentials private space -
 GET /api/dictation private space -
+GET /api/evals/:rubric/:source/:subjectRef private space -
 GET /api/harnesses private space -
 GET /api/instance/capacity private no-space -
 GET /api/instance/isolation private no-space -
@@ -73,6 +75,7 @@ GET /api/proposals private space -
 GET /api/proposals/:id private space -
 GET /api/proposals/:id/diff private space -
 GET /api/push private no-space -
+GET /api/quality/prs/:owner/:repo/:number private space -
 GET /api/review private space -
 GET /api/runs/:id private space -
 GET /api/runs/:id/egress private space -
@@ -147,6 +150,8 @@ POST /api/children/:id/merge private space -
 POST /api/children/:id/stop private space -
 POST /api/credentials private space -
 POST /api/dictation private space -
+POST /api/evals/:rubric/:source/:subjectRef/score private space -
+POST /api/evals/:rubric/:source/:subjectRef/static private space -
 POST /api/instance/update private no-space -
 POST /api/market/:id/install private space -
 POST /api/market/:id/undo private space -
@@ -180,6 +185,8 @@ POST /api/push/presence private no-space -
 POST /api/push/subscriptions private no-space -
 POST /api/push/test private no-space -
 POST /api/push/unsubscribe private no-space -
+POST /api/quality/prs/:owner/:repo/:number/score private space -
+POST /api/quality/prs/:owner/:repo/:number/static private space -
 POST /api/review/:id/decision private space -
 POST /api/runs/:id/approvals/:approvalId private space -
 POST /api/runs/:id/cancel private space -

@@ -28,8 +28,8 @@ export type QueueFilter = "blocking" | "approvals" | "merges" | "pull_requests" 
 const FILTER_KINDS: Record<Exclude<QueueFilter, "blocking">, readonly QueueKind[]> = {
   approvals: ["approval"],
   changes: ["change"],
-  merges: ["merge", "ready_child"],
-  pull_requests: ["proposal", "child_pr", "pr_tick"],
+  merges: ["merge"],
+  pull_requests: ["proposal", "pr_tick"],
   github: ["github"],
 };
 

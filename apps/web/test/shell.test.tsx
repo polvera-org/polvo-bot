@@ -235,7 +235,6 @@ describe("shell: the chat list", () => {
       };
       for (const e of queue.entries) {
         if (e.from.label === "Lesson Writer") continue;
-        const close = e.kind === "ready_child" || e.kind === "child_pr";
         // An approval names the commit and text the owner saw.
         const seen =
           e.kind === "proposal"
@@ -251,21 +250,19 @@ describe("shell: the chat list", () => {
               ? [`/review/${e.sourceId}/decision`, { decision: "reject" }]
               : e.kind === "pr_tick"
                 ? [`/review/${e.sourceId}/decision`, { decision: "done" }]
-                : close
-                  ? [`/children/${e.sourceId}/stop`, { discard: true }]
-                  : e.kind === "proposal"
-                    ? [
-                        `/proposals/${e.sourceId}/decision`,
-                        // An open pull request's new commits are sent; anything else is rejected.
-                        e.actions.includes("reject")
-                          ? { decision: "reject" }
-                          : {
-                              decision: "approve",
-                              tipSha: seen?.tipSha,
-                              textVersion: seen?.textVersion,
-                            },
-                      ]
-                    : [null, null];
+                : e.kind === "proposal"
+                  ? [
+                      `/proposals/${e.sourceId}/decision`,
+                      // An open pull request's new commits are sent; anything else is rejected.
+                      e.actions.includes("reject")
+                        ? { decision: "reject" }
+                        : {
+                            decision: "approve",
+                            tipSha: seen?.tipSha,
+                            textVersion: seen?.textVersion,
+                          },
+                    ]
+                  : [null, null];
         if (to)
           await server.fetch(`/api${to}`, { method: "POST", headers, body: JSON.stringify(body) });
       }

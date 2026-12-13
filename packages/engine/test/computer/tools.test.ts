@@ -67,6 +67,7 @@ describe("the tool proxy filters by the run's tier", () => {
   const log = createMemoryLogger();
   const scopes = new ScopeRegistry();
   const invoked: string[] = [];
+  const refusals: { runId: string; reason: string }[] = [];
   let proxy: ToolProxy;
   let url: string;
 
@@ -92,15 +93,26 @@ describe("the tool proxy filters by the run's tier", () => {
       port: 0,
       scopes,
       tools: {
-        offered: () => ["github_comment", "github_label", "github_list_prs", "slack_post"].map(appTool),
+        offered: () =>
+          ["github_comment", "github_label", "github_list_prs", "slack_post"].map(appTool),
         invokeForRun: (_scope: RunScope, call: { tool: string }) => {
           invoked.push(call.tool);
           return Promise.resolve({ status: "ok", output: null, text: "ok", costMicrousd: 0 });
         },
       },
       extensions: {
-        hostTools: () =>
-          ["git_status", "propose_pull_request", "list_pull_requests", "spawn"].map(hostTool),
+        hostTools: () => [
+          ...["git_status", "propose_pull_request", "list_pull_requests", "spawn"].map(hostTool),
+          {
+            ...hostTool("diagnostics_example"),
+            input: z.object({ limit: z.number() }),
+            available: (scope: RunScope) => !scope.computer,
+            onRefused: (scope: RunScope, reason: string) => {
+              refusals.push({ runId: scope.runId, reason });
+              if (reason === "unavailable") throw new Error("observer unavailable");
+            },
+          },
+        ],
       },
       redactor: {
         redactError: (e: unknown) => String(e),
@@ -122,6 +134,7 @@ describe("the tool proxy filters by the run's tier", () => {
       runId: `run-${Math.random()}`,
       grants: { tools: [], credentials: [] },
       permissionTool: false,
+      holdMs: 1000,
       autonomous: computer?.box === true,
       computer,
       log: { append: () => undefined },
@@ -183,5 +196,26 @@ describe("the tool proxy filters by the run's tier", () => {
       });
     }
     expect(invoked).toEqual([]);
+  });
+
+  it("observes only dispatch refusals and denies even when the observer fails", async () => {
+    const disabled = scopeOf({ box: true, credential: true });
+    const enabled = scopeOf(null);
+    expect(await names(disabled)).not.toContain("diagnostics_example");
+    expect(await names(enabled)).toContain("diagnostics_example");
+    expect(refusals).toEqual([]);
+    for (const token of [disabled, enabled]) {
+      const reply = await rpc(token, "tools/call", {
+        name: "diagnostics_example",
+        arguments: { limit: "invalid", runId: "forged" },
+      });
+      expect(reply.result).toMatchObject({ isError: true });
+      expect(JSON.stringify(reply)).not.toContain("observer unavailable");
+    }
+    expect(invoked).toEqual([]);
+    expect(refusals).toEqual([
+      { runId: scopes.byToken(disabled)!.runId, reason: "unavailable" },
+      { runId: scopes.byToken(enabled)!.runId, reason: "invalid_input" },
+    ]);
   });
 });

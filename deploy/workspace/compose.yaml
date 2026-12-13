@@ -60,9 +60,11 @@ services:
       POLVO_PAGES_PORT: "4430"
       # The voice listener, started only with POLVO_VOICE_URL; compose.voice.yaml publishes it.
       POLVO_VOICE_PORT: "4440"
-      # users here; compose.sandcrab.yaml lets .env choose users or sandcrab. The API refuses none
-      # inside the container (the unsafe option is for the by-hand host path only;
-      # apps/api/src/config.ts).
+      # The internal test/dev value (#572), for runs of this file without compose.sandcrab.yaml:
+      # CI's image smoke, the isolation suite, the development stack. It is not a mode for
+      # installs: every install adds compose.sandcrab.yaml, which sets sandcrab. The API refuses
+      # none inside the container (the unsafe option is for the by-hand host path only;
+      # apps/api/src/config/isolation.ts).
       POLVO_ISOLATION: users
       # Requests through a published port come from the bridge gateway (spike S5), so that is the
       # proxy whose X-Forwarded-For counts. Never loopback: the API refuses it in the container.

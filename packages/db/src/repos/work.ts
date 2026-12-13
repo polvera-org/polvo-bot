@@ -1,6 +1,6 @@
 import { bool, ts } from "../codec.js";
 import type { Db } from "../db.js";
-import { sql } from "../sql.js";
+import { sql, type Sql } from "../sql.js";
 import { ACTIVE_RUN_STATES } from "../types.js";
 import {
   at,
@@ -144,6 +144,91 @@ export async function listSessionWork(db: Db, sessionIds: string[]): Promise<Ses
         ORDER BY created_at, workspace_id`,
   );
   return rows.map(toWork);
+}
+
+/** Local evidence only. GitHub must confirm the merge and the head repository and ref. */
+export interface ScorecardObservation {
+  sessionId: string;
+  threadId: string | null;
+  /** A routine without an agent can supply evidence but cannot receive builder credit. */
+  agentId: string | null;
+  workspaceId: string;
+  remoteUrl: string | null;
+  branch: string | null;
+  baseSha: string | null;
+  remoteBranch: string | null;
+  prNumber: number;
+  prUrl: string;
+  seenAt: Date;
+  childId: string | null;
+  /** The fix PR named at child launch, which does not establish contribution. */
+  childPrNumber: number | null;
+  childCreatedAt: Date | null;
+}
+
+const SCORECARD_OBSERVATION_LIMIT = 500;
+
+/**
+ * Keep every observation within the bound, including competing observations from other agents.
+ * These are latest watcher observations, which can be replaced or disappear. Poll time is not
+ * merge time, so keep older observations and stale PR states within the bound.
+ * A truncated result cannot prove uniqueness: a conflicting observation could be beyond the cap.
+ */
+export async function listScorecardObservations(
+  db: Db,
+  limit = SCORECARD_OBSERVATION_LIMIT,
+): Promise<{ rows: ScorecardObservation[]; truncated: boolean }> {
+  const size = Number.isSafeInteger(limit)
+    ? Math.max(1, Math.min(limit, SCORECARD_OBSERVATION_LIMIT))
+    : SCORECARD_OBSERVATION_LIMIT;
+  const rows = await scorecardObservations(db, sql``, sql`LIMIT ${size + 1}`);
+  return { rows: rows.slice(0, size), truncated: rows.length > size };
+}
+
+/** Load every observation for the selected base PR keys, including older competitors. */
+export async function listScorecardObservationsForPrs(
+  db: Db,
+  keys: readonly { repo: string; number: number }[],
+): Promise<ScorecardObservation[]> {
+  if (!keys.length) return [];
+  const matches = keys.map(({ repo, number }) =>
+    sql`(w.pr_number = ${number} AND lower(w.pr_url) = ${`https://github.com/${repo.toLowerCase()}/pull/${number}`})`,
+  );
+  return scorecardObservations(db, sql`AND (${sql.join(matches, sql` OR `)})`, sql``);
+}
+
+async function scorecardObservations(db: Db, filter: Sql, limit: Sql): Promise<ScorecardObservation[]> {
+  const rows = await db.all(sql`
+    SELECT w.session_id, w.workspace_id, w.remote_branch, w.pr_number, w.pr_url, w.seen_at,
+           s.thread_id, s.agent_id, ws.remote_url,
+           CASE WHEN s.workspace_id = w.workspace_id THEN s.branch ELSE extra.branch END AS branch,
+           CASE WHEN s.workspace_id = w.workspace_id THEN s.base_sha ELSE extra.base_sha END AS base_sha,
+           c.id AS child_id, c.pr_number AS child_pr_number, c.created_at AS child_created_at
+      FROM session_work w
+      JOIN sessions s ON s.id = w.session_id
+      JOIN workspaces ws ON ws.id = w.workspace_id
+      LEFT JOIN session_workspaces extra
+        ON extra.session_id = w.session_id AND extra.workspace_id = w.workspace_id
+      LEFT JOIN children c ON c.child_thread_id = s.thread_id
+      WHERE w.pr_number > 0 AND w.pr_url IS NOT NULL AND w.seen_at IS NOT NULL ${filter}
+      ORDER BY w.seen_at DESC, w.session_id, w.workspace_id
+      ${limit}`);
+  return rows.map((r) => ({
+    sessionId: r.session_id as string,
+    threadId: strN(r.thread_id),
+    agentId: strN(r.agent_id),
+    workspaceId: r.workspace_id as string,
+    remoteUrl: strN(r.remote_url),
+    branch: strN(r.branch),
+    baseSha: strN(r.base_sha),
+    remoteBranch: strN(r.remote_branch),
+    prNumber: num(r.pr_number),
+    prUrl: r.pr_url as string,
+    seenAt: at(r.seen_at),
+    childId: strN(r.child_id),
+    childPrNumber: numN(r.child_pr_number),
+    childCreatedAt: atN(r.child_created_at),
+  }));
 }
 
 /**

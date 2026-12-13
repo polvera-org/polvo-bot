@@ -16,12 +16,14 @@ Everything below depends on `POLVO_ISOLATION`:
   The API refuses it unless `POLVO_UNSAFE_NO_ISOLATION=1` is set, and always inside the workspace
   container. [dev.md](dev.md#without-the-container-unsafe) says plainly what this does and does
   not protect.
-- **`users` (a deployed host, and the development stack).** Each space's agents run as their own OS user from
+- **`users` (an install made as a normal user, and the test and development stacks).** Not a mode
+  a server install can pick (#572): a server install runs `sandcrab`, and polvo refuses `users`
+  in its `.env`; the API logs a warning when it runs on it. Each space's agents run as their own OS user from
   `POLVO_AGENT_POOL`, network access goes through the egress proxy, and repository code (fix
   checks) runs as separate slot users from `POLVO_UNTRUSTED_POOL`. The setup is the
   workspace container, [deploy/workspace](../deploy/workspace/README.md). Its users-mode paths are
   covered by tests that are skipped on macOS; check that README for what has been run on Linux.
-- **`sandcrab` (opt-in, a Linux host with a Sandcrab server).** Everything `users` is, plus one
+- **`sandcrab` (the default; every server install).** Everything `users` is, plus one
   wall: each harness run starts in a Sandcrab sandbox of its own that holds only the run's
   folders. Every other process polvo starts stays where it is under `users`.
   [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run) says what that gives and what it
@@ -516,8 +518,8 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
 
 1. **The instance switch:** `POLVO_COMPUTER=on` in `polvo.env`. Only `on` counts; unset, empty,
    `off` or a typo leave it off.
-2. **Isolation `users`.** Never in development mode (`POLVO_ISOLATION=none`). `sandcrab` counts
-   as `users` here. A trusted Sandcrab run also skips the checks that read a command's text, and
+2. **The pool walls.** Never in development mode (`POLVO_ISOLATION=none`). `sandcrab` and the
+   internal `users` value both have them. A trusted Sandcrab run also skips the checks that read a command's text, and
    only when it is autonomous, not untrusted, not a summary, not read-only, and has at most three
    extra folders. That skip has not been tried in a live sandbox.
 3. **Not an untrusted run** (GitHub reviews and fixes) and not a short ask (a summary, a writeup,
@@ -905,7 +907,7 @@ to an agent in any mode.
 container, and polvo's data in host folders at the same path
 ([deploy/workspace, "Same path for Sandcrab"](../deploy/workspace/README.md#same-path-for-sandcrab)).
 A server install made by `install.sh` ([install.md](install.md#the-sandbox)) keeps its data that
-way, and `polvo sandbox on` sets up the rest: Sandcrab's release 0.1.0 (x86_64 Linux, glibc 2.39
+way, and `polvo sandbox on` sets up the rest: Sandcrab's release 0.4.1 (x86_64 Linux, glibc 2.39
 or newer), installed only when the archive's sha256 is the one the release pins
 (`deploy/sandcrab/sandcrab.pin`, stamped into the release's `install.sh`, one of the files the
 release's signature covers), and the sandbox image
@@ -971,8 +973,9 @@ card for a file-tool write there.
   `POLVO_SANDCRAB_OWNER`) and leaves others alone; the chat shows "The app restarted while this
   run was active".
 - The server's journal does not record a run's environment, which carries the run's proxy tokens.
-- Back to `users` is one line in `.env` and a restart; tried both ways. On a server install,
-  `polvo sandbox off` does that and checks the walls (tried with stubs only).
+- There is no way back to `users` on a server install: `polvo sandbox off` is refused, and a
+  `sandbox on` or re-pin that fails leaves `POLVO_ISOLATION` and `polvo.env` as they were and
+  stops polvo when it had been switched (tried with stubs only).
 
 **What it does not give:**
 
@@ -996,10 +999,9 @@ card for a file-tool write there.
   other's sandboxes.
 - **Disk.** Docker does not enforce a sandbox's disk size, so a run can fill the disk, as it can
   through its folders under `users`.
-- **A failed re-pin is not a stop.** When an upgrade or a rollback cannot bring Sandcrab and the
-  template to the new pins, polvo finishes on `users`, warns, and the upgrade exits 0. The walls
-  of `users` still hold and are checked, but the sandbox is off until `polvo sandbox on`:
-  `polvo sandbox status` says which.
+- **A failed re-pin stops.** When an upgrade cannot bring Sandcrab and the template to the new
+  pins, it goes back to the previous version (exit 12); when a rollback or a repin cannot, polvo
+  is stopped until `polvo sandbox on`. It never carries on without the sandbox.
 - **Not tested:** a host reboot (the start order of Docker, the Sandcrab server and polvo);
   Postgres with the same-path overlay; the server install and `polvo sandbox` on a real server
   (only with stubs so far); a computer run in a sandbox. `polvo restore` of a SQLite backup is broken on
@@ -1405,7 +1407,8 @@ on your ElevenLabs account.
 
 - **Sandcrab sandboxes, one per harness run** (2026-11-27, a real server, Claude Code, Codex,
   Cursor and Antigravity). What a sandbox holds and refuses, the start's refusals, a server and a
-  polvo restart during a run, and the switch back to `users`:
+  polvo restart during a run, and the switch back to `users` (no longer offered on a server
+  install, #572):
   [Sandcrab sandboxes](#sandcrab-sandboxes-one-per-harness-run).
 - **Work without asking, end to end** (2026-11-23, homelab, image `9188ee3ffa3f` and earlier `7ecd5bc35fea`). The owner turned on Work without asking on a Claude Code agent with `POLVO_COMPUTER=on`. The run got the computer (the four computer self-test lines passed), edited a file, committed, pushed `polvo/fix-tab-size-on-hover` with real `git` through the credential broker and opened pull request #15 with `gh`. With the setting off, the same request fell back to a pull request proposal, as designed.
 

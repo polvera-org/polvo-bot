@@ -52,6 +52,7 @@ export {
   GitHubControl,
   GitHubLookup,
   GitHubOff,
+  GithubError,
   GitHubWork,
   NoToken,
   isGithubError,

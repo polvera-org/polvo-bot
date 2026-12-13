@@ -2,15 +2,17 @@
 // static musl archives Sandcrab publishes with each release, which run on any Linux (Polvo's
 // container is Debian bookworm, glibc 2.36; Sandcrab's glibc builds need 2.39).
 //
-// Where the values came from: polvera-org/sandcrab release v0.3.0, published 2026-12-07. Both
-// archives were downloaded on 2026-12-07 and hashed here; each digest equals the release's own
-// `<archive>.sha256`, its `SHA256SUMS` and GitHub's asset digest. Neither file is read at install
-// time: the pin is checked against what this file records, once, when the build was pinned.
+// Where the values came from: polvera-org/sandcrab release v0.4.1, published 2026-12-13. Both
+// archives were downloaded on 2026-12-13 and hashed here; each digest equals the release's
+// `SHA256SUMS` and GitHub's asset digest. Neither file is read at install time: the pin is checked
+// against what this file records, once, when the build was pinned.
 //
-// Each archive holds `crabagent-<version>-<triple>/{crabagent,LICENSE}`. The binary's own SHA-256
-// is recorded too, checked after unpacking. x64 was run on 2026-12-07: static-pie, `crabagent
-// --version` prints `crabagent 0.3.0`, and `crabagent acp --host-sandbox` answered an ACP
-// `initialize`. arm64 is checked by digest only (no arm64 machine to run it on).
+// 0.4.0 renamed the agent to `sandcrab-agent`; 0.4.x still publishes the `crabagent-*` archives,
+// and their binary is the same program under its old name (`--version` says `crabagent <version>`,
+// the `CRABAGENT_*` variables still work). Each archive holds
+// `crabagent-<version>-<triple>/{crabagent,LICENSE}`. The binary's own SHA-256 is recorded too,
+// checked after unpacking. Neither binary was run when 0.4.1 was pinned: x64 is static-pie,
+// arm64 static, both checked by digest only.
 
 export interface CrabagentPin {
   version: string;
@@ -21,13 +23,13 @@ export interface CrabagentPin {
 }
 
 export const CRABAGENT_CLI_PIN: CrabagentPin = {
-  version: "0.3.0",
+  version: "0.4.1",
   sha256: {
-    arm64: "3113b956b5488e7f79999afc7b32dd187718b271f9a401b6235c1e5bfd4b1696",
-    x64: "260fdea1d2aff58749323c6d59f8c28ca2b94c542468b06d9ddbf5ef521bd92f",
+    arm64: "532e05210197454d58c74110319005fbc43ca41fea8e9c5daee73da00d60230d",
+    x64: "9e3259609c518569d732d56e29696cda572fd5a4190b606c444f1fa9c42c390d",
   },
   binarySha256: {
-    arm64: "2d10cb28283d5a7b153891ae1631f831faca253fd7336fba1622c1989a2fc4db",
-    x64: "7dbb10b3d7631a704a74881ab3a375c746e02e09703983506ddd75e8ce54c91e",
+    arm64: "95908cda02235957daf6bcba53c1d31a882189784558cde8dee31a6f2f0a8f67",
+    x64: "1d8dc9fd38f3aaa6f2412c9d54497d1146541415dc33ee7b2e10ca48a0a5b429",
   },
 };

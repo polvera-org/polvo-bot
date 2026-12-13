@@ -43,6 +43,7 @@ export interface Agent {
   pausedAt: Date | null;
   canLead: boolean;
   autonomy: boolean;
+  canReadDiagnostics: boolean;
   /**
    * Character style id, kept as saved; the app no longer writes one. Null, `polvo`, the removed
    * `dither` or an unknown id: drawn as `silhouette`.
@@ -79,6 +80,7 @@ export interface AgentCreate {
   canLead?: boolean;
   /** Work without asking. Written by the owner's agent routes only (audited), never by a bundle. */
   autonomy?: boolean;
+  canReadDiagnostics?: boolean;
   characterStyle?: string | null;
   characterLook?: CharacterLook | null;
   voiceId?: string | null;
@@ -121,6 +123,7 @@ export const toAgent = (r: Raw, d: Dialect): Agent => ({
   pausedAt: atN(r.paused_at),
   canLead: flag(r.can_lead),
   autonomy: flag(r.autonomy),
+  canReadDiagnostics: flag(r.can_read_diagnostics),
   characterStyle: strN(r.character_style),
   characterLook: look.dec(r.character_look, d),
   voiceId: strN(r.voice_id),
@@ -152,6 +155,7 @@ function agentColumns(db: Db, a: AgentPatch): Raw {
     week_cap_microusd: a.weekCapMicrousd,
     can_lead: b(a.canLead),
     autonomy: b(a.autonomy),
+    can_read_diagnostics: b(a.canReadDiagnostics),
     character_style: a.characterStyle,
     character_look: a.characterLook === undefined ? undefined : look.enc(a.characterLook, db.kind),
     voice_id: a.voiceId,
