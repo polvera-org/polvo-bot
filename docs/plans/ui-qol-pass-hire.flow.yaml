@@ -50,7 +50,7 @@ steps:
       is a function that takes the validated input and an optional transaction. The route calls it
       and behaves exactly as before: the existing agents contract test passes with no edits.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/agents.test.ts"
-    status: pending
+    status: done
 
   - id: H-3
     phase: implement
@@ -96,7 +96,7 @@ steps:
       not leads do not see it. The guide test covers the new text and that a non-lead's tool list
       lacks it. Read docs/patterns.md "Add an MCP tool" (~277) first.
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: H-5
     phase: implement

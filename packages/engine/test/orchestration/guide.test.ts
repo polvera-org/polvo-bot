@@ -108,11 +108,20 @@ describe("leadGuide", () => {
     expect(guide).toContain('stack: "none"');
   });
 
+  it("tells a lead when to propose a hire, and that the owner decides", () => {
+    expect(guide).toMatch(/\bpropose_hire\b/);
+    expect(guide).toMatch(/the owner asks for an agent, or the work needs a kind of agent your team lacks/);
+    expect(guide).toMatch(/check your current delegates first/);
+    expect(guide).toMatch(/Propose once per need\. Never to split work an existing agent can do\./);
+    expect(guide).toMatch(/The owner decides\./);
+    expect(guide).toMatch(/answer with a revision, propose_hire again with supersedesId/);
+  });
+
   it("stays tight", () => {
-    // 975 until #270 condensed it to about 655: every line a tool's own description already says
+    // 975 until #270 condensed it to about 655 (740 with the hiring rules, #177): every line a tool's own description already says
     // was cut, every rule kept (the tests above pin them). Never move a rule into lead.md: the
     // guide goes to any main agent (#240), custom ones too.
-    expect(words(guide)).toBeLessThan(670);
+    expect(words(guide)).toBeLessThan(740);
   });
 });
 
