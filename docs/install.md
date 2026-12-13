@@ -272,11 +272,12 @@ Running the command again finds the install in `/opt/polvo`:
   count as older than their release: `0.2.0-rc.1` < `0.2.0-rc.2` < `0.2.0`.
 - **With `--public-url`, `--pages-url` or `--sandbox`:** it lists what changes, asks `Go ahead?
   [Y/n]`, applies it, restarts and checks. A new `--public-url` without `--pages-url` takes the
-  pages address worked out from it. `--sandbox no` leaves the Sandcrab service installed.
-- **After a stop half-way** (Ctrl-C, a lost SSH session): run it again. Each step checks what is
-  already there. If the stop came after the settings were written, the second run is a repair
-  and does not ask about the sandbox again: where the server supports it, its end says the sandbox
-  is off in one line. Turn it on with `sudo polvo sandbox on` if you wanted it.
+  pages address worked out from it. `--sandbox no` is refused before any change: a server install
+  has no mode without the sandbox.
+- **After a stop half-way** (Ctrl-C, a lost SSH session, a kill): run it again; it is needed. Each
+  step checks what is already there. A stop after Polvo's first start but before the sandbox was on
+  stops Polvo too, which stays stopped until the second run (or `sudo polvo sandbox on`) turns the
+  sandbox on: a server install never runs without it.
 
 ## Reverse proxy and TLS
 
@@ -511,9 +512,9 @@ to go back to.
 The sandbox could not be turned on: <the step and why>. POLVO_ISOLATION and polvo.env are as they were; Polvo was stopped, as it does not run without a working sandbox. Fix that and run: sudo polvo sandbox on
 ```
 
-When Polvo had not been touched yet (the download or Sandcrab's own check failed), the sentence
-ends `POLVO_ISOLATION and polvo.env are as they were. Fix that and run: sudo polvo sandbox on`
-and Polvo runs as it did. If stopping Polvo fails, the sentence says so and the exit is 1.
+When Polvo already ran on the sandbox and had not been touched yet (the download or Sandcrab's
+own check failed), the sentence ends `POLVO_ISOLATION and polvo.env are as they were. Fix that
+and run: sudo polvo sandbox on` and Polvo runs as it did. Not on the sandbox yet, it is stopped. If stopping Polvo fails, the sentence says so and the exit is 1.
 
 `polvo start`, `restart`, `upgrade` and `rollback` refuse a server install whose `.env` says
 `POLVO_ISOLATION=users` (the value the installer starts on before the sandbox is on): `Run: sudo

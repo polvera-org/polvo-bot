@@ -124,8 +124,9 @@ sudo bash -s -- --install-runtime=get-docker`, from a script or with no tty):
   to do, and nothing is stopped;
 - from the previous release: install it, then run the new release's install command; it upgrades
   in place (`polvo: upgrade <old> -> <new>`) and `.env` records `POLVO_PREVIOUS_VERSION`;
-- `sudo polvo sandbox off`, `on --yes` (twice), `repin`; a `reboot` with the sandbox on comes back
-  healthy;
+- `sudo polvo sandbox on --yes` (twice), `repin`; `sudo polvo sandbox off` is refused (the
+  container has no mode without the sandbox) and changes nothing; a `reboot` with the sandbox on
+  comes back healthy;
 - `sudo bash /opt/polvo/install.sh --uninstall`, then the install again: a repair back to healthy.
 
 **Refusals**, each with nothing changed:
