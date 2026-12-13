@@ -434,6 +434,11 @@ export function crabagentCompactionCounts(update: Record<string, unknown>): Omit
   return Object.keys(counts).length > 0 ? counts : null;
 }
 
+/** A `failed` `compaction_update` that only says the conversation was too short to compact (`/compact`). */
+export function crabagentNothingToCompact(update: Record<string, unknown>): boolean {
+  return sandcrabOf(update).nothingToCompact === true;
+}
+
 export const STOPPED_AT_REQUESTS = "crabagent stopped this turn at its limit of model requests. Say continue to go on.";
 
 /** Why crabagent ended a turn at one of its own limits (`max_turn_requests`), for the owner. */
@@ -745,6 +750,7 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
     compactionCounts: crabagentCompactionCounts,
+    compactionNothingToCompact: crabagentNothingToCompact,
     stopMessage: crabagentStopMessage,
     classifyError: crabagentClassifyError,
     // crabagent reads AGENTS.md and CLAUDE.md of the session's folders as instructions and

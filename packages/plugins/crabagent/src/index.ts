@@ -28,6 +28,7 @@ export {
   crabagentClassifyError,
   crabagentCompaction,
   crabagentCompactionCounts,
+  crabagentNothingToCompact,
   crabagentStopMessage,
   ANTHROPIC_API_BASE,
   CRABAGENT_BACKENDS,

@@ -40,6 +40,7 @@ import {
   crabagentClassifyError,
   crabagentCompaction,
   crabagentCompactionCounts,
+  crabagentNothingToCompact,
   crabagentCost,
   crabagentUsage,
   crabagentRequestUsage,
@@ -551,6 +552,49 @@ describe("context", () => {
     expect(events.filter((e) => e.kind === "compacted")).toEqual([
       { kind: "compacted", trigger: "auto", preTokens: 110_000, postTokens: 30_000, postTokensEstimated: true },
     ]);
+  });
+
+  it("the frozen wire order (sandcrab host-mode §5.7): in_progress, usage_update with no _meta, completed", async () => {
+    const cu = (status: string, sandcrab: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_4f1c0e9a2b3d4c5e8f7a6b5c4d3e2f10", status, _meta: { sandcrab }, ...extra },
+    });
+    const req = request({
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 140_000, size: 200_000 } },
+        cu("in_progress", { reason: "auto" }),
+        { update: { sessionUpdate: "usage_update", used: 21_000, size: 200_000 } },
+        cu("completed", { reason: "auto", method: "summary", tokensBefore: 150_000, tokensAfter: 21_000 }),
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "context" || e.kind === "compacted")).toEqual([
+      { kind: "context", usedTokens: 140_000, limitTokens: 200_000 },
+      { kind: "context", usedTokens: 21_000, limitTokens: 200_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 21_000, postTokensEstimated: true },
+    ]);
+  });
+
+  it("nothing to compact is a failed update and no error; another failure is a non-fatal error", async () => {
+    expect(crabagentNothingToCompact({ _meta: { sandcrab: { reason: "manual", nothingToCompact: true } } })).toBe(true);
+    expect(crabagentNothingToCompact({ _meta: { sandcrab: { reason: "manual" } } })).toBe(false);
+    const cu = (status: string, sandcrab: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_0", status, _meta: { sandcrab }, ...extra },
+    });
+    const nothing = request({
+      turn: [
+        cu("in_progress", { reason: "manual" }),
+        cu("failed", { reason: "manual", nothingToCompact: true }, { error: "nothing to compact: the conversation is too short to summarise" }),
+        { stop: "end_turn" },
+      ],
+    });
+    const a = await run(nothing);
+    expect(a.events.filter((e) => e.kind === "error" || e.kind === "compacted")).toEqual([]);
+    const failed = request({
+      turn: [cu("in_progress", { reason: "auto" }), cu("failed", { reason: "auto" }, { error: "compaction failed, the conversation is unchanged: x" }), { stop: "end_turn" }],
+    });
+    const b = await run(failed);
+    expect(b.events.filter((e) => e.kind === "error")).toEqual([expect.objectContaining({ kind: "error", fatal: false })]);
   });
 
   it("manual compaction stays off until crabagent runs /compact", () => {
