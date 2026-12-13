@@ -248,8 +248,8 @@ a.link {
 .roster__scroll .polvo-chat-list__title {
   padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-1);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -297,9 +297,11 @@ a.link {
   min-width: 0;
   height: 44px;
   padding: 0 var(--polvo-space-2);
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-heavy);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .space-switch__avatar {
   flex: none;
@@ -368,10 +370,11 @@ a.link {
 }
 .first-space__title {
   margin: 0;
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-display-leading);
-  letter-spacing: var(--polvo-display-tracking);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .first-space > .polvo-form-stack,
 .first-space > form {
@@ -448,7 +451,7 @@ a.link {
   pointer-events: none;
   color: var(--polvo-on-lime);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 /* the place's name, printed beside it under the pointer and on keyboard focus */
 .strip [data-tip]::before {
@@ -460,12 +463,12 @@ a.link {
   width: max-content;
   max-width: 220px;
   padding: 5px 10px;
-  border-radius: 10px;
+  border-radius: var(--polvo-radius-md);
   background: var(--polvo-solid);
   color: var(--polvo-on-solid);
   font-family: var(--polvo-font-sans);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: var(--polvo-weight-semibold);
   line-height: 1.35;
   transform: translateY(-50%);
   opacity: 0;
@@ -482,7 +485,7 @@ a.link {
 .dock-item--needs .polvo-count-badge {
   color: var(--polvo-on-lime);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 
 /* ---- an agent, with a count of its other chats (opened, they are tabs in the top bar) ---- */
@@ -505,7 +508,8 @@ a.link {
   margin: 0;
   padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   line-height: 1.5;
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
@@ -529,6 +533,6 @@ a.link {
   text-decoration-thickness: 2px;
 }
 .slot-meter__link:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }

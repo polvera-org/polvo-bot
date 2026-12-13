@@ -196,7 +196,7 @@ steps:
       no console or page errors, and a selected row under the pointer is legible in both themes.
       The batch's existing tests pass.
     test: "pnpm --filter @polvo/web exec vitest run test/shell.test.tsx test/shell-tabs.test.tsx && pnpm web:screenshot / --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B2
     phase: implement

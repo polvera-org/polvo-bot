@@ -57,7 +57,7 @@
   border-radius: 50%;
   color: var(--polvo-on-lime);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 .tab-mark--failed {
   color: var(--polvo-danger);

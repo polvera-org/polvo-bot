@@ -513,7 +513,7 @@
     --polvo-site-lightbox-bg: rgb(20 22 21 / 0.95);
     --polvo-site-lightbox-fg: #f4f5f3;
 
-    /* type: Figtree for headings and body, DM Mono for labels. Sizes follow the landing. */
+    /* type: Inter Tight for headings, Inter for body, DM Mono for labels. Sizes follow the landing. */
     --polvo-site-font-heading: var(--polvo-font-display);
     --polvo-site-font-body: var(--polvo-font-sans);
     --polvo-site-font-label: var(--polvo-font-mono);
