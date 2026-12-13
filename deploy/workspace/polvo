@@ -515,7 +515,23 @@ start_failed() {
   die "$1"
 }
 
+# A server install (host folders) runs on the sandbox: POLVO_ISOLATION=users in its .env is the
+# internal test/dev value (#572), refused by every command that starts or replaces polvo. Only
+# install.sh's own first start (`polvo start --before-sandbox`, installer-only, not for people)
+# runs on it, before `polvo sandbox on` can make the sandbox. Installs on volumes (not root, or not
+# Linux) have no sandbox and are left as they are.
+refuse_users_on_server() {
+  [ "$(kv_get "$ENV_FILE" POLVO_LAYOUT)" = host-folders ] && [ "$(sb_isolation)" = users ] || return 0
+  die "POLVO_ISOLATION=users in .env is not a mode for a server install (it is an internal test/dev value): agents run in Sandcrab sandboxes here. Run: sudo polvo sandbox on"
+}
+
 cmd_start() {
+  if [ "${1:-}" = --before-sandbox ]; then
+    shift
+  else
+    refuse_users_on_server
+  fi
+  [ $# -eq 0 ] || die "usage: polvo start"
   ensure_runtime
   take_lock
   require_own
@@ -2214,16 +2230,25 @@ load_cfg
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case $cmd in
-  start) cmd_start ;;
+  start) cmd_start "$@" ;;
   stop) cmd_stop ;;
-  restart) cmd_restart ;;
+  restart)
+    refuse_users_on_server
+    cmd_restart
+    ;;
   status) cmd_status ;;
   logs) cmd_logs "$@" ;;
   verify) cmd_verify ;;
   doctor) cmd_doctor ;;
   pull) cmd_pull ;;
-  upgrade) cmd_upgrade "$@" ;;
-  rollback) cmd_rollback ;;
+  upgrade)
+    refuse_users_on_server
+    cmd_upgrade "$@"
+    ;;
+  rollback)
+    refuse_users_on_server
+    cmd_rollback
+    ;;
   backup) cmd_backup "$@" ;;
   restore) cmd_restore "$@" ;;
   uninstall) cmd_uninstall "$@" ;;
