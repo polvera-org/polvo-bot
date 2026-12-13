@@ -484,7 +484,7 @@ export const SILHOUETTE_SHAPE_TABLE: Readonly<Record<SilhouetteShapeId, Silhouet
         [13, 34],
       ]),
     ],
-    face: { x: 33, y: 45, gap: 9, k: 1, safe: [6, 4] },
+    face: { x: 41.5, y: 45, gap: 9, k: 1, safe: [6, 4] },
   },
 };
 

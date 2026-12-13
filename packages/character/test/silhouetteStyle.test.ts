@@ -71,11 +71,11 @@ describe("the silhouette style's looks", () => {
     });
   });
 
-  it("keeps the rose brain upright with its eyes at the front of the profile", () => {
+  it("keeps the rose brain upright with its eyes left of center", () => {
     const brain = silhouetteSpecForSeed("Brain");
     expect(brain).toMatchObject({ shape: "brain", color: "rose", tilt: 0 });
     expect(SILHOUETTE_SHAPE_TABLE[brain.shape].face).toEqual({
-      x: 33,
+      x: 41.5,
       y: 45,
       gap: 9,
       k: 1,
