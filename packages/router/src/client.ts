@@ -19,7 +19,7 @@ export interface ChatRequest {
   schema: Record<string, unknown>;
   provider?: { order: string[]; allow_fallbacks: boolean };
   sessionId?: string;
-  reasoning?: { effort: "low" | "medium" | "high" };
+  reasoning?: { effort: "low" | "medium" | "high" } | { enabled: false };
   temperature?: number | null;
   maxTokens: number;
   timeoutMs: number;
