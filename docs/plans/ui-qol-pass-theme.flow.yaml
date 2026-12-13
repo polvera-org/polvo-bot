@@ -1,0 +1,361 @@
+# ministack execution flow: ui-qol-pass, lane 1 (theme). Branch feat/qol-theme.
+# The landing's palette and design system become the app's. Tokens and components; no layout rework.
+# Plan and the rule table: ui-qol-pass.plan.mdx, "Lane 1: Theme". Field meanings: ui-qol-pass.flow.yaml.
+
+slug: ui-qol-pass-theme
+name: "Theme: the landing's design system across the app"
+summary: >-
+  The app adopts the landing's neutral palette, Inter and Inter Tight, 9px buttons, 12px cards, 1px
+  borders and label tracking. Shadows are not adopted. One written design system replaces the two
+  that disagree. Then every kit component and every route is brought in line, in batches, each
+  checked in light and dark.
+created: "2026-12-13"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: T-0a
+    phase: plan
+    agent: iza
+    tier: opus
+    size: M
+    title: "Write the one design system: rules, token mapping, and the re-toned derived values"
+    depends_on: []
+    artifacts: ["packages/ui/DESIGN-A.md", "docs/design-system.md", "docs/plans/ui-qol-pass-theme.tokens.md"]
+    done_when: >-
+      DESIGN-A.md states the app's rules after the change (palette, type, radius, borders, control
+      heights, labels, focus, no shadows) and no longer contradicts docs/landing-design-system.html
+      except on shadows, which it says outright. ui-qol-pass-theme.tokens.md is a table of every
+      token in packages/ui/src/theme/tokens.css whose value changes: name, old light, new light,
+      old dark, new dark, and for each derived value (border-strong, solid-hover, solid-active,
+      text-muted, text-subtle, hover and active overlays, scrim, shadow-color, map-attribution-bg,
+      map-marker-shadow, site-lightbox-*) the contrast ratio it must meet and against which
+      surface. It also lists the new font tokens, the radius tokens (button 9px, card 12px, and
+      what fields, menus and sheets become) and the border width. Steps T-1 to T-3 can be done from
+      this file without a design judgement.
+    test: "none (documents)"
+    status: pending
+
+  - id: T-0b
+    phase: plan
+    agent: ayan
+    tier: savant
+    size: S
+    title: "Make the screenshot tool work here and take the 'before' set"
+    depends_on: []
+    artifacts: []
+    done_when: >-
+      pnpm web:screenshot runs on this machine (workspace packages built, agent-browser on PATH).
+      A 'before' set exists for one route per batch in the plan's table, light and dark, 1280 and
+      390, copied to a folder outside the repository and named in the report. The report lists the
+      mock ids that work for dynamic routes (a chat, an agent, a skill, an automation, a page, a
+      plugin).
+    test: "pnpm web:screenshot / --widths 1280,390"
+    status: pending
+
+  - id: T-1
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Palette: promote the neutral values to the defaults, re-tone the derived values, delete .polvo-home"
+    depends_on: ["T-0a"]
+    artifacts: ["packages/ui/src/theme/tokens.css", "packages/ui/test/contrast.test.ts", "packages/ui/test/polvoTheme.test.ts", "apps/www/test/tokens.test.ts", "apps/www/index.html", "apps/web/index.html"]
+    done_when: >-
+      :root, the prefers-color-scheme dark block and :root[data-theme="dark"] carry the values in
+      the tokens table; the two dark blocks are identical. The unlayered .polvo-home blocks are gone
+      from tokens.css and the class from apps/www/index.html. The theme-color pair in
+      apps/web/index.html matches the new bg values. The contrast tests pass with the new values,
+      with a pair added for each re-toned derived value.
+    test: "pnpm --filter @polvo/ui exec vitest run test/contrast.test.ts test/polvoTheme.test.ts && pnpm --filter @polvo/www exec vitest run test/tokens.test.ts"
+    status: pending
+
+  - id: T-2
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Type: Inter and Inter Tight in the kit, Figtree out, heading and label roles as tokens"
+    depends_on: ["T-1"]
+    artifacts: ["packages/ui/package.json", "apps/www/package.json", "pnpm-lock.yaml", "packages/ui/src/theme/tokens.css", "packages/ui/src/theme/**", "apps/www/src/styles/home.css"]
+    done_when: >-
+      @fontsource-variable/inter and inter-tight are dependencies of @polvo/ui and imported once in
+      its styles; the Figtree dependency and import are removed. --polvo-font-sans is Inter and a
+      heading role (Inter Tight, 600, -0.035em) and a label role (DM Mono, 11px, uppercase, 0.1em)
+      exist as tokens. apps/www/src/styles/home.css no longer sets what is now the default. No file
+      outside the artifacts is edited: titles that still say 800 are for the batch steps.
+    test: "pnpm --filter @polvo/ui test && pnpm --filter @polvo/www test"
+    status: pending
+
+  - id: T-3
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Shape: radius, border width and control tokens; Button to the new rule"
+    depends_on: ["T-2"]
+    artifacts: ["packages/ui/src/theme/tokens.css", "packages/ui/src/components/Button/**", "packages/ui/src/components/IconButton/**", "packages/ui/src/components/Fab/**", "apps/www/src/styles/home.css"]
+    done_when: >-
+      Radius and border-width tokens carry the values in the tokens table. Button is 9px radius,
+      1px border-strong outline, Inter 600 14px, 44px tall at its default size, solid-hover on
+      hover, solid-active and scale 0.98 on press, a 2px ink focus outline at 2px offset, 45%
+      opacity when disabled; no shadow. IconButton and Fab follow. The landing's own button
+      overrides in home.css are removed. Button's tests pass, updated where they asserted a pill.
+    test: "pnpm --filter @polvo/ui exec vitest run src/components/Button src/components/IconButton src/components/Fab"
+    status: pending
+
+  - id: T-4
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Kit batch A, form controls: Input, Textarea, Select, Checkbox, Switch, FormField, DatePicker, FilePicker, SegmentedControl"
+    depends_on: ["T-3"]
+    artifacts: ["packages/ui/src/components/{Input,Textarea,Select,Checkbox,Switch,FormField,DatePicker,FilePicker,SegmentedControl}/**"]
+    done_when: >-
+      Each component's CSS uses the radius, border-width, font and label tokens with no literal
+      radius, 1.5px border or font weight 800 left. Field text is 16px. Hover, focus, selected and
+      disabled states are legible in light and dark. No prop, markup or class name changes. The
+      components' tests pass.
+    test: "pnpm --filter @polvo/ui exec vitest run src/components/Input src/components/Textarea src/components/Select src/components/Checkbox src/components/Switch src/components/FormField src/components/DatePicker src/components/FilePicker src/components/SegmentedControl"
+    status: pending
+
+  - id: T-5
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Kit batch B, surfaces: Card, Dialog, Sheet, Popover, Menu, Toast, Banner, SidePanel, PanelSection, EmptyState, Skeleton"
+    depends_on: ["T-3"]
+    artifacts: ["packages/ui/src/components/{Card,Dialog,Sheet,Popover,Menu,Toast,Banner,SidePanel,PanelSection,EmptyState,Skeleton}/**"]
+    done_when: >-
+      Same rule as T-4 for these components. Cards are 12px. No shadow is added anywhere:
+      elevation stays a hairline. The consent card and the danger dialog keep their meaning
+      (ink for consent, flame for irreversible). The components' tests pass.
+    test: "pnpm --filter @polvo/ui exec vitest run src/components/Card src/components/Dialog src/components/Sheet src/components/Popover src/components/Menu src/components/Toast src/components/Banner src/components/SidePanel src/components/PanelSection src/components/EmptyState src/components/Skeleton"
+    status: pending
+
+  - id: T-6
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Kit batch C, rows and navigation: Tabs, WindowTabs, NavRow, ListRow, ChatRow, RowGroup, Toolbar, Dock, PageHeader, Screen, Table, ToolRow, PropertyList"
+    depends_on: ["T-3"]
+    artifacts: ["packages/ui/src/components/{Tabs,WindowTabs,NavRow,ListRow,ChatRow,RowGroup,Toolbar,Dock,PageHeader,Screen,Table,ToolRow,PropertyList}/**"]
+    done_when: >-
+      Same rule as T-4. Rows are ruled by one divider. A selected row with the pointer over it
+      keeps readable text in light and dark (the selected rule is not beaten by a more specific
+      hover rule). Titles use the heading role. The components' tests pass.
+    test: "pnpm --filter @polvo/ui exec vitest run src/components/Tabs src/components/WindowTabs src/components/NavRow src/components/ListRow src/components/ChatRow src/components/RowGroup src/components/Toolbar src/components/Dock src/components/PageHeader src/components/Screen src/components/Table src/components/ToolRow src/components/PropertyList"
+    status: pending
+
+  - id: T-7
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Kit batch D, small parts: Badge, CountBadge, StatusPill, FilterChip, SuggestionChip, EntityChip, Stat, Money, Avatar, CodeBlock, Diff, Markdown, TypingDots, ScrollArea, MapView, blocks/"
+    depends_on: ["T-3"]
+    artifacts: ["packages/ui/src/components/{Badge,CountBadge,StatusPill,FilterChip,SuggestionChip,EntityChip,Stat,Money,Avatar,CodeBlock,Diff,Markdown,TypingDots,ScrollArea,MapView}/**", "packages/ui/src/blocks/**"]
+    done_when: >-
+      Same rule as T-4. Labels use the label role. The map's attribution and marker read correctly
+      on neutral paper in light and dark. AgentAvatar, PolvoCharacter and Polvera are not touched.
+      The components' tests pass.
+    test: "pnpm --filter @polvo/ui test"
+    status: pending
+
+  - id: T-8
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: S
+    title: "Kit review: the four batches against DESIGN-A.md, and the landing still looks the same"
+    depends_on: ["T-4", "T-5", "T-6", "T-7"]
+    artifacts: []
+    done_when: >-
+      A grep of packages/ui/src finds no literal radius, 1.5px border, weight 800, Figtree or
+      box-shadow outside tokens.css. pnpm --filter @polvo/ui test passes. The landing (apps/www dev
+      server) is compared with the 'before' set in light and dark: differences are listed and each
+      is either intended by the plan or sent back to the batch that caused it.
+    test: "pnpm --filter @polvo/ui test && pnpm --filter @polvo/www test"
+    status: pending
+
+  - id: T-B1
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Route batch B1: the shell (apps/web/src/layout)"
+    depends_on: ["T-8"]
+    artifacts: ["apps/web/src/layout/**/*.css", "apps/web/src/layout/**/*.tsx"]
+    done_when: &batch_done >-
+      In this batch's files: no literal radius, 1.5px border, weight 800 or colour remains where a
+      token exists; titles and labels use the heading and label roles; spacing that assumed pill
+      buttons is corrected. No layout, markup structure, class name or copy change. Screenshots of
+      the batch's routes at 1280 and 390, light and dark, are taken and attached to the report with
+      no console or page errors, and a selected row under the pointer is legible in both themes.
+      The batch's existing tests pass.
+    test: "pnpm --filter @polvo/web exec vitest run test/shell.test.tsx test/shell-tabs.test.tsx && pnpm web:screenshot / --widths 1280,390"
+    status: pending
+
+  - id: T-B2
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B2: shared app components (apps/web/src/components)"
+    depends_on: ["T-8"]
+    artifacts: ["apps/web/src/components/**"]
+    done_when: *batch_done
+    test: "pnpm --filter @polvo/web test"
+    status: pending
+
+  - id: T-B3
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: S
+    title: "Route batch B3: welcome, sign-in, start, office"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/auth/**", "apps/web/src/routes/office/**"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /welcome /sign-in /start /office --widths 1280,390"
+    status: pending
+
+  - id: T-B4
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B4: chat, part 1 (Conversation, Composer, ThreadScreen, Home, Activity, chat.css, tool-calls.css)"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/chat/{Conversation,Composer,ThreadScreen,Home,Activity}*.tsx", "apps/web/src/routes/chat/chat.css", "apps/web/src/routes/chat/tool-calls.css"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /chat/<mock thread id> --widths 1280,390"
+    status: pending
+
+  - id: T-B5
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B5: chat, part 2 (children, work, proposals, cards, sheets, Memory, DeleteChat) and calls"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/chat/**", "apps/web/src/routes/call/**"]
+    notes: "Every file under routes/chat that batch B4 does not list. Do not edit B4's files."
+    done_when: *batch_done
+    test: "pnpm web:screenshot /chats/<mock agent id> /call/<mock agent id> --widths 1280,390"
+    status: pending
+
+  - id: T-B6
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B6: agents and skills, with their editors"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/agents/**", "apps/web/src/routes/skills/**"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /agents /agents/new /skills /skills/new --widths 1280,390"
+    status: pending
+
+  - id: T-B7
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B7: automations, runs and the editor"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/automations/**"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /automations /automations/new --widths 1280,390"
+    status: pending
+
+  - id: T-B8
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B8: settings and its 14 subpages"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/settings/**"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /settings /settings/general /settings/github /settings/credentials /settings/ai --widths 1280,390"
+    status: pending
+
+  - id: T-B9
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B9: review queue and pages"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/review/**", "apps/web/src/routes/pages/**"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /review /pages --widths 1280,390"
+    status: pending
+
+  - id: T-B10
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: M
+    title: "Route batch B10: team, plugins, market"
+    depends_on: ["T-B2"]
+    artifacts: ["apps/web/src/routes/team/**", "apps/web/src/routes/plugins/**", "apps/web/src/routes/market/**"]
+    done_when: *batch_done
+    test: "pnpm web:screenshot /team /plugins /market --widths 1280,390"
+    status: pending
+
+  - id: T-9
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: M
+    title: "Lane check and review: one check, one full screenshot sweep, hover on selected rows"
+    depends_on: ["T-B1", "T-B3", "T-B4", "T-B5", "T-B6", "T-B7", "T-B8", "T-B9", "T-B10"]
+    artifacts: []
+    done_when: >-
+      pnpm check:changed passes on the lane branch's head. A grep of apps/web/src finds no
+      weight 800, 1.5px border, Figtree or box-shadow in CSS. A screenshot of every route in the
+      plan's batch table exists in light and dark at 1280 and 390 with no console or page errors.
+      Findings are fixed by the batch that owns the file, then the check is rerun once.
+    test: "pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
+    status: pending
+
+  - id: T-10
+    phase: document
+    agent: mila
+    tier: savant
+    size: S
+    title: "Docs and the changelog entry"
+    depends_on: ["T-9"]
+    artifacts: ["docs/design-system.md", "packages/ui/src/theme/README.md", "apps/www/README.md", "changes/theme-neutral-palette.md"]
+    done_when: >-
+      Docs that named Figtree, pills, the green paper or .polvo-home say what is true now.
+      docs/landing-design-system.html is marked as the source the app follows, with the shadow
+      exception. A changelog entry exists (named for the pull request number once there is one) and
+      node scripts/changelog.mjs check passes.
+    test: "node scripts/changelog.mjs check"
+    status: pending
+
+  - id: T-11
+    phase: verify
+    agent: nicolas
+    tier: human
+    title: "Owner looks at the app in the browser, light and dark, and approves the look (human)"
+    depends_on: ["T-9"]
+    artifacts: []
+    status: pending
+
+  - id: T-12
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Merge feat/qol-theme into the integration branch"
+    depends_on: ["T-10", "T-11"]
+    artifacts: []
+    done_when: "The integration branch is merged into the lane first and the lane check rerun; then the lane is merged into the integration branch with a merge commit."
+    test: "pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
+    status: pending

@@ -1,0 +1,330 @@
+---
+slug: ui-qol-pass
+name: "UI changes and owner quality-of-life pass (v0.5.3)"
+---
+
+import { ExecutionFlowchart, TodoList, PhaseTimeline } from "ministack/components";
+
+# UI changes and owner QoL pass — Execution Plan
+
+Branch `feat/ui-changes-and-owner-qol-pass`, cut from `feat/landing-product`. The owner opens one
+final pull request from it into `v0.5.3`. Planned 2026-12-13.
+
+<PhaseTimeline src="./ui-qol-pass.flow.yaml" />
+
+## What this branch delivers
+
+| # | Lane | Tickets | Flow file | Steps | Review by |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Theme: the landing's palette and design system across the app | none | `ui-qol-pass-theme.flow.yaml` | 24 | Sonnet + owner's eyes |
+| 2 | Navigation: drag to reorder, chats tab, recent-chats dropdown | none | `ui-qol-pass-nav.flow.yaml` | 15 | Sonnet |
+| 3 | Compaction: native compaction per harness | #498, #553, #554, #555, sandcrab#135 | `ui-qol-pass-compaction.flow.yaml` | 37 | **Opus** |
+| 4 | Diagnostics: `[circular]` on repeated values | #614 | `ui-qol-pass-redactor.flow.yaml` | 3 | Sonnet |
+| 5 | Review loop: skipped fix retried, stale cards | #542 | `ui-qol-pass-review-retry.flow.yaml` | 11 | Sonnet |
+| 6 | Orchestrator proposes hiring an agent | #177 | `ui-qol-pass-hire.flow.yaml` | 9 | **Opus** |
+
+`ui-qol-pass.flow.yaml` is the index: one step per lane, the human gates, and the final check.
+
+## How the work is cut
+
+- **Integration branch**: `feat/ui-changes-and-owner-qol-pass`. Nobody commits to it directly.
+- **Lane branches**, each cut from the integration branch, each in its own git worktree:
+  `feat/qol-theme`, `feat/qol-nav`, `feat/qol-compaction`, `fix/qol-redactor-614`,
+  `fix/qol-review-retry-542`, `feat/qol-hire-177`.
+- A lane merges back into the integration branch (merge commit, never rebase) once its review step
+  passes. Before it merges, it merges the integration branch into itself and reruns its lane check.
+- Sandcrab work is on `feat/acp-compaction` in the sandcrab repository, cut from
+  `epic/sandcrab-molting` (owner's choice). See the warning in "Compaction" below.
+- The owner pushes, opens the final pull request into `v0.5.3`, and merges. Workers never push to
+  `v0.5.3`, `main` or a tag.
+
+### Order and what blocks what
+
+```
+theme ──────────────▶ nav
+   │
+   ├──▶ compaction web steps (C-P22, C-P23)   same files as theme batch B4/B5
+   ├──▶ review-retry web step (R-8)            same files as theme batch B9
+   └──▶ hire web step (H-6)                    same files as theme batch B9
+
+redactor            no dependency, ships first
+review-retry R-1 to R-7  no dependency on theme
+hire H-1 to H-5          no dependency on theme
+compaction          owner gate first; sandcrab steps and polvo steps C-P1 to C-P21 run in parallel;
+                    C-P25, C-P26 wait for the sandcrab release (owner publishes it)
+```
+
+Priority when workers are scarce: theme, then compaction, #614, #542, #177. #614 is two small
+steps, so start it at once on the cheap model.
+
+## Model tiers
+
+| Tier | Model | Gets |
+| --- | --- | --- |
+| `opus` | Opus | Contracts and designs other steps build on; steps where a wrong choice is expensive to undo; review of compaction and #177 |
+| `sonnet` | Sonnet | Most implementation; review of the other lanes |
+| `savant` | `subq/savant-1.4` | Steps where the spec names the files, the change and the tests: restyling batches, mechanical edits, docs, changelog entries |
+
+Steps: 99 across the six lanes. Opus 19 (12 of them in compaction), Sonnet 45, savant 31, human 4. If a `savant` step fails its done-when twice, hand it to `sonnet` with the
+failure output; do not let it widen its scope.
+
+Sizes: **S** up to about an hour and 3 files; **M** a sitting, up to about 6 files; **L** more than
+that, and always `opus` or split further before starting.
+
+## Rules every step follows
+
+These come from `AGENTS.md`; they are repeated here so a step's instructions can stay short.
+
+1. Touch only the files in the step's `artifacts`. Something broken outside them becomes an issue
+   (`gh issue create`), not an edit.
+2. While implementing, run only the step's `test` command. No repo-wide typecheck, lint or full
+   suite per step. The lane's check step runs `pnpm check:changed` once.
+3. Database suites need `POLVO_TEST_DB=sqlite`.
+4. Small commits in Conventional Commit style, one logical change each. No attribution lines.
+5. UI: `@polvo/ui` components only, never a raw `<select>`, input or default scrollbar. Every
+   visual step is checked in light and dark at 1280 and 390 wide with
+   `pnpm web:screenshot <route> --widths 1280,390`, and a hover on a selected row is checked for
+   contrast.
+6. A change a person using Polvo would notice gets `changes/<issue>-<slug>.md`. Never edit
+   `CHANGELOG.md`.
+7. Do not read `.env` files. No secrets in fixtures, logs or commits.
+8. A step ends with a short report: what changed, the test output, what was not verified.
+
+## Decisions made with the owner (2026-12-13)
+
+| # | Question | Decision |
+| --- | --- | --- |
+| 1 | How far the landing's rules go | Everything: palette, Inter and Inter Tight, 9px buttons, 12px cards, label tracking, 1px borders. No shadows: the app's hairline rule stays. No layout rework. |
+| 2 | What can be dragged | Chat tabs, app sections, sidebar agents. Settings stays pinned last. |
+| 3 | Where order lives | Section order, agent order and dropdown toggles on the server, per user per space. Open chat tabs stay in the browser; their order is draggable there. |
+| 4 | "Last used" for a chat | The last time the owner sent a message in it (`lastOwnerMessageAt`). |
+| 5 | Drag and drop | `dnd-kit`, wrapped once in a `@polvo/ui` component. |
+| 6 | Draft pull requests #558 and #559 | Reference only. Port file by file in small steps. Close them when the lane merges. |
+| 7 | The owner's hold on #498 | Narrow gate: the owner signs the decision sheet below before any compaction build step. |
+| 8 | crabagent's numbers over ACP | Standard `compaction_update` carrying `_meta.sandcrab.{reason,method,tokensBefore,tokensAfter}`. Polvo keeps the old `usage_update` path for older binaries. |
+| 9 | `/compact` with nothing to compact | A normal end of turn with a short message. No focus text in this version. |
+| 10 | Live test of Codex and Antigravity | One probe step on the owner's Mac with the owner's sign-ins. |
+| 11 | Sandcrab branch base | `epic/sandcrab-molting`. |
+| 12 | When a skipped fix retries | On the next poll tick after the window or the cap ends. |
+| 13 | Cards of merged or closed pull requests | Dismissed automatically, history kept. Old ones cleaned by a one-off sweep at startup. |
+| 14 | Open hire proposals per space | At most 3. |
+| 15 | A newly approved agent | Autonomy off, cannot lead, no credentials or folders. The owner adds those. |
+| 16 | Who may propose a hire | The orchestrator (lead) only. |
+
+Also decided: #177's Market suggestion is out of this branch (open a follow-up ticket in step H-9).
+"Request changes" on a hire proposal works two ways: edit name, description or system prompt in the
+card, or send it back with a message for a redraft.
+
+## Lane 1: Theme
+
+<ExecutionFlowchart src="./ui-qol-pass-theme.flow.yaml" />
+
+**Sources.** `docs/landing-design-system.html` (newest), `packages/ui/DESIGN-A.md` and
+`docs/design-system.md` (the app as it stands).
+
+**What changes.**
+
+| Rule | App today | After |
+| --- | --- | --- |
+| Paper (light / dark) | bg `#f1faee` / `#252422`, green-tinted | bg `#f6f7f5` / `#101110`, neutral |
+| Surface | `#fbfef9` / `#302f2c` | `#fff` / `#191b1a` |
+| Surface 2 | `#e4efe0` / `#1b1a19` | `#e9ebe9` / `#252726` |
+| Border | `#cfdacb` / `#44423e` | `#daddda` / `#363937` |
+| Text and solid | `#252422` / `#f1faee` | `#141615` / `#f4f5f3` |
+| Fonts | Figtree 800 titles | Inter body 16/1.55, Inter Tight 600 headings (-0.035em), DM Mono labels |
+| Buttons | Pills, 1.5px border, 15px | 9px radius, 1px border, 14px/600, 44px tall, press scale 0.98 |
+| Cards | 16px radius | 12px |
+| Labels | 0.04em tracking | 11px uppercase, 0.1em |
+| Shadows | None | None (the landing's `.frame` shadow is not adopted) |
+
+Sky, lime, flame and ink keep their values and their jobs.
+
+**Why it is cheap.** One token file (`packages/ui/src/theme/tokens.css`), and almost no hard-coded
+colour in `apps/web` or `packages/ui`. The landing's palette is seven overrides in an unlayered
+`.polvo-home` block (`tokens.css:530-549`); the app adopts them as its defaults and the block goes.
+
+**Known traps.**
+- Dark values exist twice in `tokens.css` (the `prefers-color-scheme` block and
+  `:root[data-theme="dark"]`); both get the same edit.
+- Derived warm values must be re-toned for neutral paper: `border-strong`, `solid-hover`,
+  `solid-active`, `text-muted`, `text-subtle`, hover and active overlays, scrim, `shadow-color`,
+  `map-attribution-bg`, `map-marker-shadow`, `site-lightbox-*`.
+- `apps/web/index.html:9-10` hard-codes the old `theme-color` pair.
+- Title weights written as `800` in feature CSS were tuned for Figtree; each route batch re-tunes
+  its own.
+- Tests that assert contrast: `packages/ui/test/contrast.test.ts`,
+  `apps/www/test/tokens.test.ts`, `packages/ui/test/polvoTheme.test.ts`.
+- Mock fixture art (`apps/web/src/mock/pictures.ts`, `scripts.ts`) has baked colours. Leave it.
+
+**Route batches** (steps T-B1 to T-B10, one `savant` step each; T-B1 is `sonnet` because the
+navigation lane builds on it):
+
+| Batch | Scope |
+| --- | --- |
+| B1 | `apps/web/src/layout/**` (shell, top bar, dock, sidebars, tabs, space switcher) |
+| B2 | `apps/web/src/components/**` |
+| B3 | `routes/auth/**`, `routes/office/**` |
+| B4 | `routes/chat/`: Conversation, Composer, ThreadScreen, Home, Activity, `chat.css`, `tool-calls.css` |
+| B5 | `routes/chat/`: children, work, proposals, cards, sheets, Memory, DeleteChat; `routes/call/**` |
+| B6 | `routes/agents/**`, `routes/skills/**` |
+| B7 | `routes/automations/**` |
+| B8 | `routes/settings/**` |
+| B9 | `routes/review/**`, `routes/pages/**` |
+| B10 | `routes/team/**`, `routes/plugins/**`, `routes/market/**` |
+
+A batch step does not change layout, markup structure or copy. It fixes what the new tokens made
+wrong: title weights and tracking, radii written as literals, borders written as `1.5px`, spacing
+that assumed pill buttons, and any colour that reads badly on neutral paper.
+
+## Lane 2: Navigation
+
+<ExecutionFlowchart src="./ui-qol-pass-nav.flow.yaml" />
+
+**What the code has today.**
+- The top bar (`layout/TopBar.tsx`, `TabStrip.tsx`) holds open chat tabs only, at most 12, in the
+  order opened, kept in `localStorage` (`polvo.tabs.v1.<spaceId>`, `layout/tabs.ts`).
+- App sections (Home, Chats, Review, Automations, Pages, Settings) are `PLACES` in
+  `layout/places.ts:33-49`, drawn by `PlaceStrip` and `MainDock` (`layout/MainDock.tsx`).
+- The sidebar is `layout/Roster.tsx`. It lists agents by last activity, then a "Routines" list.
+- The old per-agent dropdown was removed by commit `1d6226fd` (2026-11-20). Read it with
+  `git show 1d6226fd -- apps/web/src/layout/Roster.tsx`; restore the idea, not the code verbatim.
+- `GET /api/threads` returns each agent's main chat plus its 5 newest other chats **by activity**
+  (`packages/db/src/repos/threads.ts:~293-335`).
+- No per-user preferences store exists. No drag-and-drop library is installed.
+
+**What gets built.**
+1. Routines leave the chats tab (`Roster.tsx` only; routine threads stay in the API for tabs).
+2. A `nav_prefs` store, per user per space: `section_order`, `agent_order`, `agent_open`, each a
+   JSON list. `GET` and `PUT /api/me/nav-prefs`.
+3. `Reorderable` in `@polvo/ui` on `dnd-kit`: drag handle, keyboard move, touch, a spoken
+   announcement.
+4. Reorder for chat tabs (local store), sections (server, Settings pinned last) and agents
+   (server; an agent not in the stored order goes after those that are).
+5. The dropdown under each sidebar agent: main chat pinned, then 5 other chats by
+   `lastOwnerMessageAt` (newest first; a chat the owner never wrote in sorts by creation time, after
+   the others), then "See all chats" to `/chats/:agentId`. Open for the active agent by default,
+   collapsible, toggles saved in `agent_open`.
+
+The three-dots "All chats with" entry stays; it is no longer the only way in.
+
+## Lane 3: Compaction
+
+<ExecutionFlowchart src="./ui-qol-pass-compaction.flow.yaml" />
+
+**The problem**, from #498: Polvo's own compaction closes the harness session and starts a new one
+from a 400-word note, so a 136k-token session shrinks to about 700 tokens with no recent turns.
+Manual `/compact` skips native compaction on every harness. The divider compares two different
+quantities.
+
+**The target**: native automatic and manual compaction on Claude, Codex, pi, Antigravity and
+crabagent; an engine fallback for Cursor and for native failures, with a structured seven-section
+summary, a verbatim tail of recent turns and a visible notice; a divider that shows the same
+quantity before and after. No database migration: a silent `system` message carries a `compaction`
+card.
+
+**The tickets are the specification.** Each step names the ticket section it implements. Where a
+ticket and this plan disagree, this plan's decision table wins (decisions 6 to 11), and the worker
+notes the difference on the ticket.
+
+**Draft pull requests #558 (#553) and #559 (#554)** target `v0.5.1`; #558 conflicts. Workers read
+the matching file in the draft (`gh pr diff 558`, `gh pr diff 559`) as a reference for the step in
+hand, port only that step's files, and write the step's tests themselves.
+
+### Decision sheet for the owner's sign-off (step C-gate)
+
+The owner's hold on #498 says to review the specification before building. Signing this sheet
+lifts it.
+
+1. Scope: #553, #554, #555 as written, plus sandcrab#135. Antigravity's automatic-compaction
+   ceiling keeps the ticket's default (`self` plus drop detection).
+2. Milestone and base: v0.5.3. The tickets' v0.5.2 label and the "sandcrab 0.3.0" row in #498's
+   matrix are stale; Polvo pins 0.4.1.
+3. crabagent contract (decision 8): when the client advertises `session.compaction`, sandcrab sends
+   `compaction_update` (`in_progress`, then `completed` or `failed`) with
+   `_meta.sandcrab.{reason,method,tokensBefore,tokensAfter}`, and `usage_update.used` carries the
+   count after. Without the capability it sends today's `usage_update` with
+   `_meta.sandcrab.compaction`. This amends the sentence in #135 that says to omit `_meta`.
+4. `/compact` with nothing to compact ends the turn normally with a short message; `/compact` while
+   the host owns compaction is refused with today's error (decision 9).
+5. Codex and Antigravity get one live probe on the owner's Mac (decision 10). If a probe fails, that
+   harness stays on the engine fallback in this release and the gap becomes a ticket.
+6. Sandcrab release: see the warning below.
+
+**Signed 2026-12-13.** The owner approved the plan and delegated this sheet to the orchestrator: items 1 to 6 are accepted as written. The hold on #498 is lifted for this branch.
+
+**Warning: what the next sandcrab release contains.** `feat/acp-compaction` is cut from
+`epic/sandcrab-molting`, not `main`. A release that includes #135 therefore also includes whatever
+the epic holds beyond 0.4.1, and Polvo's pin bump takes all of it. Step C-S0 lists that difference
+for the owner before any sandcrab code is written. The owner decides the version number and
+publishes the release (step C-release); the plan calls it "the release with #135".
+
+## Lane 4: Diagnostics `[circular]` (#614)
+
+<ExecutionFlowchart src="./ui-qol-pass-redactor.flow.yaml" />
+
+`walk` in `packages/engine/src/redact/redactor.ts:130-131` adds every visited object to a set and
+never removes it, so a value that appears twice is reported as circular. `diagnostics_runs` uses
+one `Date` for an item's `createdAt` and for `nextCursor.at`, which makes the cursor unusable. The
+fix tracks the current path only: add on entry, remove on exit, in all three branches (error,
+array, object).
+
+## Lane 5: Review loop (#542)
+
+<ExecutionFlowchart src="./ui-qol-pass-review-retry.flow.yaml" />
+
+**The gap.** A findings fix that is skipped (`stale_head` for a busy branch at `fix.ts:260-262`,
+`daily_cap` at `fix.ts:271-272`) is never tried again: `retryDue` (`trigger.ts:~230`) looks at
+reviews only, and `deferAnswers` only covers fixes that carry answers. The busy comment is never
+cleared, and the queue card shows the stored reason.
+
+**The unknown.** `githubQueue` lists open pull requests only, so a merged one should drop off, yet
+the card for #545 stayed "In progress". Step R-1 reproduces this in a failing test and names the
+cause before anything is fixed. Steps R-6 to R-9 are written against the likely causes; if R-1 finds
+something else, R-1's worker rewrites their descriptions and says so in its report.
+
+**The design.** No new timer. A pass in `pollOnce`, next to `retryDue`, retries a head whose newest
+fix was skipped for a retryable reason, gated on a fresh `busyReason()` call. Time comes from the
+injectable `s.deps.now()`. The cap values and `RECENT_PUSH_MS` do not change.
+
+## Lane 6: Hire proposals (#177)
+
+<ExecutionFlowchart src="./ui-qol-pass-hire.flow.yaml" />
+
+**Reuse.** Change proposals already exist for skills, agent prompts and automations
+(`packages/shared/src/change-proposals.ts`, `apps/api/src/change-proposals/**`,
+`apps/web/src/routes/review/ChangeProposalEntry.tsx`): a queue card, approve, reject, and send back
+with a note that wakes the proposer to submit a revision. A hire is a fourth kind, `agent_hire`.
+
+**New pieces.**
+- The kind and its payload: `name`, `job`, `instructions`, `harness`, `model`, `skills[]`,
+  `perRunLimitUsd`, `weeklyLimitUsd`, `gap` (the need it fills).
+- A handler whose `apply` creates the agent, sets its skills, adds the delegation edge from the
+  proposer and opens its chat, in one transaction, through a function shared with
+  `POST /api/agents`.
+- A cap of 3 open hire proposals per space.
+- The lead tool `propose_hire`, with guide text for both triggers.
+- Editing an open proposal's `name`, `job` and `instructions` from the card (a new route; the
+  proposal's hash is refreshed).
+- The card.
+
+Approval never grants autonomy, lead rights, credentials or folders. Rejection leaves no agent,
+thread or delegation edge; the proposal row stays as history.
+
+## Finishing the branch
+
+1. Every lane merged into the integration branch.
+2. One check on the integrated branch: `pnpm check:changed --base origin/v0.5.3` with
+   `POLVO_TEST_DB=sqlite`.
+3. One screenshot sweep of the routes in the theme table, light and dark, 1280 and 390.
+4. The owner looks at the app, opens the pull request into `v0.5.3`, and closes #558 and #559.
+
+## Not verified while planning
+
+- No build, test or screenshot was run; every `test` command is taken from `package.json` names and
+  `AGENTS.md`, not from a run.
+- The ACP shape of `compaction_update` and `available_commands_update` (step C-S1 reads the
+  specification first).
+- What `epic/sandcrab-molting` holds beyond 0.4.1 (step C-S0).
+- Why the #545 card stayed open (step R-1).
+- Whether `agent-browser` is installed on this Mac for `pnpm web:screenshot` (step T-0b checks).
+- Valid mock ids for dynamic routes in the screenshot script.

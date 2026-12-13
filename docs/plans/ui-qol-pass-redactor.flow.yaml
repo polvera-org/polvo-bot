@@ -1,0 +1,58 @@
+# ministack execution flow: ui-qol-pass, lane 4 (#614). Branch fix/qol-redactor-614.
+# Plan: ui-qol-pass.plan.mdx, "Lane 4". Fields: ui-qol-pass.flow.yaml.
+
+slug: ui-qol-pass-redactor
+name: "Diagnostics: a repeated value is not a cycle (#614)"
+summary: >-
+  redactJson reports any object it meets twice as "[circular]", so diagnostics_runs returns a
+  cursor nobody can use. The walk tracks the current path only. Scope fence from the ticket: the
+  redactor's walk and its tests, plus the runs test. No change to what is redacted or to the
+  diagnostics schemas.
+created: "2026-12-13"
+phases: [implement, verify]
+
+steps:
+  - id: X-1
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: S
+    title: "walk marks a value circular only when it is one of its own ancestors"
+    depends_on: []
+    artifacts: ["packages/engine/src/redact/redactor.ts", "packages/engine/test/redact/redactor.test.ts", "changes/614-diagnostics-circular.md"]
+    done_when: >-
+      In walk (redactor.ts ~130-150) the value is added to the set on entry and removed in a
+      finally on exit, in all three branches: Error, array, and object (including the toJSON path).
+      New tests: redactJson({ a: d, b: d }) with one Date gives the same ISO string in both fields;
+      the same for one shared plain object and one shared array (each appears in full twice). The
+      existing cycle tests (self at ~248, the error cause loop at ~292) pass unchanged. The
+      changelog entry exists.
+    test: "pnpm --filter @polvo/engine exec vitest run test/redact/redactor.test.ts"
+    status: pending
+
+  - id: X-2
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: S
+    title: "diagnostics_runs: the cursor it returns fetches the next page"
+    depends_on: ["X-1"]
+    artifacts: ["apps/api/test/contract/diagnostics.test.ts"]
+    done_when: >-
+      A test seeds more runs than limit, calls diagnostics_runs, asserts nextCursor.at is an ISO
+      timestamp string, passes the cursor back, and gets the following runs with no overlap. No
+      file under apps/api/src is edited; if the test cannot pass without one, stop and report.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/diagnostics.test.ts"
+    status: pending
+
+  - id: X-3
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: S
+    title: "Review, lane check, merge into the integration branch"
+    depends_on: ["X-2"]
+    artifacts: []
+    done_when: "The diff stays inside the ticket's scope fence. pnpm check:changed passes on the head commit. The lane is merged into the integration branch with a merge commit."
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
+    status: pending

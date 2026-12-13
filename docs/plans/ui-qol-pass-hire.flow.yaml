@@ -1,0 +1,181 @@
+# ministack execution flow: ui-qol-pass, lane 6 (#177). Branch feat/qol-hire-177.
+# Plan: ui-qol-pass.plan.mdx, "Lane 6". Fields: ui-qol-pass.flow.yaml.
+# Built on change proposals: packages/shared/src/change-proposals.ts, apps/api/src/change-proposals/**,
+# apps/web/src/routes/review/ChangeProposalEntry.tsx. Models to copy: handlers/agent-prompt.ts (small)
+# and handlers/skill.ts. Out of scope: suggesting a Market agent.
+
+slug: ui-qol-pass-hire
+name: "The orchestrator proposes hiring a new agent (#177)"
+summary: >-
+  A fourth kind of change proposal, agent_hire. The lead drafts a new agent when the owner asks for
+  one or when work shows a gap no current agent covers. The owner approves (the agent is created
+  and the lead can delegate to it), rejects (nothing is left behind), edits the draft in the card,
+  or sends it back with a message for a redraft. At most 3 open hire proposals per space.
+created: "2026-12-13"
+phases: [implement, verify, document]
+
+steps:
+  - id: H-1
+    phase: implement
+    agent: iza
+    tier: opus
+    size: M
+    title: "Contract: the agent_hire kind, its payload, and the migration"
+    depends_on: []
+    artifacts: ["packages/shared/src/change-proposals.ts", "packages/db/src/types.ts", "packages/db/migrations/sqlite/space/**", "packages/db/drizzle/tenant/**", "packages/db/test/migrate.test.ts", "packages/shared/test/**"]
+    done_when: >-
+      CHANGE_PROPOSAL_KINDS includes agent_hire in shared and in db/src/types.ts (~249). Its payload
+      schema: name, job, instructions, harness and model (both nullable, as agentInputSchema at
+      packages/shared/src/agents.ts ~144), skills (ids), perRunLimitUsd and weeklyLimitUsd
+      (nullable), gap (the need it fills, required, plain text). It has no autonomy, canLead,
+      credentials or workspaces fields, and unknown keys are refused. The kind constraint is
+      widened in both dialects (SQLite needs a table rebuild: see 0016_change_proposals.sql line 3;
+      check whether Postgres has the same constraint under drizzle/tenant) with existing rows kept.
+      Tests: the schema accepts a full draft and refuses each forbidden field; the migration test
+      passes with rows present.
+    test: "pnpm --filter @polvo/shared test && POLVO_TEST_DB=sqlite pnpm --filter @polvo/db exec vitest run test/migrate.test.ts"
+    status: pending
+
+  - id: H-2
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Extract agent creation into one function the route and the handler share"
+    depends_on: []
+    artifacts: ["apps/api/src/modules/agents/agents.routes.ts", "apps/api/src/modules/agents/create-agent.ts", "apps/api/test/contract/agents.test.ts"]
+    done_when: >-
+      The body of POST /api/agents (agents.routes.ts ~120-185: slug with its 20 retries, defaults,
+      createAgent, setAgentSkills, credentials, workspaces inside inAgentsTx, then opening the chat)
+      is a function that takes the validated input and an optional transaction. The route calls it
+      and behaves exactly as before: the existing agents contract test passes with no edits.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/agents.test.ts"
+    status: pending
+
+  - id: H-3
+    phase: implement
+    agent: ayan
+    tier: opus
+    size: L
+    title: "The handler: validate, describe, apply, and the cap of 3"
+    depends_on: ["H-1", "H-2"]
+    artifacts: ["apps/api/src/change-proposals/handlers/agent-hire.ts", "apps/api/src/change-proposals/service.ts", "apps/api/src/change-proposals/tools.ts", "apps/api/src/compose.ts", "packages/db/src/repos/change-proposals.ts", "apps/api/test/change-proposals-hire.test.ts"]
+    done_when: >-
+      A handler registered at compose.ts ~470 with the interface in change-proposals/types.ts.
+      validate: the secrets check agent-prompt.ts does (~43-75) on name, job, instructions and gap;
+      the name is not taken; harness and model are ones this space can run; every skill exists;
+      limits are not above what the owner's budgets allow. readTarget: null. describe: the gap,
+      then the draft, in the lines the queue shows. apply, in one transaction through H-2's
+      function: create the agent with autonomy off and canLead off whatever the payload says, set
+      its skills, add the delegation edge from the proposing lead (addDelegationEdge, repos/agents.ts
+      ~394), open its chat; a failure leaves nothing. The host tool propose_hire takes the payload
+      and is refused, with a message the lead can act on, when the proposer is not a lead, when the
+      space already has 3 open hire proposals (a count by kind, separate from
+      CHANGE_PROPOSAL_MAX_OPEN), or when validate fails. Tests: approve creates the agent and the
+      edge, and the lead's spawn to it is no longer refused as not_on_team (orchestration/spawn.ts
+      ~90-102); reject leaves no agent, thread or edge; the 4th open proposal is refused and is
+      accepted after one is decided; a non-lead is refused; a name taken between proposal and
+      approval fails the approval cleanly and leaves the proposal open.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
+    status: pending
+
+  - id: H-4
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "The lead's guide: when to propose a hire"
+    depends_on: ["H-3"]
+    artifacts: ["packages/engine/src/orchestration/guide.ts", "packages/engine/src/orchestration/tools.ts", "docs/orchestration.md", "packages/engine/test/**"]
+    done_when: >-
+      The lead's guide names propose_hire and both triggers in a few plain lines: the owner asks
+      for an agent; or work needs a kind of agent the team lacks, and then only after checking the
+      current delegates, at most once per need, never to split work an existing agent can do. It
+      says the owner decides and that a sent-back proposal is answered with a revision
+      (supersedesId). The table in docs/orchestration.md (~96-120) lists the tool. Agents that are
+      not leads do not see it. The guide test covers the new text and that a non-lead's tool list
+      lacks it. Read docs/patterns.md "Add an MCP tool" (~277) first.
+    test: "pnpm --filter @polvo/engine test"
+    status: pending
+
+  - id: H-5
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Edit an open hire proposal from the card: the route"
+    depends_on: ["H-3"]
+    artifacts: ["packages/shared/src/change-proposals.ts", "apps/api/src/change-proposals/service.ts", "apps/api/src/modules/change-proposals/**", "apps/api/test/change-proposals-hire.test.ts"]
+    done_when: >-
+      PATCH on an open agent_hire proposal accepts name, job and instructions only (job is what the
+      card calls the description; instructions is the system prompt), runs the handler's validate
+      on the result, stores the new payload, refreshes the hash that approve checks (reviewedHash),
+      and writes an audit row saying the owner edited it. It is refused for any other kind, for a
+      decided proposal, and for anyone but the owner. An approve sent with the hash from before the
+      edit is refused as stale. Tests for each.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
+    status: pending
+
+  - id: H-6
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "The card in the review queue"
+    depends_on: ["H-5"]
+    artifacts: ["apps/web/src/routes/review/HireProposalCard.tsx", "apps/web/src/routes/review/ChangeProposalEntry.tsx", "apps/web/src/routes/review/review.css", "apps/web/src/api/**", "apps/web/src/mock/domains/changeProposals.ts", "apps/web/src/mock/fixtures/changeProposals.ts", "apps/web/test/change-proposals-hire.test.tsx"]
+    notes: "Start only after the theme lane has merged into the integration branch and the integration branch is merged into this lane: theme batch B9 edits routes/review."
+    done_when: >-
+      ChangeProposalEntry (~25) draws HireProposalCard for agent_hire. The card shows who proposes
+      and the gap first, then the draft: name, description, system prompt, harness and model,
+      skills, limits; and one line saying the agent starts with autonomy off and no credentials or
+      folders. Actions: Approve, Reject, Send back (with a message, the existing flow), and Edit,
+      which turns name, description and system prompt into fields (@polvo/ui Input and Textarea,
+      never raw controls) with Save and Cancel; Approve is off while there are unsaved edits. After
+      approval the card links to the new agent. Mock mode has an open proposal and can approve,
+      reject, edit and send back. Light and dark at 1280 and 390. Tests: edit then save calls the
+      route; approve after an edit sends the new hash; reject removes the card.
+    test: "pnpm --filter @polvo/web exec vitest run test/change-proposals-hire.test.tsx && pnpm web:screenshot /review --widths 1280,390"
+    status: pending
+
+  - id: H-7
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "The redraft loop, proven end to end"
+    depends_on: ["H-3"]
+    artifacts: ["apps/api/test/change-proposals-hire.test.ts"]
+    done_when: "A test: the owner sends a hire proposal back with a note; the lead is woken with that note (service.ts ~86); the lead's revision with supersedesId replaces the first in the queue, counts as one toward the cap of 3, and can be approved. No file under src is edited; if the test cannot pass without one, stop and report."
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
+    status: pending
+
+  - id: H-8
+    phase: verify
+    agent: vero
+    tier: opus
+    size: M
+    title: "Review, with the security questions first; lane check"
+    depends_on: ["H-4", "H-6", "H-7"]
+    artifacts: ["docs/reviews/ui-qol-pass-hire.review.md"]
+    done_when: >-
+      The review answers, from the code and the tests: can a proposal, a revision or an edit ever
+      produce an agent with autonomy, lead rights, credentials, folders, or limits above the
+      owner's budgets; can an agent that is not the lead cause a hire; can approval act on a payload
+      the owner did not see (the hash); does text written by the agent reach the card unescaped;
+      does a rejected or failed proposal leave an agent, thread or edge. Then the three boxes of
+      #177 against tests. pnpm check:changed passes on the head commit.
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
+    status: pending
+
+  - id: H-9
+    phase: document
+    agent: mila
+    tier: savant
+    size: S
+    title: "Docs, changelog entry, the Market follow-up ticket, merge into the integration branch"
+    depends_on: ["H-8"]
+    artifacts: ["docs/orchestration.md", "changes/177-hire-proposals.md"]
+    done_when: "docs/orchestration.md describes hire proposals, the cap and what an approved agent starts with. The changelog entry exists and passes the check. A new issue 'Orchestrator suggests a Market agent instead of a new hire' is opened, linked from #177. The lane is merged into the integration branch with a merge commit."
+    test: "node scripts/changelog.mjs check"
+    status: pending
