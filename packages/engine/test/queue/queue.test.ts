@@ -1,6 +1,6 @@
 // The one review queue (pr-proposals design 2.9): every source in one ordered list with one shape,
-// blocking first, and one count of what waits on the owner. A child the old `ready` list missed
-// (failed with changes, independent with a remote, a copy that could not be read) is listed too.
+// blocking first, and one count of what waits on the owner. A child that ended with changes and
+// has no item is its lead's to merge or propose, never an entry (#517).
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +19,6 @@ import {
 import {
   approvalBlocks,
   approvalSource,
-  childSource,
   compareEntries,
   createReviewQueue,
   proposalSource,
@@ -27,7 +26,6 @@ import {
   waitingCount,
 } from "../../src/index.js";
 import type { QueueEntry, QueueSource } from "../../src/index.js";
-import { childWait } from "../../src/orchestration/review.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { until } from "../support/engine.js";
@@ -119,33 +117,6 @@ describe("the queue's order and count", () => {
       }),
     ).toBe(false);
   });
-
-  it("says why a child waits, or that it does not", () => {
-    const v = {
-      closed: false,
-      kind: "stacked" as const,
-      state: "reported" as const,
-      files: 1,
-      commits: 0,
-      statusError: false,
-      canOpenPr: false,
-      prUrl: null,
-    };
-    expect(childWait(v)).toBe("merge");
-    expect(childWait({ ...v, state: "stopped" })).toBe("merge");
-    expect(childWait({ ...v, state: "failed" })).toBe("failed");
-    expect(childWait({ ...v, files: 0 })).toBeNull();
-    expect(childWait({ ...v, files: 0, statusError: true })).toBe("unreadable");
-    expect(childWait({ ...v, state: "done", statusError: true })).toBeNull();
-    expect(childWait({ ...v, closed: true })).toBeNull();
-    expect(childWait({ ...v, state: "running" })).toBeNull();
-    expect(childWait({ ...v, state: "in_review" })).toBeNull();
-    expect(childWait({ ...v, kind: "scratch" })).toBeNull();
-    const ind = { ...v, kind: "independent" as const };
-    expect(childWait(ind)).toBeNull();
-    expect(childWait({ ...ind, canOpenPr: true })).toBe("pr");
-    expect(childWait({ ...ind, canOpenPr: true, prUrl: "https://x" })).toBeNull();
-  });
 });
 
 describe.skipIf(!reachable)("the one review queue", () => {
@@ -156,7 +127,6 @@ describe.skipIf(!reachable)("the one review queue", () => {
     createReviewQueue([
       approvalSource(t.engine.approvals),
       reviewItemSource(t.orch.review),
-      childSource(t.orch.review, undefined, t.orch.proposals),
       proposalSource(t.orch.proposals, t.engine.approvals),
     ]);
   const find = async (sourceId: string) =>
@@ -171,67 +141,17 @@ describe.skipIf(!reachable)("the one review queue", () => {
     await db?.cleanup();
   });
 
-  it("lists a ready stacked child, linked to its lead's chat, and counts it", async () => {
+  it("adds no entry for a stacked child that ended with changes: its lead merges it (#517)", async () => {
     const f = await family(t);
-    expect(await find(f.child.id)).toBeUndefined();
     put(f.childDir, "small.txt", lines(3));
-    const e = (await find(f.child.id))!;
-    expect(e).toMatchObject({
-      id: `ready_child:${f.child.id}`,
-      kind: "ready_child",
-      from: {
-        kind: "child",
-        threadId: f.child.childThreadId,
-        agentId: f.kid.id,
-        label: f.child.title,
-      },
-      actions: ["merge", "close", "open"],
-      link: `/chat/${f.leadThreadId}`,
-      blocking: false,
-      problem: null,
-      expiresAt: null,
-      state: "waiting",
-    });
-    expect(e.title).toMatch(new RegExp(`^Merge ${f.child.title} into `));
-    expect(e.details).toContainEqual({ label: "Branch", value: f.childBranch });
-    expect(waitingCount(await queue().list(t.space))).toBeGreaterThanOrEqual(1);
-
-    await t.orch.merge(t.space, f.child.id, { by: { userId: t.ownerId } });
+    const view = (await t.orch.child(t.space, f.child.id))!;
+    expect(view).toMatchObject({ kind: "stacked", state: "reported", closed: false });
+    expect(view.files).toBeGreaterThan(0);
     expect(await find(f.child.id)).toBeUndefined();
-  });
-
-  it("lists a failed stacked child that changed files, saying it failed", async () => {
-    const f = await family(t);
-    put(f.childDir, "half.txt", lines(2));
+    // Its run failed but it changed files: still the lead's call, not the owner's.
     await setChildState(t.space, f.child.id, "failed", { from: ["reported"] });
-    expect(await find(f.child.id)).toMatchObject({
-      kind: "ready_child",
-      problem: "Its run failed.",
-      actions: ["merge", "close", "open"],
-    });
-    // Not in the old list: the web that reads `ready` offers no merge for it.
-    expect((await t.orch.review.ready(t.space)).some((v) => v.id === f.child.id)).toBe(false);
-  });
-
-  it("says when a child's copy could not be read, instead of leaving it out", async () => {
-    const f = await family(t);
-    const sessions = t.engine.sessions;
-    const real = sessions.status.bind(sessions);
-    sessions.status = () => Promise.reject(new Error("unreadable"));
-    try {
-      const view = (await t.orch.child(t.space, f.child.id))!;
-      expect(view).toMatchObject({ statusError: true, files: 0, commits: 0 });
-      expect(await find(f.child.id)).toMatchObject({
-        kind: "ready_child",
-        problem: "Couldn't read its copy.",
-        actions: ["close", "open"],
-        state: "waiting",
-      });
-    } finally {
-      sessions.status = real;
-    }
-    expect((await t.orch.child(t.space, f.child.id))!.statusError).toBe(false);
     expect(await find(f.child.id)).toBeUndefined();
+    expect(await getLiveReviewItem(t.space, f.child.id)).toBeNull();
   });
 
   it("lists a merge past a limit as approve, reject or send back, with the reasons in words", async () => {
@@ -324,7 +244,7 @@ describe.skipIf(!reachable)("the one review queue", () => {
     expect(await find(approvalId)).toBeUndefined();
   });
 
-  it("lists an independent child with changes and a remote as its own pull request", async () => {
+  it("adds no entry for an independent child with changes and a remote; a proposed pull request still shows (#517)", async () => {
     const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
     mkdirSync(remote, { recursive: true });
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
@@ -332,19 +252,13 @@ describe.skipIf(!reachable)("the one review queue", () => {
     try {
       const f = await family(t, { base: "branch" });
       expect(f.child.kind).toBe("independent");
-      expect(await find(f.child.id)).toBeUndefined();
       put(f.childDir, "feature.txt", "independent work\n");
-      const e = (await find(f.child.id))!;
-      expect(e).toMatchObject({
-        id: `child_pr:${f.child.id}`,
-        kind: "child_pr",
-        title: `Pull request for ${f.child.title}`,
-        actions: ["merge", "close", "open"],
-        link: `/chat/${f.leadThreadId}`,
-        state: "waiting",
-      });
-      // Asked for: the child is in review and its pull request proposal is the entry, from the
-      // child, on its lead's chat, not holding any run.
+      const view = (await t.orch.child(t.space, f.child.id))!;
+      expect(view).toMatchObject({ state: "reported", canOpenPr: true, prUrl: null });
+      expect(view.files).toBeGreaterThan(0);
+      expect(await find(f.child.id)).toBeUndefined();
+      // Asked for (what the lead's merge_child does): its pull request proposal is the entry, from
+      // the child, on its lead's chat, not holding any run.
       await t.orch.merge(t.space, f.child.id, { by: { userId: t.ownerId } });
       const proposals = t.orch.proposals;
       const [p] = await proposals.forThread(t.space, f.leadThreadId);
@@ -367,12 +281,11 @@ describe.skipIf(!reachable)("the one review queue", () => {
       expect(waitingCount(await queue().list(t.space))).toBeGreaterThan(0);
       await proposals.decide(t.space, p!.id, { decision: "reject", by: { userId: t.ownerId } });
       expect(await find(p!.id)).toBeUndefined();
+      // Back to waiting on its lead: still nothing for the owner.
       await until(
-        async () => (await find(f.child.id))?.kind === "child_pr",
+        async () => (await t.orch.child(t.space, f.child.id))?.state === "reported",
         "the child to wait again",
       );
-      // Without a remote there is nowhere to push: not listed.
-      await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
       expect(await find(f.child.id)).toBeUndefined();
     } finally {
       await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });

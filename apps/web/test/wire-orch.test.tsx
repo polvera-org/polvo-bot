@@ -610,7 +610,7 @@ describe("the children strip on the real API", () => {
     );
   });
 
-  it("says what happens next per kind, and offers merge or a pull request only when there are changes", async () => {
+  it("says what happens next per kind, and offers merge only for a stacked child with changes", async () => {
     const api = stripApi();
     const none = { files: 0, additions: 0, deletions: 0, commits: 0 };
     api.set([
@@ -641,8 +641,10 @@ describe("the children strip on the real API", () => {
 
     expect(next("Quill")).toHaveTextContent("Finished · 3 files ready to merge into this chat");
     expect(buttons("Quill")).toEqual(["Open", "Close", "Merge"]);
-    expect(next("Lens")).toHaveTextContent("Finished · 3 files ready for its own pull request");
-    expect(buttons("Lens")).toEqual(["Open", "Close", "Open pull request"]);
+    // Independent, changes and a remote: its lead has it pushed and opened (#517), no button here.
+    expect(next("Lens")).toHaveTextContent("Finished · 3 files changed, not pushed yet");
+    expect(buttons("Lens")).toEqual(["Open", "Close"]);
+    expect(within(strip).queryByRole("button", { name: "Open pull request" })).toBeNull();
     expect(next("Atlas")).toHaveTextContent(
       "Research has no remote to push to, so no pull request: its work stays on agent/task-3.",
     );
@@ -676,35 +678,6 @@ describe("the children strip on the real API", () => {
     expect(posts(calls)).toEqual([
       expect.objectContaining({ path: `/api/children/${id(2)}/stop`, body: { discard: true } }),
     ]);
-  });
-
-  it("Open pull request asks through the owner's merge route, and says where to approve it", async () => {
-    const api = stripApi((c) =>
-      c.path.endsWith("/merge")
-        ? {
-            body: {
-              child: kid(2, { kind: "independent", state: "in_review", reviewItemId: null }),
-              outcome: "waiting",
-            },
-          }
-        : undefined,
-    );
-    api.set([kid(2, { kind: "independent" })]);
-    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
-    const u = user();
-    const strip = await screen.findByTestId("children-strip");
-    expect(within(strip).getByRole("button", { expanded: false })).toHaveAccessibleName(
-      says("1 helper finished"),
-    );
-    await u.click(within(strip).getByRole("button", { expanded: false }));
-    await u.click(within(strip).getByRole("button", { name: "Open pull request" }));
-    expect(
-      await screen.findByText("Asked for its pull request. Approve it in its chat."),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(within(strip).getByRole("link", { name: "Approve in its chat" })).toBeInTheDocument(),
-    );
-    expect(within(strip).queryByRole("button", { name: "Open pull request" })).toBeNull();
   });
 
   it(`polls every ${CHILDREN_REFRESH_MS / 1000} s while a child is open, and stops when all are closed`, async () => {
@@ -783,29 +756,6 @@ describe("the review queue on the real API", () => {
       details: [{ label: "Pull request", value: prUrl }],
       actions: ["done", "open"],
     }),
-    queued({
-      kind: "ready_child",
-      sourceId: id(5),
-      title: "Merge Task 5 into Chapter 4 sprint",
-      from: { kind: "child", threadId: id(105), agentId: HELPER, label: "Task 5" },
-      details: [{ label: "Branch", value: "agent/task-5" }],
-      actions: ["merge", "close", "open"],
-    }),
-    queued({
-      kind: "ready_child",
-      sourceId: id(9),
-      title: "Task 9 in Chapter 4 sprint",
-      from: { kind: "child", threadId: id(109), agentId: HELPER, label: "Task 9" },
-      problem: "Couldn't read its copy.",
-      actions: ["close", "open"],
-    }),
-    queued({
-      kind: "child_pr",
-      sourceId: id(6),
-      title: "Pull request for Task 6",
-      from: { kind: "child", threadId: id(106), agentId: HELPER, label: "Task 6" },
-      actions: ["merge", "close", "open"],
-    }),
   ];
   function reviewApi(extra: Handler = () => undefined, list = entries()) {
     return stubApi((c) => {
@@ -833,9 +783,6 @@ describe("the review queue on the real API", () => {
       "merge",
       "merge",
       "pr_tick",
-      "ready_child",
-      "ready_child",
-      "child_pr",
     ]);
     const approval = entry("Apply the notes");
     expect(within(approval).getByTestId("review-blocking")).toHaveTextContent(
@@ -855,11 +802,7 @@ describe("the review queue on the real API", () => {
     expect(
       within(entry("Task 8")).getByRole("link", { name: "https://github.com/o/r/pull/9" }),
     ).toHaveAttribute("href", "https://github.com/o/r/pull/9");
-    expect(buttons(entry("Task 5"))).toEqual(["Merge", "Close"]);
-    expect(entry("Task 9")).toHaveTextContent("Couldn't read its copy.");
-    expect(buttons(entry("Task 9"))).toEqual(["Close"]);
-    expect(buttons(entry("Task 6"))).toEqual(["Ask for its pull request", "Close"]);
-    expect(screen.getByTestId("review-count")).toHaveTextContent("7 wait on you");
+    expect(screen.getByTestId("review-count")).toHaveTextContent("4 wait on you");
   });
 
   it("a pull request address that is not a web address is no link (safeHref)", async () => {
@@ -882,7 +825,7 @@ describe("the review queue on the real API", () => {
     mount(<MainDock />);
     const dock = await screen.findByRole("navigation");
     await waitFor(() =>
-      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("7"),
+      expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("4"),
     );
   });
 
@@ -906,9 +849,6 @@ describe("the review queue on the real API", () => {
             decidedAt: at(0),
           },
         };
-      if (c.path.endsWith("/merge"))
-        return { body: { child: kid(5, { state: "merged", closed: true }), outcome: "merged" } };
-      if (c.path.endsWith("/stop")) return { body: kid(9, { state: "stopped", closed: true }) };
       return {
         body: {
           item: item(3, { state: "approved" }),
@@ -930,25 +870,12 @@ describe("the review queue on the real API", () => {
     expect(await screen.findByText("Rejected. The branch is kept.")).toBeInTheDocument();
     await u.click(within(entry("Task 8")).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Marked as done.")).toBeInTheDocument();
-    await u.click(within(entry("Task 5")).getByRole("button", { name: "Merge" }));
-    expect(await screen.findByText("Merged Task 5.")).toBeInTheDocument();
-    await u.click(
-      within(entry("Task 6")).getByRole("button", { name: "Ask for its pull request" }),
-    );
-    // Closing asks first.
-    await u.click(within(entry("Task 9")).getByRole("button", { name: "Close" }));
-    const confirm = await screen.findByRole("dialog", { name: "Close Task 9?" });
-    await u.click(within(confirm).getByRole("button", { name: "Close it" }));
-    await waitFor(() => expect(posts(calls).some((c) => c.path.endsWith("/stop"))).toBe(true));
     expect(posts(calls).map((c) => [c.path, c.body])).toEqual([
       [`/api/approvals/${id(301)}/decision`, { decision: "approve" }],
       [`/api/approvals/${id(301)}/decision`, { decision: "deny" }],
       [`/api/review/${id(203)}/decision`, { decision: "approve" }],
       [`/api/review/${id(207)}/decision`, { decision: "reject" }],
       [`/api/review/${id(208)}/decision`, { decision: "done" }],
-      [`/api/children/${id(5)}/merge`, undefined],
-      [`/api/children/${id(6)}/merge`, undefined],
-      [`/api/children/${id(9)}/stop`, { discard: true }],
     ]);
   });
 
@@ -987,7 +914,7 @@ describe("the review queue on the real API", () => {
     const router = mount(<ReviewPage />, `/?focus=merge:${id(207)}`);
     await waitFor(() => expect(screen.getAllByTestId("review-entry")).toHaveLength(1));
     expect(screen.getByTestId("review-entry")).toHaveTextContent("Task 7");
-    expect(screen.getByText("3 of 7")).toBeInTheDocument();
+    expect(screen.getByText("3 of 4")).toBeInTheDocument();
     await u.click(within(entry("Task 7")).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(screen.getByTestId("review-entry")).toHaveTextContent("Task 8"));
     expect(router.state.location.search).toBe(`?focus=${encodeURIComponent(`pr_tick:${id(208)}`)}`);

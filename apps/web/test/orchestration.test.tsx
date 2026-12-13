@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
-import { CHAT, CHILD, CHILD_CHAT } from "../src/mock/fixtures/orchestration";
+import { CHAT, CHILD, CHILD_CHAT, REVIEW } from "../src/mock/fixtures/orchestration";
 import { user } from "./chat-helpers";
 import { renderApp } from "./helpers";
 
@@ -173,7 +173,7 @@ describe("the review queue", () => {
     await screen.findByRole("heading", { level: 1, name: "Review" });
     const list = await screen.findAllByTestId("review-entry");
     expect(new Set(kindsOf(list))).toEqual(
-      new Set(["approval", "merge", "ready_child", "child_pr", "proposal", "pr_tick"]),
+      new Set(["approval", "merge", "proposal", "pr_tick"]),
     );
     // What holds a run or an automation step comes first, and says so.
     const blocking = list.filter((e) => within(e).queryByTestId("review-blocking"));
@@ -188,18 +188,6 @@ describe("the review queue", () => {
     expect(entryOf("Merge Add a link check to the book build")).toHaveTextContent(
       "Changes the scripts in package.json",
     );
-    // A child whose run failed, and one whose copy could not be read: flame, and no merge for the
-    // one nobody can read.
-    expect(entryOf("Speed up the book build")).toHaveTextContent("Its run failed.");
-    const unread = entryOf("List the broken references")!;
-    expect(unread).toHaveTextContent("Couldn't read its copy.");
-    expect(within(unread).queryByRole("button", { name: "Merge" })).toBeNull();
-    expect(within(unread).getByRole("button", { name: "Close" })).toBeInTheDocument();
-    expect(
-      within(entryOf("Add the publisher's citation examples")!).getByRole("button", {
-        name: "Ask for its pull request",
-      }),
-    ).toBeInTheDocument();
     // A pull request proposal: its card's own buttons, and a way to the stack where it shows.
     const proposal = entryOf("Pull request: Chapter 4: proofreading, glossary and image paths")!;
     expect(proposal.dataset.kind).toBe("proposal");
@@ -220,27 +208,22 @@ describe("the review queue", () => {
     expect(within(await roster()).queryByTestId("needs-you")).toBeNull();
   });
 
-  it("a finished child ready to merge: Merge merges it and it leaves the queue", async () => {
-    const u = user();
+  it("a child that ended with changes and no pull request is its lead's: no entry for it (#517)", async () => {
     renderApp("/review", polvera);
     await screen.findAllByTestId("review-entry");
-    const proofread = entryOf("Merge Proofread chapter 4 into Chapter 4 sprint")!;
-    expect(proofread).toHaveTextContent("Ready to merge");
-    expect(within(proofread).getByRole("button", { name: "Close" })).toBeInTheDocument();
-    await u.click(within(proofread).getByRole("button", { name: "Merge" }));
-    await waitFor(() => expect(entryOf("Proofread chapter 4")).toBeUndefined());
-  });
-
-  it("close asks first, then the child leaves the queue", async () => {
-    const u = user();
-    renderApp("/review", polvera);
-    await screen.findAllByTestId("review-entry");
-    await u.click(
-      within(entryOf("List the broken references")!).getByRole("button", { name: "Close" }),
-    );
-    const dialog = await screen.findByRole("dialog", { name: "Close List the broken references?" });
-    await u.click(within(dialog).getByRole("button", { name: "Close it" }));
-    await waitFor(() => expect(entryOf("List the broken references")).toBeUndefined());
+    // Stacked and ready to merge, stacked and failed with changes, a copy nobody could read, and
+    // an independent one with changes and a remote: none of them asks the owner anything.
+    for (const title of [
+      "Proofread chapter 4",
+      "Speed up the book build",
+      "List the broken references",
+      "Add the publisher's citation examples",
+    ])
+      expect(entryOf(title)).toBeUndefined();
+    const page = document.body;
+    expect(page).not.toHaveTextContent("Ready for a pull request");
+    expect(page).not.toHaveTextContent("Ask for its pull request");
+    expect(screen.queryByRole("button", { name: "Ask for its pull request" })).toBeNull();
   });
 
   it("an automation's approval: Allow answers it and it leaves the queue", async () => {
@@ -294,13 +277,15 @@ describe("the review queue", () => {
     expect(where()).toHaveTextContent(`2 of ${total}`);
 
     // Straight to an entry, by its address: deciding it shows the next one.
-    await router.navigate(`/review?focus=ready_child:${CHILD.reported}`);
-    await waitFor(() => expect(entries()[0]).toHaveTextContent("Proofread chapter 4"));
-    await u.click(within(entries()[0]!).getByRole("button", { name: "Merge" }));
-    await waitFor(() => expect(entries()[0]).not.toHaveTextContent("Proofread chapter 4"));
+    await router.navigate(`/review?focus=merge:${REVIEW.sensitive}`);
+    await waitFor(() => expect(entries()[0]).toHaveTextContent("Add a link check to the book build"));
+    await u.click(within(entries()[0]!).getByRole("button", { name: "Approve and merge" }));
+    await waitFor(() =>
+      expect(entries()[0]).not.toHaveTextContent("Add a link check to the book build"),
+    );
     expect(entries()).toHaveLength(1);
     expect(router.state.location.search).toMatch(/^\?focus=/);
-    expect(router.state.location.search).not.toContain(CHILD.reported);
+    expect(router.state.location.search).not.toContain(REVIEW.sensitive);
 
     await u.click(screen.getByRole("radio", { name: "List" }));
     await waitFor(() => expect(entries().length).toBe(total - 1));

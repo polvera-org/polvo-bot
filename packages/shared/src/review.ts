@@ -75,11 +75,6 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  *   `approve | reject | send_back`).
  * - `pr_tick`: an independent child's open pull request to tick off (`POST
  *   /api/review/:sourceId/decision`, `done`).
- * - `ready_child`: a stacked child that ended with changes, also one that failed, and any ended
- *   child whose copy could not be read (`POST /api/children/:sourceId/merge`, `POST
- *   /api/children/:sourceId/stop` with `discard: true` to close).
- * - `child_pr`: an independent child that ended with changes and has a remote (`POST
- *   /api/children/:sourceId/merge` asks for its pull request; `stop` closes).
  * - `proposal`: a pull request proposal (added with the proposals).
  * - `github`: what the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6): a
  *   question waiting in its thread, answers whose fix has not started, a pull request ready to
@@ -96,8 +91,6 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
 export const QUEUE_KINDS = [
   "approval",
   "merge",
-  "ready_child",
-  "child_pr",
   "proposal",
   "change",
   "pr_tick",

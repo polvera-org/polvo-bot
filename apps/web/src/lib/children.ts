@@ -216,13 +216,11 @@ export interface ChildNext {
   report: boolean;
   /** Merge into this chat's work (stacked, with changes). */
   merge: boolean;
-  /** Ask for its own pull request (independent, with changes and a remote). */
-  pr: boolean;
   /** Close it: its copy goes, its branch stays. */
   close: boolean;
 }
 
-const NOTHING: ChildNext = { words: null, report: false, merge: false, pr: false, close: false };
+const NOTHING: ChildNext = { words: null, report: false, merge: false, close: false };
 
 /** The fields of a proposal that say where a child's pull request stands. */
 export type ProposalFacts = Pick<ProposalDto, "state" | "unpushed">;
@@ -273,9 +271,10 @@ export const changedNothing = (c: Pick<ChildDto, "kind" | "files" | "commits">) 
 const workWords = (c: Pick<ChildDto, "files">) => (c.files > 0 ? filesWords(c.files) : "its work");
 
 /**
- * The next step of a child, by kind and state. The word "merge" shows only for a child with
- * changes: a stacked one merges into this chat's work, an independent one gets its own pull
- * request. A child that changed nothing (research, a scratch child) is finished: its report is
+ * The next step of a child, by kind and state. The word "merge" shows only for a stacked child
+ * with changes: it merges into this chat's work. An independent one with changes waits on its
+ * lead, which has it pushed and its pull request opened: nothing for the owner to ask (#517).
+ * A child that changed nothing (research, a scratch child) is finished: its report is
  * the result and closing it is all that is left. A child whose work is proposed as a pull request
  * (`proposal`, live) waits on that proposal instead.
  */
@@ -329,8 +328,7 @@ export function childNext(c: ChildFacts, proposal?: ProposalFacts | null): Child
   }
   return {
     ...NOTHING,
-    words: `${ended} · ${work} ready for its own pull request`,
-    pr: true,
+    words: `${ended} · ${work} changed, not pushed yet`,
     close: true,
   };
 }

@@ -16,8 +16,6 @@ import { ChangeProposalEntry } from "./ChangeProposalEntry";
 const KIND_WORDS: Record<QueueKind, string> = {
   approval: "Needs your OK",
   merge: "Merge past a limit",
-  ready_child: "Ready to merge",
-  child_pr: "Ready for a pull request",
   proposal: "Pull request proposal",
   change: "Proposed change",
   pr_tick: "Pull request to tick off",

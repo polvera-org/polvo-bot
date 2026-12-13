@@ -86,9 +86,6 @@ export const CHILD_CHAT = {
 
 export const REVIEW = { overLimit: review(1), sensitive: review(2), pullRequest: review(3) };
 
-/** Children whose copy could not be read: the queue says so (the engine's `statusError`). */
-export const UNREADABLE_CHILDREN: ReadonlySet<string> = new Set([CHILD.unreadable]);
-
 /** The Friday lesson review (`fixtures/automations.ts`), waiting at its "Wait for my OK" step. */
 const FRIDAY_REVIEW = fid(K.automation, 202);
 
