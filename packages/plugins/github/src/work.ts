@@ -7,6 +7,8 @@ import { serviceKey, type SpaceRef } from "@polvo/kernel";
 import type { GhPull } from "./api.js";
 import { FAILED, orNull } from "./ci.js";
 import { GitHubOff } from "./control.js";
+import { readScorecard, type ScorecardEvidence, type ScorecardReadOptions } from "./scorecard.js";
+import type { ScorecardCandidate } from "./scorecard-api.js";
 import { botUserId, withApi, type Scope } from "./scope.js";
 
 /** A pull request as the Work strip shows it. */
@@ -36,6 +38,8 @@ declare module "@polvo/kernel" {
 }
 
 export interface GitHubWorkService {
+  scorecardEvidence?(space: SpaceRef, candidates: readonly ScorecardCandidate[],
+    options: ScorecardReadOptions): Promise<ScorecardEvidence>;
   mergeFiles(space: SpaceRef, repo: string, base: string, head: string): Promise<{
     filename: string; previous_filename?: string | undefined; status: "added" | "modified" | "removed" | "renamed" | "changed";
   }[] | null>;
@@ -98,7 +102,7 @@ export function checksStateOf(
   return { state: runs.length + statuses.length > 0 ? "passing" : "none", url: null };
 }
 
-export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
+export function createWork(scopes: Map<string, Scope>) {
   const scope = (space: SpaceRef): Scope => {
     const s = scopes.get(space.id);
     if (!s) throw new GitHubOff();
@@ -107,6 +111,7 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
   const qualityRead = <T>(space: SpaceRef, read: Parameters<typeof withApi<T>>[1]) =>
     withApi(scope(space), read, AbortSignal.timeout(15_000));
   return {
+    scorecardEvidence: (space, candidates, options) => readScorecard(scopes.get(space.id), candidates, options),
     // Async, so a space with the plugin off rejects with GitHubOff rather than throwing.
     botId: async (space) => botUserId(scope(space)),
     branchHead: async (space, fullName, branch) =>
@@ -131,5 +136,5 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
       const statuses = await withApi(s, (api) => orNull(s, api.statuses(fullName, sha), { source: "statuses", repo: fullName, sha }));
       return checksStateOf(runs, statuses);
     },
-  };
+  } satisfies GitHubWorkService;
 }

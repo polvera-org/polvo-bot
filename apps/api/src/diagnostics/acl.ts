@@ -2,7 +2,7 @@ import type { Agent } from "@polvo/db";
 import type { Origin, SpaceRef } from "@polvo/kernel";
 
 export type DiagnosticResourceKind =
-  "server_log" | "runs" | "automations" | "system_state" | "usage";
+  "server_log" | "runs" | "automations" | "system_state" | "usage" | "scorecard";
 
 export interface DiagnosticActor {
   kind: "agent";

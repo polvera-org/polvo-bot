@@ -21,6 +21,7 @@ GET /api/agents/:id private space -
 GET /api/agents/:id/memory private space -
 GET /api/agents/:id/profile private space -
 GET /api/agents/:id/prompt-versions private space -
+GET /api/agents/:id/scorecard private space -
 GET /api/agents/:id/skills private space -
 GET /api/agents/:id/threads private space -
 GET /api/approvals private space -

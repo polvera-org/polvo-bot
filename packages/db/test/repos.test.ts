@@ -354,7 +354,9 @@ describe.skipIf(!reachable)("repositories", () => {
           idempotencyKey: "k1",
         }),
       );
-      expect(dup).toMatchObject({ ok: false, reason: "duplicate", run: { id: r1.run.id } });
+      expect(dup).toMatchObject({
+        ok: false, reason: "duplicate", run: { id: r1.run.id, agentVersionHash: null },
+      });
 
       // Inside a transaction a busy result does not poison it.
       await withSpaceTx(S, async (db) => {
@@ -401,6 +403,7 @@ describe.skipIf(!reachable)("repositories", () => {
         costMicrousd: 1234,
         toolCostMicrousd: 100,
         pid: null,
+        agentVersionHash: null,
       });
       expect(
         await withSpaceDb(S, (db) =>

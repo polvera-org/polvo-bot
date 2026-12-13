@@ -1,3 +1,6 @@
+import { agentScorecardInput } from "@polvo/shared";
+import { scorecardDto } from "../dto/scorecard.js";
+import { createScorecard } from "../scorecard/index.js";
 import type { EngineExtension } from "@polvo/engine";
 import { z } from "zod";
 
@@ -26,10 +29,20 @@ export function createDiagnosticsExtension(
   startedAt: Date,
 ): EngineExtension {
   const { logStore, redactor } = deps;
+  const scorecard = deps.scorecard ?? createScorecard();
   const audit = { redactor, log: deps.log.child({ area: "diagnostics" }, { level: "info" }) };
   return {
     name: "diagnostics",
     hostTools: [
+      diagnosticTool(audit, {
+        name: "read_my_scorecard",
+        resource: "scorecard",
+        description: "Read your own merged pull request scorecard for up to 90 days.",
+        input: agentScorecardInput,
+        selfScoped: true,
+        read: async (space, input, agentId) =>
+          scorecardDto(await scorecard.read(space, agentId, input), redactor),
+      }),
       diagnosticTool(audit, {
         name: "diagnostics_logs",
         resource: "server_log",

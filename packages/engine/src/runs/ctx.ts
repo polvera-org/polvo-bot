@@ -249,6 +249,8 @@ export function callerAgentIdsOf(
 
 /** What a run is built from (`buildRequest`). */
 export interface RequestInput {
+  /** The skills already dispatched for this run, supplied on retry. */
+  pinnedSkills?: RunRequest["skills"];
   runId: string;
   harness: Harness;
   workdir: Workdir;

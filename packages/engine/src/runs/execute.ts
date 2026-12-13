@@ -24,6 +24,7 @@ import { checkoutRefOf } from "../sessions/workdir.js";
 import type { Workdir } from "../sessions/workdir.js";
 import { PERMISSION_TOOL } from "../tools/permission.js";
 import type { RunScope } from "../tools/scope.js";
+import { agentVersionHash } from "./agent-version.js";
 import { ownLoginNotice, type AutonomyDecision } from "./autonomy.js";
 import { loadCarriedCalls, markCarried } from "./carried.js";
 import { afterAttempt, callerAgentIdsOf, estimatorOf, priorCostOf } from "./ctx.js";
@@ -246,10 +247,13 @@ export function createExecuteOps(
             return null;
           })
         : null;
-    const requestOf = () => {
+    // Both instruction builders dispatch the trimmed agent text before the host's additions.
+    const instructions = a.agent.instructions.trim();
+    const requestOf = (skills?: RunRequest["skills"]) => {
       // Each attempt is decided again; until then the scope is a standard run's.
       scope.computer = null;
       return c.ops.buildRequest(a, {
+        ...(skills ? { pinnedSkills: skills } : {}),
         carried,
         extraEnv,
         guides,
@@ -335,7 +339,9 @@ export function createExecuteOps(
     for (const s of req.skills) a.estimator.seed(s.body);
     if (a.ending) return;
 
-    await markRunRunning(space, run.id);
+    // Keep a copy away from the harness so the retry can rebuild its context with the same skills.
+    const skills = structuredClone(req.skills);
+    await markRunRunning(space, run.id, { agentVersionHash: agentVersionHash(instructions, skills) });
     a.log.append({ type: "run.status", status: "running" });
     // Said on every run the agent asked it for: on, or why not. A computer run says what it has.
     const said = a.computer ? COMPUTER_NOTICE : autonomyNotice(autonomy);
@@ -394,7 +400,7 @@ export function createExecuteOps(
       a.holdConversation = true;
       closeNetwork();
       const first = autonomy;
-      const again = await requestOf();
+      const again = await requestOf(skills);
       settledWith(again.credentialsSettled);
       // Review N1: the retry is claimed again; refused, it does not start, and the stored chat stays.
       if (again.refused) {

@@ -1,4 +1,4 @@
-import type { AgentPauseInput, AgentProfileDto, AgentSkillDto, AgentStatusDto } from "@polvo/shared";
+import type { AgentScorecardDto, AgentPauseInput, AgentProfileDto, AgentSkillDto, AgentStatusDto } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
 
 import { ApiError, request } from "./client";
@@ -49,3 +49,10 @@ export function usePauseAgent() {
     onSuccess: () => Promise.all([invalidate("agent-profile"), invalidate("threads")]),
   });
 }
+
+export const useAgentScorecard = (id: string, days: number, cursor?: string) =>
+  useSpaceQuery(["agent-scorecard", id, days, cursor], () => {
+    const query = new URLSearchParams({ days: String(days) });
+    if (cursor) query.set("cursor", cursor);
+    return request<AgentScorecardDto>(`${path(id)}/scorecard?${query}`);
+  }, id !== "");
