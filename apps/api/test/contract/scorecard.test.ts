@@ -71,6 +71,7 @@ describe.skipIf(!(await dbReachable()))("scorecard consumer contract", () => {
         results: keys.map((key) => ({
           ...key,
           status: "merged",
+          subject: { source: "github", ref: `${key.repo}#${key.number}` },
           mergeSha: sha,
           headSha: sha,
           createdAt,
