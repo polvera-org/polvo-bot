@@ -141,6 +141,7 @@ export const SILHOUETTE_SHAPES = [
   "drop",
   "cactus",
   "heart",
+  "brain",
 ] as const;
 
 export type SilhouetteShapeId = (typeof SILHOUETTE_SHAPES)[number];
@@ -432,6 +433,36 @@ export const SILHOUETTE_SHAPE_TABLE: Readonly<Record<SilhouetteShapeId, Silhouet
       ]),
     ],
     face: { x: 50, y: 46, gap: 10.5, k: 1, safe: [12, 8] },
+  },
+  brain: {
+    name: "Brain",
+    loops: () => {
+      /* Mirror the scalloped lobes, leaving room for the face between the two clefts. */
+      const left: XY[] = [
+        [47.5, 34],
+        [47, 18],
+        [41, 12],
+        [31, 13],
+        [25, 20],
+        [26, 28],
+        [23, 23],
+        [13, 28],
+        [10, 39],
+        [17, 47],
+        [11, 45],
+        [7, 55],
+        [12, 67],
+        [24, 70],
+        [19, 71],
+        [24, 82],
+        [36, 87],
+        [46, 82],
+        [48, 71],
+      ];
+      const right = left.map(([x, y]): XY => [100 - x, y]).reverse();
+      return [solid([[50, 35], ...left, [50, 69], ...right])];
+    },
+    face: { x: 50, y: 50, gap: 11, k: 1, safe: [11, 5] },
   },
 };
 
