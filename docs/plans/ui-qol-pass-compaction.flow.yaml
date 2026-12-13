@@ -331,7 +331,7 @@ steps:
     artifacts: ["packages/db/src/repos/runs.ts", "packages/db/src/repos/messages.ts", "packages/db/test/**"]
     done_when: "As #554's db section: firstContextTokens, firstContextTokensAfter, the compaction-card clause in lastRunCompacted (runs.ts ~490), and the silent flag on system messages. No migration. Both dialects. Tests for each."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/db test"
-    status: pending
+    status: done
 
   - id: C-P13
     phase: implement
@@ -343,7 +343,7 @@ steps:
     artifacts: ["packages/db/src/repos/threads.ts", "packages/db/src/usecases/engine.ts", "packages/db/src/index.ts", "packages/db/test/**"]
     done_when: "As #554: SegmentStart.compactionCard and recordNativeCompaction write the silent system message that carries the card, in one transaction with what they belong to. Tests cover a native record and a fallback record."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/db test"
-    status: pending
+    status: done
 
   - id: C-P14
     phase: implement
@@ -440,7 +440,7 @@ steps:
     artifacts: ["packages/shared/src/threads.ts", "packages/shared/src/run-events.ts", "packages/shared/test/**"]
     done_when: "As #555's shared section: the two types and their zod schemas, exported. Tests parse a native card, a fallback card with a reason, and a card with one count missing."
     test: "pnpm --filter @polvo/shared test"
-    status: pending
+    status: done
 
   - id: C-P21
     phase: implement
@@ -452,7 +452,7 @@ steps:
     artifacts: ["apps/api/src/dto/load.ts", "apps/api/test/contract/chat.test.ts"]
     done_when: "loadTranscript (load.ts ~240-271) builds the divider from the compaction card; summary.length/4 is gone; a legacy segment with no card gets a divider with no numbers; a compaction never gets two dividers; loadSessionDetail leaves out the silent message. Contract tests for a native card, a fallback card, a legacy segment and the no-double case."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/chat.test.ts"
-    status: pending
+    status: done
 
   - id: C-P22
     phase: implement

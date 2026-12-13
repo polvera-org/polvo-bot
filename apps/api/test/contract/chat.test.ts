@@ -5,7 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { getSpace, listRunEvents } from "@polvo/db";
+import { getSpace, listRunEvents, recordNativeCompaction, startSegment } from "@polvo/db";
 import { runEventSchema } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
@@ -536,7 +536,99 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(last).toMatchObject({ kind: "divider", reason: "compact" });
     if (last.kind !== "divider") throw new Error("no divider");
     expect(last.compaction?.tokensBefore).toBe(12_345);
-    expect(last.compaction?.tokensAfter).toBeGreaterThan(0);
+    // Not measured until the next run reports: never guessed from the note's length.
+    expect(last.compaction?.tokensAfter).toBeNull();
+  });
+
+  /** A chat with one answered turn that reported a context size, and its space. */
+  async function sizedChat(name: string, usedTokens: number) {
+    const { threadId } = await agentWithThread(name);
+    const { sent } = await say(threadId, "Something long", [
+      ...fakeScripts.reply("Long answer.").slice(0, -1),
+      { emit: { kind: "context", usedTokens, limitTokens: 200_000 } },
+      ...fakeScripts.reply("Long answer.").slice(-1),
+    ]);
+    const row = (await getSpace(spaceId))!;
+    const space = { id: row.id, schemaName: row.schemaName, slug: row.slug, timezone: row.timezone };
+    return { threadId, sessionId: sent.message.sessionId, space };
+  }
+  const dividersOf = (p: ThreadTranscript) => p.items.filter((i) => i.kind === "divider");
+
+  it("a native compaction card is the divider, with the numbers it carries", async () => {
+    const { threadId, sessionId, space } = await sizedChat("Native compactor", 12_345);
+    await recordNativeCompaction(space, sessionId, {
+      kind: "compaction", path: "native", trigger: "manual", tokensBefore: 136_307, tokensAfter: 28_400, tokensAfterEstimated: true, summarySource: "harness",
+    });
+    const page = parsePage(await web.getThreadTranscript(threadId));
+    expect(dividersOf(page)).toHaveLength(1);
+    expect(dividersOf(page)[0]).toMatchObject({
+      reason: "compact",
+      compaction: { tokensBefore: 136_307, tokensAfter: 28_400, tokensAfterEstimated: true, path: "native", trigger: "manual", summarySource: "harness" },
+    });
+    // The silent record is no message, in the chat or in the session.
+    expect(page.items.filter((i) => i.kind === "message").map((i) => i.kind === "message" && i.message.author)).toEqual(["owner"]);
+    const detail = await web.getSession(sessionId);
+    expect(detail.messages).toHaveLength(1);
+  });
+
+  it("a native card without an after count reads it from the next run", async () => {
+    const { threadId, sessionId, space } = await sizedChat("Late counter", 90_000);
+    await recordNativeCompaction(space, sessionId, { kind: "compaction", path: "native", trigger: "manual", tokensBefore: 90_000 });
+    let page = parsePage(await web.getThreadTranscript(threadId));
+    // The report before the card must not answer: only a run after it does.
+    expect(dividersOf(page)[0]).toMatchObject({ compaction: { tokensBefore: 90_000, tokensAfter: null } });
+    await say(threadId, "Go on", [
+      ...fakeScripts.reply("Fine.").slice(0, -1),
+      { emit: { kind: "context", usedTokens: 20_000, limitTokens: 200_000 } },
+      ...fakeScripts.reply("Fine.").slice(-1),
+    ]);
+    page = parsePage(await web.getThreadTranscript(threadId));
+    expect(dividersOf(page)).toHaveLength(1);
+    expect(dividersOf(page)[0]).toMatchObject({ compaction: { tokensBefore: 90_000, tokensAfter: 20_000 } });
+  });
+
+  it("an engine fallback card is the one divider of its segment, with the notice", async () => {
+    const { threadId, sessionId, space } = await sizedChat("Fallback compactor", 50_000);
+    const seg = await startSegment(space, threadId, {
+      reason: "compact",
+      summary: "x".repeat(2_800),
+      compactionCard: {
+        kind: "compaction", path: "engine", trigger: "auto", tokensBefore: 50_000, tokensAfter: null,
+        summarySource: "transcript_clip", fallbackNotice: "The harness could not summarise, so Polvo clipped the chat instead.",
+      },
+    });
+    expect(seg?.id).not.toBe(sessionId);
+    await say(threadId, "After", [
+      ...fakeScripts.reply("Back.").slice(0, -1),
+      { emit: { kind: "context", usedTokens: 4_000, limitTokens: 200_000 } },
+      ...fakeScripts.reply("Back.").slice(-1),
+    ]);
+    const page = parsePage(await web.getThreadTranscript(threadId));
+    expect(dividersOf(page)).toHaveLength(1);
+    expect(dividersOf(page)[0]).toMatchObject({
+      reason: "compact",
+      compaction: {
+        tokensBefore: 50_000, tokensAfter: 4_000, path: "engine", trigger: "auto", summarySource: "transcript_clip",
+        fallbackNotice: "The harness could not summarise, so Polvo clipped the chat instead.",
+      },
+    });
+  });
+
+  it("a compaction segment with no card is a divider from the runs, never from the summary length", async () => {
+    const { threadId, space } = await sizedChat("Legacy compactor", 60_000);
+    await startSegment(space, threadId, { reason: "compact", summary: "y".repeat(4_000) });
+    let page = parsePage(await web.getThreadTranscript(threadId));
+    // Nothing reported in the new segment yet: no after number, not a guess from the note.
+    expect(dividersOf(page)).toHaveLength(1);
+    expect(dividersOf(page)[0]).toMatchObject({ reason: "compact", compaction: { tokensBefore: 60_000, tokensAfter: null } });
+    await say(threadId, "After", [
+      ...fakeScripts.reply("Back.").slice(0, -1),
+      { emit: { kind: "context", usedTokens: 7_000, limitTokens: 200_000 } },
+      ...fakeScripts.reply("Back.").slice(-1),
+    ]);
+    page = parsePage(await web.getThreadTranscript(threadId));
+    expect(dividersOf(page)).toHaveLength(1);
+    expect(dividersOf(page)[0]).toMatchObject({ compaction: { tokensBefore: 60_000, tokensAfter: 7_000 } });
   });
 
   it("/clear (resetThread clear): earlier messages are hidden, clearedAt is set", async () => {
