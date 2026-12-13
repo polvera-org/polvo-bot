@@ -18,7 +18,7 @@ import {
 import { reasonWords, waitsForMerge } from "../../lib/children";
 import { GITHUB_QUEUE_SPACE, githubQueueEntries } from "../fixtures/githubQueue";
 import { answeredGithubQuestions, dismissedGithubRuns, reviewingGithubPulls } from "./github";
-import { QUEUE_APPROVALS, UNREADABLE_CHILDREN } from "../fixtures/orchestration";
+import { QUEUE_APPROVALS } from "../fixtures/orchestration";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVALS, type ApprovalRow } from "../player";
 import { strip, T, type AgentRow, type AutomationRow, type Scoped } from "../types";
@@ -335,70 +335,6 @@ function reviewEntry(ctx: MockContext, v: ReviewItemDto): QueueEntryDto {
   };
 }
 
-/** The engine's `childWait`: why an open child with no item waits on the owner, if it does. */
-function childWait(c: ChildRow): "merge" | "failed" | "pr" | "unreadable" | null {
-  if (c.closed || c.kind === "scratch") return null;
-  if (!["reported", "stopped", "failed"].includes(c.state)) return null;
-  if (UNREADABLE_CHILDREN.has(c.id)) return "unreadable";
-  if (c.files === 0 && c.commits === 0) return null;
-  if (c.kind === "stacked") return c.state === "failed" ? "failed" : "merge";
-  return c.canOpenPr && !c.prUrl ? "pr" : null;
-}
-
-/** A child that waits without an item: `ready_child` (merge or close) or `child_pr`. */
-function childEntry(ctx: MockContext, c: ChildRow): QueueEntryDto[] {
-  const why = childWait(c);
-  if (!why) return [];
-  const lead = leadSummary(ctx, c).title;
-  const stays = "Close drops its copy; its branch stays.";
-  const merge = `Merge ${c.title} into ${lead}`;
-  // [title, what yes does, what went wrong], as the engine's `waitingChildEntry` words them.
-  const [title, asks, problem] = {
-    merge: [merge, `Merge brings its work into ${lead}. ${stays}`, null],
-    failed: [
-      merge,
-      `Its run failed, but it changed files. Merge brings them into ${lead}. ${stays}`,
-      "Its run failed.",
-    ],
-    pr: [
-      `Pull request for ${c.title}`,
-      `Yes asks to open its own pull request; you approve the push next. ${stays}`,
-      null,
-    ],
-    unreadable: [
-      `${c.title} in ${lead}`,
-      "Its copy could not be read, so what it changed is unknown. Open its chat, or close it; its branch stays.",
-      "Couldn't read its copy.",
-    ],
-  }[why] as [string, string, string | null];
-  const nothing = why === "unreadable" || c.files + c.additions + c.deletions === 0;
-  const changes = nothing ? null : `${plural(c.files, "file")}, +${c.additions} −${c.deletions}`;
-  const pr = why === "pr";
-  return [
-    {
-      id: `${pr ? "child_pr" : "ready_child"}:${c.id}`,
-      kind: pr ? "child_pr" : "ready_child",
-      sourceId: c.id,
-      title,
-      from: { kind: "child", threadId: c.threadId, agentId: c.agentId || null, label: c.title },
-      asks,
-      details: [
-        ...detail("Changes", changes),
-        ...(c.commits > 0 ? [{ label: "Commits", value: String(c.commits) }] : []),
-        ...detail("Folder", c.workspaceName),
-        ...detail("Branch", c.branch),
-      ],
-      actions: why === "unreadable" ? ["close", "open"] : ["merge", "close", "open"],
-      link: `/chat/${c.leadThreadId}`,
-      blocking: false,
-      problem,
-      since: c.reportedAt ?? c.updatedAt,
-      expiresAt: null,
-      state: "waiting",
-    },
-  ];
-}
-
 export const routes = [
   route("GET", "/threads/:id/children", (ctx) => {
     const lead = getInSpace<ThreadRow>(ctx, T.threads, ctx.params.id ?? "", "Thread");
@@ -507,7 +443,8 @@ export const routes = [
           r.state === "open" || (r.state === "approved" && children.get(r.child.id)?.closed !== true),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    // A child with a live pull request proposal waits on that: the proposal is its entry.
+    // A child with a live pull request proposal waits on that. A child with no item is never an
+    // entry: its lead merges it or proposes its pull request (#517).
     const live = withoutProposed(ctx, inSpace<ChildRow>(ctx, ORCH.children)).map((c) => liveChild(ctx, c));
     // Finished stacked children with changes and no item: they wait for the merge button.
     const ready = live
@@ -517,7 +454,6 @@ export const routes = [
     const entries = [
       ...approvalEntries(ctx),
       ...rows.map((r) => reviewEntry(ctx, reviewDto(ctx, r))),
-      ...live.flatMap((c) => childEntry(ctx, c)),
       ...proposalEntries(ctx),
       ...changeEntries(ctx),
       // What the GitHub plugin's review loop leaves on GitHub: it links out; a question is answered

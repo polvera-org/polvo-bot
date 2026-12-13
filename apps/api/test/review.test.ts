@@ -255,25 +255,15 @@ describe.skipIf(!reachable)("review routes", () => {
 
   it("the merge button merges a child within the limits at once", async () => {
     const small = await child("small", [{ writeFile: { path: "small.txt", content: "small\n" } }]);
-    // Finished with changes and within the limits: no item, but it waits for the owner's merge.
+    // Finished with changes and within the limits: no item, and nothing in the owner's queue
+    // either: its lead merges it (#517). The old `ready` list still names it.
     const waiting = reviewListSchema.parse((await call("GET", "/api/review")).json());
     expect(waiting.items).toEqual([]);
     expect(waiting.ready.map((c) => c.id)).toEqual([small.id]);
     expect(waiting.ready[0]).toMatchObject({ leadThreadId, kind: "stacked", closed: false });
-    expect(waiting.open).toBe(1);
-    expect(waiting.count).toBe(1);
-    expect(waiting.entries).toMatchObject([
-      {
-        id: `ready_child:${small.id}`,
-        kind: "ready_child",
-        sourceId: small.id,
-        from: { kind: "child", threadId: small.threadId, agentId: lead.id, label: "small" },
-        actions: ["merge", "close", "open"],
-        link: `/chat/${leadThreadId}`,
-        problem: null,
-        state: "waiting",
-      },
-    ]);
+    expect(waiting.entries).toEqual([]);
+    expect(waiting.open).toBe(0);
+    expect(waiting.count).toBe(0);
     // The wire's child carries only the shared fields.
     const raw = (await call("GET", "/api/review")).json<{ ready: object[] }>();
     expect(raw.ready[0]).not.toHaveProperty("statusError");

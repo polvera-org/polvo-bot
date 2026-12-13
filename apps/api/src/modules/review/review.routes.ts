@@ -8,7 +8,6 @@
 import {
   OrchestrationService,
   approvalSource,
-  childSource,
   createReviewQueue,
   githubSource,
   proposalSource,
@@ -40,15 +39,16 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
   };
 
   // The one queue (design 2.9) and, until the web reads `entries` only, the item and ready lists
-  // it had. Each source is read once: the old lists are cut from what the queue read.
+  // it had. The items are read once: the old list is cut from what the queue read. A child that
+  // ended with changes and has no item is its lead's, never an entry (#517).
   app.get("/api/review", { schema: { response: { 200: reviewListSchema } } }, async (req) => {
     const orch = service();
     const space = spaceOf(req);
     const items = orch.review.list(space);
-    const waiting = orch.review.waiting(space);
+    const ready = orch.review.ready(space);
     // Read even if a source below fails first, so no promise is left without a handler.
     void items.catch(() => undefined); // ignore: awaited below, where its error is thrown
-    void waiting.catch(() => undefined); // ignore: awaited below, where its error is thrown
+    void ready.catch(() => undefined); // ignore: awaited below, where its error is thrown
     const proposals = orch.proposals;
     // What the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6). The
     // plugin off in this space: none.
@@ -57,18 +57,16 @@ export function reviewRoutes(app: ZApp, ctx: RouteContext): void {
       ctx.deps.changeProposals.queueSource,
       approvalSource(ctx.deps.engine.approvals),
       reviewItemSource(orch.review, () => items),
-      childSource(orch.review, () => waiting, proposals),
       proposalSource(proposals, ctx.deps.engine.approvals),
       ...(github ? [githubSource((s) => github.queue(s))] : []),
     ]);
     const entries = await queue.list(space);
     const count = waitingCount(entries);
-    const ready = (await waiting).filter((w) => w.why === "merge").map((w) => childDto(w.view));
     return {
       entries: entries.map(queueEntryDto),
       count,
       items: (await items).map(reviewDto),
-      ready,
+      ready: (await ready).map(childDto),
       open: count,
     };
   });

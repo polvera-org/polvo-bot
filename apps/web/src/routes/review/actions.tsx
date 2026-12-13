@@ -1,10 +1,7 @@
-import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
 import { GITHUB_ANSWER_NOTE_MAX, type ApprovalStatus } from "@polvo/shared";
 import {
   Button,
-  ConfirmDialog,
   Dialog,
-  Icon,
   SegmentedControl,
   Textarea,
   useToast,
@@ -19,10 +16,7 @@ import {
   useDecideProposal,
   useDecideReview,
   useInvalidateSpace,
-  useMergeChild,
   useProposal,
-  useStopChild,
-  type ChildMergeResult,
   type QueueEntry,
 } from "../../api";
 import {
@@ -50,9 +44,6 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
     case "merge":
     case "pr_tick":
       return <ReviewActions entry={entry} onDecided={onDecided} />;
-    case "ready_child":
-    case "child_pr":
-      return <ChildActions entry={entry} onDecided={onDecided} />;
     case "change":
     case "proposal":
       // Its card brings its own buttons: `ChangeProposalEntry`, `ProposalEntry`.
@@ -289,84 +280,6 @@ function ReviewActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: ()
         }
       />
     </>
-  );
-}
-
-/**
- * A lead's child that waits without an item: merge it (a stacked one into its lead's chat, an
- * independent one asks for its pull request) or close it (`POST /api/children/:id/merge|stop`),
- * as the row in the lead's chat.
- */
-function ChildActions({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
-  const merge = useMergeChild();
-  const stop = useStopChild();
-  const { toast } = useToast();
-  const [closing, setClosing] = useState(false);
-  const helper = entry.from.label;
-  const branch = entry.details.find((d) => d.label === "Branch")?.value;
-  const pr = entry.kind === "child_pr";
-  const fail = (err: unknown, fallback: string) =>
-    toast({ title: refusalWords(err, fallback, helper), variant: "danger" });
-  const merged = (res: ChildMergeResult) => {
-    // Over a limit after all: it is an item in this queue now, on this page.
-    toast(
-      res.outcome === "merged"
-        ? { title: `Merged ${helper}.`, variant: "success" }
-        : mergeOutcomeWords(res.outcome),
-    );
-    onDecided?.();
-  };
-  const close = () =>
-    stop.mutate(
-      { id: entry.sourceId, discard: true },
-      {
-        onSuccess: () => {
-          setClosing(false);
-          toast({ title: `Closed ${helper}.`, variant: "info" });
-          onDecided?.();
-        },
-        onError: (err) => {
-          setClosing(false);
-          fail(err, "Couldn't close it. Try again.");
-        },
-      },
-    );
-
-  return (
-    <div className="review-item__actions">
-      {entry.actions.includes("merge") ? (
-        <Button
-          variant="primary"
-          leadingIcon={pr ? undefined : <Icon icon={GitMergeIcon} size={14} />}
-          loading={merge.isPending}
-          disabled={stop.isPending}
-          onClick={() =>
-            merge.mutate(entry.sourceId, {
-              onSuccess: merged,
-              onError: (err) => fail(err, "Couldn't merge it. Try again."),
-            })
-          }
-        >
-          {pr ? "Ask for its pull request" : "Merge"}
-        </Button>
-      ) : null}
-      {entry.actions.includes("close") ? (
-        <Button variant="secondary" disabled={merge.isPending} onClick={() => setClosing(true)}>
-          Close
-        </Button>
-      ) : null}
-
-      <ConfirmDialog
-        open={closing}
-        onClose={() => setClosing(false)}
-        onConfirm={close}
-        loading={stop.isPending}
-        title={`Close ${helper}?`}
-        description={`Its chat is archived and its copy removed. Nothing is merged: its work stays on ${branch ?? "its branch"}.`}
-        confirmLabel="Close it"
-        tone="danger"
-      />
-    </div>
   );
 }
 

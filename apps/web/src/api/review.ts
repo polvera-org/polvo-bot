@@ -22,8 +22,8 @@ import { spaceKey } from "./queryClient";
  *   first, then the soonest to expire, then the oldest); `count` is what waits on the owner, the
  *   number the strip's badge and the sidebar's pill both show. A decision goes to the route of
  *   the entry's kind with its `sourceId`: `approval` → `POST /api/approvals/:id/decision`;
- *   `merge`, `pr_tick` → `POST /api/review/:id/decision`; `ready_child`, `child_pr` →
- *   `POST /api/children/:id/merge`, closed with `POST /api/children/:id/stop` `{ discard: true }`.
+ *   `merge`, `pr_tick` → `POST /api/review/:id/decision`. A child that ended with changes and no
+ *   item is not an entry: its lead merges it or proposes its pull request (#517).
  * - `POST /api/review/:id/decision` `{ decision, note? }` → `{ item, outcome }`. `approve`,
  *   `reject`, `send_back` for a `child_merge` item, `done` for a `pull_request` item. 400 for a
  *   send back without a note; 404; 409 `not_open` (already decided) or `wrong_kind`.

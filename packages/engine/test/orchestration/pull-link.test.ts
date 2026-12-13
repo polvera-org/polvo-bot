@@ -1,7 +1,7 @@
 // An independent child that opened its pull request itself (issue 193): the work watcher records
 // it in `session_work`, and `linkPull` moves the child as `onPublished` does for one Polvo opened:
-// its `pr_url`, the state `pr_open`, closed by itself once merged. Its "Ask for its pull request"
-// entry stops, the lead hears it once, and nobody is asked to tick anything off.
+// its `pr_url`, the state `pr_open`, closed by itself once merged. The owner's queue has no entry
+// for it before or after (#517), the lead hears it once, and nobody is asked to tick anything off.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +18,7 @@ import {
 } from "@polvo/db";
 import type { Message, WorkPrState } from "@polvo/db";
 
-import { childSource } from "../../src/index.js";
+import { createReviewQueue, proposalSource, reviewItemSource } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { childRow, family, gitIn, put, startCrew } from "./support.js";
@@ -79,13 +79,19 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     return { sessionId: s.id, url };
   }
 
+  /** The child's entry in the owner's queue, from the lead's children's sources. */
   const entryOf = async (childId: string) =>
-    (await childSource(t.orch.review).entries(t.space)).find((e) => e.sourceId === childId);
+    (
+      await createReviewQueue([
+        reviewItemSource(t.orch.review),
+        proposalSource(t.orch.proposals, t.engine.approvals),
+      ]).list(t.space)
+    ).find((e) => e.sourceId === childId);
   const notes = async (f: Family) => notesIn(await t.messages(f.leadThreadId), f.child.title);
 
-  it("an open pull request moves a reported child to pr_open with its link, and its entry goes", async () => {
+  it("an open pull request moves a reported child to pr_open with its link, and no entry shows", async () => {
     const f = await independent();
-    expect((await entryOf(f.child.id))?.kind).toBe("child_pr");
+    expect(await entryOf(f.child.id)).toBeUndefined();
     const { sessionId, url } = await pullOf(f, "open");
 
     await t.orch.linkPull(t.space, sessionId);
@@ -106,13 +112,14 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     expect(await notes(f)).toHaveLength(1);
   });
 
-  it("keeps the entry of a child with no pull request on GitHub, whether it works without asking or not", async () => {
+  it("asks the owner nothing for a child with no pull request on GitHub, whether it works without asking or not (#517)", async () => {
     for (const autonomy of [false, true]) {
       const f = await independent({ autonomy });
       const { sessionId } = await pullOf(f, null);
       await t.orch.linkPull(t.space, sessionId);
       expect(await childRow(t, f.child.id)).toMatchObject({ state: "reported", prUrl: null });
-      expect((await entryOf(f.child.id))?.kind).toBe("child_pr");
+      expect(await entryOf(f.child.id)).toBeUndefined();
+      expect(await getLiveReviewItem(t.space, f.child.id)).toBeNull();
     }
   });
 

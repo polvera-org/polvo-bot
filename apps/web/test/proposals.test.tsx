@@ -401,7 +401,6 @@ describe("proposal words", () => {
     expect(childNext(kid).merge).toBe(true);
     expect(childNext(kid, { state: "proposed", unpushed: false })).toMatchObject({
       merge: false,
-      pr: false,
       close: false,
     });
     // An ended proposal leaves the child as it was.

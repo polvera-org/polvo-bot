@@ -1,6 +1,5 @@
 import { CaretUpIcon } from "@phosphor-icons/react/dist/csr/CaretUp";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
-import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { StopIcon } from "@phosphor-icons/react/dist/csr/Stop";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
 import {
@@ -228,17 +227,6 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
               onClick={() => send("Couldn't merge it. Try again.")}
             >
               Merge
-            </Button>
-          ) : null}
-          {next.pr ? (
-            <Button
-              size="sm"
-              variant="primary"
-              leadingIcon={<Icon icon={GitPullRequestIcon} size={14} />}
-              loading={merge.isPending}
-              onClick={() => send("Couldn't ask for its pull request. Try again.")}
-            >
-              Open pull request
             </Button>
           ) : null}
         </div>

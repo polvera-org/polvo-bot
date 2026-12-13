@@ -310,7 +310,7 @@ export function proposalEntries(ctx: MockContext): QueueEntryDto[] {
   });
 }
 
-/** Children without a live proposal: one that has one waits on it (the engine's `childSource`). */
+/** Children without a live proposal: one that has one waits on it. */
 export function withoutProposed(ctx: MockContext, children: readonly ChildRow[]): ChildRow[] {
   const proposed = new Set(
     inSpace<ProposalRow>(ctx, PROPOSALS)
