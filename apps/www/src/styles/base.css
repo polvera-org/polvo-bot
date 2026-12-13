@@ -5,7 +5,6 @@
 /* Base                                                                */
 /* ------------------------------------------------------------------ */
 html.polvo-a {
-  scroll-behavior: smooth;
   scrollbar-width: thin;
   scrollbar-color: var(--polvo-border-strong) transparent;
   -webkit-text-size-adjust: 100%;
@@ -18,8 +17,10 @@ html.polvo-a::-webkit-scrollbar-thumb {
   background: var(--polvo-border-strong);
   border-radius: 999px;
 }
-html.polvo-a:has(.no-motion) {
-  scroll-behavior: auto;
+@media (prefers-reduced-motion: no-preference) {
+  html.polvo-a {
+    scroll-behavior: smooth;
+  }
 }
 .polvo-a body {
   margin: 0;
