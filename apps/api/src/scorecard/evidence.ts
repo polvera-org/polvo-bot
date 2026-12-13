@@ -1,15 +1,19 @@
 import { listScorecardObservationsForPrs } from "@polvo/db";
 import type { ScorecardObservation } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
+import type {
+  ScorecardCandidate,
+  ScorecardEvidenceService,
+  ScorecardPullEvidence,
+  SpaceRef,
+} from "@polvo/kernel";
 import { gitSha, isoDate } from "@polvo/shared";
 
-import type { GitHubWorkService } from "../plugins/registry.js";
 import { claimsOf, type Claim } from "./attribution.js";
 
-export type EvidenceProvider = NonNullable<GitHubWorkService["scorecardEvidence"]>;
-export type Candidate = Parameters<EvidenceProvider>[1][number];
+export type EvidenceProvider = ScorecardEvidenceService["read"];
+export type Candidate = ScorecardCandidate;
 type Response = Awaited<ReturnType<EvidenceProvider>>;
-export type Merged = Extract<Response["results"][number], { status: "merged" }>;
+export type Merged = Extract<ScorecardPullEvidence, { status: "merged" }>;
 export type Attributed = { claim: Claim; merge: Merged };
 
 interface EvidenceDeps {

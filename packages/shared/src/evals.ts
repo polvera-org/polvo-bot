@@ -1,5 +1,4 @@
-// Source-agnostic evals schemas (evals seam, #602). The old PR-shaped ones stay in quality.ts
-// until step 4 removes them.
+// Source-agnostic evals schemas (evals seam, #602).
 import { z } from "zod";
 import type { EvalRubric } from "@polvo/base";
 

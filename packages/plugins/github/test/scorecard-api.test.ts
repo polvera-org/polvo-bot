@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { githubEnv } from "../src/env.js";
-import { createWork } from "../src/work.js";
+import { readScorecard } from "../src/scorecard.js";
 import { databaseAvailable, openTestDb, sha, world } from "./support.js";
 import type { TestDb, World } from "./support.js";
 
@@ -94,7 +94,7 @@ describe.skipIf(!databaseAvailable())("scorecard GitHub evidence", () => {
     } = {},
     candidates = [candidate],
   ) =>
-    createWork(new Map([[w.space.id, w.scope]])).scorecardEvidence(w.space, candidates, {
+    readScorecard(w.scope, candidates, {
       maxReads: 10,
       deadlineAt: Date.now() + 5_000,
       projectId: "P_board",

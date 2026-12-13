@@ -180,25 +180,28 @@ describe("scorecard measured facts", () => {
   it("uses a verified first commit fallback and keeps recorded defects separate from stale quality", async () => {
     const quality: NonNullable<LocalMetrics["quality"]> = {
       id: "quality",
-      fullName: "acme/app",
-      prNumber: 1,
-      mergeSha: "b".repeat(40),
-      headSha: sha,
-      baseSha: sha,
-      mergedAt: stamp(1),
+      source: "github",
+      subjectRef: "acme/app#1",
+      subjectVersion: "b".repeat(40),
+      baseVersion: sha,
+      subjectAt: stamp(1),
+      subjectMeta: { headSha: sha },
+      rubricId: "pr-quality",
+      rubricVersion: "1",
+      rubricSha256: "1".repeat(64),
       state: "scored",
       skipReason: null,
       errorMessage: null,
-      rubricVersion: "1",
-      rubricSha256: "1".repeat(64),
       judgeModel: "",
       judgeProvider: "",
-      diffTruncated: false,
+      contentTruncated: false,
       staticDelta: null,
       rubricScores: {
-        correctness_scope: { level: 3, evidence: ["Fixture"], reason: "Stored review" },
-        simplicity: null,
-        tests: null,
+        dimensions: {
+          correctness_scope: { level: 3, evidence: ["Fixture"], reason: "Stored review" },
+          simplicity: null,
+          tests: null,
+        },
       },
       costMicrousd: 0,
       scoredAt: stamp(0),
@@ -207,9 +210,9 @@ describe("scorecard measured facts", () => {
     };
     const defect: LocalMetrics["defects"][number] = {
       id: "defect",
-      introducedRepo: "acme/app",
-      introducedPrNumber: 1,
-      defectKind: "bug_issue",
+      source: "github",
+      subjectRef: "acme/app#1",
+      defectKind: "issue",
       defectRef: "acme/app#2",
       defectUrl: "https://github.com/acme/app/issues/2",
       tier: 1,
@@ -248,10 +251,10 @@ describe("scorecard measured facts", () => {
       speed: { startedAt: stamp(41).toISOString(), startToOpenMs: day },
       escapedDefects: [{ id: "defect" }],
     });
-    quality.mergeSha = sha;
+    quality.subjectVersion = sha;
     expect((await service.read(space, "builder")).rows[0]?.quality).toMatchObject({
       rubricVersion: "1",
-      rubricScores: { correctness_scope: { level: 3, reason: "Stored review" } },
+      rubricScores: { dimensions: { correctness_scope: { level: 3, reason: "Stored review" } } },
     });
   });
 

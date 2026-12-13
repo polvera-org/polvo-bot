@@ -6,7 +6,6 @@
  */
 
 import * as evals from "./repos/evals.js";
-import * as quality from "./repos/quality.js";
 import { landlordFns, spaceFns, spaceTxFns } from "./scope.js";
 import * as landlord from "./repos/landlord.js";
 import * as push from "./repos/push.js";
@@ -524,22 +523,6 @@ export const { submitChangeProposal } = spaceTxFns(changeProposals);
 export const { listPromptVersions, getPromptVersion } = spaceFns(promptVersions);
 export { promptHash } from "./repos/prompt-versions.js";
 export type { PromptVersion, PromptVersionInput } from "./repos/prompt-versions.js";
-
-export type {
-  PrEscapedDefectInput,
-  PrEscapedDefectRow,
-  PrQualityInput,
-  PrQualityRow,
-} from "./repos/quality.js";
-
-export const {
-  getPrQuality,
-  listPrQuality,
-  upsertPrQuality,
-  mergePrStaticDelta,
-  recordPrEscapedDefect,
-  listPrEscapedDefects,
-} = spaceFns(quality);
 
 export type {
   EvalDefectLinkInput,

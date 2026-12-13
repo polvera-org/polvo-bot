@@ -3,6 +3,8 @@ import { expect, test } from "vitest";
 import {
   canonicalRubricJson,
   evalResultRecordSchema,
+  evalStaticUploadSchema,
+  PR_QUALITY_RUBRIC_V1,
   evalRubric,
   evalRubricsFor,
   PR_QUALITY_RUBRIC,
@@ -63,4 +65,26 @@ test("a stored record carries the generic subject fields", () => {
   };
   expect(evalResultRecordSchema.safeParse(record).success).toBe(true);
   expect(evalResultRecordSchema.safeParse({ ...record, skipReason: "empty_diff" }).success).toBe(false);
+});
+
+test("every dimension anchors each level, and wording and nothing else moves the hash", () => {
+  expect(PR_QUALITY_RUBRIC_V1).toBe(PR_QUALITY_RUBRIC.anchors);
+  for (const dimension of PR_QUALITY_RUBRIC.anchors.dimensions) {
+    expect(dimension.levels.map(({ level }) => level)).toEqual([1, 2, 3, 4]);
+    expect(dimension.levels.every(({ anchor, example }) => anchor && example)).toBe(true);
+  }
+  const hash = (rubric: unknown) => createHash("sha256").update(canonicalRubricJson(rubric)).digest("hex");
+  const updated = structuredClone(PR_QUALITY_RUBRIC.anchors);
+  updated.dimensions[0]!.levels[0]!.anchor += ".";
+  expect(hash(updated)).not.toBe(hash(PR_QUALITY_RUBRIC.anchors));
+  expect(hash({ a: 1, b: 2 })).toBe(hash({ b: 2, a: 1 }));
+});
+
+test("a static upload names the subject version and its baseline, and nothing more", () => {
+  const staticDelta = { lang: "ts", eslint: null, importGraph: null, largeFiles: [], largeFilesGrown: 0 };
+  const body = { subjectVersion: "a".repeat(40), baseVersion: "b".repeat(40), staticDelta };
+  expect(evalStaticUploadSchema.safeParse(body).success).toBe(true);
+  expect(evalStaticUploadSchema.safeParse(staticDelta).success).toBe(false);
+  expect(evalStaticUploadSchema.safeParse({ ...body, baseVersion: undefined }).success).toBe(false);
+  expect(evalStaticUploadSchema.safeParse({ ...body, force: true }).success).toBe(false);
 });

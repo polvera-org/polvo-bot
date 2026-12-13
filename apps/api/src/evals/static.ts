@@ -1,13 +1,13 @@
 import { lstat } from "node:fs/promises";
 
-import type { SpaceRef } from "@polvo/kernel";
-import type { PrStaticDelta } from "@polvo/shared";
+import type { EvalSubject } from "@polvo/base";
+import type { EvalSubjectSource, SpaceRef } from "@polvo/kernel";
+import { GIT_SHA_RE as fullSha, type StaticDelta } from "@polvo/shared";
 import { hostGit } from "@polvo/workspaces";
 
-import type { GitHubWorkService } from "../plugins/registry.js";
-import { fullSha, type Merge } from "./provenance.js";
-
-type ReadGit = (args: string[]) => Promise<string>;
+export type ReadGit = (args: string[]) => Promise<string>;
+/** A code subject with a verified baseline: `baseVersion` is the commit it changed from. */
+export type Versioned = Pick<EvalSubject, "version"> & { baseVersion: string };
 
 const safePath = (path: string) =>
   [...path].every((char) => char.charCodeAt(0) >= 32 && char !== "\u007f" && char !== "\uFFFD") &&
@@ -40,10 +40,10 @@ async function filesOf(read: ReadGit, from: string, to: string) {
   return files;
 }
 
-async function parentOf(read: ReadGit, merge: Merge) {
-  if (!fullSha.test(merge.mergeSha)) throw new Error("Invalid merge SHA");
-  const [sha, parent] = (await read(["rev-list", "--parents", "-n", "1", merge.mergeSha, "--"])).trim().split(" ");
-  if (sha !== merge.mergeSha || !parent || !fullSha.test(parent)) throw new Error("No merge parent");
+async function parentOf(read: ReadGit, subject: Versioned) {
+  if (!fullSha.test(subject.version)) throw new Error("Invalid version");
+  const [sha, parent] = (await read(["rev-list", "--parents", "-n", "1", subject.version, "--"])).trim().split(" ");
+  if (sha !== subject.version || !parent || !fullSha.test(parent)) throw new Error("No parent");
   return parent;
 }
 
@@ -74,16 +74,16 @@ const sourcePath = /\.(?:tsx?|rs)$/;
 async function scanSources(
   files: SourceChange[],
   contents: (sha: string, path: string) => Promise<string | null>,
-  merge: Merge,
-): Promise<PrStaticDelta | null> {
-  const largeFiles: PrStaticDelta["largeFiles"] = [];
-  let lang: PrStaticDelta["lang"] = "generic";
+  subject: Versioned,
+): Promise<StaticDelta | null> {
+  const largeFiles: StaticDelta["largeFiles"] = [];
+  let lang: StaticDelta["lang"] = "generic";
   for (const { path, before, after } of files) {
     if (!safePath(path) || (before && !safePath(before)) || (after && !safePath(after))) return null;
     if (!path.endsWith(".rs")) lang = "ts";
     else if (lang === "generic") lang = "rust";
-    const oldText = before ? await contents(merge.baseSha, before) : "";
-    const newText = after ? await contents(merge.mergeSha, after) : "";
+    const oldText = before ? await contents(subject.baseVersion, before) : "";
+    const newText = after ? await contents(subject.version, after) : "";
     if (oldText === null || newText === null || [oldText, newText].some((text) => text.includes("\0") || text.includes("\uFFFD"))) return null;
     const linesBefore = sourceLines(oldText);
     const linesAfter = sourceLines(newText);
@@ -97,28 +97,22 @@ async function scanSources(
   };
 }
 
-export async function bareStatic(read: ReadGit, merge: Merge): Promise<PrStaticDelta | null> {
-  const parent = await parentOf(read, merge);
-  if (parent !== merge.baseSha) return null;
-  const files = (await filesOf(read, parent, merge.mergeSha))
+export async function bareStatic(read: ReadGit, subject: Versioned): Promise<StaticDelta | null> {
+  const parent = await parentOf(read, subject);
+  if (parent !== subject.baseVersion) return null;
+  const files = (await filesOf(read, parent, subject.version))
     .filter(({ path }) => sourcePath.test(path))
     .map(({ path, status }) => ({ path, before: status === "A" ? null : path, after: status === "D" ? null : path }));
-  return scanSources(files, (sha, path) => read(["cat-file", "blob", `${sha}:${path}`]), merge);
+  return scanSources(files, (sha, path) => read(["cat-file", "blob", `${sha}:${path}`]), subject);
 }
 
-export async function githubStatic(api: GitHubWorkService, space: SpaceRef, merge: Merge): Promise<PrStaticDelta | null> {
-  const files = await api.mergeFiles(space, merge.fullName, merge.baseSha, merge.mergeSha);
+export async function remoteStatic(source: EvalSubjectSource, space: SpaceRef, subject: EvalSubject & Versioned): Promise<StaticDelta | null> {
+  if (!source.changedFiles || !source.fileText) return null;
+  const files = await source.changedFiles(space, subject);
   if (!files) return null;
-  const sources = files.filter(({ filename, previous_filename }) => sourcePath.test(filename) ||
-    (previous_filename && sourcePath.test(previous_filename)));
+  const sources = files.filter(({ path, before }) => sourcePath.test(path) || (before && sourcePath.test(before)));
   if (sources.length > 40) return null;
-  const changes = sources.map(({ filename, previous_filename, status }) => ({
-    path: filename,
-    before: status === "added" ? null : previous_filename ?? filename,
-    after: status === "removed" ? null : filename,
-  }));
-  if (sources.some(({ status, previous_filename }) => status === "renamed" && !previous_filename)) return null;
-  return scanSources(changes, (sha, path) => api.sourceFile(space, merge.fullName, sha, path), merge);
+  return scanSources(sources, (sha, path) => source.fileText!(space, subject, sha, path), subject);
 }
 
 const excluded = /(?:^|\/)(?:tests?|docs|changes|__tests__)(?:\/|$)|\.(?:test|spec)\.|\.(?:md|lock)$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|npm-shrinkwrap\.json)$/i;
@@ -141,15 +135,15 @@ async function removedRanges(read: ReadGit, base: string, head: string, path: st
   return ranges;
 }
 
-export async function blamedLines(read: ReadGit, merge: Merge, changedFiles: number | undefined): Promise<(string | null)[] | null> {
-  const base = await parentOf(read, merge);
-  if (base !== merge.baseSha) return null;
-  const files = await filesOf(read, base, merge.mergeSha);
+export async function blamedLines(read: ReadGit, subject: Versioned, changedFiles: number | undefined): Promise<(string | null)[] | null> {
+  const base = await parentOf(read, subject);
+  if (base !== subject.baseVersion) return null;
+  const files = await filesOf(read, base, subject.version);
   if (files.length !== changedFiles || files.length > 30) return null;
   const shas: string[] = [];
   for (const { path, status } of files) {
     if (status === "A" || excluded.test(path)) continue;
-    for (const { start, size } of await removedRanges(read, base, merge.mergeSha, path)) {
+    for (const { start, size } of await removedRanges(read, base, subject.version, path)) {
       if (shas.length + size > 2000) return null;
       const output = await read(["blame", "-w", "-M", "--line-porcelain", "-L", `${start},+${size}`, base, "--", path]);
       const lines = [...output.matchAll(/^([a-f0-9]{40}) \d+ (\d+)(?: \d+)?$/gm)];
