@@ -427,6 +427,19 @@ export const listAutomationRuns = (
       ORDER BY created_at DESC, id DESC LIMIT ${limit}`,
   );
 
+/** Newest runs across the space. */
+export const listRecentAutomationRuns = (
+  db: Db,
+  opts: { automationId?: string; status?: string[]; since?: Date; limit?: number } = {},
+): Promise<AutomationRun[]> =>
+  R.all(db, sql`SELECT * FROM ${R.ref}
+    ${where(
+      opts.automationId ? sql`automation_id = ${opts.automationId}` : undefined,
+      opts.status?.length ? sql`status IN ${sql.in(opts.status)}` : undefined,
+      opts.since ? sql`created_at >= ${ts.enc(opts.since, db.kind)}` : undefined,
+    )}
+    ORDER BY created_at DESC, id DESC LIMIT ${opts.limit ?? 20}`);
+
 /** The newest run of an automation, any state: the scheduler's "last claimed slot". */
 export const getLatestAutomationRun = (
   db: Db,

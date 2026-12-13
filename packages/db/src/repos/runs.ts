@@ -101,6 +101,54 @@ export async function getRun(db: Db, id: string): Promise<Run | null> {
   return row ? runRow(row, db.kind) : null;
 }
 
+export interface RunListOptions {
+  agentId?: string | undefined;
+  threadId?: string | undefined;
+  sessionId?: string | undefined;
+  origin?: OriginKind | undefined;
+  status?: string[] | undefined;
+  endReason?: string | undefined;
+  since?: Date | undefined;
+  cursor?: { at: Date; id: string } | undefined;
+  limit?: number;
+}
+
+export async function listRuns(db: Db, opts: RunListOptions = {}): Promise<Run[]> {
+  const where: Sql[] = [];
+  if (opts.agentId) where.push(sql`agent_id = ${opts.agentId}`);
+  if (opts.threadId) where.push(sql`thread_id = ${opts.threadId}`);
+  if (opts.sessionId) where.push(sql`session_id = ${opts.sessionId}`);
+  if (opts.origin) where.push(sql`origin = ${opts.origin}`);
+  if (opts.status?.length) where.push(sql`status IN ${sql.in(opts.status)}`);
+  if (opts.endReason) where.push(sql`end_reason = ${opts.endReason}`);
+  if (opts.since) where.push(sql`created_at >= ${ts.enc(opts.since, db.kind)}`);
+  if (opts.cursor) {
+    const at = ts.enc(opts.cursor.at, db.kind);
+    where.push(sql`(created_at < ${at} OR (created_at = ${at} AND id < ${opts.cursor.id}))`);
+  }
+  const condition = where.length ? sql`WHERE ${sql.join(where, sql` AND `)}` : sql``;
+  return decodeAll(db, await db.all(sql`
+    SELECT * FROM runs ${condition} ORDER BY created_at DESC, id DESC LIMIT ${opts.limit ?? 20}`));
+}
+
+/** Space totals count each run's own model and tool spend once. */
+export async function diagnosticUsageTotals(db: Db, since?: Date) {
+  const filter = since ? sql`WHERE created_at >= ${ts.enc(since, db.kind)}` : sql``;
+  const row = await db.one(sql`
+    SELECT COUNT(*) AS runs, SUM(input_tokens) AS "inputTokens", SUM(output_tokens) AS "outputTokens",
+      SUM(cost_microusd) AS "costMicrousd", SUM(tool_cost_microusd) AS "toolCostMicrousd",
+      SUM(api_equiv_microusd) AS "apiEquivMicrousd"
+    FROM runs ${filter}`);
+  return {
+    runs: Number(row?.runs ?? 0),
+    inputTokens: Number(row?.inputTokens ?? 0),
+    outputTokens: Number(row?.outputTokens ?? 0),
+    costMicrousd: Number(row?.costMicrousd ?? 0),
+    toolCostMicrousd: Number(row?.toolCostMicrousd ?? 0),
+    apiEquivMicrousd: row?.apiEquivMicrousd == null ? null : Number(row.apiEquivMicrousd),
+  };
+}
+
 export async function getRunByIdempotencyKey(db: Db, key: string): Promise<Run | null> {
   const row = await db.one(sql`SELECT * FROM runs WHERE idempotency_key = ${key}`);
   return row ? runRow(row, db.kind) : null;
@@ -362,12 +410,15 @@ export async function appendRunEvents(
 export async function listRunEvents(
   db: Db,
   runId: string,
-  opts: { afterSeq?: number; limit?: number } = {},
+  opts: { afterSeq?: number; limit?: number; types?: string[]; noticeCode?: string } = {},
 ): Promise<RunEventRow[]> {
   const limit = opts.limit ? sql` LIMIT ${opts.limit}` : sql``;
+  const code = db.kind === "pg" ? sql`data ->> 'code'` : sql`json_extract(data, '$.code')`;
+  const notice = opts.noticeCode ? sql`AND type = 'notice' AND ${code} = ${opts.noticeCode}` : sql``;
   const rows = await db.all(sql`
     SELECT * FROM run_events WHERE run_id = ${runId} AND seq > ${opts.afterSeq ?? 0}
-    ORDER BY seq${limit}`);
+    ${opts.types?.length ? sql`AND type IN ${sql.in(opts.types)}` : sql``}
+    ${notice} ORDER BY seq${limit}`);
   return rows.map((r) => runEventRow(r, db.kind));
 }
 

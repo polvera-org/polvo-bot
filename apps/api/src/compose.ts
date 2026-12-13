@@ -85,6 +85,7 @@ import type { ApiConfig, SidePorts } from "./config.js";
 import type { ApiDeps } from "./deps.js";
 import { createLogStore } from "./diagnostics/log-store.js";
 import { createUpdateHistory } from "./diagnostics/update-history.js";
+import { createDiagnosticsExtension } from "./diagnostics/index.js";
 import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
 import { MARKET_PLUGIN, createBundledAgents, createMarket, installPluginBundleDeps } from "./market/service.js";
@@ -517,9 +518,6 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     }),
     ...(opts.extraPlugins ?? []),
   ]);
-  const { mcpUrl } = await engine.start();
-  work.start();
-
   const auth = createAuth(config);
   const spaces = createSpaceOpener({ config, kernel, engine, automations, log });
   // Web Push listens to approvals and finished runs from here on; off without VAPID keys.
@@ -552,6 +550,9 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     hostLabel: opts.hostLabel ?? (config.isolation === "none" ? "This computer (no isolation, unsafe)" : "This computer"),
   };
   market = createMarket(deps);
+  engine.extend(createDiagnosticsExtension({ ...deps, logStore }, startedAt));
+  const { mcpUrl } = await engine.start();
+  work.start();
 
   // Every active space, recovered, then the scheduler. One space that cannot open is kept degraded.
   const active = (await listSpaces()).map(spaceRefOf);

@@ -1,6 +1,6 @@
 // Agents, the agent editor's options and its writing help (AGT-4).
 import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode, withAgents } from "@polvo/db";
-import type { PromptVersion } from "@polvo/db";
+import type { AgentOps, PromptVersion } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import {
@@ -77,6 +77,14 @@ async function grantsOrInvalid<T>(fn: () => Promise<T>): Promise<T> {
  * Checked whenever the setting or the harness changes, so a Claude agent that works without
  * asking cannot be moved to Cursor with it still on.
  */
+function requireDiagnosticsOwner(req: FastifyRequest) {
+  return requireSpaceOwner(req, "Only the space's owner can change whether an agent can read diagnostics.");
+}
+
+async function auditDiagnostics(tx: AgentOps, req: FastifyRequest, agentId: string, on: boolean) {
+  await tx.writeAudit({ actor: { kind: "owner", ref: userOf(req).id }, action: "agent.diagnostics", target: agentId, detail: { on } });
+}
+
 async function checkAutonomy(
   req: FastifyRequest,
   deps: ApiDeps,
@@ -121,6 +129,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
     const folders = foldersOf(b) ?? { defaultWorkspaceId: null, extras: [] };
     // On by default (owner's decision, 2026-11-23) where the harness allows it and the space's
     // owner is the one creating it; a member's new agent asks until the owner turns it on.
+    if (b.canReadDiagnostics) await requireDiagnosticsOwner(req);
     const autonomy = b.autonomy ?? autonomyByDefault(deps, spaceOf(req), b.harness, { owner: await isSpaceOwner(req) });
     await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
     const avatarSeed = b.avatarSeed ?? (await newAvatarSeed(spaceOf(req)));
@@ -152,6 +161,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
                 // first install of the core main agent (`market/install.ts`) write it.
                 ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
                 ...(autonomy ? { autonomy: true } : {}),
+                ...(b.canReadDiagnostics ? { canReadDiagnostics: true } : {}),
               }),
             );
           } catch (err) {
@@ -162,6 +172,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         await tx.setAgentSkills(created.id, b.skills);
         await tx.setAgentCredentials(created.id, b.credentialIds);
         await tx.setAgentWorkspaces(created.id, folders.extras, folders.defaultWorkspaceId);
+        if (b.canReadDiagnostics) await auditDiagnostics(tx, req, created.id, true);
         if (autonomy) await auditAutonomy(tx, deps, userOf(req).id, created.id, true, b.harness);
         return created.id;
       }),
@@ -188,6 +199,8 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         await tx.lockAgent(req.params.id);
         const g = await tx.getAgentWithGrants(req.params.id);
         if (!g || g.agent.deletedAt) throw notFound("That agent");
+        const diagnostics = b.canReadDiagnostics !== g.agent.canReadDiagnostics ? b.canReadDiagnostics : undefined;
+        if (diagnostics !== undefined) await requireDiagnosticsOwner(req);
         const autonomy = b.autonomy ?? g.agent.autonomy;
         const harness = b.harness !== undefined ? b.harness : g.agent.harness;
         await checkAutonomy(req, deps, {
@@ -214,6 +227,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.weeklyLimitUsd !== undefined ? { weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd) } : {}),
           ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
           ...(changed.autonomy ? { autonomy: changed.autonomy.on } : {}),
+          ...(diagnostics !== undefined ? { canReadDiagnostics: diagnostics } : {}),
           ...(b.characterStyle !== undefined ? { characterStyle: b.characterStyle } : {}),
           ...(b.characterLook !== undefined ? { characterLook: b.characterLook } : {}),
           ...(b.voiceId !== undefined ? { voiceId: b.voiceId } : {}),
@@ -232,6 +246,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
         if (b.credentialIds !== undefined) await tx.setAgentCredentials(g.agent.id, b.credentialIds);
         if (folders) await tx.setAgentWorkspaces(g.agent.id, folders.extras, folders.defaultWorkspaceId);
         await rehashAgent(tx, g.agent.id);
+        if (diagnostics !== undefined) await auditDiagnostics(tx, req, g.agent.id, diagnostics);
         if (changed.autonomy) await auditAutonomy(tx, deps, userOf(req).id, g.agent.id, changed.autonomy.on, changed.autonomy.harness);
       }),
     );
