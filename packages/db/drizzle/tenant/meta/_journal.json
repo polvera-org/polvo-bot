@@ -323,6 +323,20 @@
       "when": 1795484847246,
       "tag": "0045_agent_version_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1795484907246,
+      "tag": "0046_evals",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795484967246,
+      "tag": "0047_drop_pr_quality",
+      "breakpoints": true
     }
   ]
 }

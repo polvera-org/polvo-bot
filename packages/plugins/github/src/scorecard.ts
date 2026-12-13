@@ -1,43 +1,19 @@
-import type { GithubApi } from "./api.js";
-import { scorecardCandidate } from "./scorecard-api.js";
 import type {
   ScorecardCandidate,
-  ScorecardCommit,
+  ScorecardEvidence,
   ScorecardFact,
   ScorecardIncomplete,
-  ScorecardSize,
-} from "./scorecard-api.js";
+  ScorecardPullEvidence,
+  ScorecardReadOptions,
+} from "@polvo/kernel";
+
+import type { GithubApi } from "./api.js";
+import { githubSubjectRef } from "./eval-provenance.js";
+import { scorecardCandidate } from "./scorecard-api.js";
+import type { ScorecardCommit } from "./scorecard-api.js";
 import { withApi, type Scope } from "./scope.js";
 
-export interface ScorecardReadOptions {
-  /** Absolute Unix time in milliseconds. The adapter also caps its wall time at five seconds. */
-  deadlineAt: number;
-  signal?: AbortSignal;
-  /** Counts every attempted REST page and GraphQL query, capped at 100. */
-  maxReads: number;
-  /** Trusted caller configuration, the GitHub node ID of the relevant Project. */
-  projectId?: string | null;
-}
-
-export type ScorecardPullEvidence =
-  | { status: "unavailable" }
-  | { status: "not_merged" }
-  | ScorecardIncomplete
-  | (ScorecardCandidate & {
-      status: "merged";
-      headSha: string;
-      mergeSha: string;
-      createdAt: string;
-      mergedAt: string;
-      firstCommit: ScorecardFact<{ sha: string; at: string }>;
-      size: ScorecardFact<ScorecardSize>;
-    });
-
-export interface ScorecardEvidence {
-  reads: number;
-  /** One result per input, in input order. */
-  results: ScorecardPullEvidence[];
-}
+export type { ScorecardEvidence, ScorecardPullEvidence, ScorecardReadOptions };
 
 const unknown = { status: "unknown" } as const;
 const unavailable = { status: "unavailable" } as const;
@@ -170,6 +146,7 @@ function verifyPull(key: ScorecardCandidate, p: Pull): VerifiedPull {
   return {
     ...key,
     status: "merged",
+    subject: { source: "github", ref: githubSubjectRef(key.repo, key.number) },
     headSha: p.head.sha,
     mergeSha: p.merge_commit_sha,
     createdAt: p.created_at,

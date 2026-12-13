@@ -5,7 +5,7 @@
  * See README.md for the schema map and conventions.
  */
 
-import * as quality from "./repos/quality.js";
+import * as evals from "./repos/evals.js";
 import { landlordFns, spaceFns, spaceTxFns } from "./scope.js";
 import * as landlord from "./repos/landlord.js";
 import * as push from "./repos/push.js";
@@ -525,17 +525,18 @@ export { promptHash } from "./repos/prompt-versions.js";
 export type { PromptVersion, PromptVersionInput } from "./repos/prompt-versions.js";
 
 export type {
-  PrEscapedDefectInput,
-  PrEscapedDefectRow,
-  PrQualityInput,
-  PrQualityRow,
-} from "./repos/quality.js";
+  EvalDefectLinkInput,
+  EvalDefectLinkRow,
+  EvalResultInput,
+  EvalResultKey,
+  EvalResultRow,
+} from "./repos/evals.js";
 
 export const {
-  getPrQuality,
-  listPrQuality,
-  upsertPrQuality,
-  mergePrStaticDelta,
-  recordPrEscapedDefect,
-  listPrEscapedDefects,
-} = spaceFns(quality);
+  getEvalResult,
+  listEvalResults,
+  upsertEvalResult,
+  mergeEvalStaticDelta,
+  recordEvalDefectLink,
+  listEvalDefectLinks,
+} = spaceFns(evals);

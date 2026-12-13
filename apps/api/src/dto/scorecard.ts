@@ -13,8 +13,10 @@ const evidenceUrl =
 export function scorecardDto(result: Result, redactor: Redactor): AgentScorecardDto {
   const line = (text: string, maxBytes: number) =>
     clipText(redactor.redact(text).replace(/\s+/g, " ").trim(), maxBytes);
-  const dimension = (fact: { level: 1 | 2 | 3 | 4; reason: string } | null | undefined) =>
-    fact ? { level: fact.level, reason: line(fact.reason, 220) } : null;
+  const dimension = (fact: { level: number; reason: string } | null | undefined) => {
+    const level = ([1, 2, 3, 4] as const).find((n) => n === fact?.level);
+    return fact && level ? { level, reason: line(fact.reason, 220) } : null;
+  };
   return {
     ...result,
     rows: result.rows.map(({ quality, escapedDefects, ...row }) => {
@@ -35,9 +37,9 @@ export function scorecardDto(result: Result, redactor: Redactor): AgentScorecard
               rubricVersion: line(quality.rubricVersion, 64),
               rubricSha256: line(quality.rubricSha256, 80),
               rubricScores: {
-                correctness_scope: dimension(quality.rubricScores?.correctness_scope),
-                simplicity: dimension(quality.rubricScores?.simplicity),
-                tests: dimension(quality.rubricScores?.tests),
+                correctness_scope: dimension(quality.rubricScores?.dimensions["correctness_scope"]),
+                simplicity: dimension(quality.rubricScores?.dimensions["simplicity"]),
+                tests: dimension(quality.rubricScores?.dimensions["tests"]),
               },
             }
           : null,

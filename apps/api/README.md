@@ -164,7 +164,8 @@ missing acknowledgement is not an error.
   GETs may pass `?space=` instead, because `EventSource` and `<img>` cannot set headers.
 - CSRF: a state-changing request carrying a cookie must come from `POLVO_PUBLIC_URL`'s origin
   (`Origin` or `sec-fetch-site: same-origin`), or it gets 403 `csrf_forbidden`.
-- Paths must be in normal form. An encoded `/` is only allowed in market entry ids.
+- Paths must be in normal form. An encoded `/` is only allowed in market entry ids and the evals
+  subject ref (`/api/evals/<rubric>/<source>/<subject>`).
 - Errors are always `{ error: { code, message, details? } }`. Every response has `x-request-id`.
 
 ## Routes by domain

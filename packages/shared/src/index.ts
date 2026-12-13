@@ -38,4 +38,5 @@ export * from "./calls.js";
 export * from "./updates.js";
 export * from "./change-proposals.js";
 
-export * from "./quality.js";
+export * from "./evals.js";
+export { PR_QUALITY_RUBRIC, PR_QUALITY_RUBRIC_V1 } from "./rubrics/pr-quality.js";

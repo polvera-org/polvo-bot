@@ -1,9 +1,9 @@
-import type { PrEscapedDefectRow, PrQualityRow } from "@polvo/db";
-import { getPrQuality, listPrEscapedDefects, listScorecardRunIntervals } from "@polvo/db";
+import type { EvalDefectLinkRow, EvalResultRow } from "@polvo/db";
+import { getEvalResult, listEvalDefectLinks, listScorecardRunIntervals } from "@polvo/db";
 import type { GhRun } from "@polvo/db/github";
 import { listGhRuns } from "@polvo/db/github";
 import type { SpaceRef } from "@polvo/kernel";
-import { githubFindingsSchema, isoDate } from "@polvo/shared";
+import { githubFindingsSchema, isoDate, PR_QUALITY_RUBRIC } from "@polvo/shared";
 
 import type { Attributed } from "./evidence.js";
 
@@ -31,8 +31,8 @@ type Ledger = Pick<
 export interface LocalMetrics {
   runs: RunInterval[] | null;
   ledger: Ledger[];
-  quality: PrQualityRow | null;
-  defects: PrEscapedDefectRow[];
+  quality: EvalResultRow | null;
+  defects: EvalDefectLinkRow[];
 }
 
 export async function readLocalMetrics(
@@ -40,7 +40,7 @@ export async function readLocalMetrics(
   { claim, merge }: Attributed,
   bounds: Bounds | null,
 ): Promise<LocalMetrics> {
-  const { repo, number, mergeSha } = merge;
+  const { repo, number, mergeSha, subject } = merge;
   const [runs, ledger, quality, defects] = await Promise.all([
     bounds
       ? listScorecardRunIntervals(space, {
@@ -50,10 +50,15 @@ export async function readLocalMetrics(
         })
       : null,
     listGhRuns(space, { fullName: repo, prNumber: number, limit: LOCAL_LIMIT + 1 }),
-    getPrQuality(space, repo, number, undefined, mergeSha),
-    listPrEscapedDefects(space, {
-      introducedRepo: repo,
-      introducedPrNumbers: [number],
+    getEvalResult(space, {
+      source: subject.source,
+      subjectRef: subject.ref,
+      rubricId: PR_QUALITY_RUBRIC.id,
+      subjectVersion: mergeSha,
+    }),
+    listEvalDefectLinks(space, {
+      source: subject.source,
+      subjectRefs: [subject.ref],
       limit: LOCAL_LIMIT + 1,
     }),
   ]);
@@ -151,9 +156,9 @@ export function metricsOf(item: Attributed, started: Date | null, local: LocalMe
   const bounds = started ? { from: started, to: mergedAt } : null;
   const quality = local?.quality;
   const sameMerge =
-    quality?.mergeSha === merge.mergeSha &&
-    quality.fullName === merge.repo &&
-    quality.prNumber === merge.number;
+    quality?.subjectVersion === merge.mergeSha &&
+    quality.source === merge.subject.source &&
+    quality.subjectRef === merge.subject.ref;
   const defects = local?.defects.slice(0, LOCAL_LIMIT) ?? null;
   return {
     speed: {

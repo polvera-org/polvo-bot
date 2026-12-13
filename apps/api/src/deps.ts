@@ -13,7 +13,7 @@ import type { Logger } from "pino";
 
 import type { ChangeProposalService } from "./change-proposals/index.js";
 import type { createScorecard } from "./scorecard/index.js";
-import type { QualityService } from "./quality/service.js";
+import type { EvalsService } from "./evals/service.js";
 import type { ApiConfig } from "./config.js";
 import type { LogStore } from "./diagnostics/log-store.js";
 import type { UpdateHistory } from "./diagnostics/update-history.js";
@@ -55,7 +55,7 @@ export interface ApiDeps {
   assist: Assist;
   /** Masks secrets in what the API logs or echoes. */
   redactor: Redactor;
-  quality?: QualityService;
+  evals?: EvalsService;
   scorecard?: ReturnType<typeof createScorecard>;
   /**
    * The engine's `@polvo/workspaces`, for deleting a space: in users isolation its folders are

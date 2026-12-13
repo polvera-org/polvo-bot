@@ -6,15 +6,14 @@ import {
   listAudit,
   listMembers,
   updateSession,
-  upsertPrQuality,
+  upsertEvalResult,
   upsertSessionWork,
 } from "@polvo/db";
 import { insertGhRun } from "@polvo/db/github";
-import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import { ScorecardEvidenceSource, type RunRequest, type ScorecardEvidenceService, type SpaceRef } from "@polvo/kernel";
 import { agentScorecardSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { GitHubWork } from "../../src/plugins/registry.js";
 import { spaceRefOf } from "../../src/spaces.js";
 import { dbReachable } from "../e2e/support/stack.js";
 import { startManage } from "./support/manage.js";
@@ -62,15 +61,16 @@ describe.skipIf(!(await dbReachable()))("scorecard consumer contract", () => {
         harness: "claude",
       })
     ).id;
-    const github = m.composed.deps.kernel.services.maybe(GitHubWork)!;
+    const evidence = m.composed.deps.kernel.services.maybe(ScorecardEvidenceSource)!;
     const createdAt = time(3).toISOString();
     const mergedAt = time(1).toISOString();
-    github.scorecardEvidence = vi.fn<NonNullable<typeof github.scorecardEvidence>>((_space, keys) =>
+    evidence.read = vi.fn<ScorecardEvidenceService["read"]>((_space, keys) =>
       Promise.resolve({
         reads: keys.length,
         results: keys.map((key) => ({
           ...key,
           status: "merged",
+          subject: { source: "github", ref: `${key.repo}#${key.number}` },
           mergeSha: sha,
           headSha: sha,
           createdAt,
@@ -121,26 +121,29 @@ describe.skipIf(!(await dbReachable()))("scorecard consumer contract", () => {
       finishedAt: time(2),
       reviewUrl: "https://github.com/Acme/App/pull/21#pullrequestreview-123",
     });
-    await upsertPrQuality(space, {
-      fullName: repo,
-      prNumber: 21,
-      mergeSha: sha,
-      baseSha: sha,
-      headSha: sha,
-      mergedAt: time(1),
+    await upsertEvalResult(space, {
+      source: "github",
+      subjectRef: `${repo}#21`,
+      subjectVersion: sha,
+      baseVersion: sha,
+      subjectAt: time(1),
+      subjectMeta: { headSha: sha },
+      rubricId: "pr-quality",
+      rubricVersion: "v1",
+      rubricSha256: "a".repeat(64),
       state: "scored",
       skipReason: null,
       errorMessage: null,
-      rubricVersion: "v1",
-      rubricSha256: "a".repeat(64),
       judgeModel: "fixture",
       judgeProvider: "fixture",
-      diffTruncated: false,
+      contentTruncated: false,
       staticDelta: null,
       rubricScores: {
-        correctness_scope: { level: 3, reason: `Stored ${secret}`, evidence: ["Synthetic"] },
-        simplicity: null,
-        tests: null,
+        dimensions: {
+          correctness_scope: { level: 3, reason: `Stored ${secret}`, evidence: ["Synthetic"] },
+          simplicity: null,
+          tests: null,
+        },
       },
       costMicrousd: 0,
       scoredAt: time(0),
