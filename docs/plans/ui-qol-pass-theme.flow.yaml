@@ -178,7 +178,7 @@ steps:
       server) is compared with the 'before' set in light and dark: differences are listed and each
       is either intended by the plan or sent back to the batch that caused it.
     test: "pnpm --filter @polvo/ui test && pnpm --filter @polvo/www test"
-    status: pending
+    status: done
 
   - id: T-B1
     phase: implement
