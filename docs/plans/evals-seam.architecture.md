@@ -336,6 +336,8 @@ Same layout as `scripts/db-boundary.mjs`: it exports `check(root)` and returns `
 
 ## 4. Implementation DAG Seams
 
+Sub-issues: step 0 #603, 1 #604, 2 #605, 3 #606, 4 #607 (Ayan); 5 #608, 6 #609 (Mini).
+
 ```
 0 ──┬── 1 ──┐
     ├── 2 ──┼── 4 ──┬── 5
@@ -345,7 +347,7 @@ Same layout as `scripts/db-boundary.mjs`: it exports `check(root)` and returns `
 
 | Step | Owns (only these) | Must not touch |
 |---|---|---|
-| 0 | `packages/base/src/evals.ts`, base `index.ts`; `packages/kernel/src/points/evals.ts`, kernel `index.ts`; `packages/shared/src/evals.ts`, `rubrics/pr-quality.ts`, shared `index.ts`, `packages/shared/test/evals.test.ts`; `packages/plugins/github/src/eval-sections.ts`, plugin `index.ts`, `packages/plugins/github/test/eval-sections.test.ts` | anything existing besides the index export lines |
+| 0 | `packages/base/src/evals.ts`, base `index.ts`; `packages/kernel/src/points/evals.ts`, kernel `index.ts`; `packages/shared/src/evals.ts`, `rubrics/pr-quality.ts`, shared `index.ts`, `packages/shared/test/evals.test.ts`; `packages/plugins/github/src/eval-sections.ts`, plugin `index.ts`, `packages/plugins/github/test/eval-sections.test.ts` | anything existing besides the index export lines, plus one line in `packages/shared/src/quality.ts`: `export { canonicalRubricJson } from "./evals.js"` (one definition) |
 | 1 | `packages/db/drizzle/tenant/0046_evals.sql`, `meta/_journal.json`, `packages/db/migrations/sqlite/space/0022_evals.sql`, `packages/db/src/repos/evals.ts`, db `index.ts`, `usecases/settings-tables.ts`, `packages/db/test/evals.test.ts`, `packages/db/test/migrate.test.ts` | `repos/quality.ts`, `0044`/`0020` |
 | 2 | `packages/plugins/github/src/{eval-source,eval-provenance,eval-defects}.ts`, `scorecard.ts`, `scorecard-api.ts`, `plugin.ts` (provide + emits), `trigger.ts` (emit), plugin tests `eval-source.test.ts`, `eval-provenance.test.ts`, `trigger.test.ts`, `scorecard-api.test.ts` | `work.ts`, `index.ts`, `apps/**` |
 | 3 | `packages/router/src/quality-judge.ts`, router `index.ts` (if exports change), `packages/router/test/quality-judge.test.ts`, `scripts/pr-quality-judge.mjs`, `scripts/pr-quality-calibrate.mjs` (+ its test if needed) | `packages/shared/**`, `apps/**` |
