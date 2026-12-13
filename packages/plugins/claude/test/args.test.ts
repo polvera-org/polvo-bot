@@ -10,6 +10,7 @@ import {
   CLAUDE_HOME_READ_DENIED,
   claudeSkillFiles,
   DEFAULT_BASH_ALLOW,
+  hasSkillsPlugin,
   outsideDenies,
   readableSkillsDirOf,
   skillsPluginDirOf,
@@ -174,6 +175,19 @@ describe("claude argv", () => {
     expect(value(args, "--permission-mode")).toBe("dontAsk");
     expect(values(args, "--allowedTools")).toEqual([`Read(/${resolve(r.workdir)}/**)`]);
     expect(args).not.toContain("--permission-prompt-tool");
+  });
+
+  it("compact purpose is read-only like a summary: no app tools, no permission tool", () => {
+    const r = req({
+      purpose: "compact",
+      prompt: "/compact",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["x_y"] },
+    });
+    const args = buildClaudeArgs({ ...base, req: r, mcpConfigFile: null, permissionTool: true });
+    expect(value(args, "--permission-mode")).toBe("dontAsk");
+    expect(values(args, "--allowedTools")).toEqual([`Read(/${resolve(r.workdir)}/**)`]);
+    expect(args).not.toContain("--permission-prompt-tool");
+    expect(hasSkillsPlugin({ ...r, skills: [{ name: "a", description: "d", body: "b" }] })).toBe(false);
   });
 
   it("the permission tool, when switched on, routes prompts to mcp__polvo__permission", () => {

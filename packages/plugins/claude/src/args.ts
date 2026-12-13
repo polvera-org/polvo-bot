@@ -4,7 +4,7 @@ import { join, resolve, sep } from "node:path";
 
 import { skillFiles, skillsRootOf, type SkillFile } from "@polvo/acp";
 import { isCodedError } from "@polvo/base";
-import { mcpToolName, type RunRequest, type RunSkill } from "@polvo/kernel";
+import { isAuxiliaryPurpose, mcpToolName, type RunRequest, type RunSkill } from "@polvo/kernel";
 
 import { ClaudeError } from "./errors.js";
 
@@ -184,7 +184,7 @@ export function claudeSkillFiles(skills: RunSkill[]): SkillFile[] {
 
 /** Whether a run gets the skills plugin: it has skills and is neither a summary nor untrusted. */
 export function hasSkillsPlugin(req: Pick<RunRequest, "skills" | "purpose" | "profile">): boolean {
-  return req.skills.length > 0 && req.purpose !== "summary" && req.profile !== "untrusted";
+  return req.skills.length > 0 && !isAuxiliaryPurpose(req.purpose) && req.profile !== "untrusted";
 }
 
 /**
@@ -248,7 +248,7 @@ export function autonomousRun(
     req.processLimits != null &&
     req.profile !== "untrusted" &&
     req.permission === "edit" &&
-    req.purpose !== "summary" &&
+    !isAuxiliaryPurpose(req.purpose) &&
     // No run user reads as uid 0: refused like root.
     (req.runAs?.uid ?? 0) !== 0 &&
     (req.runAs?.gid ?? 0) !== 0
@@ -278,7 +278,7 @@ const unique = <T>(list: T[]): T[] => [...new Set(list)];
  * untrusted or summary run, whatever the request says.
  */
 export function computerRun(req: Pick<RunRequest, "computer" | "profile" | "purpose">): boolean {
-  return req.computer?.box === true && req.profile !== "untrusted" && req.purpose !== "summary";
+  return req.computer?.box === true && req.profile !== "untrusted" && !isAuxiliaryPurpose(req.purpose);
 }
 
 /** `dir` resolved, when it lies outside the workdir (else the workdir rules cover it). */
@@ -343,7 +343,7 @@ export function claudeRules(o: ClaudeRulesInput): ClaudeRules {
   const { req } = o;
   // Design §6.1.5: file tools only, nothing carried in, nobody asked.
   const untrusted = req.profile === "untrusted";
-  const summary = req.purpose === "summary";
+  const summary = isAuxiliaryPurpose(req.purpose);
   const edit = req.permission === "edit" && !summary;
   // A computer run has the internet (design 7): the web tools are offered with it.
   const computer = computerRun(req);
@@ -421,7 +421,7 @@ export function buildClaudeArgs(o: ClaudeArgsInput): string[] {
   const untrusted = req.profile === "untrusted";
   if (untrusted && o.mode === "resume")
     throw new ClaudeError("refused_run", "an untrusted run never resumes a conversation");
-  const summary = req.purpose === "summary";
+  const summary = isAuxiliaryPurpose(req.purpose);
   const edit = req.permission === "edit" && !summary;
   const mcpConfigFile = untrusted ? null : o.mcpConfigFile;
   const { tools, allow, deny, addDirs: extra } = claudeRules({

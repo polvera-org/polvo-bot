@@ -33,6 +33,15 @@ describe("a message that starts with one of the run's skills", () => {
     expect(withSkillNamespace(req("/review-pr go", { purpose: "summary" }))).toBe("/review-pr go");
   });
 
+  it("sends a compact run as the bare /compact: no frame, no rewrite, no attachments", () => {
+    const r = req("/compact", {
+      purpose: "compact",
+      context: "Now: 2026-12-06T15:00:00Z",
+      attachments: [{ path: "a.png", mime: "image/png" }],
+    });
+    expect(promptWithAttachments(r, "n0nce")).toBe("/compact");
+  });
+
   it("is what the CLI is sent, attachments and all", () => {
     const r = req("/review-pr go", { attachments: [{ path: "a.png", mime: "image/png" }] });
     expect(promptWithAttachments(r)).toContain("/polvo:review-pr go\n\n");
