@@ -1400,15 +1400,15 @@ test("releasing.md requires every environment image.yml names to exist, limited 
   }
 });
 
-test("S1: the Sandcrab pin is 0.1.0's x86_64 Linux archive, with a sha256", () => {
+test("S1: the Sandcrab pin is 0.4.1's x86_64 Linux archive, with a sha256", () => {
   const pin = keyValues(path.join(ROOT, "deploy/sandcrab/sandcrab.pin"));
   assert.deepEqual(Object.keys(pin).sort(), [
     "SANDCRAB_ARCHIVE",
     "SANDCRAB_SHA256",
     "SANDCRAB_VERSION",
   ]);
-  assert.equal(pin.SANDCRAB_VERSION, "0.1.0");
-  assert.equal(pin.SANDCRAB_ARCHIVE, "sandcrab-0.1.0-x86_64-unknown-linux-gnu.tar.gz");
+  assert.equal(pin.SANDCRAB_VERSION, "0.4.1");
+  assert.equal(pin.SANDCRAB_ARCHIVE, "sandcrab-0.4.1-x86_64-unknown-linux-gnu.tar.gz");
   assert.match(pin.SANDCRAB_SHA256, /^[0-9a-f]{64}$/);
 });
 

@@ -907,7 +907,7 @@ to an agent in any mode.
 container, and polvo's data in host folders at the same path
 ([deploy/workspace, "Same path for Sandcrab"](../deploy/workspace/README.md#same-path-for-sandcrab)).
 A server install made by `install.sh` ([install.md](install.md#the-sandbox)) keeps its data that
-way, and `polvo sandbox on` sets up the rest: Sandcrab's release 0.1.0 (x86_64 Linux, glibc 2.39
+way, and `polvo sandbox on` sets up the rest: Sandcrab's release 0.4.1 (x86_64 Linux, glibc 2.39
 or newer), installed only when the archive's sha256 is the one the release pins
 (`deploy/sandcrab/sandcrab.pin`, stamped into the release's `install.sh`, one of the files the
 release's signature covers), and the sandbox image
