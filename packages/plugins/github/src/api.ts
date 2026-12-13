@@ -5,6 +5,7 @@
 // (github-loop design §3.1). Every answer is parsed with a small schema of the fields the plugin
 // reads; the review threads' GraphQL shapes are in `threads-gql.ts`. Everything GitHub sends is
 // untrusted text.
+import { limitedText, qualityReads } from "./quality-api.js";
 import { CodedError } from "@polvo/base";
 import { z } from "zod";
 
@@ -98,6 +99,9 @@ const pull = z.object({
   draft: z.boolean().default(false),
   merged: z.boolean().optional(),
   merged_at: z.string().nullable().optional(),
+  merge_commit_sha: z.string().nullable().optional(),
+  commits: z.number().int().positive().nullish().catch(null),
+  changed_files: z.number().int().nonnegative().optional(),
   user: z.object({ login: z.string(), id: z.number().optional() }).nullable(),
   head: branchRef,
   base: branchRef,
@@ -260,7 +264,7 @@ export function createGithubApi(o: GithubApiOptions) {
   async function call(
     method: string,
     path: string,
-    opts: { body?: unknown; etag?: string | null; what: string },
+    opts: { body?: unknown; etag?: string | null; what: string; maxBytes?: number },
   ): Promise<Answer> {
     const url = new URL(`${base.pathname.replace(/\/$/, "")}${path}`, base);
     if (url.host !== base.host) throw new GithubError("other", "Refused: a path left the API host.");
@@ -286,7 +290,9 @@ export function createGithubApi(o: GithubApiOptions) {
     }
     const rate = rateOf(res.headers);
     if (rate) o.onRate?.(rate);
-    const text = res.status === 204 || res.status === 304 ? "" : await res.text();
+    const text = res.status === 204 || res.status === 304
+      ? ""
+      : opts.maxBytes ? await limitedText(res, opts.maxBytes) : await res.text();
     let body: unknown = null;
     if (text) {
       try {
@@ -302,7 +308,7 @@ export function createGithubApi(o: GithubApiOptions) {
     method: string,
     path: string,
     schema: z.ZodType<T>,
-    opts: { body?: unknown; what: string },
+    opts: { body?: unknown; what: string; maxBytes?: number },
   ): Promise<{ data: T; headers: Headers }> {
     const a = await call(method, path, opts);
     if (a.status < 200 || a.status >= 300) throw failure(a, opts.what);
@@ -315,14 +321,17 @@ export function createGithubApi(o: GithubApiOptions) {
   async function pages<T>(
     path: string,
     schema: z.ZodType<T>,
-    o2: { maxPages: number; what: string },
+    o2: { maxPages: number; what: string; maxBytes?: number },
   ): Promise<{ items: T[]; truncated: boolean }> {
     const items: T[] = [];
     for (let page = 1; page <= o2.maxPages; page++) {
       const sep = path.includes("?") ? "&" : "?";
       const { data, headers } = await json("GET", `${path}${sep}per_page=100&page=${page}`, z.array(schema), {
         what: o2.what,
+        ...(o2.maxBytes ? { maxBytes: o2.maxBytes } : {}),
       });
+      if (o2.maxBytes && data.length > 100)
+        throw new GithubError("other", "GitHub returned too many items in a page.");
       items.push(...data);
       const more = /rel="next"/.test(headers.get("link") ?? "");
       if (!more) return { items, truncated: false };
@@ -394,6 +403,7 @@ export function createGithubApi(o: GithubApiOptions) {
       }).then((r) => r.data),
     pull: async (fullName: string, n: number) =>
       (await json("GET", `${repoPath(fullName)}/pulls/${n}`, pull, { what: `${fullName}#${n}` })).data,
+    ...qualityReads(json, pages, pull, repoPath),
     pullFiles: async (fullName: string, n: number) =>
       (await pages(`${repoPath(fullName)}/pulls/${n}/files`, prFile, { maxPages: 30, what: `the files of ${fullName}#${n}` }))
         .items,

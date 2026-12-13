@@ -1,12 +1,14 @@
 // `github.pull_request` (contract §2.1) against the fake GitHub and a real tenant schema: ETags,
 // debounce, one firing per head, loop and fork rules, pauses, catch-up and the rate limit.
 import { getGhIdentity, getGhPr, getGhRepo, insertGhRun, listGhRuns, listOpenGhPrs, saveGhIdentity, seeGhPr, updateGhRun, upsertGhRepo } from "@polvo/db/github";
-import type { TriggerContext } from "@polvo/kernel";
+import type { SpaceContext, TriggerContext } from "@polvo/kernel";
+import { createTestHost } from "@polvo/kernel/testing";
 import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS } from "../src/ci.js";
 import { CI_UNREAD, CI_UNREADABLE } from "../src/loop.js";
+import { githubPlugin } from "../src/plugin.js";
 import { githubQueue } from "../src/queue.js";
 import type { FakeActionsRun } from "../src/testing/index.js";
 import { pollOnce, SYNC_SETTLE_MS } from "../src/trigger.js";
@@ -62,6 +64,39 @@ describe.skipIf(!available)("github.pull_request", () => {
     w.clock.now = new Date(w.clock.now.getTime() + ms);
   };
   const repoRow = () => getGhRepo(w.space, REPO);
+
+  for (const refuse of [false, true]) {
+    it(refuse ? "keeps cache cleanup when the constrained emitter refuses" : "publishes closed PRs through the production event declaration", async () => {
+      w = await world(db);
+      let events: SpaceContext["events"] | undefined;
+      const { manifest: production } = githubPlugin;
+      if (!production.uses) throw new Error("GitHub's manifest does not declare capabilities");
+      const manifest = refuse ? { ...production, uses: { ...production.uses, emits: [] } } : production;
+      const host = await createTestHost({
+        space: w.space,
+        plugins: [{ manifest, enable(ctx) { events = ctx.events; } }],
+      });
+      try {
+        if (!events) throw new Error("Plugin was not enabled");
+        const scoped = { ...w.scope, ctx: { ...w.scope.ctx, events } };
+        const closed = vi.fn();
+        host.kernel.events.on("github.pull.closed", closed);
+        const caches = vi.spyOn(w.sandbox, "dropCache");
+        const t = trigger();
+        w.gh.pull(REPO, { number: 1, sha: sha("a") });
+        await pollOnce(scoped, t.tctx, t.armed, { overdueBy: 0 });
+        expect(closed).not.toHaveBeenCalled();
+        w.gh.pull(REPO, { number: 1, sha: sha("a"), state: "closed" });
+        await pollOnce(scoped, t.tctx, t.armed, { overdueBy: 0 });
+        await pollOnce(scoped, t.tctx, t.armed, { overdueBy: 0 });
+        expect(caches).toHaveBeenCalledTimes(1);
+        if (refuse) expect(closed).not.toHaveBeenCalled();
+        else expect(closed).toHaveBeenCalledExactlyOnceWith({ spaceId: w.space.id, repo: REPO, prNumber: 1 });
+      } finally {
+        await host.dispose();
+      }
+    });
+  }
 
   it("debounces a head, fires it once with its key, and polls with the ETag", async () => {
     w = await world(db);

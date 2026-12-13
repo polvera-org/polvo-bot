@@ -29,7 +29,30 @@ export interface WorkChecks {
   url: string | null;
 }
 
+declare module "@polvo/kernel" {
+  interface KernelEvents {
+    "github.pull.closed": { spaceId: string; repo: string; prNumber: number };
+  }
+}
+
 export interface GitHubWorkService {
+  mergeFiles(space: SpaceRef, repo: string, base: string, head: string): Promise<{
+    filename: string; previous_filename?: string | undefined; status: "added" | "modified" | "removed" | "renamed" | "changed";
+  }[] | null>;
+  sourceFile(space: SpaceRef, repo: string, sha: string, path: string): Promise<string | null>;
+  mergeParents(space: SpaceRef, repo: string, sha: string): Promise<string[] | null>;
+  pullDetail(space: SpaceRef, repo: string, number: number): Promise<GhPull>;
+  pullDiff(space: SpaceRef, repo: string, number: number): Promise<{
+    items: { filename: string; patch?: string | undefined; status: string; additions: number; deletions: number }[];
+    truncated: boolean;
+  }>;
+  linkedIssues(space: SpaceRef, repo: string, number: number): Promise<{
+    number: number;
+    body: string;
+    createdAt: string;
+    repository: { nameWithOwner: string };
+  }[] | null>;
+  commitPulls(space: SpaceRef, repo: string, sha: string): Promise<{ items: GhPull[]; truncated: boolean }>;
   /** The bot account's numeric id, or null before the token was ever checked. */
   botId(space: SpaceRef): Promise<number | null>;
   /** The branch's head on GitHub, or null when it has no such branch. */
@@ -81,6 +104,8 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
     if (!s) throw new GitHubOff();
     return s;
   };
+  const qualityRead = <T>(space: SpaceRef, read: Parameters<typeof withApi<T>>[1]) =>
+    withApi(scope(space), read, AbortSignal.timeout(15_000));
   return {
     // Async, so a space with the plugin off rejects with GitHubOff rather than throwing.
     botId: async (space) => botUserId(scope(space)),
@@ -92,6 +117,13 @@ export function createWork(scopes: Map<string, Scope>): GitHubWorkService {
       const same = (name: string | undefined) => (name ?? fullName).toLowerCase() === fullName.toLowerCase();
       return pulls.filter((p) => p.head.ref === branch && same(p.head.repo?.full_name)).map(workPullOf);
     },
+    mergeFiles: async (space, repo, base, head) => qualityRead(space, (api) => api.mergeFiles(repo, base, head)),
+    sourceFile: async (space, repo, sha, path) => qualityRead(space, (api) => api.sourceFile(repo, sha, path)),
+    mergeParents: async (space, repo, sha) => qualityRead(space, (api) => api.mergeParents(repo, sha)),
+    pullDetail: async (space, repo, number) => qualityRead(space, (api) => api.qualityPull(repo, number)),
+    pullDiff: async (space, repo, number) => qualityRead(space, (api) => api.qualityFiles(repo, number)),
+    linkedIssues: async (space, repo, number) => qualityRead(space, (api) => api.linkedIssues(repo, number)),
+    commitPulls: async (space, repo, sha) => qualityRead(space, (api) => api.commitPulls(repo, sha)),
     async checks(space, fullName, sha) {
       const s = scope(space);
       // CI's one reader (`ci.ts`): a list the token may not read is null, logged.
