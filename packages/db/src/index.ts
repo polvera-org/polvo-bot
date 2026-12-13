@@ -5,6 +5,7 @@
  * See README.md for the schema map and conventions.
  */
 
+import * as evals from "./repos/evals.js";
 import * as quality from "./repos/quality.js";
 import { landlordFns, spaceFns, spaceTxFns } from "./scope.js";
 import * as landlord from "./repos/landlord.js";
@@ -539,3 +540,20 @@ export const {
   recordPrEscapedDefect,
   listPrEscapedDefects,
 } = spaceFns(quality);
+
+export type {
+  EvalDefectLinkInput,
+  EvalDefectLinkRow,
+  EvalResultInput,
+  EvalResultKey,
+  EvalResultRow,
+} from "./repos/evals.js";
+
+export const {
+  getEvalResult,
+  listEvalResults,
+  upsertEvalResult,
+  mergeEvalStaticDelta,
+  recordEvalDefectLink,
+  listEvalDefectLinks,
+} = spaceFns(evals);

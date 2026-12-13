@@ -139,6 +139,8 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "children",
         "credentials",
         "delegation_edges",
+        "eval_defect_links",
+        "eval_results",
         "messages",
         "page_deployments",
         "pages",
