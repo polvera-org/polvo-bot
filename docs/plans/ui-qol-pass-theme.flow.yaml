@@ -132,7 +132,7 @@ steps:
       elevation stays a hairline. The consent card and the danger dialog keep their meaning
       (ink for consent, flame for irreversible). The components' tests pass.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Card src/components/Dialog src/components/Sheet src/components/Popover src/components/Menu src/components/Toast src/components/Banner src/components/SidePanel src/components/PanelSection src/components/EmptyState src/components/Skeleton"
-    status: pending
+    status: done
 
   - id: T-6
     phase: implement
