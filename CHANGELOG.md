@@ -8,9 +8,10 @@ than GitHub can plug in later. Server installs run every agent in a Sandcrab san
 Sandcrab 0.4.1. A helper that finishes with changes no longer asks you for a pull request.
 
 Upgrading from 0.5.1 works from Settings › Updates or with `sudo polvo upgrade` once this release
-is published. Two things to know: the older PR-only quality tables are dropped (the new tables
-start empty), and a server install that was set to `POLVO_ISOLATION=users` is moved to `sandcrab`.
-The same paths update a server on a 0.5.2 pre-release forward to the final release.
+is published. A server install set to `POLVO_ISOLATION=users` is not switched for you: the new
+`polvo` refuses to start, restart, upgrade or roll back until you run `sudo polvo sandbox on`, which
+moves it to `sandcrab`. The new quality tables start empty. The same paths update a server on a
+0.5.2 pre-release forward to the final release.
 
 ### Server install
 
@@ -57,8 +58,8 @@ The same paths update a server on a 0.5.2 pre-release forward to the final relea
   `/api/quality/prs/<owner>/<repo>/<number>` stays as an alias (#602).
 - **Merged-PR quality results and escaped-defect links now use the general evals tables.** Quality
   scoring, static results and the agent scorecard read and write one table for every kind of
-  evaluated work, so a source other than GitHub can add its own. The older PR-only tables are
-  dropped, and no installs held rows in them. The text for an unverified baseline no longer names
+  evaluated work, so a source other than GitHub can add its own. The PR-only tables from this
+  release cycle never shipped and are gone. The text for an unverified baseline no longer names
   GitHub (#607).
 
 ## 0.5.1 (2026-12-12)
