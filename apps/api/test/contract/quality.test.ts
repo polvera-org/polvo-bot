@@ -57,7 +57,7 @@ describe.skipIf(!(await dbReachable()))("PR quality API", () => {
         costMicrousd: 0, staticDelta: { eslint: null, importGraph: null }, errorMessage: "Rubric scoring is unavailable pending calibration approval." } });
     });
     expect((await m.c.get(`${url}/2`)).json).toMatchObject({ result: null });
-    expect((await m.c.call("POST", `${url}/2/score`)).json).toEqual({ state: "skipped", skipReason: "not_merged" });
+    expect((await m.c.call("POST", `${url}/2/score`)).json).toEqual({ state: "skipped", skipReason: "not_ready" });
   });
 
   it("authorizes writes using current membership and bounds route input", async () => {

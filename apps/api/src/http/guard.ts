@@ -24,11 +24,14 @@ export const API_ROUTER_OPTIONS = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Routes whose last segment is an opaque id that may hold an encoded `/` (market keys such as
- * `core/juno`). The router hands the decoded value to the route as one parameter; the guard still
+ * Routes whose last segment is an opaque id that may hold an encoded `/`: market keys such as
+ * `core/juno`, and the evals subject ref such as `acme%2Fapp%231` (`acme/app#1`). The first two
+ * evals segments are slugs, so they never carry a `%`: an encoded `/` before the subject ref is
+ * still refused. The router hands the decoded value to the route as one parameter; the guard still
  * requires a session for them, so the decoded path cannot slip into a public prefix.
  */
-const ENCODED_SLASH_OK = /^\/api\/market\/[^/]+(\/(install|undo|update))?$/;
+const ENCODED_SLASH_OK =
+  /^\/api\/market\/[^/]+(\/(install|undo|update))?$|^\/api\/evals\/[^/%]+\/[^/%]+\/[^/]+(\/(score|static))?$/;
 
 /** True when the raw request path is already in normal form (no dot segments, no encoded slashes). */
 export function isNormalizedRequestPath(rawUrl: string): boolean {
