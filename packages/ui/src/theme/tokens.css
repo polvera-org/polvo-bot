@@ -232,18 +232,18 @@
        A row inside a floating list uses item (lg minus the list's 6px padding), so the inner
        and outer curves stay concentric. Your bubble is 16px with one tighter tail corner. */
     --polvo-radius-sm: 6px;
-    --polvo-radius-md: 12px;
-    --polvo-radius-lg: 16px;
-    --polvo-radius-xl: 20px;
+    --polvo-radius-md: 9px;
+    --polvo-radius-lg: 12px;
+    --polvo-radius-xl: 14px;
     --polvo-radius-full: 9999px;
     --polvo-radius-control: var(--polvo-radius-md);
-    --polvo-radius-button: var(--polvo-radius-full);
-    --polvo-radius-item: 10px;
+    --polvo-radius-button: var(--polvo-radius-md);
+    --polvo-radius-item: 6px;
     --polvo-radius-card: var(--polvo-radius-lg);
     --polvo-radius-floating: var(--polvo-radius-lg);
-    --polvo-radius-sheet: 24px;
+    --polvo-radius-sheet: var(--polvo-radius-xl);
     --polvo-radius-pill: var(--polvo-radius-full);
-    --polvo-radius-bubble: 16px;
+    --polvo-radius-bubble: 12px;
     --polvo-radius-bubble-tail: 4px;
 
     /* spacing scale (4px base) */
@@ -323,7 +323,15 @@
     --polvo-control-h-lg: 48px;
     --polvo-item-h: 40px;
     /* the edge of a button, a chip and a checkbox */
-    --polvo-control-border: 1.5px;
+    --polvo-border-width: 1px;
+    --polvo-control-border: 1px;
+    --polvo-control-pad-x: 18px;
+    --polvo-control-pad-x-sm: 14px;
+    --polvo-control-pad-x-lg: 22px;
+    --polvo-press-scale: 0.98;
+    --polvo-disabled-opacity: 0.45;
+    --polvo-focus-width: 2px;
+    --polvo-focus-offset: 2px;
 
     /* elevation: flat. Nothing floats, so a layer that sits above the page is told apart by one
        hairline and its lighter paper, never a drop shadow.

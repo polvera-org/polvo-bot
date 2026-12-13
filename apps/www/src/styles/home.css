@@ -1,7 +1,3 @@
-.polvo-home {
-  --polvo-radius-button: 9px;
-  --polvo-radius-card: 12px;
-}
 .polvo-home :is(h1, h2, h3) {
   font-family: var(--polvo-font-heading);
   font-weight: var(--polvo-heading-weight);
@@ -39,11 +35,6 @@
 .polvo-home .top__nav a {
   font-weight: 500;
   border-radius: 8px;
-}
-.polvo-home a.polvo-button {
-  border-radius: 9px;
-  font: 600 14px var(--polvo-font-sans);
-  letter-spacing: -0.015em;
 }
 @media (pointer: coarse) {
   .polvo-home .top__tools :is(button, .top__github) {

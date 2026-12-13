@@ -101,7 +101,7 @@ steps:
       opacity when disabled; no shadow. IconButton and Fab follow. The landing's own button
       overrides in home.css are removed. Button's tests pass, updated where they asserted a pill.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Button src/components/IconButton src/components/Fab"
-    status: pending
+    status: done
 
   - id: T-4
     phase: implement
