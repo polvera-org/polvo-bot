@@ -46,6 +46,7 @@ import {
 import { isGithubError, type GhPull } from "./api.js";
 import { sandboxCacheKey } from "./checks.js";
 import { shortError } from "./common.js";
+import { githubSubjectRef } from "./eval-provenance.js";
 import { answersWaitForCi, pausedWork } from "./ci-pause.js";
 import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
@@ -118,6 +119,12 @@ async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } 
   for (const prNumber of closed) {
     try {
       s.ctx.events.emit("github.pull.closed", { spaceId: s.space.id, repo, prNumber });
+      s.ctx.events.emit("evals.subject.ready", {
+        spaceId: s.space.id,
+        source: "github",
+        ref: githubSubjectRef(repo, prNumber),
+        kind: "code_change",
+      });
     } catch (err) {
       s.ctx.log.warn({ err, repo, prNumber }, "github: could not publish a closed PR");
     }

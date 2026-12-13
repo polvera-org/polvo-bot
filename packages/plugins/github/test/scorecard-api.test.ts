@@ -107,6 +107,7 @@ describe.skipIf(!databaseAvailable())("scorecard GitHub evidence", () => {
       results: [
         {
           status: "merged",
+          subject: { source: "github", ref: "acme/app#7" },
           repo: "acme/app",
           number: 7,
           headRepo: "acme/fork",

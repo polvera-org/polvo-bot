@@ -81,6 +81,8 @@ describe.skipIf(!available)("github.pull_request", () => {
         const scoped = { ...w.scope, ctx: { ...w.scope.ctx, events } };
         const closed = vi.fn();
         host.kernel.events.on("github.pull.closed", closed);
+        const ready = vi.fn();
+        host.kernel.events.on("evals.subject.ready", ready);
         const caches = vi.spyOn(w.sandbox, "dropCache");
         const t = trigger();
         w.gh.pull(REPO, { number: 1, sha: sha("a") });
@@ -90,8 +92,15 @@ describe.skipIf(!available)("github.pull_request", () => {
         await pollOnce(scoped, t.tctx, t.armed, { overdueBy: 0 });
         await pollOnce(scoped, t.tctx, t.armed, { overdueBy: 0 });
         expect(caches).toHaveBeenCalledTimes(1);
-        if (refuse) expect(closed).not.toHaveBeenCalled();
-        else expect(closed).toHaveBeenCalledExactlyOnceWith({ spaceId: w.space.id, repo: REPO, prNumber: 1 });
+        if (refuse) {
+          expect(closed).not.toHaveBeenCalled();
+          expect(ready).not.toHaveBeenCalled();
+        } else {
+          expect(closed).toHaveBeenCalledExactlyOnceWith({ spaceId: w.space.id, repo: REPO, prNumber: 1 });
+          expect(ready).toHaveBeenCalledExactlyOnceWith({
+            spaceId: w.space.id, source: "github", ref: `${REPO.toLowerCase()}#1`, kind: "code_change",
+          });
+        }
       } finally {
         await host.dispose();
       }

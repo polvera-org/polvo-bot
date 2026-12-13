@@ -6,6 +6,8 @@
 import { getGhIdentity, listGhRuns } from "@polvo/db/github";
 import {
   definePlugin,
+  evalSourceKey,
+  ScorecardEvidenceSource,
   type Plugin,
   type PluginFacts,
   type PluginHealth,
@@ -19,6 +21,8 @@ import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection
 import { createControl, GitHubControl } from "./control.js";
 import { createLookup, GitHubLookup } from "./lookup.js";
 import { LOG_HOSTS } from "./log-hosts.js";
+import { createGithubEvalSource } from "./eval-source.js";
+import { readScorecard } from "./scorecard.js";
 import { createWork, GitHubWork } from "./work.js";
 import { githubEnv, type GithubEnv } from "./env.js";
 import { MARK_KEY_ENV, markKeyOf, type MarkKey } from "./mark.js";
@@ -178,7 +182,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
         secrets: [TOKEN_SLOT],
         // The token's hosts, then the CI log hosts, which never get the token (github-loop §3.1).
         hosts: [...env.allowedHosts, ...LOG_HOSTS],
-        emits: [GITHUB_EVENT, "github.pull.closed"],
+        emits: [GITHUB_EVENT, "github.pull.closed", "evals.subject.ready"],
       },
       settings: {
         fields: [
@@ -207,7 +211,12 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       markKey = markKeyOf(o.markKey ?? host.env[MARK_KEY_ENV]);
       host.services.provide(GitHubControl, createControl(scopes, deps));
       host.services.provide(GitHubLookup, createLookup(scopes));
-      host.services.provide(GitHubWork, createWork(scopes));
+      const work = createWork(scopes);
+      host.services.provide(GitHubWork, work);
+      host.services.provide(evalSourceKey("github"), createGithubEvalSource(work));
+      host.services.provide(ScorecardEvidenceSource, {
+        read: (space, candidates, options) => readScorecard(scopes.get(space.id), candidates, options),
+      });
     },
     async enable(ctx) {
       const s: Scope = { space: ctx.space, ctx, deps, rate: { current: null } };

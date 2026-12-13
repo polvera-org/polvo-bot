@@ -44,6 +44,7 @@ function fixtures(
       results: keys.map((key) => ({
         ...key,
         status: "merged",
+        subject: { source: "github", ref: `${key.repo}#${key.number}` },
         mergeSha: sha,
         headSha: sha,
         createdAt: stamp(40).toISOString(),
@@ -230,6 +231,7 @@ describe("scorecard measured facts", () => {
           {
             ...key!,
             status: "merged",
+            subject: { source: "github", ref: `${key!.repo}#${key!.number}` },
             headSha: sha,
             mergeSha: sha,
             createdAt: stamp(40).toISOString(),
@@ -378,6 +380,7 @@ describe("scorecard evidence freshness", () => {
             ...key!,
             headRepo: "acme/unrelated",
             status: "merged",
+            subject: { source: "github", ref: `${key!.repo}#${key!.number}` },
             headSha: sha,
             mergeSha: sha,
             createdAt: stamp(40).toISOString(),

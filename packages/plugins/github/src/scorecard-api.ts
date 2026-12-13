@@ -1,3 +1,4 @@
+import type { ScorecardFact, ScorecardSize } from "@polvo/kernel";
 import { githubFullName, gitSha } from "@polvo/shared";
 import { z } from "zod";
 
@@ -150,10 +151,5 @@ export function scorecardReads(json: Json, repoPath: (repo: string) => string) {
   };
 }
 
-export type ScorecardCandidate = z.infer<typeof scorecardCandidate>;
-export type ScorecardSize = z.infer<typeof size>;
-export type ScorecardBound = "budget" | "cancelled" | "deadline" | "truncated";
-export type ScorecardIncomplete = { status: "incomplete"; reason: ScorecardBound };
-export type ScorecardFact<T> =
-  { status: "verified"; value: T } | { status: "unknown" } | ScorecardIncomplete;
+export type { ScorecardBound, ScorecardCandidate, ScorecardFact, ScorecardIncomplete, ScorecardSize } from "@polvo/kernel";
 export type ScorecardCommit = z.infer<typeof commit>;
