@@ -162,7 +162,7 @@ steps:
       on neutral paper in light and dark. AgentAvatar, PolvoCharacter and Polvera are not touched.
       The components' tests pass.
     test: "pnpm --filter @polvo/ui test"
-    status: pending
+    status: done
 
   - id: T-8
     phase: verify
