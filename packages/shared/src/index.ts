@@ -29,6 +29,7 @@ export * from "./settings.js";
 export * from "./github.js";
 export * from "./nav-prefs.js";
 export * from "./folder-files.js";
+export * from "./folder-disk.js";
 export * from "./push.js";
 export * from "./orchestration.js";
 export * from "./review.js";
