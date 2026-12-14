@@ -415,7 +415,7 @@ steps:
     artifacts: ["packages/engine/src/runs/record.ts", "packages/engine/src/runs/request.ts", "packages/engine/src/runs/instructions.ts", "packages/engine/src/threads/compaction.ts", "packages/engine/test/**"]
     done_when: "As #554: the new segment's first request carries the summary and the last turns verbatim within the token budget the ticket gives, never splitting a tool call from its result; compactSegment (compaction.ts ~36) writes a compactionCard with the reason for the fallback. Tests for the tail's bounds and the card."
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P19
     phase: verify
@@ -427,7 +427,7 @@ steps:
     artifacts: []
     done_when: "Every acceptance box in #554 is matched to a test, or listed as not covered. No migration was added. A thread compacted before this change still loads. pnpm check:changed passes on the head commit."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   # ── Polvo, #555: shared, API, web ───────────────────────────────────────────────────────────
   - id: C-P20
