@@ -1,8 +1,55 @@
 @layer polvo.components {
-  .polvo-code-view {
-    margin: 0;
-    overflow: auto;
+  .polvo-code {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
     font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
+  }
+  .polvo-code__copy {
+    position: absolute;
+    top: var(--polvo-space-2);
+    right: var(--polvo-space-3);
+    z-index: 1;
+  }
+  .polvo-code__scroll {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+  }
+  .polvo-code__body {
+    display: flex;
+    min-width: max-content;
+  }
+  .polvo-code__gutter,
+  .polvo-code__text {
+    margin: 0;
+    padding: var(--polvo-space-3) 0;
+    font: inherit;
+    line-height: var(--polvo-leading-relaxed);
+    white-space: pre;
+    tab-size: 2;
+  }
+  .polvo-code__gutter {
+    position: sticky;
+    left: 0;
+    flex: none;
+    padding-inline: var(--polvo-space-3);
+    text-align: right;
+    color: var(--polvo-text-subtle);
+    background: var(--polvo-bg);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .polvo-code__text {
+    flex: 1;
+    padding-inline: var(--polvo-space-3) var(--polvo-space-6);
+  }
+  .polvo-code__text code {
+    font: inherit;
   }
 }

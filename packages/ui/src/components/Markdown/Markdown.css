@@ -240,52 +240,52 @@
     font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
   }
-  .polvo-md .hljs-comment,
-  .polvo-md .hljs-quote,
-  .polvo-md .hljs-meta {
+  :where(.polvo-md, .polvo-code) .hljs-comment,
+  :where(.polvo-md, .polvo-code) .hljs-quote,
+  :where(.polvo-md, .polvo-code) .hljs-meta {
     color: var(--polvo-syntax-comment);
     font-style: italic;
   }
-  .polvo-md .hljs-keyword,
-  .polvo-md .hljs-selector-tag,
-  .polvo-md .hljs-doctag,
-  .polvo-md .hljs-literal,
-  .polvo-md .hljs-built_in {
+  :where(.polvo-md, .polvo-code) .hljs-keyword,
+  :where(.polvo-md, .polvo-code) .hljs-selector-tag,
+  :where(.polvo-md, .polvo-code) .hljs-doctag,
+  :where(.polvo-md, .polvo-code) .hljs-literal,
+  :where(.polvo-md, .polvo-code) .hljs-built_in {
     color: var(--polvo-syntax-keyword);
   }
-  .polvo-md .hljs-string,
-  .polvo-md .hljs-regexp,
-  .polvo-md .hljs-addition,
-  .polvo-md .hljs-symbol {
+  :where(.polvo-md, .polvo-code) .hljs-string,
+  :where(.polvo-md, .polvo-code) .hljs-regexp,
+  :where(.polvo-md, .polvo-code) .hljs-addition,
+  :where(.polvo-md, .polvo-code) .hljs-symbol {
     color: var(--polvo-syntax-string);
   }
-  .polvo-md .hljs-number,
-  .polvo-md .hljs-bullet {
+  :where(.polvo-md, .polvo-code) .hljs-number,
+  :where(.polvo-md, .polvo-code) .hljs-bullet {
     color: var(--polvo-syntax-number);
   }
-  .polvo-md .hljs-title,
-  .polvo-md .hljs-section,
-  .polvo-md .hljs-selector-id,
-  .polvo-md .hljs-selector-class {
+  :where(.polvo-md, .polvo-code) .hljs-title,
+  :where(.polvo-md, .polvo-code) .hljs-section,
+  :where(.polvo-md, .polvo-code) .hljs-selector-id,
+  :where(.polvo-md, .polvo-code) .hljs-selector-class {
     color: var(--polvo-syntax-title);
   }
-  .polvo-md .hljs-attr,
-  .polvo-md .hljs-attribute,
-  .polvo-md .hljs-type,
-  .polvo-md .hljs-class {
+  :where(.polvo-md, .polvo-code) .hljs-attr,
+  :where(.polvo-md, .polvo-code) .hljs-attribute,
+  :where(.polvo-md, .polvo-code) .hljs-type,
+  :where(.polvo-md, .polvo-code) .hljs-class {
     color: var(--polvo-syntax-attr);
   }
-  .polvo-md .hljs-variable,
-  .polvo-md .hljs-template-variable,
-  .polvo-md .hljs-name,
-  .polvo-md .hljs-tag,
-  .polvo-md .hljs-deletion {
+  :where(.polvo-md, .polvo-code) .hljs-variable,
+  :where(.polvo-md, .polvo-code) .hljs-template-variable,
+  :where(.polvo-md, .polvo-code) .hljs-name,
+  :where(.polvo-md, .polvo-code) .hljs-tag,
+  :where(.polvo-md, .polvo-code) .hljs-deletion {
     color: var(--polvo-syntax-variable);
   }
-  .polvo-md .hljs-emphasis {
+  :where(.polvo-md, .polvo-code) .hljs-emphasis {
     font-style: italic;
   }
-  .polvo-md .hljs-strong {
+  :where(.polvo-md, .polvo-code) .hljs-strong {
     font-weight: var(--polvo-weight-bold);
   }
 
