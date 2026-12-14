@@ -376,6 +376,17 @@
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-muted);
 }
+/* A fallback's note: calm and flat, a line of text, not an alert. */
+.chat-divider__notice {
+  max-width: 46ch;
+  margin: 0;
+  padding: var(--polvo-space-1) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  text-align: center;
+  background-color: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-md);
+}
 /* While it is being summed up the label breathes, like the working dots. */
 .chat-divider[data-kind="compacting"] .chat-divider__label {
   animation: chat-divider-pulse 1.6s ease-in-out infinite;

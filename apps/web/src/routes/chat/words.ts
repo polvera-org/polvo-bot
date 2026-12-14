@@ -41,13 +41,21 @@ export function changesHeadline(files: readonly ReportFile[]): string {
 
 export type DividerKind = ThreadDividerReason | "compact-self" | "compacting" | "hidden";
 
-/** "16,006 tokens → about 601", or null when neither side is known. */
+/**
+ * What a compaction did to the context, in one quantity (tokens held by the conversation):
+ * "136,307 → 28,400 tokens", "136,307 → ~28,400 tokens" for an estimate, "136,307 tokens before"
+ * when the after is not measured, "→ 28,400 tokens" when the before is not. Null when neither
+ * side is known; a missing count is never drawn as 0 or "?".
+ */
 export function compactionNumbers(c: CompactionNumbers | undefined): string | null {
-  if (!c || (c.tokensBefore === null && c.tokensAfter === null)) return null;
+  if (!c) return null;
   const n = (v: number) => v.toLocaleString("en-US");
-  const before = c.tokensBefore === null ? "?" : `${n(c.tokensBefore)} tokens`;
-  const after = c.tokensAfter === null ? "?" : `about ${n(c.tokensAfter)}`;
-  return `${before} → ${after}`;
+  const { tokensBefore: before, tokensAfter: after } = c;
+  if (before === null && after === null) return null;
+  const mark = c.tokensAfterEstimated ? "~" : "";
+  if (before !== null && after !== null) return `${n(before)} → ${mark}${n(after)} tokens`;
+  if (before !== null) return `${n(before)} tokens before`;
+  return `→ ${mark}${n(after as number)} tokens`;
 }
 
 /** The line a divider draws, and the one sentence behind it. */
