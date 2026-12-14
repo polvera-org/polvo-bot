@@ -30,7 +30,11 @@ function mount(initial: string[], index?: number) {
 }
 
 const at = (r: ReturnType<typeof mount>) => r.state.location.pathname;
-const click = () => act(() => screen.getByRole("button").click());
+const click = () =>
+  act(() => {
+    screen.getByRole("button").click();
+    return Promise.resolve();
+  });
 const go = (r: ReturnType<typeof mount>, to: string, replace = false) =>
   act(() => r.navigate(to, { replace }));
 
