@@ -208,7 +208,7 @@ steps:
     artifacts: ["apps/web/src/components/**"]
     done_when: *batch_done
     test: "pnpm --filter @polvo/web test"
-    status: pending
+    status: done
 
   - id: T-B3
     phase: implement
