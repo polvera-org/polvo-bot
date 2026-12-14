@@ -48,6 +48,7 @@ import {
   resetInstance,
   updateInstanceParams,
 } from "./service/instances.js";
+import { migrateRetiredTools } from "./service/migrate.js";
 import { getRun, retryRun, runNow } from "./service/runs.js";
 import { create, remove, update } from "./service/save.js";
 import type { Automations, AutomationsDeps } from "./service/types.js";
@@ -221,6 +222,12 @@ export function createAutomations(deps: AutomationsDeps): Automations {
       // and boot (compose → spaces.open → here) must not hold the API's listen on it.
       await runner.recover(space);
       await triggers.openSpace(space);
+      // Steps on a tool this version no longer has (#643): updated, or switched off with a reason.
+      try {
+        await migrateRetiredTools(c, space);
+      } catch (err) {
+        log.warn({ err, spaceId: space.id }, "automations: could not check for retired tools");
+      }
     },
     async closeSpace(spaceId) {
       spaces.delete(spaceId);

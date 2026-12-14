@@ -22,6 +22,7 @@ export {
 } from "./automations.js";
 export { AutomationError, deletedAgentsMessage, type AutomationErrorCode } from "./errors.js";
 export { checkInput, refuseIfOn, refuseUnreadable } from "./service/save.js";
+export { RETIRED_TOOLS, RETIRED_TOOL_REASON, callsRetiredTool } from "./service/migrate.js";
 
 // Graph: validation and what a graph says about its automation.
 export {
