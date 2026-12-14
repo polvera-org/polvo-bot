@@ -25,6 +25,13 @@ The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 | `src/internal/` | Shared private utilities |
 | `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark), `polvoTheme.test.ts` (the character tokens, and the moodboard prototype's palette) and `agent-presets.test.ts`. The engine's own tests are in `packages/character/test` |
 
+## Reorderable lists
+
+`Reorderable` (`src/components/Reorderable/`, built on `@dnd-kit/core` and `@dnd-kit/sortable`, a
+dependency of this package only) makes a list draggable by pointer, by touch after a short press
+and from the keyboard, with pinned ids that cannot move and a live-region announcement per move.
+See its [USAGE.md](src/components/Reorderable/USAGE.md).
+
 ## Rules
 
 - **Tokens only:** Raw colour values belong in `src/theme/tokens.css` only. Every component reads

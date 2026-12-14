@@ -261,7 +261,7 @@ steps:
     size: S
     title: "Docs, changelog entry, merge into the integration branch"
     depends_on: ["N-14"]
-    artifacts: ["docs/plans/chat-shell.design.md", "apps/web/src/layout/DESIGN.md", "packages/ui/README.md", "changes/nav-reorder-and-chats.md"]
+    artifacts: ["docs/plans/chat-shell.design.md", "apps/web/src/layout/DESIGN.md", "packages/ui/README.md", "changes/0-nav-reorder-and-chats.md"]
     done_when: >-
       The shell's design notes describe the dropdown, the three reorderable lists and where each
       order is stored. The changelog entry exists and node scripts/changelog.mjs check passes. The
