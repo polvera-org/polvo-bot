@@ -318,7 +318,7 @@ steps:
     depends_on: ["C-P10"]
     artifacts: ["docs/reviews/ui-qol-pass-compaction.probes.md"]
     done_when: "For each of the two: a real session is compacted automatically or by /compact, and the events Polvo records are written down with the CLI's version. A harness whose probe fails goes back to compaction engine in its profile, and a ticket is opened."
-    status: pending
+    status: done
 
   # ── Polvo, #554: database and engine ────────────────────────────────────────────────────────
   - id: C-P12
