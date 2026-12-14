@@ -1,7 +1,7 @@
 // `/compact` by hand (#554): a harness that compacts on request does it itself and the segment
 // stays; nothing to compact is a normal end; any reported failure falls back to the engine's
 // compaction (a new segment), and a harness that cannot compact on request goes there at once.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import { listSessionMessages, listSessionRuns, listThreadSegments } from "@polvo/db";
@@ -147,5 +147,37 @@ describe.skipIf(!reachable)("/compact: native first, the engine as the fallback"
       runs = await listSessionRuns(t.space, segments[1]!.id);
     }
     expect(runs).toHaveLength(1);
+  });
+  // #554: every reported failure of the native way falls back, and the card says why. When a
+  // budget or a refusal stops the summary's runs too, the ladder ends on the clipped transcript,
+  // which needs no run, so the owner's /compact still frees the context.
+  it.each([
+    ["unsupported", "a scratch folder cannot be guarded"],
+    ["session_gone", "there is no conversation to compact"],
+    ["budget", "there is no budget left for it"],
+    ["refused", "a run in this space works without asking"],
+    ["harness_error", "it timed out"],
+    ["not_observed", "it finished without compacting"],
+    ["folder", "the harness edited files during compaction"],
+  ] as const)("native %s: the engine compacts, and the card names the reason", async (failure, reason) => {
+    const { threadId } = await warm(native, `Native ${failure}`);
+    const spy = vi
+      .spyOn(t.engine.runs, "compactNative")
+      .mockResolvedValueOnce({ ok: false, failure, reason });
+    native.script(fakeScripts.summary(NOTE));
+    try {
+      expect(await compact(threadId)).toMatchObject({ ok: true });
+    } finally {
+      spy.mockRestore();
+    }
+    const segments = await listThreadSegments(t.space, threadId);
+    expect(segments).toHaveLength(2);
+    const [card] = await cards(segments[1]!.id);
+    expect(card?.card).toMatchObject({
+      kind: "compaction",
+      path: "engine",
+      trigger: "manual",
+      fallbackNotice: expect.stringContaining(reason),
+    });
   });
 });
