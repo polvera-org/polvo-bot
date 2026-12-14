@@ -2,7 +2,7 @@
 // starts nothing, while work already in flight may still land its side effect, exactly as a
 // real crash between a side effect and its row update. A new instance over the same database
 // is the app after the restart.
-import { defineTool, type ToolDef } from "@polvo/kernel";
+import { defineNode, defineTool, type ToolDef } from "@polvo/kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -478,5 +478,47 @@ describe.skipIf(!available)("recovery", () => {
     await next.idle();
     expect((await detailOf(next, w.space, run.id)).run.status).toBe("succeeded");
     await next.stop();
+  });
+
+  // #623: an upgrade can drop a plugin's step (GitHub's review, fix, escalate and sync). A run that
+  // was waiting in such a step when the app stopped ends in words after the restart, and nothing
+  // it waited on keeps it open.
+  it("a run waiting in a step whose type an upgrade removed fails in words after the restart", async () => {
+    const later = new Date(Date.parse("2026-11-09T13:00:00.000Z"));
+    const parked = defineNode({
+      type: "sample.parked",
+      kind: "action",
+      label: "Wait a while",
+      description: "Waits until a time.",
+      config: z.strictObject({}),
+      output: z.unknown(),
+      run: () => Promise.resolve({ status: "waiting", wait: { kind: "until", ref: later.toISOString() } }),
+      resume: () => Promise.resolve({ status: "succeeded", output: {} }),
+    });
+    const before = await createWorld(db, { tools, nodes: [parked] });
+    const id = (
+      await before.automations.create(before.space, {
+        name: "Parked",
+        graph: chain([manual(), node("park", "sample.parked"), node("tell", "core.send_message", { text: "after" })]),
+      })
+    ).automation.id;
+    const run = await before.automations.runNow(before.space, id, { userId: "owner" });
+    await before.automations.idle();
+    expect(statuses(await detailOf(before.automations, before.space, run.id))).toMatchObject({ park: "waiting" });
+    await before.automations.stop();
+    await before.host.dispose();
+
+    // The upgraded app: the same space and database, a plugin that no longer has the step.
+    w = await createWorld(db, { tools, from: before });
+    w.clock.advance(later.getTime() - w.clock.now().getTime() + 1000);
+    await w.automations.tick();
+    await w.automations.idle();
+    const d = await detailOf(w.automations, w.space, run.id);
+    expect(d.run.status).toBe("failed");
+    expect(nodeOf(d, "park")).toMatchObject({
+      status: "failed",
+      error: 'The step type "sample.parked" is no longer available, so this step cannot continue.',
+    });
+    expect(nodeOf(d, "tell").status).not.toBe("succeeded");
   });
 });
