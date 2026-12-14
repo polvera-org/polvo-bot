@@ -16,6 +16,7 @@ import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-ro
 
 import {
   holdThreadsPoll,
+  lastChatOf,
   useAgents,
   useReview,
   useThread,
@@ -140,6 +141,7 @@ function ThreadRow({
   paused = false,
   others = [],
   chats,
+  last,
 }: {
   thread: Thread;
   agent: Agent | undefined;
@@ -151,10 +153,17 @@ function ThreadRow({
   /** All the agent's chats, the main one included. When given, the row's second line is this
    *  count and nothing else (no last message, no time); its busy and unread marks stay. */
   chats?: number;
+  /** The agent's last chat: a plain click opens it, not the main one. */
+  last?: Thread;
 }) {
-  const to = `/chat/${thread.id}`;
-  const href = useHref(to);
-  const onClick = useLinkClickHandler<HTMLElement>(to);
+  const to = `/chat/${(last ?? thread).id}`;
+  const onLink = useLinkClickHandler<HTMLElement>(to);
+  const { onLinkClick } = useMessageAgent();
+  // An agent's row is a link to its page (for a new tab, or a click with a modifier); a plain
+  // click opens its chat instead. A routine's row just goes to its thread.
+  const page = thread.kind === "agent" && thread.agentId ? `/agents/${thread.agentId}` : to;
+  const href = useHref(page);
+  const onClick = thread.kind === "agent" ? onLinkClick(thread.agentId ?? "") : onLink;
   const { spoken, ...full } = agentRowStatus(thread, others, agent, paused);
   const status =
     chats === undefined
@@ -196,9 +205,9 @@ function ThreadRow({
 }
 
 /**
- * One agent in the list: its row opens its default chat; the caret beside it opens its chats
- * (main chat first, the latest other ones, "See all chats"). Closed, the row still says when one
- * of them is busy or needs you.
+ * One agent in the list: its row opens the chat the owner was last active in (its main chat when
+ * it has no other); the caret beside it opens its chats (main chat first, the latest other ones,
+ * "See all chats"). Closed, the row still says when one of them is busy or needs you.
  */
 function AgentGroup({
   main,
@@ -223,6 +232,8 @@ function AgentGroup({
   const foldable = !main.agentDeleted && main.agentId != null;
   // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
   const chats = foldable ? Math.max(main.otherChats ?? 0, others.length) + 1 : undefined;
+  // The chat a plain click opens: the owner's last one, from the chats the list already has.
+  const last = lastChatOf([main, ...others], main.agentId ?? "");
   const foldId = `roster-chats-${main.id}`;
   return (
     <div
@@ -237,6 +248,7 @@ function AgentGroup({
           paused={paused}
           others={others}
           {...(chats !== undefined ? { chats } : {})}
+          {...(last ? { last } : {})}
         />
       </ul>
       {foldable ? (

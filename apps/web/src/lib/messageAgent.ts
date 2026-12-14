@@ -2,7 +2,7 @@ import { useToast } from "@polvo/ui";
 import { useCallback, type MouseEvent } from "react";
 import { useNavigate } from "react-router";
 
-import { errorMessage, useOpenAgentChat } from "../api";
+import { errorMessage, lastChatOf, useOpenAgentChat, useThreads } from "../api";
 
 /** What to do once the main chat is known, instead of going there. */
 interface MessageOptions {
@@ -21,6 +21,11 @@ interface MessageOptions {
 export function useMessageAgent(): {
   message: (agentId: string, o?: MessageOptions) => void;
   /**
+   * The agent's last conversation with the owner, from the chat list already loaded: a plain
+   * click on its row in the sidebar opens it. With no chat of it in the list, the main chat.
+   */
+  open: (agentId: string) => void;
+  /**
    * For a link to the agent's page that stands for its chat (a chat list row, a face on Home):
    * a plain click opens the chat; a click with a modifier opens the link as the browser would.
    */
@@ -31,6 +36,7 @@ export function useMessageAgent(): {
   const { toast } = useToast();
   const open = useOpenAgentChat();
   const { mutate } = open;
+  const threads = useThreads().data;
   const message = useCallback(
     (agentId: string, o: MessageOptions = {}) =>
       mutate(agentId, {
@@ -46,14 +52,22 @@ export function useMessageAgent(): {
       }),
     [mutate, navigate, toast],
   );
+  const openLast = useCallback(
+    (agentId: string) => {
+      const last = lastChatOf(threads, agentId);
+      if (last) void navigate(`/chat/${last.id}`);
+      else message(agentId);
+    },
+    [threads, message, navigate],
+  );
   const onLinkClick = useCallback(
     (agentId: string) => (event: MouseEvent<HTMLElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
         return;
       event.preventDefault();
-      message(agentId);
+      openLast(agentId);
     },
-    [message],
+    [openLast],
   );
-  return { message, onLinkClick, pending: open.isPending };
+  return { message, open: openLast, onLinkClick, pending: open.isPending };
 }
