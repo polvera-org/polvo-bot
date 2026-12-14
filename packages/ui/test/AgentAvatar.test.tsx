@@ -296,6 +296,19 @@ describe("AgentAvatar", () => {
     expect(drawing(reduced.container)).not.toBe("");
   });
 
+  it("alive: a live character that follows the pointer, still when motion is off", () => {
+    const live = render(<AgentAvatar seed="a" size="xl" alive />);
+    expect(avatar(live.container)).toHaveClass("polvo-agent-avatar--animated");
+    expect(live.container.querySelectorAll(".polvo-agent-character")).toHaveLength(1);
+    const reduced = render(
+      <PolvoMotion motion={false}>
+        <AgentAvatar seed="a" size="xl" alive />
+      </PolvoMotion>,
+    );
+    expect(reduced.container.querySelectorAll(".polvo-agent-character")).toHaveLength(0);
+    expect(drawing(reduced.container)).not.toBe("");
+  });
+
   it("draws Polvo itself, the lagoon octopus, with `look` or the seed polvo", () => {
     const { container } = render(<AgentAvatar seed="someone-else" look="polvo" />);
     expect(avatar(container)).toHaveAttribute("data-shape", "octopus");

@@ -1050,7 +1050,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
               {routine ? (
                 <RoutineMark size="lg" />
               ) : (
-                <AgentAvatar seed={look.seed} size="xl" animated mood="happy" />
+                <AgentAvatar seed={look.seed} size="xl" alive mood="happy" />
               )}
               <p className="thread-hello__title">
                 {routine ? "No runs yet" : `Say hello to ${look.name}`}
