@@ -1,15 +1,10 @@
-// The Work loop's first run over HTTP (work loop first run design 2.4, 2.6): the goals read from
-// `work-loop.md` in the space's shared memory folder for the routine's page, in each state; and the
-// push a routine's turn in the owner's chat makes, which is quiet when it ends well only when its
-// step says `notify: false` (the Work loop's).
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
-
-import { getRun, getSession, getSpace, listNodeRuns } from "@polvo/db";
+// The Work loop's turns over HTTP (work loop first run design 2.6): the push a routine's turn in
+// the owner's chat makes, which is quiet when it ends well only when its step says `notify: false`
+// (the Work loop's). The goals are the agent's to read (#643): no route serves them.
+import { getRun, getSession, listNodeRuns } from "@polvo/db";
 import type { RunState } from "@polvo/kernel";
-import { WORK_GOAL_STATES } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
-import { WORK_LOOP_GOAL_STATES, automationRunSchema, automationSchema, workLoopGoalsSchema } from "@polvo/shared";
+import { automationRunSchema, automationSchema } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createNoticeSource } from "../src/push/notices.js";
@@ -19,34 +14,20 @@ import type { World } from "./support/world.js";
 const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
-describe("the goal states", () => {
-  it("the wire's states are the engine's", () => {
-    expect([...WORK_LOOP_GOAL_STATES]).toEqual([...WORK_GOAL_STATES]);
-  });
-});
-
-describe.skipIf(!reachable)("work loop routes and pushes", () => {
+describe.skipIf(!reachable)("work loop pushes", () => {
   let w: World;
   let cookie: string;
   let space: string;
-  let sharedDir: string;
   let agentId: string;
 
   const call = (method: "GET" | "POST" | "PATCH", url: string, body?: unknown) =>
     w.call(method, url, { cookie, space, ...(body !== undefined ? { body } : {}) });
-  const goals = async () => {
-    const r = await call("GET", "/api/work-loop/goals");
-    expect(r.statusCode, r.body).toBe(200);
-    return workLoopGoalsSchema.parse(r.json());
-  };
 
   beforeAll(async () => {
     w = await startWorld();
     const s = await w.setup();
     cookie = s.cookie;
     space = s.spaceId;
-    const row = await getSpace(space);
-    sharedDir = path.join(w.dataDir, "memory", row!.schemaName.slice("space_".length), "_shared");
     const a = await call("POST", "/api/agents", { name: "Lead", harness: "fake", model: "fake-1" });
     expect(a.statusCode, a.body).toBe(201);
     agentId = a.json<{ id: string }>().id;
@@ -55,25 +36,8 @@ describe.skipIf(!reachable)("work loop routes and pushes", () => {
     await w?.close();
   });
 
-  it("GET /api/work-loop/goals: missing, then the template's placeholders, then the goals in order", async () => {
-    rmSync(path.join(sharedDir, "work-loop.md"), { force: true });
-    expect(await goals()).toEqual({ state: "missing", goals: [], modifiedAt: null });
-
-    mkdirSync(sharedDir, { recursive: true });
-    const note = path.join(sharedDir, "work-loop.md");
-    writeFileSync(note, "# Work loop\n- Short-term goals (most important first):\n  1. <goal>. Done when: <e.g. #152 closed>\n- Preferences: builds per round 4\n");
-    expect(await goals()).toMatchObject({ state: "placeholder", goals: [] });
-
-    writeFileSync(note, "# Work loop\n- Short-term goals:\n  1. Ship v0.2.1. Done when: milestone v0.2.1 has no open issues\n  2. Faster boot. Done when: #9 closed\n- Preferences: builds per round 4\n");
-    const set = await goals();
-    expect(set.state).toBe("set");
-    expect(set.goals).toEqual(["Ship v0.2.1. Done when: milestone v0.2.1 has no open issues", "Faster boot. Done when: #9 closed"]);
-    expect(set.modifiedAt).not.toBeNull();
-  });
-
-  it("needs a signed-in member", async () => {
-    const r = await w.call("GET", "/api/work-loop/goals", { space });
-    expect(r.statusCode).toBe(401);
+  it("the goals have no route of their own any more (#643)", async () => {
+    expect((await call("GET", "/api/work-loop/goals")).statusCode).toBe(404);
   });
 
   /** Runs a routine whose one step asks the agent in its own chat, and answers the push it makes. */

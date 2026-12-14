@@ -28,7 +28,6 @@ describe("leadGuide", () => {
       "merge_child",
       "run_checks",
       "delegate",
-      "work_status",
     ])
       expect(guide, tool).toMatch(new RegExp(`\\b${tool}\\b`));
   });
@@ -96,11 +95,11 @@ describe("leadGuide", () => {
     for (const part of ["Goal:", "Files:", "Facts:", "Done when:"]) expect(guide).toContain(part);
   });
 
-  it("checks work_status before a routine's batch, and never holds back the owner's own ask", () => {
-    expect(guide).toMatch(/When a routine wakes you to start new work, call work_status first/);
-    expect(guide).toMatch(/call work_status first, with the inputs it names/);
-    expect(guide).toMatch(/go false, or work_status fails: start nothing new and say why/);
-    expect(guide).toMatch(/never holds back what the owner asks/);
+  it("keeps to a routine's stated limits before its batch, and never holds back the owner's own ask", () => {
+    expect(guide).not.toMatch(/work_status/);
+    expect(guide).toMatch(/When a routine wakes you to start new work, keep to the limits its prompt states/);
+    expect(guide).toMatch(/start no more than they allow/);
+    expect(guide).toMatch(/never hold back what the owner asks/);
   });
 
   it("names the pull request tools a lead uses for a child", () => {

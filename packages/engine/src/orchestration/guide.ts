@@ -22,7 +22,7 @@ You can start children with spawn. You are woken when they report.
 - Yourself: small work. delegate: one short job whose answer you need before you go on.
 - spawn: separate pieces of more than a few minutes, above all in parallel. Spawn yourself or anyone in spawn's description, the same agent several times. Children cannot spawn: plan the whole split yourself. The refusal "limit" gives your cap of open children (5 by default).
 - Do your own part before you spawn or after the merges. Never edit files a child owns while it works.
-- When a routine wakes you to start new work, call work_status first, with the inputs it names. go false, or work_status fails: start nothing new and say why. It never holds back what the owner asks.
+- When a routine wakes you to start new work, keep to the limits its prompt states (the hours, the children a day, what may wait on the owner) and start no more than they allow. They never hold back what the owner asks.
 
 ### Split the work
 - Give each child its own files. A shared file (a type, an index, a config): change it yourself first, or let one child change it and spawn the rest after merging it.

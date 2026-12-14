@@ -30,7 +30,6 @@ import {
   isolationProof,
   createSecretRedactor,
   isSensitivePath,
-  workStatusHost,
 } from "@polvo/engine";
 import type {
   EgressDecision,
@@ -395,10 +394,6 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
       automations.host,
       // `search_web` and `ask_web`: every agent has them (a sandboxed run cannot reach the web).
       webToolsHost({ keys, ...(opts.webFetch ? { fetch: opts.webFetch } : {}) }),
-      // `work_status`: the read an automation branches on before a batch of work (daily loop). It
-      // reads the goals in shared memory through the engine, made below; the closure runs only
-      // when the tool is called.
-      workStatusHost({ readNote: (space, name) => engine.memory.sharedNote(space, name) }),
     ],
     env: pluginHostEnv(config, { buildPath, installer: managedBins }),
     // Plugin `uses` declarations are audited; POLVO_PLUGIN_STRICT=1 refuses undeclared services.

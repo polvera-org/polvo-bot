@@ -36,14 +36,11 @@ export const EXTRA_DEPENDENTS = {
   // apps/web/test: market-mock.test.ts imports packages/bundles/dist, team-rules.test.ts reads
   // packages/bundles/content/team.json. packages/ui/test/agent-presets.test.ts and
   // apps/www/test/cast.test.ts read packages/bundles/content/agents (each agent's look).
-  // packages/engine/test/orchestration/work-goals.test.ts reads the work loop's
-  // references/settings-template.md (its fixture is that block, word for word).
-  "@polvo/bundles": ["@polvo/web", "@polvo/ui", "@polvo/www", "@polvo/engine"],
+  "@polvo/bundles": ["@polvo/web", "@polvo/ui", "@polvo/www"],
   // apps/web/test/automation-fixtures.test.ts runs the mock fixtures' generator on these packages'
   // source (automations-gen/generate.mjs) and compares its output with the committed fixtures.
   "@polvo/automations": ["@polvo/web"],
   "@polvo/kernel": ["@polvo/web"],
-  "@polvo/engine": ["@polvo/web"],
   "@polvo/plugin-research": ["@polvo/web"],
   "@polvo/plugin-slack": ["@polvo/web"],
   // packages/db/test/parity.test.ts pins the change proposal kinds and states to
