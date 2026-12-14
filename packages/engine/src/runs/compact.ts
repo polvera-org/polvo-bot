@@ -308,43 +308,47 @@ export async function auxiliarySummary(
   }
 }
 
+/**
+ * A guarded folder after a run that may have written in it unasked (a compaction, a short ask),
+ * under the run's lock: `same` when it is as it was; else put back (`restored`), or, when that
+ * cannot be done or proven, `left` as it is with a warning that names the guard's copy of the
+ * files before. `say` holds the caller's three warnings.
+ */
+export async function checkGuardedFolder(
+  log: RunCtx["log"],
+  guard: FolderGuard,
+  fields: Record<string, unknown>,
+  say: { unchecked: string; restored: string; left: string },
+): Promise<"same" | "restored" | "left"> {
+  let changed: string[];
+  try {
+    changed = await guard.changed();
+  } catch (err) {
+    log.warn({ ...fields, err, kept: guard.dir }, say.unchecked);
+    return "left";
+  }
+  if (changed.length === 0) return "same";
+  try {
+    await guard.restore();
+    log.warn({ ...fields, files: changed.slice(0, 20) }, say.restored);
+    return "restored";
+  } catch (err) {
+    log.warn({ ...fields, err, files: changed.slice(0, 20), kept: guard.dir }, say.left);
+    return "left";
+  }
+}
+
 export function createCompactOps(c: RunCtx): Pick<RunOps, "compactNative"> {
   const { r, deps, envGuard } = c;
   const { spaces, workdirs } = r;
   const { config, redactor, budget, workspaces } = deps;
 
-  /** The folder after a guarded compaction: as it was, put back, or left as it is (unproven). */
-  async function checkFolder(
-    log: RunCtx["log"],
-    guard: FolderGuard,
-    sessionId: string,
-  ): Promise<"same" | "restored" | "left"> {
-    let changed: string[];
-    try {
-      changed = await guard.changed();
-    } catch (err) {
-      log.warn(
-        { sessionId, err, kept: guard.dir },
-        "could not check the folder after a compaction: it is left as it is",
-      );
-      return "left";
-    }
-    if (changed.length === 0) return "same";
-    try {
-      await guard.restore();
-      log.warn(
-        { sessionId, files: changed.slice(0, 20) },
-        "a compaction changed files in its folder: the files were put back",
-      );
-      return "restored";
-    } catch (err) {
-      log.warn(
-        { sessionId, err, files: changed.slice(0, 20), kept: guard.dir },
-        "a compaction changed files in its folder and polvo could not put them back: the folder is left as it is",
-      );
-      return "left";
-    }
-  }
+  const checkFolder = (log: RunCtx["log"], guard: FolderGuard, sessionId: string) =>
+    checkGuardedFolder(log, guard, { sessionId }, {
+      unchecked: "could not check the folder after a compaction: it is left as it is",
+      restored: "a compaction changed files in its folder: the files were put back",
+      left: "a compaction changed files in its folder and polvo could not put them back: the folder is left as it is",
+    });
 
   async function compactNative(space: SpaceRef, sessionId: string): Promise<NativeCompaction> {
     const log = c.log.child({ spaceId: space.id });

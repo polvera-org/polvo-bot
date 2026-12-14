@@ -25,6 +25,7 @@ import {
   AUXILIARY_INPUT_MAX,
   CLIPPED_TRANSCRIPT_MAX,
   auxiliarySummary,
+  checkGuardedFolder,
   guessedTokens,
   summaryPromptFor,
   workspaceStateBlock,
@@ -287,43 +288,15 @@ export function createSummaryOps(
       : `What was said, oldest first:\n${record}`;
   }
 
-  /**
-   * After a guarded ask, under its run lock: `same` when its folder is as it was before; else the
-   * answer is not used and the folder is put back (`restored`), or, when that cannot be done or
-   * proven, left as it is (`left`), with a warning that names the guard's copy of the files before.
-   */
-  async function checkFolder(
-    log: RunCtx["log"],
-    guard: FolderGuard,
-    sessionId: string,
-    ref: string,
-  ): Promise<"same" | "restored" | "left"> {
-    let changed: string[];
-    try {
-      changed = await guard.changed();
-    } catch (err) {
-      log.warn(
-        { sessionId, ref, err, kept: guard.dir },
+  /** After a guarded ask, under its run lock (`checkGuardedFolder`): a changed folder's answer is not used. */
+  const checkFolder = (log: RunCtx["log"], guard: FolderGuard, sessionId: string, ref: string) =>
+    checkGuardedFolder(log, guard, { sessionId, ref }, {
+      unchecked:
         "could not check the folder after a short ask: its answer is not used and the folder is left as it is",
-      );
-      return "left";
-    }
-    if (changed.length === 0) return "same";
-    try {
-      await guard.restore();
-      log.warn(
-        { sessionId, ref, files: changed.slice(0, 20) },
+      restored:
         "a short ask changed files in its folder: its answer is not used and the files were put back",
-      );
-      return "restored";
-    } catch (err) {
-      log.warn(
-        { sessionId, ref, err, files: changed.slice(0, 20), kept: guard.dir },
-        "a short ask changed files in its folder and polvo could not put them back: its answer is not used and the folder is left as it is",
-      );
-      return "left";
-    }
-  }
+      left: "a short ask changed files in its folder and polvo could not put them back: its answer is not used and the folder is left as it is",
+    });
 
   /**
    * One short resumed run of the session's own conversation that answers `prompt` (no tools, no
