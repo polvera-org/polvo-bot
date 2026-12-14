@@ -11,8 +11,7 @@
   border: 1px solid var(--polvo-border-strong);
   border-radius: var(--polvo-radius-control);
   transition:
-    border-color var(--polvo-duration-fast) var(--polvo-ease-standard),
-    box-shadow var(--polvo-duration-fast) var(--polvo-ease-standard);
+    border-color var(--polvo-duration-fast) var(--polvo-ease-standard);
 }
 .md-editor:hover {
   border-color: var(--polvo-text-subtle);
@@ -20,7 +19,8 @@
 /* focus listed after hover at equal specificity: a focused field keeps its accent edge */
 .md-editor:focus-within {
   border-color: var(--polvo-accent);
-  box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .md-editor.md-editor--invalid,
 .md-editor.md-editor--invalid:hover,
@@ -28,7 +28,7 @@
   border-color: var(--polvo-danger);
 }
 .md-editor.md-editor--invalid:focus-within {
-  box-shadow: 0 0 0 3px var(--polvo-danger-subtle);
+  outline-color: var(--polvo-danger);
 }
 
 /* The formatting buttons, a quiet row over the text. */
@@ -95,7 +95,7 @@
 }
 /* An image kept as its source, selected as one piece. */
 .md-editor__content .ProseMirror-selectednode {
-  outline: 2px solid var(--polvo-accent);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 1px;
 }
 

@@ -1,5 +1,5 @@
 @layer polvo.components {
-  /* reading text: the same Figtree the rest of the product speaks in, at the size it is given */
+  /* reading text: the same Inter the rest of the product speaks in, at the size it is given */
   /* Every grid here has one column that takes the width it is given (minmax(0, 1fr)): an auto
      track grows to its widest item's content, so one long fenced line would widen the reply and
      every line beside it. A wide fence or table scrolls inside its own box instead. */
@@ -46,14 +46,16 @@
   .polvo-md h4,
   .polvo-md h5,
   .polvo-md h6 {
-    font-family: var(--polvo-font-display);
-    font-weight: var(--polvo-display-weight);
+    font-family: var(--polvo-font-heading);
+    font-weight: var(--polvo-heading-weight);
     font-stretch: var(--polvo-display-stretch);
-    letter-spacing: var(--polvo-display-tracking);
-    line-height: 1.1;
+    letter-spacing: var(--polvo-heading-tracking-sm);
+    line-height: var(--polvo-heading-leading-sm);
   }
   .polvo-md h1 {
     font-size: 1.5em;
+    letter-spacing: var(--polvo-heading-tracking);
+    line-height: var(--polvo-heading-leading);
   }
   .polvo-md h2 {
     font-size: 1.3em;
@@ -136,7 +138,7 @@
     margin-right: var(--polvo-space-2);
     width: 1em;
     height: 1em;
-    border: 1.5px solid var(--polvo-border-strong);
+    border: var(--polvo-control-border) solid var(--polvo-border-strong);
     border-radius: var(--polvo-radius-sm);
     background: var(--polvo-field-bg);
   }
@@ -300,9 +302,12 @@
   }
   .polvo-md th {
     padding: var(--polvo-space-2) var(--polvo-space-3);
-    font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-medium);
-    color: var(--polvo-text-muted);
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
+    letter-spacing: var(--polvo-tracking-label);
+    text-transform: uppercase;
+    color: var(--polvo-text-subtle);
     text-align: left;
     white-space: nowrap;
     border-bottom: 1px solid var(--polvo-border);

@@ -4,21 +4,31 @@ This page summarises the current app kit in `packages/ui`. See
 [packages/ui/DESIGN-A.md](../packages/ui/DESIGN-A.md) and the
 [theme tokens](../packages/ui/src/theme/README.md) for details.
 
-The landing page and waitlist opt into a separate theme. Open the
-[landing design system](landing-design-system.html) locally in a browser for the visual
-reference and recommendations for future app work.
+The app and the landing page follow one design system. Its source is the
+[landing design system](landing-design-system.html) (open it locally in a browser), with one
+exception the app keeps on purpose: **no shadows**, not even the landing's soft frame shadow.
+Where its token table and `tokens.css` differ (the neutral greys were re-toned for the app),
+`tokens.css` is right. The values, old and new, are in
+[the theme lane's token table](plans/ui-qol-pass-theme.tokens.md).
 
 ## The rules
 
 - **Tokens only.** `packages/ui/src/theme/tokens.css` is the only file with raw colour values.
   Everything else reads `var(--polvo-*)`.
+- **Neutral paper.** The page is `#f6f7f5` (dark `#101110`), objects and fields `#ffffff`
+  (`#191b1a`), ink `#141615` (`#f4f5f3`). No tint in the paper or the greys.
 - **Four colours, one job each.** Paper is the page. Ink is words and consent (Allow, Save, Confirm
   are solid ink). Sky is Polvo and the conversation, work in motion. Lime means something waits on
   you. Flame means it failed, or it cannot be undone.
 - **Light by default.** Dark is the second theme, from the same tokens. Both must be correct,
   including every hover against its selected state. An owner who picks a theme by hand keeps it.
-- **Flat.** No shadows: elevation is a hairline. Pills for buttons and chips. Figtree for words, DM
-  Mono for numbers and labels.
+- **Flat.** No shadows: elevation is a 1px hairline, floating layers included. Every edge is 1px.
+- **Type.** Inter for words and controls (16px / 1.55 body, 14px 600 buttons), Inter Tight 600 for
+  titles (-0.035em at 24px and up), DM Mono for numbers and labels (labels 11px uppercase, 0.1em).
+- **Shape.** Buttons and fields 9px, cards and menus 12px, dialogs and sheets 14px. Full rounding
+  only for status pills, badges, chips and avatars. Controls 44px tall by default.
+- **Focus and press.** A 2px ink outline 2px off the edge; solid buttons darken on hover and press
+  and scale to 0.98; disabled is 45% opacity.
 - **No nested cards.** If something can be printed on the page without a border or a card, it is.
   Lists are rows ruled by hairlines. A card is an object you can pick up, something floating (menu,
   dialog, sheet, toast), or the one thing waiting on a yes or no. Never a card inside a card. Every

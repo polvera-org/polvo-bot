@@ -64,7 +64,7 @@
   /* channels: current = a filled pill behind the icon; hover/active = overlay on the item */
   .polvo-dock__item--current {
     color: var(--polvo-text);
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-semibold);
   }
   .polvo-dock__item--current > .polvo-dock__icon {
     color: var(--polvo-accent);
@@ -77,7 +77,7 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-dock__item:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   @media (prefers-reduced-motion: reduce) {

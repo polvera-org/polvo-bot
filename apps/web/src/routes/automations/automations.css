@@ -54,7 +54,7 @@
 .auto-mark--md[data-kind="waiting"] {
   border-radius: var(--polvo-radius-full);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
   color: var(--polvo-on-lime);
 }
 .auto-mark[data-kind="going"] svg {
@@ -168,7 +168,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .auto-row__link:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
 /* who does it, printed on the row: the agent with its state, or a bolt when no agent is asked */
@@ -193,9 +193,11 @@
 }
 .auto-row__title {
   font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .auto-row__when {
   font-family: var(--polvo-font-mono);
@@ -282,15 +284,18 @@
 }
 .auto-flow__when {
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-leading-tight);
-  letter-spacing: var(--polvo-tracking-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .auto-flow__label {
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .auto-flow__summary {
   font-size: var(--polvo-text-sm);
@@ -338,10 +343,11 @@
 .auto-hero__title {
   margin: 0;
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-leading-tight);
-  letter-spacing: var(--polvo-tracking-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .auto-hero__detail {
   margin: 0;
@@ -437,7 +443,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .auto-step__head:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
 .auto-step__text {
@@ -449,9 +455,11 @@
   min-height: 44px;
 }
 .auto-step__title {
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .auto-step__meta {
   display: flex;
@@ -499,7 +507,8 @@
 .auto-result__label {
   margin: var(--polvo-space-2) 0 0;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -542,7 +551,8 @@
 .auto-result__facts dt {
   padding-top: 2px;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);

@@ -33,7 +33,7 @@ steps:
       what fields, menus and sheets become) and the border width. Steps T-1 to T-3 can be done from
       this file without a design judgement.
     test: "none (documents)"
-    status: pending
+    status: done
 
   - id: T-0b
     phase: plan
@@ -50,7 +50,7 @@ steps:
       mock ids that work for dynamic routes (a chat, an agent, a skill, an automation, a page, a
       plugin).
     test: "pnpm web:screenshot / --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-1
     phase: implement
@@ -67,7 +67,7 @@ steps:
       apps/web/index.html matches the new bg values. The contrast tests pass with the new values,
       with a pair added for each re-toned derived value.
     test: "pnpm --filter @polvo/ui exec vitest run test/contrast.test.ts test/polvoTheme.test.ts && pnpm --filter @polvo/www exec vitest run test/tokens.test.ts"
-    status: pending
+    status: done
 
   - id: T-2
     phase: implement
@@ -84,7 +84,7 @@ steps:
       exist as tokens. apps/www/src/styles/home.css no longer sets what is now the default. No file
       outside the artifacts is edited: titles that still say 800 are for the batch steps.
     test: "pnpm --filter @polvo/ui test && pnpm --filter @polvo/www test"
-    status: pending
+    status: done
 
   - id: T-3
     phase: implement
@@ -101,7 +101,7 @@ steps:
       opacity when disabled; no shadow. IconButton and Fab follow. The landing's own button
       overrides in home.css are removed. Button's tests pass, updated where they asserted a pill.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Button src/components/IconButton src/components/Fab"
-    status: pending
+    status: done
 
   - id: T-4
     phase: implement
@@ -117,7 +117,7 @@ steps:
       disabled states are legible in light and dark. No prop, markup or class name changes. The
       components' tests pass.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Input src/components/Textarea src/components/Select src/components/Checkbox src/components/Switch src/components/FormField src/components/DatePicker src/components/FilePicker src/components/SegmentedControl"
-    status: pending
+    status: done
 
   - id: T-5
     phase: implement
@@ -132,7 +132,7 @@ steps:
       elevation stays a hairline. The consent card and the danger dialog keep their meaning
       (ink for consent, flame for irreversible). The components' tests pass.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Card src/components/Dialog src/components/Sheet src/components/Popover src/components/Menu src/components/Toast src/components/Banner src/components/SidePanel src/components/PanelSection src/components/EmptyState src/components/Skeleton"
-    status: pending
+    status: done
 
   - id: T-6
     phase: implement
@@ -147,7 +147,7 @@ steps:
       keeps readable text in light and dark (the selected rule is not beaten by a more specific
       hover rule). Titles use the heading role. The components' tests pass.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Tabs src/components/WindowTabs src/components/NavRow src/components/ListRow src/components/ChatRow src/components/RowGroup src/components/Toolbar src/components/Dock src/components/PageHeader src/components/Screen src/components/Table src/components/ToolRow src/components/PropertyList"
-    status: pending
+    status: done
 
   - id: T-7
     phase: implement
@@ -162,7 +162,7 @@ steps:
       on neutral paper in light and dark. AgentAvatar, PolvoCharacter and Polvera are not touched.
       The components' tests pass.
     test: "pnpm --filter @polvo/ui test"
-    status: pending
+    status: done
 
   - id: T-8
     phase: verify
@@ -178,7 +178,7 @@ steps:
       server) is compared with the 'before' set in light and dark: differences are listed and each
       is either intended by the plan or sent back to the batch that caused it.
     test: "pnpm --filter @polvo/ui test && pnpm --filter @polvo/www test"
-    status: pending
+    status: done
 
   - id: T-B1
     phase: implement
@@ -196,7 +196,7 @@ steps:
       no console or page errors, and a selected row under the pointer is legible in both themes.
       The batch's existing tests pass.
     test: "pnpm --filter @polvo/web exec vitest run test/shell.test.tsx test/shell-tabs.test.tsx && pnpm web:screenshot / --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B2
     phase: implement
@@ -208,7 +208,7 @@ steps:
     artifacts: ["apps/web/src/components/**"]
     done_when: *batch_done
     test: "pnpm --filter @polvo/web test"
-    status: pending
+    status: done
 
   - id: T-B3
     phase: implement
@@ -220,7 +220,7 @@ steps:
     artifacts: ["apps/web/src/routes/auth/**", "apps/web/src/routes/office/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /welcome /sign-in /start /office --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B4
     phase: implement
@@ -232,7 +232,7 @@ steps:
     artifacts: ["apps/web/src/routes/chat/{Conversation,Composer,ThreadScreen,Home,Activity}*.tsx", "apps/web/src/routes/chat/chat.css", "apps/web/src/routes/chat/tool-calls.css"]
     done_when: *batch_done
     test: "pnpm web:screenshot /chat/<mock thread id> --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B5
     phase: implement
@@ -245,7 +245,7 @@ steps:
     notes: "Every file under routes/chat that batch B4 does not list. Do not edit B4's files."
     done_when: *batch_done
     test: "pnpm web:screenshot /chats/<mock agent id> /call/<mock agent id> --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B6
     phase: implement
@@ -257,7 +257,7 @@ steps:
     artifacts: ["apps/web/src/routes/agents/**", "apps/web/src/routes/skills/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /agents /agents/new /skills /skills/new --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B7
     phase: implement
@@ -269,7 +269,7 @@ steps:
     artifacts: ["apps/web/src/routes/automations/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /automations /automations/new --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B8
     phase: implement
@@ -281,7 +281,7 @@ steps:
     artifacts: ["apps/web/src/routes/settings/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /settings /settings/general /settings/github /settings/credentials /settings/ai --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B9
     phase: implement
@@ -293,7 +293,7 @@ steps:
     artifacts: ["apps/web/src/routes/review/**", "apps/web/src/routes/pages/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /review /pages --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B10
     phase: implement
@@ -305,7 +305,7 @@ steps:
     artifacts: ["apps/web/src/routes/team/**", "apps/web/src/routes/plugins/**", "apps/web/src/routes/market/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /team /plugins /market --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-9
     phase: verify
@@ -321,7 +321,7 @@ steps:
       plan's batch table exists in light and dark at 1280 and 390 with no console or page errors.
       Findings are fixed by the batch that owns the file, then the check is rerun once.
     test: "pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: T-10
     phase: document
@@ -337,7 +337,7 @@ steps:
       exception. A changelog entry exists (named for the pull request number once there is one) and
       node scripts/changelog.mjs check passes.
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
 
   - id: T-11
     phase: verify

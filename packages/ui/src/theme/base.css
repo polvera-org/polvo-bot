@@ -1,8 +1,9 @@
 /* Type, self-hosted through packages (both OFL). No CDN: the app must work offline.
-   - Figtree Variable (wght 300-900): everything said in words, headings included.
+   - Inter Variable: everything said in words. Inter Tight Variable: headings (600).
    - DM Mono 400 and 500: money, time, receipts, small uppercase labels, code.
    A missing font degrades to the system stacks in --polvo-font-*. */
-@import "@fontsource-variable/figtree/wght.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter-tight";
 @import "@fontsource/dm-mono/400.css";
 @import "@fontsource/dm-mono/500.css";
 
@@ -11,6 +12,7 @@
     font-family: var(--polvo-font-sans);
     font-size: 16px;
     line-height: var(--polvo-leading-normal);
+    letter-spacing: var(--polvo-body-tracking);
     color: var(--polvo-text);
     background: var(--polvo-bg);
     -webkit-font-smoothing: antialiased;
@@ -33,7 +35,8 @@
   /* a small uppercase mono label: a group title, an eyebrow, the name of a fact */
   .polvo-label {
     font-family: var(--polvo-font-mono);
-    font-size: var(--polvo-text-xs);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
     letter-spacing: var(--polvo-tracking-label);
     text-transform: uppercase;
     color: var(--polvo-text-subtle);

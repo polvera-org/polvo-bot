@@ -26,9 +26,11 @@
   color: var(--polvo-text);
   text-align: center;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-bold);
-  line-height: 1.3;
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .agent-editor__looks {
   display: flex;
@@ -62,7 +64,7 @@
   border-color: var(--polvo-text);
 }
 .agent-editor__look:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
 /* The big live character: it notices the pointer (depth), so it gets room to lean. */

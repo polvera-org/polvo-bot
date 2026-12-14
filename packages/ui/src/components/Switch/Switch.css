@@ -48,8 +48,8 @@
     background-color: var(--polvo-solid-hover);
   }
   .polvo-switch__control:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-switch__thumb {
     position: absolute;
@@ -67,7 +67,7 @@
   }
 
   .polvo-switch--disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
   }
   .polvo-switch--disabled .polvo-switch__control,
   .polvo-switch--disabled .polvo-switch__label {

@@ -66,7 +66,7 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-pill);
+    border-radius: var(--polvo-radius-button);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
@@ -81,8 +81,8 @@
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
   }
   .polvo-banner__dismiss:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 
   @media (max-width: 639px) {

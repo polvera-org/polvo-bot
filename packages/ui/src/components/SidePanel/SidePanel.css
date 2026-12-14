@@ -64,10 +64,11 @@
     flex: 1 1 auto;
     min-width: 0;
     margin: 0;
+    font-family: var(--polvo-font-heading);
     font-size: var(--polvo-text-lg);
-    font-weight: var(--polvo-weight-heavy);
-    line-height: var(--polvo-leading-tight);
-    letter-spacing: var(--polvo-tracking-tight);
+    font-weight: var(--polvo-heading-weight);
+    line-height: var(--polvo-heading-leading-sm);
+    letter-spacing: var(--polvo-heading-tracking-sm);
     overflow-wrap: anywhere;
   }
   /* an inline-editable title (ghost Input) reads as the heading: same type, text aligned with the subtitle */
@@ -105,7 +106,7 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: 1px solid transparent;
-    border-radius: var(--polvo-radius-pill);
+    border-radius: var(--polvo-radius-button);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
@@ -130,8 +131,8 @@
   }
   .polvo-side-panel__close:focus-visible,
   .polvo-side-panel__back:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   /* back button is the mobile affordance only */
   .polvo-side-panel__back {
