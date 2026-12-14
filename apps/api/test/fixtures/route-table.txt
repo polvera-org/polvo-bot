@@ -111,6 +111,7 @@ GET /health public no-space -
 PATCH /api/agents/:id private space -
 PATCH /api/automations/:id private space -
 PATCH /api/budget private space -
+PATCH /api/change-proposals/:id private space -
 PATCH /api/credentials/:id private space -
 PATCH /api/plugins/:id private space -
 PATCH /api/plugins/github/repos/:owner/:repo private space -
