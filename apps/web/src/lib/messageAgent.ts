@@ -54,6 +54,8 @@ export function useMessageAgent(): {
   );
   const openLast = useCallback(
     (agentId: string) => {
+      // The list still loading (or no chat of the agent in it): nothing to compare, so the main
+      // chat, which the server makes when missing, as every other entry into an agent does.
       const last = lastChatOf(threads, agentId);
       if (last) void navigate(`/chat/${last.id}`);
       else message(agentId);

@@ -311,6 +311,38 @@ describe("the sidebar on the real API", () => {
     expect(link).toHaveAttribute("href", `/agents/${A}`);
   });
 
+  it("a deleted agent's row opens its chat, and asks for no chat of it", async () => {
+    const u = user();
+    const gone = id(300);
+    const calls = sidebarApi((c) => {
+      // Its agent is deleted: it is no agent of the space any more, and its chat stays readable.
+      if (c.path === "/api/agents") return { body: { items: [] } };
+      if (c.path === "/api/threads")
+        return {
+          body: {
+            items: [
+              chat({
+                id: gone,
+                agentId: A,
+                title: "Old helper",
+                archived: true,
+                agentDeleted: true,
+              }),
+            ],
+          },
+        };
+      return undefined;
+    });
+    const router = mount("/");
+    const link = await screen.findByRole("link", { name: /^Old helper/ });
+    // The row is the chat itself: a deleted agent has no page left to link to.
+    expect(link).toHaveAttribute("href", `/chat/${gone}`);
+    await u.click(link);
+    expect(router.state.location.pathname).toBe(`/chat/${gone}`);
+    // Never POST /agents/:id/chat for it: that route answers 404 once the agent is gone.
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+
   it("the slot meter reads the host's capacity, with no space", async () => {
     const calls = sidebarApi();
     mount("/");

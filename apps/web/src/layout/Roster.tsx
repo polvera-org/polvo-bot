@@ -156,14 +156,16 @@ function ThreadRow({
   /** The agent's last chat: a plain click opens it, not the main one. */
   last?: Thread;
 }) {
-  const to = `/chat/${(last ?? thread).id}`;
+  // A deleted agent's row is the chat it shows, still readable: its agent has no page any more
+  // and no chat can be made for it (the route answers 404), so it keeps the plain chat link.
+  const agentId = thread.kind === "agent" && !thread.agentDeleted ? thread.agentId : null;
+  const to = `/chat/${(agentId ? last : undefined)?.id ?? thread.id}`;
   const onLink = useLinkClickHandler<HTMLElement>(to);
   const { onLinkClick } = useMessageAgent();
-  // An agent's row is a link to its page (for a new tab, or a click with a modifier); a plain
-  // click opens its chat instead. A routine's row just goes to its thread.
-  const page = thread.kind === "agent" && thread.agentId ? `/agents/${thread.agentId}` : to;
-  const href = useHref(page);
-  const onClick = thread.kind === "agent" ? onLinkClick(thread.agentId ?? "") : onLink;
+  // A live agent's row is a link to its page (for a new tab, or a click with a modifier); a plain
+  // click opens its chat instead. A routine's or a deleted agent's row just goes to its thread.
+  const href = useHref(agentId ? `/agents/${agentId}` : to);
+  const onClick = agentId ? onLinkClick(agentId) : onLink;
   const { spoken, ...full } = agentRowStatus(thread, others, agent, paused);
   const status =
     chats === undefined
