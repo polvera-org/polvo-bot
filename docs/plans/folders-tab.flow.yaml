@@ -1,0 +1,572 @@
+# ministack execution flow: folders-tab (#138). Plan: folders-tab.plan.mdx.
+#
+# Fields as in ui-qol-pass.flow.yaml, plus:
+#   artifacts: the step's files, EXCLUSIVE among steps that can run at the same time (one shared
+#              checkout). A file listed by two steps passes along a depends_on chain only: F-2
+#              writes stubs, the step that depends on it takes the file over (TreeView, CodeView,
+#              FoldersSidebar, FoldersHome, FileScreen).
+#   screens:   what to shoot and read (mock mode, light + dark, 1280 + 390)
+#   commit:    the commit message (one logical change; split further only inside own artifacts)
+#
+# Every worker: read AGENTS.md and the plan's "Rules every step follows" and "How the work is cut".
+# Commit only own paths: `git add <paths>` then `git commit -m "<msg>" -- <paths>`. Never -A, stash,
+# reset, amend, rebase, push. No attribution lines. Screenshots need
+# `pnpm --filter @polvo/shared --filter @polvo/ui build` first.
+
+slug: folders-tab
+name: "Folders tab: browse the space's folders, light version"
+summary: >-
+  A Folders place on the left strip. Its sidebar lists the space's folders (the same rows as
+  Settings › Folders) as a lazy file tree read from polvo's copy of each folder's base branch.
+  "+" opens the same Add a folder sheet Settings uses. A file opens read-only on the stage as a
+  top-bar tab: markdown rendered, code highlighted, images shown, and clear words for binary,
+  too large, secret, empty, missing and failed. New read-only API routes are space-scoped,
+  path-traversal proof, size-capped and never serve a sensitive file.
+created: "2026-12-14"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: F-0
+    phase: plan
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Issue #138: record the scope correction, set In progress"
+    depends_on: []
+    artifacts: []
+    done_when: >-
+      A comment on #138 says, in the repository's public terms: round 1 browses the space's folders
+      (Settings › Folders) read-only from the base branch, with tabs and a viewer; agents' memory
+      and shared folders, editing, search and git views are later. Board Status of #138 is
+      "In progress". No host names, paths or people in the comment.
+    test: "none (gh only)"
+    commit: "none"
+    status: pending
+
+  - id: F-1
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Contract: folder-files wire shapes in @polvo/shared, and folders as a nav section"
+    depends_on: []
+    artifacts:
+      - "packages/shared/src/folder-files.ts"
+      - "packages/shared/src/index.ts"
+      - "packages/shared/src/nav-prefs.ts"
+      - "packages/shared/test/folder-files.test.ts"
+    done_when: >-
+      folder-files.ts exports, exactly as the plan's "API contract" section says: constants
+      FOLDER_LIST_MAX (500), FOLDER_TEXT_MAX_BYTES (1 MiB), FOLDER_IMAGE_MAX_BYTES (10 MiB),
+      FOLDER_PATH_MAX (4096); folderPathQuery (zod, `path` string 0..4096, default ""), folderRefSchema
+      ({branch, sha, fetchedAt nullable iso, stale nullable string}), folderEntrySchema ({name, path,
+      kind enum folder|file|link|submodule, bytes nullable int, sensitive boolean}), folderTreeSchema
+      ({workspaceId uuid, path, ref, entries, total, truncated}), folderFileContentSchema
+      (discriminated union on kind: text{text}, image{mime enum png|jpeg|gif|webp}, binary, too_large
+      {limit}, hidden, link, submodule), folderFileSchema ({workspaceId, path, ref, bytes,
+      content}), their inferred types (FolderTreeDto, FolderFileDto, FolderEntryDto,
+      FolderFileContent), and the pure isFolderPathAllowed(path): false for NUL, backslash, leading
+      "/" or "-", an empty, "." or ".." segment, or longer than FOLDER_PATH_MAX; true for "" and for
+      dot-names like ".github/x". index.ts re-exports it. NAV_SECTION_IDS gains "folders" as its
+      last entry. Tests: each union member parses; a body with an extra absolute-path field is
+      stripped or refused; isFolderPathAllowed table covers every refusal above and ".gitignore",
+      "a/b.c", "".
+    test: "pnpm --filter @polvo/shared exec vitest run test/folder-files.test.ts"
+    commit: "feat(shared): folder files contract, folders nav section"
+    status: pending
+
+  - id: F-2
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Scaffold: Folders place, routes, sidebar slot, URL helpers, ui and mock stubs"
+    depends_on: ["F-1"]
+    artifacts:
+      - "apps/web/src/layout/places.ts"
+      - "apps/web/src/layout/sidebars.tsx"
+      - "apps/web/src/router.tsx"
+      - "apps/web/src/routes/folders/index.tsx"
+      - "apps/web/src/routes/folders/urls.ts"
+      - "apps/web/src/routes/folders/FoldersSidebar.tsx"
+      - "apps/web/src/routes/folders/FoldersHome.tsx"
+      - "apps/web/src/routes/folders/FileScreen.tsx"
+      - "apps/web/src/mock/domains/index.ts"
+      - "apps/web/src/mock/domains/folders.ts"
+      - "packages/ui/src/index.ts"
+      - "packages/ui/src/styles.css"
+      - "packages/ui/src/components/TreeView/index.ts"
+      - "packages/ui/src/components/TreeView/TreeView.tsx"
+      - "packages/ui/src/components/TreeView/TreeView.css"
+      - "packages/ui/src/components/CodeView/index.ts"
+      - "packages/ui/src/components/CodeView/CodeView.tsx"
+      - "packages/ui/src/components/CodeView/CodeView.css"
+      - "packages/ui/test/index.test.ts"
+      - "apps/web/test/places-order.test.tsx"
+      - "apps/web/test/folders-urls.test.ts"
+    done_when: >-
+      places.ts: a "folders" place (label "Folders", to "/folders", Phosphor Folder icon via house(),
+      wideOnly: true) after "pages", before settings; SEGMENTS maps "folders" to it; subjectOf is
+      unchanged. sidebars.tsx registers folders: {label "Folders", Body FoldersSidebar, root
+      "/folders"}. router.tsx spreads foldersRoutes beside pagesRoutes. routes/folders/index.tsx
+      exports foldersRoutes: "folders" and "folders/:workspaceId" → FoldersHome, "folders/:workspaceId/*"
+      → FileScreen when the splat is non-empty, else FoldersHome. urls.ts (frozen API for later
+      steps): fileUrl(workspaceId, path) encodes each segment with encodeURIComponent;
+      parseFileUrl(pathname) → {workspaceId, path} | null, the inverse; fileTabId(workspaceId, path) =
+      "file:<id>:<path>"; parseFileTabId(id) → {workspaceId, path} | null (null for a bare uuid);
+      isFileTabId(id). FoldersSidebar, FoldersHome and FileScreen are placeholders (a heading and
+      one line of text, using @polvo/ui only). mock/domains/folders.ts exports an empty route list,
+      registered in mock/domains/index.ts. @polvo/ui: TreeView and CodeView exist with their final
+      prop types (below) and a plain placeholder render, are exported from index.ts, their CSS
+      files are @imported in styles.css, and index.test.ts lists them. TreeView props: items
+      (TreeItem: {id, label, depth, kind "branch"|"leaf", expanded?, icon?, detail?, disabled?,
+      selected?}), onToggle(id), onActivate(id), aria-label, emptyText?. CodeView props: text,
+      language?: string, label: string (accessible name), copyText?: string, highlightMaxBytes?
+      (default 200_000), highlightMaxLines? (default 5_000). places-order.test.tsx gains: a stored
+      order without "folders" puts Folders after the stored places and before Settings; Folders is
+      not on the phone dock. folders-urls.test.ts covers round trips with spaces, "#", "?", "%",
+      unicode and nested paths, and that a bare uuid is not a file tab id.
+    test: "pnpm --filter @polvo/web exec vitest run test/places-order.test.tsx test/folders-urls.test.ts test/shell.test.tsx && pnpm --filter @polvo/ui exec vitest run test/index.test.ts"
+    screens: "/folders at 1280 and 390, light and dark: the strip shows Folders after Pages; the placeholder sidebar shows"
+    commit: "feat(web): folders place, routes and sidebar slot"
+    status: pending
+
+  - id: F-3
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "@polvo/workspaces: list a tree and read a blob from a mirror, path-safe"
+    depends_on: []
+    artifacts:
+      - "packages/workspaces/src/tree.ts"
+      - "packages/workspaces/src/workspaces.ts"
+      - "packages/workspaces/src/index.ts"
+      - "packages/workspaces/README.md"
+      - "packages/workspaces/test/tree.test.ts"
+    done_when: >-
+      tree.ts exports createTreeOps(core) with listTree({mirrorPath, rev, path, max}) and
+      readBlob({mirrorPath, rev, path, maxBytes, sniffBytes}), wired into createWorkspaces. rev must be
+      a 40/64-hex sha or a branch name passing isBranchName (else confinement). Paths are parsed by
+      one function in tree.ts with the same refusals as the shared isFolderPathAllowed (written
+      here independently, @polvo/workspaces does not import @polvo/shared). Mirror via
+      core.mirrorOf; git via core.hostGit only. listTree: `ls-tree -z -l <sha>:<path>` (root: `<sha>`),
+      entries {name, path, kind: folder (tree), file (blob 100644/100755), link (120000), submodule
+      (commit)}, bytes for blobs only, sensitive = core.isHidden(path); sorted folders first then
+      by name (code point); cut at max with total and truncated. Missing path → notfound; a blob
+      path → refused("not_a_folder"). readBlob: type and size from `cat-file -t`/`-s` first;
+      link/submodule/sensitive answer their kind and never read; size > maxBytes → {kind:
+      "too_large"} without reading; else `cat-file blob` with maxOutputBytes = size + 1; first
+      sniffBytes containing NUL → binary; returns {kind, bytes, data?: Buffer, sha}. Tests (real
+      git repos in a temp data dir, like memory-files.test.ts): every path refusal (.., absolute,
+      backslash, NUL, empty segment, "-x", 4097 chars); a name with ":" and one with a space; a
+      symlink to /etc/passwd and to ../../ listed as link and never read; a submodule entry; .env,
+      id_rsa, config/credentials.json, .aws/config listed sensitive and readBlob returns hidden
+      without reading (spy on hostGit args: no cat-file blob); a 2 MB file with maxBytes 1 MB is
+      too_large without a blob read; NUL sniff → binary; 600-entry folder → 500 entries, total 600,
+      truncated; a mirror path that is a symlink or outside the data dir → confinement; option-like
+      rev "--output=x" refused. README gains a "Folder trees" table row for each function and the
+      safety notes.
+    test: "pnpm --filter @polvo/workspaces exec vitest run test/tree.test.ts"
+    commit: "feat(workspaces): read a folder tree and blob from a mirror"
+    status: pending
+
+  - id: F-4
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Engine: folderTree, folderFile, folderImage on sessions"
+    depends_on: ["F-1", "F-3"]
+    artifacts:
+      - "packages/engine/src/sessions/actions/folder-files.ts"
+      - "packages/engine/src/sessions/actions/branches.ts"
+      - "packages/engine/src/sessions/actions.ts"
+      - "packages/engine/src/sessions/service.ts"
+      - "packages/engine/test/sessions/folder-files.test.ts"
+    done_when: >-
+      branches.ts exports its gitFolder (no behaviour change). folder-files.ts: folderTree(c, space,
+      workspaceId, path) runs gitFolder, resolves the mirror's baseBranch to a sha once, and for the
+      root only awaits fetchBase (60 s TTL; a failure becomes ref.stale, redacted, never thrown);
+      returns FolderTreeDto. folderFile(c, space, workspaceId, path) maps readBlob to
+      FolderFileDto: text decoded as UTF-8 and passed through c.redactor.redact; image when
+      sniffImage matches and bytes <= FOLDER_IMAGE_MAX_BYTES (else binary); too_large over
+      FOLDER_TEXT_MAX_BYTES for non-images. folderImage returns {mime, bytes, sha, data} or null.
+      Workspace errors map: notfound → EngineError not_found, refused not_a_folder/not_a_file →
+      conflict with that reason, confinement/path refusal → validation not_allowed. Bound in
+      actions.ts and exposed on EngineSessions in service.ts. Tests (pattern of
+      test/sessions/branches.test.ts): root tree of a path folder; ref.branch and sha match the
+      mirror; a planted space secret in README is masked in text; archived → not_found; status
+      cloning → not_ready; a workspace id of another space → not_found; a fetch failure answers with
+      stale set; a png → image, a 12 MB png → binary.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/engine exec vitest run test/sessions/folder-files.test.ts test/sessions/branches.test.ts"
+    commit: "feat(engine): folder tree and file reads for the folders tab"
+    status: pending
+
+  - id: F-5
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "API: GET /api/workspaces/:id/tree, /file, /raw"
+    depends_on: ["F-4"]
+    artifacts:
+      - "apps/api/src/modules/settings/folder-files.routes.ts"
+      - "apps/api/src/app.ts"
+      - "apps/api/test/folder-files.test.ts"
+      - "apps/api/test/contract/nav-prefs.test.ts"
+    done_when: >-
+      folderFilesRoutes(app, ctx) registered in app.ts next to workspaceBranchesRoutes. Query
+      validated with folderPathQuery plus isFolderPathAllowed (400 not_allowed). Responses
+      validated with folderTreeSchema / folderFileSchema. /raw: config spaceFromQuery, only a
+      folderImage answer, headers content-type (sniffed), content-length, nosniff, the same CSP
+      string as IMAGE_CSP in runs.routes.ts (copied as a constant here, a module must not import
+      another module), cache-control "private, max-age=300", etag = blob sha, 304 on If-None-Match;
+      anything else 404. Tests (world pattern of test/workspace-branches.test.ts, path folder from
+      w.gitRepo() with planted files): signed out → 401; a member of another space with its own
+      x-space-id → 404 for this workspace id; each path refusal → 400; "../" via %2e%2e encoding →
+      400; tree of root and of a subfolder; file text; .env → content.kind hidden and the body does
+      not contain the planted value; symlink → link; 2 MB file → too_large; NUL file → binary; png
+      /raw → 200 image/png with nosniff and CSP; a .png holding "<html><script>" → /file binary and
+      /raw 404; an .svg → /file text and /raw 404; no response body contains the data dir, the
+      source path or "://"; archived → 404; cloning → 409 not_ready. nav-prefs contract test: PUT
+      sectionOrder ["folders","chats"] round-trips.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/folder-files.test.ts test/contract/nav-prefs.test.ts test/module-layout.test.ts"
+    commit: "feat(api): read-only folder tree, file and image routes"
+    status: pending
+
+  - id: F-6
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "@polvo/ui TreeView: accessible tree rows"
+    depends_on: ["F-2"]
+    artifacts:
+      - "packages/ui/src/components/TreeView/TreeView.tsx"
+      - "packages/ui/src/components/TreeView/TreeView.css"
+      - "packages/ui/src/components/TreeView/USAGE.md"
+      - "packages/ui/test/TreeView.test.tsx"
+    done_when: >-
+      Props unchanged from F-2. role="tree" with role="treeitem" rows, aria-level, aria-expanded on
+      branches, aria-selected, aria-disabled; one tab stop (roving tabindex on the selected row,
+      else the first). Keys: Up/Down move, Right opens a closed branch or moves to its first child,
+      Left closes an open branch or moves to the parent, Home/End, Enter and Space activate
+      (onActivate for leaves, onToggle for branches). Click on a branch toggles; on a leaf
+      activates. Caret glyph (Phosphor CaretRight, rotated when open, no animation under reduced
+      motion), icon slot, label truncates with ellipsis and full text in title, detail slot dim.
+      Indent = depth * 12px via a CSS variable. Row height and hover/selected colours from the same
+      tokens NavRow uses; selected+hover keeps contrast (no :hover rule more specific than the
+      selected rule). Disabled rows are dim and not activatable. emptyText shows when items is
+      empty. USAGE.md like the other components. Tests: keyboard moves and opens, roving tab stop,
+      click semantics, disabled, aria attributes.
+    test: "pnpm --filter @polvo/ui exec vitest run test/TreeView.test.tsx"
+    commit: "feat(ui): TreeView"
+    status: pending
+
+  - id: F-7
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "@polvo/ui CodeView: numbered, highlighted read-only code"
+    depends_on: ["F-2"]
+    artifacts:
+      - "packages/ui/src/components/CodeView/CodeView.tsx"
+      - "packages/ui/src/components/CodeView/CodeView.css"
+      - "packages/ui/src/components/CodeView/lazy.ts"
+      - "packages/ui/src/components/CodeView/USAGE.md"
+      - "packages/ui/src/components/Markdown/Markdown.css"
+      - "packages/ui/package.json"
+      - "pnpm-lock.yaml"
+      - "packages/ui/test/CodeView.test.tsx"
+    done_when: >-
+      lowlight 3.3.0 and hast-util-to-jsx-runtime 2.3.7 (the versions already in the lockfile) are
+      direct dependencies of @polvo/ui; `pnpm install --offline` succeeds (no new download; if it
+      needs one, stop and report). lazy.ts dynamically imports lowlight with the `common` grammar
+      set; tests mock it. CodeView renders plain numbered lines at once, then the highlighted tree
+      when the grammar loads and the text is within highlightMaxBytes and highlightMaxLines; an
+      unknown or missing language stays plain (no auto-detect). Line numbers are not selectable
+      and not copied. Copy button (IconButton, copies copyText ?? text). Scroll container uses
+      polvo-scroll, long lines scroll horizontally. Markdown.css: the .hljs-* colour rules apply
+      to both .polvo-md and .polvo-code (one selector list, e.g. :where(.polvo-md, .polvo-code)),
+      no colour value changes; Markdown tests still pass. Tests: plain render before load,
+      highlighted spans after, over-cap stays plain, unknown language plain, copy text excludes
+      line numbers, accessible name from label.
+    test: "pnpm --filter @polvo/ui exec vitest run test/CodeView.test.tsx test/Markdown.test.tsx"
+    commit: "feat(ui): CodeView with lazy highlighting"
+    status: pending
+
+  - id: F-8
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Web data: folders API hooks and the mock's trees and files"
+    depends_on: ["F-1", "F-2"]
+    artifacts:
+      - "apps/web/src/api/folders.ts"
+      - "apps/web/src/api/index.ts"
+      - "apps/web/src/mock/domains/folders.ts"
+      - "apps/web/src/mock/fixtures/folders.ts"
+      - "apps/web/test/folders-api.test.tsx"
+    done_when: >-
+      api/folders.ts: getFolderTree(id, path), getFolderFile(id, path), folderRawUrl(id, path)
+      (?space= like runImageUrl), useFolderTree(id, path, enabled), useFolderFile(id, path) with
+      keys spaceKey(spaceId, "workspaces", id, "tree"|"file", path) and staleTime 30 s,
+      useFolderImage(id, path) copying useRunImage's mock/real split. Re-exported from api/index.ts.
+      Mock routes GET /workspaces/:id/tree, /file, /raw follow the contract: same refusals
+      (isFolderPathAllowed → 400), other space → 404, status missing/cloning → 409 not_ready, sorted
+      entries, 500 cap. Fixtures (in-memory trees per workspace id, no secret-looking values): book
+      (polvera) has README.md (headings, a table, a ts fence, a task list, a link), src/index.ts,
+      src/styles.css, package.json, docs/guide.md, assets/cover.png (a small valid PNG from bytes),
+      fonts/body.woff2 (binary bytes), data/big.csv (bytes 3 MB → too_large, no body stored),
+      .env (sensitive, listed only), .github/workflows/ci.yml, empty.txt, a link, a submodule,
+      assets/icons/ with 600 entries (truncated), a 6-level nested path; shop-site and mavu-app
+      have a README.md and one source file. Tests: hooks against the mock for tree, file kinds,
+      refusals, 409, truncated.
+    test: "pnpm --filter @polvo/web exec vitest run test/folders-api.test.tsx test/mock-router.test.ts"
+    commit: "feat(web): folders api hooks and mock trees"
+    status: pending
+
+  - id: F-9
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Extract the Add a folder sheet into a shared component"
+    depends_on: []
+    artifacts:
+      - "apps/web/src/components/AddFolderSheet.tsx"
+      - "apps/web/src/routes/settings/WorkspacesSettings.tsx"
+      - "apps/web/test/add-folder-sheet.test.tsx"
+    done_when: >-
+      AddWorkspaceSheet moves verbatim to components/AddFolderSheet.tsx as AddFolderSheet({open,
+      onClose, onAdded?(workspace)}), with slug, suggestName, githubCloneUrl and the sentence it
+      needs; WorkspacesSettings imports it (and re-exports suggestName and githubCloneUrl if any
+      test imports them from there). Settings behaves exactly as before. Each folder row in
+      Settings › Folders gets a "Browse files" link to /folders/<id> (ready folders only). Tests:
+      the sheet adds an empty folder, a folder path, and shows the GitHub hint when GitHub is not
+      connected; onAdded gets the new folder; settings-screens.test.tsx still passes untouched.
+    test: "pnpm --filter @polvo/web exec vitest run test/add-folder-sheet.test.tsx test/settings-screens.test.tsx test/folder-advanced.test.tsx"
+    screens: "/settings/workspaces at 1280 and 390, light and dark: unchanged except the Browse files link"
+    commit: "refactor(web): share the add folder sheet"
+    status: pending
+
+  - id: F-10
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Tabs: files open as top-bar tabs beside chats"
+    depends_on: ["F-2"]
+    artifacts:
+      - "apps/web/src/layout/useTabThreads.ts"
+      - "apps/web/src/layout/TabStrip.tsx"
+      - "apps/web/src/layout/OpenChatsMenu.tsx"
+      - "apps/web/src/layout/topbar.css"
+      - "apps/web/test/shell-tabs-files.test.tsx"
+    done_when: >-
+      tabs.ts is not changed. useTabThreads fetches only ids that are not file tab ids
+      (isFileTabId from routes/folders/urls.ts). OpenChat gains kind "file" with file:
+      {workspaceId, path}; label = last path segment, detail = folder name from useWorkspaces,
+      title "<file> · <folder>", spoken "<file>, in <folder>". The active tab id comes from
+      /chat/:id or, via parseFileUrl, /folders/:id/<path>. useKeepTabs opens a file tab on arrival
+      at a file URL and prunes file tabs whose workspace is no longer listed. select/close/
+      closeOthers/closeAll navigate to fileUrl for a file tab; closing the active one goes to its
+      neighbour (chat or file), else /folders. TabMedia draws a Phosphor file icon (FileText for
+      markdown, FileCode for code, Image, File otherwise) for kind file; TabMark draws nothing.
+      OpenChatsMenu lists file tabs with that icon. Alt+. Alt+, Alt+W work across both kinds. Tests:
+      arrive at a file URL → tab; reorder mixes chats and files and persists; close active file →
+      neighbour; deleted folder → tab pruned; a file id is never requested as a thread;
+      shell-tabs.test.tsx and shell-tabs-model.test.ts pass unchanged.
+    test: "pnpm --filter @polvo/web exec vitest run test/shell-tabs-files.test.tsx test/shell-tabs.test.tsx test/shell-tabs-model.test.ts test/shell.test.tsx"
+    screens: "/folders/00000004-0000-4000-8000-000000000201/README.md after opening a chat: two tabs, file one selected; 1280 light and dark"
+    commit: "feat(web): files open as tabs"
+    status: pending
+
+  - id: F-11
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Sidebar: the folder tree with Add a folder"
+    depends_on: ["F-6", "F-8", "F-9"]
+    artifacts:
+      - "apps/web/src/routes/folders/FoldersSidebar.tsx"
+      - "apps/web/src/routes/folders/FolderTree.tsx"
+      - "apps/web/src/routes/folders/treeState.ts"
+      - "apps/web/src/routes/folders/FoldersHome.tsx"
+      - "apps/web/src/routes/folders/folders-sidebar.css"
+      - "apps/web/test/folders-sidebar.test.tsx"
+    done_when: >-
+      FoldersSidebar: a band row "Folders" with an IconButton "Add a folder" (Plus) opening
+      AddFolderSheet; then one FolderTree per folder from useWorkspaces, by name, in a polvo-scroll
+      scroller. FolderTree flattens the open folders into TreeView items, fetching children with
+      useFolderTree only when a branch opens (loading row "Loading…", error row with Try again,
+      "N more not shown" row when truncated). Root row states: ready (caret), cloning ("Copying…",
+      not expandable), missing/error (dim, problem words in detail, a link row "Open folder
+      settings" to /settings/workspaces), not a git project. Icons per plan UX decision 8; sensitive
+      files show Lock and are still openable (the viewer explains). Activating a file navigates to
+      fileUrl. treeState.ts keeps open paths per space in localStorage polvo.folders.v1.<spaceId>
+      (bad JSON → empty, cap 500 keys). Arriving at a file URL opens its ancestors, selects and
+      scrolls its row into view. FoldersHome: wide → EmptyState "Pick a file on the left" (or, with
+      no folders, the sentence and an Add a folder button); phone → the tree itself full width;
+      /folders/:id opens that folder. Tests: lazy fetch on open only, persisted open state,
+      arrival selection, add button opens the sheet, truncated row, cloning/missing rows.
+    test: "pnpm --filter @polvo/web exec vitest run test/folders-sidebar.test.tsx"
+    screens: >-
+      /folders at 1280 and 390, light and dark; with agent-browser: book open, src open, a selected
+      file row under the pointer (hover on selected, both themes), assets/icons open (truncated
+      row), the Add a folder sheet open from the sidebar.
+    commit: "feat(web): folders sidebar tree"
+    status: pending
+
+  - id: F-12
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Viewer: the file screen for every kind of file"
+    depends_on: ["F-7", "F-8"]
+    artifacts:
+      - "apps/web/src/routes/folders/FileScreen.tsx"
+      - "apps/web/src/routes/folders/FileViewer.tsx"
+      - "apps/web/src/routes/folders/fileKind.ts"
+      - "apps/web/src/routes/folders/viewer.css"
+      - "apps/web/test/folders-viewer.test.tsx"
+      - "apps/web/test/folders-file-kind.test.ts"
+    done_when: >-
+      FileScreen reads parseFileUrl, renders a header (folder name, breadcrumb of the path, "branch
+      · short sha", Copy path IconButton, stale line when ref.stale) and FileViewer. FileViewer
+      covers every row of the plan's Viewer table with its words, using Skeleton, Markdown
+      (topHeading 2) with a SegmentedControl Rendered / Source, CodeView, EmptyState, Banner or
+      plain text per the design system; no mascot on the hidden case. 404 shows "This file isn't
+      on <branch> any more." and a Close tab button. Image via useFolderImage, width capped to the
+      stage. fileKind.ts maps names and extensions to a highlight.js language id or "markdown"
+      (Dockerfile, Makefile, .ts .tsx .js .mjs .cjs .json .css .scss .html .xml .svg .md .mdx .yml
+      .yaml .toml .py .go .rs .rb .java .kt .swift .sh .sql .c .h .cpp .cs .php .ini; .env files
+      get no language) and to the tab icon; unknown → null. Tests: one per content kind and error, the
+      markdown toggle, copy path, fileKind table.
+    test: "pnpm --filter @polvo/web exec vitest run test/folders-viewer.test.tsx test/folders-file-kind.test.ts"
+    screens: >-
+      The plan's screenshot routes (README.md, src/index.ts, assets/cover.png, fonts/body.woff2,
+      data/big.csv, .env, empty.txt, gone.md, missing folder) at 1280 and 390, light and dark.
+    commit: "feat(web): read-only file viewer"
+    status: pending
+
+  - id: F-13
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: M
+    title: "Integrated check and screenshot sweep"
+    depends_on: ["F-5", "F-10", "F-11", "F-12"]
+    artifacts: []
+    done_when: >-
+      `POLVO_TEST_DB=sqlite pnpm check:changed --base "$(node scripts/default-branch.mjs)"` output
+      read and every failure listed by area. Failures are not fixed here: each goes back to the
+      step that owns the file (re-open it), then this check runs once more. Screenshot sweep of
+      the plan's routes plus /folders and /settings/workspaces at 1280 and 390, light and dark,
+      with no console or page errors; an agent-browser pass: open book → src → index.ts, open
+      README.md, drag the file tab before a chat tab, reload (order kept), close it (neighbour
+      selected), keyboard-only tree walk. Report "I looked at: …". Hand the owner the dev URL
+      (pnpm dev, mock) and, if a real API is running, the real one.
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base \"$(node scripts/default-branch.mjs)\""
+    commit: "none"
+    status: pending
+
+  - id: F-14
+    phase: verify
+    agent: owner
+    tier: human
+    title: "Owner live test: tries the Folders tab and gives UI feedback (human gate)"
+    depends_on: ["F-13"]
+    artifacts: []
+    done_when: >-
+      The owner used the Folders tab on a real install or the mock and either approved round 1 or
+      listed changes. Listed changes become new steps owned by the step whose files they touch,
+      then F-13 runs again before reviews start. Open owner questions in the plan get answers or
+      stay for later.
+    test: "none (human)"
+    commit: "none"
+    status: pending
+
+  - id: F-15
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: M
+    title: "Security review of the read routes"
+    depends_on: ["F-14"]
+    artifacts: ["docs/reviews/folders-tab.security.md"]
+    done_when: >-
+      Review of packages/workspaces/src/tree.ts, packages/engine/src/sessions/actions/folder-files.ts,
+      apps/api/src/modules/settings/folder-files.routes.ts and their tests, read against the plan's
+      contract: space scoping, authz (member read), every path refusal, no filesystem path from the
+      request, symlink/submodule never followed, sensitive never read, size checked before read,
+      redactor on text, image sniff + nosniff + CSP + no SVG raw, no host path or URL in bodies,
+      truncation caps, git argument injection (rev, path, leading "-"), error bodies not leaking
+      git stderr. Test evidence taken from F-13's run output, not re-run unless a finding needs
+      proof. Verdict pass / findings with file:line and fix.
+    test: "none (review)"
+    commit: "docs(reviews): folders tab security review"
+    status: pending
+
+  - id: F-16
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: M
+    title: "UI and code review"
+    depends_on: ["F-14"]
+    artifacts: ["docs/reviews/folders-tab.review.md"]
+    done_when: >-
+      Review of every other changed file against AGENTS.md (where code goes, @polvo/ui only, tokens
+      only, Phosphor only, no nested cards, voice), the plan's UX decisions and the owner's F-14
+      notes: light and dark, hover vs selected contrast in the tree and tabs, keyboard paths,
+      screen-reader names, phone at 390, chat tabs unchanged, nav order for a saved order without
+      folders, mock and API answer the same shapes. Verdict pass / findings with file:line and fix.
+    test: "none (review)"
+    commit: "docs(reviews): folders tab review"
+    status: pending
+
+  - id: F-17
+    phase: verify
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Fix batch and one rerun"
+    depends_on: ["F-15", "F-16"]
+    artifacts: ["(the files named by the findings; each finding's fix stays inside the owning step's artifacts)"]
+    done_when: >-
+      Every finding of F-15 and F-16 fixed or turned into an issue with a reason the reviewer
+      accepts; fixes grouped by area, parallel only where file sets do not overlap; then one run
+      of F-13's check, output attached. A reviewer confirms the run is on the head commit.
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base \"$(node scripts/default-branch.mjs)\""
+    commit: "fix(<area>): <finding> (one commit per area)"
+    status: pending
+
+  - id: F-18
+    phase: document
+    agent: mila
+    tier: sonnet
+    size: S
+    title: "Docs, changelog entry, follow-up issues"
+    depends_on: ["F-17"]
+    artifacts:
+      - "changes/138-folders-tab.md"
+      - "apps/web/src/layout/DESIGN.md"
+      - "apps/web/src/routes/folders/DESIGN.md"
+      - "docs/architecture.md"
+    done_when: >-
+      changes/138-folders-tab.md (section "Setup and settings", issues [138]) in the README's format;
+      node scripts/changelog.mjs check passes. layout/DESIGN.md says tabs hold chats and files and
+      how a file tab id and URL look; routes/folders/DESIGN.md describes the place, the tree, the
+      viewer states and what is read (base branch of polvo's copy). architecture.md lists the three
+      routes in one line where the workspaces routes are described. One issue per out-of-scope item
+      the owner still wants (plan "Out of scope" and open questions), labelled enhancement, on the
+      board as Backlog with Priority and Area. Every command and path written exists.
+    test: "node scripts/changelog.mjs check"
+    commit: "docs: folders tab notes and changelog entry"
+    status: pending

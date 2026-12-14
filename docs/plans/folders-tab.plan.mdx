@@ -1,0 +1,357 @@
+---
+slug: folders-tab
+name: "Folders tab: browse the space's folders, light version"
+---
+
+import { ExecutionFlowchart, PhaseTimeline } from "ministack/components";
+
+# Folders tab (light) — Execution Plan
+
+Issue #138 (its text says agents' memory and shared folders; owner's scope now = the space's
+folders from Settings › Folders; step F-0 comments the correction). Planned 2026-12-14. Flow:
+`folders-tab.flow.yaml`.
+
+<PhaseTimeline src="./folders-tab.flow.yaml" />
+
+## Owner's ask, in one line
+
+New "Folders" place on the left strip → sidebar tree of the space's folders → expand = lazy file
+tree → click file = read-only preview on the stage, opened as a top-bar tab. Add a folder from the
+sidebar with the same sheet Settings uses. "Full IDE later, light version now."
+
+## Findings (read from code, 2026-12-14)
+
+### What a "folder" is
+
+- A folder = a **workspace** row. Wire shape `workspaceSchema` in
+  `packages/shared/src/workspaces.ts:20-47`; `source` is `path` (owner's git project on the
+  machine) or `clone` (git URL). UI already says "folder" ("Add a folder").
+- Routes: `GET/POST /api/workspaces`, `PATCH/DELETE /api/workspaces/:id`,
+  `POST /api/workspaces/:id/check` in `apps/api/src/modules/settings/settings.routes.ts:274-371`;
+  branches in `apps/api/src/modules/settings/workspace-branches.routes.ts`. Any space member may
+  list (`spaceOf(req)` only); `openPrsUnasked` is owner-only (`requireSpaceOwner`).
+- Every folder is a git project: a path folder must have a commit (`folderProblem`,
+  `apps/api/src/modules/settings/folders.ts:62-76`); "A new empty folder" is `git init` + an empty
+  "Start" commit (`makeEmptyProject`, same file `:51-58`).
+- Web list: `useWorkspaces()` `apps/web/src/api/settings.ts:219-229` (polls while `cloning`).
+  Screen: `apps/web/src/routes/settings/WorkspacesSettings.tsx`; the add sheet is the private
+  `AddWorkspaceSheet` at `:567-730` (modes empty / folder / GitHub, name, advanced git URL +
+  branch), with `slug`, `suggestName`, `githubCloneUrl`, `SENTENCE` beside it (`:49`, `:544-565`).
+  Tested by `apps/web/test/settings-screens.test.tsx:590` ("Add a folder").
+
+### Where the files physically are, and how the API can read them
+
+- Each folder has a **host-owned bare mirror** inside the data dir:
+  `repos/<spaceHex>/<workspaceId>.git` (`packages/engine/src/core/context.ts:245`), made by
+  `prepareWorkspace` (`packages/engine/src/sessions/actions/folders.ts:33-83`): a path folder is
+  mirrored with `git clone --bare --no-local`, a clone URL is cloned. The owner's own path folder
+  is only read by git, never written.
+- Agents never work in the mirror: each chat gets its own checkout on `agent/<slug>`.
+- `fetchBase` (`folders.ts:97-131`) refreshes the mirror's branches, at most once a minute.
+- The workspaces package already reads mirrors safely: `core.mirrorOf` (realDir inside the data
+  dir, never a link, `packages/workspaces/src/core.ts:196-198`), `core.hostGit` with the hardened
+  git env (no config, hooks, filters, pager; `packages/workspaces/README.md` "Security notes"),
+  `ls-tree`/`cat-file` already used in `snapshot.ts:297-315` and `memory-merge.ts:237-316`.
+- Engine template to copy: `workspaceBranches` (`packages/engine/src/sessions/actions/branches.ts:20-57`):
+  `gitFolder()` refuses archived (`not_found`), no base branch (`not_git`), not ready
+  (`not_ready`); bound in `packages/engine/src/sessions/actions.ts:104`, exposed in
+  `packages/engine/src/sessions/service.ts:77,199`; route `workspace-branches.routes.ts`; tests
+  `packages/engine/test/sessions/branches.test.ts`, `apps/api/test/workspace-branches.test.ts`.
+
+**Decision: read the mirror's base branch with git, not the live disk.** Same code for path and
+clone folders; the API never opens a path under the owner's folder; symlinks are tree entries
+(mode 120000) that are never followed; sizes are known before any read; `node_modules` and other
+ignored files never show. Cost: a path folder shows its last **commit** on the base branch, not
+uncommitted edits, and agents' unmerged branches are not shown (open question 1).
+
+### Existing file read/list code and the repo's file policy
+
+- `packages/workspaces/src/memory-files.ts` (voice talker's read-only memory browser): the strict
+  path rules (no `..`, absolute, backslash, NUL, dot-names, sensitive), 256 KB head, NUL-in-8 KB =
+  binary, 200 entries per folder. Roots must be inside the data dir.
+- Sensitive-file list, one place: `isSensitivePath` `packages/workspaces/src/paths.ts:71-95`
+  (`.env*`, `*.pem|key|p12|pfx`, `id_rsa*`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`,
+  `.git-credentials`, `credentials*` but not source, `service-account*.json`, anything in `.ssh/`,
+  `.gnupg/`, `.aws/`), plus the redactor's rule via `core.isHidden`. Policy in diffs (SAFE-5):
+  **listed, never shown**. Diff patches are passed through the redactor (`redactPatch`,
+  `packages/engine/src/sessions/actions.ts`).
+- Images: `sniffImage` (`packages/workspaces/src/attachments.ts:23`) = PNG/JPEG/GIF/WebP by magic
+  bytes. Serving pattern: `GET /api/runs/:id/image` (`apps/api/src/modules/runs/runs.routes.ts:80-125`):
+  `spaceFromQuery`, `nosniff`, `IMAGE_CSP` sandbox (`:21`), etag. Web side `runImageUrl` +
+  `useRunImage` (`apps/web/src/api/chat.ts:240-275`): real API → `<img src>`, mock → object URL.
+- App-wide headers (`apps/api/src/http/security-headers.ts`): `nosniff`, `frame-ancestors 'none'`.
+- Space authz: guard sets `req.space` from `x-space-id` after a membership check;
+  `spaceOf`/`requireSpaceOwner` in `apps/api/src/http/context.ts`. A workspace id from another
+  space is not in this space's schema → `getWorkspace` returns null → 404.
+
+### Left strip, sidebar, tabs
+
+- Places: `PLACES` `apps/web/src/layout/places.ts:33-45`; order merge `orderPlaces` (`:52-66`)
+  already puts a place missing from a saved `sectionOrder` **after the saved ones, before
+  Settings**: a user whose saved order predates Folders gets it there with no migration.
+  `storedAfterMove` (`:75-86`), `SEGMENTS` (`:92-106`), `subjectOf` (`:173-186`).
+- Server list of movable ids: `NAV_SECTION_IDS` `packages/shared/src/nav-prefs.ts:9`; the PUT
+  refuses unknown ids (`navSectionIdSchema`), GET drops unknown stored ids
+  (`apps/api/src/modules/me/me.routes.ts:13-20`). Adding `"folders"` there is the whole server
+  change. Web: `useNavPrefs` `apps/web/src/api/navPrefs.ts`; strip/dock `layout/MainDock.tsx`
+  (phone dock = places without `wideOnly`, five today).
+- Place sidebars: `PLACE_SIDEBARS` `apps/web/src/layout/sidebars.tsx:27-29` (only Settings
+  today); the shell renders `sidebar.Body` under the band (`layout/Shell.tsx:178-185`). Phone
+  never shows a place sidebar.
+- Tabs: `apps/web/src/layout/tabs.ts`: ids are plain strings, stored per space per browser
+  (`polvo.tabs.v1.<spaceId>`), max 12, drag order kept (`reorderTabs`). Chat-only assumptions
+  live in `layout/useTabThreads.ts` (every id is fetched as a thread; 404 → pruned; active id from
+  `/chat/:id`), `layout/TabStrip.tsx` (`TabMedia`, `TabMark`), `layout/OpenChatsMenu.tsx`,
+  `layout/useTabKeys.ts` (goes through `useOpenChats().select`).
+
+### Renderer and highlighter
+
+- `Markdown` in `@polvo/ui` (`packages/ui/src/components/Markdown/Markdown.tsx:209`): GFM, no raw
+  HTML, safe links, images never load. Chat uses it.
+- Highlighter = **highlight.js via `rehype-highlight` 7.0.2**, lazy (`Markdown/lazy.ts:35-39`),
+  colours from tokens `--polvo-syntax-*` (`packages/ui/src/theme/tokens.css:121-128`, light and
+  dark), classes styled in `Markdown.css:243-289` under `.polvo-md`. `lowlight@3.3.0`,
+  `highlight.js@11.11.2` and `hast-util-to-jsx-runtime@2.3.7` are already in `pnpm-lock.yaml`.
+
+### Mock, screenshots, copy, changelog, tests
+
+- Mock transport: `apps/web/src/mock/domains/<domain>.ts` + `mock/fixtures/*.ts`, registered in
+  `mock/domains/index.ts`; README rule: API change → mock change in the same PR. Mock folders:
+  `apps/web/src/mock/fixtures/settings.ts:5-60` (polvera space, opens first: `book` id
+  `00000004-0000-4000-8000-000000000201` ready, `zine-notes` missing; cobu `shop-site`; mavu
+  `mavu-app`, `mavu-docs` cloning). Ids in `mock/fixtures/ids.ts:50-55`.
+- `pnpm web:screenshot <route ...> --widths 1280,390` (`scripts/web-screenshot.mjs`), mock mode,
+  light + dark. Vite resolves `@polvo/ui` and `@polvo/shared` from `dist` outside Vitest
+  (`apps/web/vite.config.ts:65` aliases sources only under Vitest), so build them before shooting:
+  `pnpm --filter @polvo/shared --filter @polvo/ui build`.
+- No i18n library: English copy inline, voice per `AGENTS.md` "Look and voice".
+- Changelog: one file `changes/138-folders-tab.md` (`changes/README.md`).
+- Tests: package `test/` dirs, `<subject>.test.ts(x)`; DB suites with `POLVO_TEST_DB=sqlite`.
+
+## Design
+
+### API contract (step F-1 writes it to `packages/shared/src/folder-files.ts`)
+
+All three routes: space-scoped (guard), any space member may read (same as the folder list),
+workspace looked up in the request's space; archived or other space → 404 `not_found`; no base
+branch → 409 `not_git`; status not `ready` → 409 `not_ready`. No absolute host path or clone URL
+ever appears in a body.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/workspaces/:id/tree?path=<dir>` | `FolderTreeDto`: `{ workspaceId, path, ref, entries[], total, truncated }`. `path` `""` = root. |
+| `GET /api/workspaces/:id/file?path=<file>` | `FolderFileDto`: `{ workspaceId, path, ref, bytes, content }`. |
+| `GET /api/workspaces/:id/raw?path=<file>` | Image bytes only (`spaceFromQuery`, for `<img src>`). |
+
+- `ref`: `{ branch, sha, fetchedAt: iso | null, stale: string | null }`. Only a root listing
+  calls `fetchBase` (60 s TTL); a failed fetch still answers from the mirror with `stale` = short
+  redacted reason.
+- `entries[]`: `{ name, path, kind: "folder" | "file" | "link" | "submodule", bytes: number | null,
+  sensitive: boolean }`, folders first then files, by name (locale-insensitive, code-point).
+  At most `FOLDER_LIST_MAX = 500`; `total` counts all, `truncated` when cut.
+- `content` (discriminated on `kind`):
+  - `text`: `{ text }` after the space's redactor; `bytes` 0 → empty file.
+  - `image`: `{ mime }` (sniffed PNG/JPEG/GIF/WebP, ≤ `FOLDER_IMAGE_MAX_BYTES` 10 MiB); bytes from `/raw`.
+  - `binary`: NUL in first 8 KiB, or an image over the cap.
+  - `too_large`: `{ limit }`; text over `FOLDER_TEXT_MAX_BYTES` (1 MiB). Blob never read.
+  - `hidden`: sensitive path. Blob never read.
+  - `link`, `submodule`: not followed, not read.
+- Missing path → 404 `not_found`. A folder path to `/file` → 409 `not_a_file`; a file path to
+  `/tree` → 409 `not_a_folder`.
+- Query `path`: string ≤ 4096; refused 400 `not_allowed` when it has NUL, backslash, a leading
+  `/` or `-`, an empty, `.` or `..` segment. Dot-names (`.github`, `.gitignore`) are allowed:
+  they are tracked repo content. `.git` never exists in a tree.
+- `/raw`: only when the blob sniffs as a raster image and is ≤ 10 MiB; otherwise 404. Headers:
+  sniffed `content-type`, `content-length`, `x-content-type-options: nosniff`,
+  `content-security-policy` = the run image's `IMAGE_CSP`, `cache-control: private, max-age=300`,
+  `etag` = blob sha. SVG is never served raw: it is `text` (shown as XML source).
+
+Read path: engine `folderTree`/`folderFile`/`folderImage` (new
+`packages/engine/src/sessions/actions/folder-files.ts`) → `gitFolder()` checks → rev = mirror's
+`<baseBranch>` resolved to a sha once per call → workspaces `listTree` / `readBlob` (new
+`packages/workspaces/src/tree.ts`): `core.mirrorOf(mirrorPath)`, `ls-tree -z -l <sha>:<dir>` (or
+`<sha>` for the root), `cat-file -s` / `cat-file blob <sha>:<path>` with `maxOutputBytes` = cap.
+Path rules live in `tree.ts` alone (one parser, as `memory-files.ts` keeps its own).
+
+### Web component tree
+
+```
+layout/places.ts           + { id: "folders", label: "Folders", to: "/folders", icon: Folder, wideOnly: true }
+layout/sidebars.tsx        + folders: { label: "Folders", Body: FoldersSidebar, root: "/folders" }
+routes/folders/
+  index.tsx                foldersRoutes: "folders" and "folders/:workspaceId" → FoldersHome (that folder opened),
+                           "folders/:workspaceId/*" with a non-empty path → FileScreen
+  FoldersSidebar.tsx       header "Folders" + IconButton "Add a folder" → AddFolderSheet; list of FolderTree
+  FolderTree.tsx           one folder's root row (status, problem) + lazy children via TreeView
+  treeState.ts             expanded paths per space, localStorage polvo.folders.v1.<spaceId>
+  FoldersHome.tsx          wide: EmptyState "Pick a file on the left"; no folders: add CTA; phone: the tree itself
+  FileScreen.tsx           header: folder name, breadcrumb, branch · short sha, Copy path; FileViewer
+  FileViewer.tsx           switch on content.kind; Markdown/Source toggle for .md
+  fileKind.ts              extension/name → language | "markdown" | null (pure)
+  urls.ts                  fileUrl(wsId, path), parseFileUrl(pathname)  (written in F-2, frozen)
+components/AddFolderSheet.tsx   extracted from WorkspacesSettings, used by Settings and the sidebar
+api/folders.ts             useFolderTree, useFolderFile, folderRawUrl, useFolderImage
+@polvo/ui TreeView         ARIA tree: roving focus, arrows, Home/End, Enter, type-ahead not in round 1
+@polvo/ui CodeView         line-numbered read-only code, lowlight lazy, tokens, plain past the cap
+```
+
+### State
+
+- Server data: TanStack Query, keys `spaceKey(spaceId, "workspaces", id, "tree", path)` and
+  `(… "file", path)`; `staleTime` 30 s; adding a folder invalidates `"workspaces"` (existing).
+- Tree open state: browser only (like tabs), per space. On arriving at a file URL its ancestors
+  open and the row is lit and scrolled into view.
+- Nothing new on the server for state; only `"folders"` joins `NAV_SECTION_IDS`.
+
+### Tab integration
+
+- Tab id for a file: `file:<workspaceId>:<path>`; chat tab ids stay bare uuids. Same store, same
+  12 cap, same drag order, same `polvo.tabs.v1` format (no migration; an old browser build that
+  sees a `file:` id fetches it as a thread, gets 404, prunes it: acceptable).
+- URL ↔ id: `/folders/<workspaceId>/<path segments, each encodeURIComponent>`. `urls.ts`.
+- `useTabThreads`: only non-`file:` ids are fetched as threads. File tabs described from
+  `useWorkspaces()`: label = file name, detail = folder name, media = file icon, no mark. A file
+  tab is pruned when its folder is gone from the list (deleted); a file missing inside a live
+  folder keeps its tab and the viewer says it is gone.
+- Active tab = chat id from `/chat/:id` **or** file id from `/folders/:id/*`. Arrival opens the
+  tab (existing `useKeepTabs` effect, generalised). Close of the active file tab navigates to the
+  neighbour tab's URL (chat or file), else `/folders`.
+- `OpenChatsMenu` (phone's list and "⌄") lists file tabs too, with the file icon.
+
+### Viewer
+
+| Case | Shows |
+| --- | --- |
+| loading | `Skeleton` lines |
+| `.md`/`.markdown`/`.mdx` | `Markdown` with `topHeading={2}`; SegmentedControl Rendered / Source (Source = CodeView `markdown`) |
+| code/text | `CodeView` with language from `fileKind`, line numbers, Copy; highlight off past 200 KB or 5,000 lines (plain, still numbered) |
+| image | `<img>` via `useFolderImage`, max-width 100 %, checkerboard-free plain surface, size + dimensions line |
+| empty | "This file is empty." |
+| binary | "polvo can't show this file. It isn't text." + size |
+| too_large | "This file is too large to show here (N MB; the limit is 1 MB)." |
+| hidden | "This file may hold secrets, so polvo doesn't show it." (no mascot) |
+| link / submodule | "This is a link to somewhere else. polvo doesn't follow links." / "This is another repository inside this one." |
+| 404 | "This file isn't on <branch> any more." + Close tab button |
+| 409 not_ready / not_git | the folder's problem words + link to Settings › Folders |
+| other error | `errorMessage(err)` + Try again |
+
+Header shows `branch · abc1234`, and when `stale` is set a quiet line "Showing polvo's last copy:
+<reason>". Copy path copies the folder-relative path.
+
+## UX decisions (defaults chosen)
+
+1. **Strip position**: after Pages, before Settings (where a pre-existing saved order also puts it).
+2. **Phone**: `wideOnly: true` (dock is full at five). `/folders` still works on a phone and draws
+   the tree full-width; Settings › Folders rows get a "Browse files" link, the phone's way in.
+3. **What is shown**: base branch tip of polvo's copy, labelled with branch and short sha.
+4. **Dotfiles**: listed. Sensitive paths listed with a lock icon, content never served.
+5. **Every opened file is a tab** (no VS Code preview/italic tab).
+6. **Markdown opens rendered**, Source one click away.
+7. **Add a folder**: same sheet as Settings (`AddFolderSheet`), opened from the sidebar header's
+   "+". After adding, the new folder is in the tree (list refetch), collapsed; cloning shows
+   "Copying…" and polls (existing `useWorkspaces` poll).
+8. **Tree look**: rows like the Settings sidebar (`NavRow` density), Phosphor `Folder`,
+   `FolderOpen`, `File`, `FileText`, `FileCode`, `Image`, `Lock`, `LinkSimple`; caret for folders;
+   indent 12 px per level; `polvo-scroll` on the scroller; selected row uses the existing selected
+   token pair; hover checked against it in light and dark.
+9. **Truncated folder**: a last, non-interactive row "N more not shown".
+10. **Plugin-managed folders** (GitHub checkouts) are listed like the rest, as in Settings.
+
+## Open owner questions (none block round 1)
+
+1. Path folders: show the live folder on disk (uncommitted work) instead of / beside the last
+   commit? Needs a second, filesystem-backed reader; bigger security surface.
+2. Show agents' branches (`agent/*`) or a branch picker in the folder header?
+3. Phone: give Folders a dock slot (and drop which one)?
+4. Include agents' memory folders and the space's shared folder as extra roots (what #138 first
+   asked)? The read code exists (`memory-files.ts`).
+5. Text cap 1 MiB, image cap 10 MiB, 500 entries per folder: right numbers?
+
+## Risks
+
+1. **Stale view.** Path folders show the last commit, not the disk; owners may think files are
+   missing. Mitigation: branch · sha label in header and sidebar tooltip; question 1.
+2. **Tab model change.** `useTabThreads.ts` is the shell's hub; a mistake breaks chat tabs, Alt
+   keys or pruning. Mitigation: F-10 keeps every existing tab test green and adds file cases;
+   `file:` prefix never parses as a uuid.
+3. **Security surface.** New read endpoints over git objects. Mitigation: one path parser, sha
+   pinned per call, never a filesystem path from the request, sizes checked before reads,
+   sensitive never read, redactor on text, image sniffed + sandbox CSP + nosniff, attack tests
+   (F-3, F-5) and a security review (F-15).
+4. **Fetch latency.** Root listing may wait on a remote fetch (clone folders, once a minute).
+   Mitigation: TTL; failure still answers (stale). Watch in owner test.
+5. **Shared checkout.** Parallel workers in one working tree: index lock races, half-written
+   files in others' typecheck. Rules below.
+
+## Out of scope (later, "full IDE")
+
+Editing and saving, create/rename/delete/move/upload, search in files and file-name search
+(quick open), git (status, diff, history, blame, branches), terminals, live disk view, agents'
+branches, preview tabs, split view, minimap, find-in-file, word wrap toggle, PDF/audio/video
+preview, SVG rendering, call screen-report area `folders` (`CALL_SCREEN_AREAS`), memory/shared
+roots. Each becomes an issue in F-18.
+
+## How the work is cut
+
+- **One checkout, one branch** (the one the owner has checked out for this work; today
+  `feat/ui-changes-and-owner-qol-pass`). No worktrees, no lane branches.
+- **File ownership is exclusive** per step (`artifacts` in the flow). A step edits only its own
+  files. Need something outside them → stop, report, or open an issue.
+- **Commit only your paths**: `git add <your paths>` then `git commit -m "<msg>" -- <your paths>`.
+  Never `-A`, `.`, stash, reset, amend, rebase, push. `index.lock` exists → wait 2 s and retry.
+- **Narrow tests only** while implementing (the step's `test`). Typecheck/lint of the whole repo
+  only in F-13. Another lane's half-done file may fail your build: test your own package.
+- **No attribution lines** in commits.
+
+### Lanes after the contract
+
+```
+start ─┬─ F-0  issue chore (no files)
+       ├─ F-3  workspaces: tree.ts ──▶ F-4 engine ──▶ F-5 API routes ───────────────┐
+       ├─ F-9  AddFolderSheet extraction ─────────────────────────┐                  │
+       └─ F-1  shared contract ──▶ F-2 web/ui scaffold ──┬─ F-6  TreeView (ui) ──────┤
+                                                          ├─ F-7  CodeView (ui) ─────┤
+                                                          ├─ F-8  web api + mock ────┤
+                                                          └─ F-10 tabs ──────────────┤
+              F-11 sidebar tree  ◀── F-6, F-8, F-9                                   │
+              F-12 file viewer   ◀── F-7, F-8                                        │
+              F-13 integrated check + screenshots ◀── F-5, F-10, F-11, F-12 ─────────┘
+              F-14 OWNER LIVE TEST (gate, human)
+              F-15 security review  ║  F-16 UI + code review      (after the gate)
+              F-17 fix batch + one rerun
+              F-18 docs, changelog, follow-up issues
+```
+
+Lanes: server (F-3 → F-4 → F-5), ui kit (F-6, F-7), web data (F-8), web shell (F-10), settings
+(F-9), then features (F-11, F-12). Up to 7 steps run at once after F-2. Steps: 19 (17 sonnet,
+F-0 a chore, F-14 the owner).
+
+## Rules every step follows
+
+1. Touch only the step's `artifacts`. 2. Run only the step's `test`. 3. DB suites:
+`POLVO_TEST_DB=sqlite`. 4. Visual steps: `pnpm --filter @polvo/shared --filter @polvo/ui build`
+then `pnpm web:screenshot <routes> --widths 1280,390`; read every PNG; report `I looked at: …`
+with routes, widths, themes, errors. Check hover on the selected tree row and selected tab in
+light and dark. 5. `@polvo/ui` components only; no raw `<select>`/input/scrollbar; Phosphor
+icons; colours only via tokens. 6. Never read `.env`. Fixtures hold no secret-looking values
+except the planted test string in F-3/F-5 tests (a fake token made in the test). 7. Report: what
+changed, test output, what was not verified.
+
+## Screenshot routes (mock)
+
+`B = 00000004-0000-4000-8000-000000000201` (`book`, polvera space).
+
+`/folders`, `/folders/B/README.md`, `/folders/B/src/index.ts`, `/folders/B/assets/cover.png`,
+`/folders/B/fonts/body.woff2`, `/folders/B/data/big.csv`, `/folders/B/.env`,
+`/folders/B/empty.txt`, `/folders/B/gone.md`, `/folders/00000004-0000-4000-8000-000000000202/x`
+(missing folder). Tree open states need `agent-browser` clicks (F-11, F-13).
+
+## Not verified while planning
+
+- No build, test or screenshot run. Test commands follow existing `package.json` scripts and
+  existing test file paths.
+- `ls-tree <sha>:<path>` behaviour with names holding `:` or newlines: covered by F-3 tests, not tried.
+- `cat-file` with `maxOutputBytes` cutting mid-blob: F-3 asserts sizes are checked first, so the cap
+  is a second wall only.
+- Whether `hast-util-to-jsx-runtime` and `lowlight` resolve as direct deps of `@polvo/ui` without a
+  new download (same versions are in the lockfile): F-7 checks `pnpm install --offline`.
