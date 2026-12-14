@@ -188,42 +188,57 @@ describe("office: the picture", () => {
 // ---- the sidebar line ---------------------------------------------------------------------------
 
 describe("office: the sidebar line", () => {
-  it("is text only; on a wide screen Home is a plain word, the strip carries the link", async () => {
-    const { router } = renderApp("/", polvera);
+  const setCapacity = (server: MockServer, row: { running: number; max: number; queued: number }) =>
+    server.db.table<{ id: string }>("capacity").update("capacity", row as never);
+
+  it("says how many run, in words only, with no Home and no limit", async () => {
+    renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
-    expect(meter).toHaveTextContent("Home · 5 out of 6 running · 2 waiting");
-    expect(meter.querySelector(".slot-meter__pip")).toBeNull();
-    expect(within(meter).getByRole("status")).toHaveAccessibleName(
-      "Run slots: 5 out of 6 running · 2 waiting",
-    );
+    expect(meter).toHaveTextContent(/^5 running$/);
+    expect(meter).not.toHaveTextContent(/home|out of|waiting/i);
+    expect(within(meter).getByRole("status")).toHaveAccessibleName("Run slots: 5 running");
     expect(within(meter).queryByRole("link")).toBeNull();
-    const strip = screen.getByRole("navigation", { name: "Main" });
-    await userEvent.setup().click(within(strip).getByRole("link", { name: "Home" }));
-    expect(router.state.location.pathname).toBe("/office");
+    expect(meter.className).not.toContain("slot-meter--full");
+    expect(within(meter).queryByRole("button")).toBeNull();
   });
 
-  it("on a phone, Home is a link to the office", async () => {
-    const { router } = renderApp("/", { ...polvera, viewport: "phone" });
-    const meter = await screen.findByTestId("slot-meter");
-    await userEvent.setup().click(within(meter).getByRole("link", { name: "Home" }));
-    expect(router.state.location.pathname).toBe("/office");
-  });
-
-  it("leaves out waiting when nothing waits", async () => {
+  it("says nothing while no run goes", async () => {
     const { server } = renderApp("/", polvera);
-    server.db.table<{ id: string }>("capacity").update("capacity", { queued: 0 } as never);
-    const meter = await screen.findByTestId("slot-meter");
-    await waitFor(() => expect(meter).toHaveTextContent("Home · 5 out of 6 running"));
-    expect(meter).not.toHaveTextContent("waiting");
-  });
+    await screen.findByTestId("slot-meter");
+    setCapacity(server, { running: 0, max: 6, queued: 0 });
+    await waitFor(() => expect(screen.queryByTestId("slot-meter")).toBeNull(), { timeout: 7000 });
+  }, 10000);
 
-  it("marks the link while the office is open", async () => {
-    renderApp("/office", { ...polvera, viewport: "phone" });
+  it("at the limit turns to the warning colour and the info button explains it, on hover and focus", async () => {
+    const { server } = renderApp("/", polvera);
+    await screen.findByTestId("slot-meter");
+    setCapacity(server, { running: 6, max: 6, queued: 2 });
+    await waitFor(() => expect(screen.getByTestId("slot-meter")).toHaveTextContent("6 running"), {
+      timeout: 7000,
+    });
+    const meter = screen.getByTestId("slot-meter");
+    expect(meter.className).toContain("slot-meter--full");
+    const info = within(meter).getByRole("button", { name: "About the run limit" });
+    expect(info).not.toHaveAttribute("title");
+    const hint =
+      "This instance runs at most 6 agent runs at a time. New runs wait for a free slot.";
+    const u = userEvent.setup();
+    await u.hover(info);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+    expect(info).toHaveAccessibleDescription(hint);
+    await u.unhover(info);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await u.tab();
+    while (document.activeElement !== info) await u.tab();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(hint);
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  }, 15000);
+
+  it("is not a link to the office on a phone either", async () => {
+    renderApp("/", { ...polvera, viewport: "phone" });
     const meter = await screen.findByTestId("slot-meter");
-    expect(within(meter).getByRole("link", { name: "Home" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    expect(within(meter).queryByRole("link")).toBeNull();
   });
 });
 
@@ -270,10 +285,9 @@ describe("office: the page", () => {
       agents: row.agents.map((a) => (a.agentId === AGENT.polReview ? { ...a, running: 2 } : a)),
     });
     // The next answer comes with the next poll, up to OFFICE_REFRESH_MS from now.
-    await waitFor(
-      () => expect(within(reviewer).getByTestId("run-count")).toHaveTextContent("×2"),
-      { timeout: getConfig().asyncUtilTimeout + OFFICE_REFRESH_MS },
-    );
+    await waitFor(() => expect(within(reviewer).getByTestId("run-count")).toHaveTextContent("×2"), {
+      timeout: getConfig().asyncUtilTimeout + OFFICE_REFRESH_MS,
+    });
   });
 
   it("a tap opens that agent's main chat", async () => {

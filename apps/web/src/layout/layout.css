@@ -558,7 +558,8 @@ a.link {
   --roster-elbow: var(--polvo-space-3);
   grid-column: 1;
   min-width: 0;
-  padding: var(--polvo-space-1) 0 var(--polvo-space-2) calc(var(--roster-guide-x) + var(--roster-elbow));
+  padding: var(--polvo-space-1) 0 var(--polvo-space-2)
+    calc(var(--roster-guide-x) + var(--roster-elbow));
 }
 .roster-agent__chats {
   display: flex;
@@ -612,9 +613,12 @@ a.link {
   justify-content: flex-start;
 }
 
-/* ---- run slots: one quiet line at the top of the list, "Home" a link to the office ---- */
+/* ---- run slots: one quiet line at the top of the list, only while runs go ---- */
 
 .slot-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
   margin: 0;
   padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
@@ -625,24 +629,26 @@ a.link {
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
 }
+/* flame text: danger is the theme's orange dark enough to be words on paper, light enough on ink */
 .slot-meter--full .slot-meter__words {
-  color: var(--polvo-text-muted);
+  color: var(--polvo-danger);
 }
-/* `.polvo-link` gives the sky text and the underline (sky-text reads on paper and on ink). Hover
-   and the office being open both turn it ink, so neither can hide the other; the underline
-   thickens on hover only. Same specificity for all three, so order decides nothing. */
-.slot-meter__link {
+.slot-meter__info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--polvo-danger);
+  cursor: help;
   border-radius: var(--polvo-radius-sm);
-  text-decoration-thickness: 1px;
 }
-.slot-meter__link:hover,
-.slot-meter__link[aria-current="page"] {
+.slot-meter__info:hover {
   color: var(--polvo-text);
 }
-.slot-meter__link:hover {
-  text-decoration-thickness: 2px;
-}
-.slot-meter__link:focus-visible {
+.slot-meter__info:focus-visible {
   outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: var(--polvo-focus-offset);
 }

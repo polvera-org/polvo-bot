@@ -42,10 +42,10 @@ describe("the chat list: chats grouped per agent", () => {
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
   });
 
-  it("shows how many run slots are in use, and how many runs wait", async () => {
+  it("shows how many runs are going", async () => {
     renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
-    expect(meter).toHaveTextContent("Home · 5 out of 6 running · 2 waiting");
+    expect(meter).toHaveTextContent("5 running");
   });
 });
 

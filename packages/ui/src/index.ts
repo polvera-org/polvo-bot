@@ -128,6 +128,7 @@ export {
   type PopoverRole,
   type PopoverTriggerProps,
 } from "./components/Popover/index.js";
+export { Tooltip, type TooltipProps, type TooltipTriggerProps } from "./components/Tooltip/index.js";
 export {
   Dialog,
   ConfirmDialog,
