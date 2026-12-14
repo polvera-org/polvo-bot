@@ -294,14 +294,20 @@ a.link {
   flex: 1 1 auto;
   justify-content: flex-start;
   gap: var(--polvo-space-2);
+  position: relative;
   min-width: 0;
-  height: 44px;
+  height: var(--polvo-control-h-sm);
   padding: 0 var(--polvo-space-2);
   font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-lg);
   font-weight: var(--polvo-heading-weight);
   line-height: var(--polvo-heading-leading-sm);
   letter-spacing: var(--polvo-heading-tracking-sm);
+}
+.space-switch.polvo-button::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
 }
 .space-switch__avatar {
   flex: none;
