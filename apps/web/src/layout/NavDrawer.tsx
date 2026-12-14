@@ -1,5 +1,4 @@
-import { ListIcon } from "@phosphor-icons/react/dist/csr/List";
-import { CountBadge, Drawer, Icon, IconButton } from "@polvo/ui";
+import { Drawer } from "@polvo/ui";
 import {
   useCallback,
   useEffect,
@@ -10,11 +9,9 @@ import {
 } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 
-import "../components/back-button.css";
 import { entryBehind } from "../lib/navLedger";
-import { useWaitingElsewhere } from "../lib/waiting";
 import { PlaceStrip } from "./MainDock";
-import { NavDrawerContext, useNavDrawer, type NavDrawerControl } from "./navDrawerContext";
+import { NavDrawerContext, type NavDrawerControl } from "./navDrawerContext";
 import { Roster } from "./Roster";
 import { sidebarOf } from "./sidebars";
 
@@ -126,39 +123,6 @@ export function NavDrawerProvider({
   children: React.ReactNode;
 }) {
   return <NavDrawerContext.Provider value={control}>{children}</NavDrawerContext.Provider>;
-}
-
-/**
- * The hamburger: opens the navigation drawer. On every phone screen; renders nothing elsewhere.
- * It carries the count of chats waiting for the owner (the drawer is where the chats are), the way
- * the back arrow does where there is no phone drawer.
- */
-export function MenuButton() {
-  const drawer = useNavDrawer();
-  const { count, asking } = useWaitingElsewhere();
-  if (!drawer) return null;
-  const what = `${count} ${count === 1 ? "chat" : "chats"} waiting for you`;
-  return (
-    <span className="back-button">
-      <IconButton
-        icon={<Icon icon={ListIcon} />}
-        aria-label={count > 0 ? `Open navigation, ${what}` : "Open navigation"}
-        aria-expanded={drawer.isOpen}
-        aria-controls={drawer.id}
-        aria-haspopup="dialog"
-        onClick={drawer.open}
-      />
-      {count > 0 ? (
-        <CountBadge
-          className="back-button__count"
-          count={count}
-          tone={asking ? "warning" : "accent"}
-          label={what}
-          data-testid="menu-waiting"
-        />
-      ) : null}
-    </span>
-  );
 }
 
 /**

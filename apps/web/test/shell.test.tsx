@@ -157,10 +157,10 @@ describe("shell: the strip of places", () => {
     ).toBeInTheDocument();
   });
 
-  it("on a phone, a deep screen says what waits, on its back arrow", async () => {
+  it("on a phone, a deep screen says what waits, on its menu button", async () => {
     renderApp("/settings/general", { ...polvera, resume: false, viewport: "phone" });
     expect(await h1()).toHaveTextContent("General");
-    const count = await screen.findByTestId("back-waiting");
+    const count = (await screen.findAllByTestId("menu-waiting"))[0]!;
     expect(count).toHaveTextContent("3 chats waiting for you");
     // One of them is a question, so it is in the "needs you" colour.
     expect(count).toHaveClass("polvo-count-badge--warning");
@@ -188,7 +188,9 @@ describe("shell: the strip of places", () => {
       resume: false,
       viewport: "phone",
     });
-    expect(await screen.findByTestId("back-waiting")).toHaveTextContent("2 chats waiting for you");
+    expect((await screen.findAllByTestId("menu-waiting"))[0]).toHaveTextContent(
+      "2 chats waiting for you",
+    );
   });
 
   it("with the chat list on screen, the arrow carries nothing", async () => {
