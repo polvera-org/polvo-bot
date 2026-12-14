@@ -233,8 +233,8 @@ export type ProposalFacts = Pick<ProposalDto, "state" | "unpushed">;
 /**
  * A child whose work is proposed as a pull request on its lead: the proposal decides what is next
  * (pr-proposals design 2.8). It neither merges nor gets another pull request: one branch never
- * goes out twice. The row's pill says the state; these words only say what to do about it. Once
- * the owner has decided (or GitHub has), the row can be closed.
+ * goes out twice. The row's pill says the state; these words only say what to do about it. Close
+ * only once nothing waits on the owner (`proposalWaits`): open with nothing to send, or ended.
  */
 function proposedNext(p: ProposalFacts): ChildNext | null {
   switch (p.state) {
@@ -249,7 +249,8 @@ function proposedNext(p: ProposalFacts): ChildNext | null {
         words: p.unpushed
           ? "New commits wait for your OK in Changes, under Pull requests."
           : null,
-        close: true,
+        // New commits to send are a decision of the owner's: it is answered, not closed.
+        close: !p.unpushed,
       };
     case "merged":
       return { ...NOTHING, words: "Its pull request is merged. It closes by itself.", close: true };
@@ -260,16 +261,11 @@ function proposedNext(p: ProposalFacts): ChildNext | null {
         close: true,
       };
     case "failed":
-      return {
-        ...NOTHING,
-        words: "Retry its pull request in Changes, under Pull requests.",
-        close: true,
-      };
+      return { ...NOTHING, words: "Retry its pull request in Changes, under Pull requests." };
     case "blocked":
       return {
         ...NOTHING,
         words: "The pull request under it will not land. Decide it in Changes, under Pull requests.",
-        close: true,
       };
     default:
       return null;
@@ -282,6 +278,9 @@ function proposedNext(p: ProposalFacts): ChildNext | null {
  */
 export const showsBranchFacts = (proposal?: ProposalFacts | null): boolean =>
   proposal?.state !== "merged" && proposal?.state !== "closed";
+
+/** At work, or waiting on the owner's OK in its chat: not something to close. */
+const BUSY = new Set<ChildState>(["queued", "running", "waiting"]);
 
 /** Ran and ended: its work stays as it is until someone writes to it again. */
 const FINISHED = new Set<ChildState>(["reported", "stopped", "failed", "done"]);
@@ -308,7 +307,9 @@ const workWords = (c: Pick<ChildDto, "files">) => (c.files > 0 ? filesWords(c.fi
 export function childNext(c: ChildFacts, proposal?: ProposalFacts | null): ChildNext {
   if (c.closed) return NOTHING;
   const proposed = proposal ? proposedNext(proposal) : null;
-  if (proposed) return proposed;
+  // A child at work, or waiting on the owner's OK, is never closed from its row, whatever its
+  // proposal says.
+  if (proposed) return BUSY.has(c.state) ? { ...proposed, close: false } : proposed;
   switch (c.state) {
     case "conflicts":
       return {

@@ -102,10 +102,10 @@ describe("an open pull request waits for a merge, not for the owner", () => {
 });
 
 describe("any finished row can be cleared from the strip", () => {
-  it("offers Close on an open pull request, a clash, an ended or failed proposal", () => {
+  it("offers Close on an open pull request, a clash, an open or ended proposal", () => {
     expect(childNext(facts({ state: "pr_open" })).close).toBe(true);
     expect(childNext(facts({ state: "conflicts" })).close).toBe(true);
-    for (const state of ["open", "merged", "closed", "failed", "blocked"] as const)
+    for (const state of ["open", "merged", "closed"] as const)
       expect(childNext(facts({ state: "pr_open" }), proposal(state)).close, state).toBe(true);
   });
 
@@ -114,6 +114,49 @@ describe("any finished row can be cleared from the strip", () => {
       expect(childNext(facts({ state })).close, state).toBe(false);
     for (const state of ["proposed", "approved", "publishing"] as const)
       expect(childNext(facts({ state: "in_review" }), proposal(state)).close, state).toBe(false);
+    // New commits to send, a pull request to retry, one whose lower one will not land: each is
+    // answered in Changes, not closed.
+    expect(childNext(facts({ state: "pr_open" }), proposal("open", true)).close).toBe(false);
+    expect(childNext(facts({ state: "pr_open" }), proposal("failed")).close).toBe(false);
+    expect(childNext(facts({ state: "in_review" }), proposal("blocked")).close).toBe(false);
+  });
+
+  it("never offers Close on a row that needs you or is at work, whatever its proposal", () => {
+    const states = [
+      "queued",
+      "running",
+      "waiting",
+      "reported",
+      "conflicts",
+      "in_review",
+      "pr_open",
+      "stopped",
+      "failed",
+      "done",
+    ] as const;
+    const proposals: (ProposalFacts | null)[] = [
+      null,
+      ...(
+        [
+          "proposed",
+          "approved",
+          "publishing",
+          "open",
+          "merged",
+          "closed",
+          "failed",
+          "rejected",
+          "withdrawn",
+          "blocked",
+        ] as const
+      ).flatMap((st) => [proposal(st), proposal(st, true)]),
+    ];
+    for (const state of states)
+      for (const p of proposals) {
+        const c = facts({ state, reviewItemId: state === "in_review" ? "item" : null });
+        if (needsYou(c, p) || ["queued", "running", "waiting"].includes(state))
+          expect(childNext(c, p).close, `${state} ${p?.state ?? "none"}`).toBe(false);
+      }
   });
 
   it("a finished child whose pull request was closed does not say its work is not pushed", () => {
