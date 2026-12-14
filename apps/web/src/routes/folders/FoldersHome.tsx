@@ -4,25 +4,24 @@ import { useState } from "react";
 
 import { useWorkspaces } from "../../api/settings";
 import { AddFolderSheet, FOLDER_SENTENCE } from "../../components/AddFolderSheet";
-import { useGoBack } from "../../lib/back";
+import { MenuButton } from "../../layout/MenuButton";
 import { useIsPhone } from "../../lib/viewport";
 import { FoldersPane } from "./FoldersSidebar";
 
 /**
  * Routes `/folders` and `/folders/:workspaceId`. Wide: nothing is open yet, so it says what to
  * do (the sidebar beside it holds the tree, and opens the folder in the path). Phone: no sidebar,
- * so the tree itself, full width.
+ * so the tree itself, full width, with the menu button in its bar: it is a root (a place of the
+ * drawer), so no back arrow.
  */
 export function FoldersHome() {
   const phone = useIsPhone();
   const workspaces = useWorkspaces();
   const [adding, setAdding] = useState(false);
-  // Folders is not on the phone dock: it is opened from Settings, and back leads there.
-  const goBack = useGoBack("/settings");
   if (phone) {
     return (
       <div className="folders-home folders-home--phone">
-        <FoldersPane onBack={goBack} />
+        <FoldersPane menu={<MenuButton />} />
       </div>
     );
   }

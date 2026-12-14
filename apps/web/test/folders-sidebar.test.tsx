@@ -15,7 +15,7 @@ import { FoldersPane } from "../src/routes/folders/FoldersSidebar";
 import { OPEN_CAP, loadOpen, saveOpen, treeStorageKey } from "../src/routes/folders/treeState";
 import { fileUrl } from "../src/routes/folders/urls";
 import { setActiveSpaceId } from "../src/state/activeSpace";
-import { startMockServer } from "./helpers";
+import { renderApp, startMockServer } from "./helpers";
 
 const BOOK = WORKSPACE.polBook;
 const ZINE = "00000004-0000-4000-8000-000000000202";
@@ -90,6 +90,23 @@ describe("sidebar layout", () => {
     expect(screen.getByRole("button", { name: "Refresh folders" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add a folder" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("Folders is a root on a phone", () => {
+  it("has the menu in its band and no back arrow; the tree is full width", async () => {
+    renderApp("/folders", { spaceId: SPACE.polvera, viewport: "phone" });
+    const main = within(await screen.findByRole("main", {}, { timeout: 3000 }));
+    expect(await main.findByRole("heading", { name: "Folders" })).toBeInTheDocument();
+    expect(main.getByRole("button", { name: /^Open navigation/ })).toBeInTheDocument();
+    expect(main.queryByRole("button", { name: /^Back/ })).toBeNull();
+  });
+
+  it("wide screens have neither: the strip and the sidebar are beside the page", async () => {
+    renderApp("/folders", { spaceId: SPACE.polvera });
+    await screen.findByRole("tree", { name: /.*/ }, { timeout: 3000 });
+    expect(screen.queryByRole("button", { name: /^Open navigation/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
   });
 });
 

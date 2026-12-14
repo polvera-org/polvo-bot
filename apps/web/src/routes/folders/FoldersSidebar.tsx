@@ -1,12 +1,11 @@
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Banner, Button, Icon, IconButton, SkeletonList } from "@polvo/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
 import { useWorkspaces } from "../../api/settings";
 import { AddFolderSheet, FOLDER_SENTENCE } from "../../components/AddFolderSheet";
-import { BackButton } from "../../components/BackButton";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { FolderTree } from "./FolderTree";
 import { SpaceRootTree } from "./SpaceRootTree";
@@ -29,9 +28,10 @@ function folderOnly(pathname: string): string | null {
 /**
  * Where the Folders place's navigation lives: a band ("Folders", Refresh, Add a folder), then the
  * space's own files, then the owner's folders. The sidebar on tablet and desktop; on a phone
- * `FoldersHome` draws it full width, with `onBack` for the arrow (Folders is not on the dock).
+ * `FoldersHome` draws it full width, with the menu button (`menu`) at the start of its band: the
+ * phone's drawer shows it as the sidebar, where there is no menu to put in it.
  */
-export function FoldersPane({ onBack }: { onBack?: () => void } = {}) {
+export function FoldersPane({ menu }: { menu?: ReactNode } = {}) {
   const spaceId = useActiveSpaceId();
   const { pathname } = useLocation();
   const workspaces = useWorkspaces();
@@ -61,7 +61,7 @@ export function FoldersPane({ onBack }: { onBack?: () => void } = {}) {
   return (
     <div className="folders-side">
       <header className="folders-side__bar">
-        {onBack ? <BackButton onClick={onBack} /> : null}
+        {menu}
         <h2 className="folders-side__title polvo-label">Folders</h2>
         <div className="folders-side__actions">
           {hasFolders ? (

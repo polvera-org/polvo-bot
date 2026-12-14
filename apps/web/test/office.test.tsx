@@ -329,6 +329,21 @@ describe("office: the page", () => {
     renderApp("/office", { ...polvera, viewport: "phone", resume: false });
     expect(await member("Reviewer")).toBeInTheDocument();
   });
+
+  it("is a root: the menu opens the drawer on a phone and there is no back arrow", async () => {
+    renderApp("/office", { ...polvera, viewport: "phone", resume: false });
+    await member("Reviewer");
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("button", { name: /^Open navigation/ })).toBeInTheDocument();
+    expect(main.queryByRole("button", { name: /^Back/ })).toBeNull();
+  });
+
+  it("on a desktop it has no menu button and no back arrow either", async () => {
+    renderApp("/office", { ...polvera, resume: false });
+    await member("Reviewer");
+    expect(screen.queryByRole("button", { name: /^Open navigation/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
+  });
 });
 
 describe("team: runs in a child chat", () => {
