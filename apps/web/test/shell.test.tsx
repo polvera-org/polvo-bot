@@ -173,7 +173,7 @@ describe("shell: the strip of places", () => {
 });
 
 describe("shell: the chat list", () => {
-  it("lists agents you can talk to, then routines, with what each is doing", async () => {
+  it("lists agents you can talk to, with what each is doing, and no routines", async () => {
     renderApp("/", { ...polvera, resume: false });
     const agents = await within(await roster()).findByRole("region", { name: "Agents" });
     const names = within(agents)
@@ -202,10 +202,8 @@ describe("shell: the chat list", () => {
     }).parentElement!;
     expect(asking.querySelector('[data-state="needs-you"]')).not.toBeNull();
 
-    const routines = within(await roster()).getByRole("region", { name: "Routines" });
-    expect(
-      within(routines).getByRole("link", { name: /Morning research digest/ }),
-    ).toBeInTheDocument();
+    expect(within(await roster()).queryByRole("region", { name: "Routines" })).toBeNull();
+    expect(within(await roster()).queryByText(/Morning research digest/)).toBeNull();
   });
 
   it("says how many things need you at the top of the list, as the Review badge, and takes you there", async () => {

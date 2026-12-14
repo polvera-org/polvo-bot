@@ -15,7 +15,6 @@ import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-ro
 
 import {
   useAgents,
-  useAutomations,
   useReview,
   useThread,
   useThreads,
@@ -293,21 +292,6 @@ function NeedsYou() {
 }
 
 /**
- * The routines the list shows: those switched on. One that is switched off does not run, so it
- * has nothing to report; it stays on the Automations page. Until the automations are known,
- * every routine shows, so the list does not empty and fill again while it loads.
- */
-export function routinesOn(
-  threads: readonly Thread[],
-  automations: readonly { id: string; enabled: boolean }[] | undefined,
-): Thread[] {
-  const off = new Set((automations ?? []).filter((a) => !a.enabled).map((a) => a.id));
-  return threads.filter(
-    (t) => t.kind === "routine" && !(t.automationId !== null && off.has(t.automationId)),
-  );
-}
-
-/**
  * The agent whose chat is open, so its row stays lit on any of its chats. The list carries only
  * the newest few per agent; an older one is read on its own.
  */
@@ -319,7 +303,7 @@ function useOpenAgentId(threads: readonly Thread[] | undefined, threadId: string
 }
 
 /**
- * The chat list: one row per agent you can talk to, then the routines that report back. It is the
+ * The chat list: one row per agent you can talk to. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
  * something else. An agent's row opens its default chat; its other chats open as tabs in the top bar.
  */
@@ -327,7 +311,6 @@ export function Roster() {
   const threads = useThreads();
   const agents = useAgents();
   const statuses = useAgentStatus();
-  const automations = useAutomations();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
@@ -362,12 +345,8 @@ export function Roster() {
   // Agents with no main chat yet: listed after the others, in the agents' order.
   const withChat = new Set(people.map((t) => t.agentId));
   const newcomers = (agents.data ?? []).filter((a) => a.directChat !== false && !withChat.has(a.id));
-  const routines = routinesOn(threads.data, automations.data);
-  const isSelected = (t: Thread) =>
-    t.id === subject.threadId ||
-    (t.automationId !== null && t.automationId === subject.automationId);
 
-  if (people.length === 0 && newcomers.length === 0 && routines.length === 0) {
+  if (people.length === 0 && newcomers.length === 0) {
     return (
       <EmptyState
         // Polvo itself, standing by: the list is empty, not broken.
@@ -412,13 +391,6 @@ export function Roster() {
               paused={paused.has(a.id)}
               selected={a.id === subject.agentId}
             />
-          ))}
-        </ChatList>
-      ) : null}
-      {routines.length > 0 ? (
-        <ChatList title="Routines">
-          {routines.map((t) => (
-            <ThreadRow key={t.id} thread={t} agent={undefined} selected={isSelected(t)} />
           ))}
         </ChatList>
       ) : null}
