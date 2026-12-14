@@ -502,7 +502,7 @@ steps:
     artifacts: ["deploy/sandcrab/sandcrab.pin", "packages/plugins/crabagent/src/pin.ts"]
     done_when: "One commit changes the version, archive name and sha256 in sandcrab.pin and the version and four digests in pin.ts. Each digest was computed from the downloaded release asset and matches the release's SHA256SUMS; the report shows both. C-S0's report is reread for anything on the epic that changes the server API the launcher uses; if it does, stop and tell the owner. crabagent's tests pass."
     test: "pnpm --filter @polvo/plugin-crabagent test"
-    status: pending
+    status: done
 
   - id: C-P26
     phase: implement
@@ -515,3 +515,4 @@ steps:
     done_when: "manualCompact is set in the crabagent profile; its fallback notice no longer says manual compaction is unavailable. One real crabagent session is compacted with /compact and the recorded events, with both counts, are added to the probes file. Merged into the integration branch."
     test: "pnpm --filter @polvo/plugin-crabagent test"
     status: pending
+    notes: "Code done (c9846d57: manualCompact on, tests, README caveat). Live /compact run not done: no model key in the process env (ANTHROPIC_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, OPENCODE_API_KEY all unset); reading the key from a .env file was declined (plan rule 7). Needs the owner to export OPENROUTER_API_KEY (or SUBQ/another provider key) in the worker's environment, then one run per probes.md's method."
