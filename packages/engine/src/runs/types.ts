@@ -85,6 +85,40 @@ export interface RunHooks {
   beforeEnd?(info: Omit<FinishedRun, "run" | "outcome"> & { end: RunEnd }): void;
 }
 
+/** Why a native manual compaction (`EngineRuns.compactNative`) did not happen. */
+export type NativeCompactionFailure =
+  /** The harness cannot compact on request (`manualCompact`), or a scratch folder cannot be guarded. */
+  | "unsupported"
+  /** The session ended, or has no conversation or agent left to compact. */
+  | "session_gone"
+  /** No budget left for the run. */
+  | "budget"
+  /** A run in the space works without asking (review N1): this one may not start. */
+  | "refused"
+  /** The harness failed, timed out or ended without finishing. */
+  | "harness_error"
+  /** The run finished, and no compaction was seen (no `compacted` event, no drop). */
+  | "not_observed"
+  /** The guarded folder changed (put back) or could not be checked. */
+  | "folder";
+
+/** What `compactNative` did. */
+export type NativeCompaction =
+  /** The harness said there was nothing to compact: nothing is recorded. */
+  | { ok: true; noop: true }
+  /** Compacted and recorded as a silent `compaction` card message (`messageId`). */
+  | {
+      ok: true;
+      noop: false;
+      tokensBefore: number | null;
+      /** Null: not reported yet (the next turn's first report is the size after). */
+      tokensAfter: number | null;
+      tokensAfterEstimated: boolean;
+      messageId: string;
+    }
+  /** Nothing was compacted: the caller falls back to the engine's compaction, with `reason`. */
+  | { ok: false; failure: NativeCompactionFailure; reason: string };
+
 export interface EngineRuns extends RunService {
   start(space: SpaceRef, input: StartRunInput, internal?: InternalStart): Promise<StartedRun>;
   /** A run in exactly this session. Throws `busy` when the session has an active run. */
@@ -145,6 +179,15 @@ export interface EngineRuns extends RunService {
       guard?: "folder-unchanged";
     },
   ): Promise<string | null | AskFolderLeft>;
+  /**
+   * A native manual compaction (#554): the session's harness (`manualCompact`) compacts its live
+   * conversation on `/compact` (`compactRequest`), and the compaction is recorded in the session
+   * as a silent `compaction` card (`recordNativeCompaction`). The session and its segment stay.
+   * Waits for the harness's `compacted` event, or for a drop of its context report
+   * (`compactionDropDetect`). No run row, no owner message, no `onFinished`: it is no turn and
+   * wakes nothing. Holds the folder's run lock as a run does. Each failure is reported apart.
+   */
+  compactNative(space: SpaceRef, sessionId: string): Promise<NativeCompaction>;
   onFinished(fn: (run: FinishedRun) => void | Promise<void>): Disposable;
   setHooks(hooks: RunHooks): void;
   /** Refuses new runs, ends the active ones with `shutdown`, waits up to `shutdownWaitMs`. */

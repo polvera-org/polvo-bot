@@ -406,6 +406,8 @@ export interface RunOps {
   summarize: EngineRuns["summarize"];
   handOver: EngineRuns["handOver"];
   askSession: EngineRuns["ask"];
+  // compact.ts
+  compactNative: EngineRuns["compactNative"];
 }
 
 /** What every module of the runner is built from. */
