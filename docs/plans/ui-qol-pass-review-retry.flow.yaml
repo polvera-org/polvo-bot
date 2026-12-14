@@ -176,7 +176,7 @@ steps:
       the fix again, dismiss). It is counted among things waiting for the owner. Mock mode has one.
       Checked in light and dark at 1280 and 390. Tests on the API side and for the card.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/queue.test.ts && pnpm --filter @polvo/web test"
-    status: pending
+    status: done
 
   - id: R-9
     phase: implement
