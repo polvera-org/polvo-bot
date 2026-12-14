@@ -189,16 +189,6 @@ export function editorCatalog(
 ): EditorCatalog {
   const offered = tools.filter((t) => !t.value.surface || t.value.surface.includes("automation"));
   const presets: NodePreset[] = [];
-  const publish = offered.find((t) => t.value.name === "page_publish");
-  if (publish && nodeTypes.some((n) => n.value.type === "core.call_tool"))
-    presets.push({
-      id: "preset.publish_page",
-      label: "Publish a page",
-      description: "Makes a version of a page live. Always asks for your approval first.",
-      category: "tool",
-      type: "core.call_tool",
-      config: { tool: "page_publish", input: {} },
-    });
   return {
     nodeTypes: nodeTypes
       .map((n) => nodeTypeInfo(n, lookup))

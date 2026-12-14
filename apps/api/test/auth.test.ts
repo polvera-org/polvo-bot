@@ -146,13 +146,13 @@ describe.skipIf(!reachable)("auth and setup", () => {
         headers: { origin: "http://127.0.0.1:4420", "x-space-id": randomUUID(), "content-type": "application/json" },
         payload: r.method === "GET" || r.method === "DELETE" ? undefined : "{}",
       });
-      // A browser navigation (the pages sign-in hand-off) goes to the web app's door instead.
+      // A browser navigation (a route with `signedOut: "redirect"`) goes to the web app's door instead.
       if (r.signedOutRedirect) {
         if (res.statusCode !== 302 || res.headers.location !== "/") failures.push(`${r.method} ${r.url} -> ${res.statusCode} ${String(res.headers.location)}`);
       } else if (res.statusCode !== 401) failures.push(`${r.method} ${r.url} -> ${res.statusCode}`);
       else expect(res.json()).toMatchObject({ error: { code: "unauthenticated" } });
     }
-    expect(routes.filter((r) => r.signedOutRedirect).map((r) => r.url)).toEqual(["/api/pages/open/*"]);
+    expect(routes.filter((r) => r.signedOutRedirect).map((r) => r.url)).toEqual([]);
     expect(failures).toEqual([]);
   });
 
@@ -216,10 +216,10 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
   it("refuses a main agent named like one of its team, and unknown team members", async () => {
     const base = { name: "Nic", email: "nic@test.invalid", password: "correct horse battery", spaceName: "Home" };
     const clash = await w.call("POST", "/api/setup", {
-      body: { ...base, lead: { name: "pixel", avatarSeed: "a", traits: [] }, team: ["core/pixel"] },
+      body: { ...base, lead: { name: "sweep", avatarSeed: "a", traits: [] }, team: ["core/sweep"] },
     });
     expect(clash.statusCode).toBe(400);
-    expect(clash.json()).toMatchObject({ error: { message: "Pixel is on the team already. Give your main agent another name." } });
+    expect(clash.json()).toMatchObject({ error: { message: "Sweep is on the team already. Give your main agent another name." } });
     const unknown = await w.call("POST", "/api/setup", { body: { ...base, team: ["core/nope"] } });
     expect(unknown.statusCode).toBe(400);
     const badTrait = await w.call("POST", "/api/setup", {
@@ -238,7 +238,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
         password: "correct horse battery",
         spaceName: "Home",
         lead: { name: "Mara", avatarSeed: "mara-7", traits: ["warm", "steady", "keeps-posted"] },
-        team: ["core/pixel", "core/scout"],
+        team: ["core/sweep", "core/scout"],
       },
     });
     expect(res.statusCode).toBe(201);
@@ -249,7 +249,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     const agents = (await w.call("GET", "/api/agents", { cookie, space })).json<{
       items: { id: string; name: string; avatarSeed: string | null; traits: string[]; instructions: string }[];
     }>().items;
-    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Mila", "Pixel"]);
+    expect(agents.map((a) => a.name).sort()).toEqual(["Mara", "Mila", "Sweep"]);
     const lead = agents.find((a) => a.name === "Mara")!;
     expect(result.agentId).toBe(lead.id);
     expect(lead.avatarSeed).toBe("mara-7");
@@ -266,7 +266,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     const byName = new Map(agents.map((a) => [a.id, a.name]));
     expect(edges.map((e) => `${byName.get(e.fromAgentId)}>${byName.get(e.toAgentId)}`).sort()).toEqual([
       "Mara>Mila",
-      "Mara>Pixel",
+      "Mara>Sweep",
     ]);
 
     // Every agent has its chat, the main agent's on top.
@@ -302,7 +302,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
     const market = w.app.polvoMarket;
     const real = market.install.bind(market);
     vi.spyOn(market, "install").mockImplementation(async (space, key, o) => {
-      if (key === "core/pixel") throw new Error("disk full");
+      if (key === "core/sweep") throw new Error("disk full");
       if (key === "core/scout") {
         // Before the main agent is shaped: it exists already, and Mila (core/scout) can ask it for help.
         const scout = await real(space, key, o);
@@ -320,7 +320,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
         password: "correct horse battery",
         spaceName: "Home",
         lead: { name: "Max", avatarSeed: "max-1", traits: [] },
-        team: ["core/pixel", "core/scout", "core/quill"],
+        team: ["core/sweep", "core/scout", "core/quill"],
       },
     });
     expect(res.statusCode).toBe(201);
@@ -331,7 +331,7 @@ describe.skipIf(!reachable)("setup when a step fails", () => {
     const agents = (await w.call("GET", "/api/agents", { cookie, space })).json<{
       items: { id: string; name: string; instructions: string }[];
     }>().items;
-    // Pixel failed; the rest was made, and the app opens the main agent.
+    // Sweep failed; the rest was made, and the app opens the main agent.
     expect(agents.map((a) => a.name).sort()).toEqual(["Max", "Mila", "Pena"]);
     const max = agents.find((a) => a.name === "Max")!;
     expect(result.agentId).toBe(max.id);

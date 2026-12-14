@@ -43,7 +43,6 @@ export const DEFAULT_BASH_ALLOW = [
   "npx",
   "pnpm",
   "node",
-  "polvo-site",
   "git status",
   "git diff",
   "git log",

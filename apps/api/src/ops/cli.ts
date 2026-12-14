@@ -61,8 +61,7 @@ Commands:
   export-settings <file>          Write this instance's settings (users and sign-in, spaces,
                                   agents, skills, credentials, workspaces, automations, plugins,
                                   permission rules) to a new JSON file, mode 0600. No chats,
-                                  runs, history or pages (pages are content: polvo backup
-                                  keeps them). Stop the server first on SQLite.
+                                  runs or history. Stop the server first on SQLite.
   import-settings <file>          Read such a file into a new, empty instance (refused when it
                                   has users or spaces). Needs the same CREDENTIALS_MASTER_KEY as
                                   the exporting instance.
@@ -144,8 +143,8 @@ async function present(p: string): Promise<boolean> {
 
 /**
  * The harness install root, as `polvo verify` runs (as the API's own user): the API installs the
- * harness CLIs there and builds the page toolchain there for the sandbox, in every isolation mode.
- * A folder that user cannot write passes every wall and still breaks both (rc.1 live QA, finding 1).
+ * harness CLIs there, in every isolation mode. A folder that user cannot write passes every wall
+ * and still breaks the installs (rc.1 live QA, finding 1).
  */
 async function harnessRootLine(root: string): Promise<{ ok: boolean; line: string }> {
   try {
@@ -155,7 +154,7 @@ async function harnessRootLine(root: string): Promise<{ ok: boolean; line: strin
     const code = (err as NodeJS.ErrnoException).code ?? errorMessage(err);
     return {
       ok: false,
-      line: `  FAIL  Harness folder: ${root} is not writable by this user (${code}), so harness CLIs cannot be installed and the sandbox cannot build pages. It must belong to polvo: a restart (polvo restart) gives a root-owned one to polvo.`,
+      line: `  FAIL  Harness folder: ${root} is not writable by this user (${code}), so harness CLIs cannot be installed. It must belong to polvo: a restart (polvo restart) gives a root-owned one to polvo.`,
     };
   }
 }
@@ -169,8 +168,8 @@ async function harnessRootLine(root: string): Promise<{ ok: boolean; line: strin
  * missing (foundation review m2). Without a socket the local decision stands: where the self-test
  * does not apply (isolation none, or not the workspace container) it says so without asking
  * anyone, since the API opens its socket only where it applies. With POLVO_ISOLATION=sandcrab the
- * API's answer also says whether its Sandcrab server answers, its template's self-test passed,
- * and `polvo-site` ran in a sandbox at start (agents build pages with it). Last, a line of its own:
+ * API's answer also says whether its Sandcrab server answers and its template's self-test passed.
+ * Last, a line of its own:
  * whether this user can write the harness install root (`harnessRoot`, default HARNESS_ROOT).
  * Exit 0: every line passed (and the Sandcrab server is fine, when there is one). 1: a line
  * failed, or not applicable. 2: no answer.

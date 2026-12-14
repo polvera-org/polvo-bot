@@ -72,7 +72,7 @@ const LEAN_ID = "\0polvo-www-lean";
 /**
  * Those modules are each a large chunk (mermaid alone is megabytes), and the site never asks for
  * them: docs/legal has no math, emoji, labelled code or diagrams. They resolve to one stub that
- * rejects, and Markdown keeps the plain text. Same as packages/site-kit/src/vite.ts (leanImports).
+ * rejects, and Markdown keeps the plain text.
  */
 function leanImports(): Plugin {
   return {

@@ -4,7 +4,7 @@
 // the data folder and an error code, nothing else) and reported back as a leftover.
 //
 // What a space has on disk, under POLVO_DATA_DIR (`hex` is the space id without dashes, as in its
-// schema name; see `enginePaths` in @polvo/engine and `pageRel` in @polvo/pages):
+// schema name; see `enginePaths` in @polvo/engine):
 //
 //   repos/<hex>/          workspace mirrors (bare clones)
 //   checkouts/<hex>/      session checkouts, with chat attachments under .polvo/attachments
@@ -13,7 +13,6 @@
 //   agent-home/<hex>/     the harness's home for the space
 //   harness-state/<hex>/  what harnesses keep across runs (Cursor's chats)
 //   policy/<hex>/         the legacy permission-rules file
-//   pages/spaces/<hex>/   published pages, every version (stored read-only)
 //   runs/<run id>/        one folder per run (keyed by run id, so listed from the space's runs)
 //
 // A workspace that is one of the owner's own folders (not a clone polvo made) is not polvo's to
@@ -44,9 +43,9 @@ import { holdUid } from "./ops/held-uids.js";
 import { spaceRefOf } from "./spaces.js";
 
 /** Folders under the data folder that hold one sub-folder per space, named by its hex. */
-export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "pages/spaces"] as const;
+export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy"] as const;
 /** Folders whose every entry is install data (account deletion empties them, keeping the folder). */
-const INSTALL_ROOTS = [...PER_SPACE_ROOTS, "runs", "pages/staging"] as const;
+const INSTALL_ROOTS = [...PER_SPACE_ROOTS, "runs"] as const;
 /** Single files of the install. */
 const INSTALL_FILES = ["known_hosts"] as const;
 /** Roots whose space folder a run user writes into; `runs` is listed by the host (`removeRunDir`). */
@@ -63,7 +62,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 type Log = Pick<FastifyBaseLogger, "warn" | "error">;
 
-/** Gives the owner write access to every folder under `p` (published pages are read-only). */
+/** Gives the owner write access to every folder under `p` (a folder may be read-only). */
 async function makeWritable(p: string): Promise<void> {
   const st = await lstat(p).catch(() => null); // ignore: gone already
   if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
@@ -98,7 +97,7 @@ export async function removeUnder(root: string, rel: string, log?: Log, as?: AsR
     await rm(abs, { recursive: true, force: true });
     return true;
   } catch {
-    // ignore: a read-only folder (a published page version): made writable and tried once more below
+    // ignore: a read-only folder: made writable and tried once more below
   }
   try {
     await makeWritable(abs);
@@ -108,6 +107,28 @@ export async function removeUnder(root: string, rel: string, log?: Log, as?: AsR
     log?.error({ path: rel, err }, "delete: a folder could not be removed");
     return false;
   }
+}
+
+/** What the removed Pages feature kept under the data folder: every page version, and unfinished uploads. */
+const PAGES_LEFT = ["pages/spaces", "pages/staging"] as const;
+
+/**
+ * Pages were removed (#620): at start, the published page versions and unfinished uploads an
+ * earlier version left under the data folder are deleted, nothing exported, and the log says so
+ * once (the database upgrade dropped their rows). True when there was something to delete. The
+ * `pages` folder itself is left: the workspace container's entrypoint makes it.
+ */
+export async function removePagesLeftovers(dataDir: string, log: Log): Promise<boolean> {
+  const found: string[] = [];
+  for (const rel of PAGES_LEFT) if (await lstat(path.join(dataDir, rel)).catch(() => null)) found.push(rel); // ignore: absent is nothing to do
+  if (found.length === 0) return false;
+  const left: string[] = [];
+  for (const rel of found) if (!(await removeUnder(dataDir, rel, log))) left.push(rel);
+  log.warn(
+    { removed: found.filter((r) => !left.includes(r)), left },
+    "Pages were removed in this version: the published pages and their versions were deleted from the data folder, and the database upgrade dropped their records. Nothing was exported.",
+  );
+  return true;
 }
 
 /** The runs a space has had, for their `runs/<id>` folders. Empty when it cannot say. */

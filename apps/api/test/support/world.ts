@@ -1,7 +1,7 @@
 // One call builds the whole API over real packages and a real database, with only the harness
 // faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL; or SQLite
 // with POLVO_TEST_DB=sqlite), the
-// real kernel, engine, automations, pages and bundles, and `app.inject` (no port is opened).
+// real kernel, engine, automations and bundles, and `app.inject` (no port is opened).
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -36,9 +36,6 @@ import type { Kernel, Plugin, PluginStateStore, SpaceRef } from "@polvo/kernel";
 import { createLocalLauncher } from "@polvo/kernel/harness";
 import { createFakeHarness, createMemoryLogger } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
-import { pagesHost } from "@polvo/pages";
-import { createTestPages } from "@polvo/pages/testing";
-import type { TestPages } from "@polvo/pages/testing";
 import { createAssist } from "@polvo/router";
 import { webToolsHost, type FetchLike } from "@polvo/web-tools";
 import { createWorkspaces } from "@polvo/workspaces";
@@ -192,7 +189,6 @@ export interface World {
   engine: Engine;
   automations: Automations;
   credentials: CredentialStore;
-  pages: TestPages;
   harness: FakeHarness;
   dataDir: string;
   /** `app.inject` with the app's origin (CSRF) and, when given, a cookie and a space. */
@@ -244,7 +240,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
   const redactor = createSecretRedactor({});
   const log = createApiLogger({ level: process.env.TEST_LOG_LEVEL ?? "silent", redactor });
   const credentials = createCredentialStore({ masterKey: randomBytes(32).toString("hex"), redactor });
-  const pages = await createTestPages({ baseUrl: "http://127.0.0.1:4430" });
   const harness = createFakeHarness();
   const klog = createMemoryLogger();
 
@@ -262,7 +257,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     store: dbPluginStore,
     log: klog,
     secrets: (s, pluginId) => credentials.pluginSecrets(s, pluginId),
-    host: [automations.host, pagesHost(pages.service), webToolsHost({ keys: webKeys(config, credentials), fetch: webFetch })],
+    host: [automations.host, webToolsHost({ keys: webKeys(config, credentials), fetch: webFetch })],
   });
   await kernel.load([
     definePlugin({
@@ -340,7 +335,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     engine,
     credentials,
     automations,
-    pages: { service: pages.service },
     catalog,
     assist: createAssist({ apiKey: null }),
     redactor,
@@ -349,7 +343,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
         await kernel.openSpace(space);
         await engine.openSpace(space);
         await automations.openSpace(space);
-        pages.spaces.add(space);
         opened.push(space.id);
       },
       async close(spaceId) {
@@ -374,7 +367,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     engine,
     automations,
     credentials,
-    pages,
     harness,
     dataDir,
     call(method, url, c = {}) {
@@ -426,7 +418,6 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
       await bounded("engine.shutdown", () => engine.shutdown());
       await bounded("automations.stop", () => automations.stop());
       await bounded("kernel.dispose", () => kernel.dispose());
-      await bounded("pages.cleanup", () => pages.cleanup());
       await bounded("database.close", () => database.close(), 5_000);
       await bounded("db.drop", () => db.drop(), 15_000);
       rmSync(dataDir, { recursive: true, force: true });

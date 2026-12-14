@@ -2,7 +2,7 @@
 
 The Polvo design kit (direction A): UI components, static-page blocks, design tokens, and the
 Polvo character components over the engine in [`@polvo/character`](../character/README.md), which
-the kit re-exports. Used by `apps/web`, `apps/www` and `packages/site-kit`.
+the kit re-exports. Used by `apps/web` and `apps/www`.
 
 The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 [src/theme/README.md](src/theme/README.md); the short guide is
@@ -21,7 +21,7 @@ The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 | --- | --- |
 | `src/theme/` | `tokens.css` (the only file with raw colour values), base reset, fonts and `README.md` |
 | `src/components/<Name>/` | App UI components: `<Name>.tsx`, `<Name>.css`, `index.ts` and `USAGE.md` (template: [USAGE.template.md](USAGE.template.md)) |
-| `src/blocks/<Name>/` | Static-site blocks used by `@polvo/site-kit` (`Hero`, `Section`, `CardGrid`, `FAQ`, `Footer` and others), each with its own `USAGE.md` |
+| `src/blocks/<Name>/` | Static-site blocks (`Hero`, `Section`, `CardGrid`, `FAQ`, `Footer` and others), each with its own `USAGE.md` |
 | `src/internal/` | Shared private utilities |
 | `test/` | Component tests, `contrast.test.ts` (WCAG contrast assertions across light and dark), `polvoTheme.test.ts` (the character tokens, and the moodboard prototype's palette) and `agent-presets.test.ts`. The engine's own tests are in `packages/character/test` |
 

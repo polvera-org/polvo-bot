@@ -45,7 +45,6 @@ export const DEFAULT_SHELL_ALLOW = [
   "npx",
   "pnpm",
   // No `node`: interpreters are denied (S-02), and a deny beats an allow.
-  "polvo-site",
   "git:status*",
   "git:diff*",
   "git:log*",

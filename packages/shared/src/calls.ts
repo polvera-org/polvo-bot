@@ -295,7 +295,6 @@ export const CALL_SCREEN_AREAS = [
   "office",
   "review",
   "automations",
-  "pages",
   "skills",
   "plugins",
   "market",

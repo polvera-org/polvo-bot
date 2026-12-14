@@ -5,7 +5,7 @@ export const CURSOR_LIMITS =
 
 /** The same in development (`POLVO_ISOLATION=none`), where Cursor has no shell sandbox. */
 export const CURSOR_DEV_LIMITS =
-  "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here; polvo-site still runs and builds the page's own code. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
+  "On this computer Cursor runs as you with no sandbox around its commands: polvo can't stop an allowed command from reading or changing anything your account can, and Cursor can read files anywhere except a few credential folders. So it may not run node, npm, npx or pnpm here. It can't ask before it acts, can't use polvo's tools, and starts each message as a fresh chat.";
 
 const FRESH_CHAT = "starts each message as a fresh chat";
 const NO_TOOLS = ", can't use polvo's tools";

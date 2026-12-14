@@ -162,7 +162,6 @@ describe("permissions", () => {
     expect(allow).toEqual(
       expect.arrayContaining([
         "Shell(ls)",
-        "Shell(polvo-site)",
         "Shell(git:status*)",
         "Shell(make)",
       ]),

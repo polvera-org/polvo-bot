@@ -214,15 +214,15 @@ describe("a plugin that hangs or throws", () => {
     const { host, status, healthy } = await hostOf([
       fixture("listener", {
         enable(ctx) {
-          ctx.events.on("page.changed", never);
-          ctx.events.on("page.changed", () => {
+          ctx.events.on("automation.changed", never);
+          ctx.events.on("automation.changed", () => {
             throw new Error("handler broke");
           });
-          ctx.events.on("page.changed", (e) => void seen.push(e.pageId));
+          ctx.events.on("automation.changed", (e) => void seen.push(e.automationId));
         },
       }),
     ]);
-    for (const pageId of ["a", "b"]) host.kernel.events.emit("page.changed", { spaceId: host.space.id, pageId });
+    for (const automationId of ["a", "b"]) host.kernel.events.emit("automation.changed", { spaceId: host.space.id, automationId });
     // Both events' hung handlers pass their deadline.
     await tick();
     await vi.advanceTimersByTimeAsync(DEADLINE_MS);
@@ -364,7 +364,7 @@ describe("scoped services (H-05, design §5.2)", () => {
     const plugin = fixture(
       "scoped",
       { enable: (ctx) => void contexts.push(ctx) },
-      { uses: { services: uses, emits: ["page.changed"] } },
+      { uses: { services: uses, emits: ["automation.changed"] } },
     );
     const host = await createTestHost({ plugins: [plugin], ...(o.strict ? { strictPlugins: true } : {}) });
     hosts.push(host);
@@ -484,8 +484,8 @@ describe("scoped services (H-05, design §5.2)", () => {
   it("scopes emit: declared keys only, always this space's id", async () => {
     const { host, two, ctx } = await scoped([]);
     const got: string[] = [];
-    host.kernel.events.on("page.changed", (e) => void got.push(e.spaceId));
-    ctx.events.emit("page.changed", { spaceId: two.id, pageId: "p" });
+    host.kernel.events.on("automation.changed", (e) => void got.push(e.spaceId));
+    ctx.events.emit("automation.changed", { spaceId: two.id, automationId: "p" });
     await sleep(1);
     expect(got).toEqual([host.space.id]);
     expect(() =>

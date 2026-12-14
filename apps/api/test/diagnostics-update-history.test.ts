@@ -58,7 +58,7 @@ it.skipIf(!(await dbReachable()))(
     writeFileSync(join(dir, "status.json"), JSON.stringify(done));
     const db = await throwawayDb();
     try {
-      const env = stackEnv({ dbUrl: db.url, dataDir: dir, pagesPort: 0 });
+      const env = stackEnv({ dbUrl: db.url, dataDir: dir });
       const composed = await compose(loadConfig(env), {
         env,
         version: "0.5.1-pre.42.g0a1b2c3d4e5f",

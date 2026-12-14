@@ -4,7 +4,6 @@ DELETE /api/automations/:id private space -
 DELETE /api/calls/:id private space -
 DELETE /api/credentials/:id private space -
 DELETE /api/market/:id private space -
-DELETE /api/pages/:name private space -
 DELETE /api/plugins/github/connection private space -
 DELETE /api/push/subscriptions/:id private no-space -
 DELETE /api/skills/:id private space -
@@ -57,9 +56,6 @@ GET /api/me private no-space -
 GET /api/me/nav-prefs private space -
 GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
-GET /api/pages private space -
-GET /api/pages/:name private space -
-GET /api/pages/open/* private no-space redirect
 GET /api/plugins private space -
 GET /api/plugins/:id private space -
 GET /api/plugins/:id/install private space -
@@ -169,10 +165,6 @@ POST /api/market/:id/install private space -
 POST /api/market/:id/undo private space -
 POST /api/market/:id/update private space -
 POST /api/market/team private space -
-POST /api/pages/:name/deployments private space -
-POST /api/pages/:name/deployments/:version/preview private space -
-POST /api/pages/:name/publish private space -
-POST /api/pages/:name/unpublish private space -
 POST /api/plugins/:id/actions/:action private space -
 POST /api/plugins/:id/health private space -
 POST /api/plugins/:id/install private space -

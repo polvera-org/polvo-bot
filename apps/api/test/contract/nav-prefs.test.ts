@@ -73,7 +73,7 @@ describe.skipIf(!reachable)("nav-prefs contract", () => {
     c2.cookie = m.c.cookie;
     c2.space = other;
     expect((await c2.get(URL_)).json).toMatchObject({ sectionOrder: [], agentOrder: [], updatedAt: null });
-    await c2.call("PUT", URL_, { sectionOrder: ["pages"] });
+    await c2.call("PUT", URL_, { sectionOrder: ["review"] });
     expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["chats", "overview"]);
   });
 

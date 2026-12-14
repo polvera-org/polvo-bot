@@ -3,12 +3,12 @@
 // `x-space-id` rule. Ref-a's bearer tokens and `?access_token=` are dropped (one cookie client).
 import { getMemberSpace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { isAllowedHost } from "@polvo/pages";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import type { Auth } from "../auth.js";
 import { authHeaders } from "../auth.js";
 import { errorBody } from "./errors.js";
+import { isAllowedHost } from "./host-name.js";
 
 /**
  * Router options the guard relies on. They pin Fastify 5's defaults on purpose: the guard judges

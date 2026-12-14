@@ -98,7 +98,6 @@ export interface KernelEvents {
   "approval.resolved": { spaceId: string; approvalId: string; status: ApprovalStatus };
   "automation.changed": { spaceId: string; automationId: string };
   "automation.run.changed": { spaceId: string; automationId: string; automationRunId: string };
-  "page.changed": { spaceId: string; pageId: string };
   /** A review item was created in state open. */
   "review.requested": {
     spaceId: string;

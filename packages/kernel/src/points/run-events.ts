@@ -59,13 +59,6 @@ export const cardSchema = z.discriminatedUnion("kind", [
     links: z.array(z.strictObject({ label: z.string(), url: z.string() })).optional(),
   }),
   z.strictObject({ kind: z.literal("link"), title: z.string(), url: z.string() }),
-  z.strictObject({
-    kind: z.literal("page"),
-    pageName: z.string(),
-    version: z.number().int().positive(),
-    previewUrl: z.string(),
-    liveUrl: z.string().optional(),
-  }),
   /** For approvals with no run (routine threads). */
   z.strictObject({ kind: z.literal("approval"), approvalId: z.string() }),
   z.strictObject({
@@ -96,7 +89,7 @@ export const cardSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Card = z.infer<typeof cardSchema>;
-export const CARD_KINDS = ["document", "link", "page", "approval", "automation_run", "call"] as const;
+export const CARD_KINDS = ["document", "link", "approval", "automation_run", "call"] as const;
 export type CardKind = Card["kind"];
 
 // --- final report ----------------------------------------------------------------------------

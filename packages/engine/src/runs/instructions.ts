@@ -109,8 +109,6 @@ export function runInstructions(p: {
       RUN_ENDS_LINE,
     );
   lines.push(OWNER_FACING_LINE);
-  const pages = pagesLine(p.tools ?? []);
-  if (pages) lines.push(pages);
   if (p.hasTools) {
     lines.push(
       `App tools are named mcp__${MCP_SERVER_NAME}__<name>. If one answers {"status":"pending","handle":"..."} it is still running or waiting for the owner's approval: call mcp__${MCP_SERVER_NAME}__wait with that handle. Do not retry the original call and do not change files while you wait.`,
@@ -425,12 +423,6 @@ export function foldersLine(p: {
       ? "The owner refers to a folder by its name: work in the one the conversation is about, using its full path; if it is not clear which one, ask the owner before changing anything. When you mention a folder, call it by its name, never by its path or id. The same rules apply in every folder: commit on its own branch, push to a polvo/ branch, never to the base."
       : "The owner refers to a folder by its name: work in the one the conversation is about, using its full path with your file tools; if it is not clear which one, ask the owner before changing anything. When you mention a folder, call it by its name, never by its path or id. The same rules apply in every folder: leave changes uncommitted, do not push, do not switch branches.",
   ].join("\n");
-}
-
-/** For a run with the page tools: a built page always ends as a private preview. */
-function pagesLine(tools: readonly string[]): string | null {
-  if (!tools.includes("page_deploy")) return null;
-  return `When you build a page, always finish with mcp__${MCP_SERVER_NAME}__page_deploy; the owner then sees a preview card with the link in this chat, so point them to that card and never write a preview link yourself. It is a private preview, not publishing, and needs no approval, even if you were told not to publish. Only mcp__${MCP_SERVER_NAME}__page_publish makes a page live, and the owner approves it.`;
 }
 
 /** How to reach the web: through the app's web tools, never curl or a fetch from the shell. */

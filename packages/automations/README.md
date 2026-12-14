@@ -406,8 +406,7 @@ interface ToolInfo {
 Schemas are JSON Schema from zod. Per field: `title`, `description`, `examples`, `enum`,
 `widget`, `advanced`. A field with `widget: "tool_input"` is drawn from the chosen tool's
 `inputSchema`. A field with `widget: "limit"` is an optional number behind a switch: off stores
-nothing, on fills in `examples[0]`, and `limitLabel` names the number. The only preset today is "Publish a page" (`core.call_tool` with `page_publish`),
-offered when that tool is registered. The catalog is plain JSON.
+nothing, on fills in `examples[0]`, and `limitLabel` names the number. The catalog has no presets today (`presets` is empty). The catalog is plain JSON.
 
 ## Tests
 

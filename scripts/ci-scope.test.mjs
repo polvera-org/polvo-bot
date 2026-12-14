@@ -193,16 +193,12 @@ describe("decide: changed packages only", () => {
     for (const f of [
       "deploy/workspace/Dockerfile",
       "deploy/workspace/entrypoint.sh",
-      "packages/site-kit/bin/polvo-site.mjs",
-      "packages/site-kit/template/src/pages/Home.tsx",
-      "packages/site-kit/README.md",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
       "package.json",
       ".dockerignore",
       ".github/workflows/ci.yml",
-      // The kit's workspace dependencies: `pnpm deploy --prod` lays out their production output,
-      // and the smoke step builds a page from it. Their manifests, sources and assets.
+      // Kept from when the image laid out the page kit (#620 removed it).
       "packages/ui/package.json",
       "packages/character/package.json",
       "packages/base/package.json",
@@ -213,7 +209,7 @@ describe("decide: changed packages only", () => {
     ])
       assert.equal(run([f]).image, true, f);
     for (const f of [
-      "apps/api/src/compose/site-kit-export.ts",
+      "apps/api/src/compose/build-path.ts",
       "apps/web/src/App.tsx",
       "apps/www/package.json",
       "packages/engine/package.json",

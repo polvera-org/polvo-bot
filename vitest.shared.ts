@@ -7,7 +7,7 @@
 // (or `.tsx`). Only for tests: the packages themselves still publish and run from `dist/`.
 //
 // What still needs a build: anything that leaves the test process and resolves `@polvo/*` with
-// Node itself (apps/api's `dist/main.js`, the site-kit bundler resolving `@polvo/ui`). Those
+// Node itself (apps/api's `dist/main.js`). Those
 // packages' `test` tasks keep `dependsOn: ["^build"]` in turbo.json.
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { connect, createServer } from "node:net";
@@ -209,7 +209,7 @@ export async function testDbReachable(skipMessage: string, ping: (url: string) =
 
 // --- Loopback suites: skip, or fail ---------------------------------------------------------------
 //
-// Some suites start a server on 127.0.0.1 and talk to it (the pages listener, a fake GitHub's git
+// Some suites start a server on 127.0.0.1 and talk to it (the API, a fake GitHub's git
 // over HTTP). The fixer's check sandbox allows its uid no connection at all, loopback included (the
 // egress filter's `untrusted_out` chain), so there they cannot pass whatever the change. They skip
 // when a loopback connection is refused, and fail instead under `POLVO_REQUIRE_TEST_DB`, as the

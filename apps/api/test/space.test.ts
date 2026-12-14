@@ -1,8 +1,6 @@
 // Space-level resources: write-only credentials, plugin settings, the marketplace, automations,
-// pages, budget and team, plus contract parsing of every list and detail route.
+// budget and team, plus contract parsing of every list and detail route.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
 
 import { getAgent, getPluginState } from "@polvo/db";
 import { updateRows } from "@polvo/db/testing";
@@ -242,22 +240,10 @@ describe.skipIf(!reachable)("space resources", () => {
     expect((await call("GET", `/api/automations/${a.id}`)).statusCode).toBe(404);
   });
 
-  it("asks for approval before a page goes live", async () => {
-    const dir = path.join(w.dataDir, "site-src");
-    mkdirSync(path.join(dir, "site"), { recursive: true });
-    writeFileSync(path.join(dir, "site", "index.html"), "<!doctype html><html lang=en><head><title>Hi</title></head><body><h1>Hi</h1></body></html>");
-    const ref = await w.spaceRef(space);
-    await w.pages.service.deploy(ref, { name: "launch", source: { kind: "directory", base: dir, dir: "site" } });
-
-    const list = await call("GET", "/api/pages");
-    expect(list.json<{ pages: { name: string }[] }>().pages.map((p) => p.name)).toContain("launch");
-    const publish = await call("POST", "/api/pages/launch/publish", {});
-    expect(publish.statusCode).toBe(202);
-    const { approvalId } = publish.json<{ status: string; approvalId: string }>();
-    expect(publish.json()).toMatchObject({ status: "needs_approval" });
-    const approval = approvalSchema.parse((await call("GET", `/api/approvals/${approvalId}`)).json());
-    expect(approval).toMatchObject({ kind: "page_publish", status: "pending", runId: null });
-    expect((await call("GET", "/api/pages/launch")).statusCode).toBe(200);
+  it("has no Pages routes any more (#620)", async () => {
+    for (const url of ["/api/pages", "/api/pages/launch", "/api/pages/open/home/launch/"])
+      expect((await call("GET", url)).statusCode, url).toBe(404);
+    expect((await call("POST", "/api/pages/launch/publish", {})).statusCode).toBe(404);
   });
 
   it("reads and writes the budget, workspaces and team lines", async () => {

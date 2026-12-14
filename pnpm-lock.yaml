@@ -68,9 +68,6 @@ importers:
       '@polvo/launcher-sandcrab':
         specifier: workspace:*
         version: link:../../packages/launcher-sandcrab
-      '@polvo/pages':
-        specifier: workspace:*
-        version: link:../../packages/pages
       '@polvo/plugin-antigravity':
         specifier: workspace:*
         version: link:../../packages/plugins/antigravity
@@ -107,9 +104,6 @@ importers:
       '@polvo/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@polvo/site-kit':
-        specifier: workspace:*
-        version: link:../../packages/site-kit
       '@polvo/web-tools':
         specifier: workspace:*
         version: link:../../packages/web-tools
@@ -433,31 +427,6 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  packages/pages:
-    dependencies:
-      '@polvo/base':
-        specifier: workspace:*
-        version: link:../base
-      '@polvo/db':
-        specifier: workspace:*
-        version: link:../db
-      '@polvo/kernel':
-        specifier: workspace:*
-        version: link:../kernel
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@polvo/site-kit':
-        specifier: workspace:*
-        version: link:../site-kit
-      fastify:
-        specifier: 5.12.7
-        version: 5.12.7
-      vitest:
-        specifier: ^3.2.0
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
-
   packages/plugins/antigravity:
     dependencies:
       '@polvo/acp':
@@ -667,34 +636,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      vitest:
-        specifier: ^3.2.0
-        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  packages/site-kit:
-    dependencies:
-      '@polvo/base':
-        specifier: workspace:*
-        version: link:../base
-      '@polvo/ui':
-        specifier: workspace:*
-        version: link:../ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-      vite:
-        specifier: 7.3.8
-        version: 7.3.8(@types/node@26.6.6)(tsx@4.23.15)(yaml@2.9.1)
-    devDependencies:
-      '@types/react':
-        specifier: ^19.0.0
-        version: 19.3.0
-      '@types/react-dom':
-        specifier: ^19.0.0
-        version: 19.3.0(@types/react@19.3.0)
       vitest:
         specifier: ^3.2.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.6)(jsdom@26.1.0)(tsx@4.23.15)(yaml@2.9.1)

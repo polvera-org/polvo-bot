@@ -401,7 +401,7 @@ describe.skipIf(!reachable)("contract: voice listener with the Voice calls plugi
     });
     const c = new Client(stack.urls.api);
     // A bundled first agent, so the talker reads a real agent row (its name and instructions).
-    const owner = await setupOwner(c, "core/pixel");
+    const owner = await setupOwner(c, "core/sweep");
     space = spaceRefOf((await getSpace(owner.spaceId))!);
     agentId = owner.agentId!;
     expect((await c.call("PATCH", "/api/plugins/elevenlabs", { enabled: true })).status).toBe(200);
