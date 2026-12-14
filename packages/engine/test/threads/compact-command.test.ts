@@ -64,7 +64,13 @@ describe.skipIf(!reachable)("/compact: native first, the engine as the fallback"
       ...fakeScripts.reply("Compacted."),
     ]);
     const asks = summaryAsks(native).length;
+    const changed: string[] = [];
+    const off = t.kernel.events.on("session.changed", (e) => void changed.push(e.sessionId));
     const result = await compact(threadId);
+    await new Promise((r) => setTimeout(r, 20));
+    off.dispose();
+    // The chat hears of the card at once.
+    expect(changed).toContain(sessionId);
     expect(result).toMatchObject({ ok: true });
     expect(await listThreadSegments(t.space, threadId)).toHaveLength(1);
     expect(await cards(sessionId)).toHaveLength(1);

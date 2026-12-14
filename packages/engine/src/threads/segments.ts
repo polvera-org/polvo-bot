@@ -195,7 +195,12 @@ export async function compactNow(
       // The harness compacts its own conversation: the segment stays, and the card is written.
       const native = await c.runs.compactNative(space, current.id);
       // Compacted, or (decision 9) nothing to compact: a normal end, no engine compaction.
-      if (native.ok) return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
+      if (native.ok) {
+        // A card was written: the chat shows its divider without a reload (#554).
+        if (!native.noop)
+          c.events.emit("session.changed", { spaceId: space.id, sessionId: current.id, threadId: thread.id });
+        return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
+      }
       fallback = { reason: native.reason, trigger: "manual" };
     } else {
       fallback = {
