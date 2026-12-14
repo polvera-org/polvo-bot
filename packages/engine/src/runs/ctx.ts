@@ -120,6 +120,11 @@ export interface Active {
   priorContextTokens?: number | null;
   /** A `compacted` event arrived, or a drop was taken for one: a drop is not reported twice. */
   sawCompacted?: boolean;
+  /**
+   * A drop was taken for a compaction in this run: the harness's own `compacted` for it, if one
+   * still comes (an ACP `compaction_update` reported at turn end), is not a second divider.
+   */
+  dropReported?: boolean;
   /** `compacted` came without `postTokens`: the next `context` report is the size after it. */
   awaitingPostContext?: boolean;
   models: HarnessModel[];

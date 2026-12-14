@@ -107,6 +107,19 @@ describe.skipIf(!reachable)("the run stream and native compaction", () => {
     ]);
   });
 
+  it("a drop, then the harness's own report of the same compaction: one divider", async () => {
+    const id = await open(silent, "Both");
+    const run = await send(silent, id, "go", [
+      report(150_000),
+      report(25_000),
+      { emit: { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 25_000 } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    expect(dividers(run.events)).toEqual([
+      { type: "context.compacted", trigger: "auto", preTokens: 150_000, postTokens: 25_000 },
+    ]);
+  });
+
   it("small falls and growth are no compaction", async () => {
     const id = await open(silent, "Small");
     for (const [text, used] of [

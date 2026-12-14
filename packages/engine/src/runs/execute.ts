@@ -470,6 +470,7 @@ export function createExecuteOps(
       a.priorContextTokens = null;
       a.contextTokens = null;
       a.sawCompacted = false;
+      a.dropReported = false;
       a.awaitingPostContext = false;
       const ended = a.ending;
       if (!ended) played = await play(a, harness, req, onStarted);

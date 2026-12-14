@@ -147,6 +147,7 @@ export function createStreamOps(
           isCompactionDrop(before, ev.usedTokens)
         ) {
           a.sawCompacted = true;
+          a.dropReported = true;
           a.log.append({
             type: "context.compacted",
             trigger: "auto",
@@ -166,7 +167,8 @@ export function createStreamOps(
       }
       case "compacted": {
         a.sawCompacted = true;
-        if (!live) break;
+        // The drop already showed this compaction, with both counts.
+        if (!live || a.dropReported) break;
         const preTokens = ev.preTokens ?? a.contextTokens ?? a.priorContextTokens ?? undefined;
         a.log.append({
           type: "context.compacted",
