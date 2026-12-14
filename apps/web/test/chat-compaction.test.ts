@@ -98,11 +98,11 @@ describe("the live compaction part", () => {
 });
 
 describe("compaction dividers on the mock", () => {
-  it("draws the engine's fallback with its note and an estimate, and the harness's own with exact counts", async () => {
+  it("draws the engine's fallback with its note, and the harness's own with exact counts", async () => {
     renderApp(`/chat/${threadOf(AGENT.mavuBuilder)}`, { spaceId: SPACE.mavu });
     const dividers = await screen.findAllByTestId("divider");
     const text = dividers.map((d) => d.textContent ?? "");
-    expect(text.some((t) => t.includes("96,412 → ~14,800 tokens"))).toBe(true);
+    expect(text.some((t) => t.includes("96,412 → 14,800 tokens"))).toBe(true);
     expect(text.some((t) => t.includes("136,307 → 28,400 tokens"))).toBe(true);
     const notice = screen.getByTestId("divider-notice");
     expect(notice).toHaveTextContent(/summed it up itself/);

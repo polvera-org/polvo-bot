@@ -20,7 +20,7 @@ const READ_AT: Record<string, string> = {
 
 /**
  * Compactions with numbers, by thread and segment. The Builder's chat shows both kinds: the engine
- * summed it up when the harness could not (an estimated count and the note that says why), and
+ * summed it up when the harness could not (with the note that says why), and
  * later the harness compacted itself, with exact counts. The Zine Editor's compact divider has no
  * entry: it is a legacy one, drawn with no numbers.
  */
@@ -31,8 +31,8 @@ const COMPACTIONS: Record<string, { at: string; segmentIndex: number; compaction
       segmentIndex: 1,
       compaction: {
         tokensBefore: 96_412,
+        // The engine's after is the next run's first report: a count, not an estimate.
         tokensAfter: 14_800,
-        tokensAfterEstimated: true,
         path: "engine",
         trigger: "manual",
         summarySource: "transcript_clip",
