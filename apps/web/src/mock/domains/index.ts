@@ -21,6 +21,7 @@ import { routes as proposals } from "./proposals";
 import { routes as push } from "./push";
 import { routes as settings } from "./settings";
 import { routes as skills } from "./skills";
+import { routes as spaceFiles } from "./spaceFiles";
 import { routes as spaces } from "./spaces";
 import { routes as team } from "./team";
 import { routes as threads } from "./threads";
@@ -51,6 +52,7 @@ export const allRoutes: MockRoute[] = [
   ...pages,
   ...folders,
   ...folderDisk,
+  ...spaceFiles,
   ...plugins,
   ...github,
   ...market,
