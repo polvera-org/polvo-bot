@@ -4,7 +4,7 @@ import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
 import type { FolderDiskEntryDto, FolderGitStatus, FolderSourceDto } from "@polvo/shared";
-import { Icon, TreeView, type TreeItem } from "@polvo/ui";
+import { Icon, TreeView, useToast, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router";
@@ -354,7 +354,10 @@ export function FolderTree({
     if (gone) void refetchSource();
   }, [gone, refetchSource]);
 
-  const refresh = useRefreshFolder(ws.id);
+  const { toast } = useToast();
+  const refresh = useRefreshFolder(ws.id, () =>
+    toast({ title: `Couldn't refresh ${ws.name}`, variant: "danger" }),
+  );
   const refreshNow = refresh.mutate;
   const lastSignal = useRef(refreshSignal);
   useEffect(() => {

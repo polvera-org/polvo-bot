@@ -3,7 +3,7 @@ import { FOLDER_LIST_MAX } from "@polvo/shared";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   diskRawUrl,
@@ -21,6 +21,7 @@ import { createQueryClient } from "../src/api/queryClient";
 import { type MockServer } from "../src/mock";
 import { DISK_FIXTURE_IDS } from "../src/mock/fixtures/folderDisk";
 import { SPACE } from "../src/mock/fixtures/ids";
+import { spaceKey } from "../src/api/queryClient";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { startMockServer } from "./helpers";
 
@@ -249,5 +250,42 @@ describe("refresh", () => {
     expect(urls.some((u) => u.includes("/source") && u.includes("refresh=1"))).toBe(true);
     expect(urls.some((u) => u.includes("/disk/tree") && u.includes("refresh=1"))).toBe(true);
     expect(src.result.current.data!.checkedAt >= before).toBe(true);
+  });
+
+  it("in polvo's copy, marks the copy's listings and files stale so they are read again", async () => {
+    const tree = renderHook(() => useFolderSource(zine), { wrapper });
+    await waitFor(() => expect(tree.result.current.data?.source).toBe("copy"));
+    const treeKey = spaceKey(SPACE.polvera, "workspaces", zine, "tree", "");
+    const fileKey = spaceKey(SPACE.polvera, "workspaces", zine, "file", "a.md");
+    client.setQueryData(treeKey, { stale: "yes" });
+    client.setQueryData(fileKey, { stale: "yes" });
+    const { result } = renderHook(() => useRefreshFolder(zine), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+    expect(client.getQueryState(treeKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(fileKey)?.isInvalidated).toBe(true);
+  });
+
+  it("a listing that cannot be read is dropped, the others still refresh, and a failed source says so", async () => {
+    const root = renderHook(() => useDiskTree(book, ""), { wrapper });
+    await waitFor(() => expect(root.result.current.data).toBeDefined());
+    const goneKey = spaceKey(SPACE.polvera, "workspaces", book, "disk", "tree", "no-such-folder");
+    client.setQueryData(goneKey, { stale: "yes" });
+    const onError = vi.fn();
+    const { result } = renderHook(() => useRefreshFolder(book, onError), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+    expect(client.getQueryData(goneKey)).toBeUndefined();
+    expect(root.result.current.data).toBeDefined();
+    expect(onError).not.toHaveBeenCalled();
+
+    setActiveSpaceId(SPACE.mavu); // another space: the folder is not there, the source read fails
+    const failing = renderHook(() => useRefreshFolder(book, onError), { wrapper });
+    await act(async () => {
+      await failing.result.current.mutateAsync().catch(() => undefined);
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });

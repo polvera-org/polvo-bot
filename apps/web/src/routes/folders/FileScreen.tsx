@@ -6,20 +6,17 @@ import { FolderSimpleDashedIcon } from "@phosphor-icons/react/dist/csr/FolderSim
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import type { FolderFileContent, FolderRefDto, FolderSourceDto } from "@polvo/shared";
 import { Banner, Button, Icon, IconButton, useToast } from "@polvo/ui";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { ApiError, errorMessage } from "../../api/client";
 import { useDiskFile, useDiskImage, useFolderSource, useRefreshFolder } from "../../api/folderDisk";
 import { useFolderFile, useFolderImage } from "../../api/folders";
-import { spaceKey } from "../../api/queryClient";
 import { useWorkspaces } from "../../api/settings";
 import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useOpenTabs } from "../../layout/tabs";
 import { useIsPhone } from "../../lib/viewport";
-import { useActiveSpaceId } from "../../state/activeSpace";
 import { fileIconOf } from "./fileKind";
 import {
   FileViewer,
@@ -133,17 +130,12 @@ function FolderFile({ id, path }: { id: string; path: string }) {
   const phone = useIsPhone();
   const name = path.slice(path.lastIndexOf("/") + 1);
   const source = useFolderSource(id);
-  const qc = useQueryClient();
-  const spaceId = useActiveSpaceId();
-  const refreshDisk = useRefreshFolder(id);
-  const onDisk = source.data?.source === "disk";
-  const refresh = () => {
-    if (onDisk) refreshDisk.mutate();
-    else {
-      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "workspaces", id, "source") });
-      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "workspaces", id, "file", path) });
-    }
-  };
+  const { toast } = useToast();
+  const folder = useWorkspaces().data?.find((w) => w.id === id);
+  const refreshDisk = useRefreshFolder(id, () =>
+    toast({ title: `Couldn't refresh ${folder?.name ?? "the folder"}`, variant: "danger" }),
+  );
+  const refresh = () => refreshDisk.mutate();
 
   return (
     <PageScaffold

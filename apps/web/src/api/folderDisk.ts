@@ -119,27 +119,42 @@ export function useDiskImage(id: string, path: string): { src: string | null; fa
 }
 
 /**
- * Read one folder again now: the source and every disk listing already on screen, with
- * `refresh=1` so the server's short cache is skipped. Open files are refetched too.
+ * Read one folder again now. On disk: the source and every disk listing already on screen, with
+ * `refresh=1` so the server's short cache is skipped; open files are refetched too. In polvo's
+ * copy: the copy's listings and files are marked stale and read again. A listing that cannot be
+ * read (its folder is gone) is dropped from the cache instead of failing the others; a failed
+ * source read fails the mutation, and `onError` says so.
  */
-export function useRefreshFolder(id: string) {
+export function useRefreshFolder(id: string, onError?: (err: unknown) => void) {
   const qc = useQueryClient();
   const spaceId = useActiveSpaceId();
   return useMutation({
     mutationFn: async () => {
       const source = await getFolderSource(id, true);
       qc.setQueryData(sourceKey(spaceId, id), source);
-      if (source.source !== "disk") return source;
+      if (source.source !== "disk") {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: spaceKey(spaceId, "workspaces", id, "tree") }),
+          qc.invalidateQueries({ queryKey: spaceKey(spaceId, "workspaces", id, "file") }),
+        ]);
+        return source;
+      }
       const trees = qc.getQueryCache().findAll({ queryKey: diskKey(spaceId, id, "tree") });
-      await Promise.all(
+      await Promise.allSettled(
         trees.map(async (q) => {
           const path = q.queryKey[q.queryKey.length - 1];
           if (typeof path !== "string") return;
-          qc.setQueryData(q.queryKey, await getDiskTree(id, path, true));
+          try {
+            qc.setQueryData(q.queryKey, await getDiskTree(id, path, true));
+          } catch {
+            // ignore: a listing that cannot be read any more is dropped, so it is asked for afresh
+            qc.removeQueries({ queryKey: q.queryKey, exact: true });
+          }
         }),
       );
       await qc.invalidateQueries({ queryKey: diskKey(spaceId, id, "file") });
       return source;
     },
+    onError,
   });
 }
