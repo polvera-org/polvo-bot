@@ -2,7 +2,7 @@
 // validation goldens: generate.mjs) from the real packages' dist/.
 // Usage (from the repo root):
 //   pnpm turbo run build --filter=@polvo/kernel --filter=@polvo/automations \
-//     --filter=@polvo/bundles --filter=@polvo/engine --filter=@polvo/plugin-research --filter=@polvo/plugin-slack
+//     --filter=@polvo/bundles --filter=@polvo/plugin-research --filter=@polvo/plugin-slack
 //   node apps/web/test/automations-gen/catalog.mjs "$PWD"           writes the three files
 //   node apps/web/test/automations-gen/catalog.mjs "$PWD" --check   lists the files that differ, exit 1
 // apps/web/test/automation-fixtures.test.ts runs the same generator in memory, from source, and
@@ -20,7 +20,6 @@ const dist = (p) => import(path.join(root, "packages", p));
 const pkgs = {
   kernel: await dist("kernel/dist/index.js"),
   automations: await dist("automations/dist/index.js"),
-  workStatus: await dist("engine/dist/index.js"),
   bundles: await dist("bundles/dist/index.js"),
   research: await dist("plugins/research/dist/index.js"),
   slack: await dist("plugins/slack/dist/index.js"),

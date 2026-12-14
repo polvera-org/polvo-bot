@@ -29,7 +29,6 @@ import {
   refusedIssues,
   useAutomation,
   useAutomationRuns,
-  useAutomations,
   useDeleteAutomation,
   useApplyAutomationUpdate,
   useDuplicateAutomation,
@@ -37,7 +36,6 @@ import {
   useRunAutomationNow,
   useThreads,
   useUpdateAutomation,
-  useWorkLoopGoals,
 } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
@@ -45,18 +43,6 @@ import { QueryView } from "../../components/QueryView";
 import { readingOrder } from "./editor/model/graph";
 import { referenceNamer, stepSummary } from "./editor/model/words";
 import { RunMark, StepGlyph, useAutomationContext } from "./parts";
-import {
-  AGENTS_PATH,
-  FIRST_GOALS_DRAFT,
-  WorkLoopGoals,
-  WorkLoopLead,
-  leadSettingsPath,
-  needsGoals,
-  needsLead,
-  readsWorkStatus,
-  useGoalsChat,
-  useLeadGap,
-} from "./WorkLoopGoals";
 import {
   durationWords,
   isGoing,
@@ -70,8 +56,6 @@ import {
 
 const SHOWN_STEPS = 5;
 const SHOWN_RUNS = 6;
-/** The ready-made routine that asks for the first goals once a day while there are none. */
-const MORNING_BRIEF = "core/morning-brief";
 
 /**
  * "When this, do that", drawn as the flow it is: what starts it at the top, then each step in
@@ -137,23 +121,10 @@ function Sentence({ a }: { a: AutomationDto }) {
 }
 
 /**
- * The words under "Its chat": true to what the routine will post. Waiting for a main agent in a
- * space with none (`noMainAgent`), for an agent in place of the gone one (`agentGone`), for its
- * agent to lead (`waitsForLead`: the agent's name), or for goals, it posts nothing. On with no
- * chat yet (a run that only checks opens none): the first run that does something opens it.
+ * The words under "Its chat": true to what the routine will post. On with no chat yet (a run that
+ * only checks opens none): the first run that does something opens it.
  */
-export function chatRowWords(f: {
-  thread: boolean;
-  enabled: boolean;
-  waitsForGoals: boolean;
-  waitsForLead?: string | null;
-  agentGone?: boolean;
-  noMainAgent?: boolean;
-}): string {
-  if (f.noMainAgent) return "Runs post here once the space has a main agent.";
-  if (f.agentGone) return "Runs post here once you choose an agent for it.";
-  if (f.waitsForLead) return `Runs post here once ${f.waitsForLead} can lead.`;
-  if (f.waitsForGoals) return "Runs post here once you have goals.";
+export function chatRowWords(f: { thread: boolean; enabled: boolean }): string {
   if (f.thread) return "Each run posts here, and you can answer from there.";
   return f.enabled
     ? "Its first run that starts work will post here."
@@ -174,21 +145,6 @@ export function AutomationDetail() {
   const invalidate = useInvalidateSpace();
   const { toast } = useToast();
   const navigate = useNavigate();
-  const workLoop = automation.data ? readsWorkStatus(automation.data) : false;
-  const goals = useWorkLoopGoals(workLoop);
-  const goalsChat = useGoalsChat(automation.data ?? { nodes: [] });
-  // Only the Work loop's switch-on looks for the brief: the list is read once it is on this page.
-  const gated = automation.data ? needsGoals(automation.data) : false;
-  /** The Work loop waits for goals: its runs say nothing until they are set. */
-  const waitsForGoals = gated && goals.data !== undefined && goals.data.state !== "set";
-  /** The Work loop's agent can't lead, or is gone: no loop starts anything until that is fixed. */
-  const leadGap = useLeadGap(automation.data ?? { nodes: [] });
-  /** From v4 it also wakes no one meanwhile, so its runs say nothing (older copies do post). */
-  const quiet = leadGap !== null && automation.data !== undefined && needsLead(automation.data);
-  const waitsForLead = quiet && leadGap.state === "cannot_lead" ? leadGap.name : null;
-  const agentGone = quiet && leadGap.state === "missing";
-  const noMainAgent = quiet && leadGap.state === "no_main";
-  const all = useAutomations();
 
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -237,54 +193,6 @@ export function AutomationDetail() {
       },
     );
 
-  /**
-   * The words when the Work loop is switched on: without goals it starts nothing, so say so and
-   * offer the chat that sets them; with the Morning brief off, suggest it in one sentence.
-   */
-  const switchedOn = (name: string) => {
-    // A gone agent never gets here: the server refuses to switch on a routine whose agent is gone.
-    // One that asks the main agent is switched on; it starts nothing until the space has one.
-    if (leadGap?.state === "no_main") {
-      toast({
-        title: `${name} is on`,
-        description:
-          "It starts nothing until the space has a main agent. Open an agent and choose Make main agent.",
-        variant: "success",
-        action: { label: "Open agents", onClick: () => void navigate(AGENTS_PATH) },
-      });
-      return;
-    }
-    if (leadGap?.state === "cannot_lead") {
-      // Before goals: without Can lead nothing starts, whatever the goals say.
-      const { agentId, name: lead } = leadGap;
-      toast({
-        title: `${name} is on`,
-        description: `It starts nothing until ${lead} can lead. Switch on Can lead in ${lead}'s settings.`,
-        variant: "success",
-        action: { label: "Open settings", onClick: () => void navigate(leadSettingsPath(agentId)) },
-      });
-      return;
-    }
-    const noGoals = waitsForGoals;
-    const brief = (all.data ?? []).find((x) => x.source?.key === MORNING_BRIEF);
-    const said = noGoals
-      ? `It starts nothing until you set goals with ${goalsChat.name}.`
-      : "It will report in your chats.";
-    const why = noGoals ? "it asks for goals each morning" : "it sums up the board each morning";
-    const suggest =
-      !gated || !all.data || brief?.enabled
-        ? ""
-        : ` ${brief ? "Switch on" : "Add"} the Morning brief too: ${why}.`;
-    toast({
-      title: `${name} is on`,
-      description: `${said}${suggest}`,
-      variant: "success",
-      ...(noGoals && goalsChat.available
-        ? { action: { label: "Set goals", onClick: () => goalsChat.open(FIRST_GOALS_DRAFT) } }
-        : {}),
-    });
-  };
-
   const toggle = (enabled: boolean) => {
     if (!a) return;
     setSwitchTo(enabled);
@@ -292,7 +200,15 @@ export function AutomationDetail() {
       { id: a.id, patch: { enabled } },
       {
         onSuccess: () =>
-          enabled ? switchedOn(a.name) : toast({ title: `${a.name} is off`, variant: "success" }),
+          toast(
+            enabled
+              ? {
+                  title: `${a.name} is on`,
+                  description: "It will report in your chats.",
+                  variant: "success",
+                }
+              : { title: `${a.name} is off`, variant: "success" },
+          ),
         onError: (err) => {
           const first = refusedIssues(err)?.find((i) => i.severity === "error");
           toast({
@@ -482,9 +398,6 @@ export function AutomationDetail() {
               ) : null}
             </div>
 
-            {workLoop ? <WorkLoopLead a={auto} /> : null}
-            {workLoop ? <WorkLoopGoals a={auto} goals={goals} /> : null}
-
             <RowGroup title="State">
               <FormField
                 layout="row"
@@ -516,13 +429,13 @@ export function AutomationDetail() {
                   to={`/chat/${thread.id}`}
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={chatRowWords({ thread: true, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone, noMainAgent })}
+                  description={chatRowWords({ thread: true, enabled: auto.enabled })}
                 />
               ) : (
                 <NavRow
                   icon={<Icon icon={ChatCircleIcon} />}
                   label="Its chat"
-                  description={chatRowWords({ thread: false, enabled: auto.enabled, waitsForGoals, waitsForLead, agentGone, noMainAgent })}
+                  description={chatRowWords({ thread: false, enabled: auto.enabled })}
                 />
               )}
               {auto.source ? (

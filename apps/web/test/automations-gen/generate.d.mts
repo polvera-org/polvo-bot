@@ -7,7 +7,6 @@ export const FIXTURE_FILES: { catalog: string; bundled: string; golden: string }
 export interface FixturePackages {
   kernel: unknown;
   automations: unknown;
-  workStatus: unknown;
   bundles: unknown;
   research: unknown;
   slack: unknown;
