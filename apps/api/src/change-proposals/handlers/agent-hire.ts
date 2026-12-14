@@ -126,8 +126,8 @@ export function agentHireHandler(deps: AgentHireHandlerDeps): ChangeProposalHand
           throw invalid(`There is no skill with the id ${id}. List the space's skills and use their ids.`);
       await checkLimits(space, payload);
     },
-    async readTarget() {
-      return null;
+    readTarget() {
+      return Promise.resolve(null);
     },
     async describe(space, proposal) {
       const p = changeProposalPayloads.agent_hire.parse(proposal.payload);
@@ -150,8 +150,10 @@ export function agentHireHandler(deps: AgentHireHandlerDeps): ChangeProposalHand
         ...(hired && !hired.deletedAt ? { agentName: hired.name } : {}),
       };
     },
-    async asks(_space, { payload }) {
-      return `Approving creates the agent ${payload.name}, on the proposing lead's team. It starts with autonomy off and no logins or folders: add those yourself.`;
+    asks(_space, { payload }) {
+      return Promise.resolve(
+        `Approving creates the agent ${payload.name}, on the proposing lead's team. It starts with autonomy off and no logins or folders: add those yourself.`,
+      );
     },
     async apply(space, _targetId, payload, by) {
       // Never from the payload: whatever the draft held, a hire starts without these.

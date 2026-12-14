@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { sha256Hex } from "@polvo/base/node";
 import {
   getAgent,
   getThread,
@@ -43,7 +43,7 @@ export function hireHash(payload: unknown): string {
               .map(([k, x]) => [k, canon(x)]),
           )
         : v;
-  return createHash("sha256").update(JSON.stringify(canon(payload))).digest("hex");
+  return sha256Hex(JSON.stringify(canon(payload)));
 }
 
 export function proposalDecisions(

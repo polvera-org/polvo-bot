@@ -248,7 +248,7 @@ it.skipIf(!(await dbReachable()))(
         // What the lead drafted and the owner did not touch stays.
         harness: "fake",
         model: "fake-fast",
-        gap: before.payload.gap,
+        gap: (before.payload as { gap: string }).gap,
       });
       expect(edited.currentHash).not.toBe(before.currentHash);
       expect(edited.baseHash).toBe(edited.currentHash);
