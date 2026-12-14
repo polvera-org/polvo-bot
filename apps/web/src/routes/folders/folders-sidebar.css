@@ -1,0 +1,71 @@
+/* The Folders sidebar (FoldersSidebar.tsx) under the sidebar's band, laid out like the chat list
+   (layout.css .roster__scroll): the same inset around the rows, the same small mono title with
+   the rows' own indent, the kit's small icon buttons. Tokens only. */
+
+.folders-side {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.folders-home--phone {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+.folders-home--phone > .folders-side {
+  padding-top: var(--polvo-top-edge, 0);
+}
+.folders-side__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--polvo-space-1);
+  min-height: 44px;
+  padding: var(--polvo-space-1) var(--polvo-space-2) var(--polvo-space-1) var(--polvo-space-3);
+}
+.folders-side__title {
+  margin: 0;
+  font-weight: var(--polvo-label-weight);
+}
+.folders-side__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+}
+.folders-side__scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--polvo-space-2);
+  min-height: 0;
+  padding: var(--polvo-space-2);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.folders-side__empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--polvo-space-3);
+  padding: var(--polvo-space-3);
+}
+.folders-side__empty-text {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+
+.folders-tree {
+  min-width: 0;
+}
+/* a deleted file is struck through, an ignored one is dim; both still say so in words */
+.folders-tree__name--deleted {
+  text-decoration: line-through;
+}
+.folders-tree__name--ignored {
+  color: var(--polvo-text-subtle);
+}
