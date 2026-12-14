@@ -39,11 +39,19 @@ describe("places", () => {
     expect(placeOf("/nope")).toBeNull();
   });
 
-  it("only the four root screens carry the dock on a phone", () => {
-    for (const p of ["/", "/automations", "/pages", "/settings", "/settings/"])
+  it("a root screen is a place's own page: the strip is the way across, so no back arrow", () => {
+    for (const p of [
+      "/",
+      "/office",
+      "/review",
+      "/automations",
+      "/pages",
+      "/folders",
+      "/settings",
+      "/settings/",
+    ])
       expect(isRoot(p)).toBe(true);
-    // Home is on the strip only, so the office keeps its back arrow on a phone.
-    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new", "/office"])
+    for (const p of ["/chat/abc", "/settings/general", "/agents", "/automations/new", "/folders/x"])
       expect(isRoot(p)).toBe(false);
   });
 
@@ -117,15 +125,19 @@ describe("shell: the strip of places", () => {
     expect(document.activeElement).toBe(links[0]);
   });
 
-  it("on a phone, the root screens carry the dock of five, without Home", async () => {
+  it("on a phone there is no dock: the places are in the drawer, Home and Folders too", async () => {
+    const user = userEvent.setup();
     renderApp("/", { ...polvera, viewport: "phone" });
+    await h1();
+    expect(screen.queryByRole("navigation", { name: "Main" })).toBeNull();
+    await user.click((await screen.findAllByRole("button", { name: /^Open navigation/ }))[0]!);
     const nav = await dock();
     expect(
       within(nav)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/", "/review", "/automations", "/pages", "/settings"]);
-    expect(nav).toHaveClass("polvo-dock");
+    ).toEqual(["/office", "/", "/review", "/automations", "/pages", "/folders", "/settings"]);
+    expect(nav).not.toHaveClass("polvo-dock");
   });
 
   it("keeps Settings current on the screens tucked into it", async () => {
@@ -145,7 +157,7 @@ describe("shell: the strip of places", () => {
     ).toBeInTheDocument();
   });
 
-  it("on a phone, a screen with no dock still says so, on its back arrow", async () => {
+  it("on a phone, a deep screen says what waits, on its back arrow", async () => {
     renderApp("/settings/general", { ...polvera, resume: false, viewport: "phone" });
     expect(await h1()).toHaveTextContent("General");
     const count = await screen.findByTestId("back-waiting");
@@ -155,14 +167,14 @@ describe("shell: the strip of places", () => {
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   });
 
-  it("on a phone, Folders is not on the dock, so its list and its files carry a back arrow", async () => {
+  it("on a phone, Folders is reachable from the drawer", async () => {
     const user = userEvent.setup();
-    renderApp("/folders", { ...polvera, viewport: "phone" });
-    const back = await screen.findByRole("button", { name: "Back" });
-    expect(screen.getByRole("heading", { name: "Folders" })).toBeInTheDocument();
-    // Back from a fresh visit goes to Settings, where the Folders row lives.
-    await user.click(back);
-    expect(await h1()).toHaveTextContent("Settings");
+    const { router } = renderApp("/", { ...polvera, viewport: "phone" });
+    await h1();
+    await user.click((await screen.findAllByRole("button", { name: /^Open navigation/ }))[0]!);
+    await user.click(within(await dock()).getByRole("link", { name: "Folders" }));
+    await waitFor(() => expect(path(router)).toBe("/folders"));
+    expect(await screen.findByRole("heading", { name: "Folders" })).toBeInTheDocument();
   });
 
   it("on a phone, a folder's file screen has a back arrow to the Folders list", async () => {
@@ -320,7 +332,9 @@ describe("shell: the chat list", () => {
   it("switching space starts from that space's chat list", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/settings", polvera);
-    await user.click(await within(await settingsSide()).findByRole("button", { name: /Space: polvera/ }));
+    await user.click(
+      await within(await settingsSide()).findByRole("button", { name: /Space: polvera/ }),
+    );
     await user.click(await screen.findByRole("menuitem", { name: "COBU" }));
     expect(path(router)).toBe("/");
     expect(
@@ -348,7 +362,12 @@ describe("shell: Settings leads to everything tucked away", () => {
       );
       for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
     }
-    expect(SETTINGS_GROUPS.map((g) => g.title)).toEqual(["Basics", "Your team", "Connections", "More"]);
+    expect(SETTINGS_GROUPS.map((g) => g.title)).toEqual([
+      "Basics",
+      "Your team",
+      "Connections",
+      "More",
+    ]);
     // The owner on top, and (the demo has three spaces) the current space under them.
     const you = within(stage).getByRole("region", { name: "You" });
     expect(within(you).getAllByRole("link")[0]).toHaveAttribute("href", "/settings/account");
@@ -458,17 +477,15 @@ describe("shell: phone or wider", () => {
     expect(path(phone.router)).toBe("/skills/new");
   });
 
-  it("marks the frame for CSS: home, root, and screens that want the whole tablet", async () => {
+  it("marks the frame for CSS: home, and screens that want the whole tablet", async () => {
     const { container, router } = renderApp("/", polvera);
     await h1();
     const shell = () => container.querySelector(".shell")!;
-    expect(shell()).toHaveClass("shell--home", "shell--root");
+    expect(shell()).toHaveClass("shell--home");
     await router.navigate("/settings");
     await waitFor(() => expect(shell()).not.toHaveClass("shell--home"));
-    expect(shell()).toHaveClass("shell--root");
     await router.navigate("/team");
     await waitFor(() => expect(shell()).toHaveClass("shell--focus"));
-    expect(shell()).not.toHaveClass("shell--root");
     await router.navigate("/skills");
     await waitFor(() => expect(shell()).not.toHaveClass("shell--focus"));
   });

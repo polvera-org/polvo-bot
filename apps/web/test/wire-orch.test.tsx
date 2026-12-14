@@ -29,7 +29,7 @@ import {
   type RunDto,
 } from "../src/api";
 import { createQueryClient } from "../src/api/queryClient";
-import { MainDock } from "../src/layout/MainDock";
+import { PlaceStrip } from "../src/layout/MainDock";
 import { refusalWords } from "../src/lib/children";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { CHILD, REVIEW } from "../src/mock/fixtures/orchestration";
@@ -820,9 +820,9 @@ describe("the review queue on the real API", () => {
     expect(screen.getByText(/request for your OK/)).toBeInTheDocument();
   });
 
-  it("the dock's badge is the server's count", async () => {
+  it("the strip's badge is the server's count", async () => {
     reviewApi();
-    mount(<MainDock />);
+    mount(<PlaceStrip />);
     const dock = await screen.findByRole("navigation");
     await waitFor(() =>
       expect(within(dock).getByRole("link", { name: /Review/ })).toHaveTextContent("4"),

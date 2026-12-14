@@ -1,5 +1,5 @@
 // The app's places in the owner's order: the pure merge of stored and default order, Settings
-// pinned last, the same order on the strip and the phone dock, a keyboard reorder that saves, and
+// pinned last, the same order on the strip and the phone drawer's strip, a keyboard reorder that saves, and
 // the strip's arrow keys when nothing is lifted.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -59,10 +59,10 @@ describe("orderPlaces", () => {
 describe("storedAfterMove", () => {
   it("gives the moved places the seats the shown ones held, and never stores Settings", () => {
     const full = orderPlaces([]);
-    const dock = full.filter((p) => !p.wideOnly).map((p) => p.id);
-    // On the phone Home is off the dock: it keeps its seat when the dock is reordered.
+    const shown = full.filter((p) => p.id !== "overview" && p.id !== "folders").map((p) => p.id);
+    // A place that is not among the shown ones keeps its seat when the others are reordered.
     expect(
-      storedAfterMove(full, dock, ["pages", "review", "chats", "automations", "settings"]),
+      storedAfterMove(full, shown, ["pages", "review", "chats", "automations", "settings"]),
     ).toEqual(["overview", "pages", "review", "chats", "automations", "folders"]);
   });
 });
@@ -85,7 +85,15 @@ describe("the strip", () => {
     mountApp("/office");
     const nav = await strip();
     await waitFor(() =>
-      expect(names(nav)).toEqual(["pages", "review", "overview", "chats", "automations", "folders", "settings"]),
+      expect(names(nav)).toEqual([
+        "pages",
+        "review",
+        "overview",
+        "chats",
+        "automations",
+        "folders",
+        "settings",
+      ]),
     );
   });
 
@@ -94,12 +102,28 @@ describe("the strip", () => {
     renderApp("/review", { spaceId: SPACE.polvera, resume: false });
     const nav = await strip();
     await waitFor(() =>
-      expect(names(nav)).toEqual(["overview", "chats", "review", "automations", "pages", "folders", "settings"]),
+      expect(names(nav)).toEqual([
+        "overview",
+        "chats",
+        "review",
+        "automations",
+        "pages",
+        "folders",
+        "settings",
+      ]),
     );
     nav.getByRole("link", { name: /^Review/ }).focus();
     await user.keyboard(" {ArrowUp}{ArrowUp} ");
     await waitFor(() =>
-      expect(names(nav)).toEqual(["review", "overview", "chats", "automations", "pages", "folders", "settings"]),
+      expect(names(nav)).toEqual([
+        "review",
+        "overview",
+        "chats",
+        "automations",
+        "pages",
+        "folders",
+        "settings",
+      ]),
     );
     expect(nav.getByRole("link", { name: /^Review/ })).toHaveFocus();
     // Settings ignores Space
@@ -120,20 +144,36 @@ describe("the strip", () => {
   });
 });
 
-describe("the phone dock", () => {
-  it("shows the stored order without Home", async () => {
+describe("the drawer strip", () => {
+  it("shows every place in the stored order, Settings last, and reorders", async () => {
     const user = userEvent.setup();
     renderApp("/", { spaceId: SPACE.polvera, resume: false, viewport: "phone" });
-    const dock = within(await screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 }));
-    const labels = () => dock.getAllByRole("link").map((a) => a.querySelector(".polvo-dock__label")?.textContent);
+    await user.click((await screen.findAllByRole("button", { name: /^Open navigation/ }))[0]!);
+    const nav = within(await screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 }));
+    const places = () => nav.getAllByRole("link").map((a) => a.getAttribute("data-place"));
     await waitFor(() =>
-      expect(labels()).toEqual(["Chats", "Review", "Automations", "Pages", "Settings"]),
+      expect(places()).toEqual([
+        "overview",
+        "chats",
+        "review",
+        "automations",
+        "pages",
+        "folders",
+        "settings",
+      ]),
     );
-    expect(labels()).not.toContain("Folders");
-    dock.getByRole("link", { name: /^Pages/ }).focus();
-    await user.keyboard(" {ArrowLeft} ");
+    nav.getByRole("link", { name: /^Pages/ }).focus();
+    await user.keyboard(" {ArrowUp} ");
     await waitFor(() =>
-      expect(labels()).toEqual(["Chats", "Review", "Pages", "Automations", "Settings"]),
+      expect(places()).toEqual([
+        "overview",
+        "chats",
+        "review",
+        "pages",
+        "automations",
+        "folders",
+        "settings",
+      ]),
     );
   });
 });

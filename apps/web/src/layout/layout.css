@@ -39,9 +39,9 @@ a.link {
   text-underline-offset: 2px;
 }
 
-/* ---- frame: strip + chat list + stage, or stage + dock (docs/design/ux.md, "Layouts") ----
+/* ---- frame: strip + chat list + stage, or stage alone on a phone (docs/design/ux.md, "Layouts") ----
    Breakpoints (the same numbers are in src/lib/viewport.ts):
-     phone   < 768        one pane at a time, the dock under the root screens
+     phone   < 768        one pane at a time; the strip is in the navigation drawer (NavDrawer)
      tablet  768 – 1099   strip 56px + list 304px + stage
      desktop >= 1100      strip 56px + list 320px + stage
    From 768px the list's width can be dragged (`SidebarHandle`): the shell then sets
@@ -80,10 +80,6 @@ a.link {
   /* above the chat list, so a place's name can be printed over it */
   position: relative;
   z-index: 2;
-}
-.shell__dock {
-  grid-area: dock;
-  min-width: 0;
 }
 .shell__stage {
   grid-area: stage;
@@ -163,21 +159,14 @@ a.link {
   }
 }
 
-/* phone: the chat list is the home screen; the dock shows on the four roots only */
+/* phone: the chat list is the home screen; the places are in the drawer */
 @media (max-width: 767px) {
   .shell {
     grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr);
   }
-  .shell__roster,
-  .shell__dock {
+  .shell__roster {
     display: none;
     border-right: none;
-  }
-  .shell--root {
-    grid-template: "stage" minmax(0, 1fr) "dock" auto / minmax(0, 1fr);
-  }
-  .shell--root > .shell__dock {
-    display: block;
   }
   .shell--home > .shell__roster {
     grid-area: stage;
@@ -209,9 +198,6 @@ a.link {
 @media (max-width: 767px) {
   .shell--call-top {
     grid-template: "call" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
-  }
-  .shell--call-top.shell--root {
-    grid-template: "call" auto "stage" minmax(0, 1fr) "dock" auto / minmax(0, 1fr);
   }
 }
 
@@ -472,7 +458,7 @@ a.link {
   right: 5px;
   pointer-events: none;
 }
-/* Review's count, lime like the dock's, held on the paper by its rim */
+/* Review's count, lime (your turn), held on the paper by its rim */
 .strip__badge {
   position: absolute;
   top: -2px;
@@ -510,11 +496,34 @@ a.link {
   visibility: visible;
 }
 
-/* Review's count in the dock is lime (your turn), held on the paper by its rim */
-.dock-item--needs .polvo-count-badge {
-  color: var(--polvo-on-lime);
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
+/* ---- the phone's navigation drawer: the strip beside the place's sidebar ----
+   The panel is the kit's Drawer. Same strip as wide (sunken tone, hairline), items grown to the
+   44px touch target; the sidebar takes the rest and scrolls itself. */
+.nav-drawer {
+  --polvo-focus-offset: 1px;
+}
+.nav-drawer__body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.nav-drawer__strip {
+  flex: none;
+  width: 56px;
+}
+.strip--drawer .strip__item {
+  width: 44px;
+  height: 44px;
+}
+.nav-drawer__side {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* the agents' list and each sidebar's body scroll themselves (polvo-scroll), as beside the page */
+  overflow: hidden;
 }
 
 /* ---- an agent, with a count of its other chats (opened, they are tabs in the top bar) ---- */

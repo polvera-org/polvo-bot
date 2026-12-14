@@ -14,21 +14,20 @@ import { house } from "./glyph";
  * The places of the app (docs/design/ux.md, "Information architecture"). Everything else
  * lives one tap inside one of them. Adding one is a design decision, not a code change: Review
  * (the owner's review queue) was added by the orchestration plan (`web-proto`); Home (the office,
- * where the team is drawn live) heads the strip on wide screens and stays off the phone's dock.
+ * where the team is drawn live) heads the strip, which a phone shows in its navigation drawer.
  */
-export type PlaceId = "overview" | "chats" | "review" | "automations" | "pages" | "folders" | "settings";
+export type PlaceId =
+  "overview" | "chats" | "review" | "automations" | "pages" | "folders" | "settings";
 
 export interface Place {
   id: PlaceId;
   label: string;
-  /** The place's root screen. On a phone, only these show the dock. */
+  /** The place's root screen: it has no back arrow, the strip is the way across. */
   to: string;
   /** A Phosphor glyph, bold unless asked otherwise (`weight="fill"` marks the current place). */
   icon: IconGlyph;
-  /** Pinned to the foot of the strip on wide screens. */
+  /** Pinned to the foot of the strip. */
   foot?: boolean;
-  /** Left out of the phone's dock (five places at most fit there). */
-  wideOnly?: boolean;
 }
 
 export const PLACES: readonly Place[] = [
@@ -37,13 +36,12 @@ export const PLACES: readonly Place[] = [
     label: "Home",
     to: "/office",
     icon: house(HouseIcon),
-    wideOnly: true,
   },
   { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
   { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
-  { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon), wideOnly: true },
+  { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
 
@@ -52,10 +50,7 @@ export const PLACES: readonly Place[] = [
  * it does not name keeps its default place after them; an id that is no place is ignored. A
  * `foot` place (Settings) is always last, wherever the list puts it.
  */
-export function orderPlaces(
-  stored: readonly string[],
-  places: readonly Place[] = PLACES,
-): Place[] {
+export function orderPlaces(stored: readonly string[], places: readonly Place[] = PLACES): Place[] {
   const byId = new Map(places.map((p) => [p.id as string, p]));
   const seen = new Set<string>();
   const first: Place[] = [];
@@ -71,7 +66,7 @@ export function orderPlaces(
 
 /**
  * The list to store after the owner moved places among the ones on screen. `shown` is what the
- * screen draws (the phone's dock leaves Home out), `moved` its new order: they take, in turn, the
+ * screen draws (the strip can show fewer than all), `moved` its new order: they take, in turn, the
  * seats the shown places held in the full order, so a place that is not on this screen keeps its
  * seat. Settings is never stored.
  */
@@ -86,9 +81,6 @@ export function storedAfterMove(
     .map((p) => (seats.has(p.id) ? (queue.shift() ?? p.id) : p.id))
     .filter((id) => !PLACES.find((p) => p.id === id)?.foot) as NavSectionId[];
 }
-
-/** The places on the phone's bottom dock. */
-export const DOCK_PLACES: readonly Place[] = PLACES.filter((p) => !p.wideOnly);
 
 /** First path segments that belong to each place. Agent setup and add-ons are tucked into Settings. */
 const SEGMENTS: Record<string, PlaceId> = {
@@ -115,10 +107,10 @@ export function placeOf(pathname: string): PlaceId | null {
   return SEGMENTS[clean(pathname).split("/")[1] ?? ""] ?? null;
 }
 
-/** True on the root screens: the ones that carry the dock on a phone. */
+/** True on a place's root screen (its `to`): no back arrow, the strip is the way across. */
 export function isRoot(pathname: string): boolean {
   const path = clean(pathname);
-  return DOCK_PLACES.some((p) => p.to === path);
+  return PLACES.some((p) => p.to === path);
 }
 
 /**
@@ -152,7 +144,7 @@ export function areaOf(pathname: string): CallScreenArea {
 }
 
 /**
- * Each area's plain name, the words the strip, the dock and Settings use for it: the page's name
+ * Each area's plain name, the words the strip and Settings use for it: the page's name
  * in a screen report when the screen on show gave none.
  */
 export const AREA_NAMES: Record<CallScreenArea, string> = {

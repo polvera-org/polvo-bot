@@ -12,8 +12,8 @@ import { BarSlot } from "./barSlot";
 import { CallBar, useCallBarShown } from "./CallBar";
 import { JumpSheet } from "./JumpSheet";
 import { LiveCallProvider } from "./LiveCall";
-import { MainDock, PlaceStrip } from "./MainDock";
-import { isRoot } from "./places";
+import { PlaceStrip } from "./MainDock";
+import { MenuButton, NavDrawer, NavDrawerProvider, useNavDrawerControl } from "./NavDrawer";
 import { Roster } from "./Roster";
 import { ScreenReport } from "./ScreenReport";
 import { SidebarHandle } from "./SidebarHandle";
@@ -39,8 +39,8 @@ const wantsFocus = (handle: unknown): boolean =>
 /**
  * The app frame: a strip of the places on the far left, the chat list, and whatever you opened
  * (docs/design/ux.md, "Roster + stage"), under a bar with the open chats as tabs
- * (docs/plans/chat-shell.design.md). On a phone the places are a dock at the bottom of the root
- * screens instead, and there is no tab bar: a chat's own header lists the open chats.
+ * (docs/plans/chat-shell.design.md). On a phone the strip and the place's sidebar are a drawer the
+ * hamburger opens (`NavDrawer`), and there is no tab bar: a chat's own header lists the open chats.
  *
  * Which pane shows at which width is CSS only (`layout.css`): both are always rendered, so the
  * list keeps its scroll position and its live states while you are somewhere else.
@@ -123,6 +123,7 @@ function Frame() {
     focus,
   );
   useRecordNav();
+  const nav = useNavDrawerControl(phone);
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
@@ -143,7 +144,6 @@ function Frame() {
   const cls = [
     "shell",
     pathname === "/" && "shell--home",
-    isRoot(pathname) && "shell--root",
     focus && "shell--focus",
     callOnTop && "shell--call-top",
     resizing && "shell--resizing",
@@ -153,49 +153,55 @@ function Frame() {
   const newAgent = () => void navigate("/agents/new");
 
   return (
-    <div ref={frameRef} className={cls} style={frameStyle}>
-      {callOnTop ? <CallBar place="top" /> : null}
-      <aside className="shell__roster" aria-label={label}>
-        <header className="roster__bar">
-          <SpaceSwitcher />
-          <IconButton
-            className="on-band"
-            icon={<Icon icon={MagnifyingGlassIcon} />}
-            aria-label="Search"
-            onClick={() => setJumpAt(pathname)}
-          />
-          {phone || sidebar ? null : (
+    <NavDrawerProvider control={nav.control}>
+      <div ref={frameRef} className={cls} style={frameStyle}>
+        {callOnTop ? <CallBar place="top" /> : null}
+        <aside className="shell__roster" aria-label={label}>
+          <header className="roster__bar">
+            {phone ? <MenuButton /> : null}
+            <SpaceSwitcher />
             <IconButton
               className="on-band"
-              icon={<Icon icon={PlusIcon} />}
-              aria-label="New agent"
-              onClick={newAgent}
+              icon={<Icon icon={MagnifyingGlassIcon} />}
+              aria-label="Search"
+              onClick={() => setJumpAt(pathname)}
             />
-          )}
-        </header>
-        {calling && !callOnTop ? <CallBar place="side" /> : null}
-        {body}
-        <div className="roster__scroll polvo-scroll" hidden={sidebar !== null}>
-          <Roster />
-        </div>
-        {phone ? (
-          <div className="roster__fab">
-            <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
+            {phone || sidebar ? null : (
+              <IconButton
+                className="on-band"
+                icon={<Icon icon={PlusIcon} />}
+                aria-label="New agent"
+                onClick={newAgent}
+              />
+            )}
+          </header>
+          {calling && !callOnTop ? <CallBar place="side" /> : null}
+          {body}
+          <div className="roster__scroll polvo-scroll" hidden={sidebar !== null}>
+            <Roster />
           </div>
+          {phone ? (
+            <div className="roster__fab">
+              <Fab icon={<Icon icon={PlusIcon} />} label="New agent" onClick={newAgent} />
+            </div>
+          ) : null}
+          {handle}
+        </aside>
+        {phone ? null : <PlaceStrip className="shell__strip" />}
+        {phone ? null : <TopBar contextRef={setBarSlot} />}
+        {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
+        <main className="shell__stage" id="shell-stage" tabIndex={-1}>
+          <BarSlot.Provider value={phone ? null : barSlot}>
+            <SidebarRoot.Provider value={sidebarRoot}>
+              <Outlet />
+            </SidebarRoot.Provider>
+          </BarSlot.Provider>
+        </main>
+        <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
+        {nav.control?.isOpen ? (
+          <NavDrawer control={nav.control} onClose={nav.close} onGo={nav.go} />
         ) : null}
-        {handle}
-      </aside>
-      {phone ? <MainDock className="shell__dock" /> : <PlaceStrip className="shell__strip" />}
-      {phone ? null : <TopBar contextRef={setBarSlot} />}
-      {/* Focusable from code only: where focus goes when what held it is gone (the call bar). */}
-      <main className="shell__stage" id="shell-stage" tabIndex={-1}>
-        <BarSlot.Provider value={phone ? null : barSlot}>
-          <SidebarRoot.Provider value={sidebarRoot}>
-            <Outlet />
-          </SidebarRoot.Provider>
-        </BarSlot.Provider>
-      </main>
-      <JumpSheet open={jumping} onClose={() => setJumpAt(null)} />
-    </div>
+      </div>
+    </NavDrawerProvider>
   );
 }
