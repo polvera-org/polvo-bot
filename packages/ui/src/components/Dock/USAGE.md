@@ -28,6 +28,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `badge`      | `number`          | `0`      | things waiting here; 0 hides it           |
 | `badgeLabel` | `string`          | -        | what the badge counts, for screen readers |
 | `className`  | `string`          | -        | `ref` forwarded to the link               |
+| `bare`       | `boolean`         | `false`  | no `<li>` of its own: a parent (such as `Reorderable itemAs="li" itemClassName="polvo-dock__cell"`) wraps it |
 
 ## Examples
 

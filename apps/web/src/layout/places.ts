@@ -4,7 +4,7 @@ import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
-import type { CallScreenArea } from "@polvo/shared";
+import type { CallScreenArea, NavSectionId } from "@polvo/shared";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
@@ -44,6 +44,46 @@ export const PLACES: readonly Place[] = [
   { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
+
+/**
+ * The places in the owner's order. `stored` is `section_order`: ids first, in that order; a place
+ * it does not name keeps its default place after them; an id that is no place is ignored. A
+ * `foot` place (Settings) is always last, wherever the list puts it.
+ */
+export function orderPlaces(
+  stored: readonly string[],
+  places: readonly Place[] = PLACES,
+): Place[] {
+  const byId = new Map(places.map((p) => [p.id as string, p]));
+  const seen = new Set<string>();
+  const first: Place[] = [];
+  for (const id of stored) {
+    const place = byId.get(id);
+    if (!place || place.foot || seen.has(id)) continue;
+    seen.add(id);
+    first.push(place);
+  }
+  const rest = places.filter((p) => !p.foot && !seen.has(p.id));
+  return [...first, ...rest, ...places.filter((p) => p.foot)];
+}
+
+/**
+ * The list to store after the owner moved places among the ones on screen. `shown` is what the
+ * screen draws (the phone's dock leaves Home out), `moved` its new order: they take, in turn, the
+ * seats the shown places held in the full order, so a place that is not on this screen keeps its
+ * seat. Settings is never stored.
+ */
+export function storedAfterMove(
+  full: readonly Place[],
+  shown: readonly string[],
+  moved: readonly string[],
+): NavSectionId[] {
+  const seats = new Set(shown);
+  const queue = [...moved];
+  return full
+    .map((p) => (seats.has(p.id) ? (queue.shift() ?? p.id) : p.id))
+    .filter((id) => !PLACES.find((p) => p.id === id)?.foot) as NavSectionId[];
+}
 
 /** The places on the phone's bottom dock. */
 export const DOCK_PLACES: readonly Place[] = PLACES.filter((p) => !p.wideOnly);

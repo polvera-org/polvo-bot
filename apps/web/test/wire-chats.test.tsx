@@ -257,6 +257,19 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
   return stubApi((c) => {
     const own = extra(c);
     if (own) return own;
+    // the sidebar's order and fold prefs: nothing stored, and a save is accepted as sent
+    if (c.path === "/api/me/nav-prefs") {
+      const saved: Record<string, unknown> = c.method === "PUT" ? (c.body as Record<string, unknown>) : {};
+      return {
+        body: {
+          sectionOrder: [],
+          agentOrder: [],
+          agentOpen: [],
+          updatedAt: null,
+          ...saved,
+        },
+      };
+    }
     if (c.path === "/api/threads")
       return {
         body: {
@@ -277,27 +290,18 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
 }
 
 describe("the sidebar on the real API", () => {
-  it("has no folded list; each agent row shows how many other chats it has and opens the main chat", async () => {
+  it("each agent row opens its main chat; the fold offers the other chats and all of them", async () => {
     const u = user();
     sidebarApi();
     const router = mount("/");
     const link = await screen.findByRole("link", { name: /^Zine Editor/ });
-    expect(screen.queryByRole("button", { name: /other chats/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "All chats" })).toBeNull();
+    // no count on the row any more: the fold says it
+    expect(screen.queryByTestId("agent-chat-count")).toBeNull();
     const zine = link.closest<HTMLElement>("[data-testid=roster-agent]")!;
-    // The list carries the newest five; the count is the server's `otherChats`, all seven.
-    expect(within(zine).getByTestId("agent-chat-count")).toHaveTextContent("7 chats");
-    const copy = screen
-      .getByRole("link", { name: /^Copywriter/ })
-      .closest<HTMLElement>("[data-testid=roster-agent]")!;
-    expect(within(copy).getByTestId("agent-chat-count")).toHaveTextContent("1 chat");
-    // jsdom has no layout: assert the structure instead. The count sits in the row's meta slot on
-    // the top line, in flow, so it cannot be drawn over the preview or the unread badge.
-    const count = within(copy).getByTestId("agent-chat-count");
-    const meta = count.closest(".polvo-chat-row__meta")!;
-    expect(meta.parentElement).toHaveClass("polvo-chat-row__top");
-    expect(count.closest(".polvo-chat-row__bottom")).toBeNull();
-    expect(count.closest(".roster-agent")!.querySelector(".roster-agent__count")).toBeNull();
+    await u.click(within(zine).getByRole("button", { name: "Zine Editor: show chats" }));
+    // the main chat, then the five the list carries; the server's `otherChats` is seven
+    expect(within(zine).getAllByTestId("fold-chat")).toHaveLength(6);
+    expect(within(zine).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
 
     await u.click(link);
     expect(router.state.location.pathname).toBe(`/chat/${id(100)}`);

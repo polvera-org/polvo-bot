@@ -42,7 +42,7 @@ import {
 } from "./connection.js";
 import { answerInApp, repostInAppAnswer, type InAppAnswer } from "./questions.js";
 import { githubQueue, type GithubQueueItem } from "./queue.js";
-import { seenOf } from "./review.js";
+import { forgetListEtag, seenOf } from "./review.js";
 import { hasToken, withApi, type PluginDeps, type Scope } from "./scope.js";
 import { dayOf, decodeCursor, encodeCursor, nextMidnight, runDto } from "./store.js";
 import { payloadOf } from "./trigger.js";
@@ -307,6 +307,7 @@ export function createControl(scopes: Map<string, Scope>, deps: Pick<PluginDeps,
       if (pull.state !== "open") return null;
       const now = s.deps.now();
       const pr = await markGhPrRerun(s.space, seenOf(fullName, pull), now);
+      await forgetListEtag(s, fullName, pr);
       return { ...payloadOf(pr, now), event: "new_commit" };
     },
   };

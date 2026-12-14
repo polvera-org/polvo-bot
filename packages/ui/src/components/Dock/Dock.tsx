@@ -47,14 +47,18 @@ export interface DockItemProps {
   /** What the badge counts, for screen readers: "unread". */
   badgeLabel?: string;
   className?: string;
+  /**
+   * Draw the link without its own `<li>`, for a parent that wraps each item itself (a
+   * `Reorderable` with `itemAs="li"` and `itemClassName="polvo-dock__cell"`).
+   */
+  bare?: boolean;
 }
 
 export const DockItem = forwardRef<HTMLAnchorElement, DockItemProps>(function DockItem(
-  { label, icon, href, onClick, current = false, badge = 0, badgeLabel, className },
+  { label, icon, href, onClick, current = false, badge = 0, badgeLabel, className, bare = false },
   ref,
 ) {
-  return (
-    <li className="polvo-dock__cell">
+  const link = (
       <a
         ref={ref}
         href={href}
@@ -69,6 +73,6 @@ export const DockItem = forwardRef<HTMLAnchorElement, DockItemProps>(function Do
         </span>
         <span className="polvo-dock__label">{label}</span>
       </a>
-    </li>
   );
+  return bare ? link : <li className="polvo-dock__cell">{link}</li>;
 });

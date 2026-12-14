@@ -1,6 +1,15 @@
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { AgentAvatar, CountBadge, Icon, TypingDots, WindowTab, WindowTabs } from "@polvo/ui";
+import {
+  AgentAvatar,
+  CountBadge,
+  Icon,
+  Reorderable,
+  TypingDots,
+  WindowTab,
+  WindowTabs,
+} from "@polvo/ui";
+import { useEffect, useRef } from "react";
 
 import { RoutineMark } from "../components/RoutineMark";
 import { useOpenChats, type OpenChat } from "./useTabThreads";
@@ -41,32 +50,58 @@ export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean 
   }
 }
 
-/** The open chats as window tabs: one per chat, any agent, in the order they were opened. */
+/**
+ * The open chats as window tabs: one per chat, any agent, in the order the owner left them (a new
+ * tab opens at the end). Dragging a tab, or Space then the arrows on it, changes the place.
+ */
 export function TabStrip() {
-  const { chats, active, select, close } = useOpenChats();
+  const { chats, active, select, close, reorder } = useOpenChats();
   const anySelected = chats.some((c) => c.id === active);
+  const strip = useRef<HTMLDivElement>(null);
+  // The selected tab stays in view as tabs load, move and the strip is sized (it is laid out
+  // after the first render, so one scroll at mount can land on nothing).
+  const order = chats.map((c) => c.id).join(",");
+  useEffect(() => {
+    const node = strip.current;
+    if (!node) return;
+    const show = () =>
+      node
+        .querySelector<HTMLElement>('[aria-selected="true"]')
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(show);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [order, active]);
   return (
-    <WindowTabs aria-label="Open chats" className="shell-tabs">
-      {chats.map((chat, i) => {
-        const selected = chat.id === active;
-        return (
-          <WindowTab
-            key={chat.id}
-            selected={selected}
-            tabStop={!anySelected && i === 0}
-            media={<TabMedia chat={chat} />}
-            label={chat.label}
-            detail={chat.detail ?? undefined}
-            mark={<TabMark chat={chat} selected={selected} />}
-            accessibleName={chat.spoken}
-            controls="shell-stage"
-            onSelect={() => select(chat.id)}
-            onClose={() => close(chat.id)}
-            closeLabel={`Close the tab "${chat.title}"`}
-            closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
-          />
-        );
-      })}
+    <WindowTabs ref={strip} aria-label="Open chats" className="shell-tabs">
+      <Reorderable
+        axis="horizontal"
+        items={chats.map((c) => ({ id: c.id, label: c.title }))}
+        itemClassName="shell-tabs__item"
+        onReorder={reorder}
+        renderItem={({ id }) => {
+          const chat = chats.find((c) => c.id === id)!;
+          const selected = chat.id === active;
+          return (
+            <WindowTab
+              selected={selected}
+              tabStop={!anySelected && chats[0]?.id === chat.id}
+              media={<TabMedia chat={chat} />}
+              label={chat.label}
+              detail={chat.detail ?? undefined}
+              mark={<TabMark chat={chat} selected={selected} />}
+              accessibleName={chat.spoken}
+              controls="shell-stage"
+              onSelect={() => select(chat.id)}
+              onClose={() => close(chat.id)}
+              closeLabel={`Close the tab "${chat.title}"`}
+              closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
+            />
+          );
+        }}
+      />
     </WindowTabs>
   );
 }

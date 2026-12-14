@@ -17,7 +17,8 @@
 // up to date) or conflicts with it fires `base_sync` instead of the review, once per head and base;
 // once that sync has ended without moving the head, the head gets its review. A head whose review
 // was skipped for a reason that passes by itself (`REVIEW_RETRIES`) fires again once it has passed,
-// under a key of its own (`retryKey`): once per skip and day. With `onlyLabel` (#235), a PR without
+// under a key of its own (`retryKey`): once per skip and day; so does a fix or sync of the head skipped
+// for a busy branch or the daily cap (`FIX_RETRIES`, #542), once the branch is free or the day turned. With `onlyLabel` (#235), a PR without
 // that label fires nothing and its CI and threads are not read; labelled later, its current head
 // fires on the next poll (the list's ETag changes with a label). Polling only.
 import {
@@ -51,7 +52,9 @@ import { answersWaitForCi, pausedWork } from "./ci-pause.js";
 import { ciBackoff, ciOfHead, CI_REVIEW_WAIT_MS, CI_UNREADABLE_RETRY_MS, unreadToStore, type CiState } from "./ci.js";
 import { mayRerunCi, storedScopes } from "./connection.js";
 import { dueAnswers, readAnswers } from "./questions.js";
-import { dayOf, nextMidnight, skippedAt } from "./store.js";
+import { busyReason, sayFree } from "./busy.js";
+import { markSwept, sweepDue } from "./sweep.js";
+import { dayOf, isBusySkip, nextMidnight, skippedAt } from "./store.js";
 import { readFailed } from "./reads.js";
 import { cleanReviewOf, sayReady } from "./ready.js";
 import { landedHead, seenOf } from "./review.js";
@@ -112,10 +115,13 @@ async function dropCaches(s: Scope, repo: string, closed: number[]): Promise<voi
 async function refresh(s: Scope, repo: string): Promise<{ etag: string | null } | null> {
   const row = await getGhRepo(s.space, repo);
   const fetchedAt = s.deps.now();
-  const answer = await withApi(s, (api) => api.openPulls(repo, row?.etag ?? null));
+  // The first poll after the upgrade reads the list in full whatever the stored ETag says (#542).
+  const sweeping = sweepDue(s, repo);
+  const answer = await withApi(s, (api) => api.openPulls(repo, sweeping ? null : (row?.etag ?? null)));
   if (!answer) return null;
   const now = s.deps.now();
   const { closed, deferred } = await recordGhPoll(s.space, repo, answer.pulls.map((p) => seenOf(repo, p)), now, fetchedAt);
+  if (sweeping) await markSwept(s, repo);
   for (const prNumber of closed) {
     try {
       s.ctx.events.emit("github.pull.closed", { spaceId: s.space.id, repo, prNumber });
@@ -235,6 +241,91 @@ async function retryDue(s: Scope, pr: GhPr, automationId: string, now: Date): Pr
   return now.getTime() >= from.getTime() ? newest : null;
 }
 
+/**
+ * Fix and base-sync skips that pass by themselves (#542), and when the same head may be tried
+ * again: once `busyReason` finds the branch free (`free`: a busy skip, `isBusySkip`), or after the
+ * next local midnight (the daily cap). Asked afresh each tick; the stored reason is never trusted.
+ * The fix of answers is not here: `deferAnswers` fires it again.
+ */
+export const FIX_RETRIES: Readonly<Record<string, "free" | "midnight">> = {
+  stale_head: "free",
+  daily_cap: "midnight",
+};
+
+/** A skip of `FIX_RETRIES`: a busy `stale_head`, or the daily cap. */
+const retryableSkip = (r: GhRun): "free" | "midnight" | null => {
+  const when = r.state === "skipped" && r.reason ? FIX_RETRIES[r.reason] : undefined;
+  if (when === "free") return isBusySkip(r) ? "free" : null;
+  return when ?? null;
+};
+
+/**
+ * The fix or sync a head may be tried again from, or null: this automation's newest fix (or sync)
+ * of the PR's current head is a `FIX_RETRIES` skip whose time has come, and nothing of the PR is
+ * queued or running. A fix only of a review's findings (`minor` set: the `all` and `minor` scopes;
+ * answers and CI have their own way back), with the review it came from. A head that moved since
+ * the skip has its own firing. The busy check reads GitHub, and only once the ledger says so.
+ */
+async function fixRetryDue(
+  s: Scope,
+  pr: GhPr,
+  automationId: string,
+  now: Date,
+  asked: ReadonlySet<string>,
+): Promise<{ kind: "fix" | "sync"; skip: GhRun; key: string } | null> {
+  const runs = await listGhRuns(s.space, { fullName: pr.fullName, prNumber: pr.number, limit: 50 });
+  if (runs.some((r) => r.state === "queued" || r.state === "running")) return null;
+  const mine = (kind: string) => runs.find((r) => r.kind === kind && r.headSha === pr.headSha && r.automationId === automationId);
+  for (const kind of ["fix", "sync"] as const) {
+    const skip = mine(kind);
+    const when = skip ? retryableSkip(skip) : null;
+    if (!skip || !when) continue;
+    if (kind === "fix" && (!skip.reviewRunId || skip.minor <= 0)) continue;
+    if (when === "midnight" && now.getTime() < nextMidnight(skippedAt(skip), s.space.timezone).getTime()) continue;
+    const key = fixRetryKey(pr, skip, dayOf(now, s.space.timezone));
+    if (asked.has(key)) continue;
+    if (when === "free" && (await busyReason(s, { repo: pr.fullName, prNumber: pr.number, headRef: pr.headRef, headSha: pr.headSha }))) continue;
+    return { kind, skip, key };
+  }
+  return null;
+}
+
+/**
+ * The key a skipped fix's or sync's retry fires with: the skip's ledger row, and for the daily cap
+ * the local day too. One retry per skip however often the poll comes round; a retry skipped in
+ * turn writes a new row, which waits for its own reason to pass.
+ */
+const fixRetryKey = (pr: GhPr, skip: GhRun, day: string) =>
+  `${pr.fullName}#${pr.number}@${pr.headSha}:${skip.kind}-again:${skip.id}${skip.reason === "daily_cap" ? `:${day}` : ""}`;
+
+/**
+ * Fires a retry of `FIX_RETRIES`: the fix as `ci_resumed` (the review's findings on this head,
+ * with no second review, the step "Review and fix issues" has for it), the sync as `base_sync`
+ * when GitHub still says the head is behind or in conflict. Each only for an automation that lists
+ * the event. True when it fired.
+ */
+async function fireRetry(
+  s: Scope,
+  tctx: TriggerContext<GithubPullRequestTriggerConfig>,
+  pr: GhPr,
+  due: { kind: "fix" | "sync"; skip: GhRun; key: string },
+  now: Date,
+): Promise<boolean> {
+  const events = tctx.config.events as readonly string[];
+  const { key } = due;
+  if (due.kind === "fix") {
+    if (!events.includes("ci_resumed")) return false;
+    const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "ci_resumed", reviewId: due.skip.reviewRunId });
+    await tctx.fire({ key, payload, overlap: "allow" });
+    return true;
+  }
+  if (!events.includes("base_sync")) return false;
+  const sync = await syncPayload(s, pr, now, "the sync that waited for a busy branch is not started");
+  if (!sync) return false;
+  await tctx.fire({ key: `${key}:base:${sync.baseSha}`, payload: sync.payload, overlap: "allow" });
+  return true;
+}
+
 /** One poll of one repo for one automation. */
 export async function pollOnce(
   s: Scope,
@@ -298,6 +389,19 @@ export async function pollOnce(
     if (!key || asked.has(key)) continue;
     await tctx.fire({ key, payload: payloadOf(pr, now), overlap: "allow" });
     asked.add(key);
+    again++;
+  }
+  // Fixes and syncs of a head skipped for a busy branch or the daily cap, once that has passed
+  // (#542): once more, within what is left of `catchUp`. Forks get no fix; `wanted` keeps the
+  // trigger's own filters (label, base branch, drafts).
+  for (const pr of open) {
+    if (again >= config.catchUp) break;
+    if (firing.includes(pr) || pr.fromFork || !wanted(pr, config, now)) continue;
+    const due = await fixRetryDue(s, pr, tctx.automation.id, now, asked);
+    if (!due) continue;
+    asked.add(due.key);
+    if (!(await fireRetry(s, tctx, pr, due, now))) continue;
+    if (retryableSkip(due.skip) === "free") await sayFree(s, s.ctx.log, { repo: pr.fullName, prNumber: pr.number });
     again++;
   }
   if ((config.events as readonly string[]).includes("answered")) await answers(s, tctx, armed, open, now);
@@ -489,18 +593,28 @@ async function resume(s: Scope, tctx: TriggerContext<GithubPullRequestTriggerCon
     return;
   }
   if (!events.includes("base_sync")) return;
+  const sync = await syncPayload(s, pr, now, "the sync that waited for CI is not started");
+  if (!sync) return;
+  await tctx.fire({ key: `${key}:base:${sync.baseSha}:resume:${work.rowId}`, payload: sync.payload, overlap: "allow" });
+}
+
+/**
+ * The `base_sync` payload for a sync of the PR's head fired again, when GitHub still says that head
+ * is behind its base or in conflict with it; null otherwise, or when the pull cannot be read
+ * (logged, with `unread` saying what is not started).
+ */
+async function syncPayload(s: Scope, pr: GhPr, now: Date, unread: string): Promise<{ baseSha: string; payload: GithubPullRequestPayload } | null> {
   let pull: GhPull;
   try {
     pull = await withApi(s, (api) => api.pull(pr.fullName, pr.number));
   } catch (err) {
-    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, "github: could not read whether the head merges; the sync that waited for CI is not started");
-    return;
+    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, `github: could not read whether the head merges; ${unread}`);
+    return null;
   }
   const state = pull.mergeable_state;
-  if (pull.head.sha.toLowerCase() !== pr.headSha || (state !== "behind" && state !== "dirty")) return;
+  if (pull.head.sha.toLowerCase() !== pr.headSha || (state !== "behind" && state !== "dirty")) return null;
   const baseSha = pull.base.sha.toLowerCase();
-  const payload = githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "base_sync", baseSha, baseState: state });
-  await tctx.fire({ key: `${key}:base:${baseSha}:resume:${work.rowId}`, payload, overlap: "allow" });
+  return { baseSha, payload: githubPullRequestPayload.parse({ ...payloadOf(pr, now), event: "base_sync", baseSha, baseState: state }) };
 }
 
 /** Green (or no CI): the ready comment, when the latest review of this head was clean. */

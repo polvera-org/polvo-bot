@@ -108,6 +108,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
       "account",
       "bootstrap",
       "invitations",
+      "nav_prefs",
       "push_prefs",
       "push_subscriptions",
       "session",
