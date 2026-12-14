@@ -101,7 +101,7 @@ function reviewerId(ctx: MockContext): string | undefined {
 
 /**
  * A managed automation's graph as installing it renders it: Vero (`core/wren`) reviews and Ayan
- * (`core/bram`) fixes and syncs, added from the catalog when the space lacks them, each one added
+ * (`core/bram`) fixes, added from the catalog when the space lacks them, each one added
  * with a line from the main agent (`ensurePluginAgents`, as the API's `bundleDeps`).
  */
 function managedGraph(ctx: MockContext, kind: ManagedKind, r: GhRepoRow, s: GithubRepoSettings) {
@@ -109,7 +109,7 @@ function managedGraph(ctx: MockContext, kind: ManagedKind, r: GhRepoRow, s: Gith
   const reviewer = ids[GITHUB_BUNDLE_KEYS.reviewer] ?? reviewerId(ctx) ?? "github/reviewer";
   const fixer = ids[GITHUB_BUNDLE_KEYS.fixer] ?? reviewer;
   const g = githubGraph(kind, paramsOf(r.fullName, s), reviewer);
-  const fixes: string[] = [GITHUB_NODE_TYPES.fix, GITHUB_NODE_TYPES.sync];
+  const fixes: string[] = [GITHUB_NODE_TYPES.fix];
   return {
     nodes: g.nodes.map((n) =>
       fixes.includes(n.type) ? { ...n, config: { ...n.config, agentId: fixer } } : n,
