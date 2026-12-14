@@ -186,7 +186,7 @@ export async function compactNow(
   await c.presence.refresh(space, thread.id);
   try {
     const harness = current.harness ? c.deps.registry(space.id).harness(current.harness) : undefined;
-    let fallback: { reason: string } | undefined;
+    let fallback: { reason: string; trigger: "manual" } | undefined;
     if (
       harness?.capabilities.manualCompact === true &&
       harness.capabilities.resume &&
@@ -196,12 +196,13 @@ export async function compactNow(
       const native = await c.runs.compactNative(space, current.id);
       // Compacted, or (decision 9) nothing to compact: a normal end, no engine compaction.
       if (native.ok) return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
-      fallback = { reason: native.reason };
+      fallback = { reason: native.reason, trigger: "manual" };
     } else {
       fallback = {
         reason: harness
           ? `${harness.name} cannot compact on request`
           : "the harness is not available",
+        trigger: "manual",
       };
     }
     return (

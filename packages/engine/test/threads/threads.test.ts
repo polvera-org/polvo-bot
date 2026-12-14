@@ -11,6 +11,7 @@ import {
   createAutomation,
   getSession,
   getThread,
+  listSessionMessages,
   listThreadSegments,
   pageThread,
   spaceSpendSince,
@@ -465,6 +466,16 @@ describe.skipIf(!reachable)("threads and segments", () => {
       workspaceId: ws.id,
     });
     expect(s1!.summary).toContain("wip.md");
+    // The card says the engine compacted, automatically, and why: never silent (#498).
+    const card = (await listSessionMessages(t.space, s1!.id)).find(
+      (m) => (m.card as { kind?: unknown } | null)?.kind === "compaction",
+    );
+    expect(card?.card).toMatchObject({
+      path: "engine",
+      trigger: "auto",
+      summarySource: "harness",
+      fallbackNotice: "Compacted by Polvo instead of the harness (Plain does not support native compaction).",
+    });
     // The summary run asked the old conversation, read-only, with no tools.
     const summaryCall = plain.calls.find((c) => c.req.purpose === "summary")!;
     expect(summaryCall).toMatchObject({ mode: "resume", req: { permission: "read", mcp: null } });
