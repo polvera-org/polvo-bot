@@ -34,7 +34,7 @@ steps:
       Tests: the schema accepts a full draft and refuses each forbidden field; the migration test
       passes with rows present.
     test: "pnpm --filter @polvo/shared test && POLVO_TEST_DB=sqlite pnpm --filter @polvo/db exec vitest run test/migrate.test.ts"
-    status: pending
+    status: done
 
   - id: H-2
     phase: implement
@@ -50,7 +50,7 @@ steps:
       is a function that takes the validated input and an optional transaction. The route calls it
       and behaves exactly as before: the existing agents contract test passes with no edits.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/agents.test.ts"
-    status: pending
+    status: done
 
   - id: H-3
     phase: implement
@@ -77,7 +77,7 @@ steps:
       accepted after one is decided; a non-lead is refused; a name taken between proposal and
       approval fails the approval cleanly and leaves the proposal open.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
-    status: pending
+    status: done
 
   - id: H-4
     phase: implement
@@ -96,7 +96,7 @@ steps:
       not leads do not see it. The guide test covers the new text and that a non-lead's tool list
       lacks it. Read docs/patterns.md "Add an MCP tool" (~277) first.
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: H-5
     phase: implement
@@ -114,7 +114,7 @@ steps:
       decided proposal, and for anyone but the owner. An approve sent with the hash from before the
       edit is refused as stale. Tests for each.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
-    status: pending
+    status: done
 
   - id: H-6
     phase: implement
@@ -136,7 +136,7 @@ steps:
       reject, edit and send back. Light and dark at 1280 and 390. Tests: edit then save calls the
       route; approve after an edit sends the new hash; reject removes the card.
     test: "pnpm --filter @polvo/web exec vitest run test/change-proposals-hire.test.tsx && pnpm web:screenshot /review --widths 1280,390"
-    status: pending
+    status: done
 
   - id: H-7
     phase: implement
@@ -148,7 +148,7 @@ steps:
     artifacts: ["apps/api/test/change-proposals-hire.test.ts"]
     done_when: "A test: the owner sends a hire proposal back with a note; the lead is woken with that note (service.ts ~86); the lead's revision with supersedesId replaces the first in the queue, counts as one toward the cap of 3, and can be approved. No file under src is edited; if the test cannot pass without one, stop and report."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/change-proposals-hire.test.ts"
-    status: pending
+    status: done
 
   - id: H-8
     phase: verify
@@ -166,7 +166,7 @@ steps:
       does a rejected or failed proposal leave an agent, thread or edge. Then the three boxes of
       #177 against tests. pnpm check:changed passes on the head commit.
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: H-9
     phase: document
@@ -178,4 +178,4 @@ steps:
     artifacts: ["docs/orchestration.md", "changes/177-hire-proposals.md"]
     done_when: "docs/orchestration.md describes hire proposals, the cap and what an approved agent starts with. The changelog entry exists and passes the check. A new issue 'Orchestrator suggests a Market agent instead of a new hire' is opened, linked from #177. The lane is merged into the integration branch with a merge commit."
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done

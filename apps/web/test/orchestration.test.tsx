@@ -354,10 +354,11 @@ describe("settings for leads", () => {
 
 it("requires explicit approval when the proposal target changed", async () => {
   const { server } = renderApp("/review", { spaceId: SPACE.mavu });
-  const rows = server.db.table<{ id: string; drifted: boolean; state: string }>(
+  const rows = server.db.table<{ id: string; kind: string; drifted: boolean; state: string }>(
     "change_proposals",
   );
-  const proposal = rows.all()[0]!;
+  // A hire has no target to drift: take the first proposal that has one.
+  const proposal = rows.all().find((r) => r.kind !== "agent_hire")!;
   rows.update(proposal.id, { drifted: true });
   const u = user();
   await u.click(await screen.findByRole("button", { name: /^Changes/ }));

@@ -1,12 +1,15 @@
 import {
   changeProposalDecisionInput,
+  changeProposalEditInput,
   changeProposalListQuery,
   changeProposalSummarySchema,
   type ChangeProposalDetail,
   type QueueEntryDto,
 } from "@polvo/shared";
 import { HttpError, parse, route, type MockContext } from "../http";
-import { strip, type Scoped } from "../types";
+import { hireHash } from "../hireHash";
+import { strip, T, type AgentRow, type Scoped } from "../types";
+import { OWNER } from "../fixtures";
 import { getInSpace, inSpace } from "./util";
 
 export const CHANGE_PROPOSALS = "change_proposals";
@@ -29,6 +32,8 @@ function asksOf(r: Row): string {
       ? `Approving changes this skill for ${n} ${n === 1 ? "agent" : "agents"}: each uses the new text from its next run.`
       : "Approving changes this skill (no agent uses it yet).";
   }
+  if (r.kind === "agent_hire")
+    return `Approving adds ${r.payload.name} to your team.`;
   if (r.kind !== "automation") return "Apply this change?";
   const was = (r.current as { enabled?: boolean } | null)?.enabled;
   const on = r.payload.enabled;
@@ -80,11 +85,78 @@ export const routes = [
       .map((r) => changeProposalSummarySchema.parse(r));
   }),
   route("GET", "/change-proposals/:id", (ctx) => strip(one(ctx))),
+  route("PATCH", "/change-proposals/:id", (ctx) => {
+    const row = one(ctx);
+    const edit = parse(changeProposalEditInput, ctx.body);
+    if (row.kind !== "agent_hire")
+      throw new HttpError("conflict", "Only a hire proposal can be edited.", { reason: "not_editable" });
+    if (row.state !== "open")
+      throw new HttpError("conflict", "This proposal is closed.", { reason: "not_open" });
+    const payload = { ...row.payload, ...edit };
+    ctx.db.table<Row>(CHANGE_PROPOSALS).update(row.id, {
+      payload,
+      baseHash: hireHash(payload),
+      currentHash: hireHash(payload),
+      updatedAt: new Date(ctx.now()).toISOString(),
+    });
+    return strip(one(ctx));
+  }),
   route("POST", "/change-proposals/:id/decision", (ctx) => {
     const row = one(ctx);
     const input = parse(changeProposalDecisionInput, ctx.body);
     if (row.state !== "open")
       throw new HttpError("conflict", "This proposal is closed.", { reason: "not_open" });
+    if (row.kind === "agent_hire" && input.decision === "approve") {
+      if (!input.reviewedHash)
+        throw new HttpError("validation_error", "Approving a hire needs the hash of the draft you read.", {
+          reason: "review_hash_required",
+        });
+      if (input.reviewedHash !== hireHash(row.payload))
+        throw new HttpError("conflict", "The draft changed since you looked at it.", {
+          reason: "stale",
+          proposal: strip(row),
+        });
+      const h = row.payload;
+      const now = ctx.now();
+      const agent = ctx.db.table<AgentRow>(T.agents).insert({
+        id: ctx.uuid(),
+        spaceId: ctx.space(),
+        name: h.name,
+        slug: h.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+        job: h.job,
+        instructions: h.instructions,
+        harness: h.harness,
+        model: h.model,
+        skills: h.skills,
+        perRunLimitUsd: h.perRunLimitUsd,
+        weeklyLimitUsd: h.weeklyLimitUsd,
+        avatarSeed: h.name,
+        defaultWorkspaceId: null,
+        allowedTools: [],
+        directChat: true,
+        traits: [],
+        credentialIds: [],
+        canLead: false,
+        canReadDiagnostics: false,
+        autonomy: false,
+        characterStyle: null,
+        characterLook: null,
+        voiceId: null,
+        isBundled: false,
+        bundledVersion: null,
+        createdByKind: "user",
+        createdById: OWNER.id,
+        createdAt: now,
+        updatedAt: now,
+      });
+      ctx.db.table<Row>(CHANGE_PROPOSALS).update(row.id, {
+        state: "approved",
+        targetId: agent.id,
+        agentName: agent.name,
+        decidedAt: new Date(now).toISOString(),
+      });
+      return { proposal: strip(one(ctx)) };
+    }
     if (input.decision === "approve" && row.redacted)
       throw new HttpError("conflict", "Some text of this proposal is hidden.", { reason: "redacted" });
     if (input.decision === "approve" && row.targetMissing)

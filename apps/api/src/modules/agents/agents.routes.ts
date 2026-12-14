@@ -2,7 +2,6 @@
 import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode, withAgents } from "@polvo/db";
 import type { AgentOps, PromptVersion } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
 import {
   agentDraftInput,
   agentEditorOptions,
@@ -11,10 +10,8 @@ import {
   agentPatchSchema,
   agentReviseInput,
   agentSchema,
-  POLVO_AVATAR_SEED,
   promptVersionSchema,
   promptVersionsSchema,
-  randomAvatarSeed,
   syncTraits,
   traitsInInstructions,
 } from "@polvo/shared";
@@ -30,7 +27,8 @@ import { loadAgentDto } from "../../dto/load.js";
 import { microusdOrNull } from "../../dto/map.js";
 import { isSpaceOwner, requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { assistFailure, conflict, invalid, notFound } from "../../http/errors.js";
-import { agentSlugOf, rehashAgent } from "../../market/service.js";
+import { rehashAgent } from "../../market/service.js";
+import { createAgentFrom } from "../../create-agent.js";
 import { programOptions } from "./programs.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -97,16 +95,6 @@ async function checkAutonomy(
   if (why) throw invalid(why, { reason: "autonomy_unavailable" });
 }
 
-/**
- * The look of an agent made without one: the space's first live agent is Polvo itself (the seed
- * `polvo`, the lagoon octopus of the app icon); every later one a random seed, so a new agent is a
- * new character rather than one its name happens to hash to. Renaming never changes it.
- */
-async function newAvatarSeed(space: SpaceRef): Promise<string> {
-  if ((await listAgents(space)).length === 0) return POLVO_AVATAR_SEED;
-  return randomAvatarSeed();
-}
-
 export function agentRoutes(app: ZApp, ctx: RouteContext): void {
   const { market, deps } = ctx;
 
@@ -122,63 +110,20 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.post("/api/agents", { schema: { body: agentInputSchema, response: { 201: agentSchema } } }, async (req, reply) => {
     const b = req.body;
-    // The chosen traits are kept as the style block of the instructions (shared `agentStyle.ts`).
-    const instructions = b.traits.length
-      ? syncTraits(b.instructions, traitsInInstructions(b.instructions), b.traits)
-      : b.instructions;
     const folders = foldersOf(b) ?? { defaultWorkspaceId: null, extras: [] };
     // On by default (owner's decision, 2026-11-23) where the harness allows it and the space's
     // owner is the one creating it; a member's new agent asks until the owner turns it on.
     if (b.canReadDiagnostics) await requireDiagnosticsOwner(req);
     const autonomy = b.autonomy ?? autonomyByDefault(deps, spaceOf(req), b.harness, { owner: await isSpaceOwner(req) });
     await checkAutonomy(req, deps, { want: autonomy, current: false, harness: b.harness, harnessChanged: false });
-    const avatarSeed = b.avatarSeed ?? (await newAvatarSeed(spaceOf(req)));
-    const id = await grantsOrInvalid(() =>
-      inAgentsTx(spaceOf(req), async (tx) => {
-        const base = b.slug ?? agentSlugOf(b.name);
-        let created = null;
-        for (let n = 1; n < 20 && !created; n++) {
-          const slug = n === 1 ? base : `${base.slice(0, 36)}-${n}`;
-          try {
-            created = await tx.attempt(() =>
-              tx.createAgent({
-                name: b.name,
-                slug,
-                description: b.job,
-                instructions,
-                harness: b.harness,
-                model: b.model,
-                allowedTools: b.allowedTools,
-                avatarSeed,
-                directChat: b.directChat,
-                defaultWorkspaceId: folders.defaultWorkspaceId,
-                runCapMicrousd: microusdOrNull(b.perRunLimitUsd),
-                weekCapMicrousd: microusdOrNull(b.weeklyLimitUsd),
-                characterStyle: b.characterStyle,
-                characterLook: b.characterLook,
-                voiceId: b.voiceId,
-                // The owner's own act (design 12.5): only this route, the patch, setup and the
-                // first install of the core main agent (`market/install.ts`) write it.
-                ...(b.canLead !== undefined ? { canLead: b.canLead } : {}),
-                ...(autonomy ? { autonomy: true } : {}),
-                ...(b.canReadDiagnostics ? { canReadDiagnostics: true } : {}),
-              }),
-            );
-          } catch (err) {
-            if (!isUniqueViolation(err) || b.slug) throw err;
-          }
-        }
-        if (!created) throw conflict("Pick another name for the agent.");
-        await tx.setAgentSkills(created.id, b.skills);
-        await tx.setAgentCredentials(created.id, b.credentialIds);
-        await tx.setAgentWorkspaces(created.id, folders.extras, folders.defaultWorkspaceId);
-        if (b.canReadDiagnostics) await auditDiagnostics(tx, req, created.id, true);
-        if (autonomy) await auditAutonomy(tx, deps, userOf(req).id, created.id, true, b.harness);
-        return created.id;
+    const { id } = await grantsOrInvalid(() =>
+      createAgentFrom(spaceOf(req), deps, b, {
+        autonomy,
+        actorId: userOf(req).id,
+        folders,
+        auditDiagnostics: (tx, agentId) => auditDiagnostics(tx, req, agentId, true),
       }),
     );
-    // A chat agent's thread exists from the start, so it shows in the chat list at once.
-    if (b.directChat) await deps.engine.threads.open(spaceOf(req), id);
     const dto = await loadAgentDto(spaceOf(req), id, market);
     return reply.code(201).send(dto!);
   });

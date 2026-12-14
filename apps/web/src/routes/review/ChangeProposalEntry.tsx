@@ -4,6 +4,7 @@ import type { ChangeProposalDecision, ChangeProposalDetail } from "@polvo/shared
 import { useChangeProposal, useDecideChangeProposal, type QueueEntry } from "../../api";
 import { refusalWords } from "../../lib/children";
 
+import { HireProposalCard } from "./HireProposalCard";
 import { AutomationProposalDiff } from "./AutomationProposalDiff";
 import { PromptProposalDiff } from "./PromptProposalDiff";
 import { SkillProposalDiff } from "./SkillProposalDiff";
@@ -30,6 +31,8 @@ function ChangeBody({ proposal }: { proposal: ChangeProposalDetail }) {
     case "skill":
       diff = <SkillProposalDiff proposal={proposal} />;
       break;
+    case "agent_hire":
+      return null;
   }
   return (
     <>
@@ -66,6 +69,7 @@ export function ChangeProposalEntry({
   const [note, setNote] = useState("");
   const p = query.data;
   if (!p) return <>{fallback}</>;
+  if (p.kind === "agent_hire") return <HireProposalCard proposal={p} entry={entry} onDecided={onDecided} />;
   const busy = (decision: ChangeProposalDecision["decision"]) =>
     mutation.isPending && mutation.variables?.decision === decision;
   const decide = (body: ChangeProposalDecision) =>
