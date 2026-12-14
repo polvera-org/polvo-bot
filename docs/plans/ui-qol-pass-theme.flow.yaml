@@ -50,7 +50,7 @@ steps:
       mock ids that work for dynamic routes (a chat, an agent, a skill, an automation, a page, a
       plugin).
     test: "pnpm web:screenshot / --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-1
     phase: implement
@@ -220,7 +220,7 @@ steps:
     artifacts: ["apps/web/src/routes/auth/**", "apps/web/src/routes/office/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /welcome /sign-in /start /office --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B4
     phase: implement
@@ -232,7 +232,7 @@ steps:
     artifacts: ["apps/web/src/routes/chat/{Conversation,Composer,ThreadScreen,Home,Activity}*.tsx", "apps/web/src/routes/chat/chat.css", "apps/web/src/routes/chat/tool-calls.css"]
     done_when: *batch_done
     test: "pnpm web:screenshot /chat/<mock thread id> --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B5
     phase: implement
@@ -245,7 +245,7 @@ steps:
     notes: "Every file under routes/chat that batch B4 does not list. Do not edit B4's files."
     done_when: *batch_done
     test: "pnpm web:screenshot /chats/<mock agent id> /call/<mock agent id> --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B6
     phase: implement
@@ -257,7 +257,7 @@ steps:
     artifacts: ["apps/web/src/routes/agents/**", "apps/web/src/routes/skills/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /agents /agents/new /skills /skills/new --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B7
     phase: implement
@@ -269,7 +269,7 @@ steps:
     artifacts: ["apps/web/src/routes/automations/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /automations /automations/new --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B8
     phase: implement
@@ -281,7 +281,7 @@ steps:
     artifacts: ["apps/web/src/routes/settings/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /settings /settings/general /settings/github /settings/credentials /settings/ai --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B9
     phase: implement
@@ -293,7 +293,7 @@ steps:
     artifacts: ["apps/web/src/routes/review/**", "apps/web/src/routes/pages/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /review /pages --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-B10
     phase: implement
@@ -305,7 +305,7 @@ steps:
     artifacts: ["apps/web/src/routes/team/**", "apps/web/src/routes/plugins/**", "apps/web/src/routes/market/**"]
     done_when: *batch_done
     test: "pnpm web:screenshot /team /plugins /market --widths 1280,390"
-    status: pending
+    status: done
 
   - id: T-9
     phase: verify
@@ -321,7 +321,7 @@ steps:
       plan's batch table exists in light and dark at 1280 and 390 with no console or page errors.
       Findings are fixed by the batch that owns the file, then the check is rerun once.
     test: "pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: T-10
     phase: document
@@ -337,7 +337,7 @@ steps:
       exception. A changelog entry exists (named for the pull request number once there is one) and
       node scripts/changelog.mjs check passes.
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
 
   - id: T-11
     phase: verify
