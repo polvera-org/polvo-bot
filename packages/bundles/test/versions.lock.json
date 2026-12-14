@@ -7,10 +7,6 @@
     "version": 4,
     "hash": "0a1a250af2d596c07cbb0289963e63c498664f20727e0ddac8bf785a398e6f2f"
   },
-  "core/build-a-page": {
-    "version": 5,
-    "hash": "4b99e11c986a9fd0763b9218d6b89d70a98ad2ba2a57d4eae212e225c69ba9b9"
-  },
   "core/catch-me-up": {
     "version": 1,
     "hash": "70a695f068eb28fe68d2254382b15b6c74924cad1b24eec4ee3d4b462fc5a388"
@@ -44,8 +40,8 @@
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 12,
-    "hash": "5fc8689ab54c9142ed5ac34c262bf67f41cf342022612a7d8a7717d0ebb7cedc"
+    "version": 13,
+    "hash": "64b33ce97e280c0a52a4d3736c720ecaeada545daed2b3966267bb1b34111c7f"
   },
   "core/live-qa": {
     "version": 2,
@@ -66,10 +62,6 @@
   "core/noor": {
     "version": 5,
     "hash": "a73b7c517749a1de90cf34db4073ef495265a4ed930281b77ba1e62da9b5d822"
-  },
-  "core/pixel": {
-    "version": 5,
-    "hash": "d1cc3a6e86cfc3afefe26a81eadec4a37f5d26060892f95ef6c4a1c2a41d6f08"
   },
   "core/plan-my-day": {
     "version": 3,
