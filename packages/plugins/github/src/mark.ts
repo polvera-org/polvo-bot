@@ -23,12 +23,6 @@ const SPACE_INFO = "polvo/github/run-mark/space/v1";
 /** The trailer, under its current name or the old one. */
 const MARK_RE = /^(?:Auto|Polvo)-Run: ([0-9a-f-]{36}) ([0-9a-f]{64})\s*$/m;
 
-/**
- * The trailer on a commit the plugin makes (a fix, a base merge): the run's ledger id and this
- * install's mark. Always the current name; `MARK_RE` reads the old one too.
- */
-export const runTrailer = (ledgerId: string, mark: string | null = null) => `Auto-Run: ${ledgerId}${mark ? ` ${mark}` : ""}`;
-
 /** The space's mark key, or null when the install has none (no credentials master key). */
 export type MarkKey = (spaceId: string) => Buffer | null;
 

@@ -12,8 +12,6 @@
 // they are how the plugin finds its own comments.
 import type { GithubFinding, GithubFindings } from "@polvo/shared";
 
-import type { CheckResult, CheckRow } from "./checks.js";
-import { runTrailer } from "./mark.js";
 
 const ZWSP = "​";
 // No letter or digit before it: `\b` would miss `_https://…`, which GitHub autolinks. A `|` ends
@@ -265,7 +263,6 @@ export function diffIndex(files: { filename: string; patch?: string }[]): Map<st
 // ── what gets posted ────────────────────────────────────────────────────────
 
 export const reviewMarker = (ledgerId: string) => `<!-- polvo:review run=${ledgerId} -->`;
-export const escalateMarker = (reviewId: string) => `<!-- polvo:escalate review=${reviewId} -->`;
 /** The bot's question thread (github-autofix design §2.4): found again by the bot's id and this. */
 export const questionMarker = (questionId: string) => `<!-- polvo:question id=${questionId} -->`;
 /** Any polvo marker: comments and reviews carrying one are polvo's own and are never fed back. */
@@ -434,250 +431,15 @@ export const buildTooLarge = (o: { lines: string; limit: string; ledgerId: strin
     largeMarker(o.ledgerId),
   ].join("\n");
 
-export const fixMarker = (ledgerId: string) => `<!-- polvo:fix run=${ledgerId} -->`;
-/** On the comment of a fix that stopped without a PR (`landFixes: "same_repo"`). */
-export const stoppedMarker = (ledgerId: string) => `<!-- polvo:stopped run=${ledgerId} -->`;
-
-/**
- * The one comment on a pull request when a fix stopped short (escalated or failed) and nothing
- * else said why (soak1 re-run defect 3). Host words only: `why` is the host's own text, never output.
- */
-export const buildFixStopped = (o: { why: string; ledgerId: string; label: string }) =>
-  [
-    "### [auto-fix] stopped",
-    "",
-    `[auto-fix] stopped: ${o.why}`,
-    "",
-    `It is labelled \`${o.label}\`. Re-run it, or push a fix.`,
-    "",
-    stoppedMarker(o.ledgerId),
-  ].join("\n");
-
 /** The fix PR's title and its commit's subject: host text only. Nothing parses it. */
 export const fixTitle = (prNumber: number) => `[auto-fix] findings in #${prNumber}`;
 
-/**
- * The fix commit's message: host text only, ending with the trailer the loop guard looks for. The
- * trailer counts only with this install's `mark` (`mark.ts`) and the bot's account as author.
- */
-export const fixCommitMessage = (prNumber: number, ledgerId: string, mark: string | null = null) =>
-  `${fixTitle(prNumber)}\n\n${runTrailer(ledgerId, mark)}`;
-
-export const DEV_MODE_CHECKS =
-  "Checks were not run: this install runs in development mode, where repository code would run as your own user.";
 export const NO_CHECKS = "No checks were declared for this repo, so no checks ran on this fix.";
-/** The host's guard stopped the fix before its checks (`fix-guard.ts`). */
-export const GUARD_STOPPED_CHECKS = "No checks ran: the fix was stopped before them.";
-/** `checksMode: "ci"`: Polvo ran no checks of its own; GitHub CI on the pull request is the gate. */
-export const CI_CHECKS = "[auto-fix] ran no checks of its own: GitHub CI on the pull request decides.";
-/** Under the checks table: what the sandbox cannot run, said plainly (spike §3.4). */
-export const SANDBOX_LIMITS =
-  "The checks ran in a sandbox with no network, no secrets and no database. Tests that need a database or the network were skipped there, so a pass means \"not broken as far as these commands can tell\", not the same as CI.";
-
-/** A GitHub web address the host got from GitHub, or null. */
-function webUrl(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
-  } catch {
-    return null; // ignore: not a URL, so not linked
-  }
-}
-
 /** A duration in words: `9s`, `1m 33s`. */
 export function duration(ms: number): string {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
-
-/** One cell: the result and its time. Host text only: never the output. */
-function resultCell(r: CheckResult): string {
-  const t = duration(r.durationMs);
-  if (r.status === "passed") return `passed (${t})`;
-  if (r.status === "timed_out") return `timed out (${t})`;
-  if (r.status === "not_run") return "not run";
-  return `failed (exit ${r.exit ?? "none"}, ${t})`;
-}
-
-/** A command in a table cell: inline code, and no `|` that would end the cell. */
-const cellCode = (text: string) => code(text).replace(/\|/g, "\\|");
-const list = (rows: CheckRow[]) => rows.map((r) => (r.install ? "installing dependencies" : code(r.command))).join(", ");
-
-/**
- * The checks section of a fix PR (design §2.1): one line per command with its result before the
- * fix and with it, and the time. No output: it stays in the app.
- */
-export function buildChecksTable(o: { rows: CheckRow[]; tries: number; brokenAfterTries: boolean }): string[] {
-  const lines = [
-    "| Command | Before this fix | With this fix |",
-    "| --- | --- | --- |",
-    ...o.rows.map((r) => {
-      const fix = r.secondRun && r.verdict === "flaky" ? `passed on a second run (${duration(r.secondRun.durationMs)})` : resultCell(r.fix);
-      return `| ${r.install ? "Install dependencies" : cellCode(r.command)} | ${resultCell(r.baseline)} | ${fix} |`;
-    }),
-    "| Tests that need a database or the network | skipped | skipped |",
-    "",
-    SANDBOX_LIMITS,
-  ];
-  const by = (v: CheckRow["verdict"]) => o.rows.filter((r) => r.verdict === v);
-  const broken = by("broken");
-  const already = by("already_failing");
-  const worse = already.filter((r) => (r.diff?.newlyFailing.length ?? 0) > 0);
-  const repaired = by("repaired");
-  const flaky = by("flaky");
-  const env = by("env");
-  const tries = `${o.tries} ${o.tries === 1 ? "try" : "tries"}`;
-  if (broken.length && o.brokenAfterTries)
-    lines.push(
-      "",
-      `**This fix did not pass its checks.** Passed before this fix and fail with it, after ${tries}: ${list(broken)}. Nothing red lands.`,
-    );
-  if (worse.length)
-    lines.push(
-      "",
-      `**Newly failing with this fix**, in commands that already failed, after ${tries}: ${worse
-        .map((r) => `${list([r])} (${r.diff!.newlyFailing.length} more)`)
-        .join(", ")}.`,
-    );
-  const better = already.filter((r) => (r.diff?.fixed.length ?? 0) > 0 && !worse.includes(r));
-  if (better.length)
-    lines.push("", `Still failing, but less with this fix: ${better.map((r) => `${list([r])} (${r.diff!.fixed.length} fewer)`).join(", ")}.`);
-  if (already.length) lines.push("", `Already failing before this fix: ${list(already)}.`);
-  if (env.length)
-    lines.push("", `Failing only in the fixer's sandbox (GitHub's CI is green on this head), so not held against the fix: ${list(env)}.`);
-  if (repaired.length) lines.push("", `Failing before this fix and passing with it: ${list(repaired)}.`);
-  if (flaky.length) lines.push("", `Passed on a second run: ${list(flaky)}.`);
-  return lines;
-}
-
-/** The findings as a table, the word with the mark: the marks differ only by colour. */
-const findingTable = (findings: GithubFinding[], redact: (s: string) => string) => [
-  "| Severity | Finding | Where |",
-  "| --- | --- | --- |",
-  ...findings.map((f) => `| ${ICON[f.severity]} ${SEVERITY[f.severity]} | ${agentInline(redact(f.title), 120, { table: true })} | ${f.path ? where(f).replace(/\|/g, "\\|") : "the whole pull request"} |`),
-];
-
-/**
- * A fix PR into a head the loop may not push to (#226): its branch, and why in words
- * (`HOLD_WORDS`: "a version branch").
- */
-export interface FixInto {
-  branch: string;
-  held: string;
-}
-
-export type FixPrChecks =
-  | { kind: "ran"; rows: CheckRow[]; tries: number; brokenAfterTries: boolean }
-  | { kind: "none" }
-  | { kind: "dev_mode" }
-  | { kind: "ci" }
-  | { kind: "stopped" };
-
-/**
- * The stacked fix PR's body, or (`landed`) the comment on the PR a fix commit was added to: which
- * findings, a link to the review, the decisions taken on `major` findings (design §2.5), what the
- * checks said, and the run's marker. Finding text is untrusted and escaped like a review's.
- */
-export function buildFixPr(o: {
-  prNumber: number;
-  reviewUrl: string | null;
-  findings: GithubFinding[];
-  checks: FixPrChecks;
-  ledgerId: string;
-  redact: (s: string) => string;
-  /**
-   * The fix commit landed on the PR's own branch (no fix PR). `opened`: polvo opened that pull
-   * request (`landing`), so the comment may call it "a branch it opened".
-   */
-  landed?: { sha: string; branch: string; opened: boolean };
-  /** The fix stopped without a PR (`landFixes: "same_repo"`): why, host text. A comment, not a PR body. */
-  stopped?: string;
-  /** The PR's head is one the loop may not push to: this fix PR goes into it instead. */
-  into?: FixInto;
-  /** Files the fix changed that the pull request's own diff does not touch (#335): named, not held. */
-  outside?: string[];
-}): string {
-  const review = webUrl(o.reviewUrl);
-  const n = o.findings.length;
-  const checks =
-    o.checks.kind === "dev_mode"
-      ? [`**${DEV_MODE_CHECKS}**`]
-      : o.checks.kind === "none"
-        ? [`**${NO_CHECKS}**`]
-        : o.checks.kind === "ci"
-          ? [CI_CHECKS]
-          : o.checks.kind === "stopped"
-            ? [GUARD_STOPPED_CHECKS]
-            : buildChecksTable(o.checks);
-  const from = `${n} finding${n === 1 ? "" : "s"} from the ${review ? `[review](${review})` : "review"} of #${o.prNumber}`;
-  const decisions = o.findings.flatMap((f) => {
-    const d = decisionOf(f);
-    return d ? [`- ${agentInline(o.redact(f.title), 120)}: ${agentInline(o.redact(d), 500)}`] : [];
-  });
-  const blocks = findingBlocks(o.findings, o.redact, { decision: false });
-  return [
-    "### [auto-fix]",
-    "",
-    o.landed
-      ? `[auto-fix] added ${code(o.landed.sha.slice(0, 12))} to ${code(o.landed.branch)}${o.landed.opened ? ", a branch it opened," : ""} ${o.checks.kind === "ci" ? "for GitHub CI to check" : "after its checks passed"}. It fixes ${from}.`
-      : o.stopped
-        ? `[auto-fix] made a fix for ${from} and stopped. Stopped: ${toGithubMarkdown(o.stopped, 1500).replace(/\n/g, " ")} Nothing was pushed. Re-run it, or push a fix.`
-        : o.into
-          ? `Fixes ${from}. This pull request goes into ${code(o.into.branch)}, the branch of #${o.prNumber}, which is ${o.into.held}: [auto-fix] does not push to it. Merging this adds the fix there.`
-          : `Fixes ${from}. This pull request goes into the branch of #${o.prNumber}: merging it adds the fix there.`,
-    "",
-    ...findingTable(o.findings, o.redact),
-    "",
-    // One finding reads in place; more fold away under the table, which already says what they are.
-    ...(n > 1 ? ["<details>", "<summary>What each finding said, and the suggested fix</summary>", "", ...blocks, "", "</details>"] : blocks),
-    ...(decisions.length ? ["", "**Decisions**", ...decisions] : []),
-    ...(o.outside?.length ? ["", outsideSentence(o.outside, o.redact)] : []),
-    "",
-    "**Checks**",
-    ...checks,
-    "",
-    o.stopped ? "_Made by an automated fixer._" : "_Made by an automated fixer. Review it like any other change._",
-    o.stopped ? stoppedMarker(o.ledgerId) : fixMarker(o.ledgerId),
-  ].join("\n");
-}
-
-/** The fix touched files the pull request's own diff does not (#335): paths only, for the owner to look at. */
-const outsideSentence = (files: string[], redact: (s: string) => string) =>
-  `**Also changed outside this PR:** ${files.slice(0, 20).map((f) => code(redact(f), 300)).join(", ")}${files.length > 20 ? ` and ${files.length - 20} more` : ""}. These files are not in this pull request's own diff (for example, they belong to another open pull request this branch is stacked on).`;
-
-/**
- * The reply on the reviewed PR that links its fix PR. `into` (#226): the PR's head is one the loop
- * may not push to, so the reply says so and lists the findings the fix PR takes.
- */
-export const buildFixReply = (o: {
-  fixPrNumber: number | null;
-  draft: boolean;
-  ledgerId: string;
-  into?: FixInto & { findings: GithubFinding[]; redact: (s: string) => string };
-}) =>
-  (o.into
-    ? [
-        "### [auto-fix]",
-        "",
-        `[auto-fix] does not push to ${code(o.into.branch)}, this pull request's branch: it is ${o.into.held}. ${
-          o.fixPrNumber
-            ? `It opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} into ${code(o.into.branch)} with the fixes for this review's findings. Merging it adds them to this pull request.`
-            : `It pushed the fixes for this review's findings to a branch, but the pull request into ${code(o.into.branch)} could not be opened.`
-        }`,
-        "",
-        ...findingTable(o.into.findings, o.into.redact),
-        "",
-      ]
-    : [
-        o.fixPrNumber
-          ? `[auto-fix] opened #${o.fixPrNumber}${o.draft ? " as a draft" : ""} with fixes for this review's findings.`
-          : "[auto-fix] pushed fixes for this review's findings to a branch; the pull request could not be opened.",
-        "",
-      ]
-  )
-    .concat(fixMarker(o.ledgerId))
-    .join("\n");
 
 export const readyMarker = (ledgerId: string) => `<!-- polvo:ready run=${ledgerId} -->`;
 export const READY_MARKER_RE = /<!-- polvo:ready run=[0-9a-f-]{36} -->/;
@@ -714,43 +476,5 @@ export function buildReady(o: {
     `[auto-review] found nothing more to fix on ${code(o.headSha.slice(0, 12))} and no question is open. It never merges: that is yours.`,
     "",
     readyMarker(o.ledgerId),
-  ].join("\n");
-}
-
-export const roundsMarker = (ledgerId: string) => `<!-- polvo:rounds run=${ledgerId} -->`;
-
-/** The one comment when "Review and fix issues" used its fix rounds on a PR: what is left. */
-export function buildRoundsUsed(o: {
-  rounds: number;
-  findings: GithubFinding[];
-  ledgerId: string;
-  redact: (s: string) => string;
-}): string {
-  const n = o.findings.length;
-  return [
-    "### Fix rounds used",
-    "",
-    `[auto-fix] made its ${o.rounds} fix round${o.rounds === 1 ? "" : "s"} on this pull request and stops here. ${n} finding${n === 1 ? " is" : "s are"} left for a person:`,
-    "",
-    ...findingBlocks(o.findings, o.redact),
-    "",
-    roundsMarker(o.ledgerId),
-  ].join("\n");
-}
-
-/** The escalation comment: the needs-human findings, escaped, with the review's marker. */
-export function buildEscalation(o: {
-  findings: GithubFinding[];
-  reviewId: string;
-  redact: (s: string) => string;
-}): string {
-  return [
-    "### Needs a person",
-    "",
-    "[auto-review] found things it should not decide alone. The owner has been asked.",
-    "",
-    ...findingBlocks(o.findings, o.redact),
-    "",
-    escalateMarker(o.reviewId),
   ].join("\n");
 }

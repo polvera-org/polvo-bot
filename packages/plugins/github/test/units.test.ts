@@ -13,24 +13,19 @@ import { describe, expect, it } from "vitest";
 
 import { createGithubApi } from "../src/api.js";
 import { connectionDto, parseExpiry, tokenKindOf } from "../src/connection.js";
-import { holdOf, pushRefusedAsProtected } from "../src/deliver.js";
 import { githubEnv } from "../src/env.js";
 import { countFindings, findingKeys, heldPermissionsText, holdPermissions, parseFindings, scopeReReview } from "../src/findings.js";
-import { findingsInScope } from "../src/fix-result.js";
 import { isOwnCommit, markKeyOf, runMark } from "../src/mark.js";
-import { reviewOutput } from "../src/nodes.js";
 import {
-  buildEscalation,
-  buildFixPr,
   buildReview,
   diffIndex,
-  fixCommitMessage,
   POLVO_MARKER_RE,
   rightLines,
   toGithubMarkdown,
 } from "../src/markdown.js";
 import { reviewPrompt } from "../src/prompt.js";
 import { dayOf, nextMidnight, runDto } from "../src/store.js";
+import { reviewOutput } from "../src/tools.js";
 
 const ZWSP = "​";
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -345,40 +340,6 @@ describe("scopeReReview (design §2.5, re-reviews)", () => {
   });
 });
 
-// #258: once parsed, no permissions finding is minor or major, so the fix scopes that act on
-// their own never take one; the scopes that follow the owner's answer do.
-describe("findingsInScope and permission findings", () => {
-  const raw = (o: Record<string, unknown>) => ({
-    severity: "major",
-    category: "permissions",
-    path: "src/routes.ts",
-    line: 4,
-    title: "Route opened",
-    body: "b",
-    fix: "Put the check back.",
-    decision: "Chose open because members need it.",
-    ...o,
-  });
-  const reviewOf = (text: string, rubric: "standard" | "autonomous") => {
-    const parsed = parseFindings(text, rubric);
-    if (!parsed.ok) throw new Error(parsed.error);
-    return { findings: parsed.findings } as GhRun;
-  };
-  const block = (version: number, findings: unknown[]) =>
-    `\`\`\`polvo-findings\n${JSON.stringify({ version, summary: "s", findings })}\n\`\`\``;
-
-  it.each([
-    ["version 2, major", reviewOf(block(2, [raw({}), raw({ severity: "minor", decision: null, title: "Login check loosened" })]), "autonomous")],
-    ["version 1, minor", reviewOf(block(1, [{ severity: "minor", category: "permissions", path: null, line: null, title: "Login check gone", body: "b", fix: "Put it back." }]), "standard")],
-  ])("%s: scope all or minor takes none; answered and approved take it", (_name, review) => {
-    const n = (review.findings as { findings: unknown[] }).findings.length;
-    expect(findingsInScope(review, "all")).toEqual([]);
-    expect(findingsInScope(review, "minor")).toEqual([]);
-    expect(findingsInScope(review, "answered")).toHaveLength(n);
-    expect(findingsInScope(review, "approved")).toHaveLength(n);
-  });
-});
-
 describe("buildReview", () => {
   const diff = diffIndex([{ filename: "src/a.ts", patch: "@@ -1,2 +1,3 @@\n a\n+b @x\n c" }]);
 
@@ -443,32 +404,10 @@ describe("buildReview", () => {
     expect(body).not.toContain("On the diff");
   });
 
-  it("puts the decisions in a fix's body, and says where a landed fix went", () => {
-    const f2 = { ...finding({ title: "Guard it" }), severity: "major" as const, question: null, options: null, recommended: null, decision: "Chose a guard over a rewrite because it is local" };
-    const base = { prNumber: 3, reviewUrl: null, findings: [f2, finding()], checks: { kind: "none" as const }, ledgerId: ID, redact: (s: string) => s };
-    const stacked = buildFixPr(base);
-    expect(stacked).toContain("**Decisions**\n- Guard it: Chose a guard over a rewrite because it is local");
-    expect(stacked).toContain("This pull request goes into the branch of #3");
-    expect(buildFixPr({ ...base, findings: [finding()] })).not.toContain("**Decisions**");
-    const landed = buildFixPr({ ...base, landed: { sha: "c".repeat(40), branch: "polvo/chat-tabs", opened: true } });
-    expect(landed).toContain("[auto-fix] added `cccccccccccc` to `polvo/chat-tabs`, a branch it opened, after its checks passed.");
-    // A person's branch polvo only pushed to is not one it opened (soak1 re-run defect 5).
-    const theirs = buildFixPr({ ...base, checks: { kind: "ci" }, landed: { sha: "c".repeat(40), branch: "feature-1", opened: false } });
-    expect(theirs).toContain("[auto-fix] added `cccccccccccc` to `feature-1` for GitHub CI to check.");
-    expect(theirs).not.toContain("a branch it opened");
-    expect(landed).not.toContain("This pull request goes into");
-    expect(landed).toContain(`<!-- polvo:fix run=${ID} -->`);
-  });
-
   it("knows which head lines a patch shows", () => {
     expect([...rightLines("@@ -10,3 +20,4 @@\n a\n-b\n+c\n+d\n e")]).toEqual([20, 21, 22, 23]);
   });
 
-  it("builds the escalation comment with its marker", () => {
-    const text = buildEscalation({ findings: [finding({ severity: "needs_human", title: "@here" })], reviewId: ID, redact: (s) => s });
-    expect(text).toContain(`@${ZWSP}here`);
-    expect(text).toContain(`<!-- polvo:escalate review=${ID} -->`);
-  });
 });
 
 describe("reviewPrompt", () => {
@@ -587,7 +526,7 @@ describe("store", () => {
   });
 });
 
-describe("the review node's output", () => {
+describe("the review tool's output", () => {
   it("counts major findings and what a fix of scope all acts on; version 1 has no major", () => {
     const v2 = {
       version: 2,
@@ -627,14 +566,17 @@ describe("the loop guard's mark (R-05)", () => {
     committer: null,
     parents: (o.parents ?? [parent]).map((sha) => ({ sha })),
   });
+  // A fix commit as the removed fix step wrote it (#623): its title, then the run's trailer.
+  const fixCommitMessage = (ledgerId: string, mark: string | null = null) =>
+    `[auto-fix] findings in #1\n\nAuto-Run: ${ledgerId}${mark ? ` ${mark}` : ""}`;
   const message = (k: Buffer, repo = "acme/app", p = parent) =>
-    fixCommitMessage(1, ID, runMark(k, { repo, ledgerId: ID, parentSha: p }));
+    fixCommitMessage(ID, runMark(k, { repo, ledgerId: ID, parentSha: p }));
 
   it("counts only the bot's account with this install's mark on this repo and parent", () => {
     const own = (c: ReturnType<typeof commit>, k: Buffer | null = key) => isOwnCommit({ key: k, bot: BOT, repo: "acme/app", commit: c });
     expect(own(commit({ message: message(key), author: BOT }))).toBe(true);
     expect(own(commit({ message: message(key), author: 7 }))).toBe(false); // someone else's author
-    expect(own(commit({ message: fixCommitMessage(1, ID), author: BOT }))).toBe(false); // no mark
+    expect(own(commit({ message: fixCommitMessage(ID), author: BOT }))).toBe(false); // no mark
     expect(own(commit({ message: message(key), author: BOT, parents: ["f".repeat(40)] }))).toBe(false); // moved
     expect(own(commit({ message: message(key), author: BOT, parents: [parent, "f".repeat(40)] }))).toBe(false); // a merge
     expect(own(commit({ message: message(key, "acme/other"), author: BOT }))).toBe(false); // another repo
@@ -648,32 +590,5 @@ describe("the loop guard's mark (R-05)", () => {
     expect(markKeyOf(undefined)(SPACE)).toBeNull();
     expect(markKeyOf("short")(SPACE)).toBeNull();
     expect(keys(SPACE)!.equals(key)).toBe(true);
-  });
-});
-
-// #226: which heads the fix never pushes onto, and which push refusals mean "protected".
-describe("held heads", () => {
-  it("holds the default, a protected and a version branch, and nothing else", () => {
-    const repo = { default_branch: "v0.5.0" };
-    expect(holdOf("v0.5.0", repo, { protected: false })).toBe("default");
-    expect(holdOf("release", repo, { protected: true })).toBe("protected");
-    for (const ref of ["v1.2.3", "v0.5", "v10.20.30"]) expect(holdOf(ref, null, null)).toBe("version");
-    for (const ref of ["feature-1", "polvo/chat-tabs", "agent/fix-1-abc", "v1", "v1.2.3-rc1", "vx.1.2", "release/v1.2.3", "main"])
-      expect([ref, holdOf(ref, { default_branch: "dev" }, { protected: false })]).toEqual([ref, null]);
-  });
-
-  it("reads a push GitHub refused for protection or a ruleset, and only that", () => {
-    const refused = (message: string, reason = "git") => Object.assign(new Error(message), { code: "refused", detail: { reason } });
-    for (const m of [
-      "git push failed (exit 1): GH006: Protected branch update failed for refs/heads/v0.5.0.",
-      "git push failed (exit 1): refs/heads/x [remote rejected] (protected branch hook declined)",
-      "git push failed (exit 1): GH013: Repository rule violations found for refs/heads/x.",
-      "git push failed (exit 1): refs/heads/x [remote rejected] (push declined due to repository rule violations)",
-    ])
-      expect([m, pushRefusedAsProtected(refused(m))]).toEqual([m, true]);
-    expect(pushRefusedAsProtected(refused("git push failed (exit 1): [remote rejected] (pre-receive hook declined)"))).toBe(false);
-    expect(pushRefusedAsProtected(refused("GH006: Protected branch update failed", "not_one_commit"))).toBe(false);
-    expect(pushRefusedAsProtected(Object.assign(new Error("GH006: Protected branch update failed"), { code: "failed" }))).toBe(false);
-    expect(pushRefusedAsProtected(null)).toBe(false);
   });
 });

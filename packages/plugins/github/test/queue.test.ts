@@ -1,17 +1,28 @@
 // github-autofix design §2.6 end to end, over a real tenant schema and the fake GitHub: each row of
 // the Review page's table appears from the plugin's own tables (`queue.ts`) and closes by itself
 // once the poll sees GitHub change (merged, closed, resolved, a new head); the "ready" comment is
-// posted once. Also the S6 gap: answers whose fix was refused before it started (the daily cap)
-// show as "answered, not started" and fire again once the cap resets.
+// posted once. The entries of fixes and base syncs show for rows those steps wrote before #623.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, getGhRepo, getGhRun, insertGhRun, listGhQuestions, listOpenGhPrsAll, saveGhChecks, saveGhIdentity, seeGhPr, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
-import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
-import { createMemoryLogger } from "@polvo/kernel/testing";
+import {
+  getGhPr,
+  getGhRepo,
+  getGhRun,
+  insertGhRun,
+  listGhQuestions,
+  listOpenGhPrsAll,
+  saveGhChecks,
+  saveGhIdentity,
+  seeGhPr,
+  setGhPrCi,
+  updateGhQuestion,
+  type GhNewRun,
+  type GhRun,
+} from "@polvo/db/github";
+import type { TriggerContext } from "@polvo/kernel";
 import {
   GITHUB_PR_EVENTS,
   githubPullRequestTriggerConfig,
-  type GithubFixNodeOutput,
   type GithubPullRequestPayload,
   type GithubPullRequestTriggerConfig,
 } from "@polvo/shared";
@@ -19,15 +30,24 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { createControl } from "../src/control.js";
 import { questionMarker } from "../src/markdown.js";
-import { answerInApp } from "../src/questions.js";
-import { buildNodes } from "../src/nodes.js";
 import { githubQueue } from "../src/queue.js";
-import { sayReady } from "../src/ready.js";
 import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
-import { dayOf, nextMidnight } from "../src/store.js";
-import { buildTools } from "../src/tools.js";
 import { pollOnce } from "../src/trigger.js";
-import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, PATCH, recordPolvoPr, REPO, sha, SKIP_MESSAGE, TOKEN, world, type TestDb, type World } from "./support.js";
+import {
+  BOT,
+  databaseAvailable,
+  findingsMessage,
+  minor,
+  openTestDb,
+  PATCH,
+  recordPolvoPr,
+  REPO,
+  sha,
+  SKIP_MESSAGE,
+  world,
+  type TestDb,
+  type World,
+} from "./support.js";
 
 const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
@@ -35,7 +55,6 @@ if (!available) console.warn(SKIP_MESSAGE);
 const AUTOMATION = "77777777-7777-4777-8777-777777777777";
 const OWN = "polvo/chat-tabs";
 const OWNER = { id: 7, login: "owner" };
-type Out = NodeResult<GithubFixNodeOutput>;
 type Fired = { key: string; payload: GithubPullRequestPayload };
 
 const v2 = (findings: unknown[]) =>
@@ -56,7 +75,6 @@ const ask = () => ({
 describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §2.6)", () => {
   let db: TestDb;
   let w: World;
-  let nodes: Map<string, NodeType>;
   beforeAll(async () => {
     db = await openTestDb();
   });
@@ -80,10 +98,7 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     });
     await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
     if (o.own !== false && o.recorded !== false) await recordPolvoPr(w, 1);
-    wirePublish();
     w.fakes.runs.respond(() => null);
-    const tools = buildTools(() => w.scope);
-    nodes = new Map(buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).map((n) => [n.type, n]));
   }
 
   async function review(head: string, summary: string, o: Partial<ReviewRequest> = {}): Promise<GhRun> {
@@ -109,69 +124,6 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     return (await finishReview(w.scope, w.fakes.services, started.row.id, rubric)).row;
   }
 
-  /** The engine's publishFix in small, pushing through the fake GitHub's `receive`. */
-  function wirePublish() {
-    const ws = w.workspaces;
-    const record = ws.publishFix.bind(ws);
-    const publish: ManagedWorkspaceService["publishFix"] = async (space, q) => {
-      const run = w.fakes.runs.started.find((r) => r.run.sessionId === q.sessionId)!;
-      const branch = run.input.checkout!.branch!;
-      const pr = w.gh.state.repos[REPO]!.pulls.find((p) => p.head.ref === q.base)!;
-      if (pr.head.sha !== q.expectHeadSha)
-        throw Object.assign(new Error("The pull request moved after the fix was made."), { code: "refused", detail: { reason: "head_moved" } });
-      const out = await record(space, q);
-      const message = ws.commits.filter((c) => c.sessionId === q.sessionId).at(-1)!.message;
-      const commit = { sha: out.pushedSha, message, parents: [q.expectHeadSha], authorId: BOT.id, committerId: BOT.id };
-      if (q.mode === "land") {
-        w.gh.receive(REPO, q.base, commit);
-        return { prUrl: null, prNumber: null, pushedSha: out.pushedSha };
-      }
-      w.gh.receive(REPO, branch, commit);
-      const res = await fetch(`${w.gh.url}/repos/${REPO}/pulls`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-        body: JSON.stringify({ title: q.title, head: branch, base: q.base, body: q.body, ...(q.draft ? { draft: true } : {}) }),
-      });
-      const opened = (await res.json()) as { html_url: string; number: number };
-      return { prUrl: opened.html_url, prNumber: opened.number, pushedSha: out.pushedSha };
-    };
-    ws.publishFix = publish;
-  }
-
-  function ctx(config: Record<string, unknown>, trigger: unknown = {}): NodeRunContext<unknown> {
-    const automationRunId = randomUUID();
-    return {
-      space: w.space,
-      automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
-      automationRunId,
-      nodeId: "fix",
-      attempt: 1,
-      idempotencyKey: `${automationRunId}:fix:1`,
-      config: nodes.get("github.fix")!.config.parse({ agentId: "a1", findings: "all", attempts: 2, landFixes: "own_prs", checks: ["pnpm test"], ...config }),
-      trigger,
-      services: w.fakes.services,
-      signal: new AbortController().signal,
-      log: createMemoryLogger(),
-    };
-  }
-
-  async function fixAll(c: NodeRunContext<unknown>): Promise<Out> {
-    const node = nodes.get("github.fix")!;
-    let out = (await node.run!(c)) as Out;
-    for (let i = 0; out.status === "waiting" && i < 10; i++) {
-      w.fakes.runs.finish(out.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
-      out = (await node.resume!(c, out.wait)) as Out;
-    }
-    return out;
-  }
-
-  /** `pnpm test` passes on any commit unless `fix` says it fails on the fix. */
-  function checks(o: { fix?: boolean } = {}) {
-    w.sandbox.onExec((_s, q) => {
-      const ok = q.command !== "pnpm test" || q.rev === sha("a") || o.fix !== false;
-      return { exitCode: ok ? 0 : 1, timedOut: false, output: ok ? "ok" : "failed", durationMs: 1000 };
-    });
-  }
 
   function trigger(over: Partial<GithubPullRequestTriggerConfig> = {}) {
     const fired: Fired[] = [];
@@ -204,68 +156,6 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   const push = (head: string) => w.gh.pull(REPO, { number: 1, sha: head, head: { ref: OWN, sha: head, repo: { full_name: REPO } } });
 
   // ── Ready to merge ─────────────────────────────────────────────────────────────────────────
-
-  it("Ready to merge: a clean review after a landed fix says so once on the PR, and a new head closes the entry", async () => {
-    await setup();
-    checks();
-    const first = await review(sha("a"), v2([minor()]));
-    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "fixed" } });
-    const head = prHead();
-    expect(await kinds()).toEqual([]); // fixed and landed: nothing waits yet
-    expect(await all()).toEqual([
-      expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "idle", round: { used: 1, of: 3 }, tries: null }) }),
-    ]);
-    // A head held because GitHub refused its workflow runs: the loop entry carries what was not read.
-    const before = (await getGhPr(w.space, REPO, 1))!;
-    const refused = [{ source: "workflow runs", denied: true, needs: "actions" }];
-    // The row keeps the head the poll last saw; the CI watch's columns are set for that one.
-    expect(await setGhPrCi(w.space, REPO, 1, before.headSha, { ciSha: before.headSha, ciState: "unknown", ciUnread: refused })).toBe(true);
-    expect(await all()).toEqual([
-      expect.objectContaining({ kind: "loop", loop: expect.objectContaining({ waitingOn: "ci" }), ci: { state: "unknown", unread: refused } }),
-    ]);
-    await setGhPrCi(w.space, REPO, 1, before.headSha, { ciSha: before.ciSha, ciState: before.ciState, ciUnread: null });
-
-    const verifying = await review(head, v2([]));
-    expect(verifying).toMatchObject({ state: "posted", headSha: head });
-    expect(readyComments()).toHaveLength(1);
-    const body = readyComments()[0]!.body;
-    expect(body).toContain("Reviewed and fixed. 1 finding fixed, 0 decisions, checks: `pnpm test` passed.");
-    expect(body).toContain(`on \`${head.slice(0, 12)}\``);
-    expect(body).toContain("It never merges: that is yours.");
-    expect(body).toContain(`<!-- polvo:ready run=${verifying.id} -->`);
-    expect((await getGhPr(w.space, REPO, 1))?.readySha).toBe(head);
-    expect(await queue()).toEqual([
-      expect.objectContaining({
-        kind: "ready",
-        id: verifying.id,
-        prNumber: 1,
-        url: expect.stringMatching(/\/acme\/app\/pull\/1$/),
-        fixed: 1,
-        decisions: 0,
-        checks: expect.arrayContaining([{ command: "pnpm test", install: false, passed: true }]),
-        // CI as sayReady read it on the head, kept on the PR: none here, every source read.
-        ci: { state: "none", unread: [] },
-        automationId: AUTOMATION,
-      }),
-    ]);
-    // What the CI watch could not read on the head reaches the entry; another head's does not.
-    const unread = [{ source: "check runs", denied: true }];
-    await setGhPrCi(w.space, REPO, 1, head, { ciState: "green", ciUnread: unread });
-    expect((await queue())[0]!.ci).toEqual({ state: "green", unread });
-    await setGhPrCi(w.space, REPO, 1, head, { ciSha: sha("d") });
-    expect((await queue())[0]!.ci).toEqual({ state: null, unread: [] });
-    await setGhPrCi(w.space, REPO, 1, head, { ciSha: head, ciState: "none", ciUnread: null });
-
-    // Asked again (a re-run, a retry): never a second comment.
-    expect(await sayReady(w.scope, verifying)).toBe(true);
-    expect(await review(head, v2([]))).toMatchObject({ state: "skipped", reason: "duplicate" });
-    expect(readyComments()).toHaveLength(1);
-
-    // A person pushes: the poll sees the new head and the entry is gone.
-    push(sha("c"));
-    await trigger().poll();
-    expect(await kinds()).toEqual([]);
-  });
 
   it("not ready while a question is open or the last checks are red; the standard rubric never says it", async () => {
     await setup({ own: false });
@@ -300,24 +190,6 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(readyComments()).toEqual([]);
   });
 
-  // Review m2: only checks of the head itself count; an older head's never do.
-  it("an older head's red checks do not count: a clean new head with declared checks that did not run on it is held back", async () => {
-    await setup({ own: false });
-    checks({ fix: false });
-    const first = await review(sha("a"), v2([minor()]));
-    // "Review and fix issues" after its tries: a draft fix PR that names the failing check.
-    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "escalated", reason: "attempts_used" } });
-    const items = await queue();
-    expect(items).toEqual([expect.objectContaining({ kind: "fix_failed", draft: true, url: expect.stringMatching(/\/pull\/2$/) })]);
-    // The person pushes a new head, which a review finds clean. The repo declares checks and none ran
-    // on it: no "Ready to merge" (review N2).
-    push(sha("b"));
-    expect(await review(sha("b"), v2([]))).toMatchObject({ state: "posted" });
-    expect(readyComments()).toEqual([]);
-    expect((await getGhPr(w.space, REPO, 1))?.readySha).toBeNull();
-    expect((await queue()).map((e) => e.kind)).not.toContain("ready");
-  });
-
   it("a clean first review with no fix is ready, and never shows checks it did not run", async () => {
     await setup({ own: false });
     expect(await review(sha("a"), v2([]))).toMatchObject({ state: "posted" });
@@ -343,113 +215,9 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
 
   // ── Fix to merge, Fix did not pass its checks, Fix rounds used ────────────────────────────
 
-  it("Fix to merge links to the fix PR and closes once the poll sees it closed", async () => {
-    await setup({ own: false });
-    checks();
-    const first = await review(sha("a"), findingsMessage([minor()]), { rubric: "standard" });
-    const out = await fixAll(ctx({ reviewId: first.id, findings: "minor" }));
-    expect(out).toMatchObject({ output: { state: "fixed" } });
-    const items = await queue();
-    expect(items).toEqual([
-      expect.objectContaining({ kind: "fix", url: expect.stringMatching(/\/pull\/2$/), checks: expect.arrayContaining([expect.objectContaining({ command: "pnpm test", passed: true })]) }),
-    ]);
-    const t = trigger();
-    await t.poll();
-    expect(await kinds()).toEqual(["fix"]);
-    const fixPr = w.gh.state.repos[REPO]!.pulls.find((p) => p.number === 2)!;
-    w.gh.pull(REPO, { number: 2, sha: fixPr.head.sha, state: "closed" });
-    await t.poll();
-    expect(await kinds()).toEqual([]);
-  });
-
-  it("Fix did not pass its checks: the small fix pushed nothing and links to the PR", async () => {
-    await setup({ own: false });
-    checks({ fix: false });
-    const first = await review(sha("a"), findingsMessage([minor()]), { rubric: "standard" });
-    expect(await fixAll(ctx({ reviewId: first.id, findings: "minor" }))).toMatchObject({ output: { state: "escalated", reason: "attempts_used" } });
-    const [item] = await queue();
-    expect(item).toMatchObject({ kind: "fix_failed", draft: false, url: expect.stringMatching(/\/pull\/1$/), message: expect.stringContaining("`pnpm test` passed before this fix and failed with it") });
-    expect(item!.checks).toEqual(expect.arrayContaining([expect.objectContaining({ command: "pnpm test", passed: false })]));
-  });
-
-  it("Fix rounds used shows until a new head, and a closed PR closes every entry", async () => {
-    await setup({ own: false });
-    checks();
-    const first = await review(sha("a"), v2([minor()]));
-    expect(await fixAll(ctx({ reviewId: first.id, fixPrsPerPr: 1, landFixes: "never" }))).toMatchObject({ output: { state: "fixed" } });
-    expect(await fixAll(ctx({ reviewId: first.id, fixPrsPerPr: 1, landFixes: "never" }))).toMatchObject({ output: { reason: "rounds_used" } });
-    expect(await kinds()).toEqual(["fix", "rounds"]);
-    expect((await queue()).find((i) => i.kind === "rounds")).toMatchObject({ message: "This pull request used its 1 fix round with 1 finding left." });
-    const t = trigger();
-    await t.poll();
-    w.gh.pull(REPO, { number: 1, sha: sha("a"), state: "closed" });
-    await t.poll();
-    expect(await kinds()).toEqual([]);
-  });
-
-  // ── answered, not started (S6 gap) ─────────────────────────────────────────────────────────
-
-  it("answers refused by the daily cap show as answered, not started, and fire again once the cap resets", async () => {
-    await setup();
-    checks();
-    await review(sha("a"), v2([ask()]));
-    const [q] = await questions();
-    const thread = w.gh.threads(REPO, 1).find((x) => x.comments[0]!.body.includes(questionMarker(q!.id)))!;
-    w.gh.reply(thread.id, OWNER, "Postgres.");
-    w.gh.resolve(thread.id, OWNER);
-    const t = trigger();
-    await t.poll();
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    const first = t.answered()[0]!;
-
-    // Today's fix runs are used: refused before the round started.
-    await takeGhQuota(w.space, { fullName: REPO, prNumber: 1, day: dayOf(w.clock.now, "UTC"), kind: "fix", perDay: 1, perPr: 10 });
-    const answersCtx = (p: GithubPullRequestPayload) =>
-      ctx({ reviewId: p.reviewId, findings: "answered", headSha: p.headSha, questionIds: p.questionIds, fixesPerDay: 1, attempts: 1 }, p);
-    expect(await fixAll(answersCtx(first.payload))).toMatchObject({ output: { state: "skipped", reason: "daily_cap" } });
-    const midnight = nextMidnight(w.clock.now, "UTC");
-    expect((await questions())[0]).toMatchObject({ state: "answered", answeredAt: midnight });
-    // Said on the PR (#451): the answers fire again after midnight.
-    expect(comments().filter((k) => k.body.includes("polvo:cap-day")).map((k) => k.body.split("\n").slice(0, 3))).toEqual([
-      [
-        "### Fix waits for tomorrow",
-        "",
-        "[auto-fix] waits for tomorrow: today's 1 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (UTC). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
-      ],
-    ]);
-    expect(await queue()).toEqual([
-      expect.objectContaining({ kind: "answered", count: 1, message: "Today's 1 fix runs for this repo are used. More tomorrow.", url: expect.stringMatching(/\/pull\/1$/) }),
-    ]);
-
-    // Not again today, not at midnight sharp: once the day turned and the debounce passed.
-    later(60 * 60_000);
-    await t.poll();
-    w.clock.now = new Date(midnight.getTime() + 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    w.clock.now = new Date(midnight.getTime() + 4 * 60_000);
-    await t.poll();
-    await t.poll();
-    expect(t.answered()).toHaveLength(2);
-    const second = t.answered()[1]!;
-    expect(second.key).not.toBe(first.key);
-    expect(second.payload.questionIds).toEqual([q!.id]);
-
-    expect(await fixAll(answersCtx(second.payload))).toMatchObject({ output: { state: "fixed" } });
-    expect((await questions())[0]).toMatchObject({ state: "fixed" });
-    expect((await queue()).filter((i) => i.kind === "answered")).toEqual([]);
-  });
-
   // ── #542: the two symptoms (R-1 of ui-qol-pass-review-retry) ────────────────────────────────
   // Causes: docs/reviews/ui-qol-pass-review-retry.causes.md.
 
-  /** The head commit `h` as an agent pushed it with the token's account, a minute ago (#456). */
-  const byAgent = (h: string) => {
-    const c = w.gh.state.repos[REPO]!.commits.find((x) => x.sha === h)!;
-    Object.assign(c, { authorId: BOT.id, committerId: BOT.id, message: "Fix by an agent", committedAt: new Date(w.clock.now.getTime() - 60_000).toISOString() });
-  };
   /** PR #1 as `gh_prs` has it, in the shape the poll and a review record it with. */
   const seenRow = async (fullName = REPO) => {
     const r = (await getGhPr(w.space, REPO, 1))!;
@@ -516,61 +284,6 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await all()).toEqual([]);
   });
 
-  it("#541 (not reproduced): an answer given in Polvo hours after the push window fires on the next tick and starts the fix", async () => {
-    await setup({ own: false });
-    checks();
-    byAgent(sha("a"));
-    const t = trigger();
-    await t.poll();
-    const first = await review(sha("a"), v2([minor(), ask()]));
-    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    later(3 * 60 * 60_000);
-    const [q] = await questions();
-    expect(await answerInApp(w.scope, q!.id, { choice: "Postgres" })).toMatchObject({ ok: true });
-    await t.poll();
-    later(4 * 60_000);
-    await t.poll();
-    expect(t.answered()).toHaveLength(1);
-    const p = t.answered()[0]!.payload;
-    expect(await fixAll(ctx({ reviewId: p.reviewId, findings: "answered", headSha: p.headSha, questionIds: p.questionIds }, p))).toMatchObject({ output: { state: "fixed" } });
-  });
-
-  it("#541: answered questions on a branch free again for hours do not show the busy reason stored at the skip", async () => {
-    await setup({ own: false });
-    checks();
-    byAgent(sha("a"));
-    const first = await review(sha("a"), v2([minor(), ask()]));
-    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    later(3 * 60 * 60_000);
-    const [q] = await questions();
-    await answerInApp(w.scope, q!.id, { choice: "Postgres" });
-    // The card is anchored on the review's findings fix (`newestFix`, queue.ts ~212-216), not on a
-    // fix of these answers, and repeats that row's stored reason.
-    const card = (await queue()).find((i) => i.kind === "answered");
-    expect(card?.message ?? "").not.toContain("in the last 10 minutes");
-    expect(card).toMatchObject({ kind: "answered", message: "The answers start on the next check." });
-    // The loop card does not show the busy skip as a stop either.
-    expect((await all()).find((i) => i.kind === "loop")?.loop?.lastStop ?? null).toBeNull();
-  });
-
-  it("#542: a busy skip newer than the answer, and a fix of answers skipped as busy, still show their reason on the answered card", async () => {
-    await setup({ own: false });
-    checks();
-    byAgent(sha("a"));
-    const t = trigger();
-    await t.poll();
-    const first = await review(sha("a"), v2([minor(), ask()]));
-    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    later(3 * 60 * 60_000);
-    const [q] = await questions();
-    await answerInApp(w.scope, q!.id, { choice: "Postgres" });
-    // The branch is busy again, and a fix of the findings is skipped after the answer: that reason holds.
-    byAgent(sha("a"));
-    later(1000);
-    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
-    expect((await queue()).find((i) => i.kind === "answered")?.message).toContain("in the last 10 minutes");
-  });
-
   // ── Dismissed by the owner (#153) ──────────────────────────────────────────────────────────
 
   /** The owner dismisses the entry whose id is a run's, through the control the API route calls. */
@@ -635,36 +348,6 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     await setGhPrCi(w.space, REPO, 1, pr.headSha, { ciSha: pr.headSha, ciState: "unknown", ciUnread: [{ source: "workflow runs", denied: true, needs: "actions" }] });
     expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: posted.id, loop: expect.objectContaining({ waitingOn: "ci" }), ci: expect.objectContaining({ state: "unknown" }) })]);
     await dismiss(posted.id);
-    expect(await all()).toEqual([]);
-  });
-
-  it("dismissing Fix did not pass its checks leaves no loop behind it, and a new head's run shows", async () => {
-    await setup({ own: false });
-    checks({ fix: false });
-    const first = await review(sha("a"), findingsMessage([minor()]), { rubric: "standard" });
-    await fixAll(ctx({ reviewId: first.id, findings: "minor" }));
-    const [item] = await all();
-    expect(item).toMatchObject({ kind: "fix_failed" });
-    await dismiss(item!.id);
-    expect(await all()).toEqual([]);
-    expect(await getGhRun(w.space, item!.id)).toMatchObject({ state: "escalated", reason: "attempts_used" });
-    // A person pushes a new head and it is reviewed: that run shows.
-    push(sha("b"));
-    const next = await review(sha("b"), findingsMessage([minor()]), { rubric: "standard" });
-    expect(await all()).toEqual([expect.objectContaining({ kind: "loop", id: next.id })]);
-  });
-
-  it("Fix to merge and Fix rounds used are dismissed one by one, with no loop after them", async () => {
-    await setup({ own: false });
-    checks();
-    const first = await review(sha("a"), v2([minor()]));
-    await fixAll(ctx({ reviewId: first.id, fixPrsPerPr: 1, landFixes: "never" }));
-    await fixAll(ctx({ reviewId: first.id, fixPrsPerPr: 1, landFixes: "never" }));
-    expect(await kinds()).toEqual(["fix", "rounds"]);
-    const items = await all();
-    await dismiss(items.find((i) => i.kind === "rounds")!.id);
-    expect((await all()).map((i) => i.kind)).toEqual(["fix"]);
-    await dismiss(items.find((i) => i.kind === "fix")!.id);
     expect(await all()).toEqual([]);
   });
 
