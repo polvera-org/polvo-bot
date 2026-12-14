@@ -2,7 +2,6 @@
 import { inAgentsTx, isUniqueViolation, listAgents, pgErrorCode, withAgents } from "@polvo/db";
 import type { AgentOps, PromptVersion } from "@polvo/db";
 import type { AgentPatch as DbAgentPatch } from "@polvo/db";
-import type { SpaceRef } from "@polvo/kernel";
 import {
   agentDraftInput,
   agentEditorOptions,
@@ -11,10 +10,8 @@ import {
   agentPatchSchema,
   agentReviseInput,
   agentSchema,
-  POLVO_AVATAR_SEED,
   promptVersionSchema,
   promptVersionsSchema,
-  randomAvatarSeed,
   syncTraits,
   traitsInInstructions,
 } from "@polvo/shared";
@@ -30,7 +27,7 @@ import { loadAgentDto } from "../../dto/load.js";
 import { microusdOrNull } from "../../dto/map.js";
 import { isSpaceOwner, requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { assistFailure, conflict, invalid, notFound } from "../../http/errors.js";
-import { agentSlugOf, rehashAgent } from "../../market/service.js";
+import { rehashAgent } from "../../market/service.js";
 import { createAgentFrom } from "../../create-agent.js";
 import { programOptions } from "./programs.js";
 
