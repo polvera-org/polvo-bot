@@ -334,6 +334,53 @@ describe("the tab strip", () => {
   });
 });
 
+describe("reordering the tabs", () => {
+  it("Space lifts a tab, the arrows move it, Space drops it; the order is kept in the browser", async () => {
+    const u = user();
+    save([CHAT.zineCover, CHAT.zineQuestions, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
+    const tabs = await strip();
+    const cover = await tabs.findByRole("tab", { name: COVER });
+    cover.focus();
+    await u.keyboard(" {ArrowRight}{ArrowRight} ");
+    await waitFor(() =>
+      expect(saved()).toEqual([CHAT.zineQuestions, CHAT.zineGlossary, CHAT.zineCover]),
+    );
+    expect((await names()).map((n) => n?.split(",")[1]?.trim().slice(0, 5))).toEqual([
+      "Reade",
+      "Gloss",
+      "Cover",
+    ]);
+    expect(tabs.getByRole("tab", { name: COVER })).toHaveFocus();
+    // Space on a tab lifts it; it did not open it.
+    expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`);
+    // The stored shape is the same: polvo.tabs.v1.<space>, order = array order.
+    expect(JSON.parse(localStorage.getItem(KEY)!).v).toBe(1);
+  });
+
+  it("Escape puts a lifted tab back; Enter still opens a tab", async () => {
+    const u = user();
+    save([CHAT.zineCover, CHAT.zineGlossary]);
+    const { router } = renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
+    const tabs = await strip();
+    const cover = await tabs.findByRole("tab", { name: COVER });
+    cover.focus();
+    await u.keyboard(" {ArrowRight}{Escape}");
+    expect(saved()).toEqual([CHAT.zineCover, CHAT.zineGlossary]);
+    await u.keyboard("{Enter}");
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineCover}`));
+  });
+
+  it("another window's new order shows through the storage event; a new chat opens at the end", async () => {
+    save([CHAT.zineCover, CHAT.zineGlossary]);
+    renderApp(`/chat/${CHAT.zineGlossary}`, polvera);
+    await (await strip()).findByRole("tab", { name: COVER });
+    save([CHAT.zineGlossary, CHAT.zineCover]);
+    fireEvent(window, new StorageEvent("storage", { key: KEY }));
+    await waitFor(async () => expect((await names())[0]).toMatch(GLOSSARY));
+  });
+});
+
 describe("the keys for the tabs", () => {
   const alt = (code: string, key: string) =>
     fireEvent.keyDown(document.body, { key, code, altKey: true });

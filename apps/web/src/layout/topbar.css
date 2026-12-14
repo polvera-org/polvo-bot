@@ -62,3 +62,17 @@
 .tab-mark--failed {
   color: var(--polvo-danger);
 }
+
+/* Each tab sits in the wrapper Reorderable draws; the wrapper takes the tab's place in the strip. */
+.shell-tabs__item {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: flex-end;
+  min-width: 112px;
+  max-width: 220px;
+}
+.shell-tabs__item > .polvo-window-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
