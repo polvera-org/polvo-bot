@@ -252,7 +252,7 @@ steps:
       control was added; the stored tab format did not change; nothing else in the API changed
       shape. Findings are fixed by the step that owns the file, then the check is rerun once.
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: N-15
     phase: document
@@ -268,4 +268,4 @@ steps:
       integration branch is merged into the lane, the lane check is rerun, and the lane is merged
       into the integration branch with a merge commit.
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
