@@ -85,31 +85,85 @@ Answers to the review's questions:
 Verdict: native compaction works on the pinned adapter; the profile keeps `compaction: "self"`,
 `manualCompact: true`. No mapping change needed.
 
-## Antigravity: not probed (quota exhausted)
+## Antigravity: compacts, but polvo cannot see it (fail, back to engine compaction)
 
 Version: `agy` 1.5.30 on PATH (the pin is 1.5.17 for Linux; macOS runs the developer's own `agy`).
-Signed in: `initialize` and `session/new` succeeded (models listed). Every prompt, `/compact`
-included, ended `end_turn` with only this agent text:
+First attempt (same day): every prompt refused with the agent text "Individual quota reached",
+`stopReason: "end_turn"`, on the default model (`gemini-4-neon`). Re-run with the model the owner
+still had quota for: after `session/new`, `session/set_config_option {configId: "model", value:
+"claude-sonnet-5-5"}` (the `model` config option's entry "Claude Sonnet 5.5"; `session/new` also lists
+`claude-sonnet-5-5-{low,medium,high}` as model ids) and `{configId: "thought_level", value: "low"}`.
+agy recorded it as "Claude Sonnet 5.5 (Low)". This is how polvo itself sets a model
+(`session.ts`, `session/set_config_option`). Steps: `/compact`, `say hi`, `/compact`, `say ok`.
+
+Raw trace (`available_commands_update` and `config_option_update` left out; `/compact` is listed
+as "Compact the conversation now (summarize history to free up the context window)"):
 
 ```text
-== /compact
-usage_update          {used: 0, size: 1048576}
-agent_message_chunk   "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 10h9m14s.\n"
+(session/new)         usage_update {used: 0, size: 1000000}
+== /compact            (fresh session, nothing said yet)
+session_info_update   title "Compact Mode Request"
+agent_message_chunk   "`/compact` is a command you type yourself, so I can't run it for you. Enter it in the
+                      chat to compact this conversation. There's nothing to compact yet, since this
+                      conversation has no earlier messages."
+usage_update          {used: 14507, size: 1000000, _meta.antigravity.turnUsage {input 5748, output 65, cachedRead 8694}}
 → session/prompt result {stopReason: "end_turn"}
-session_info_update   title "Compact Command Usage"
-== say hi / == /compact: the same quota text, nothing else
+== say hi
+agent_message_chunk   "Hi! How can I help you today?"
+usage_update          {used: 14604, ...turnUsage {input 421, output 13, cachedRead 14170}}
+→ end_turn
+== /compact
+usage_update          {used: 16623, ...turnUsage {input 1415, output 705, cachedRead 14503}}
+→ end_turn            (no compaction_update, no agent text)
+== say ok
+agent_message_chunk   "Ok."
+usage_update          {used: 15308, ...turnUsage {input 1132, output 6, cachedRead 14170}}
+→ end_turn
 ```
 
-So nothing about compaction is known yet: no `compaction_update` could be seen, and bare `/compact`
-never reached a model. The profile is left as it is (`compaction: "self"`, `manualCompact: true`,
-`compactionDropDetect: true`): the probe did not fail, it did not run. **To do:** re-run the same
-three steps after the quota resets (about 10 hours after 2026-12-13 probe time).
+What agy did, from its own session files in the run's `--gemini-dir` (`brain/<session>/…/transcript.jsonl`):
+the first `/compact` is a plain `USER_INPUT` + `PLANNER_RESPONSE`; the second is a `USER_INPUT` followed
+by a `CHECKPOINT` step (`input_tokens` 1415, `output_tokens` 705) whose content starts "# Resuming
+from a compaction … you have lost access to the full conversation history … progress summary below"
+and lists the three requests so far. So **bare `/compact` does compact**, with zero tool calls: the
+run's empty work folder stayed empty and no permission was asked.
+
+Replayed through polvo's `mapUpdate` (the `antigravityProfile` of the time, `compaction: "self"`):
+
+```text
+== /compact (purpose compact)   usage_update → {"kind":"context","usedTokens":14507,"limitTokens":1000000}
+== say hi (purpose turn)        usage_update → {"kind":"context","usedTokens":14604,"limitTokens":1000000}
+== /compact (purpose compact)   usage_update → {"kind":"context","usedTokens":16623,"limitTokens":1000000}
+== say ok (purpose turn)        usage_update → {"kind":"context","usedTokens":15308,"limitTokens":1000000}
+```
+
+No `compacted` event, at turn end either. Answers:
+
+- **Compaction event:** none. agy 1.5.30 sends no `compaction_update` although `initialize` advertised
+  `session.compaction`, and no text.
+- **Drop detection:** the compact turn's only report *rises* (14604 → 16623): `used` is the
+  turn's request total, here the summary request reading the whole history. The fall shows only on
+  the next turn (16623 → 15308). `isCompactionDrop` needs before ≥ 50 000, after < 50 %, a fall
+  ≥ 30 000: this session trips none of it. A 4-turn session is too small to show what a large one
+  does; what can be said is that inside the compact run there is one report and it is not a drop, so
+  `compactNative` ends `not_observed` ("it finished without compacting") at any size. A big session's
+  next turn could trip the turn-path drop and record an *automatic* compaction after that failure.
+- **Counts:** none from agy over ACP (the 1415/705 are in agy's local transcript only).
+- **Nothing to compact:** agy does not handle `/compact` on an empty conversation; it goes to the
+  model as a prompt (one model turn) and the model answers in its own words. This one happened to
+  say "nothing to compact", which `NOTHING_TO_COMPACT` would match, but only by luck of wording.
+- **Resume after:** works; `say ok` in the same session answered after the checkpoint.
+
+Verdict: agy compacts, but polvo cannot observe it, so native compaction is unusable as is. The
+profile is back on `compaction: "engine"`, `manualCompact: false`, `compactionDropDetect: false`
+(dd0ca872); the self path stays in the code and its test runs on an override profile. Follow-up:
+#618. No mapping bug found: nothing compaction-shaped arrives to map.
 
 Seen on the way: a quota refusal arrives as ordinary agent text with `stopReason: "end_turn"`, so
-polvo would show it as the agent's reply to `/compact` (the run ends `ok`, nothing compacted, which
-the engine treats as "nothing to compact"). Not changed here.
+polvo would show it as the agent's reply. Not changed here.
 
 ## Turns spent
 
 - Codex: 4 prompts that reached the model (2 `/compact`, 2 `say hi`).
-- Antigravity: 3 prompts, all refused by the quota before any model turn.
+- Antigravity: first attempt 3 prompts, all refused by the quota before any model turn; re-run 4
+  prompts that reached the model (2 `/compact`, `say hi`, `say ok`).
