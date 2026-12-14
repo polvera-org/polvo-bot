@@ -705,13 +705,38 @@ export const routes = [
     const dtos = (list: ThreadRowX[]) =>
       list.map((row) => toDto(ctx, row)).filter((t): t is ThreadDto => t !== null);
     const main = dtos(rows.filter((t) => t.kind === "routine" || isDefaultChat(t)));
+    // As the API: each agent's five other chats are the ones the owner last wrote in (never
+    // written in: after those, newest created first), not the ones with the newest agent reply.
+    const sessionIds = new Map<string, string>();
+    for (const s of ctx.db.table<SessionRow>(T.sessions).where(() => true)) sessionIds.set(s.id, s.threadId);
+    const ownerAt = new Map<string, string>();
+    for (const m of ctx.db.table<MessageRow>(T.messages).where((m) => m.status === "sent")) {
+      const tid = sessionIds.get(m.sessionId);
+      if (tid !== undefined && m.createdAt > (ownerAt.get(tid) ?? "")) ownerAt.set(tid, m.createdAt);
+    }
+    const byOwner = (a: ThreadDto, b: ThreadDto) => {
+      const x = ownerAt.get(a.id);
+      const y = ownerAt.get(b.id);
+      if (x !== undefined && y !== undefined && x !== y) return y.localeCompare(x);
+      if (x !== undefined && y === undefined) return -1;
+      if (x === undefined && y !== undefined) return 1;
+      return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
+    };
     const others = new Map<string, ThreadDto[]>();
-    for (const t of dtos(rows.filter(isOtherChat)).sort(byActivity)) {
+    for (const t of dtos(rows.filter(isOtherChat)).sort(byOwner)) {
       const list = others.get(t.agentId ?? "") ?? [];
       if (list.length < SIDEBAR_CHATS) list.push(t);
       others.set(t.agentId ?? "", list);
     }
-    return { items: [...main, ...[...others.values()].flat()].sort(byActivity) };
+    // The rows keep activity order; an agent's other chats take that agent's places in it, ranked
+    // by the owner's last message.
+    const picked = [...main, ...[...others.values()].flat()].sort(byActivity);
+    const slots = new Map<string, ThreadDto[]>();
+    for (const [agentId, list] of others) slots.set(agentId, [...list]);
+    const otherIds = new Set([...others.values()].flat().map((t) => t.id));
+    return {
+      items: picked.map((t) => (otherIds.has(t.id) ? (slots.get(t.agentId ?? "")?.shift() ?? t) : t)),
+    };
   }),
 
   /** One agent's chats, newest first, a page at a time. `archived=true`: the archived ones. */
