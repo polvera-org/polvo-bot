@@ -708,7 +708,7 @@ export const routes = [
     // As the API: each agent's five other chats are the ones the owner last wrote in (never
     // written in: after those, newest created first), not the ones with the newest agent reply.
     const sessionIds = new Map<string, string>();
-    for (const s of ctx.db.table<SessionRow>(T.sessions).where(() => true)) sessionIds.set(s.id, s.threadId);
+    for (const s of ctx.db.table<SessionRow>(T.sessions).where(() => true)) if (s.threadId) sessionIds.set(s.id, s.threadId);
     const ownerAt = new Map<string, string>();
     for (const m of ctx.db.table<MessageRow>(T.messages).where((m) => m.status === "sent")) {
       const tid = sessionIds.get(m.sessionId);

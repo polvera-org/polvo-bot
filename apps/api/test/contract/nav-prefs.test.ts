@@ -2,7 +2,7 @@
 // space's live agents. Driven with the raw client (the web module comes in step N-5).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { Client, SKIP_MESSAGE, dbReachable, setupOwner } from "../e2e/support/stack.js";
+import { Client, SKIP_MESSAGE, dbReachable } from "../e2e/support/stack.js";
 import { startManage } from "./support/manage.js";
 import type { Manage } from "./support/manage.js";
 
@@ -82,12 +82,12 @@ describe.skipIf(!reachable)("nav-prefs contract", () => {
     ["settings", { sectionOrder: ["settings"] }],
     ["a duplicate section", { sectionOrder: ["chats", "chats"] }],
     ["a non-uuid agent", { agentOrder: ["abc"] }],
-    ["a duplicate agent", { agentOrder: [a1, a1] }],
+    ["a duplicate agent", () => ({ agentOrder: [a1, a1] })],
     ["a list over 200", { agentOrder: Array.from({ length: 201 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`) }],
     ["a user id in the body", { userId: "x" }],
     ["a space id in the body", { spaceId: GHOST }],
   ])("refuses %s with validation_error", async (_n, body) => {
-    const r = await m.c.call("PUT", URL_, body);
+    const r = await m.c.call("PUT", URL_, typeof body === "function" ? body() : body);
     expect(r.status).toBe(400);
     expect(r.json).toMatchObject({ error: { code: "validation_error" } });
   });

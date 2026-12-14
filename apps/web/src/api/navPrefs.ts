@@ -17,7 +17,7 @@ export const getNavPrefs = () => request<NavPrefsDto>("/me/nav-prefs");
 export const putNavPrefs = (body: NavPrefsPut) =>
   request<NavPrefsDto>("/me/nav-prefs", { method: "PUT", body });
 
-const NONE: readonly never[] = [];
+const NONE: never[] = [];
 
 /**
  * The three raw lists (empty while loading or when the read failed: the app draws today's order)
@@ -57,9 +57,9 @@ export function useNavPrefs() {
   });
   const data = query.data;
   return {
-    sectionOrder: data?.sectionOrder ?? (NONE as NavPrefsDto["sectionOrder"]),
-    agentOrder: data?.agentOrder ?? (NONE as NavPrefsDto["agentOrder"]),
-    agentOpen: data?.agentOpen ?? (NONE as NavPrefsDto["agentOpen"]),
+    sectionOrder: data?.sectionOrder ?? NONE,
+    agentOrder: data?.agentOrder ?? NONE,
+    agentOpen: data?.agentOpen ?? NONE,
     isLoading: query.isLoading,
     save: (patch: NavPrefsPut, opts: { toggle?: boolean } = {}) =>
       mutation.mutate({ patch, toggle: opts.toggle ?? false }),

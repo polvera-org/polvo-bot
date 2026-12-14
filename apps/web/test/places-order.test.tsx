@@ -63,7 +63,7 @@ describe("the strip", () => {
   const strip = async () =>
     within(await screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 }));
   const names = (nav: ReturnType<typeof within>) =>
-    nav.getAllByRole("link").map((a) => a.getAttribute("data-place"));
+    nav.getAllByRole("link").map((a: HTMLElement) => a.getAttribute("data-place"));
 
   it("draws the places in the stored order with Settings last", async () => {
     const server = startMockServer({ resume: false });

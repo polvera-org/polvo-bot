@@ -4,7 +4,7 @@ import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
-import type { CallScreenArea } from "@polvo/shared";
+import type { CallScreenArea, NavSectionId } from "@polvo/shared";
 import type { IconGlyph } from "@polvo/ui";
 
 import { house } from "./glyph";
@@ -77,12 +77,12 @@ export function storedAfterMove(
   full: readonly Place[],
   shown: readonly string[],
   moved: readonly string[],
-): PlaceId[] {
+): NavSectionId[] {
   const seats = new Set(shown);
   const queue = [...moved];
   return full
     .map((p) => (seats.has(p.id) ? (queue.shift() ?? p.id) : p.id))
-    .filter((id) => !PLACES.find((p) => p.id === id)?.foot) as PlaceId[];
+    .filter((id) => !PLACES.find((p) => p.id === id)?.foot) as NavSectionId[];
 }
 
 /** The places on the phone's bottom dock. */

@@ -265,7 +265,7 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
           agentOrder: [],
           agentOpen: [],
           updatedAt: null,
-          ...(c.method === "PUT" ? (c.body as object) : {}),
+          ...(c.method === "PUT" ? c.body : {}),
         },
       };
     if (c.path === "/api/threads")
