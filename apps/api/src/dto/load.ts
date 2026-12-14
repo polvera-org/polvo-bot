@@ -250,7 +250,11 @@ const DIVIDER: Record<string, Exclude<ThreadDividerReason, "handover"> | undefin
   workspace_changed: "workspace-changed",
 };
 
+/** A context size a divider may show: a report of 0 (a refused turn, a quota notice) is no count. */
+const counted = (n: number | null | undefined): number | null => (n != null && n > 0 ? n : null);
+
 /** One page of a thread's scroll (`GET /threads/:id/messages`). */
+
 export async function loadTranscript(
   space: SpaceRef,
   engine: Engine,
@@ -296,8 +300,8 @@ export async function loadTranscript(
     return {
       ...base,
       compaction: {
-        tokensBefore: prev ? await lastContextTokens(space, prev.id) : null,
-        tokensAfter: await firstContextTokens(space, seg.id),
+        tokensBefore: counted(prev ? await lastContextTokens(space, prev.id) : null),
+        tokensAfter: counted(await firstContextTokens(space, seg.id)),
       },
     };
   };
@@ -322,11 +326,14 @@ export async function loadTranscript(
       // A silent record, never a message: the divider it draws carries the numbers.
       if (cardHere?.success) {
         const c = cardHere.data;
+        const reported = counted(c.tokensAfter);
         const tokensAfter =
-          c.tokensAfter ??
-          (c.path === "native"
-            ? await firstContextTokensAfter(space, m.sessionId, it.seq)
-            : await firstContextTokens(space, m.sessionId));
+          reported ??
+          counted(
+            c.path === "native"
+              ? await firstContextTokensAfter(space, m.sessionId, it.seq)
+              : await firstContextTokens(space, m.sessionId),
+          );
         items.push({
           kind: "divider",
           id: m.id,
@@ -334,9 +341,10 @@ export async function loadTranscript(
           segmentIndex,
           reason: "compact",
           compaction: {
-            tokensBefore: c.tokensBefore,
+            tokensBefore: counted(c.tokensBefore),
             tokensAfter,
-            ...(c.tokensAfterEstimated ? { tokensAfterEstimated: true } : {}),
+            // The estimate is the card's: a count read from the next run is exact.
+            ...(reported !== null && c.tokensAfterEstimated ? { tokensAfterEstimated: true } : {}),
             path: c.path,
             trigger: c.trigger,
             ...(c.summarySource ? { summarySource: c.summarySource } : {}),
