@@ -55,6 +55,7 @@ import { runMemoryRoutes } from "./modules/runs/memory.routes.js";
 import { runRoutes } from "./modules/runs/runs.routes.js";
 import { sessionRoutes } from "./modules/sessions/sessions.routes.js";
 import { settingsRoutes } from "./modules/settings/settings.routes.js";
+import { folderDiskRoutes } from "./modules/settings/folder-disk.routes.js";
 import { folderFilesRoutes } from "./modules/settings/folder-files.routes.js";
 import { workspaceBranchesRoutes } from "./modules/settings/workspace-branches.routes.js";
 import { skillRoutes } from "./modules/skills/skills.routes.js";
@@ -209,6 +210,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   settingsRoutes(z, ctx);
   workspaceBranchesRoutes(z, ctx);
   folderFilesRoutes(z, ctx);
+  folderDiskRoutes(z, ctx);
   pluginRoutes(z, ctx);
   marketRoutes(z, ctx);
   automationRoutes(z, ctx);
