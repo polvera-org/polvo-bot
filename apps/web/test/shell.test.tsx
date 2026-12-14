@@ -112,7 +112,7 @@ describe("shell: the strip of places", () => {
     await user.keyboard("{ArrowUp}{ArrowUp}");
     expect(document.activeElement).toBe(links[2]);
     await user.keyboard("{End}");
-    expect(document.activeElement).toBe(links[5]);
+    expect(document.activeElement).toBe(links[links.length - 1]);
     await user.keyboard("{Home}");
     expect(document.activeElement).toBe(links[0]);
   });

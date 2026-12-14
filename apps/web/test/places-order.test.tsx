@@ -20,6 +20,7 @@ describe("orderPlaces", () => {
       "review",
       "automations",
       "pages",
+      "folders",
       "settings",
     ]);
   });
@@ -31,8 +32,14 @@ describe("orderPlaces", () => {
       "overview",
       "review",
       "automations",
+      "folders",
       "settings",
     ]);
+  });
+
+  it("puts Folders after the stored places and before Settings when the order predates it", () => {
+    const stored = ["pages", "review", "chats", "overview", "automations"];
+    expect(ids(orderPlaces(stored))).toEqual([...stored, "folders", "settings"]);
   });
 
   it("keeps Settings last even when the list names it, and ignores unknown and repeated ids", () => {
@@ -43,6 +50,7 @@ describe("orderPlaces", () => {
       "chats",
       "automations",
       "pages",
+      "folders",
       "settings",
     ]);
   });
@@ -55,7 +63,7 @@ describe("storedAfterMove", () => {
     // On the phone Home is off the dock: it keeps its seat when the dock is reordered.
     expect(
       storedAfterMove(full, dock, ["pages", "review", "chats", "automations", "settings"]),
-    ).toEqual(["overview", "pages", "review", "chats", "automations"]);
+    ).toEqual(["overview", "pages", "review", "chats", "automations", "folders"]);
   });
 });
 
@@ -77,7 +85,7 @@ describe("the strip", () => {
     mountApp("/office");
     const nav = await strip();
     await waitFor(() =>
-      expect(names(nav)).toEqual(["pages", "review", "overview", "chats", "automations", "settings"]),
+      expect(names(nav)).toEqual(["pages", "review", "overview", "chats", "automations", "folders", "settings"]),
     );
   });
 
@@ -86,12 +94,12 @@ describe("the strip", () => {
     renderApp("/review", { spaceId: SPACE.polvera, resume: false });
     const nav = await strip();
     await waitFor(() =>
-      expect(names(nav)).toEqual(["overview", "chats", "review", "automations", "pages", "settings"]),
+      expect(names(nav)).toEqual(["overview", "chats", "review", "automations", "pages", "folders", "settings"]),
     );
     nav.getByRole("link", { name: /^Review/ }).focus();
     await user.keyboard(" {ArrowUp}{ArrowUp} ");
     await waitFor(() =>
-      expect(names(nav)).toEqual(["review", "overview", "chats", "automations", "pages", "settings"]),
+      expect(names(nav)).toEqual(["review", "overview", "chats", "automations", "pages", "folders", "settings"]),
     );
     expect(nav.getByRole("link", { name: /^Review/ })).toHaveFocus();
     // Settings ignores Space
@@ -121,6 +129,7 @@ describe("the phone dock", () => {
     await waitFor(() =>
       expect(labels()).toEqual(["Chats", "Review", "Automations", "Pages", "Settings"]),
     );
+    expect(labels()).not.toContain("Folders");
     dock.getByRole("link", { name: /^Pages/ }).focus();
     await user.keyboard(" {ArrowLeft} ");
     await waitFor(() =>

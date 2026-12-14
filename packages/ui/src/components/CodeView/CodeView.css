@@ -1,0 +1,8 @@
+@layer polvo.components {
+  .polvo-code-view {
+    margin: 0;
+    overflow: auto;
+    font-family: var(--polvo-font-mono);
+    color: var(--polvo-text);
+  }
+}

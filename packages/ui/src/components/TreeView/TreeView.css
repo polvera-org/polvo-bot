@@ -1,0 +1,14 @@
+@layer polvo.components {
+  .polvo-tree {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--polvo-font-sans);
+    color: var(--polvo-text);
+  }
+  .polvo-tree__empty {
+    margin: 0;
+    padding: var(--polvo-space-2);
+    color: var(--polvo-text-muted);
+  }
+}

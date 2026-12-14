@@ -1,5 +1,6 @@
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
@@ -15,7 +16,7 @@ import { house } from "./glyph";
  * (the owner's review queue) was added by the orchestration plan (`web-proto`); Home (the office,
  * where the team is drawn live) heads the strip on wide screens and stays off the phone's dock.
  */
-export type PlaceId = "overview" | "chats" | "review" | "automations" | "pages" | "settings";
+export type PlaceId = "overview" | "chats" | "review" | "automations" | "pages" | "folders" | "settings";
 
 export interface Place {
   id: PlaceId;
@@ -42,6 +43,7 @@ export const PLACES: readonly Place[] = [
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
   { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
+  { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon), wideOnly: true },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
 
@@ -97,6 +99,7 @@ const SEGMENTS: Record<string, PlaceId> = {
   review: "review",
   automations: "automations",
   pages: "pages",
+  folders: "folders",
   settings: "settings",
   agents: "settings",
   skills: "settings",

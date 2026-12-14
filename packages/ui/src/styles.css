@@ -56,5 +56,7 @@
 @import "./components/FormField/FormField.css";
 @import "./components/ChatRow/ChatRow.css";
 @import "./components/Dock/Dock.css";
+@import "./components/TreeView/TreeView.css";
+@import "./components/CodeView/CodeView.css";
 @import "./components/Reorderable/Reorderable.css";
 @import "./blocks/blocks.css";

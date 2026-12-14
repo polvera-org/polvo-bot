@@ -270,3 +270,9 @@ export {
   type DiffLine,
   type DiffProps,
 } from "./components/Diff/index.js";
+export {
+  TreeView,
+  type TreeItem,
+  type TreeViewProps,
+} from "./components/TreeView/index.js";
+export { CodeView, type CodeViewProps } from "./components/CodeView/index.js";

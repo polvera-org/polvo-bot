@@ -73,6 +73,8 @@ describe("@polvo/ui public API", () => {
       "Diff",
       "DiffCounts",
       "FilePath",
+      "TreeView",
+      "CodeView",
     ]) {
       expect(ui).toHaveProperty(k);
     }
