@@ -2,6 +2,7 @@
 // it in `session_work`, and `linkPull` moves the child as `onPublished` does for one Polvo opened:
 // its `pr_url`, the state `pr_open`, closed by itself once merged. The owner's queue has no entry
 // for it before or after (#517), the lead hears it once, and nobody is asked to tick anything off.
+// One Polvo opened ends the same way: merged closes it, closed gives it back to its lead (#499).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -12,6 +13,7 @@ import {
   createReviewItem,
   ensureCurrentSegment,
   getLiveReviewItem,
+  getReviewItem,
   setChildState,
   updateWorkspace,
   upsertSessionWork,
@@ -159,7 +161,7 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     expect((await childRow(t, f.child.id))!.closedAt).not.toBeNull();
   });
 
-  it("leaves a pull request Polvo opened to the owner's tick, merged or not", async () => {
+  it("closes a child whose pull request Polvo opened once it is merged, and resolves its item (#499)", async () => {
     const f = await independent();
     const { sessionId, url } = await pullOf(f, "merged");
     // What `onPublished` leaves: pr_open, the link, a pull request item to tick off.
@@ -173,14 +175,21 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
       childSha: null,
       leadSha: null,
     });
-    await t.orch.linkPull(t.space, sessionId);
-    expect(await childRow(t, f.child.id)).toMatchObject({ state: "pr_open", closedAt: null });
-    expect(await getLiveReviewItem(t.space, f.child.id, "pull_request")).toMatchObject({
-      id: item.id,
-      state: "open",
-    });
+    await t.orch.linkPull(t.space, sessionId, { was: "open" });
+    const row = (await childRow(t, f.child.id))!;
+    expect(row).toMatchObject({ state: "pr_open", prUrl: url });
+    expect(row.closedAt).not.toBeNull();
+    expect(existsSync(f.childDir)).toBe(false);
+    // Nothing is left to tick off: the item is done, and no entry waits on the owner.
+    expect(await getLiveReviewItem(t.space, f.child.id, "pull_request")).toBeNull();
+    expect(await getReviewItem(t.space, item.id)).toMatchObject({ state: "done" });
+    expect(await entryOf(f.child.id)).toBeUndefined();
     await t.settle();
-    expect(await notes(f)).toHaveLength(0);
+    const told = (await t.messages(f.leadThreadId))
+      .filter((m) => (m.card as { kind?: string } | null)?.kind === "child_note")
+      .map((m) => m.text ?? "")
+      .join("\n");
+    expect(told).toContain(`${f.child.title} is closed: its pull request is merged.`);
   });
 
   /** What `onPublished` leaves for a pull request Polvo opened: pr_open, its link, an item. */
@@ -217,18 +226,31 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     expect(await childRow(t, g.child.id)).toMatchObject({ state: "pr_open", prUrl: other.url });
   });
 
-  it("tells the lead when a pull request Polvo opened is closed without merging", async () => {
+  it("a pull request Polvo opened closed without merging gives the child back to its lead and resolves its item (#499)", async () => {
     const f = await independent();
     const { sessionId, url } = await pullOf(f, "open");
     await polvoOpened(f, url);
+    const item = (await getLiveReviewItem(t.space, f.child.id, "pull_request"))!;
     await t.orch.linkPull(t.space, sessionId, { was: null });
     const s = await ensureCurrentSegment(t.space, f.child.childThreadId);
     await upsertSessionWork(t.space, s.id, s.workspaceId!, { prState: "closed" });
     await t.orch.linkPull(t.space, sessionId, { was: "open" });
+    expect(await childRow(t, f.child.id)).toMatchObject({
+      state: "reported",
+      prUrl: url,
+      closedAt: null,
+    });
+    expect(existsSync(f.childDir)).toBe(true);
+    expect(await getReviewItem(t.space, item.id)).toMatchObject({ state: "done" });
+    expect(await entryOf(f.child.id)).toBeUndefined();
     await t.settle();
     const told = await notes(f);
     expect(told).toHaveLength(1);
     expect(told[0]!.text).toContain(`closed without being merged: ${url}`);
+
+    // The next read of the same closed pull request does not move it back to pr_open.
+    await t.orch.linkPull(t.space, sessionId, { was: "closed" });
+    expect(await childRow(t, f.child.id)).toMatchObject({ state: "reported", closedAt: null });
   });
 
   it("a first read of an open pull request on a child that already has it tells the lead nothing more", async () => {
@@ -243,12 +265,12 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     expect(await notes(f)).toHaveLength(1);
   });
 
-  it("a pull request closed without merging leaves the child open in pr_open, with no entry", async () => {
+  it("a pull request closed without merging leaves an ended child as it is, with its link and no entry", async () => {
     const f = await independent();
     const { sessionId, url } = await pullOf(f, "closed");
     await t.orch.linkPull(t.space, sessionId);
     expect(await childRow(t, f.child.id)).toMatchObject({
-      state: "pr_open",
+      state: "reported",
       prUrl: url,
       closedAt: null,
     });
@@ -275,7 +297,8 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     const told = await notes(f);
     expect(told).toHaveLength(2);
     expect(told[1]!.text).toContain(`closed without being merged: ${url}`);
-    expect(await childRow(t, f.child.id)).toMatchObject({ state: "pr_open", closedAt: null });
+    // Its pull request no longer open: the child is its lead's again.
+    expect(await childRow(t, f.child.id)).toMatchObject({ state: "reported", closedAt: null });
     // The same read again (no change of state): no note.
     await t.orch.linkPull(t.space, sessionId, { was: "closed" });
     await t.settle();

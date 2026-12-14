@@ -102,6 +102,45 @@ describe("the queue's order and count", () => {
     expect(waitingCount([])).toBe(0);
   });
 
+  it("an open pull request to tick off waits for its merge, not on the owner: it is not counted (#499)", async () => {
+    const view = {
+      id: "i1",
+      kind: "pull_request" as const,
+      state: "open" as const,
+      reasons: ["pull_request"],
+      files: 0,
+      lines: 0,
+      note: null,
+      child: {
+        id: "c1",
+        threadId: "t1",
+        title: "Task 8",
+        agentId: "a1",
+        agentName: "Kid",
+        kind: "independent" as const,
+        state: "pr_open" as const,
+        branch: "agent/task-8",
+      },
+      lead: { threadId: "l1", agentId: "a0", agentName: "Lead", title: "Sprint" },
+      workspaceName: "repo",
+      prUrl: "https://github.com/acme/repo/pull/8",
+      createdAt: at(0),
+      decidedAt: null,
+    };
+    const entries = await reviewItemSource({ list: () => Promise.resolve([]) }, () =>
+      Promise.resolve([view]),
+    ).entries({} as never);
+    expect(entries).toHaveLength(1);
+    // Listed under way with its tick still there, and left out of the count.
+    expect(entries[0]).toMatchObject({
+      kind: "pr_tick",
+      state: "in_progress",
+      actions: ["done", "open"],
+    });
+    expect(entries[0]!.asks).toContain("closes by itself once its pull request is merged");
+    expect(waitingCount(entries)).toBe(0);
+  });
+
   it("a run's approval and an automation step's block; a pull request card does not", () => {
     expect(approvalBlocks({ runId: "r", origin: { kind: "owner", userId: "u" } })).toBe(true);
     expect(
