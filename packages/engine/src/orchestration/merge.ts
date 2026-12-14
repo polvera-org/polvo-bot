@@ -29,6 +29,7 @@ import {
 import type {
   Child,
   ChildState,
+  Proposal,
   ReviewItem,
   Session,
   SpaceSettings,
@@ -48,7 +49,7 @@ import { refuse, sentences } from "./refusals.js";
 import type { OrchestrationRefusal } from "./refusals.js";
 import { copiesOf, isBusy, isClosed, isScratch, noFolder, stateOf } from "./service.js";
 import type { Copies, Ctx } from "./service.js";
-import { PULL_OUT_STATES, endChildPull } from "./pull-ends.js";
+import { PULL_OUT_STATES, endChildPull, settleClosedChild } from "./pull-ends.js";
 import type { PullEnd } from "./pull-ends.js";
 
 /** What a merge did (the values of the shared `MERGE_OUTCOMES`). */
@@ -738,7 +739,7 @@ export function listenMerge(ctx: Ctx): Disposable[] {
       // held while it tells its listeners, and ending the child takes the lead's lock.
       const end = change.to;
       ctx.tasks.spawn(
-        () => endPull(ctx, space, p.sourceThreadId, end, p.prUrl),
+        () => endPull(ctx, space, p, end),
         failed("orchestration: pull request ended"),
       );
       return;
@@ -768,18 +769,26 @@ export function listenMerge(ctx: Ctx): Disposable[] {
 async function endPull(
   ctx: Ctx,
   space: SpaceRef,
-  threadId: string,
+  p: Pick<Proposal, "id" | "sourceThreadId" | "workspaceId" | "prUrl">,
   end: PullEnd,
-  url: string | null,
 ): Promise<void> {
-  const found = await getChildByThread(space, threadId);
-  if (!found || isClosed(found) || found.kind !== "independent") return;
+  const found = await getChildByThread(space, p.sourceThreadId);
+  if (!found || found.kind !== "independent") return;
   await ctx.leadLocks.run(found.parentThreadId, () =>
     ctx.eventLocks.run(found.childThreadId, async () => {
       const child = await getChild(space, found.id);
-      if (!child || isClosed(child) || child.kind !== "independent") return;
+      if (!child || child.kind !== "independent") return;
+      if (isClosed(child)) {
+        await settleClosedChild(space, child, end);
+        return;
+      }
+      // Another proposal of the child waits on the owner: this pull request ending decides
+      // nothing about that one, so the child stays as it is.
+      const live = await getLiveProposal(space, child.childThreadId, p.workspaceId);
+      if (live && live.id !== p.id) return;
       const row = await endChildPull(ctx, space, child, end, { from: PULL_OUT_STATES });
-      if (row) await ctx.reports.note(space, row, endedNote(child.title, url ?? child.prUrl, end));
+      if (row)
+        await ctx.reports.note(space, row, endedNote(child.title, p.prUrl ?? child.prUrl, end));
     }),
   );
 }
@@ -833,16 +842,23 @@ export async function linkChildPull(
   const session = await getSession(space, sessionId);
   if (!session?.threadId || !session.workspaceId) return;
   const found = await getChildByThread(space, session.threadId);
-  if (!found || isClosed(found) || found.kind !== "independent") return;
+  if (!found || found.kind !== "independent") return;
   const work = await getSessionWork(space, session.id, session.workspaceId);
   if (!work?.prUrl) return;
   const url = work.prUrl;
   const pr = work.prState as WorkPrState | null;
+  const ended = pr === "merged" || pr === "closed" ? pr : null;
+  if (isClosed(found) && !ended) return;
 
   await ctx.leadLocks.run(found.parentThreadId, () =>
     ctx.eventLocks.run(found.childThreadId, async () => {
       const child = await getChild(space, found.id);
-      if (!child || isClosed(child) || child.kind !== "independent") return;
+      if (!child || child.kind !== "independent") return;
+      // Closed already: only a pull request item left live is resolved (#499).
+      if (isClosed(child)) {
+        if (ended) await settleClosedChild(space, child, ended);
+        return;
+      }
       const patch = { prUrl: url };
       // A pull request closed without merging records its link only: the child stays its lead's.
       let row =
@@ -863,11 +879,11 @@ export async function linkChildPull(
       if ((row || changed) && !(opened && polvoOpened))
         await ctx.reports.note(space, now, pullNote(child.title, url, pr));
 
-      if (pr !== "merged" && pr !== "closed") return;
+      if (!ended) return;
       // Merged or closed ends it, whoever opened it (#499): nothing waits for a tick.
-      const ended = await endChildPull(ctx, space, now, pr);
-      if (ended && pr === "merged")
-        await ctx.reports.note(space, ended, endedNote(child.title, url, "merged"));
+      const out = await endChildPull(ctx, space, now, ended);
+      if (out && ended === "merged")
+        await ctx.reports.note(space, out, endedNote(child.title, url, "merged"));
     }),
   );
 }

@@ -192,6 +192,39 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
     expect(told).toContain(`${f.child.title} is closed: its pull request is merged.`);
   });
 
+  it("puts its item back when the child cannot be closed, and the next read closes it (#499)", async () => {
+    const f = await independent();
+    const { sessionId, url } = await pullOf(f, "merged");
+    await polvoOpened(f, url);
+    const item = (await getLiveReviewItem(t.space, f.child.id, "pull_request"))!;
+    const ws = t.engine.internals.deps.workspaces;
+    const real = ws.removeChild.bind(ws);
+    ws.removeChild = () => Promise.reject(new Error("disk went away"));
+    try {
+      await t.orch.linkPull(t.space, sessionId, { was: "open" });
+    } finally {
+      ws.removeChild = real;
+    }
+    // Not closed: the item waits as before, never resolved against an open child.
+    expect(await childRow(t, f.child.id)).toMatchObject({ state: "pr_open", closedAt: null });
+    expect(await getReviewItem(t.space, item.id)).toMatchObject({ state: "open" });
+    await t.orch.linkPull(t.space, sessionId, { was: "open" });
+    expect((await childRow(t, f.child.id))!.closedAt).not.toBeNull();
+    expect(await getReviewItem(t.space, item.id)).toMatchObject({ state: "done" });
+  });
+
+  it("resolves a pull request item left live on a closed child once its pull request ended (#499)", async () => {
+    const f = await independent();
+    const { sessionId, url } = await pullOf(f, "merged");
+    await polvoOpened(f, url);
+    // What a close before #499 (or a crash between two writes) left: closed, its item live.
+    await setChildState(t.space, f.child.id, "pr_open", { patch: { closedAt: new Date() } });
+    const item = (await getLiveReviewItem(t.space, f.child.id, "pull_request"))!;
+    await t.orch.linkPull(t.space, sessionId, { was: "merged" });
+    expect(await getReviewItem(t.space, item.id)).toMatchObject({ state: "done" });
+    expect(await entryOf(f.child.id)).toBeUndefined();
+  });
+
   /** What `onPublished` leaves for a pull request Polvo opened: pr_open, its link, an item. */
   async function polvoOpened(f: Family, url: string) {
     await setChildState(t.space, f.child.id, "pr_open", { patch: { prUrl: url } });
