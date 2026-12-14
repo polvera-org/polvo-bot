@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  isSpaceFilesPathAllowed,
+  spaceFilesFileSchema,
+  spaceFilesPathQuery,
+  spaceFilesRootSchema,
+  spaceFilesRootsSchema,
+  spaceFilesTreeSchema,
+} from "../src/index.js";
+
+const root = { handle: "shared", kind: "shared", label: "Shared knowledge", avatarSeed: null };
+const uuid = "00000004-0000-4000-8000-000000000201";
+
+describe("space files contract", () => {
+  it("parses examples", () => {
+    expect(spaceFilesRootsSchema.parse({ roots: [root] }).roots).toHaveLength(1);
+    const tree = {
+      path: "shared",
+      root,
+      entries: [{ name: "a.md", path: "shared/a.md", kind: "file", bytes: 3, sensitive: false }],
+      total: 1,
+      truncated: false,
+    };
+    expect(spaceFilesTreeSchema.parse(tree)).toEqual(tree);
+    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "hey" } };
+    expect(spaceFilesFileSchema.parse(file)).toEqual(file);
+    expect(spaceFilesPathQuery.parse({ path: "shared" }).path).toBe("shared");
+    expect(spaceFilesPathQuery.safeParse({ path: "" }).success).toBe(false);
+    expect(spaceFilesPathQuery.safeParse({ path: "a".repeat(4097) }).success).toBe(false);
+  });
+
+  it("strips an extra uuid field", () => {
+    const parsed = spaceFilesRootSchema.parse({ ...root, id: uuid, workspaceId: uuid });
+    expect(JSON.stringify(parsed)).not.toContain(uuid);
+    const f = spaceFilesFileSchema.parse({
+      path: "shared/a.md",
+      root: { ...root, id: uuid },
+      bytes: 1,
+      content: { kind: "binary" },
+      agentId: uuid,
+    });
+    expect(JSON.stringify(f)).not.toContain(uuid);
+  });
+
+  it("refuses a bad handle kind", () => {
+    expect(spaceFilesRootSchema.safeParse({ ...root, kind: "other" }).success).toBe(false);
+    expect(spaceFilesRootSchema.safeParse({ ...root, handle: "Bad Handle" }).success).toBe(false);
+  });
+
+  it.each([
+    ["shared", true],
+    ["shared/notes/a.md", true],
+    ["ori", true],
+    ["ori/MEMORY.md", true],
+    ["former-0123456789ab/x", true],
+    ["former-0123456789a", true], // also a valid slug
+    ["9lives", false],
+    ["former-0123456789AB", false],
+    ["", false],
+    ["/shared", false],
+    ["shared/", false],
+    ["shared//a", false],
+    ["shared/../x", false],
+    ["../shared", false],
+    ["shared/./a", false],
+    ["shared/.git/config", false],
+    ["shared/.env", false],
+    [".git", false],
+    ["-x", false],
+    ["Shared", false],
+    ["shared\\a", false],
+    ["shared/a\0b", false],
+    ["a".repeat(4097), false],
+  ])("path %j allowed=%s", (p, ok) => {
+    expect(isSpaceFilesPathAllowed(p)).toBe(ok);
+  });
+});
