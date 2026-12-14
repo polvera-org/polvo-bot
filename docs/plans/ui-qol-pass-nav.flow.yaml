@@ -236,7 +236,7 @@ steps:
       phone dock. No console or page errors. A written keyboard pass: each of the three reorderable
       lists can be reordered without a pointer, and focus stays on the moved item.
     test: "pnpm web:screenshot / --widths 1280,390"
-    status: pending
+    status: done
 
   - id: N-14
     phase: verify

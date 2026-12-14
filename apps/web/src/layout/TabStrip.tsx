@@ -9,6 +9,7 @@ import {
   WindowTab,
   WindowTabs,
 } from "@polvo/ui";
+import { useEffect, useRef } from "react";
 
 import { RoutineMark } from "../components/RoutineMark";
 import { useOpenChats, type OpenChat } from "./useTabThreads";
@@ -56,8 +57,25 @@ export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean 
 export function TabStrip() {
   const { chats, active, select, close, reorder } = useOpenChats();
   const anySelected = chats.some((c) => c.id === active);
+  const strip = useRef<HTMLDivElement>(null);
+  // The selected tab stays in view as tabs load, move and the strip is sized (it is laid out
+  // after the first render, so one scroll at mount can land on nothing).
+  const order = chats.map((c) => c.id).join(",");
+  useEffect(() => {
+    const node = strip.current;
+    if (!node) return;
+    const show = () =>
+      node
+        .querySelector<HTMLElement>('[aria-selected="true"]')
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(show);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [order, active]);
   return (
-    <WindowTabs aria-label="Open chats" className="shell-tabs">
+    <WindowTabs ref={strip} aria-label="Open chats" className="shell-tabs">
       <Reorderable
         axis="horizontal"
         items={chats.map((c) => ({ id: c.id, label: c.title }))}

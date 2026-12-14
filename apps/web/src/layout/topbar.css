@@ -76,3 +76,7 @@
   min-width: 0;
   max-width: none;
 }
+/* The strip scrolls sideways, which clips anything drawn outside it: a held tab's ring goes inside. */
+.shell-tabs__item.polvo-reorderable__item--lifted {
+  outline-offset: calc(var(--polvo-focus-width) * -1);
+}
