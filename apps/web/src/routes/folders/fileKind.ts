@@ -10,7 +10,7 @@ import type { Icon as PhosphorIcon } from "@phosphor-icons/react";
  * Unknown names, and `.env` files, have none: plain numbered text.
  */
 
-export type FileLanguage = string | "markdown";
+export type FileLanguage = string;
 
 const BY_NAME: Record<string, string> = {
   dockerfile: "dockerfile",

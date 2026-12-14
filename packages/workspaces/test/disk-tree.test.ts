@@ -76,7 +76,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe("diskRoot", () => {
-  test("a real directory resolves to its real path", async () => {
+  test("a real directory resolves to its real path", () => {
     expect(root).toBe(dir);
   });
   test("a root that is a symlink to a real dir resolves", async () => {

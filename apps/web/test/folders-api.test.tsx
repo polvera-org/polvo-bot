@@ -113,8 +113,10 @@ describe("folder file", () => {
   });
 
   it("hands a picture to an <img> as an object URL on the mock", async () => {
-    URL.createObjectURL ??= () => "blob:fake";
-    URL.revokeObjectURL ??= () => undefined;
+    Object.assign(URL, {
+      createObjectURL: () => "blob:fake",
+      revokeObjectURL: () => undefined,
+    });
     const { result } = renderHook(() => useFolderImage(BOOK, "assets/cover.png"));
     await waitFor(() => expect(result.current.src).not.toBeNull());
     const gone = renderHook(() => useFolderImage(BOOK, "README.md"));

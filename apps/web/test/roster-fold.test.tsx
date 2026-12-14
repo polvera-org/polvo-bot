@@ -81,8 +81,6 @@ describe("the per-agent chats dropdown", () => {
     // the connector tree: every child, "See all chats" last, is an item of one list
     const items = within(lesson).getAllByRole("listitem").filter((li) => li.parentElement?.classList.contains("roster-agent__chats"));
     expect(items.at(-1)).toContain(all);
-    {
-    }
   });
 
   it("the agent row's second line is its chat count, with no preview or time", async () => {

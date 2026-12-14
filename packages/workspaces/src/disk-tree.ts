@@ -187,6 +187,7 @@ async function readFileSafe(
     if (n > cap) return { kind: "too_large", bytes: n };
     return { kind: "ok", data: buf.subarray(0, n) };
   } finally {
+    // ignore: a failed close after the read changes nothing for the caller
     await fh.close().catch(() => undefined);
   }
 }
@@ -236,6 +237,7 @@ export function createDiskOps(core: WsCore) {
           try {
             kind = kindOfStats(await lstat(path.join(w.full, d.name)));
           } catch {
+            // ignore: gone since readdir
             continue;
           }
         }
@@ -256,7 +258,8 @@ export function createDiskOps(core: WsCore) {
           try {
             bytes = (await lstat(path.join(w.full, e.name))).size;
           } catch {
-            continue; // gone since readdir
+            // ignore: gone since readdir
+            continue;
           }
         }
         entries.push({ name: e.name, path: p, kind: e.kind, bytes, sensitive: isHidden(p) });

@@ -11,14 +11,13 @@ import { createWorkspaces } from "../src/index.js";
 import { parseStatus } from "../src/disk-git.js";
 import { sh, shStatus } from "./helpers.js";
 
-let tmp: string;
 let n = 0;
 let calls: string[][] = [];
 const inner = createLocalLauncher();
-const launcher = { ...inner, exec: (spec: ExecSpec) => (calls.push([...spec.argv]), inner.exec(spec)) } as typeof inner;
+const launcher = { ...inner, exec: (spec: ExecSpec) => (calls.push([...spec.argv]), inner.exec(spec)) };
 const ws = createWorkspaces({ dataDir: null as unknown as string, launcher });
 
-tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-diskgit-test-")));
+const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "polvo-diskgit-test-")));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 beforeEach(() => {
   calls = [];

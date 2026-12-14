@@ -30,7 +30,7 @@ let calls: string[][];
 beforeAll(() => {
   const inner = createLocalLauncher();
   calls = [];
-  const launcher = { ...inner, exec: (spec: ExecSpec) => (calls.push([...spec.argv]), inner.exec(spec)) } as typeof inner;
+  const launcher = { ...inner, exec: (spec: ExecSpec) => (calls.push([...spec.argv]), inner.exec(spec)) };
   f = makeFixture();
   f.ws = createWorkspaces({ dataDir: f.data, allowLocalRemotes: true, launcher });
   const o = f.owner;

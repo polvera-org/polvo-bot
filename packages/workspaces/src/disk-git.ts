@@ -162,6 +162,7 @@ export function createDiskGitOps(core: WsCore) {
       const st = await lstat(gitDir);
       return st.isDirectory() && !st.isSymbolicLink() ? gitDir : null;
     } catch {
+      // ignore: no readable .git means no git status here, not a failure
       return null;
     }
   }
