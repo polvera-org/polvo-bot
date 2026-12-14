@@ -89,4 +89,20 @@ describe("the per-agent chats dropdown", () => {
       expect(link !== null).toBe(others > 0);
     }
   });
+
+  it("the demo shows every state: seven other chats, none, and a main chat that is not the newest", async () => {
+    const { seed } = start(Object.values(AGENT).map((agentId) => ({ agentId, open: true })));
+    await seed();
+    mountApp("/");
+    const zine = await agentBody(/^Zine Editor/);
+    await waitFor(() => expect(within(zine).queryAllByTestId("fold-chat")).toHaveLength(6));
+    expect(within(zine).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
+    // a chat newer than the main one sits below it: the main chat is first anyway
+    expect(within(within(zine).getAllByTestId("fold-chat")[0]!).getByRole("link")).toHaveAccessibleName(
+      /^Main chat/,
+    );
+    const researcher = await agentBody(/^Researcher/);
+    await waitFor(() => expect(within(researcher).queryAllByTestId("fold-chat")).toHaveLength(1));
+    expect(within(researcher).queryByRole("button", { name: "See all chats" })).toBeNull();
+  });
 });

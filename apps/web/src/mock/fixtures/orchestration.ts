@@ -46,6 +46,7 @@ export const CHAT = {
   zineRetro: thread(5),
   zineWebPost: thread(6),
   zineTagline: thread(7),
+  zineIssueThree: thread(8),
   leadSprint: thread(20),
   leadChecks: thread(21),
 };
@@ -457,6 +458,13 @@ const ZINE_CHATS: {
     ask: "What went wrong with issue 2?",
     answer: "Page 4 carried two ideas, and the cover line was clever instead of clear.",
     minutesAgo: 6 * 24 * H,
+  },
+  {
+    id: CHAT.zineIssueThree,
+    title: "Issue 3 running order",
+    ask: "What order should the pieces in issue 3 run in?",
+    answer: "Open with the glossary-free explainer, put the print story in the middle, close on the reader questions.",
+    minutesAgo: 8 * 24 * H,
   },
   {
     id: CHAT.zineWebPost,

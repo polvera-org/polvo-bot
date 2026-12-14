@@ -220,7 +220,7 @@ steps:
       is removed where the dropdown now shows the same thing, and kept on phone if the dropdown is
       not shown there. The three-dots "All chats with" entry and the OpenChatsMenu link stay.
     test: "pnpm --filter @polvo/web exec vitest run test/shell.test.tsx"
-    status: pending
+    status: done
 
   - id: N-13
     phase: verify
