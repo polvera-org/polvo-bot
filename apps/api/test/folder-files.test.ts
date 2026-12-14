@@ -143,7 +143,7 @@ describe.skipIf(!reachable)("folder files", () => {
     expect(r.headers["content-type"]).toBe("image/png");
     expect(r.headers["x-content-type-options"]).toBe("nosniff");
     expect(r.headers["content-security-policy"]).toContain("sandbox");
-    expect(r.headers["cache-control"]).toBe("private, max-age=300");
+    expect(r.headers["cache-control"]).toBe("private, no-cache");
     expect(r.headers["content-length"]).toBe(String(PNG.length));
     expect(r.rawPayload.equals(PNG)).toBe(true);
     const again = await w.call("GET", `/api/workspaces/${id}/raw?path=pic.png`, {
@@ -152,6 +152,10 @@ describe.skipIf(!reachable)("folder files", () => {
       headers: { "if-none-match": String(r.headers.etag) },
     });
     expect(again.statusCode).toBe(304);
+    for (const h of [`W/${r.headers.etag}`, `"other", ${r.headers.etag}`, "*"]) {
+      const m = await w.call("GET", `/api/workspaces/${id}/raw?path=pic.png`, { cookie, space, headers: { "if-none-match": h } });
+      expect(m.statusCode, h).toBe(304);
+    }
     // Over `?space=` with no header, as an <img> sends it.
     expect((await w.call("GET", `/api/workspaces/${id}/raw?path=pic.png&space=${space}`, { cookie })).statusCode).toBe(200);
     for (const p of ["evil.png", "logo.svg", "docs/guide.md", ".env", "passwd-link", "docs", "nope.png", ""])

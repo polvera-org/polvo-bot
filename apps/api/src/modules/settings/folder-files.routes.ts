@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import { spaceOf } from "../../http/context.js";
+import { etagMatches } from "../../http/etag.js";
 import { invalid, notFound } from "../../http/errors.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -50,11 +51,11 @@ export function folderFilesRoutes(app: ZApp, ctx: RouteContext): void {
       if (!found) throw notFound("That picture");
       const etag = `"${found.sha}"`;
       reply
-        .header("cache-control", "private, max-age=300")
+        .header("cache-control", "private, no-cache")
         .header("etag", etag)
         .header("x-content-type-options", "nosniff")
         .header("content-security-policy", IMAGE_CSP);
-      if (req.headers["if-none-match"] === etag) return reply.code(304).send();
+      if (etagMatches(req.headers["if-none-match"], etag)) return reply.code(304).send();
       return reply.header("content-type", found.mime).header("content-length", String(found.bytes)).send(found.data);
     },
   );

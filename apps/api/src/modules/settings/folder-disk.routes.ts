@@ -16,6 +16,7 @@ import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
 import { spaceOf } from "../../http/context.js";
+import { etagMatches } from "../../http/etag.js";
 import { invalid, notFound } from "../../http/errors.js";
 import { expandHome } from "./folders.js";
 
@@ -93,7 +94,7 @@ export function folderDiskRoutes(app: ZApp, ctx: RouteContext): void {
         .header("etag", etag)
         .header("x-content-type-options", "nosniff")
         .header("content-security-policy", IMAGE_CSP);
-      if (req.headers["if-none-match"] === etag) return reply.code(304).send();
+      if (etagMatches(req.headers["if-none-match"], etag)) return reply.code(304).send();
       return reply.header("content-type", found.mime).header("content-length", String(found.bytes)).send(found.data);
     },
   );
