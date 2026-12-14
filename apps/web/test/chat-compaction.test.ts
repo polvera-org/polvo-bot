@@ -1,8 +1,11 @@
 import type { CompactionNumbers, RunEvent } from "@polvo/shared";
+import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { applyRunEvent, newRunView } from "../src/routes/chat/run";
 import { compactionNumbers } from "../src/routes/chat/words";
+import { renderApp } from "./helpers";
 
 const nums = (c: Partial<CompactionNumbers>): CompactionNumbers => ({
   tokensBefore: null,
@@ -72,5 +75,27 @@ describe("the live compaction part", () => {
   it("does not fill the after from a usage reading with no context", () => {
     const view = reduce([ev(1, { type: "context.compacted", trigger: "auto", preTokens: 90000 }), usage(2)]);
     expect(compacted(view)).toMatchObject({ postTokens: null });
+  });
+});
+
+describe("compaction dividers on the mock", () => {
+  it("draws the engine's fallback with its note and an estimate, and the harness's own with exact counts", async () => {
+    renderApp(`/chat/${threadOf(AGENT.mavuBuilder)}`, { spaceId: SPACE.mavu });
+    const dividers = await screen.findAllByTestId("divider");
+    const text = dividers.map((d) => d.textContent ?? "");
+    expect(text.some((t) => t.includes("96,412 → ~14,800 tokens"))).toBe(true);
+    expect(text.some((t) => t.includes("136,307 → 28,400 tokens"))).toBe(true);
+    const notice = screen.getByTestId("divider-notice");
+    expect(notice).toHaveTextContent(/summed it up itself/);
+    expect(screen.getAllByTestId("divider-notice")).toHaveLength(1);
+    // Never a bare zero or a question mark where a count is missing.
+    expect(text.join(" ")).not.toMatch(/\b0 tokens|\?/);
+  });
+
+  it("draws a legacy compact divider with no numbers", async () => {
+    renderApp(`/chat/${threadOf(AGENT.polZine)}`, { spaceId: SPACE.polvera });
+    const dividers = await screen.findAllByTestId("divider");
+    const compact = dividers.filter((d) => d.textContent?.includes("Conversation compacted here"));
+    for (const d of compact) expect(d.textContent).not.toMatch(/tokens/);
   });
 });

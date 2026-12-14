@@ -360,7 +360,7 @@ steps:
       native compaction with both counts; a harness without the capability is never subject to it;
       a new session or segment does not trigger it. Tests for each, with the fake harness.
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P15
     phase: implement
@@ -379,7 +379,7 @@ steps:
       thread lock a run holds. Tests for success, each failure, and concurrency with an arriving
       message.
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P16
     phase: implement
@@ -391,7 +391,7 @@ steps:
     artifacts: ["packages/engine/src/threads/segments.ts", "packages/engine/src/threads/compaction.ts", "packages/engine/test/**"]
     done_when: "compactNow (segments.ts ~165, dispatched at ~233) calls compactNative when the harness has manualCompact and falls back to compactSegment on any reported failure, passing the reason on. The automatic trigger (compaction.ts ~20-33) is unchanged for engine harnesses and never fires for self harnesses. Tests for both paths and the fallback."
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P17
     phase: implement
@@ -403,7 +403,7 @@ steps:
     artifacts: ["packages/engine/src/runs/summaries.ts", "packages/engine/src/runs/compact.ts", "packages/engine/src/runs/ctx.ts", "packages/engine/test/**"]
     done_when: "As #554's fallback section: the summary ladder (ask the session, then the transcript, then the last resort) using buildSummaryPrompt; a budget that grows with the session in place of the fixed MAX_SUMMARY (ctx.ts ~162) within the bounds the ticket gives; workspaceStateBlock; handOver (summaries.ts ~105) carries the new summary. Tests for each rung and the budget's bounds."
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P18
     phase: implement
@@ -465,7 +465,7 @@ steps:
     notes: "Start only after the theme lane has merged into the integration branch and the integration branch is merged into this lane: theme batch B4 edits the same files."
     done_when: "As #555's web section: the live divider fills in postTokens when it arrives (run.ts ~567); Conversation.tsx (~35-52, ~264) shows before and after as the same quantity, an estimate marked as one, and no numbers when there are none; a fallback shows a notice that names the reason in plain words (words.ts ~45, ~76). Light and dark, 1280 and 390. Tests for each text."
     test: "pnpm --filter @polvo/web test"
-    status: pending
+    status: done
 
   - id: C-P23
     phase: implement
@@ -477,7 +477,7 @@ steps:
     artifacts: ["apps/web/src/mock/scripts.ts", "changes/498-native-compaction.md"]
     done_when: "Mock mode has a chat with a native compaction, one with a fallback and its notice, and one legacy divider. The changelog entry exists and passes the check."
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
 
   - id: C-P24
     phase: verify
