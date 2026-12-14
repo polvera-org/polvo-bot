@@ -30,6 +30,7 @@ import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
 import { useMessageAgent } from "../lib/messageAgent";
 import { markdownToPlain } from "../lib/plainText";
+import { AgentChatsFold, FoldCaret } from "./AgentChatsFold";
 import { subjectOf } from "./places";
 import { orderRows } from "./roster-order";
 import { SlotMeter } from "./SlotMeter";
@@ -191,8 +192,9 @@ function ThreadRow({
 }
 
 /**
- * One agent in the list: its row opens its default chat. Its other chats open as tabs in the top
- * bar; here a small badge counts them, and the row itself says when one is busy or needs you.
+ * One agent in the list: its row opens its default chat; the caret beside it opens its chats
+ * (main chat first, the latest other ones, "See all chats"). Closed, the row still says when one
+ * of them is busy or needs you.
  */
 function AgentGroup({
   main,
@@ -201,6 +203,8 @@ function AgentGroup({
   paused,
   selectedId,
   agentSelected,
+  open,
+  onToggle,
 }: {
   main: Thread;
   others: Thread[];
@@ -208,11 +212,19 @@ function AgentGroup({
   paused: boolean;
   selectedId: string | undefined;
   agentSelected: boolean;
+  /** The agent's chats are showing. */
+  open: boolean;
+  onToggle: (open: boolean) => void;
 }) {
   // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
   const count = main.agentDeleted ? 0 : Math.max(main.otherChats ?? 0, others.length);
+  const foldable = !main.agentDeleted && main.agentId != null;
+  const foldId = `roster-chats-${main.id}`;
   return (
-    <div className="roster-agent__body" data-testid="roster-agent">
+    <div
+      className={`roster-agent__body${foldable ? " roster-agent__body--foldable" : ""}`}
+      data-testid="roster-agent"
+    >
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -223,6 +235,23 @@ function AgentGroup({
           chats={count}
         />
       </ul>
+      {foldable ? (
+        <FoldCaret
+          agentName={main.title}
+          open={open}
+          controls={foldId}
+          onToggle={() => onToggle(!open)}
+        />
+      ) : null}
+      {foldable && open ? (
+        <AgentChatsFold
+          id={foldId}
+          agentId={main.agentId ?? ""}
+          main={main}
+          others={others}
+          selectedId={selectedId}
+        />
+      ) : null}
     </div>
   );
 }
@@ -319,7 +348,15 @@ export function Roster() {
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
   const openAgentId = useOpenAgentId(threads.data, subject.threadId);
-  const { agentOrder, save } = useNavPrefs();
+  const { agentOrder, agentOpen, save } = useNavPrefs();
+  // Open by default for the agent whose chat is on show; a saved choice wins, on any device.
+  const isOpen = (agentId: string, active: boolean) =>
+    agentOpen.find((o) => o.agentId === agentId)?.open ?? active;
+  const toggle = (agentId: string, open: boolean) =>
+    save(
+      { agentOpen: [...agentOpen.filter((o) => o.agentId !== agentId), { agentId, open }] },
+      { toggle: true },
+    );
 
   if (threads.isPending) return <SkeletonList label="Loading chats" rows={5} />;
   if (threads.isError) {
@@ -397,6 +434,7 @@ export function Roster() {
               return <NewAgentRow agent={a} paused={paused.has(a.id)} selected={a.id === subject.agentId} />;
             }
             const agentId = row.main.agentId ?? "";
+            const active = agentId !== "" && (agentId === subject.agentId || agentId === openAgentId);
             return (
               <AgentGroup
                 main={row.main}
@@ -404,9 +442,9 @@ export function Roster() {
                 agent={byId.get(agentId)}
                 paused={agentId !== "" && paused.has(agentId)}
                 selectedId={subject.threadId}
-                agentSelected={
-                  agentId !== "" && (agentId === subject.agentId || agentId === openAgentId)
-                }
+                agentSelected={active}
+                open={isOpen(agentId, active)}
+                onToggle={(open) => toggle(agentId, open)}
               />
             );
           }}

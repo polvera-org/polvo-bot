@@ -1,0 +1,92 @@
+// The chats dropdown under each sidebar agent: open by default for the agent on show, a saved
+// choice wins, the main chat is first, and "See all chats" appears only with other chats.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, startMockServer } from "./helpers";
+
+const roster = () => screen.findByRole("complementary", { name: "Chats" }, { timeout: 3000 });
+const agentBody = async (name: RegExp) =>
+  (await within(await roster()).findByRole("link", { name }, { timeout: 3000 })).closest<HTMLElement>(
+    "[data-testid=roster-agent]",
+  )!;
+const caret = (body: HTMLElement) => within(body).getByRole("button", { name: /(show|hide) chats$/ });
+
+function start(openPrefs?: { agentId: string; open: boolean }[]) {
+  const server = startMockServer({ resume: false });
+  setActiveSpaceId(SPACE.polvera);
+  return {
+    server,
+    seed: async () => {
+      if (!openPrefs) return;
+      await server.fetch("/api/me/nav-prefs", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-space-id": SPACE.polvera },
+        body: JSON.stringify({ agentOpen: openPrefs }),
+      });
+    },
+  };
+}
+
+describe("the per-agent chats dropdown", () => {
+  it("is open for the agent whose chat is on show and closed for the others", async () => {
+    start();
+    mountApp(`/chat/${threadOf(AGENT.polLesson)}`);
+    const lesson = await agentBody(/^Lesson/);
+    await waitFor(() => expect(caret(lesson)).toHaveAttribute("aria-expanded", "true"));
+    const other = await agentBody(/^Research/);
+    expect(caret(other)).toHaveAttribute("aria-expanded", "false");
+    expect(within(other).queryByTestId("fold-chat")).toBeNull();
+  });
+
+  it("lists the main chat first, then the other chats, then See all chats", async () => {
+    start();
+    const { router } = mountApp(`/chat/${threadOf(AGENT.polLesson)}`);
+    const lesson = await agentBody(/^Lesson/);
+    const rows = await within(lesson).findAllByTestId("fold-chat");
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.length).toBeLessThanOrEqual(6);
+    expect(within(rows[0]!).getByRole("link")).toHaveAccessibleName(/^Main chat/);
+    const all = within(lesson).getByRole("button", { name: "See all chats" });
+    await userEvent.setup().click(all);
+    expect(router.state.location.pathname).toBe(`/chats/${AGENT.polLesson}`);
+  });
+
+  it("a saved closed state wins over the default, and the caret saves the toggle", async () => {
+    const user = userEvent.setup();
+    const { seed } = start([{ agentId: AGENT.polLesson, open: false }]);
+    await seed();
+    const first = mountApp(`/chat/${threadOf(AGENT.polLesson)}`);
+    const lesson = await agentBody(/^Lesson/);
+    await waitFor(() => expect(caret(lesson)).toHaveAttribute("aria-expanded", "false"));
+    expect(within(lesson).queryByTestId("fold-chat")).toBeNull();
+    await user.click(caret(lesson));
+    await waitFor(() => expect(caret(lesson)).toHaveAttribute("aria-expanded", "true"));
+    expect(caret(lesson)).toHaveAccessibleName(/Lesson.*: hide chats$/);
+    // a reload reads the saved choice: still open although another agent could be the active one
+    first.unmount();
+    mountApp("/");
+    const again = await agentBody(/^Lesson/);
+    await waitFor(() => expect(caret(again)).toHaveAttribute("aria-expanded", "true"));
+  });
+
+  it("shows the link only when the agent has other chats", async () => {
+    const { seed } = start(Object.values(AGENT).map((agentId) => ({ agentId, open: true })));
+    await seed();
+    mountApp("/");
+    const bodies = await waitFor(async () => {
+      const list = within(await roster()).getAllByTestId("roster-agent");
+      expect(list.length).toBeGreaterThan(2);
+      return list;
+    });
+    for (const body of bodies.filter((b) => within(b).queryByRole("button", { name: /(show|hide) chats$/ }))) {
+      await waitFor(() => expect(within(body).queryAllByTestId("fold-chat").length).toBeGreaterThan(0));
+      const others = within(body).queryAllByTestId("fold-chat").length - 1;
+      const link = within(body).queryByRole("button", { name: "See all chats" });
+      expect(link !== null).toBe(others > 0);
+    }
+  });
+});

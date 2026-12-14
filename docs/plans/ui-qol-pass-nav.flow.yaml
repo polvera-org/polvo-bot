@@ -204,7 +204,7 @@ steps:
       restore its localStorage key. Tests: default open for the active agent, a saved closed state
       wins, the main chat is first, the link appears only with other chats.
     test: "pnpm --filter @polvo/web exec vitest run test/roster-fold.test.tsx test/shell.test.tsx"
-    status: pending
+    status: done
 
   - id: N-12
     phase: implement
