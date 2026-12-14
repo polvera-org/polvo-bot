@@ -6,7 +6,7 @@
 // marker is kept in the plugin's own data, per repository, and set only once that poll has been
 // recorded: a restart in between sweeps again. No migration. Rows of a repository no automation
 // polls are not touched.
-import { createHash } from "node:crypto";
+import { sha256Hex } from "@polvo/base/node";
 
 import type { Scope } from "./scope.js";
 
@@ -15,7 +15,7 @@ import type { Scope } from "./scope.js";
  * only `[A-Za-z][A-Za-z0-9_.-]{0,63}` as a key, which a repository's `owner/name` can break (the
  * slash, and its length), so the name is hashed.
  */
-export const sweepKey = (repo: string) => `sweep-542.${createHash("sha256").update(repo.toLowerCase()).digest("hex").slice(0, 32)}`;
+export const sweepKey = (repo: string) => `sweep-542.${sha256Hex(repo.toLowerCase()).slice(0, 32)}`;
 
 /** True while the repository has not had its sweep: its next poll reads the list in full. */
 export const sweepDue = (s: Scope, repo: string): boolean => s.ctx.data.get(sweepKey(repo)) !== true;

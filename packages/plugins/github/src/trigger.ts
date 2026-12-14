@@ -608,7 +608,7 @@ async function syncPayload(s: Scope, pr: GhPr, now: Date, unread: string): Promi
   try {
     pull = await withApi(s, (api) => api.pull(pr.fullName, pr.number));
   } catch (err) {
-    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha }, `github: could not read whether the head merges; ${unread}`);
+    s.ctx.log.warn({ err, repo: pr.fullName, pr: pr.number, sha: pr.headSha, unread }, "github: could not read whether the head merges");
     return null;
   }
   const state = pull.mergeable_state;

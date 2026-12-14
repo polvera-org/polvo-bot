@@ -176,10 +176,11 @@ export async function world(db: TestDb, o: { token?: string | null; gitRoot?: st
     secrets,
     data: {
       get: (key: string) => kept.get(key),
-      set: async (key: string, value: unknown) => {
-        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) throw new Error(`invalid data key ${JSON.stringify(key)}`); // the kernel's own rule
+      set: (key: string, value: unknown) => {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) return Promise.reject(new Error(`invalid data key ${JSON.stringify(key)}`)); // the kernel's own rule
         if (value === undefined) kept.delete(key);
         else kept.set(key, value);
+        return Promise.resolve();
       },
     },
     services: fakes.services,
