@@ -4,7 +4,9 @@
 #   artifacts: the step's files, EXCLUSIVE among steps that can run at the same time (one shared
 #              checkout). A file listed by two steps passes along a depends_on chain only: F-2
 #              writes stubs, the step that depends on it takes the file over (TreeView, CodeView,
-#              FoldersSidebar, FoldersHome, FileScreen).
+#              FoldersSidebar, FoldersHome, FileScreen); F-20 writes the disk-git.ts stub for
+#              F-21. Live-disk steps add lines to index/wiring files of committed steps only
+#              (F-1, F-2, F-3) or after F-4/F-5 via depends_on.
 #   screens:   what to shoot and read (mock mode, light + dark, 1280 + 390)
 #   commit:    the commit message (one logical change; split further only inside own artifacts)
 #
@@ -390,8 +392,8 @@ steps:
     agent: ayan
     tier: sonnet
     size: M
-    title: "Sidebar: the folder tree with Add a folder"
-    depends_on: ["F-6", "F-8", "F-9"]
+    title: "Sidebar: the folder tree with Add a folder, disk or copy"
+    depends_on: ["F-6", "F-8", "F-9", "F-24", "F-25"]
     artifacts:
       - "apps/web/src/routes/folders/FoldersSidebar.tsx"
       - "apps/web/src/routes/folders/FolderTree.tsx"
@@ -414,11 +416,20 @@ steps:
       no folders, the sentence and an Add a folder button); phone → the tree itself full width;
       /folders/:id opens that folder. Tests: lazy fetch on open only, persisted open state,
       arrival selection, add button opens the sheet, truncated row, cloning/missing rows.
+      Live disk (plan "Live disk"): each folder asks useFolderSource first; source disk → children
+      from useDiskTree, copy → useFolderTree. Root row detail = the source label ("On disk ·
+      main" / "polvo's copy · main", reason in title), trailing = AheadBehind for a disk git
+      folder. File rows: GitMark in trailing, deleted rows struck through, ignored rows dim; folder
+      rows: rollup count when changesInside > 0. Row spoken text includes the status words. A
+      Refresh IconButton (ArrowClockwise, "Refresh folders") on the band calls useRefreshFolder for
+      every folder. A 409 not_on_disk refetches the source. Tests add: disk vs copy switch, badges
+      and words, rollup, ahead/behind words, refresh, fallback on not_on_disk.
     test: "pnpm --filter @polvo/web exec vitest run test/folders-sidebar.test.tsx"
     screens: >-
       /folders at 1280 and 390, light and dark; with agent-browser: book open, src open, a selected
       file row under the pointer (hover on selected, both themes), assets/icons open (truncated
-      row), the Add a folder sheet open from the sidebar.
+      row), the Add a folder sheet open from the sidebar; book on disk with M, U, D, C rows and the
+      rollup and ahead/behind visible, both themes; shop-site (cobu) labelled polvo's copy.
     commit: "feat(web): folders sidebar tree"
     status: pending
 
@@ -427,8 +438,8 @@ steps:
     agent: ayan
     tier: sonnet
     size: M
-    title: "Viewer: the file screen for every kind of file"
-    depends_on: ["F-7", "F-8"]
+    title: "Viewer: the file screen for every kind of file, disk or copy"
+    depends_on: ["F-7", "F-8", "F-24", "F-25"]
     artifacts:
       - "apps/web/src/routes/folders/FileScreen.tsx"
       - "apps/web/src/routes/folders/FileViewer.tsx"
@@ -447,11 +458,17 @@ steps:
       (Dockerfile, Makefile, .ts .tsx .js .mjs .cjs .json .css .scss .html .xml .svg .md .mdx .yml
       .yaml .toml .py .go .rs .rb .java .kt .swift .sh .sql .c .h .cpp .cs .php .ini; .env files
       get no language) and to the tab icon; unknown → null. Tests: one per content kind and error, the
-      markdown toggle, copy path, fileKind table.
+      markdown toggle, copy path, fileKind table. Live disk: FileScreen asks useFolderSource; disk
+      → useDiskFile / useDiskImage (working copy), copy → the copy hooks. Header shows "On disk"
+      or "polvo's copy · branch · sha" (reason when set), plus GitMark and its words for a disk
+      file; fromHead shows the banner "Deleted on disk. This is the last committed version.". A
+      Refresh IconButton in the header refetches the file. Tests add: disk modified file shows the
+      working copy text, deleted file from HEAD, copy label with reason, not_on_disk fallback.
     test: "pnpm --filter @polvo/web exec vitest run test/folders-viewer.test.tsx test/folders-file-kind.test.ts"
     screens: >-
       The plan's screenshot routes (README.md, src/index.ts, assets/cover.png, fonts/body.woff2,
-      data/big.csv, .env, empty.txt, gone.md, missing folder) at 1280 and 390, light and dark.
+      data/big.csv, .env, empty.txt, gone.md, missing folder) and the disk routes (src/new.ts,
+      docs/old.md, notes/merge.md) at 1280 and 390, light and dark.
     commit: "feat(web): read-only file viewer"
     status: pending
 
@@ -461,7 +478,7 @@ steps:
     tier: sonnet
     size: M
     title: "Integrated check and screenshot sweep"
-    depends_on: ["F-5", "F-10", "F-11", "F-12"]
+    depends_on: ["F-5", "F-10", "F-11", "F-12", "F-23"]
     artifacts: []
     done_when: >-
       `POLVO_TEST_DB=sqlite pnpm check:changed --base "$(node scripts/default-branch.mjs)"` output
@@ -470,7 +487,10 @@ steps:
       the plan's routes plus /folders and /settings/workspaces at 1280 and 390, light and dark,
       with no console or page errors; an agent-browser pass: open book → src → index.ts, open
       README.md, drag the file tab before a chat tab, reload (order kept), close it (neighbour
-      selected), keyboard-only tree walk. Report "I looked at: …". Hand the owner the dev URL
+      selected), keyboard-only tree walk. Against a real API (dev stack, native): add a path folder
+      that is a scratch git repo with one modified, one new, one deleted file and one local commit
+      ahead of its upstream; the tree shows M/A-or-U/D and "1 commit not pushed"; edit a file,
+      focus the window, the badge updates. Report "I looked at: …". Hand the owner the dev URL
       (pnpm dev, mock) and, if a real API is running, the real one.
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base \"$(node scripts/default-branch.mjs)\""
     commit: "none"
@@ -501,9 +521,12 @@ steps:
     depends_on: ["F-14"]
     artifacts: ["docs/reviews/folders-tab.security.md"]
     done_when: >-
-      Review of packages/workspaces/src/tree.ts, packages/engine/src/sessions/actions/folder-files.ts,
-      apps/api/src/modules/settings/folder-files.routes.ts and their tests, read against the plan's
-      contract: space scoping, authz (member read), every path refusal, no filesystem path from the
+      Review of packages/workspaces/src/tree.ts, disk-tree.ts, disk-git.ts,
+      packages/engine/src/sessions/actions/folder-files.ts, folder-disk.ts,
+      apps/api/src/modules/settings/folder-files.routes.ts, folder-disk.routes.ts and their tests,
+      read against the plan's contract and "Live disk › Security" (realpath containment, segment
+      lstat walk, O_NOFOLLOW + dev/ino check, FIFO never opened, no mount crossing, .git refused,
+      fixed git argv with paths on stdin only, no fetch, no host path in bodies or errors): space scoping, authz (member read), every path refusal, no filesystem path from the
       request, symlink/submodule never followed, sensitive never read, size checked before read,
       redactor on text, image sniff + nosniff + CSP + no SVG raw, no host path or URL in bodies,
       truncation caps, git argument injection (rev, path, leading "-"), error bodies not leaking
@@ -563,10 +586,231 @@ steps:
       changes/138-folders-tab.md (section "Setup and settings", issues [138]) in the README's format;
       node scripts/changelog.mjs check passes. layout/DESIGN.md says tabs hold chats and files and
       how a file tab id and URL look; routes/folders/DESIGN.md describes the place, the tree, the
-      viewer states and what is read (base branch of polvo's copy). architecture.md lists the three
+      viewer states and what is read (the disk where reachable, else the base branch of polvo's
+      copy) and the status badges. architecture.md lists the three
       routes in one line where the workspaces routes are described. One issue per out-of-scope item
       the owner still wants (plan "Out of scope" and open questions), labelled enhancement, on the
       board as Backlog with Priority and Area. Every command and path written exists.
     test: "node scripts/changelog.mjs check"
     commit: "docs: folders tab notes and changelog entry"
+    status: pending
+
+  # ---- live disk lane (owner decision 2026-12-14, plan "Live disk") ---------------------------
+
+  - id: F-19
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Contract: folder source and disk shapes in @polvo/shared"
+    depends_on: ["F-1"]
+    artifacts:
+      - "packages/shared/src/folder-disk.ts"
+      - "packages/shared/src/index.ts"
+      - "packages/shared/test/folder-disk.test.ts"
+    done_when: >-
+      F-1 is committed (fd54ae5f); this step adds one export line to index.ts and does not edit
+      folder-files.ts. folder-disk.ts exports, as the plan's "Disk API" says: folderGitStatus enum
+      (modified, added, deleted, untracked, conflicted, ignored), folderGitSummarySchema,
+      folderSourceSchema ({workspaceId, source enum disk|copy, reason nullable, git nullable,
+      checkedAt}), folderDiskEntrySchema (kind enum folder|file|link|submodule|other, bytes
+      nullable, sensitive, status nullable, changesInside int, onDisk boolean),
+      folderDiskTreeSchema, folderDiskFileSchema (content = folderFileContentSchema from
+      folder-files.ts, status nullable, fromHead boolean), folderRefreshQuery ({refresh optional
+      enum "1"}), FOLDER_STATUS_MAX_BYTES (8 MiB), FOLDER_STATUS_TIMEOUT_MS (10 000), and the
+      types. Tests: each schema parses a full example and refuses an unknown status or kind.
+    test: "pnpm --filter @polvo/shared exec vitest run test/folder-disk.test.ts test/folder-files.test.ts"
+    commit: "feat(shared): folder source and disk contract"
+    status: pending
+
+  - id: F-20
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "@polvo/workspaces: read the owner's folder on disk, containment-safe"
+    depends_on: ["F-3"]
+    artifacts:
+      - "packages/workspaces/src/disk-tree.ts"
+      - "packages/workspaces/src/disk-git.ts"
+      - "packages/workspaces/src/workspaces.ts"
+      - "packages/workspaces/src/index.ts"
+      - "packages/workspaces/test/disk-tree.test.ts"
+    done_when: >-
+      F-3 is committed (49cb5fa8); this step adds wiring lines to workspaces.ts and index.ts and
+      does not edit tree.ts. disk-tree.ts: createDiskOps(core) wired into createWorkspaces with
+      diskRoot(sourcePath) → realpath of an existing, readable directory that is not "/" (else
+      WorkspaceError notfound or confinement); listDisk({root, path, max}) and readDisk({root, path,
+      maxBytes, sniffBytes}) and openDiskImage({root, path, maxBytes}) per the plan's "Security
+      (disk)": the path parser of tree.ts's rules (own copy), segment-by-segment lstat walk, link
+      segment refused, other st_dev refused, ".git" refused and never listed, open O_RDONLY |
+      O_NOFOLLOW | O_NONBLOCK, fstat regular + same dev/ino as lstat, realpath containment again,
+      read at most cap + 1 bytes, FIFO/socket/device listed as kind other and never opened,
+      sensitive (core.isHidden) listed and never opened, NUL in the first 8 KiB → binary, sorted
+      folders first then by code point, cut at max with total and truncated. disk-git.ts is a STUB
+      with the final signatures, filled by F-21: gitStatus({root}) → {summary, byPath:
+      Map<string, status>, partial} | null (null: not a git repository), checkIgnored({root,
+      paths}) → Set<string>, headBlob({root, path, maxBytes}) → {kind, bytes, data?} | null; the
+      stub returns null / empty. Both files' ops are exported through createWorkspaces. Tests
+      (temp dirs): every path refusal; a symlink to /etc/passwd and to ../.. listed as link and
+      refused on read; a subfolder that is a symlink not entered; a file swapped for a symlink
+      after listing → refused on read; a FIFO listed as other and reading it returns at once
+      (refused, no hang); .git absent from the root listing and refused as a path; .env listed
+      sensitive and never opened (spy on fs open); 2 MB with cap 1 MB → too_large without reading
+      past cap + 1; 600 entries → 500, truncated; a root that is a symlink to a real dir resolves;
+      "/" as root refused.
+    test: "pnpm --filter @polvo/workspaces exec vitest run test/disk-tree.test.ts test/tree.test.ts"
+    commit: "feat(workspaces): read a folder on disk safely"
+    status: pending
+
+  - id: F-21
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "@polvo/workspaces: git status, ignore and HEAD blob in the owner's folder"
+    depends_on: ["F-20"]
+    artifacts:
+      - "packages/workspaces/src/disk-git.ts"
+      - "packages/workspaces/README.md"
+      - "packages/workspaces/test/disk-git.test.ts"
+    done_when: >-
+      disk-git.ts implements the F-20 signatures with core.hostGit only and the plan's fixed argv
+      ("git, read-only, fixed argv"): status --porcelain=v2 -z --branch --untracked-files=all
+      --ignore-submodules=dirty with --no-optional-locks, core.untrackedCache=false,
+      safe.directory=<root>, output cap 8 MiB and 10 s timeout (past
+      either → partial true, statuses so far kept); parse lines "1", "2" (a rename or copy: its new path
+      counts as modified), "u" (conflicted) and "?" (untracked); "# branch.head/oid/upstream/ab"
+      into the summary (detached → branch null; "(initial)" → head null; no upstream → ahead and
+      behind null); a dir that is not a work tree → null. checkIgnored: check-ignore -z --stdin
+      with paths on stdin. headBlob: cat-file --batch-check then --batch with "HEAD:<path>" on
+      stdin, size checked before reading, sensitive refused. No path is ever an argv element.
+      README gains a "Folders on disk" table and safety notes. Tests (real temp repos): modified,
+      added (staged), deleted, untracked, conflicted (a real merge conflict), ignored, ahead 2 /
+      behind 1 against a local bare "origin", no upstream, detached, no commits, not a repo; file
+      names "--output=x", "-c", "a b", "ü.md", a newline in a name; a repo whose .git/config sets
+      core.hooksPath, core.fsmonitor and a pager → none of them runs (marker file absent); status
+      leaves .git/index unchanged (mtime); HEAD blob of a deleted file.
+    test: "pnpm --filter @polvo/workspaces exec vitest run test/disk-git.test.ts test/disk-tree.test.ts"
+    commit: "feat(workspaces): git status of a folder on disk"
+    status: pending
+
+  - id: F-22
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Engine: folder source switch and disk reads"
+    depends_on: ["F-4", "F-19", "F-21"]
+    artifacts:
+      - "packages/engine/src/sessions/actions/folder-disk.ts"
+      - "packages/engine/src/sessions/actions.ts"
+      - "packages/engine/src/sessions/service.ts"
+      - "packages/engine/test/sessions/folder-disk.test.ts"
+    done_when: >-
+      Takes over actions.ts and service.ts after F-4 (adds bindings only). folder-disk.ts:
+      folderSource(c, space, workspaceId, {refresh}) → FolderSourceDto per the plan's "Source
+      switch" table (archived/other space → not_found; clone → copy with its reason; path →
+      workspaces.diskRoot(sourcePath expanded like the settings routes do with the host HOME; the
+      caller passes the expanded path) — failure of any kind → copy with "polvo can't open this
+      folder on disk right now."); git summary from gitStatus, cached 3 s per workspace id
+      (bounded map, 64 entries; refresh skips it). diskTree / diskFile / diskImage → the F-19
+      DTOs: statuses joined by path, deleted tracked files under the listed folder added with
+      onDisk false, changesInside counted from byPath (ignored excluded), ignored from
+      checkIgnored for the listed names; text through c.redactor.redact; deleted file → headBlob
+      with fromHead true; source copy → EngineError conflict reason not_on_disk. Bound in
+      actions.ts, exposed on EngineSessions. Tests (pattern of test/sessions/branches.test.ts, a
+      path folder from a temp git repo): source disk with summary; clone → copy; path moved away
+      → copy with reason; tree statuses and rollup; deleted from HEAD; planted space secret masked;
+      cache: two calls within 3 s run status once, refresh runs it again; other space →
+      not_found; disk call on a copy folder → not_on_disk.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/engine exec vitest run test/sessions/folder-disk.test.ts test/sessions/folder-files.test.ts"
+    commit: "feat(engine): folder source switch and disk reads"
+    status: pending
+
+  - id: F-23
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "API: /source and /disk/tree, /disk/file, /disk/raw"
+    depends_on: ["F-5", "F-22"]
+    artifacts:
+      - "apps/api/src/modules/settings/folder-disk.routes.ts"
+      - "apps/api/src/app.ts"
+      - "apps/api/test/folder-disk.test.ts"
+    done_when: >-
+      Takes over app.ts after F-5 (one registration line). folderDiskRoutes per the plan's "Disk
+      API": queries folderPathQuery + isFolderPathAllowed (400 not_allowed) + folderRefreshQuery;
+      responses validated by the F-19 schemas; /disk/raw with the same headers as F-5's /raw
+      (constant copied, modules do not import each other), spaceFromQuery. The source path is
+      expanded with the host HOME exactly as POST /api/workspaces does (import expandHome from
+      ./folders.js, same module folder). Tests (world pattern, a path folder on a temp repo with
+      planted files): signed out 401; other space 404; /source disk with ahead/behind against a
+      local bare origin; clone folder /source copy and /disk/tree 409 not_on_disk; each path
+      refusal 400 including %2e%2e; symlink to /etc listed as link, /disk/file on it refused, a
+      symlinked subfolder not listed into; FIFO listed other and /disk/file answers without
+      hanging; .git not listed and refused; .env hidden and the planted value absent from every
+      body; modified file returns the working copy; deleted returns HEAD with fromHead; png raw
+      200 with nosniff + CSP, "<html>" .png 404, svg raw 404; no body or error contains the
+      folder's absolute path, the data dir or the host HOME; refresh=1 accepted, refresh=yes 400.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/folder-disk.test.ts test/module-layout.test.ts"
+    commit: "feat(api): folder source and disk read routes"
+    status: pending
+
+  - id: F-24
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Web data: source and disk hooks, mock disk folders"
+    depends_on: ["F-19", "F-2"]
+    artifacts:
+      - "apps/web/src/api/folderDisk.ts"
+      - "apps/web/src/mock/domains/folderDisk.ts"
+      - "apps/web/src/mock/fixtures/folderDisk.ts"
+      - "apps/web/src/mock/domains/index.ts"
+      - "apps/web/test/folder-disk-api.test.tsx"
+    done_when: >-
+      Does not touch api/index.ts or F-8's files; components import from "../../api/folderDisk".
+      Takes over mock/domains/index.ts after F-2 (one registration line). Hooks: useFolderSource(id)
+      (staleTime 5 s, refetchOnWindowFocus), useDiskTree(id, path, enabled), useDiskFile(id, path),
+      useDiskImage(id, path) (useRunImage's mock/real split), useRefreshFolder(id) (refetches
+      source and that folder's disk keys with refresh=1); keys under spaceKey(spaceId,
+      "workspaces", id, "source"|"disk", ...). Mock routes answer the F-19 shapes with the same
+      refusals as the API (400 path, 404 other space, 409 not_on_disk for copy folders). Fixtures:
+      book (polvera, path) is on disk with README.md modified, src/new.ts untracked, docs/old.md
+      deleted (HEAD text kept), notes/merge.md conflicted, node_modules/ ignored, ahead 2 behind 1,
+      upstream "origin/main"; zine-notes (missing) → copy with reason; shop-site (clone) → copy;
+      mavu-app on disk, clean, no upstream. The disk tree reuses F-8's book tree where it exists
+      (import its fixture read-only; if F-8 is not committed yet, keep a small own tree and note
+      it). Tests: each hook, not_on_disk, refresh.
+    test: "pnpm --filter @polvo/web exec vitest run test/folder-disk-api.test.tsx test/mock-router.test.ts"
+    commit: "feat(web): folder source and disk hooks with mock"
+    status: pending
+
+  - id: F-25
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "GitMark and AheadBehind: status badges, light and dark"
+    depends_on: ["F-19"]
+    artifacts:
+      - "apps/web/src/routes/folders/GitMark.tsx"
+      - "apps/web/src/routes/folders/git-mark.css"
+      - "apps/web/test/folders-git-mark.test.tsx"
+    done_when: >-
+      GitMark({status}) draws the plan's letter (M, A, D, U, C; nothing for ignored or null) in a
+      small mono box, aria-hidden, and exports statusWords(status) ("modified, not committed",
+      "new, not committed", "deleted, not committed", "new, not tracked by git", "has a merge
+      conflict", "ignored by git") for row names and titles. AheadBehind({ahead, behind,
+      upstream}) draws ArrowUp n / ArrowDown n (Phosphor) and exports aheadBehindWords ("2 commits
+      not pushed, 1 to pull", "Up to date with origin/main", "No upstream"). ChangesCount({n}) for
+      the folder rollup with words "3 changes inside". Colours via var() tokens only (lime text
+      shade for uncommitted, flame for conflict, muted otherwise), no raw values; each mark has a
+      shape or letter, never colour alone; contrast holds on the selected tree row and on hover in
+      light and dark. Tests: letters, words, nothing for null/ignored, singular/plural words.
+    test: "pnpm --filter @polvo/web exec vitest run test/folders-git-mark.test.tsx"
+    commit: "feat(web): git status marks for folders"
     status: pending

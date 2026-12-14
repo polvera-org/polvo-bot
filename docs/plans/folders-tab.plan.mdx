@@ -238,6 +238,114 @@ api/folders.ts             useFolderTree, useFolderFile, folderRawUrl, useFolder
 Header shows `branch · abc1234`, and when `stale` is set a quiet line "Showing polvo's last copy:
 <reason>". Copy path copies the folder-relative path.
 
+## Live disk (owner decision 2026-12-14)
+
+Owner wants the folder **as it is on disk**, with uncommitted work marked (modified / new /
+deleted against HEAD) and unpushed work (local commits ahead of the upstream). A folder that is
+not a git repository just shows the disk.
+
+### Can the API reach the owner's folder? (findings)
+
+- **Path folders: yes, directly, when the API process can open the path.** The API already does:
+  `POST /api/workspaces` expands `~` with the host's HOME and runs `makeEmptyProject`
+  (`apps/api/src/modules/settings/settings.routes.ts:278-292`); `checkWorkspace` stats it and runs
+  git in it (`settings.routes.ts:138-139` → `folderProblem`, `folders.ts:74-`); `prepareWorkspace`
+  mirrors it with host git from the same process (`packages/engine/src/sessions/actions/folders.ts:42-60`).
+  So "reachable" = what the API process itself can stat and read.
+- **Native install** (`pnpm dev`, the service on the owner's machine): the owner's real folder.
+- **Docker install** (`deploy/workspace/compose.yaml:76-78` mounts only the data and harness
+  volumes): a path folder is resolved inside the container (container HOME). Only folders inside
+  the container or a mount the owner added are reachable; anything else → polvo's copy.
+- **Users isolation**: the API runs as polvo's own user; a folder of another user it cannot read
+  → polvo's copy (EACCES is "unreachable", never an error page).
+- **Clone folders: never.** There is no working copy, only the bare mirror (agents work in their
+  own checkouts, never in the mirror) → polvo's copy, labelled.
+- **Mirror vs disk.** The mirror is `git clone --bare --no-local` of the source; `fetchBase`
+  copies its branches (commits only). The disk is ahead of the mirror by everything uncommitted
+  and by commits made since the last fetch.
+
+### Source switch
+
+`GET /api/workspaces/:id/source` decides per folder, per call:
+
+| Folder | Source | Label (row detail / file header) |
+| --- | --- | --- |
+| path, reachable, git | `disk` | "On disk · <branch>" + ahead/behind |
+| path, reachable, not git (`.git` gone) | `disk`, `git: null` | "On disk" |
+| path, unreachable | `copy` | "polvo's copy · <branch>"; reason "polvo can't open this folder on disk right now." |
+| clone | `copy` | "polvo's copy · <branch>"; reason "This folder comes from a git address." |
+
+Web reads `/source` first, then calls `/disk/*` or the copy routes (`/tree`, `/file`, `/raw`).
+A disk call that finds the folder gone answers 409 `not_on_disk`; the web refetches `/source`
+and falls back to the copy with its label.
+
+### Disk API (F-19 contract, `packages/shared/src/folder-disk.ts`)
+
+- `GET /api/workspaces/:id/source[?refresh=1]` → `FolderSourceDto` `{ workspaceId, source:
+  "disk"|"copy", reason: string|null, git: FolderGitSummary|null, checkedAt }`.
+  `FolderGitSummary` = `{ branch: string|null (null: detached), head: sha|null (null: no
+  commit), upstream: string|null, ahead: int|null, behind: int|null, changed, untracked,
+  conflicted, partial }` (counts are ints; `partial`: status cut by cap or timeout).
+- `GET /api/workspaces/:id/disk/tree?path=[&refresh=1]` → `{ workspaceId, path, entries[], total,
+  truncated, git: FolderGitSummary|null }`; entry = `{ name, path, kind: folder|file|link|
+  submodule|other, bytes, sensitive, status, changesInside, onDisk }`. `status`:
+  `modified|added|deleted|untracked|conflicted|ignored|null`. `changesInside`: folders only,
+  count of non-ignored changed paths below (the rollup). Deleted tracked files are listed with
+  `onDisk: false`. `.git` never listed. Same 500 cap, sorting and path rules as the copy.
+- `GET /api/workspaces/:id/disk/file?path=` → `{ workspaceId, path, bytes, content, status,
+  fromHead }`, `content` = the copy's `folderFileContentSchema`. A modified file shows the
+  working copy. A deleted file shows HEAD's version with `fromHead: true`.
+- `GET /api/workspaces/:id/disk/raw?path=` → image bytes, same headers and rules as `/raw`.
+- Same authz and errors as the copy routes, plus 409 `not_on_disk` when the source is `copy`.
+
+### git, read-only, fixed argv
+
+Run in the owner's folder with the package's hardened `hostGit` env (no global/system config,
+hooks off, fsmonitor off, no pager/editor/askpass) plus `--no-optional-locks` (status writes no
+index), `-c core.untrackedCache=false`, `-c safe.directory=<root realpath>` (root comes from the
+folder's saved setting, never the request). Commands, nothing else:
+
+- `status --porcelain=v2 -z --branch --untracked-files=all --ignore-submodules=dirty`, output cap
+  8 MiB, timeout 10 s → statuses + `# branch.*` lines (ahead/behind against the upstream as of the
+  owner's last fetch; polvo never fetches the owner's remote).
+- `check-ignore -z --stdin` with the listed names on stdin (one call per listing) → `ignored`.
+- `cat-file --batch` with `HEAD:<path>` on stdin, size checked first (`cat-file --batch-check`),
+  for a deleted file's HEAD version.
+
+Paths never go on argv. No `diff`, no `show`, no network. Known residual: a clean filter the
+owner configured in that repo's own `.git/config` may run during status (git's behaviour); the
+folder is the owner's, agents never write there.
+
+### Security (disk)
+
+- Root: `realpath(sourcePath)` per call; must be a directory, not `/`, readable. Every request
+  path is parsed with the shared rules, then walked **segment by segment with `lstat`**: a link
+  segment is refused (listed as `link`, never followed), a different `st_dev` than the root is
+  refused (no crossing mounts), `.git` is refused at any depth.
+- Read: `open(O_RDONLY | O_NOFOLLOW | O_NONBLOCK)`, `fstat` must be a regular file with the same
+  dev/ino as the `lstat` (swap between check and open → refused), final `realpath` containment
+  check as a second wall, read at most `cap + 1` bytes from the handle. FIFOs, sockets, devices
+  → `kind: other`, never opened.
+- Sensitive paths (`isSensitivePath` + the host rule, the copy's `isHidden`) listed, never opened.
+- Text through the space's redactor. Images sniffed, served with the copy's headers; SVG never raw.
+- Caps: 500 entries per listing, 1 MiB text, 10 MiB image, status 8 MiB / 10 s → `partial`.
+- No absolute path in any body: entries are folder-relative; errors say "the folder", never the path.
+
+### Status badges and staleness (web)
+
+- `GitMark` (route folder `routes/folders/`): one letter in a small mono box, M (modified), A
+  (added), D (deleted), U (untracked), C (conflicted). Colours from tokens only: lime text shade
+  for uncommitted work (it waits on the owner), flame for conflicted, muted for ignored (row dim,
+  no letter). Accessible text on the row (`spoken`: "README.md, modified, not committed"), and a
+  `title`; never colour alone. Deleted rows: name struck through, D, open shows HEAD's version.
+- Folder rollup: a muted count "3" with a dot glyph and text "3 changes inside" for screen readers.
+- Folder root row: `AheadBehind` = Phosphor ArrowUp n / ArrowDown n, words "2 commits not pushed,
+  1 to pull"; "No upstream" when none. In `trailing`; detail keeps the source label.
+- Refresh: an IconButton (ArrowClockwise) on the sidebar band refreshes every folder; queries use
+  `refetchOnWindowFocus`, `staleTime` 5 s; `refresh=1` skips the 3 s server cache. No fs watchers.
+- Viewer header for disk files: "On disk" + the file's GitMark + words; `fromHead` banner "Deleted
+  on disk. This is the last committed version."
+
 ## UX decisions (defaults chosen)
 
 1. **Strip position**: after Pages, before Settings (where a pre-existing saved order also puts it).
@@ -259,18 +367,23 @@ Header shows `branch · abc1234`, and when `stale` is set a quiet line "Showing 
 
 ## Open owner questions (none block round 1)
 
-1. Path folders: show the live folder on disk (uncommitted work) instead of / beside the last
-   commit? Needs a second, filesystem-backed reader; bigger security surface.
+1. ~~Live disk view?~~ **Decided 2026-12-14: yes, in round 1** (section "Live disk", steps
+   F-19 to F-25).
 2. Show agents' branches (`agent/*`) or a branch picker in the folder header?
 3. Phone: give Folders a dock slot (and drop which one)?
 4. Include agents' memory folders and the space's shared folder as extra roots (what #138 first
    asked)? The read code exists (`memory-files.ts`).
 5. Text cap 1 MiB, image cap 10 MiB, 500 entries per folder: right numbers?
+6. Live disk: show a diff against HEAD for a modified file (round 2), or is "working copy content
+   + M badge" enough?
+7. Live disk: should polvo fetch the folder's upstream to make "behind" current? Round 1 never
+   touches the owner's remote; ahead/behind is as of the owner's last fetch.
+8. Ignored files (`node_modules/`, build output): dim them (default) or hide them?
 
 ## Risks
 
-1. **Stale view.** Path folders show the last commit, not the disk; owners may think files are
-   missing. Mitigation: branch · sha label in header and sidebar tooltip; question 1.
+1. **Stale view.** Clone folders, and path folders polvo cannot reach, show polvo's copy, not
+   the disk. Mitigation: the source label on every folder row and file header, with the reason.
 2. **Tab model change.** `useTabThreads.ts` is the shell's hub; a mistake breaks chat tabs, Alt
    keys or pruning. Mitigation: F-10 keeps every existing tab test green and adds file cases;
    `file:` prefix never parses as a uuid.
@@ -280,13 +393,18 @@ Header shows `branch · abc1234`, and when `stale` is set a quiet line "Showing 
    (F-3, F-5) and a security review (F-15).
 4. **Fetch latency.** Root listing may wait on a remote fetch (clone folders, once a minute).
    Mitigation: TTL; failure still answers (stale). Watch in owner test.
+6. **Live disk reads the owner's real folder.** New surface: symlinks, FIFOs, swaps between
+   list and read, huge repos, git running in a repo polvo does not own. Mitigation: section "Live
+   disk › Security"; attack tests in F-20, F-21, F-23; F-15 reviews it.
+7. **git status cost.** Big repos make `git status` slow. Mitigation: one status per request
+   batch, 3 s cache, 10 s timeout, output cap → `partial`, manual refresh.
 5. **Shared checkout.** Parallel workers in one working tree: index lock races, half-written
    files in others' typecheck. Rules below.
 
 ## Out of scope (later, "full IDE")
 
 Editing and saving, create/rename/delete/move/upload, search in files and file-name search
-(quick open), git (status, diff, history, blame, branches), terminals, live disk view, agents'
+(quick open), git beyond status (diff, history, blame, branches, fetch), terminals, fs watchers, agents'
 branches, preview tabs, split view, minimap, find-in-file, word wrap toggle, PDF/audio/video
 preview, SVG rendering, call screen-report area `folders` (`CALL_SCREEN_AREAS`), memory/shared
 roots. Each becomes an issue in F-18.
@@ -313,9 +431,14 @@ start ─┬─ F-0  issue chore (no files)
                                                           ├─ F-7  CodeView (ui) ─────┤
                                                           ├─ F-8  web api + mock ────┤
                                                           └─ F-10 tabs ──────────────┤
-              F-11 sidebar tree  ◀── F-6, F-8, F-9                                   │
-              F-12 file viewer   ◀── F-7, F-8                                        │
-              F-13 integrated check + screenshots ◀── F-5, F-10, F-11, F-12 ─────────┘
+       └─ live disk lane (added 2026-12-14):
+              F-19 disk contract (shared) ──┬─ F-24 web disk data + mock
+                                            └─ F-25 GitMark / AheadBehind (web)
+              F-3 ──▶ F-20 disk fs reader ──▶ F-21 disk git status ─┐
+              F-4 ─────────────────────────────────────────┴▶ F-22 engine disk ──▶ F-23 API disk routes (after F-5)
+              F-11 sidebar tree  ◀── F-6, F-8, F-9, F-24, F-25                       │
+              F-12 file viewer   ◀── F-7, F-8, F-24, F-25                            │
+              F-13 integrated check + screenshots ◀── F-5, F-10, F-11, F-12, F-23 ───┘
               F-14 OWNER LIVE TEST (gate, human)
               F-15 security review  ║  F-16 UI + code review      (after the gate)
               F-17 fix batch + one rerun
@@ -323,8 +446,15 @@ start ─┬─ F-0  issue chore (no files)
 ```
 
 Lanes: server (F-3 → F-4 → F-5), ui kit (F-6, F-7), web data (F-8), web shell (F-10), settings
-(F-9), then features (F-11, F-12). Up to 7 steps run at once after F-2. Steps: 19 (17 sonnet,
-F-0 a chore, F-14 the owner).
+(F-9), live disk (F-19 to F-25), then features (F-11, F-12). Steps: 26 (24 sonnet, F-0 a chore,
+F-14 the owner).
+
+**Taking over a finished step's file.** F-1, F-2 and F-3 are committed (`fd54ae5f`, `161ee7a4`,
+`49cb5fa8`). A live-disk step that needs a line in one of their shared files (an `index.ts`
+export, `workspaces.ts` wiring, `mock/domains/index.ts`) takes it over through `depends_on`; it
+never edits a file of a step that may still be running. Same for `actions.ts`, `service.ts`
+(after F-4) and `app.ts` (after F-5). F-4 and F-5 keep their scope: they build polvo's-copy
+reader; the disk reader sits beside it.
 
 ## Rules every step follows
 
@@ -344,7 +474,9 @@ changed, test output, what was not verified.
 `/folders`, `/folders/B/README.md`, `/folders/B/src/index.ts`, `/folders/B/assets/cover.png`,
 `/folders/B/fonts/body.woff2`, `/folders/B/data/big.csv`, `/folders/B/.env`,
 `/folders/B/empty.txt`, `/folders/B/gone.md`, `/folders/00000004-0000-4000-8000-000000000202/x`
-(missing folder). Tree open states need `agent-browser` clicks (F-11, F-13).
+(missing folder). Disk (mock `book` is a path folder, on disk): `/folders/B/README.md` (M),
+`/folders/B/src/new.ts` (U), `/folders/B/docs/old.md` (D, from HEAD), `/folders/B/notes/merge.md`
+(C); `shop-site` (cobu space) shows polvo's copy. Tree open states need `agent-browser` clicks (F-11, F-13).
 
 ## Not verified while planning
 
