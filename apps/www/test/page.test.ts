@@ -53,7 +53,7 @@ describe("what the page says about itself", () => {
   it("does not put the app, or anything an agent publishes, on polvo.work", () => {
     /* the domain is the product's home; your polvo runs on your own computer */
     expect(words.split(content.DOMAIN)).toHaveLength(2);
-    expect(content.DEMO.approval.summary).toContain("visible only to you");
+    expect(content.DEMO.approval.summary).toContain("pull request");
     expect(words).not.toMatch(/app store listing|sign up|our servers|our cloud/i);
     expect(content.YOURS.lede).toContain("open source under the GNU AGPLv3");
     expect(words).not.toMatch(/no hosted (version|service)/i);

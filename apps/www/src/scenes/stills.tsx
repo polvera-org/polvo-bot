@@ -19,10 +19,10 @@ export function ReceiptMock() {
   const r = MOCK.receipt;
   return (
     <MockFigure name="receipt" caption={r.caption}>
-      <MockHead who="pixel" expression="done" title={r.title} sub={r.sub} />
+      <MockHead who="bram" expression="done" title={r.title} sub={r.sub} />
       <div className="m-body">
         <div className="msg">
-          <Face who="pixel" size={32} expression="idle" />
+          <Face who="bram" size={32} expression="idle" />
           <p className="msg__text">{r.answer}</p>
         </div>
         <div className="receipt">

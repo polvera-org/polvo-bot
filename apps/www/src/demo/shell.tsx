@@ -482,7 +482,7 @@ function Rows({
 }
 
 /**
- * Review, Automations, Pages and Settings: the screen's own title and first words, and a few rows
+ * Review, Automations and Settings: the screen's own title and first words, and a few rows
  * of this page's made-up studio. A picture of each, not the screen itself: nothing in it can be
  * pressed.
  */
@@ -520,28 +520,6 @@ export function PlaceStage({ place }: { place: Exclude<PlaceId, "chats" | "overv
         <p className="demo__lede">{n.automations.description}</p>
         {group(r.on, true)}
         {group(r.off, false)}
-      </>
-    );
-  } else if (place === "pages") {
-    const p = n.pages;
-    const group = (title: string, draft: boolean, note?: string) => {
-      const rows = p.rows.filter((row) => ("draft" in row && row.draft) === draft);
-      return (
-        <Rows title={title} count={rows.length} note={note}>
-          {rows.map((row) => (
-            <li key={row.name}>
-              <b>{row.name}</b>
-              <span>{row.line}</span>
-            </li>
-          ))}
-        </Rows>
-      );
-    };
-    body = (
-      <>
-        <p className="demo__lede">{p.description}</p>
-        {group(p.live, false)}
-        {group(p.rest, true, p.restNote)}
       </>
     );
   } else {

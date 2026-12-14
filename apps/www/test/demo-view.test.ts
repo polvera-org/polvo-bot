@@ -33,7 +33,7 @@ describe("the first-fold demo", () => {
       plan: true,
       handoffs: true,
       scout: "done",
-      pixel: "done",
+      bram: "done",
       approval: "yes",
       result: true,
       polvo: "done",
@@ -65,7 +65,7 @@ describe("the first-fold demo", () => {
       expect(flags.slice(flags.indexOf(true)).every(Boolean), key).toBe(true);
     }
     const order = { idle: 0, working: 1, done: 2 };
-    for (const who of ["scout", "pixel"] as const) {
+    for (const who of ["scout", "bram"] as const) {
       const states = views.map((v) => order[v.view[who]]);
       expect([...states].sort((a, b) => a - b)).toEqual(states);
     }
@@ -74,13 +74,13 @@ describe("the first-fold demo", () => {
   it("hands off before anyone works, and publishes only after your yes", () => {
     const state = (id: string) => views.find((v) => v.id === id)!.view;
     expect(state("plan").handoffs).toBe(false);
-    expect(state("handoff")).toMatchObject({ scout: "working", pixel: "working" });
-    expect(state("scout")).toMatchObject({ scout: "done", pixel: "working" });
+    expect(state("handoff")).toMatchObject({ scout: "working", bram: "working" });
+    expect(state("scout")).toMatchObject({ scout: "done", bram: "working" });
     /* the page is not built-and-published until the approval is answered */
-    expect(state("ask")).toMatchObject({ approval: "waiting", pixel: "working", polvo: "needs" });
+    expect(state("ask")).toMatchObject({ approval: "waiting", bram: "working", polvo: "needs" });
     expect(state("ask").tone).toBe("needs");
-    expect(state("tap")).toMatchObject({ approval: "pressed", pixel: "working" });
-    expect(state("allowed")).toMatchObject({ approval: "yes", pixel: "done", result: false });
+    expect(state("tap")).toMatchObject({ approval: "pressed", bram: "working" });
+    expect(state("allowed")).toMatchObject({ approval: "yes", bram: "done", result: false });
     expect(views.filter((v) => v.view.approval === "none").map((v) => v.id)).toEqual([
       "rest",
       "typing",

@@ -59,7 +59,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "In this demo, Ori coordinates a release and asks before publishing. Usage rings, file handoffs and the diagram code view are not in the app yet.",
+    "In this demo, Ori coordinates a release and asks before opening the pull request. Usage rings, file handoffs and the diagram code view are not in the app yet.",
   beats: [
     { label: "You ask", from: "typing" },
     { label: "Ori plans", from: "plan" },
@@ -70,15 +70,15 @@ export const DEMO = {
   chats: "Chats",
   lead: "Ori",
   leadIdle: "Your main agent",
-  you: "Turn the webhook fix in ENG-128 into a private release notes page.",
+  you: "Write release notes for the webhook fix in ENG-128 and open the pull request.",
   composer: "Message Ori",
   thinking: "Thinking…",
   writing: "Writing…",
   working: "Working…",
   needs: "Needs your OK",
   waitingScout: "Waiting for Mila",
-  waitingPixel: "Waiting for Pixel",
-  plan: "Mila will check the test results and Pixel will build the page. I’ll ask before publishing.",
+  waitingBram: "Waiting for Ayan",
+  plan: "Mila will check the test results and Ayan will write the release notes. I’ll ask before opening the pull request.",
   scout: {
     name: "Mila",
     idle: "Looks things up, with sources.",
@@ -87,16 +87,16 @@ export const DEMO = {
     workingLine: "Working on it…",
     done: "All 18 tests passed, including the retry case.",
   },
-  pixel: {
-    name: "Pixel",
-    idle: "Builds a small website.",
-    title: "Ori asked Pixel",
-    task: "Build the release notes page",
+  bram: {
+    name: "Ayan",
+    idle: "Writes and fixes code, test first.",
+    title: "Ori asked Ayan",
+    task: "Add the release notes for ENG-128",
     workingLine: "Working on it…",
-    done: "Published version 1 of the release notes.",
-    stopped: "Stopped. Nothing was published.",
+    done: "Opened the pull request with the release notes.",
+    stopped: "Stopped. No pull request was opened.",
   },
-  /* Pixel's helper: Pixel asks Pena for the words at the top of the page */
+  /* Ayan's helper: Ayan asks Pena for the words at the top of the notes */
   quill: {
     name: "Pena",
     idle: "Writes in your voice.",
@@ -104,21 +104,21 @@ export const DEMO = {
     done: "Wrote the summary for ENG-128.",
   },
   others: [{ who: "juno", name: "Iza", preview: "Plans the next steps.", time: "Mon" }],
-  leadDone: "The release notes are live.",
+  leadDone: "The pull request is open.",
   approval: {
     status: "Needs your OK",
-    action: "Publish page",
-    summary: "Publish the release notes for ENG-128, visible only to you.",
+    action: "Open a pull request",
+    summary: "Open a pull request with the release notes for ENG-128.",
     allow: "Allow",
     deny: "Not now",
     yes: "You said yes",
     yesNote: "Done as asked.",
     no: "You said no",
-    noNote: "Nothing was published.",
+    noNote: "No pull request was opened.",
   },
-  denied: "OK. The page stays a draft that only you can open. Tell me when you want it live.",
+  denied: "OK. The release notes stay on the branch. Tell me when you want the pull request.",
   answer:
-    "Your private release notes are live. They cover the retry fix and link to all 18 passing tests.",
+    "The pull request is open. Its release notes cover the retry fix and link to all 18 passing tests.",
   receipt: "Worked 4 min · 9 steps",
   cost: "about $0.31",
   time: "14:06",
@@ -140,14 +140,13 @@ export const DEMO = {
  * line above the chat list on a phone. On the page they stand in a strip to the left of the chat
  * list, as in the app; `foot` puts one at the bottom of it.
  */
-export type PlaceId = "chats" | "overview" | "review" | "automations" | "pages" | "settings";
+export type PlaceId = "chats" | "overview" | "review" | "automations" | "settings";
 
 export const PLACES: readonly { id: PlaceId; label: string; icon: IconName; foot?: boolean }[] = [
   { id: "chats", label: "Chats", icon: "chats" },
   { id: "overview", label: "Overview", icon: "overview" },
   { id: "review", label: "Review", icon: "plan" },
   { id: "automations", label: "Automations", icon: "bolt" },
-  { id: "pages", label: "Pages", icon: "pages" },
   { id: "settings", label: "Settings", icon: "settings", foot: true },
 ];
 
@@ -176,7 +175,7 @@ export const TALK_WORDS = {
   open: "Open",
 } as const;
 
-export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>> = {
+export const TALKS: Readonly<Record<"scout" | "bram" | "quill" | "juno", Talk>> = {
   scout: {
     sub: "Looks things up, with sources.",
     composer: "Message Mila",
@@ -197,14 +196,14 @@ export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>>
       { name: "sources.md", size: "2 KB" },
     ],
   },
-  pixel: {
-    sub: "Builds a small website.",
-    composer: "Message Pixel",
+  bram: {
+    sub: "Writes and fixes code, test first.",
+    composer: "Message Ayan",
     lines: [
       { from: "you", text: "Make the API reference easier to read on a phone." },
       {
         from: "agent",
-        text: "I put each code sample below its endpoint and wrapped long URLs. Version 3 is ready to preview.",
+        text: "I put each code sample below its endpoint and wrapped long URLs. The change is ready for review.",
       },
     ],
   },
@@ -281,7 +280,7 @@ export const OVERVIEW = {
   waiting: "Waiting for you",
   nothing: "Nothing waits on you.",
   team: "Your team",
-  ask: "Ori wants to publish private release notes for ENG-128.",
+  ask: "Ori wants to open a pull request with the release notes for ENG-128.",
   forLead: "For Ori:",
   words: { needs: "Needs you", working: "Working" },
 } as const;
@@ -292,7 +291,7 @@ export const OVERVIEW = {
 
 export type FolderId = "docs-site" | "rollouts";
 export type ReachId = "memory" | "skills" | "connections";
-type OfficeWho = "polvo" | "scout" | "pixel" | "quill" | "juno";
+type OfficeWho = "polvo" | "scout" | "bram" | "quill" | "juno";
 
 export interface OfficeMember {
   who: OfficeWho;
@@ -315,7 +314,7 @@ export interface OfficeReach {
 /**
  * The team of this page's example workspace: who can ask whom (the chart), which folder each works
  * in, and what the team can reach. The lines are this workspace's own: the catalog suggests only the
- * main agent's lines, and Pixel asking Pena for page copy is one the owner drew.
+ * main agent's lines, and Ayan asking Pena for words is one the owner drew.
  */
 export const OFFICE = {
   label: "Your team: who can ask whom",
@@ -326,19 +325,19 @@ export const OFFICE = {
   members: [
     { who: "polvo", role: "Lead", folder: null },
     { who: "scout", role: "Research", folder: null },
-    { who: "pixel", role: "Pages", folder: "docs-site" },
+    { who: "bram", role: "Building", folder: "docs-site" },
     { who: "juno", role: "Planning", folder: "rollouts" },
     { who: "quill", role: "Writing", folder: "docs-site" },
   ] satisfies OfficeMember[],
   /* who can ask whom, top down */
   edges: [
     ["polvo", "scout"],
-    ["polvo", "pixel"],
+    ["polvo", "bram"],
     ["polvo", "juno"],
-    ["pixel", "quill"],
+    ["bram", "quill"],
   ] satisfies [OfficeWho, OfficeWho][],
   folders: [
-    { id: "docs-site", name: "docs-site", uses: ["pixel", "quill", "polvo"] },
+    { id: "docs-site", name: "docs-site", uses: ["bram", "quill", "polvo"] },
     { id: "rollouts", name: "rollouts", uses: ["juno"] },
   ] satisfies OfficeFolder[],
   reach: [
@@ -346,31 +345,31 @@ export const OFFICE = {
       id: "memory",
       name: "Memory",
       items: [
-        { name: "each agent's own notes", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
+        { name: "each agent's own notes", reach: ["polvo", "scout", "bram", "quill", "juno"] },
       ],
     },
     {
       id: "skills",
       name: "Skills",
       items: [
-        { name: "Build a page", reach: ["pixel"] },
+        { name: "Make a code change", reach: ["bram"] },
         { name: "Research brief", reach: ["scout"] },
-        { name: "Write in the house voice", reach: ["quill", "pixel"] },
+        { name: "Write in the house voice", reach: ["quill"] },
       ],
     },
     {
       id: "connections",
       name: "Connections",
       items: [
-        { name: "Web search", reach: ["polvo", "scout", "pixel", "quill", "juno"] },
-        { name: "GitHub", reach: ["pixel"] },
+        { name: "Web search", reach: ["polvo", "scout", "bram", "quill", "juno"] },
+        { name: "GitHub", reach: ["bram"] },
         { name: "Slack", reach: ["quill"] },
       ],
     },
   ] satisfies OfficeReach[],
   /* the words the chart, its sentences and its list are made of */
   words: {
-    hierarchy: "You lead Ori. Ori asks Mila, Pixel and Iza. Pixel asks Pena.",
+    hierarchy: "You lead Ori. Ori asks Mila, Ayan and Iza. Ayan asks Pena.",
     working: "Working",
     needs: "Needs you",
     done: "Done",
@@ -411,17 +410,6 @@ export const PLACE_NOTES = {
     title: "Automations",
     description:
       "Work that starts by itself: on a schedule, or when something happens. One that is switched on reports in your chats.",
-  },
-  pages: {
-    title: "Pages",
-    description: "Web pages your agents built. Nobody but you can see a page until you publish it.",
-    live: "Live now",
-    rest: "Not live",
-    restNote: "Only you can see these.",
-    rows: [
-      { name: "release-notes", line: "Version 1 · built by Pixel" },
-      { name: "api-reference", line: "Version 3 · built by Pixel", draft: true },
-    ],
   },
   settings: {
     title: "Settings",
@@ -477,7 +465,7 @@ export const BOARD = {
   heading: "Release board",
   demo: "Interactive demo",
   columns: ["Backlog", "In progress", "Code review", "Your approval"],
-  owners: { builders: ["Ayan", "Pixel"], reviewer: "Vero" },
+  owners: { builders: ["Ayan"], reviewer: "Vero" },
   unassigned: "Unassigned",
   you: "You",
   status: ["", "Writing tests", "Checking diff"],
@@ -689,13 +677,6 @@ export const CONNECTIONS = {
       state: "available",
     },
     {
-      seed: "pixel-page-maker",
-      name: "Pixel",
-      text: "Designs and builds a small website, and asks you before it goes live.",
-      note: "Build a page",
-      state: "available",
-    },
-    {
       seed: "quill-writer",
       name: "Pena",
       text: "Writes posts, emails, pitches, docs and changelogs in your voice.",
@@ -751,17 +732,10 @@ export const CONNECTIONS = {
       state: "available",
     },
     {
-      icon: "build",
-      name: "Build a page",
-      text: "Builds a small website and asks you before it goes live.",
-      note: "Pixel",
-      state: "available",
-    },
-    {
       icon: "write",
       name: "Write in the house voice",
       text: "Keeps everything you write sounding like you.",
-      note: "Pena, Pixel",
+      note: "Pena",
       state: "available",
     },
     {
@@ -826,19 +800,19 @@ export const MOCK = {
   tag: "The screens on this page are drawn from the app's real components, in the new look. The jobs are made up.",
   lead: "Ori",
   receipt: {
-    title: "Pixel",
+    title: "Ayan",
     sub: "Helping Ori",
-    answer: "I published the private release notes for ENG-128 with a link to the test report.",
+    answer: "I opened the pull request for ENG-128, with release notes and a link to the test report.",
     line: "Worked 3 min · 7 steps",
     time: "14:06",
     steps: [
-      "Loading the page template",
+      "Reading the change",
       "Reading the test report",
       "Adding the release summary",
       "Linking the test results",
-      "Building the page",
-      "Requesting approval to publish",
-      "Publishing the private page",
+      "Running the tests",
+      "Requesting approval to open the pull request",
+      "Opening the pull request",
     ],
     facts: "Took 3 min · 12 rounds · about $0.31",
     caption: "Open a receipt under any reply. “About” marks an estimate.",
@@ -887,7 +861,7 @@ export const MOCK = {
     who: [
       { who: "polvo", name: "Ori", amount: "$5.10" },
       { who: "scout", name: "Mila", amount: "$3.85" },
-      { who: "pixel", name: "Pixel", amount: "$2.60" },
+      { who: "bram", name: "Ayan", amount: "$2.60" },
       { who: "juno", name: "Iza", amount: "$0.85" },
     ],
     limitsTitle: "Where agents stop and ask",

@@ -51,7 +51,7 @@ function sideRows(view: DemoView): SideRow[] {
       attention: view.tone === "needs",
     },
     helperRow("scout", view.scout, DEMO.scout),
-    helperRow("pixel", view.pixel, DEMO.pixel),
+    helperRow("bram", view.bram, DEMO.bram),
     helperRow("quill", view.quill, DEMO.quill),
     ...DEMO.others.map((other): SideRow => ({
       who: other.who,
@@ -152,7 +152,7 @@ function LeadStage({
           {view.handoffs ? (
             <ul className="handoffs enter">
               <Handoff who="scout" state={view.scout} helper={DEMO.scout} />
-              <Handoff who="pixel" state={view.pixel} helper={DEMO.pixel} />
+              <Handoff who="bram" state={view.bram} helper={DEMO.bram} />
             </ul>
           ) : null}
           {view.approval === "waiting" || view.approval === "pressed" ? (
@@ -228,7 +228,7 @@ function takenView(answer: Answer): DemoView {
   return {
     ...asking,
     approval: "none",
-    pixel: "idle",
+    bram: "idle",
     polvo: "idle",
     status: DEMO.leadIdle,
     tone: "plain",

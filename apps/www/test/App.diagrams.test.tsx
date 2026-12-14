@@ -19,7 +19,7 @@ describe("the diagrams", () => {
     expect(within(board).getAllByText("Unassigned")).toHaveLength(5);
     expect(task).toHaveTextContent("Unassigned");
     advance(3);
-    expect(task).toHaveTextContent("Pixel");
+    expect(task).toHaveTextContent("Ayan");
     expect(task).toHaveAttribute("data-lane", "1");
     advance(3);
     advance(3);
