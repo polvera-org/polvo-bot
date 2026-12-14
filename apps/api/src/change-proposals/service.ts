@@ -24,7 +24,7 @@ import {
 import type { ChangeProposalDecision, ChangeProposalEdit } from "@polvo/shared";
 import { KeyedMutex } from "@polvo/workspaces";
 import type { ApiDeps } from "../deps.js";
-import { ApiError, conflict, notFound } from "../http/errors.js";
+import { ApiError, conflict, invalid, notFound } from "../http/errors.js";
 import type { ChangeProposalHandler } from "./types.js";
 
 /**
@@ -175,19 +175,27 @@ export function proposalDecisions(
           decidedBy: userId,
           decisionNote: note ?? null,
         };
+        /** What the approval was checked against, for the audit row. */
+        let approvedHash: string | null = null;
         if (decision === "approve") {
           const h = handler(row.kind);
           const current = await h.readTarget(space, row.targetId);
           if (row.targetId !== null && !current)
             throw conflict("The target was deleted.", { reason: "target_missing" });
           const hire = row.kind === "agent_hire";
-          // A hire has no target: what must still match is the draft the owner reviewed.
-          if (hire && reviewedHash != null && reviewedHash !== hireHash(row.payload))
+          // A hire has no target: what must still match is the draft the owner reviewed. The
+          // hash is required, so an approval can never act on a draft its sender did not read.
+          if (hire && !reviewedHash)
+            throw invalid("Approving a hire needs the hash of the draft you read (reviewedHash).", {
+              reason: "review_hash_required",
+            });
+          if (hire && reviewedHash !== hireHash(row.payload))
             throw conflict("The draft changed since you looked at it. Read it again.", {
               reason: "stale",
               proposal: await detail(space, row),
             });
           const expectedHash = hire ? hireHash(row.payload) : force ? (reviewedHash ?? null) : row.baseHash;
+          approvedHash = expectedHash;
           if (!hire && (current?.hash ?? null) !== expectedHash)
             throw conflict("The target changed.", { reason: "target_changed", proposal: await detail(space, row) });
           if ((await detail(space, row)).redacted)
@@ -220,6 +228,9 @@ export function proposalDecisions(
           actor: { kind: "owner", ref: userId },
           action: `change_proposal.${state}`,
           target: id,
+          ...(state === "approved"
+            ? { detail: { kind: row.kind, hash: approvedHash, targetId: moved.targetId } }
+            : {}),
         });
         // The decision and its audit are the consent record: a harness that cannot take the note
         // now does not undo them or turn them into an error. The failure is logged; the note
@@ -257,6 +268,7 @@ export function proposalDecisions(
           actor: { kind: "owner", ref: userId },
           action: "change_proposal.edited",
           target: id,
+          detail: { hash: moved.baseHash },
         });
         return detail(space, moved);
       });

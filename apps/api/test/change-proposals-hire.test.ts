@@ -74,7 +74,10 @@ async function setup() {
   };
   const refused = async (r: Promise<HostToolResult>, message: RegExp) =>
     expect(await r).toMatchObject({ ok: false, status: "refused", message: expect.stringMatching(message) });
-  const decide = (id: string, decision: "approve" | "reject") => service.decide(space, id, { decision }, userId);
+  /** An approval names the draft it read, as the card does. */
+  const reviewed = async (id: string) => (await service.get(space, id)).currentHash;
+  const decide = async (id: string, decision: "approve" | "reject") =>
+    service.decide(space, id, decision === "approve" ? { decision, reviewedHash: await reviewed(id) } : { decision }, userId);
   const agentDto = async (id: string) =>
     (await w.call("GET", `/api/agents/${id}`, { space: spaceId, cookie })).json<Record<string, unknown>>();
   /** Everything a hire could leave behind. */
@@ -83,7 +86,7 @@ async function setup() {
     threads: (await listThreads(space)).length,
     team: (await listDelegates(space, lead.id)).map((a) => a.id).sort(),
   });
-  return { w, space, spaceId, userId, cookie, lead, worker, skill, service, call, propose, proposed, refused, decide, agentDto, footprint, draft };
+  return { w, space, spaceId, userId, cookie, lead, worker, skill, service, call, propose, proposed, refused, decide, reviewed, agentDto, footprint, draft };
 }
 
 it.skipIf(!(await dbReachable()))(
@@ -398,7 +401,7 @@ it.skipIf(!(await dbReachable()))(
       );
 
       // And it can be approved: the agent is the revised draft.
-      const approved = await service.decide(space, revision, { decision: "approve" }, userId);
+      const approved = await service.decide(space, revision, { decision: "approve", reviewedHash: (await service.get(space, revision)).currentHash }, userId);
       expect(approved).toMatchObject({ state: "approved", agentName: "Editor" });
       expect((await footprint()).agents.length).toBe(before.agents.length + 1);
       expect(await getChangeProposal(space, first)).toMatchObject({ state: "changes_requested" });
@@ -407,3 +410,65 @@ it.skipIf(!(await dbReachable()))(
     }
   },
 );
+
+// Review (H-8): what the owner approves is what they read, once, and only they approve.
+it.skipIf(!(await dbReachable()))(
+  "an approval without the reviewed hash is refused; a non-owner cannot approve; two approvals create one agent",
+  async () => {
+    const { w, space, spaceId, userId, cookie, proposed, service, reviewed, footprint } = await setup();
+    try {
+      const id = await proposed("Scribe");
+      const before = await footprint();
+      const approve = (body: object) =>
+        w.call("POST", `/api/change-proposals/${id}/decision`, { space: spaceId, cookie, body: { decision: "approve", ...body } });
+      for (const body of [{}, { reviewedHash: null }]) {
+        const r = await approve(body);
+        expect(r.statusCode).toBe(400);
+        expect(r.json().error.details).toMatchObject({ reason: "review_hash_required" });
+      }
+      await expect(service.decide(space, id, { decision: "approve" }, userId)).rejects.toMatchObject({
+        details: { reason: "review_hash_required" },
+      });
+      expect(await footprint()).toEqual(before);
+      expect(await getChangeProposal(space, id)).toMatchObject({ state: "open" });
+
+      const hash = await reviewed(id);
+      await addMember({ spaceId, userId, role: "member" });
+      try {
+        expect((await approve({ reviewedHash: hash })).statusCode).toBe(403);
+      } finally {
+        await addMember({ spaceId, userId, role: "owner" });
+      }
+      expect(await footprint()).toEqual(before);
+
+      // Two approvals at once: one applies, the other finds it closed.
+      const results = await Promise.allSettled([
+        service.decide(space, id, { decision: "approve", reviewedHash: hash }, userId),
+        service.decide(space, id, { decision: "approve", reviewedHash: hash }, userId),
+      ]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(results.find((r) => r.status === "rejected")).toMatchObject({
+        reason: { details: { reason: "not_open" } },
+      });
+      expect((await footprint()).agents.length).toBe(before.agents.length + 1);
+      // The audit row names who approved and the hash of the draft they read.
+      expect(await listAudit(space, { target: id, action: "change_proposal.approved" })).toEqual([
+        expect.objectContaining({ actorKind: "owner", actorRef: userId, detail: expect.objectContaining({ hash }) }),
+      ]);
+    } finally {
+      await w.close();
+    }
+  },
+);
+
+it.skipIf(!(await dbReachable()))("concurrent proposals never pass the cap of 3", async () => {
+  const { w, space, service, propose } = await setup();
+  try {
+    const results = await Promise.all(["A1", "A2", "A3", "A4", "A5"].map((n) => propose(n)));
+    expect(results.filter((r) => r.ok)).toHaveLength(3);
+    expect(results.filter((r) => !r.ok)).toHaveLength(2);
+    expect(await service.list(space, { states: ["open"] })).toHaveLength(3);
+  } finally {
+    await w.close();
+  }
+});
