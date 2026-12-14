@@ -297,7 +297,30 @@ export function useThreadsById(ids: readonly string[]) {
 export const useThreadTranscript = (id: string) =>
   useSpaceQuery(["threads", id, "messages"], () => getThreadTranscript(id), id !== "");
 
-/** Refetch a thread's newest page (after a run ends, to fold the live view into history). */
+/**
+ * This thread as the chat list last read it, and when that was, to tell when the open chat is
+ * behind it (#474): the list is read again every few seconds, the open chat's newest page only
+ * when something asks. A chat the list does not carry is read on its own, as often.
+ */
+export function useListedThread(id: string): { thread: Thread | undefined; readAt: number } {
+  const list = useThreads();
+  const listed = list.data?.find((t) => t.id === id);
+  const spaceId = useActiveSpaceId();
+  const alone = useQuery({
+    queryKey: spaceKey(spaceId, "threads", id),
+    queryFn: () => getThread(id),
+    enabled: spaceId !== null && id !== "" && list.isSuccess && listed === undefined,
+    refetchInterval: THREADS_REFRESH_MS,
+  });
+  return listed
+    ? { thread: listed, readAt: list.dataUpdatedAt }
+    : { thread: alone.data, readAt: alone.dataUpdatedAt };
+}
+
+/**
+ * Refetch a thread's newest page (after a run ends, to fold the live view into history). Rejects
+ * when the page could not be read; the chat list is read again too, its failure not reported.
+ */
 export function useRefreshThread(id: string): () => Promise<void> {
   const qc = useQueryClient();
   const spaceId = useActiveSpaceId();
@@ -307,7 +330,10 @@ export function useRefreshThread(id: string): () => Promise<void> {
     // real state, so it is read again too (not waited for).
     void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "approvals") });
     await Promise.all([
-      qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads", id, "messages") }),
+      qc.refetchQueries(
+        { queryKey: spaceKey(spaceId, "threads", id, "messages") },
+        { throwOnError: true },
+      ),
       qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads"), exact: true }),
     ]);
   }, [qc, spaceId, id]);

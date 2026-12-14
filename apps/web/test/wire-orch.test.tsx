@@ -1126,7 +1126,10 @@ describe("lead settings on the real API", () => {
 describe("a lead's live run", () => {
   /** Follows run `r` like a chat screen, and shows the dock's review count. */
   function Probe() {
-    const { live } = useLiveRun({ id: "r", status: "running" } as RunDto, () => Promise.resolve());
+    const { live } = useLiveRun({ id: "r", status: "running" } as RunDto, () => Promise.resolve(), {
+      at: 0,
+      statusOf: () => undefined,
+    });
     const open = useReview().data?.open ?? 0;
     return (
       <p>

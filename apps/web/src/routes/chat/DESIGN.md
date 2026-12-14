@@ -221,7 +221,7 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 | --- | --- |
 | First use | Hello, suggested first messages, the box focused on wide screens |
 | Loading | A skeleton; older pages load upward under "Show earlier messages" without moving what is read |
-| Error | A banner that says what happened and offers Try again; a lost live connection says so, keeps the history and offers Reload |
+| Error | A banner that says what happened and offers Try again; a lost live connection, or newest messages that could not be read, say the chat may be behind, keep what is on screen and offer Reload |
 | Normal | Your bubbles on the right, the agent's words printed beside its face with its tool calls as rows between them, day labels, a receipt at the foot of each turn |
 | A lot | Read in pages of 40, newest first; long messages fold with "Show all"; "Jump to latest" once scrolled away, "New messages" when something arrived |
 | Running | The running call's row in sky with its time so far, streamed answer, Stop; new messages wait their turn |
@@ -233,6 +233,29 @@ Nothing on this screen is labelled Advanced; the less common things are one tap 
 
 `/clear` always asks, because it hides messages, and asks about uncommitted files when there are
 some (keep them, discard them, or cancel). Drafts are kept per thread on this device.
+
+## Turns this screen did not start
+
+Most turns in a chat are not started from it: a child's report wakes its lead, a routine posts,
+a message comes from another tab or a channel, a queued message starts later (#474). The open
+chat learns of them from the chat list, which the app reads every few seconds anyway
+(`useKeepThreadsFresh`), not from a socket of its own.
+
+- **The signal.** The list's row for this chat (`useListedThread`) carries its state, its last
+  message and its activity time. When those differ from what the open chat's newest page says,
+  and the list's are not older, the page is read again, once per change (`useThreadHistory`). A
+  chat the list does not carry is read on its own as often.
+- **Attaching.** The page read again has the run in flight (`activeRun`): the live view attaches
+  and streams it from its first event (`useLiveRun`), so a run started elsewhere looks the same
+  as one sent from here. A run that started and ended between two readings is folded in with its
+  answer.
+- **Letting the live turn go.** When the stream ends the page is read again, and the live turn
+  stays until a page read after the end has the run finished (or no longer holds it). A turn
+  never goes back to an older state than the stream had reached ("Getting ready…" after the
+  answer was on screen).
+- **When it cannot catch up.** A page that fails after one was read keeps the chat on screen with
+  a banner: "Couldn't load the newest messages. What you see may be behind.", with Reload. The
+  page is asked for again at each reading of the list, and the banner goes once one comes.
 
 ## The message box
 
