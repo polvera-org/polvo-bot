@@ -652,3 +652,17 @@ a.link {
   outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: var(--polvo-focus-offset);
 }
+.slot-meter__office {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--polvo-text-muted);
+  border-radius: var(--polvo-radius-sm);
+}
+.slot-meter__office:hover,
+.slot-meter__office[aria-current="page"] {
+  color: var(--polvo-text);
+}
+.slot-meter__office:focus-visible {
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
+}

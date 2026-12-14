@@ -194,9 +194,11 @@ describe("office: the sidebar line", () => {
   it("says how many run, in words only, with no Home and no limit", async () => {
     renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
-    expect(meter).toHaveTextContent(/^5 running$/);
-    expect(meter).not.toHaveTextContent(/home|out of|waiting/i);
-    expect(within(meter).getByRole("status")).toHaveAccessibleName("Run slots: 5 running");
+    expect(meter).toHaveTextContent(/^5 running · 2 waiting$/);
+    expect(meter).not.toHaveTextContent(/home|out of/i);
+    expect(within(meter).getByRole("status")).toHaveAccessibleName(
+      "Run slots: 5 running · 2 waiting",
+    );
     expect(within(meter).queryByRole("link")).toBeNull();
     expect(meter.className).not.toContain("slot-meter--full");
     expect(within(meter).queryByRole("button")).toBeNull();
@@ -235,11 +237,35 @@ describe("office: the sidebar line", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   }, 15000);
 
-  it("is not a link to the office on a phone either", async () => {
-    renderApp("/", { ...polvera, viewport: "phone" });
+  it("keeps waiting after running, and shows it even when nothing runs", async () => {
+    const { server } = renderApp("/", polvera);
+    await screen.findByTestId("slot-meter");
+    setCapacity(server, { running: 5, max: 6, queued: 2 });
+    await waitFor(
+      () => expect(screen.getByTestId("slot-meter")).toHaveTextContent(/^5 running · 2 waiting$/),
+      { timeout: 7000 },
+    );
+    setCapacity(server, { running: 0, max: 6, queued: 1 });
+    await waitFor(
+      () => expect(screen.getByTestId("slot-meter")).toHaveTextContent(/^0 running · 1 waiting$/),
+      { timeout: 7000 },
+    );
+  }, 20000);
+
+  it("on a phone the office is a house link named Home, beside the words, and stays at 0 runs", async () => {
+    const { router, server } = renderApp("/", { ...polvera, viewport: "phone" });
     const meter = await screen.findByTestId("slot-meter");
-    expect(within(meter).queryByRole("link")).toBeNull();
-  });
+    expect(meter).toHaveTextContent(/^5 running · 2 waiting$/);
+    await userEvent.setup().click(within(meter).getByRole("link", { name: "Home" }));
+    expect(router.state.location.pathname).toBe("/office");
+    setCapacity(server, { running: 0, max: 6, queued: 0 });
+    await waitFor(() => expect(screen.getByTestId("slot-meter")).not.toHaveTextContent(/running/), {
+      timeout: 7000,
+    });
+    expect(
+      within(screen.getByTestId("slot-meter")).getByRole("link", { name: "Home" }),
+    ).toBeInTheDocument();
+  }, 20000);
 });
 
 // ---- the page, on the mock ----------------------------------------------------------------------
