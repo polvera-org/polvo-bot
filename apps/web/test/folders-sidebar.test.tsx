@@ -112,6 +112,14 @@ describe("root rows", () => {
     ).toBeInTheDocument();
   });
 
+  it("a problem folder's reason wraps under its name, not in the one-line detail", async () => {
+    mount();
+    const zine = await tree("zine-notes");
+    const root = rowsOf(zine)[0]!;
+    expect(root.querySelector(".folders-tree__why")).toHaveTextContent("There is no folder at");
+    expect(root.querySelector(".polvo-tree__detail")).toBeNull();
+  });
+
   it("a clone is polvo's copy, with the reason in its title", async () => {
     setActiveSpaceId(SPACE.cobu);
     mount();
@@ -308,6 +316,23 @@ describe("rows built from data", () => {
     });
     const last = items.at(-1)!;
     expect(last).toMatchObject({ label: "500 more not shown", disabled: true, kind: "leaf" });
+  });
+
+  it("a listing that failed is a row that says so and can be tried again, never a spinner", () => {
+    const items = buildFolderItems({
+      ws: ws,
+      open: new Set(["w"]),
+      selected: null,
+      source: undefined,
+      lists: new Map([["", { isPending: false, isError: true, data: undefined } as never]]),
+    });
+    expect(items.at(-1)).toMatchObject({
+      id: "~retry:w",
+      label: "Couldn't load. Try again",
+      kind: "leaf",
+    });
+    expect(items.at(-1)?.disabled).toBeFalsy();
+    expect(items.some((i) => i.label === "Loading…")).toBe(false);
   });
 
   it("labels", () => {

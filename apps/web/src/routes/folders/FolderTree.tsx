@@ -132,11 +132,16 @@ export function buildFolderItems({ ws, open, selected, source, lists }: BuildInp
     return [
       {
         id,
-        label: ws.name,
+        // the reason wraps under the name: a long path or message is read whole, not cut
+        label: (
+          <>
+            {ws.name}
+            <span className="folders-tree__why">{why}</span>
+          </>
+        ),
         depth: 0,
         kind: "leaf",
         icon: <Icon icon={FolderIcon} />,
-        detail: why,
         disabled: true,
         title: `${ws.name}: ${why}`,
       },

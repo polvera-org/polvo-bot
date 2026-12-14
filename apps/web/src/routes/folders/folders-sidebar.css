@@ -69,3 +69,19 @@
 .folders-tree__name--ignored {
   color: var(--polvo-text-subtle);
 }
+
+/* a folder polvo cannot open: its name, and the reason wrapped under it (never cut to one line) */
+.polvo-tree__row:has(.folders-tree__why) {
+  align-items: flex-start;
+}
+.polvo-tree__row:has(.folders-tree__why) .polvo-tree__label {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.folders-tree__why {
+  display: block;
+  margin-top: var(--polvo-space-1);
+  font-size: var(--polvo-text-xs, var(--polvo-text-sm));
+  color: var(--polvo-text-subtle);
+}
