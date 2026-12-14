@@ -281,7 +281,6 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
 
   const write = (rec: Rec) => transport?.write(JSON.stringify(rec));
   const calls = createCalls(write);
-  const guarded = (e: HarnessEvent) => failed || cancelled || emit(e);
 
   function fatal(message: string, o2: { retry?: boolean; kill?: boolean } = {}): void {
     if (failed || cancelled) return;
@@ -405,7 +404,7 @@ export function createPiDriver(o: PiDriverOptions): PiDriver {
     if (failed || cancelled) return;
     if (!st.ok) return setupFailed("did not start", st);
     if (!openSession(st.data) || failed || cancelled) return;
-    if (req.purpose === "compact") return compactRun(calls, st.data, state, req.limits.timeoutMs, guarded);
+    if (req.purpose === "compact") return compactRun(calls, st.data, state, req.limits.timeoutMs, (e) => failed || cancelled || emit(e));
     ready = true;
     const images = o.images.length ? { images: o.images } : {};
     const p = await calls.call("prompt", { message: o.message, ...images }, setupMs);
