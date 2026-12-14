@@ -56,7 +56,7 @@ R-1's expected-fail marks: none left (`grep it.fails` is empty); all flipped tes
 ## Not covered, left as is
 
 - The sync half of the retry (`kind: "sync"` in `fixRetryDue`/`fireRetry`) has no test.
-- `setGhPrRerun`, `markGhPrFixed` and other `gh_prs` updates still match `full_name` exactly; a
+- `setGhPrRerun` and other `gh_prs` updates still match `full_name` exactly; a
   caller using another letter case than the stored row misses it. Not a regression.
 - Rows of a repository no automation polls are not swept (documented).
 - Live cause of #545 and #541's 40 minutes is unknown (see the causes file).
