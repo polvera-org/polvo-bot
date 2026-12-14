@@ -15,6 +15,13 @@
       "when": 1794367611652,
       "tag": "0001_web_push",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794454011652,
+      "tag": "0002_nav_prefs",
+      "breakpoints": true
     }
   ]
 }

@@ -177,7 +177,10 @@ export function useOpenChats() {
     focusNewChat();
   };
 
-  return { chats, active, activeChat, select, close, closeOthers, closeAll };
+  /** Drag in the strip: the order is saved in this browser, and other windows follow. */
+  const reorder = (ids: readonly string[]) => store.reorder(ids);
+
+  return { chats, active, activeChat, select, close, closeOthers, closeAll, reorder };
 }
 
 /**

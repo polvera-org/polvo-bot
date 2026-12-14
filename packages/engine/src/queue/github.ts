@@ -12,9 +12,9 @@ import type { QueueEntry, QueueSource } from "./types.js";
 
 /**
  * The plugin's kinds: question, answered not started, ready, fix to merge, fix failed, rounds used,
- * base conflict, and the loop in progress (none of the others).
+ * base conflict, findings that need a person, and the loop in progress (none of the others).
  */
-export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "loop"] as const;
+export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "needs_person", "loop"] as const;
 export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];
 
 /** One thing GitHub leaves for the owner, as `packages/plugins/github/src/queue.ts` gives it. */
@@ -34,6 +34,8 @@ export interface GithubQueueItem {
   since: Date;
   question?: { text: string; options: string[]; recommended: string | null };
   count?: number;
+  /** `needs_person`: the titles of the findings only a person can decide. */
+  findings?: string[];
   reason?: string | null;
   message?: string | null;
   fixed?: number;
@@ -123,7 +125,7 @@ function loopDetails(l: GithubLoop | undefined, unread = false, capped = false):
  * says why.
  */
 const retriable = (i: GithubQueueItem): boolean =>
-  i.kind === "fix_failed" || i.kind === "conflict" || i.kind === "rounds" || (i.kind === "loop" && i.loop?.waitingOn === "owner");
+  i.kind === "fix_failed" || i.kind === "conflict" || i.kind === "rounds" || i.kind === "needs_person" || (i.kind === "loop" && i.loop?.waitingOn === "owner");
 
 /**
  * The stopped entry's pull request, for `retry`, and the automation whose run stopped, so that one
@@ -327,6 +329,18 @@ function words(i: GithubQueueItem): Pick<QueueEntry, "title" | "asks" | "details
         asks: "Polvo could not bring this pull request up to date with its base. Update the branch on GitHub, or merge the base yourself.",
         details: [...detail("Why", i.message), repo, ...pr],
         problem: "It conflicts with its base.",
+      };
+    case "needs_person":
+      return {
+        title: `Needs your decision: ${i.prTitle}`,
+        asks: "The review found something only a person can decide, and nothing is asking you about it yet. Open the pull request and decide it. Then try again here so Polvo reviews and fixes from your decision, or dismiss this if it is dealt with.",
+        details: [
+          ...detail("Finding", (i.findings ?? []).join("; ")),
+          ...detail("Review", i.message),
+          repo,
+          ...pr,
+        ],
+        problem: null,
       };
     case "loop": {
       const stopped = i.loop?.waitingOn === "owner";

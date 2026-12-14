@@ -149,6 +149,30 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(t.segment).toMatchObject({ index: 0, harness: null, model: null });
   });
 
+  it("listThreads: an agent's other chats come by the owner's last message, five at most (N-10)", async () => {
+    const { agentId, threadId: main } = await agentWithThread("Ranker");
+    const make = async (title: string) => {
+      const res = await raw.post<{ id: string }>(`/api/agents/${agentId}/threads`, { title });
+      expect(res.status, res.text).toBe(201);
+      return res.json.id;
+    };
+    const ids: Record<string, string> = {};
+    for (const t of ["one", "two", "three", "four", "five", "six"]) ids[t] = await make(t);
+    // The owner writes in one, then two. The rest never hear from the owner.
+    await say(ids.one!, "First", fakeScripts.reply("ok"));
+    await say(ids.two!, "Second", fakeScripts.reply("ok"));
+    // A chat made after those: newest by activity, but the owner never wrote in it.
+    await make("late");
+    const list = z.array(threadSchema).parse(await web.listThreads());
+    const mine = list.filter((t) => t.agentId === agentId);
+    expect(mine.map((t) => t.id)).toContain(main);
+    const titles = mine.filter((t) => t.id !== main).map((t) => t.title);
+    // Two, one (owner's last message), then never-written-in chats by creation, newest first. Of
+    // those the older ones (four, three) are left out: five chats at most.
+    expect(titles).toEqual(["two", "one", "late", "six", "five"]);
+    expect(mine.find((t) => t.id === main)).toMatchObject({ otherChats: 7 });
+  });
+
   it("sendThreadMessage + subscribeRun: streams text, tools and usage; the pick line, never router_skipped", async () => {
     const { threadId } = await agentWithThread("Streamer");
     const { sent, events } = await say(threadId, "Hello there", [

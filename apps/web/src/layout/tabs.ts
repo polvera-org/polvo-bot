@@ -42,6 +42,31 @@ export function closeTab(tabs: readonly Tab[], id: string): Tab[] {
   return tabs.filter((t) => t.id !== id);
 }
 
+/** Moves the tab at `from` to place `to` (both clamped). The same array when nothing moves. */
+export function moveTab(tabs: readonly Tab[], from: number, to: number): readonly Tab[] {
+  const last = tabs.length - 1;
+  const a = Math.min(Math.max(from, 0), last);
+  const b = Math.min(Math.max(to, 0), last);
+  if (a === b || tabs.length === 0) return tabs;
+  const next = [...tabs];
+  next.splice(b, 0, next.splice(a, 1)[0]!);
+  return next;
+}
+
+/**
+ * Puts the tabs named in `ids` in that order. The strip leaves out a chat it hides (gone, or
+ * archived and off screen), so those keep their own places and the shown ones fill the rest. An id
+ * that is not a tab is ignored. The same array when the order does not change.
+ */
+export function reorderTabs(tabs: readonly Tab[], ids: readonly string[]): readonly Tab[] {
+  const byId = new Map(tabs.map((t) => [t.id, t]));
+  const shown = ids.filter((id, i) => byId.has(id) && ids.indexOf(id) === i);
+  const shownSet = new Set(shown);
+  const queue = [...shown];
+  const next = tabs.map((t) => (shownSet.has(t.id) ? byId.get(queue.shift()!)! : t));
+  return next.every((t, i) => t === tabs[i]) ? tabs : next;
+}
+
 /** Keeps only `id`'s tab. */
 export function closeOthers(tabs: readonly Tab[], id: string): Tab[] {
   return tabs.filter((t) => t.id === id);
@@ -212,6 +237,8 @@ export interface OpenTabs {
   open: (id: string, touch?: boolean) => void;
   close: (id: string) => void;
   closeOthers: (id: string) => void;
+  /** Puts the tabs named in `ids` in that order (a drag in the strip). */
+  reorder: (ids: readonly string[]) => void;
   closeAll: () => void;
   prune: (gone: Iterable<string>) => void;
 }
@@ -239,6 +266,7 @@ export function useOpenTabs(): OpenTabs {
         change((t) => (!touch && t.some((x) => x.id === id) ? t : openTab(t, id, Date.now()))),
       close: (id: string) => change((t) => (t.some((x) => x.id === id) ? closeTab(t, id) : t)),
       closeOthers: (id: string) => change((t) => closeOthers(t, id)),
+      reorder: (ids: readonly string[]) => change((t) => reorderTabs(t, ids)),
       closeAll: () => change((t) => (t.length > 0 ? [] : t)),
       prune: (gone: Iterable<string>) => change((t) => prune(t, gone)),
     };

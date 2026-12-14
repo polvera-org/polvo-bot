@@ -149,6 +149,14 @@ describe("github entries", () => {
     expect(githubEntry(item({ kind: "fix", checks: null }), null).details).toContainEqual({ label: "Checks", value: "None ran on this pull request" });
   });
 
+  it("a finding that needs a person is a decision: states the finding, counts, can be retried and dismissed (#542)", () => {
+    const e = githubEntry(item({ kind: "needs_person", message: "1 finding needs a person.", findings: ["Where sessions live"] }), null);
+    expect(e).toMatchObject({ title: "Needs your decision: Add chat tabs", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 4 } });
+    expect(e.details).toEqual(expect.arrayContaining([{ label: "Finding", value: "Where sessions live" }, { label: "Review", value: "1 finding needs a person." }]));
+    expect(e.asks).not.toContain("Nothing to do yet");
+    expect(waitsOnOwner(e)).toBe(true);
+  });
+
   it("a base conflict waits on the owner; the loop in progress shows where it stands and does not count", () => {
     const conflict = githubEntry(item({ kind: "conflict", message: "It conflicts with its base, and pnpm-lock.yaml" }), null);
     expect(conflict).toMatchObject({ title: "Base not merged: Add chat tabs", state: "waiting", actions: ["retry", "dismiss", "open"], retry: { owner: "acme", repo: "app", number: 4 } });

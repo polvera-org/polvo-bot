@@ -9,6 +9,7 @@ import * as evals from "./repos/evals.js";
 import { landlordFns, spaceFns, spaceTxFns } from "./scope.js";
 import * as landlord from "./repos/landlord.js";
 import * as push from "./repos/push.js";
+import * as navPrefs from "./repos/nav-prefs.js";
 import * as auth from "./repos/auth.js";
 import * as settings from "./repos/settings.js";
 import * as workspaces from "./repos/workspaces.js";
@@ -128,6 +129,9 @@ export const {
 } = landlordFns(push);
 export { DEFAULT_PUSH_PREFS } from "./repos/push.js";
 export type { PushSubscriptionRow, PushPrefs } from "./repos/push.js";
+
+export const { getNavPrefs, putNavPrefs } = landlordFns(navPrefs);
+export type { NavPrefs } from "./repos/nav-prefs.js";
 
 export const { isBootstrapClaimOpenFor } = landlordFns(auth);
 

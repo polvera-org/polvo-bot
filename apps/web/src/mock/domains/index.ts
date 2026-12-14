@@ -9,6 +9,7 @@ import { routes as chat } from "./chat";
 import { routes as github } from "./github";
 import { routes as market } from "./market";
 import { routes as memory } from "./memory";
+import { routes as navPrefs } from "./navPrefs";
 import { routes as office } from "./office";
 import { routes as orchestration } from "./orchestration";
 import { routes as pages } from "./pages";
@@ -52,6 +53,7 @@ export const allRoutes: MockRoute[] = [
   ...settings,
   ...updates,
   ...push,
+  ...navPrefs,
   ...calls,
   // Mock-only: Settings → General → Reset demo data. Back to a fresh install, so the first run
   // can be walked through again; `?demo=1` (POST /__mock/sample-data) brings the samples back.

@@ -93,15 +93,23 @@ export const upsertGhRepo = async (
 
 // ── pull requests ───────────────────────────────────────────────────────────
 
+/**
+ * One PR. A repository's name is the same in any letter case (`ACME/app` is `acme/app`, #542): an
+ * exact match is preferred when two rows of different case exist from before.
+ */
 export async function getGhPr(db: Db, fullName: string, number: number): Promise<GhPr | null> {
-  return PR.one(db, sql`SELECT * FROM gh_prs WHERE full_name = ${fullName} AND number = ${number}`);
+  return PR.one(
+    db,
+    sql`SELECT * FROM gh_prs WHERE lower(full_name) = ${fullName.toLowerCase()} AND number = ${number}
+      ORDER BY CASE WHEN full_name = ${fullName} THEN 0 ELSE 1 END LIMIT 1`,
+  );
 }
 
 /** Open PRs of a repo, newest head first. */
 export const listOpenGhPrs = (db: Db, fullName: string): Promise<GhPr[]> =>
   PR.all(
     db,
-    sql`SELECT * FROM gh_prs WHERE full_name = ${fullName} AND closed_at IS NULL
+    sql`SELECT * FROM gh_prs WHERE lower(full_name) = ${fullName.toLowerCase()} AND closed_at IS NULL
       ORDER BY first_seen_head_at DESC, number DESC`,
   );
 
@@ -130,38 +138,47 @@ export interface GhPrSeen {
 /**
  * Records a PR as seen at `at`. A new PR is `opened`; a new head is `new_commit` and restarts the
  * debounce; a draft that became ready is `ready_for_review`. Anything else keeps the row's event
- * and first-seen time. Reopened PRs count as seen again.
+ * and first-seen time. Reopened PRs count as seen again, and `reopened` says so: a poll that closed
+ * the row stored its list's ETag, so a caller that read the PR itself clears it (#542) and the next
+ * poll reads the list in full. A row of the same repository in another letter case is the same row,
+ * updated and keeping its own spelling.
  */
-export const seeGhPr = async (db: Db, pr: GhPrSeen, at: Date): Promise<GhPr> => {
+export const seeGhPr = async (db: Db, pr: GhPrSeen, at: Date): Promise<GhPr & { reopened: boolean }> => {
   const prev = await getGhPr(db, pr.fullName, pr.number);
   if (!prev) {
-    return one(
-      await PR.all(
-        db,
-        sql`${insertInto(db, PR, { ...pr, event: "opened", firstSeenHeadAt: at, updatedAt: at })}
-          ON CONFLICT DO NOTHING RETURNING *`,
+    return {
+      ...one(
+        await PR.all(
+          db,
+          sql`${insertInto(db, PR, { ...pr, event: "opened", firstSeenHeadAt: at, updatedAt: at })}
+            ON CONFLICT DO NOTHING RETURNING *`,
+        ),
+        "insert gh_prs",
       ),
-      "insert gh_prs",
-    );
+      reopened: false,
+    };
   }
   const newHead = prev.headSha !== pr.headSha;
   const ready = !newHead && prev.draft && !pr.draft;
   const event = newHead ? "new_commit" : ready ? "ready_for_review" : prev.event;
+  const seen: Partial<GhPrSeen> = { ...pr };
+  delete seen.fullName; // the row keeps its own spelling of the repository
   const patch: Partial<GhPr> = {
-    ...pr,
+    ...seen,
     event,
     closedAt: null,
     updatedAt: at,
     ...(newHead || prev.closedAt ? { firstSeenHeadAt: at, headOwn: null } : {}),
   };
-  return one(
+  const row = one(
     await PR.all(
       db,
       sql`UPDATE gh_prs SET ${assign(db, PR, patch, "full_name")}
-        WHERE full_name = ${pr.fullName} AND number = ${pr.number} RETURNING *`,
+        WHERE full_name = ${prev.fullName} AND number = ${pr.number} RETURNING *`,
     ),
     "update gh_prs",
   );
+  return { ...row, reopened: prev.closedAt !== null };
 };
 
 /**
@@ -180,10 +197,11 @@ export const closeGhPrsExcept = async (
 ): Promise<number[]> => {
   const notOpen = open.length ? sql` AND number NOT IN ${sql.in(open)}` : sql``;
   const fetched = ts.enc(fetchedAt, db.kind);
+  const name = fullName.toLowerCase();
   await db.run(sql`UPDATE gh_prs SET closed_at = ${ts.enc(at, db.kind)}
-    WHERE full_name = ${fullName} AND closed_at IS NULL AND updated_at <= ${fetched}${notOpen}`);
+    WHERE lower(full_name) = ${name} AND closed_at IS NULL AND updated_at <= ${fetched}${notOpen}`);
   const deferred = await db.all<{ number: unknown }>(sql`SELECT number FROM gh_prs
-    WHERE full_name = ${fullName} AND closed_at IS NULL AND updated_at > ${fetched}${notOpen}
+    WHERE lower(full_name) = ${name} AND closed_at IS NULL AND updated_at > ${fetched}${notOpen}
     ORDER BY number`);
   return deferred.map((r) => Number(r.number));
 };

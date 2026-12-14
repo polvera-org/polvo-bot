@@ -6,15 +6,16 @@ import { randomUUID } from "node:crypto";
 
 import { createAgent, createRun, createSession, createWorkspace, finishRun, upsertSessionWork } from "@polvo/db";
 import { clearGhIdentity, getGhRun, saveGhIdentity, seeGhPr, type GhRun } from "@polvo/db/github";
-import type { NodeResult, NodeRunContext, NodeType } from "@polvo/kernel";
+import type { NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
-import type { GithubFixNodeOutput, GithubSyncNodeOutput } from "@polvo/shared";
+import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubFixNodeOutput, type GithubPullRequestPayload, type GithubPullRequestTriggerConfig, type GithubSyncNodeOutput } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { BUSY_MARKER, RECENT_PUSH_MS } from "../src/busy.js";
+import { BUSY_MARKER, FREE_TEXT, RECENT_PUSH_MS } from "../src/busy.js";
 import { buildNodes } from "../src/nodes.js";
 import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
 import { buildTools } from "../src/tools.js";
+import { pollOnce } from "../src/trigger.js";
 import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, markedMessage, PATCH, REPO, sha, SKIP_MESSAGE, world, type TestDb, type World } from "./support.js";
 
 const available = databaseAvailable();
@@ -273,6 +274,134 @@ describe.skipIf(!available)("a busy branch is hands off (#456)", () => {
     expect(again).toMatchObject({ kind: "review", headSha: sha("d") });
     expect(again.state).not.toBe("failed");
     expect(w.gh.reviews(REPO)).toHaveLength(before + 1);
+  });
+
+  /** The trigger as the "Review and fix issues" automation runs it: every event, polled by `pollOnce`. */
+  function trigger() {
+    const fired: { key: string; payload: GithubPullRequestPayload }[] = [];
+    const tctx: TriggerContext<GithubPullRequestTriggerConfig> = {
+      space: w.space,
+      automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
+      config: githubPullRequestTriggerConfig.parse({ repo: REPO, debounceMinutes: 3, events: [...GITHUB_PR_EVENTS], answerers: [] }),
+      services: w.fakes.services,
+      fire: (e) => {
+        fired.push(e as (typeof fired)[number]);
+        return Promise.resolve();
+      },
+    };
+    const armed = { fired: new Map<number, string>(), ticks: 0 };
+    return {
+      poll: () => pollOnce(w.scope, tctx, armed, { overdueBy: 0 }),
+      /** The retries of a skipped fix, as `ci_resumed` firings for PR #1. */
+      retries: () => fired.filter((f) => f.payload.event === "ci_resumed" && f.payload.prNumber === 1),
+    };
+  }
+  const later = (ms: number) => {
+    w.clock.now = new Date(w.clock.now.getTime() + ms);
+  };
+  /** Polls until the head's own firing is past, so a retry is the only thing a later tick can start. */
+  async function settled() {
+    const t = trigger();
+    await t.poll();
+    later(4 * 60_000);
+    await t.poll();
+    return t;
+  }
+
+  describe("a skipped fix is tried again by the poll (#542)", () => {
+    it("an agent push inside the window: the first tick after it starts the fix on the same head, the next starts nothing", async () => {
+      const r = await setup();
+      pushedBy(BOT.id, 60_000);
+      expect(await rowOf(await fix(r))).toMatchObject({ state: "skipped", reason: "stale_head" });
+      const t = await settled();
+      expect(t.retries()).toHaveLength(0); // the push is 5 minutes old: still busy
+      later(6 * 60_000); // 11 minutes
+      await t.poll();
+      expect(t.retries()).toHaveLength(1);
+      expect(t.retries()[0]).toMatchObject({ payload: { headSha: HEAD, reviewId: r.id, event: "ci_resumed" } });
+      await t.poll();
+      later(60_000);
+      await t.poll();
+      expect(t.retries()).toHaveLength(1); // the fix has not run yet: still one retry for the skip
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+      later(60_000);
+      await t.poll();
+      expect(t.retries()).toHaveLength(1); // and none once it has
+    });
+
+    it("the waiting comment is edited once to say the wait is over, when the retry fires and again when the fix starts; busy again, it says so again", async () => {
+      const r = await setup();
+      pushedBy(BOT.id, 60_000);
+      await fix(r);
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain("Waiting: an agent pushed to this branch in the last 10 minutes.");
+      const t = await settled();
+      expect(waiting()[0]!.body).toContain("Waiting: an agent pushed"); // still busy: unchanged
+      later(6 * 60_000);
+      const edits = () => w.gh.state.writes.filter((x) => x.method === "PATCH" && x.path.includes("/issues/comments/")).length;
+      const before = edits();
+      await t.poll();
+      expect(t.retries()).toHaveLength(1);
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain(FREE_TEXT);
+      expect(waiting()[0]!.body).not.toContain("Waiting:");
+      expect(edits()).toBe(before + 1);
+      // The fix starting finds it said already: no second edit.
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+      expect(edits()).toBe(before + 1);
+      // Busy once more: the same comment is edited back.
+      stack();
+      await fix(r);
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain("Waiting: fix PR #2 is open into this branch.");
+    });
+
+    it("a fix that starts on a branch that is free says the wait is over, with no tick between", async () => {
+      const r = await setup();
+      stack();
+      await fix(r);
+      expect(waiting()[0]!.body).toContain("Waiting: fix PR #2");
+      unstack();
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+      expect(waiting()).toHaveLength(1);
+      expect(waiting()[0]!.body).toContain(FREE_TEXT);
+    });
+
+    it("a fix skipped while a run is active starts on the tick after the run ends", async () => {
+      const r = await setup();
+      const runId = await withChat();
+      expect(await rowOf(await fix(r))).toMatchObject({ state: "skipped", message: "Waiting: another run is working on this pull request." });
+      const t = await settled();
+      await t.poll();
+      expect(t.retries()).toHaveLength(0);
+      await finishRun(w.space, runId, { status: "succeeded" });
+      await t.poll();
+      expect(t.retries()).toHaveLength(1);
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+    });
+
+    it("a retry that finds the branch busy again is skipped again, and tried once more when that passes", async () => {
+      const r = await setup();
+      stack();
+      expect(await rowOf(await fix(r))).toMatchObject({ state: "skipped", reason: "stale_head" });
+      const t = await settled();
+      unstack();
+      await t.poll();
+      expect(t.retries()).toHaveLength(1);
+      // The branch is busy again before the retry runs: its own skip, which waits in turn.
+      stack(3);
+      const again = await fix(r);
+      expect(await rowOf(again)).toMatchObject({ state: "skipped", reason: "stale_head", message: "Waiting: fix PR #3 is open into this branch." });
+      later(60_000);
+      await t.poll();
+      expect(t.retries()).toHaveLength(1);
+      w.gh.state.repos[REPO]!.pulls = w.gh.state.repos[REPO]!.pulls.map((p) => (p.number === 3 ? { ...p, state: "closed", merged: true } : p));
+      later(60_000);
+      await t.poll();
+      expect(t.retries()).toHaveLength(2);
+      expect(t.retries()[1]!.key).not.toBe(t.retries()[0]!.key);
+      expect(await fix(r)).toMatchObject({ output: { state: "fixed" } });
+    });
   });
 
   /** A chat whose folder is this repository, working on PR #1, with a run in progress. Its run id. */

@@ -357,6 +357,71 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
     expect(await lastClearTimes(space, [])).toEqual(new Map());
   });
 
+  it("the sidebar picks each agent's 5 other chats by the owner's last message (N-10)", async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const dee = await withSpaceDb(S, (db) => createAgent(db, { name: "Dee", slug: "dee" }));
+    const main = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, dee.id));
+    const chat = (title: string) =>
+      withSpaceDb(S, (db) => createThread(db, { agentId: dee.id, title, origin: "owner" }));
+    const say = async (threadId: string, kind: "owner" | "agent") => {
+      await tick();
+      await withSpaceDb(S, async (db) => {
+        const seg = await ensureCurrentSegment(db, threadId);
+        await appendMessage(db, {
+          sessionId: seg.id,
+          author: kind === "owner" ? { kind: "owner", ref: "u1" } : { kind: "agent", ref: dee.id },
+          text: kind,
+        });
+      });
+    };
+    const a = await chat("a");
+    const b = await chat("b");
+    const c = await chat("c");
+    const d = await chat("d");
+    const e = await chat("e");
+    const f = await chat("f");
+    const archived = await chat("archived");
+    // a: the owner wrote first; b: later. Then a's agent answers last, so a is the newer chat by
+    // activity but the older by the owner's last message.
+    await say(a.id, "owner");
+    await say(b.id, "owner");
+    await say(a.id, "agent");
+    // c only ever got an agent message, the newest of all: by activity it would be in the five.
+    await say(c.id, "agent");
+    await say(main.id, "owner");
+    await say(archived.id, "owner");
+    await withSpaceDb(S, (db) =>
+      db.run(sql`UPDATE threads SET archived_at = ${new Date().toISOString()} WHERE id = ${archived.id}`),
+    );
+
+    const list = await withSpaceDb(S, (db) => listThreads(db));
+    const mine = list.filter((x) => x.thread.agentId === dee.id);
+    const others = mine.filter((x) => !x.thread.isDefault).map((x) => x.thread.title);
+    // Seven other chats, one archived: six candidates, five shown. The two the owner wrote in
+    // come first (b before a, though a has the newer agent message); then the ones the owner never
+    // wrote in, newest created first (f, e, d). c has the newest activity but no owner message,
+    // and is the oldest created of those, so it is left out.
+    expect(others).toHaveLength(5);
+    expect(new Set(others)).toEqual(new Set(["a", "b", "f", "e", "d"]));
+    expect(others).not.toContain("c");
+    expect(others).not.toContain("archived");
+    expect(mine.some((x) => x.thread.id === main.id)).toBe(true);
+    // The rows are in activity order: a (the newest message) is before b.
+    expect(others.indexOf("a")).toBeLessThan(others.indexOf("b"));
+    void [d, e, f];
+  });
+
+  it("the main chat is always listed, even when other chats fill the five", async () => {
+    const eve = await withSpaceDb(S, (db) => createAgent(db, { name: "Fay", slug: "fay" }));
+    const main = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, eve.id));
+    for (let i = 0; i < 7; i++)
+      await withSpaceDb(S, (db) => createThread(db, { agentId: eve.id, title: `x${i}`, origin: "owner" }));
+    const list = await withSpaceDb(S, (db) => listThreads(db));
+    const mine = list.filter((x) => x.thread.agentId === eve.id);
+    expect(mine).toHaveLength(6);
+    expect(mine.some((x) => x.thread.id === main.id)).toBe(true);
+  });
+
   it("a missing thread yields null / empty, not an error", async () => {
     const missing = "00000000-0000-4000-8000-000000000000";
     expect(await withSpaceDb(S, (db) => startSegment(db, missing, { reason: "new" }))).toBeNull();
