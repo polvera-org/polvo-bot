@@ -1,4 +1,6 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
 import { Button, ChatRow, Icon, IconButton } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useNavigate } from "react-router";
@@ -6,15 +8,18 @@ import { useHref, useLinkClickHandler, useNavigate } from "react-router";
 import type { Thread } from "../api";
 import { chatAgo } from "../lib/dates";
 
-/** One chat in the fold: a dot that carries its state, the chat's name, the short age of the owner's last message. */
+/** One chat in the fold: an icon (home for the main chat) that carries its state in its colour, the chat's name, the short age of the owner's last message. */
 function FoldRow({
   thread,
   name,
   selected,
+  main = false,
 }: {
   thread: Thread;
   name: string;
   selected: boolean;
+  /** The agent's main chat: a home icon instead of the chat one. */
+  main?: boolean;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
@@ -27,7 +32,13 @@ function FoldRow({
       className="roster-chat"
       data-testid="fold-chat"
       name={name}
-      avatar={<span className={`roster-chat__dot roster-chat__dot--${asking ? "asking" : busy ? "busy" : unread > 0 ? "new" : "rest"}`} aria-hidden="true" />}
+      avatar={
+        <Icon
+          icon={main ? HouseIcon : ChatCircleIcon}
+          size={16}
+          className={`roster-chat__mark roster-chat__mark--${asking ? "asking" : busy ? "busy" : unread > 0 ? "new" : "rest"}`}
+        />
+      }
       compact
       time={chatAgo(thread.lastOwnerAt ?? thread.createdAt)}
       selected={selected}
@@ -86,22 +97,24 @@ export function AgentChatsFold({
   return (
     <div className="roster-agent__more" id={id}>
       <ul className="roster-agent__chats" role="list" aria-label="Chats">
-        <FoldRow thread={main} name="Main chat" selected={main.id === selectedId} />
+        <FoldRow thread={main} name="Main chat" selected={main.id === selectedId} main />
         {others.map((t) => (
           <FoldRow key={t.id} thread={t} name={t.title} selected={t.id === selectedId} />
         ))}
+        {any ? (
+          <li>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="roster-agent__all"
+              leadingIcon={<Icon icon={ListBulletsIcon} size={16} />}
+              onClick={() => void navigate(`/chats/${agentId}`)}
+            >
+              See all chats
+            </Button>
+          </li>
+        ) : null}
       </ul>
-      {any ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="roster-agent__all"
-          leadingIcon={<Icon icon={ListBulletsIcon} size={16} />}
-          onClick={() => void navigate(`/chats/${agentId}`)}
-        >
-          See all chats
-        </Button>
-      ) : null}
     </div>
   );
 }

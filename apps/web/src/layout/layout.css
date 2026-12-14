@@ -522,14 +522,15 @@ a.link {
   }
 }
 /* Under the agent's row only (not the caret column), so its right edge is the row's. The gap
-   keeps two lit rows from touching. */
+   keeps two lit rows from touching. A file-tree guide runs in the gutter on the left: down from
+   the agent avatar's centre (the row's padding plus half its 56px slot), an elbow into each
+   child at its middle, ending at the last one. The children's backgrounds start right of it. */
 .roster-agent__more {
+  --roster-guide-x: calc(var(--polvo-space-3) + 28px);
+  --roster-elbow: var(--polvo-space-3);
   grid-column: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--polvo-space-1);
-  padding: var(--polvo-space-1) 0 var(--polvo-space-2) var(--polvo-space-4);
+  min-width: 0;
+  padding: var(--polvo-space-1) 0 var(--polvo-space-2) calc(var(--roster-guide-x) + var(--roster-elbow));
 }
 .roster-agent__chats {
   display: flex;
@@ -539,21 +540,47 @@ a.link {
   padding: 0;
   list-style: none;
 }
-.roster-chat__dot {
-  width: var(--polvo-space-1);
-  height: var(--polvo-space-1);
-  border-radius: var(--polvo-radius-full);
-  background-color: var(--polvo-text-subtle);
-  scale: 1.5; /* 6px, from the 4px token */
+.roster-agent__chats > li {
+  position: relative;
 }
-.roster-chat__dot--busy,
-.roster-chat__dot--new {
-  background-color: var(--polvo-sky-text);
+.roster-agent__chats > li::before,
+.roster-agent__chats > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--roster-elbow));
+  pointer-events: none;
 }
-.roster-chat__dot--asking {
-  background-color: var(--polvo-warning);
+/* elbow: from the previous child's middle (the gap above) down to this one's, then across */
+.roster-agent__chats > li::before {
+  top: calc(-1 * var(--polvo-space-1));
+  width: var(--roster-elbow);
+  height: calc(50% + var(--polvo-space-1));
+  border-left: 1px solid var(--polvo-border);
+  border-bottom: 1px solid var(--polvo-border);
+  border-bottom-left-radius: var(--polvo-space-1);
+}
+.roster-agent__chats > li:first-child::before {
+  top: calc(-1 * (var(--polvo-space-1) + var(--polvo-space-3)));
+  height: calc(50% + var(--polvo-space-1) + var(--polvo-space-3));
+}
+/* the guide on past this child, to the next */
+.roster-agent__chats > li:not(:last-child)::after {
+  top: 50%;
+  bottom: calc(-1 * var(--polvo-space-1));
+  border-left: 1px solid var(--polvo-border);
+}
+.roster-chat__mark {
+  color: var(--polvo-text-subtle);
+}
+.roster-chat__mark--busy,
+.roster-chat__mark--new {
+  color: var(--polvo-sky-text);
+}
+.roster-chat__mark--asking {
+  color: var(--polvo-warning);
 }
 .roster-agent__all {
+  width: 100%;
   justify-content: flex-start;
 }
 

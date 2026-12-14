@@ -68,6 +68,20 @@ describe("the per-agent chats dropdown", () => {
       const time = row.querySelector(".polvo-chat-row__time")!;
       expect(time.textContent).toMatch(/^.{1,12}$/);
       expect(name.nextElementSibling).toBe(time);
+      // an icon, not a dot
+      expect(row.querySelector(".roster-chat__dot")).toBeNull();
+      expect(row.querySelector("svg.roster-chat__mark")).not.toBeNull();
+    }
+    // home for the main chat, the chat icon for the others; See all chats keeps its list icon
+    const icon = (r: Element) => r.querySelector("svg.roster-chat__mark")!.innerHTML;
+    expect(icon(rows[0]!)).not.toBe(icon(rows[1]!));
+    if (rows.length > 2) expect(icon(rows[1]!)).toBe(icon(rows[2]!));
+    const all = within(lesson).getByRole("button", { name: "See all chats" });
+    expect(all.querySelector("svg")).not.toBeNull();
+    // the connector tree: every child, "See all chats" last, is an item of one list
+    const items = within(lesson).getAllByRole("listitem").filter((li) => li.parentElement?.classList.contains("roster-agent__chats"));
+    expect(items.at(-1)).toContain(all);
+    {
     }
   });
 
