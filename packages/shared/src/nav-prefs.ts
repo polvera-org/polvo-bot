@@ -6,7 +6,7 @@ import { z } from "zod";
  */
 
 /** Sections the owner may reorder. Settings is not one: it is pinned last and never stored. */
-export const NAV_SECTION_IDS = ["overview", "chats", "review", "automations", "pages"] as const;
+export const NAV_SECTION_IDS = ["overview", "chats", "review", "automations", "pages", "folders"] as const;
 export type NavSectionId = (typeof NAV_SECTION_IDS)[number];
 
 /** Upper bound on every list, stored or sent. */
