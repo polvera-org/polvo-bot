@@ -1,7 +1,7 @@
 // The verbatim tail of an engine compaction and its card (#554): the new segment's first request
 // carries the newest whole turns of the old one within a token budget; the card records why.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import { FAKE_MODELS, createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness } from "@polvo/kernel/testing";
 import { listSessionMessages, listThreadSegments } from "@polvo/db";
 
@@ -122,6 +122,8 @@ describe.skipIf(!reachable)("engine compaction: the tail and the card", () => {
   let db: TestDb;
   let t: TestEngine;
   let cursor: FakeHarness;
+  /** Lists its models without a window: only its own reports say how big the window is. */
+  let small: FakeHarness;
 
   beforeAll(async () => {
     db = await openTestDb();
@@ -130,7 +132,13 @@ describe.skipIf(!reachable)("engine compaction: the tail and the card", () => {
       name: "Cursor-ish",
       capabilities: { resume: false, fork: false, compaction: "engine" },
     });
-    t = await startEngine({ space: await db.space(), harnesses: [cursor] });
+    small = createFakeHarness({
+      id: "small-window",
+      name: "Small window",
+      capabilities: { resume: false, fork: false, compaction: "engine" },
+      models: FAKE_MODELS.map(({ contextWindowTokens: _w, ...m }) => m),
+    });
+    t = await startEngine({ space: await db.space(), harnesses: [cursor, small] });
   });
   afterAll(async () => {
     await t?.dispose();
@@ -184,5 +192,32 @@ describe.skipIf(!reachable)("engine compaction: the tail and the card", () => {
     }
     expect(carried).not.toContain("Owner: question 2 ");
     expect(carried).toContain("verbatim");
+  });
+  it("a model list without a window: the tail is sized to the window the segment before reported", async () => {
+    const agent = await t.agent({ harness: small.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    for (let i = 1; i <= 8; i++) {
+      small.script([
+        { emit: { kind: "context", usedTokens: 4_000 + i, limitTokens: 32_000 } },
+        ...fakeScripts.reply(`answer ${i} ${"detail ".repeat(1500)}END${i}`),
+      ]);
+      const sent = await t.engine.threads.send(t.space, ref.threadId, { text: `question ${i}`, origin: owner(t.ownerId) });
+      if (sent.kind !== "started") throw new Error(`was ${sent.kind}`);
+      await t.done(sent.runId);
+    }
+    small.script(fakeScripts.summary("NOTE: small."));
+    expect(
+      await t.engine.threads.command(t.space, ref.threadId, { kind: "compact", by: { userId: t.ownerId } }),
+    ).toMatchObject({ ok: true });
+    small.script(fakeScripts.reply("ok"));
+    const sent = await t.engine.threads.send(t.space, ref.threadId, { text: "and now?", origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error(`was ${sent.kind}`);
+    await t.done(sent.runId);
+    const req = small.calls.at(-1)!.req;
+    const carried = `${req.instructions ?? ""}\n${req.context ?? ""}`;
+    // A 32k window gives the 8k-token floor (32k characters): five turns, where the 128k default
+    // (51k characters) would have kept six.
+    for (const i of [4, 5, 6, 7, 8]) expect(carried).toContain(`Owner: question ${i}`);
+    expect(carried).not.toContain("Owner: question 3");
   });
 });

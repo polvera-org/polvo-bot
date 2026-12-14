@@ -11,6 +11,7 @@ import type { RunRequest, SpaceRef } from "@polvo/kernel";
 import {
   getAgent,
   getSegment,
+  lastContextLimitTokens,
   lastRunCompacted,
   listAgentSkills,
   listSessionMessages,
@@ -98,7 +99,10 @@ export function createRequestOps(
     };
     const lines = [...(await itemsOf(prev.id, null)), ...(await itemsOf(session.id, runId))];
     if (lines.length === 0) return null;
-    return boundTailTurns(lines, tailMaxChars(await contextWindow())).lines.join("\n");
+    // The model's window, else the one the segment before reported (#554), else the default.
+    const window =
+      (await contextWindow()) ?? (await lastContextLimitTokens(space, prev.id).catch(() => null)); // ignore: default window
+    return boundTailTurns(lines, tailMaxChars(window)).lines.join("\n");
   }
 
   /**
@@ -397,9 +401,13 @@ export function createRequestOps(
     // A fresh harness conversation in a session with earlier turns: they come along as a record.
     // (A summary ask resumes the conversation, so it never gets here with a null id.)
     // After the engine's compaction, the newest turns of the segment before come too, verbatim.
-    const window = async () =>
-      (await x.harness.models().catch(() => [])).find((m) => m.id === x.model)?.contextWindowTokens ??
-      null;
+    const window = async () => {
+      const models = await x.harness.models().catch((err: unknown) => {
+        log.warn({ err, runId: x.runId }, "could not list the harness's models for the tail");
+        return [];
+      });
+      return models.find((m) => m.id === x.model)?.contextWindowTokens ?? null;
+    };
     const tail =
       !untrusted && conversationId === null
         ? await compactionTail(space, a.session, x.runId, window)

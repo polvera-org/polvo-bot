@@ -491,6 +491,28 @@ export async function lastContextTokens(db: Db, sessionId: string): Promise<numb
 }
 
 /**
+ * The context window the session's harness last reported with a size (the newest `usage` event
+ * with `contextLimitTokens`), for when the model list does not say. Null when it never did.
+ */
+export async function lastContextLimitTokens(db: Db, sessionId: string): Promise<number | null> {
+  const [tokens, has] =
+    db.kind === "pg"
+      ? [sql`e.data->>'contextLimitTokens'`, sql`e.data->'contextLimitTokens' IS NOT NULL`]
+      : [
+          sql`json_extract(e.data, '$.contextLimitTokens')`,
+          sql`json_type(e.data, '$.contextLimitTokens') IS NOT NULL`,
+        ];
+  return tokensOf(
+    await db.one<{ tokens: unknown }>(sql`
+      SELECT ${tokens} AS tokens
+      FROM run_events e JOIN runs r ON r.id = e.run_id
+      WHERE r.session_id = ${sessionId} AND e.type = 'usage' AND ${has}
+      ORDER BY r.created_at DESC, e.seq DESC
+      LIMIT 1`),
+  );
+}
+
+/**
  * What the conversation held at its FIRST report (the oldest `usage` event with
  * `contextTokens`): after a compaction into a new segment, the size the summary came to.
  * Null when the harness never said.

@@ -12,6 +12,7 @@ import {
   firstContextTokens,
   firstContextTokensAfter,
   finishRun,
+  lastContextLimitTokens,
   lastContextTokens,
   lastRunCompacted,
 } from "../src/repos/runs.js";
@@ -85,6 +86,15 @@ describe.skipIf(!reachable)("compaction records and context tokens", () => {
     await run(session, [usage(9000)]);
     expect(await q()).toBe(1200);
     expect(await withSpaceDb(S, (db) => lastContextTokens(db, session.id))).toBe(9000);
+  });
+
+  it("lastContextLimitTokens reads the newest report that names the window", async () => {
+    const { session } = await chat("limit");
+    const q = () => withSpaceDb(S, (db) => lastContextLimitTokens(db, session.id));
+    expect(await q()).toBeNull();
+    await run(session, [{ type: "usage", data: { contextTokens: 1000, contextLimitTokens: 32_000 } }]);
+    await run(session, [usage(2000)]);
+    expect(await q()).toBe(32_000);
   });
 
   it("firstContextTokensAfter reads the first report of a run after the seq", async () => {
