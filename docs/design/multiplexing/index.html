@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>polvo · multiplexing mockup</title>
+<style>
+@font-face{font-family:"Inter Variable";src:url(fonts/inter-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:block}
+@font-face{font-family:"Inter Tight Variable";src:url(fonts/inter-tight-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:block}
+@font-face{font-family:"DM Mono";src:url(fonts/dm-mono-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:block}
+
+/* tokens: copied from packages/ui/src/theme/tokens.css (light, then the dark block) */
+:root{
+  color-scheme:light;
+  --bg:#f6f7f5;--surface:#fff;--surface-2:#e9ebe9;--border:#daddda;--border-strong:#7d817e;
+  --text:#141615;--text-muted:#4c504e;--text-subtle:#555957;
+  --solid:#141615;--solid-hover:#2e312f;--on-solid:#fff;
+  --sky:#48cae4;--sky-tint:#d6f1f3;--sky-text:#0a6f84;
+  --lime:#d9ed92;--lime-tint:#e9f5c4;--lime-line:#a9c24a;--lime-text:#50611a;--on-lime:#252422;
+  --danger:#a3320f;--danger-subtle:#fbe3d8;
+  --diff-add:#2d6e47;--diff-del:#a84028;--diff-add-bg:#cfdad2;--diff-del-bg:#f7e5db;
+  --hover:rgb(20 22 21 / .06);--active:rgb(20 22 21 / .11);--scrim:rgb(20 22 21 / .5);
+  --char-ink:#252422;--char-sky:#48cae4;--char-coral:#ff8a5c;--char-sun:#ffc247;--char-rose:#ff8fb0;--char-lilac:#a99cf5;--char-sand:#cdbb9f;
+  --r-sm:6px;--r-md:9px;--r-lg:12px;--r-xl:14px;
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--s7:48px;
+  --sans:"Inter Variable","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --heading:"Inter Tight Variable","Inter Tight",var(--sans);
+  --mono:"DM Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --bar-h:49px;
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#101110;--surface:#191b1a;--surface-2:#252726;--border:#363937;--border-strong:#7d817e;
+  --text:#f4f5f3;--text-muted:#d0d4d1;--text-subtle:#aeb2b0;
+  --solid:#f4f5f3;--solid-hover:#fff;--on-solid:#101110;
+  --sky-tint:#2b4a50;--sky-text:#48cae4;
+  --lime-tint:#3d4230;--lime-line:#7f8c50;--lime-text:#d9ed92;
+  --danger:#ff9a76;--danger-subtle:#4a2c22;
+  --diff-add:#9bd6a3;--diff-del:#f2a08a;--diff-add-bg:#364038;--diff-del-bg:#432b23;
+  --hover:rgb(244 245 243 / .06);--active:rgb(244 245 243 / .11);--scrim:rgb(0 0 0 / .6);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:var(--sans);font-size:16px;line-height:1.55;letter-spacing:-.015em;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;letter-spacing:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible,input:focus-visible{outline:2px solid var(--text);outline-offset:1px}
+svg{display:block;flex:none}
+.label{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-subtle)}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+.hov:hover{background-image:linear-gradient(var(--hover),var(--hover))}
+.hov:active{background-image:linear-gradient(var(--active),var(--active))}
+
+/* ---- review bar: the mockup's own controls, not part of polvo ---- */
+.rev{height:44px;display:flex;align-items:center;gap:var(--s4);padding:0 var(--s3);border-bottom:1px solid var(--border-strong);background:var(--surface);font-size:13px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+.rev__tag{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;padding:2px 8px;border:1px solid var(--border-strong);border-radius:var(--r-sm)}
+.rev__grp{display:flex;align-items:center;gap:6px}
+.seg{display:flex;border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden}
+.seg button{padding:4px 10px;color:var(--text-muted)}
+.seg button+button{border-left:1px solid var(--border)}
+.seg button[aria-pressed="true"]{background:var(--solid);color:var(--on-solid)}
+.rev__btn{padding:4px 10px;border:1px solid var(--border);border-radius:var(--r-md)}
+.rev__sp{flex:1}
+
+/* ---- frame (layout.css .shell) ---- */
+.world{height:calc(100vh - 44px);position:relative}
+.shell{display:grid;grid-template:"strip roster bar" var(--bar-h) "strip roster stage" minmax(0,1fr) / 56px 304px minmax(0,1fr);height:100%;overflow:hidden;background:var(--bg)}
+@media (min-width:1100px){.shell{grid-template-columns:56px 320px minmax(0,1fr)}}
+.strip{grid-area:strip;background:var(--surface-2);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:4px;padding:var(--s3) 0}
+.strip__item{position:relative;width:40px;height:40px;display:grid;place-items:center;border-radius:var(--r-md);color:var(--text-muted)}
+.strip__item:hover{color:var(--text)}
+.strip__item[aria-current]{background-color:var(--sky-tint);color:var(--text)}
+.strip__item:last-child{margin-top:auto}
+.strip__badge{position:absolute;top:-2px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--lime);color:var(--on-lime);box-shadow:0 0 0 1px var(--lime-line);font-size:11px;line-height:16px;font-weight:600;text-align:center}
+.roster{grid-area:roster;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border)}
+.roster__bar{height:var(--bar-h);display:flex;align-items:center;gap:var(--s1);padding:4px var(--s2) 0;background:var(--surface-2);border-bottom:1px solid var(--border);flex:none}
+.space{flex:1;min-width:0;display:flex;align-items:center;gap:var(--s2);height:34px;padding:0 var(--s2);border-radius:var(--r-md);font-family:var(--heading);font-size:18px;font-weight:600;letter-spacing:-.02em}
+.space__av{width:22px;height:22px;border-radius:6px;background:var(--solid);color:var(--on-solid);display:grid;place-items:center;font-size:12px}
+.ibtn{width:34px;height:34px;display:grid;place-items:center;border-radius:var(--r-md);color:var(--text)}
+.ibtn--sm{width:26px;height:26px;border-radius:var(--r-sm);color:var(--text-muted)}
+.ibtn--sm:hover{color:var(--text)}
+.roster__scroll{flex:1;min-height:0;padding:var(--s2)}
+.meter{padding:var(--s1) var(--s3) var(--s2)}
+.row{position:relative;display:flex;align-items:center;gap:var(--s3);width:100%;min-height:68px;padding:var(--s2) var(--s3);border-radius:var(--r-xl);text-align:left;margin-bottom:2px}
+.row[aria-current]{background-color:var(--sky-tint)}
+.row__av{width:56px;height:56px;display:grid;place-items:center;flex:none}
+.row__text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row__top{display:flex;gap:var(--s2);align-items:center}
+.row__name{flex:1;font-family:var(--heading);font-weight:600;letter-spacing:-.02em}
+.row__time{font-family:var(--mono);font-size:11px;color:var(--text-subtle)}
+.row__prev{font-size:14px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---- top bar and tabs (topbar.css, WindowTabs.css) ---- */
+.bar{grid-area:bar;display:flex;align-items:center;gap:var(--s1);min-width:0;padding:4px var(--s2) 0;background:var(--surface-2);border-bottom:1px solid var(--border)}
+.tabs{display:flex;align-items:flex-end;align-self:stretch;min-width:0;margin-bottom:-1px;overflow-x:auto;scrollbar-width:none}
+.tab{position:relative;display:flex;flex:0 1 200px;width:200px;align-items:center;gap:var(--s2);min-width:120px;max-width:220px;height:40px;padding:0 calc(24px + var(--s2)*2) 0 var(--s3);font-size:14px;line-height:1.25;color:var(--text-muted);border:1px solid transparent;border-bottom:none;border-radius:var(--r-sm) var(--r-sm) 0 0;cursor:pointer;user-select:none;white-space:nowrap}
+.tab:hover{color:var(--text)}
+.tab[aria-selected="true"]{color:var(--text);background-color:var(--bg);border-color:var(--border)}
+.tab[aria-selected="true"] .tab__label{font-weight:600}
+.tab__label{min-width:4ch;overflow:hidden;text-overflow:ellipsis}
+.tab__detail{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text-subtle)}
+.tab__detail::before{content:"·";padding:0 .4em 0 0}
+.tab__end{position:absolute;right:var(--s2);top:50%;transform:translateY(-50%);width:24px;height:24px;display:grid;place-items:center}
+.tab__close{position:absolute;inset:0;display:none;place-items:center;border-radius:var(--r-sm);color:var(--text-muted)}
+.tab:hover .tab__close{display:grid}
+.tab:hover .tab__mark{visibility:hidden}
+.tab--file{min-width:176px;flex-basis:240px;width:240px}
+/* a tab group: its layout drawn small, its name, how many panes; a hairline box says "several things live here" */
+.tab--group{max-width:280px;min-width:168px;flex-basis:250px;width:250px}
+.tab__glyph{color:var(--text)}
+.tab__count{font-family:var(--mono);font-size:11px;padding:0 5px;border:1px solid var(--border-strong);border-radius:var(--r-sm);color:var(--text-muted);line-height:16px}
+.tab__rename{flex:1;min-width:0;width:100%;height:26px;padding:0 6px;font:inherit;font-weight:600;color:var(--text);background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--r-sm)}
+.tab.is-dragover{background-image:linear-gradient(var(--active),var(--active))}
+.mark--needs{width:16px;height:16px;border-radius:50%;background:var(--lime);color:var(--on-lime);box-shadow:0 0 0 1px var(--lime-line);display:grid;place-items:center}
+.mark--count{min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--solid);color:var(--on-solid);font-size:11px;font-weight:600;line-height:18px;text-align:center}
+.dots{display:inline-flex;gap:3px;color:var(--sky-text)}
+.dots i{width:5px;height:5px;border-radius:50%;background:currentColor;animation:blink 1.4s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,60%,100%{opacity:.35}30%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dots i{animation:none}}
+.bar__tools{display:flex;flex:none;gap:var(--s1)}
+.bar__gap{flex:1;min-width:var(--s2)}
+.bar__ctx{display:flex;flex:none;align-items:center;gap:var(--s1)}
+.bar__ctx .label{padding:0 var(--s2)}
+
+/* ---- stage, splits, panes ---- */
+.stage{grid-area:stage;min-width:0;min-height:0;display:flex;position:relative}
+.split{display:flex;flex:1;min-width:0;min-height:0}
+.split--col{flex-direction:column}
+.cell{display:flex;min-width:0;min-height:0;position:relative}
+.divider{flex:none;position:relative;background:var(--border);z-index:2;touch-action:none}
+.split--row>.divider{width:1px;cursor:col-resize}
+.split--col>.divider{height:1px;cursor:row-resize}
+.divider::after{content:"";position:absolute}
+.split--row>.divider::after{top:0;bottom:0;left:-4px;width:9px}
+.split--col>.divider::after{left:0;right:0;top:-4px;height:9px}
+.divider::before{content:"";position:absolute;background:transparent}
+.split--row>.divider::before{top:0;bottom:0;left:-1px;width:3px}
+.split--col>.divider::before{left:0;right:0;top:-1px;height:3px}
+.divider:hover::before,.divider.is-drag::before{background:var(--border-strong)}
+body.resizing{user-select:none}
+.pane{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;container-type:inline-size;background:var(--bg)}
+.pane__head{flex:none;display:flex;align-items:center;gap:var(--s2);height:34px;padding:0 var(--s1) 0 var(--s3);border-bottom:1px solid var(--border);font-size:13px;color:var(--text-muted);background:var(--surface-2);user-select:none;cursor:grab}
+.pane__title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3ch}
+.pane__detail{flex:0 1000 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-subtle)}
+.pane__sp{flex:1}
+.pane__tools{display:flex;flex:none;visibility:hidden}
+.pane:hover .pane__tools,.pane.is-active .pane__tools{visibility:visible}
+/* the pane that has the keyboard: its header is paper with ink words and an ink rule on top */
+.pane.is-active>.pane__head{background:var(--bg);color:var(--text);box-shadow:inset 0 2px 0 var(--text)}
+.pane__body{flex:1;min-height:0;display:flex;flex-direction:column}
+.drop{position:absolute;z-index:5;background:var(--sky-tint);opacity:.75;border:1px solid var(--sky-text);pointer-events:none;border-radius:var(--r-sm)}
+.zoomed{position:absolute;right:var(--s3);top:42px;z-index:4;display:flex;align-items:center;gap:var(--s2);padding:3px 4px 3px 10px;font-size:12px;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--r-md)}
+.zoomed button{padding:2px 8px;border-radius:var(--r-sm);font-weight:600}
+
+/* chat */
+.chat{flex:1;min-height:0;padding:var(--s5) var(--s5) var(--s3)}
+.chat__col{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:var(--s3)}
+.msg{max-width:100%;font-size:15px}
+.msg--me{align-self:flex-end;max-width:85%;padding:var(--s2) var(--s3);background:var(--surface-2);border-radius:12px 12px 4px 12px}
+.msg p{margin:0 0 var(--s2)}.msg p:last-child{margin:0}
+.msg code,.md code{font-family:var(--mono);font-size:.88em;padding:1px 5px;background:var(--surface-2);border-radius:var(--r-sm)}
+.tool{display:flex;align-items:center;gap:var(--s2);padding:6px var(--s2) 6px var(--s3);font-size:13px;border:1px solid var(--border);border-radius:var(--r-md);color:var(--text-muted)}
+.tool__file{font-family:var(--mono);font-size:12px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tool__stat{font-family:var(--mono);font-size:12px;flex:none}
+.add{color:var(--diff-add)}.del{color:var(--diff-del)}
+.tool__btn{margin-left:auto;flex:none;padding:3px 9px;border:1px solid var(--border);border-radius:var(--r-sm);font-size:12px;font-weight:600;color:var(--text);white-space:nowrap}
+.needs{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);background:var(--lime-tint);border:1px solid var(--lime-line);border-radius:var(--r-lg);font-size:14px}
+.needs button{margin-left:auto;padding:4px 12px;background:var(--solid);color:var(--on-solid);border-radius:var(--r-md);font-weight:600;font-size:13px}
+.composer{flex:none;padding:0 var(--s5) var(--s4)}
+.composer__field{max-width:720px;margin:0 auto;display:flex;align-items:center;gap:var(--s2);min-height:52px;padding:6px 6px 6px var(--s2);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-xl)}
+.composer__field:focus-within{border-color:var(--border-strong)}
+.composer input{flex:1;min-width:0;font:inherit;font-size:15px;color:var(--text);background:none;border:0;outline:0;letter-spacing:inherit}
+.composer input::placeholder{color:var(--text-subtle)}
+.round{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--text-muted)}
+.round--send{background:var(--solid);color:var(--on-solid)}
+@container (max-width:420px){
+  .chat{padding:var(--s3) var(--s3) var(--s2)}
+  .composer{padding:0 var(--s2) var(--s2)}
+  .composer__field{min-height:42px;border-radius:var(--r-lg)}
+  .round{width:30px;height:30px}.round--plus{display:none}.composer input{padding-left:var(--s2);font-size:14px}
+  .msg{font-size:14px}.tool__stat{display:none}
+  .file__bar>span:not(.seg){display:none}.md{padding:var(--s3)}.md h1{font-size:21px}
+}
+
+/* file */
+.file{flex:1;min-height:0}
+.file__bar{flex:none;display:flex;align-items:center;gap:var(--s2);padding:6px var(--s3);border-bottom:1px solid var(--border);font-family:var(--mono);font-size:12px;color:var(--text-subtle)}
+.file__bar .seg{margin-left:auto;font-family:var(--sans);font-size:12px}
+.file__bar .seg button{padding:2px 9px}
+.md{max-width:720px;margin:0 auto;padding:var(--s5)}
+.md h1{font-family:var(--heading);font-size:28px;font-weight:600;letter-spacing:-.035em;line-height:1.08;margin:0 0 var(--s3)}
+.md h2{font-family:var(--heading);font-size:18px;font-weight:600;letter-spacing:-.02em;margin:var(--s5) 0 var(--s2)}
+.md p,.md ul{margin:0 0 var(--s3);font-size:15px}.md ul{padding-left:20px}
+.code{font-family:var(--mono);font-size:12.5px;line-height:1.6;padding:var(--s3) 0;min-width:max-content;letter-spacing:0}
+.ln{display:flex;padding-right:var(--s4)}
+.ln__n{flex:none;width:44px;padding-right:var(--s3);text-align:right;color:var(--text-subtle);opacity:.7;user-select:none}
+.ln__t{white-space:pre}
+.ln--add{background:var(--diff-add-bg)}.ln--del{background:var(--diff-del-bg)}
+.tk-c{color:var(--text-subtle)}.tk-k{color:var(--sky-text)}.tk-s{color:var(--lime-text)}.tk-n{color:var(--danger)}
+
+/* home and the empty pane */
+.home{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;gap:var(--s5);padding:var(--s7) var(--s5)}
+.home>*{flex:none}
+.home::before,.home::after{content:"";flex:1 0 0}
+.home__title{margin:0;font-family:var(--heading);font-size:32px;font-weight:600;letter-spacing:-.035em;line-height:1.08;text-align:center}
+.home__text{margin:var(--s2) 0 0;color:var(--text-muted);text-align:center}
+.team{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--s2);max-width:44rem}
+.agent{display:grid;justify-items:center;align-content:start;gap:2px;width:9rem;padding:var(--s4) var(--s2);border-radius:var(--r-xl);text-align:center}
+.agent__name{margin-top:var(--s2);font-family:var(--heading);font-weight:600;letter-spacing:-.02em}
+.agent__job{font-size:14px;color:var(--text-muted)}
+.orfile{width:100%;max-width:26rem}
+.orfile__h{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s2)}
+.orfile__h::before,.orfile__h::after{content:"";flex:1;height:1px;background:var(--border)}
+.tree{font-size:14px;border:1px solid var(--border);border-radius:var(--r-lg);padding:var(--s1);background:var(--surface)}
+.tree__row{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:32px;padding:4px var(--s3) 4px calc(var(--s2) + var(--d,0) * 14px);border-radius:var(--r-sm);text-align:left}
+.tree__caret{width:16px;height:16px;display:grid;place-items:center;color:var(--text-subtle)}
+.tree__caret.is-open{transform:rotate(90deg)}
+.pane--empty .home{padding:var(--s5) var(--s3);gap:var(--s4)}
+.pane--empty .home__title{font-size:22px}
+@container (max-width:520px){
+  .agent{width:5.6rem;padding:var(--s2) 2px}.agent svg{width:44px;height:44px}.agent__job{display:none}.agent__name{font-size:14px;margin-top:4px}
+  .home__title{font-size:20px}
+}
+
+/* floating layers: menus, the picker, the palette */
+.layer{position:fixed;inset:0;z-index:50}
+.layer--scrim{background:var(--scrim)}
+.float{position:absolute;background:var(--surface);border-radius:var(--r-lg);box-shadow:0 0 0 1px var(--border-strong);padding:6px;font-size:14px}
+.mi{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:36px;padding:0 var(--s3);border-radius:var(--r-sm);text-align:left;white-space:nowrap}
+.mi[aria-disabled="true"]{color:var(--text-subtle);opacity:.55;pointer-events:none}
+.mi.is-cur{background-color:var(--sky-tint)}
+.mi__key{margin-left:auto;padding-left:var(--s4);font-family:var(--mono);font-size:11px;color:var(--text-subtle)}
+.mi__sub{color:var(--text-subtle);font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.mi__acts{margin-left:auto;display:flex;gap:2px}
+.sep{height:1px;margin:6px 0;background:var(--border)}
+.pick{width:356px}
+.pick__h{display:flex;align-items:center;gap:var(--s1);min-height:32px;padding:0 var(--s2) 4px}
+.pick__crumb{font-family:var(--mono);font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick__list{max-height:300px}
+.mode{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:4px}
+.mode button{display:grid;justify-items:center;gap:6px;padding:var(--s3) 4px;border:1px solid var(--border);border-radius:var(--r-md);font-size:13px;font-weight:600}
+.mode button:first-child{border-color:var(--border-strong)}
+.mode kbd,.pal__foot kbd{font-family:var(--mono);font-size:11px;font-weight:400;color:var(--text-subtle)}
+.picked{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);font-weight:600}
+.pal{left:50%;top:18%;transform:translateX(-50%);width:min(560px,92%);padding:0}
+.pal input{width:100%;height:48px;padding:0 var(--s4);font:inherit;color:var(--text);background:none;border:0;border-bottom:1px solid var(--border);outline:0}
+.pal__list{max-height:320px;padding:6px}
+.pal__foot{display:flex;gap:var(--s4);padding:var(--s2) var(--s4);border-top:1px solid var(--border);font-size:12px;color:var(--text-muted)}
+.guide{right:12px;top:52px;width:380px;padding:var(--s4);font-size:13px;line-height:1.5}
+.guide h3{margin:0 0 var(--s2);font-family:var(--heading);font-size:16px;letter-spacing:-.02em}
+.guide table{border-collapse:collapse;width:100%}.guide td{padding:2px 0;vertical-align:top}
+.guide td:first-child{font-family:var(--mono);font-size:11.5px;white-space:nowrap;padding-right:var(--s3);color:var(--text-muted)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;padding:10px 16px;background:var(--solid);color:var(--on-solid);border-radius:var(--r-lg);font-size:14px;max-width:90vw}
+
+/* ---- phone preview ---- */
+.phonewrap{height:100%;display:flex;align-items:center;justify-content:center;gap:var(--s6);background:var(--surface-2);padding:var(--s3)}
+.phone{width:390px;height:min(100%,800px);background:var(--bg);border:1px solid var(--border-strong);border-radius:28px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.phone__bar{flex:none;display:flex;align-items:center;gap:var(--s1);min-height:56px;padding:4px var(--s2);border-bottom:1px solid var(--border)}
+.phone__title{flex:1;min-width:0;display:flex;align-items:center;gap:var(--s2);font-family:var(--heading);font-weight:600;font-size:17px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden}
+.phone__title span{overflow:hidden;text-overflow:ellipsis}
+.rail{flex:none;display:flex;gap:6px;padding:var(--s2);border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none}
+.chip{flex:none;display:flex;align-items:center;gap:6px;height:36px;padding:0 12px 0 6px;border:1px solid var(--border);border-radius:99px;font-size:13px;color:var(--text-muted);max-width:160px}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip[aria-pressed="true"]{background:var(--sky-tint);border-color:transparent;color:var(--text);font-weight:600}
+.phone .roster__scroll{padding-bottom:90px}
+.fab{position:absolute;right:16px;bottom:16px;height:52px;padding:0 20px 0 16px;display:flex;align-items:center;gap:8px;background:var(--sky);color:#252422;border-radius:99px;font-weight:600}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:75%;background:var(--surface);border-radius:var(--r-xl) var(--r-xl) 0 0;box-shadow:0 0 0 1px var(--border-strong);padding:var(--s3) var(--s2);display:flex;flex-direction:column;z-index:3}
+.sheet .mi{min-height:48px}
+.phone__scrim{position:absolute;inset:0;background:var(--scrim);z-index:2}
+.pnote{max-width:300px;font-size:13.5px;color:var(--text-muted)}
+.pnote h3{font-family:var(--heading);font-size:17px;color:var(--text);margin:0 0 var(--s2);letter-spacing:-.02em}
+.pnote li{margin-bottom:6px}.pnote ul{padding-left:18px;margin:0}
+</style>
+</head>
+<body>
+<div class="rev" id="rev"></div>
+<div class="world" id="world"></div>
+<div id="over"></div>
+<script>
+"use strict";
+/* ============ data ============ */
+const AG = {
+  polvo:{name:"Polvo",job:"Your lead",c:"sky",state:"idle",prev:"Morning. Three things need you today.",time:"09:12"},
+  mila:{name:"Mila",job:"Researcher",c:"rose",state:"working",prev:"Reading how sway lays out containers…",time:"now"},
+  vero:{name:"Vero",job:"Reviewer",c:"lilac",state:"needs",prev:"One finding needs your call.",time:"2m"},
+  ayan:{name:"Ayan",job:"Engineer",c:"sun",state:"working",prev:"Editing src/layout/tabs.ts",time:"now"},
+  iza:{name:"Iza",job:"Architect",c:"coral",state:"done",unread:2,prev:"The layout tree contract is ready.",time:"14m"},
+};
+const AIDS = Object.keys(AG);
+const f = n => ({name:n});
+const d = (n,kids) => ({name:n,kids});
+const FS = d("",[
+  d("polvo-bot",[
+    d("src",[
+      d("layout",[f("tabs.ts"),f("TabStrip.tsx"),f("Shell.tsx"),f("layout.css")]),
+      d("routes",[d("chat",[f("ThreadScreen.tsx"),f("Composer.tsx")]),d("folders",[f("FileViewer.tsx")])]),
+    ]),
+    d("docs",[d("plans",[f("multiplexing.design.md"),f("chat-shell.design.md")])]),
+    f("README.md"),f("package.json"),
+  ]),
+  d("Notes",[f("launch-plan.md"),f("pricing.md")]),
+]);
+const ALLFILES = [];
+(function walk(n,p){ (n.kids||[]).forEach(k=>{ const q=p?p+"/"+k.name:k.name; k.kids?walk(k,q):ALLFILES.push(q); }); })(FS,"");
+const nodeAt = parts => parts.reduce((n,p)=>n.kids.find(k=>k.name===p),FS);
+
+const TABS_TS = `import { useMemo, useSyncExternalStore } from "react";
+
+/** Opening one more closes the one looked at longest ago. */
+export const MAX_TABS = 12;
+export const MAX_PANES = 8;
+
+/** One open tab. A group holds a layout tree instead of one id. */
+export interface Tab {
+  id: string;
+  at: number;
+  layout?: LayoutNode;
+  name?: string;
+}
+
+export type LayoutNode =
+  | { t: "leaf"; id: string; view: string | null }
+  | { t: "split"; dir: "row" | "col"; kids: LayoutNode[]; sizes: number[] };
+
+export function splitLeaf(root: LayoutNode, id: string, dir: "row" | "col") {
+  const at = findLeaf(root, id);
+  if (!at || leaves(root).length >= MAX_PANES) return root;
+  // a split in the parent's own direction adds a sibling, as sway does
+  if (at.parent?.dir === dir) return insertAfter(root, at, emptyLeaf());
+  return replace(root, at, { t: "split", dir, kids: [at.leaf, emptyLeaf()], sizes: [1, 1] });
+}`;
+const TABS_DIFF = [
+  [" ","/** Opening one more closes the one looked at longest ago. */"],
+  [" ","export const MAX_TABS = 12;"],
+  ["+","export const MAX_PANES = 8;"],
+  [" ",""],
+  ["-","/** One open chat. `at` is when it was last on screen. */"],
+  ["+","/** One open tab. A group holds a layout tree instead of one id. */"],
+  [" ","export interface Tab {"],
+  [" ","  id: string;"],
+  [" ","  at: number;"],
+  ["+","  layout?: LayoutNode;"],
+  ["+","  name?: string;"],
+  [" ","}"],
+  [" ",""],
+  ["+","export type LayoutNode ="],
+  ["+","  | { t: \"leaf\"; id: string; view: string | null }"],
+  ["+","  | { t: \"split\"; dir: \"row\" | \"col\"; kids: LayoutNode[]; sizes: number[] };"],
+];
+const DESIGN_MD = `# Multiplexing: panes inside a tab
+
+A tab can hold more than one thing. Split it and it becomes a **tab group**: a small layout of chats and files that you name, keep and find again on any device.
+
+## Rules
+- A chat or a file is open in one place only. Opening it again takes you to it.
+- Up to 8 panes per group. A pane never gets smaller than a readable chat.
+- A group with one pane left is a plain tab again.
+- Closing a pane never stops the agent in it.
+
+## Layout
+The layout is a tree. A split in the direction of its parent adds a sibling, so three panes in a row are thirds, not a half and two quarters. This is how \`sway\` does it.
+
+## What is saved
+The tree, the sizes and the name live on the server with the tab order.`;
+function fileText(p){
+  const n = p.split("/").pop();
+  if (n==="tabs.ts") return TABS_TS;
+  if (n==="multiplexing.design.md") return DESIGN_MD;
+  if (n.endsWith(".md")) return `# ${n.replace(".md","").replace(/-/g," ")}\n\nA short note that lives in \`${p.split("/").slice(0,-1).join("/")}\`.\n\n## Next\n- Read it beside the chat that is working on it.\n- Ask the agent to change it; the diff shows here.`;
+  if (n.endsWith(".json")) return `{\n  "name": "polvo-bot",\n  "private": true,\n  "scripts": {\n    "dev": "turbo dev",\n    "check": "turbo lint typecheck test"\n  }\n}`;
+  if (n.endsWith(".css")) return `.shell__stage {\n  grid-area: stage;\n  min-width: 0;\n  min-height: 0;\n}\n\n/* one pane of a tab group */\n.pane {\n  container-type: inline-size;\n}`;
+  return `import { useOpenTabs } from "./tabs";\n\n/** ${n}: a stand-in for the real file. */\nexport function ${n.replace(/\..*$/,"")}() {\n  const { tabs } = useOpenTabs();\n  return tabs.length > 0 ? "open" : null;\n}`;
+}
+const SCRIPT = {
+  polvo:[["a","Morning. Three things need you today: Vero has a finding on the tabs change, Iza finished the layout contract, and Mila is still reading."],["me","Put Ayan and the file he is on side by side for me."],["a","Done: it is the group <b>Tabs refactor</b>. Vero is in there too."]],
+  mila:[["me","How does sway decide where a new window goes?"],["a","Each container has a layout: <code>splith</code>, <code>splitv</code>, tabbed or stacking. A new window joins the focused window's container, after it."],["a","So three windows in one <code>splith</code> container are thirds. Halving only happens when you change direction first. I am checking how resize ratios are stored now."],["dots"]],
+  vero:[["a","I read Ayan's change to <code>tabs.ts</code>. The tree code is sound."],["a","One finding: eviction at 12 tabs can close a group and take 8 panes with it. I would never evict a group."],["needs","Vero needs your call: never evict groups?"]],
+  ayan:[["me","Add the layout tree to tabs.ts. Follow Iza's contract."],["a","On it. I am adding <code>LayoutNode</code> and <code>splitLeaf</code>, keeping the stored format readable by the old code."],["tool","polvo-bot/src/layout/tabs.ts","+18","−3"],["a","Next: the pane cap and the tests for closing the last pane."],["dots"]],
+  iza:[["me","What is the smallest contract for a saved layout?"],["a","A tree of two node kinds: a leaf with a view id, and a split with a direction, children and sizes. The name sits on the tab."],["tool","polvo-bot/docs/plans/multiplexing.design.md","+41","−0"],["a","Sizes are fractions, so a phone can ignore them and a wide screen can honour them."]],
+};
+
+/* ============ icons and faces ============ */
+const P = {
+  plus:'<path d="M8 3v10M3 8h10"/>', x:'<path d="M4 4l8 8M12 4l-8 8"/>', down:'<path d="M4 6l4 4 4-4"/>', right:'<path d="M6 4l4 4-4 4"/>', left:'<path d="M10 4L6 8l4 4"/>',
+  back:'<path d="M13 8H3M7 4L3 8l4 4"/>', up:'<path d="M8 13V3M4 7l4-4 4 4"/>',
+  folder:'<path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/>', file:'<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>',
+  code:'<path d="M4 2h5l3 3v9H4z"/><path d="M7 8.5L5.8 10 7 11.5M9 8.5l1.2 1.5L9 11.5"/>',
+  sr:'<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M8 3v10"/><path d="M10.2 8h2M11.2 7v2" stroke-width="1.2"/>',
+  sb:'<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 8h12"/><path d="M7 10.6h2M8 9.6v2" stroke-width="1.2"/>',
+  tabn:'<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6h12"/>',
+  zoom:'<path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3"/>', pencil:'<path d="M3 13l1-3 7-7 2 2-7 7z"/>', ungroup:'<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>',
+  copy:'<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>',
+  search:'<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>', menu:'<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>',
+  house:'<path d="M2.5 7.5L8 3l5.5 4.5V13h-11z"/>', chat:'<path d="M8 13.5A5.5 5.5 0 1 0 3.2 10.7L2.5 13.5z"/>', checks:'<path d="M2.5 5l1.5 1.5L6.5 4M2.5 10.5L4 12l2.5-2.5M9 5.5h4.5M9 11h4.5"/>',
+  bolt:'<path d="M9 2L4 9h4l-1 5 5-7H8z"/>', page:'<path d="M4 2h5l3 3v9H4z"/><path d="M6 8h4M6 10.5h4"/>', gear:'<circle cx="8" cy="8" r="2"/><path d="M8 2v2M8 12v2M2 8h2M12 8h2M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M3.8 12.2l1.4-1.4M10.8 5.2l1.4-1.4"/>',
+  hand:'<path d="M5 9V4.5M7 8V3M9 8V3.5M11 9V5M5 9c0 3 1 4.5 3 4.5s3-1.5 3-4.5"/>', tabs:'<rect x="2" y="4" width="9" height="9" rx="1.5"/><path d="M5 2.5h7.5a1 1 0 0 1 1 1V11"/>',
+};
+const I = (n,s=16) => `<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+function face(id,s=24){
+  const c = `var(--char-${AG[id].c})`, ink = "var(--char-ink)";
+  let body, ey = 26;
+  if (id==="polvo"){ body = `<circle cx="24" cy="21" r="16" fill="${c}"/>${[10,19,29,38].map(x=>`<circle cx="${x}" cy="37" r="5.5" fill="${c}"/>`).join("")}`; ey=22; }
+  else if (id==="mila"){ body = `<ellipse cx="16.5" cy="12" rx="5" ry="10.5" fill="${c}"/><ellipse cx="31.5" cy="12" rx="5" ry="10.5" fill="${c}"/><circle cx="24" cy="30" r="15" fill="${c}"/>`; ey=29; }
+  else if (id==="vero"){ body = `<path d="M8 22L11 5l12 9zM40 22L37 5 25 14z" fill="${c}"/><circle cx="24" cy="28" r="16" fill="${c}"/>`; ey=27; }
+  else if (id==="ayan"){ body = `<path d="M33 18h3.5a6.5 6.5 0 0 1 0 13H33" fill="none" stroke="${c}" stroke-width="4.5"/><rect x="6" y="10" width="29" height="31" rx="7" fill="${c}"/>`; ey=24; }
+  else { body = `<rect x="22.3" y="3" width="3.4" height="7" rx="1.5" fill="var(--char-sand)"/><path d="M10 23h28c0 12-6 22-14 22S10 35 10 23z" fill="${c}"/><path d="M7 24a17 15 0 0 1 34 0z" fill="var(--char-sand)"/>`; ey=31; }
+  const cx = id==="ayan"?20.5:24;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 48 48" aria-hidden="true">${body}<circle cx="${cx-6}" cy="${ey}" r="2.3" fill="${ink}"/><circle cx="${cx+6}" cy="${ey}" r="2.3" fill="${ink}"/><path d="M${cx-3} ${ey+5.5}q3 2.6 6 0" fill="none" stroke="${ink}" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+}
+const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fileIcon = (p,s) => I(/\.(md|json)$/.test(p)?"file":"code",s);
+
+/* ============ state ============ */
+const KEY = "polvo.mock.mux.v2";
+let S, ui = {pop:null, rename:null, open:new Set(["polvo-bot"]), drafts:{}, extra:{}, fview:{}, toast:null, phone:"tab"};
+let seq = 1;
+const nid = () => "n"+(seq++);
+const leaf = c => ({t:"leaf",id:nid(),c:c||null});
+const split = (dir,kids,sizes) => ({t:"split",id:nid(),dir,kids,sizes:sizes||kids.map(()=>1)});
+const chat = a => ({k:"chat",a});
+const file = p => ({k:"file",p});
+const mkTab = (root,name) => ({id:nid(),root,focus:leaves(root)[0].id,zoom:null,name:name||null});
+function leaves(n,out=[]){ if(n.t==="leaf") out.push(n); else n.kids.forEach(k=>leaves(k,out)); return out; }
+function locate(root,id,parent=null,idx=0){ if(root.id===id) return {node:root,parent,idx}; if(root.t==="split") for(let i=0;i<root.kids.length;i++){ const r=locate(root.kids[i],id,root,i); if(r) return r; } return null; }
+const same = (a,b) => a&&b&&a.k===b.k&&a.a===b.a&&a.p===b.p;
+
+function seed(kind){
+  seq = 1;
+  const t = {theme:S?S.theme:"light",view:S?S.view:"desktop",ask:S?S.ask:"ask",cap:S?S.cap:"size",tabs:[],active:null};
+  if (kind==="plain"){
+    t.tabs = [mkTab(leaf(chat("polvo"))),mkTab(leaf(chat("ayan"))),mkTab(leaf(chat("mila"))),mkTab(leaf(file("polvo-bot/src/layout/tabs.ts")))];
+    t.active = t.tabs[1].id;
+  } else if (kind==="eight"){
+    const g = mkTab(split("row",[
+      split("col",[leaf(chat("ayan")),leaf(chat("vero"))]),
+      split("col",[leaf(file("polvo-bot/src/layout/tabs.ts")),leaf(file("polvo-bot/src/layout/TabStrip.tsx"))]),
+      split("col",[leaf(chat("mila")),leaf(file("polvo-bot/docs/plans/multiplexing.design.md"))]),
+      split("col",[leaf(chat("iza")),leaf(chat("polvo"))]),
+    ]),"Everything at once");
+    t.tabs = [g,mkTab(leaf(file("Notes/launch-plan.md")))]; t.active = g.id;
+  } else {
+    const g = mkTab(split("row",[leaf(chat("ayan")),split("col",[leaf(file("polvo-bot/src/layout/tabs.ts")),leaf(chat("vero"))],[1.3,1])],[1,1.15]),"Tabs refactor");
+    ui.fview = {}; ui.fview[leaves(g.root)[1].id] = "diff";
+    t.tabs = [mkTab(leaf(chat("polvo"))),g,mkTab(leaf(chat("mila"))),mkTab(leaf(file("polvo-bot/docs/plans/multiplexing.design.md")))];
+    t.active = g.id;
+  }
+  S = t; ui.pop = null; ui.rename = null; ui.extra = {}; ui.phone = "tab";
+}
+function load(){ try{ const r = JSON.parse(localStorage.getItem(KEY)); if(r&&r.tabs){ S=r; seq=r.seq||500; return; } }catch(e){} seed(); }
+function save(){ try{ localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{seq}))); }catch(e){} }
+
+const tabOf = id => S.tabs.find(t=>t.id===id);
+const cur = () => tabOf(S.active);
+const isGroup = t => leaves(t.root).length>1;
+function labelOf(c){ if(!c) return {label:"New pane",detail:""}; if(c.k==="chat") return {label:AG[c.a].name,detail:AG[c.a].job}; const parts=c.p.split("/"); return {label:parts.pop(),detail:parts.join("/")}; }
+const mediaOf = (c,s=20) => !c?I("plus",s-4):c.k==="chat"?face(c.a,s):fileIcon(c.p,s-2);
+function autoName(t){ const ls=leaves(t.root).filter(l=>l.c).map(l=>labelOf(l.c).label); return ls.length<=2?ls.join(" + ")||"New group":ls.slice(0,2).join(", ")+" +"+(ls.length-2); }
+const nameOf = t => isGroup(t)?(t.name||autoName(t)):labelOf(leaves(t.root)[0].c).label;
+function whereIs(c){ for(const t of S.tabs) for(const l of leaves(t.root)) if(same(l.c,c)) return {tab:t,leaf:l}; return null; }
+function toast(m){ ui.toast=m; clearTimeout(toast.t); toast.t=setTimeout(()=>{ui.toast=null;renderOver();},2600); }
+
+/* ---- tree operations (n-ary, sway-like: a split in the parent's direction adds a sibling) ---- */
+function insertBeside(t,targetId,zone,nl){
+  const dir = (zone==="left"||zone==="right")?"row":"col", before = zone==="left"||zone==="top";
+  const at = locate(t.root,targetId);
+  if (at.parent && at.parent.dir===dir){
+    const half = at.parent.sizes[at.idx]/2; at.parent.sizes[at.idx]=half;
+    at.parent.kids.splice(at.idx+(before?0:1),0,nl); at.parent.sizes.splice(at.idx+(before?0:1),0,half);
+  } else {
+    const s = split(dir,before?[nl,at.node]:[at.node,nl]);
+    if (at.parent) at.parent.kids[at.idx]=s; else t.root=s;
+  }
+}
+function removeLeaf(t,id){
+  const at = locate(t.root,id); if(!at.parent) return false;
+  const p = at.parent; p.kids.splice(at.idx,1); p.sizes.splice(at.idx,1);
+  if (p.kids.length===1){
+    const only = p.kids[0], pp = locate(t.root,p.id);
+    if (!pp.parent) t.root = only;
+    else if (only.t==="split" && only.dir===pp.parent.dir){
+      const sz = pp.parent.sizes[pp.idx], tot = only.sizes.reduce((a,b)=>a+b,0);
+      pp.parent.kids.splice(pp.idx,1,...only.kids); pp.parent.sizes.splice(pp.idx,1,...only.sizes.map(x=>x/tot*sz));
+    } else pp.parent.kids[pp.idx]=only;
+  }
+  return true;
+}
+const paneEl = id => document.querySelector(`.pane[data-leaf="${id}"]`);
+function roomFor(t,leafId,dir){
+  const n = leaves(t.root).length;
+  if (n>=8){ toast("8 panes is the limit for one group. Close one first, or zoom the one you need (Alt+F)."); return false; }
+  if (S.cap==="size" && S.view==="desktop"){
+    const el = paneEl(leafId); if(el){ const r=el.getBoundingClientRect();
+      if ((dir==="row"&&r.width/2<240)||(dir==="col"&&r.height/2<150)){ toast("No room to split this pane "+(dir==="row"?"sideways":"downwards")+" and keep both readable. Try the other direction or another pane."); return false; } }
+  }
+  return true;
+}
+
+/* ---- actions ---- */
+function activate(tabId,leafId){ S.active=tabId; const t=cur(); if(t&&leafId){ t.focus=leafId; if(t.zoom&&t.zoom!==leafId) t.zoom=null; } }
+function closeTab(id){ const i=S.tabs.findIndex(t=>t.id===id); if(i<0) return; S.tabs.splice(i,1); if(S.active===id) S.active=(S.tabs[i]||S.tabs[i-1]||{}).id||null; }
+function closeLeaf(tabId,leafId,quiet){
+  const t=tabOf(tabId); if(!t) return;
+  const ls=leaves(t.root); if(ls.length===1){ closeTab(tabId); return; }
+  const i=ls.findIndex(l=>l.id===leafId); removeLeaf(t,leafId);
+  const rest=leaves(t.root); if(t.focus===leafId) t.focus=(rest[i]||rest[i-1]).id; if(t.zoom===leafId) t.zoom=null;
+  if(rest.length===1){ const was=t.name; t.name=null; t.zoom=null; if(!quiet) toast(was?`"${was}" is a plain tab again: one pane left.`:"One pane left: a plain tab again."); }
+}
+function splitEmpty(tabId,leafId,dir){
+  const t=tabOf(tabId); if(!t) return; S.active=tabId; leafId=leafId||t.focus;
+  if(!roomFor(t,leafId,dir)) return;
+  const nl=leaf(null); insertBeside(t,leafId,dir==="row"?"right":"bottom",nl); t.focus=nl.id; t.zoom=null;
+}
+/** Open a chat or a file. mode: tab | right | below | here. One place only: an open one moves or gets focus. */
+function open(c,mode,hereLeaf){
+  const at = whereIs(c), t = cur();
+  if (mode==="tab" || !t){
+    if (at){ activate(at.tab.id,at.leaf.id); if(isGroup(at.tab)) toast(`${labelOf(c).label} is open in "${nameOf(at.tab)}". Took you there.`); return; }
+    const nt=mkTab(leaf(c)); S.tabs.push(nt); S.active=nt.id; return;
+  }
+  if (mode==="here"){
+    const l = locate(t.root,hereLeaf).node;
+    if (at && at.leaf.id!==l.id){ if(at.tab.id===t.id){ activate(t.id,at.leaf.id); toast(labelOf(c).label+" is already in this group."); return; } closeLeaf(at.tab.id,at.leaf.id,true); }
+    l.c=c; t.focus=l.id; S.active=t.id; return;
+  }
+  if (at && at.tab.id===t.id){ activate(t.id,at.leaf.id); toast(labelOf(c).label+" is already in this tab."); return; }
+  const fl = locate(t.root,t.focus).node;
+  if (!fl.c){ return open(c,"here",fl.id); }
+  const dir = mode==="right"?"row":"col";
+  if (!roomFor(t,t.focus,dir)) return;
+  if (at) closeLeaf(at.tab.id,at.leaf.id,true);
+  const nl=leaf(c); insertBeside(t,t.focus,mode==="right"?"right":"bottom",nl); t.focus=nl.id; t.zoom=null; S.active=t.id;
+}
+function ungroup(id){
+  const i=S.tabs.findIndex(t=>t.id===id), t=S.tabs[i]; if(!t) return;
+  const nt=leaves(t.root).filter(l=>l.c).map(l=>mkTab(leaf(l.c)));
+  S.tabs.splice(i,1,...nt); S.active=(nt.find(x=>same(leaves(x.root)[0].c,(locate(t.root,t.focus)||{node:{}}).node.c))||nt[0]||{}).id||null;
+}
+function drop(src,tabId,leafId,zone){
+  const tt=tabOf(tabId), st=tabOf(src.tab); if(!tt||!st) return;
+  const sl = src.leaf?locate(st.root,src.leaf).node:leaves(st.root)[0];
+  if (!src.leaf && isGroup(st)){ toast("A group cannot go inside another group. Drag one of its panes instead."); return; }
+  if (sl.id===leafId) return;
+  const tl = locate(tt.root,leafId).node;
+  if (zone==="center"){ const x=tl.c; tl.c=sl.c; sl.c=x; if(!sl.c&&st!==tt) closeLeaf(st.id,sl.id,true); tt.focus=tl.id; S.active=tt.id; return; }
+  if (st!==tt && leaves(tt.root).length>=8){ toast("8 panes is the limit for one group."); return; }
+  const c=sl.c; closeLeaf(st.id,sl.id,true);
+  const nl=leaf(c); insertBeside(tt,leafId,zone,nl); tt.focus=nl.id; tt.zoom=null; S.active=tt.id;
+}
+function neighbour(dx,dy){
+  const t=cur(); if(!t) return null; const a=paneEl(t.focus); if(!a) return null; const ra=a.getBoundingClientRect(); let best=null,bd=1e9;
+  document.querySelectorAll(".stage .pane").forEach(p=>{ if(p===a) return; const r=p.getBoundingClientRect();
+    const ox=r.left+r.width/2-(ra.left+ra.width/2), oy=r.top+r.height/2-(ra.top+ra.height/2);
+    if(dx&&Math.sign(ox)!==dx) return; if(dy&&Math.sign(oy)!==dy) return;
+    if(dx&&(r.bottom<=ra.top||r.top>=ra.bottom)&&Math.abs(oy)>Math.abs(ox)) return; if(dy&&(r.right<=ra.left||r.left>=ra.right)&&Math.abs(ox)>Math.abs(oy)) return;
+    const dd=dx?Math.abs(ox)+Math.abs(oy)*2:Math.abs(oy)+Math.abs(ox)*2; if(dd<bd){bd=dd;best=p.dataset.leaf;} });
+  return best;
+}
+function setFocus(leafId){ const t=cur(); if(!t||t.focus===leafId) return; t.focus=leafId; document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("is-active",p.dataset.leaf===leafId)); renderChrome(); save(); }
+
+/* ============ render ============ */
+const aggState = t => { const st=leaves(t.root).filter(l=>l.c&&l.c.k==="chat").map(l=>AG[l.c.a]); if(st.some(a=>a.state==="needs")) return "needs"; if(st.some(a=>a.state==="working")) return "working"; const u=st.reduce((n,a)=>n+(a.unread||0),0); return u?{unread:u}:null; };
+function markHtml(st,selected){ if(st==="needs") return `<span class="mark--needs">${I("hand",10)}</span>`; if(st==="working") return `<span class="dots"><i></i><i></i><i></i></span>`; if(st&&st.unread&&!selected) return `<span class="mark--count">${st.unread}</span>`; return ""; }
+function glyph(t,s=20){
+  const rects=[]; (function lay(n,x,y,w,h){ if(n.t==="leaf"){ rects.push(`<rect x="${(x+.6).toFixed(1)}" y="${(y+.6).toFixed(1)}" width="${Math.max(1,w-1.2).toFixed(1)}" height="${Math.max(1,h-1.2).toFixed(1)}" rx="1" opacity="${n.id===t.focus?1:.38}"/>`); return; }
+    const tot=n.sizes.reduce((a,b)=>a+b,0); let o=0; n.kids.forEach((k,i)=>{ const fr=n.sizes[i]/tot; n.dir==="row"?lay(k,x+o*w,y,w*fr,h):lay(k,x,y+o*h,w,h*fr); o+=fr; }); })(t.root,0,0,20,16);
+  return `<svg class="tab__glyph" width="${s}" height="${s*.8}" viewBox="0 0 20 16" fill="currentColor" aria-hidden="true">${rects.join("")}</svg>`;
+}
+function tabHtml(t){
+  const sel=t.id===S.active, g=isGroup(t), l0=leaves(t.root)[0], c=l0.c;
+  const st = g?aggState(t):(c&&c.k==="chat"?(AG[c.a].state==="done"?{unread:AG[c.a].unread}:AG[c.a].state):null);
+  let inner;
+  if (ui.rename===t.id) inner = `${glyph(t)}<input class="tab__rename" data-rename="${t.id}" value="${esc(nameOf(t))}" maxlength="40" aria-label="Group name">`;
+  else if (g) inner = `${glyph(t)}<span class="tab__label">${esc(nameOf(t))}</span><span class="tab__count" title="${leaves(t.root).length} panes">${leaves(t.root).length}</span>`;
+  else { const L=labelOf(c); inner = `${mediaOf(c,24)}<span class="tab__label">${esc(L.label)}</span>${c&&c.k==="file"?`<span class="tab__detail">${esc(L.detail.split("/")[0])}</span>`:""}`; }
+  return `<div class="tab hov ${g?"tab--group":c&&c.k==="file"?"tab--file":""}" role="tab" aria-selected="${sel}" tabindex="0" draggable="true" data-tab="${t.id}" data-act="tab" title="${esc(g?nameOf(t)+" · group of "+leaves(t.root).length+" · double-click to rename · right-click for more":nameOf(t)+" · right-click to split")}">${inner}
+    <span class="tab__end"><span class="tab__mark">${markHtml(st,sel)}</span><button class="tab__close hov" data-act="closeTab" data-tab="${t.id}" aria-label="Close tab">${I("x",14)}</button></span></div>`;
+}
+function barHtml(){
+  const t=cur(), n=t?leaves(t.root).length:0;
+  return `<div class="tabs" role="tablist" aria-label="Open tabs">${S.tabs.map(tabHtml).join("")}</div>
+  <div class="bar__tools"><button class="ibtn hov" data-act="new" data-anchor="new" aria-label="New tab" title="New tab">${I("plus")}</button><button class="ibtn hov" data-act="palette" aria-label="Open anything" title="Open anything (Ctrl+K)">${I("search")}</button></div>
+  <div class="bar__gap"></div>
+  <div class="bar__ctx">${t?`${n>1?`<span class="label">${n} of 8 panes</span>`:""}
+    <button class="ibtn hov" data-act="splitCur" data-dir="row" aria-label="Split right" title="Split right (Alt+\\)">${I("sr")}</button>
+    <button class="ibtn hov" data-act="splitCur" data-dir="col" aria-label="Split below" title="Split below (Alt+-)">${I("sb")}</button>`:""}</div>`;
+}
+function rosterHtml(phone){
+  const t=cur(), fc=t&&S.view==="desktop"?(locate(t.root,t.focus)||{node:{}}).node.c:null;
+  return `<div class="roster__scroll scroll"><div class="meter label">2 of 4 running</div>${AIDS.map(id=>{ const a=AG[id];
+    return `<button class="row hov" data-act="rosterOpen" data-a="${id}" ${fc&&fc.k==="chat"&&fc.a===id?'aria-current="true"':""}><span class="row__av">${face(id,44)}</span><span class="row__text"><span class="row__top"><span class="row__name">${a.name}</span><span class="row__time">${a.time}</span></span><span class="row__top"><span class="row__prev">${esc(a.prev)}</span>${markHtml(a.state==="done"?{unread:a.unread}:a.state)}</span></span></button>`; }).join("")}</div>`;
+}
+function chatHtml(l){
+  const a=l.c.a, rows=SCRIPT[a].concat(ui.extra[l.id]||[]);
+  return `<div class="chat scroll" data-chatscroll><div class="chat__col">${rows.map(r=>{
+    if(r[0]==="me") return `<div class="msg msg--me">${r[1]}</div>`;
+    if(r[0]==="a") return `<div class="msg"><p>${r[1]}</p></div>`;
+    if(r[0]==="dots") return `<div class="msg"><span class="dots"><i></i><i></i><i></i></span></div>`;
+    if(r[0]==="needs") return `<div class="needs">${I("hand",16)}<span>${r[1]}</span><button data-act="noop">Decide</button></div>`;
+    return `<div class="tool">${I("pencil",14)}<span>Edited</span><span class="tool__file">${esc(r[1].split("/").slice(-2).join("/"))}</span><span class="tool__stat"><span class="add">${r[2]}</span> <span class="del">${r[3]}</span></span><button class="tool__btn hov" data-act="beside" data-p="${esc(r[1])}" title="Open the file beside this chat">${S.view==="phone"?"Open":"Open beside"}</button></div>`;
+  }).join("")}</div></div>
+  <div class="composer"><div class="composer__field"><span class="round round--plus">${I("plus")}</span><input data-draft="${l.id}" placeholder="Message ${AG[a].name}" value="${esc(ui.drafts[l.id]||"")}" aria-label="Message ${AG[a].name}"><button class="round round--send" data-act="send" data-leaf="${l.id}" aria-label="Send">${I("up")}</button></div></div>`;
+}
+const HL = /(\/\/.*$|\/\*.*?\*\/)|("[^"]*"|'[^']*'|`[^`]*`)|\b(export|const|function|return|if|for|import|from|interface|let|type|readonly)\b|\b(\d+)\b/g;
+function hl(s){ let out="",i=0,m; HL.lastIndex=0; while((m=HL.exec(s))){ out+=esc(s.slice(i,m.index))+`<span class="tk-${m[1]?"c":m[2]?"s":m[3]?"k":"n"}">${esc(m[0])}</span>`; i=m.index+m[0].length; } return out+esc(s.slice(i)); }
+function md(s){ const inl=x=>esc(x).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`(.+?)`/g,"<code>$1</code>"); let out="",ul=false;
+  s.split("\n").forEach(line=>{ if(line.startsWith("- ")){ if(!ul){out+="<ul>";ul=true;} out+=`<li>${inl(line.slice(2))}</li>`; return; } if(ul){out+="</ul>";ul=false;}
+    if(line.startsWith("## ")) out+=`<h2>${inl(line.slice(3))}</h2>`; else if(line.startsWith("# ")) out+=`<h1>${inl(line.slice(2))}</h1>`; else if(line.trim()) out+=`<p>${inl(line)}</p>`; });
+  return out+(ul?"</ul>":""); }
+function fileHtml(l,single){
+  const p=l.c.p, isMd=p.endsWith(".md"), hasDiff=p.endsWith("tabs.ts"), v=hasDiff?(ui.fview[l.id]||"file"):"file";
+  const bar = (single||hasDiff)?`<div class="file__bar"><span>${esc(single?p:"")}</span>${hasDiff?`<span>${single?"· ":""}Ayan is editing</span><span class="seg"><button data-act="fview" data-leaf="${l.id}" data-v="file" aria-pressed="${v==="file"}">File</button><button data-act="fview" data-leaf="${l.id}" data-v="diff" aria-pressed="${v==="diff"}">Changes <span class="add">+18</span> <span class="del">−3</span></button></span>`:""}</div>`:"";
+  let body;
+  if (isMd) body=`<div class="md">${md(fileText(p))}</div>`;
+  else if (v==="diff") body=`<div class="code">${TABS_DIFF.map((r,i)=>`<div class="ln ${r[0]==="+"?"ln--add":r[0]==="-"?"ln--del":""}"><span class="ln__n">${r[0]===" "?i+3:r[0]}</span><span class="ln__t">${hl(r[1])||" "}</span></div>`).join("")}</div>`;
+  else body=`<div class="code">${fileText(p).split("\n").map((s,i)=>`<div class="ln"><span class="ln__n">${i+1}</span><span class="ln__t">${hl(s)||" "}</span></div>`).join("")}</div>`;
+  return bar+`<div class="file scroll">${body}</div>`;
+}
+function treeHtml(n,path,depth,leafId){
+  return (n.kids||[]).map(k=>{ const q=path?path+"/"+k.name:k.name;
+    if(k.kids){ const o=ui.open.has(q); return `<button class="tree__row hov" style="--d:${depth}" data-act="tog" data-p="${esc(q)}" aria-expanded="${o}"><span class="tree__caret ${o?"is-open":""}">${I("right",12)}</span>${I("folder")}<span>${esc(k.name)}</span></button>${o?treeHtml(k,q,depth+1,leafId):""}`; }
+    return `<button class="tree__row hov" style="--d:${depth}" data-act="pickHere" data-p="${esc(q)}" data-leaf="${leafId||""}"><span class="tree__caret"></span>${fileIcon(q)}<span>${esc(k.name)}</span></button>`; }).join("");
+}
+function homeHtml(leafId){
+  return `<div class="home scroll"><div><h1 class="home__title">${leafId?"Who do you need?":"Polvera"}</h1>${leafId?"":`<p class="home__text">Who do you need?</p>`}</div>
+  <div class="team">${AIDS.map(id=>`<button class="agent hov" data-act="pickHere" data-a="${id}" data-leaf="${leafId||""}">${face(id,leafId?60:72)}<span class="agent__name">${AG[id].name}</span><span class="agent__job">${AG[id].job}</span></button>`).join("")}</div>
+  <div class="orfile"><div class="orfile__h label">Or open a file</div><div class="tree">${treeHtml(FS,"",0,leafId)}</div></div></div>`;
+}
+function paneHtml(t,l,group){
+  const L=labelOf(l.c), act=l.id===t.focus;
+  const st = l.c&&l.c.k==="chat"?AG[l.c.a].state:null;
+  const head = group?`<header class="pane__head" draggable="true" data-drag-leaf="${l.id}" data-act="zoomDbl">${mediaOf(l.c,20)}<span class="pane__title">${esc(L.label)}</span><span class="pane__detail">${esc(L.detail)}</span>${st==="needs"||st==="working"?markHtml(st):""}<span class="pane__sp"></span>
+    <span class="pane__tools"><button class="ibtn ibtn--sm hov" data-act="splitPane" data-dir="row" data-leaf="${l.id}" aria-label="Split right" title="Split right">${I("sr",14)}</button><button class="ibtn ibtn--sm hov" data-act="splitPane" data-dir="col" data-leaf="${l.id}" aria-label="Split below" title="Split below">${I("sb",14)}</button><button class="ibtn ibtn--sm hov" data-act="zoom" data-leaf="${l.id}" aria-label="Zoom pane" title="Zoom (Alt+F)">${I("zoom",14)}</button><button class="ibtn ibtn--sm hov" data-act="closePane" data-leaf="${l.id}" aria-label="Close pane" title="Close pane (Alt+W)">${I("x",14)}</button></span></header>`:"";
+  const body = !l.c?homeHtml(l.id):l.c.k==="chat"?chatHtml(l):fileHtml(l,!group);
+  return `<section class="pane ${act&&group?"is-active":""} ${l.c?"":"pane--empty"}" data-leaf="${l.id}" aria-label="${esc(L.label)}">${head}<div class="pane__body">${body}</div></section>`;
+}
+function nodeHtml(t,n){
+  if(n.t==="leaf") return paneHtml(t,n,true);
+  return `<div class="split split--${n.dir}" data-split="${n.id}">${n.kids.map((k,i)=>`${i?`<div class="divider" data-div="${n.id}" data-i="${i-1}" role="separator" aria-orientation="${n.dir==="row"?"vertical":"horizontal"}"></div>`:""}<div class="cell" style="flex:${n.sizes[i]} 1 0">${nodeHtml(t,k)}</div>`).join("")}</div>`;
+}
+function stageHtml(){
+  const t=cur(); if(!t) return `<section class="pane">${homeHtml(null)}</section>`;
+  if(!isGroup(t)) return paneHtml(t,leaves(t.root)[0],false);
+  if(t.zoom){ const ls=leaves(t.root), l=locate(t.root,t.zoom).node; return paneHtml(t,l,true)+`<div class="zoomed"><span>Zoomed · pane ${ls.indexOf(l)+1} of ${ls.length}</span><button class="hov" data-act="zoom" data-leaf="${l.id}">Show all</button></div>`; }
+  return nodeHtml(t,t.root);
+}
+const STRIP=[["house","Home"],["chat","Chats",1],["checks","Review",0,1],["bolt","Automations"],["page","Pages"],["folder","Folders"],["gear","Settings"]];
+function desktopHtml(){
+  return `<div class="shell"><nav class="strip" aria-label="Places">${STRIP.map(s=>`<span class="strip__item hov" ${s[2]?'aria-current="page"':""} title="${s[1]}">${I(s[0],22)}${s[3]?`<span class="strip__badge">1</span>`:""}</span>`).join("")}</nav>
+  <aside class="roster"><header class="roster__bar"><span class="space hov"><span class="space__av">P</span>Polvera ${I("down",14)}</span><button class="ibtn hov" data-act="palette" aria-label="Search">${I("search")}</button><span class="ibtn hov">${I("plus")}</span></header>${rosterHtml()}</aside>
+  <header class="bar" id="bar">${barHtml()}</header><main class="stage" id="stage">${stageHtml()}</main></div>`;
+}
+function phoneHtml(){
+  const t=cur(); let inner;
+  if(ui.phone==="list"||!t){
+    inner=`<header class="phone__bar"><span class="ibtn">${I("menu")}</span><span class="phone__title">Polvera</span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>${rosterHtml(true)}<button class="fab" data-act="new">${I("plus")}New</button>`;
+  } else {
+    const g=isGroup(t), ls=leaves(t.root), l=locate(t.root,t.focus).node, L=labelOf(l.c);
+    inner=`<header class="phone__bar"><button class="ibtn hov" data-act="pUp" aria-label="Up to chats">${I("back")}</button><span class="phone__title">${g?glyph(t):mediaOf(l.c,26)}<span>${esc(g?nameOf(t):L.label)}</span></span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>
+    ${g?`<div class="rail" role="tablist" aria-label="Panes of this group">${ls.map(x=>`<button class="chip" data-act="pPane" data-leaf="${x.id}" aria-pressed="${x.id===l.id}">${mediaOf(x.c,22)}<span>${esc(labelOf(x.c).label)}</span>${x.c&&x.c.k==="chat"&&AG[x.c.a].state==="needs"?markHtml("needs"):""}</button>`).join("")}</div>`:""}
+    <section class="pane ${l.c?"":"pane--empty"}" data-leaf="${l.id}"><div class="pane__body">${!l.c?homeHtml(l.id):l.c.k==="chat"?chatHtml(l):fileHtml(l,false)}</div></section>`;
+  }
+  let sheet="";
+  if(ui.pop&&ui.pop.type==="ptabs") sheet=`<div class="phone__scrim" data-act="closePop"></div><div class="sheet"><div class="label" style="padding:4px 12px 8px">Open tabs</div><div class="scroll">${S.tabs.map(x=>`<button class="mi hov ${x.id===S.active?"is-cur":""}" data-act="pGo" data-tab="${x.id}">${isGroup(x)?glyph(x,24):mediaOf(leaves(x.root)[0].c,24)}<span>${esc(nameOf(x))}</span>${isGroup(x)?`<span class="tab__count">${leaves(x.root).length}</span>`:""}</button>`).join("")||`<div class="mi" aria-disabled="true">Nothing open</div>`}</div></div>`;
+  if(ui.pop&&ui.pop.type==="new") sheet=`<div class="phone__scrim" data-act="closePop"></div><div class="sheet">${pickHtml()}</div>`;
+  return `<div class="phonewrap"><div class="phone">${inner}${sheet}</div>
+  <div class="pnote"><h3>How it degrades on a phone</h3><ul><li>One pane at a time. A group is a row of chips under the header; tap one, the pane changes. No tiling, no dividers.</li><li>The up arrow goes to the chat list, as today. It never walks through panes.</li><li>Groups are made on a wide screen. A phone opens them, switches panes, renames and closes, but does not split.</li><li>"Open tabs" lists groups with their layout glyph and pane count.</li><li>New: pick an agent or a file, it opens. No open-mode step (there is only one mode).</li><li>Tablet (768 to 1099): two panes at most, the rest as chips.</li></ul></div></div>`;
+}
+
+/* ---- floating things ---- */
+function pickHtml(){
+  const p=ui.pop, phone=S.view==="phone", quick=S.ask==="quick"&&!phone;
+  const acts = arg => quick?`<span class="mi__acts"><span class="ibtn ibtn--sm hov" role="button" data-act="pick" data-mode="right" ${arg} title="Split right">${I("sr",14)}</span><span class="ibtn ibtn--sm hov" role="button" data-act="pick" data-mode="below" ${arg} title="Split below">${I("sb",14)}</span></span>`:"";
+  if(p.step==="mode"){ const L=labelOf(p.pick);
+    return `<div class="pick__h"><button class="ibtn ibtn--sm hov" data-act="pickBack" aria-label="Back">${I("left",14)}</button><span class="label">Where?</span></div><div class="picked">${mediaOf(p.pick,24)}<span>${esc(L.label)}</span><span class="mi__sub">${esc(L.detail)}</span></div>
+    <div class="mode"><button class="hov" data-act="mode" data-mode="tab">${I("tabn",22)}Open in new tab<kbd>Enter</kbd></button><button class="hov" data-act="mode" data-mode="right">${I("sr",22)}Split right<kbd>R</kbd></button><button class="hov" data-act="mode" data-mode="below">${I("sb",22)}Split below<kbd>B</kbd></button></div>`; }
+  if(p.step==="files"){ const n=nodeAt(p.path);
+    return `<div class="pick__h"><button class="ibtn ibtn--sm hov" data-act="pickUp" aria-label="Back">${I("left",14)}</button><span class="pick__crumb">${p.path.length?esc(p.path.join(" / ")):"Folders"}</span></div>
+    <div class="pick__list scroll">${n.kids.map(k=>k.kids?`<button class="mi hov" data-act="pickDir" data-n="${esc(k.name)}">${I("folder")}<span>${esc(k.name)}</span><span class="mi__key">${I("right",12)}</span></button>`:`<button class="mi hov" data-act="pick" data-p="${esc(p.path.concat(k.name).join("/"))}">${fileIcon(k.name)}<span>${esc(k.name)}</span>${acts(`data-p="${esc(p.path.concat(k.name).join("/"))}"`)}</button>`).join("")}</div>`; }
+  return `<div class="pick__h"><span class="label" style="padding-left:8px">New chat with</span></div>${AIDS.map(id=>`<button class="mi hov" data-act="pick" data-a="${id}">${face(id,22)}<span>${AG[id].name}</span><span class="mi__sub">${AG[id].job}</span>${acts(`data-a="${id}"`)}</button>`).join("")}<div class="sep"></div><button class="mi hov" data-act="pickFiles">${I("folder")}<span>Open a file</span><span class="mi__key">${I("right",12)}</span></button>`;
+}
+function palItems(){ const q=(ui.pop.q||"").toLowerCase(); return AIDS.map(a=>({c:chat(a)})).concat(ALLFILES.map(p=>({c:file(p)}))).filter(x=>{ const L=labelOf(x.c); return (L.label+" "+L.detail).toLowerCase().includes(q); }).slice(0,9); }
+function overHtml(){
+  const p=ui.pop; let h="";
+  if(p&&p.type==="ctx"){ const t=tabOf(p.tab), g=t&&isGroup(t), full=t&&leaves(t.root).length>=8, pg=p.leaf&&g;
+    h=`<div class="layer" data-act="closePop"><div class="float" style="left:${p.x}px;top:${p.y}px;min-width:230px" role="menu">
+    ${p.sel?`<button class="mi hov" data-act="ctx" data-do="copy">${I("copy")}Copy<span class="mi__key">Ctrl+C</span></button><div class="sep"></div>`:""}
+    ${pg?`<button class="mi hov" data-act="ctx" data-do="closePane">${I("x")}Close pane<span class="mi__key">Alt+W</span></button>`:""}<button class="mi hov" data-act="ctx" data-do="close">${pg?"":I("x")}${pg?`<span style="width:16px"></span>`:""}Close ${g?"group":"tab"}${pg?"":`<span class="mi__key">Alt+W</span>`}</button><button class="mi hov" data-act="ctx" data-do="others" aria-disabled="${S.tabs.length<2}">${I("tabs")}Close other tabs</button><div class="sep"></div>
+    <button class="mi hov" data-act="ctx" data-do="row" aria-disabled="${full}">${I("sr")}Split right<span class="mi__key">Alt+\\</span></button><button class="mi hov" data-act="ctx" data-do="col" aria-disabled="${full}">${I("sb")}Split below<span class="mi__key">Alt+-</span></button>
+    ${g?`<div class="sep"></div><button class="mi hov" data-act="ctx" data-do="rename">${I("pencil")}Rename group<span class="mi__key">Alt+R</span></button><button class="mi hov" data-act="ctx" data-do="ungroup">${I("ungroup")}Ungroup into tabs</button>`:""}</div></div>`; }
+  else if(p&&p.type==="new"&&S.view==="desktop"){ const r=(document.querySelector('[data-anchor="new"]')||document.body).getBoundingClientRect();
+    h=`<div class="layer" data-act="closePop"><div class="float pick" style="left:${Math.min(r.left,innerWidth-372)}px;top:${r.bottom+6}px">${pickHtml()}</div></div>`; }
+  else if(p&&p.type==="pal"){ const items=palItems(); p.i=Math.min(p.i,Math.max(0,items.length-1));
+    h=`<div class="layer layer--scrim" data-act="closePop"><div class="float pal"><input id="palq" placeholder="Open an agent or a file" value="${esc(p.q)}" aria-label="Open an agent or a file" autocomplete="off"><div class="pal__list scroll">${items.map((x,i)=>{const L=labelOf(x.c);return `<button class="mi hov ${i===p.i?"is-cur":""}" data-act="palPick" data-i="${i}">${mediaOf(x.c,22)}<span>${esc(L.label)}</span><span class="mi__sub">${esc(L.detail)}</span>${whereIs(x.c)?`<span class="mi__key">open</span>`:""}</button>`;}).join("")||`<div class="mi" aria-disabled="true">Nothing by that name</div>`}</div>
+    <div class="pal__foot"><span><kbd>Enter</kbd> new tab</span><span><kbd>Ctrl+Enter</kbd> split right</span><span><kbd>Shift+Enter</kbd> split below</span><span style="margin-left:auto"><kbd>Esc</kbd></span></div></div></div>`; }
+  else if(p&&p.type==="guide"){
+    h=`<div class="layer" data-act="closePop"><div class="float guide"><h3>How to drive this mockup</h3><table>
+    <tr><td>right-click tab or chat</td><td>Close, close others, split right or below, rename, ungroup</td></tr>
+    <tr><td>+</td><td>Agents, then "Open a file" (folder drill-down), then where to open</td></tr>
+    <tr><td>drag a tab</td><td>onto the stage: drop on an edge to split there</td></tr>
+    <tr><td>drag pane header</td><td>to another pane: edge moves it, centre swaps</td></tr>
+    <tr><td>drag a divider</td><td>resize</td></tr>
+    <tr><td>dbl-click</td><td>group tab: rename · pane header: zoom</td></tr>
+    <tr><td>"Open beside"</td><td>in Ayan's or Iza's chat: the edited file, next to the chat</td></tr>
+    <tr><td>Ctrl+K</td><td>Open anything; Enter, Ctrl+Enter, Shift+Enter choose where</td></tr>
+    <tr><td>Alt+arrows / hjkl</td><td>focus the pane in that direction</td></tr>
+    <tr><td>Alt+Shift+arrows</td><td>move the pane (swap with that neighbour)</td></tr>
+    <tr><td>Alt+\\ · Alt+-</td><td>split right · split below</td></tr>
+    <tr><td>Alt+F · Alt+W</td><td>zoom the pane · close the pane</td></tr>
+    <tr><td>Alt+R · Alt+1…9</td><td>rename group · go to tab</td></tr></table></div></div>`; }
+  if(ui.toast) h+=`<div class="toast" role="status">${esc(ui.toast)}</div>`;
+  return h;
+}
+function revHtml(){
+  const seg=(k,opts)=>`<span class="seg">${opts.map(o=>`<button data-act="opt" data-k="${k}" data-v="${o[0]}" aria-pressed="${S[k]===o[0]}">${o[1]}</button>`).join("")}</span>`;
+  return `<span class="rev__tag">Mockup</span>
+  <span class="rev__grp"><span class="label">View</span>${seg("view",[["desktop","Desktop"],["phone","Phone"]])}</span>
+  <span class="rev__grp"><span class="label">After a pick</span>${seg("ask",[["ask","Ask where (proposed)"],["quick","Open at once (rec.)"]])}</span>
+  <span class="rev__grp"><span class="label">Pane limit</span>${seg("cap",[["eight","8, any size"],["size","8, if readable"]])}</span>
+  <span class="rev__grp"><span class="label">Start</span><button class="rev__btn hov" data-act="seed" data-v="">Group</button><button class="rev__btn hov" data-act="seed" data-v="plain">Plain tabs</button><button class="rev__btn hov" data-act="seed" data-v="eight">8 panes</button></span>
+  <span class="rev__sp"></span><button class="rev__btn hov" data-act="guide">Guide</button>${seg("theme",[["light","Light"],["dark","Dark"]])}`;
+}
+const $ = s => document.querySelector(s);
+function renderOver(){ $("#over").innerHTML=overHtml(); const q=$("#palq"); if(q){ q.focus(); q.setSelectionRange(q.value.length,q.value.length); } }
+function renderChrome(){ const b=$("#bar"); if(b){ b.innerHTML=barHtml(); const a=$(".roster"); if(a){ const sc=a.querySelector(".roster__scroll"); sc.outerHTML=rosterHtml(); } } }
+function render(){
+  document.documentElement.dataset.theme=S.theme;
+  $("#rev").innerHTML=revHtml();
+  $("#world").innerHTML=S.view==="phone"?phoneHtml():desktopHtml();
+  renderOver();
+  document.querySelectorAll("[data-chatscroll]").forEach(e=>e.scrollTop=e.scrollHeight);
+  const r=$("[data-rename]"); if(r){ r.focus(); r.select(); }
+  const sel=$('.tab[aria-selected="true"]'); if(sel&&sel.scrollIntoView) sel.scrollIntoView({block:"nearest",inline:"nearest"});
+  save();
+}
+
+/* ============ events ============ */
+const contentOf = ds => ds.a?chat(ds.a):file(ds.p);
+function picked(c,mode){
+  const p=ui.pop;
+  if(S.view==="phone"){ ui.pop=null; open(c,"tab"); ui.phone="tab"; return; }
+  if(mode){ ui.pop=null; open(c,mode); return; }
+  if(S.ask==="quick"){ ui.pop=null; open(c,"tab"); return; }
+  p.step="mode"; p.pick=c;
+}
+const acts = {
+  noop(){},
+  opt(ds){ S[ds.k]=ds.v; ui.pop=null; },
+  seed(ds){ seed(ds.v); },
+  guide(){ ui.pop=ui.pop&&ui.pop.type==="guide"?null:{type:"guide"}; },
+  tab(ds,e){ if(e.detail===2&&isGroup(tabOf(ds.tab))){ ui.rename=ds.tab; return; } if(ui.rename===ds.tab) return false; S.active=ds.tab; },
+  closeTab(ds){ closeTab(ds.tab); },
+  closePop(ds,e){ if(e.target!==e.currentTarget&&!e.target.dataset.act) return false; ui.pop=null; },
+  new(){ ui.pop={type:"new",step:"agents",path:[]}; },
+  palette(){ ui.pop={type:"pal",q:"",i:0}; },
+  pick(ds){ picked(contentOf(ds),ds.mode); },
+  pickFiles(){ ui.pop.step="files"; ui.pop.path=[]; },
+  pickDir(ds){ ui.pop.path.push(ds.n); },
+  pickUp(){ if(ui.pop.path.length) ui.pop.path.pop(); else ui.pop.step="agents"; },
+  pickBack(){ ui.pop.step=ui.pop.pick.k==="file"?"files":"agents"; },
+  mode(ds){ const c=ui.pop.pick; ui.pop=null; open(c,ds.mode); },
+  palPick(ds,e){ const x=palItems()[+ds.i]; ui.pop=null; if(x) open(x.c,e.ctrlKey||e.metaKey?"right":e.shiftKey?"below":"tab"); },
+  pickHere(ds){ const c=contentOf(ds); if(ds.leaf) open(c,"here",ds.leaf); else open(c,"tab"); },
+  tog(ds){ ui.open.has(ds.p)?ui.open.delete(ds.p):ui.open.add(ds.p); },
+  rosterOpen(ds){ const c=chat(ds.a), t=cur(), at=whereIs(c);
+    if(at) activate(at.tab.id,at.leaf.id); else if(t&&S.view==="desktop"&&!locate(t.root,t.focus).node.c) open(c,"here",t.focus); else open(c,"tab"); ui.phone="tab"; },
+  splitCur(ds){ const t=cur(); if(t) splitEmpty(t.id,t.focus,ds.dir); },
+  splitPane(ds){ splitEmpty(S.active,ds.leaf,ds.dir); },
+  closePane(ds){ closeLeaf(S.active,ds.leaf); },
+  zoom(ds){ const t=cur(); t.zoom=t.zoom?null:ds.leaf; t.focus=ds.leaf; },
+  zoomDbl(ds,e){ if(e.detail!==2) return false; const t=cur(), id=e.currentTarget.dataset.dragLeaf; t.zoom=t.zoom?null:id; t.focus=id; },
+  ctx(ds){ const id=ui.pop.tab, t=tabOf(id), lf=ui.pop.leaf, sel=ui.pop.sel; ui.pop=null;
+    if(ds.do==="copy"){ try{ navigator.clipboard.writeText(sel); }catch(_){ document.execCommand&&document.execCommand("copy"); } return; }
+    if(ds.do==="closePane"){ S.active=id; closeLeaf(id,lf); return; }
+    if(ds.do==="close") closeTab(id); else if(ds.do==="others"){ S.tabs=S.tabs.filter(x=>x.id===id); S.active=id; }
+    else if(ds.do==="rename"){ S.active=id; ui.rename=id; } else if(ds.do==="ungroup") ungroup(id); else { S.active=id; render(); splitEmpty(id,lf||t.focus,ds.do); } },
+  beside(ds,e){ if(S.view==="phone"){ open(file(ds.p),"tab"); return; } const t=cur(), l=e.target.closest(".pane").dataset.leaf; t.focus=l; t.zoom=null; render(); open(file(ds.p),"right"); const at=whereIs(file(ds.p)); if(at&&ds.p.endsWith("tabs.ts")) ui.fview[at.leaf.id]="diff"; },
+  fview(ds){ ui.fview[ds.leaf]=ds.v; },
+  send(ds){ const v=(ui.drafts[ds.leaf]||"").trim(); if(!v) return false; const l=locate(cur().root,ds.leaf).node; ui.drafts[ds.leaf]="";
+    (ui.extra[ds.leaf]=ui.extra[ds.leaf]||[]).push(["me",esc(v)],["dots"]);
+    setTimeout(()=>{ const x=ui.extra[ds.leaf]; if(!x) return; x.pop(); x.push(["a","Got it. (A canned answer: this mockup has no agents behind it.)"]); render(); },1100); },
+  pUp(){ ui.phone="list"; }, pTabs(){ ui.pop={type:"ptabs"}; }, pGo(ds){ S.active=ds.tab; ui.pop=null; ui.phone="tab"; }, pPane(ds){ cur().focus=ds.leaf; },
+};
+document.addEventListener("click",e=>{
+  const el=e.target.closest("[data-act]"); if(!el) return;
+  const fake={target:e.target,currentTarget:el,detail:e.detail,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey};
+  if(acts[el.dataset.act](el.dataset,fake)===false) return;
+  e.stopPropagation(); render();
+});
+document.addEventListener("mousedown",e=>{ const p=e.target.closest(".stage .pane[data-leaf]"); if(p&&!e.target.closest("[data-act]:not(.pane__head)")) setFocus(p.dataset.leaf); },true);
+document.addEventListener("contextmenu",e=>{
+  const pb=e.target.closest(".pane__body");
+  if(pb&&!e.target.closest("input,textarea")&&S.view==="desktop"&&cur()){ // pane body: same menu as the tab, scoped to this pane; the composer keeps the native menu
+    const lf=pb.closest(".pane").dataset.leaf, sel=String(getSelection()).trim(); e.preventDefault(); setFocus(lf);
+    ui.pop={type:"ctx",tab:S.active,leaf:lf,sel,x:Math.min(e.clientX,innerWidth-250),y:Math.min(e.clientY,innerHeight-300)}; renderOver(); return; }
+  const t=e.target.closest(".tab"); if(!t) return; e.preventDefault(); ui.pop={type:"ctx",tab:t.dataset.tab,x:Math.min(e.clientX,innerWidth-250),y:e.clientY+4}; renderOver(); });
+document.addEventListener("input",e=>{ const t=e.target; if(t.dataset.draft) ui.drafts[t.dataset.draft]=t.value; if(t.id==="palq"){ ui.pop.q=t.value; ui.pop.i=0; renderOver(); } });
+function commitRename(inp,keep){ const t=tabOf(inp.dataset.rename); if(!t||ui.rename!==t.id) return; ui.rename=null; if(keep){ const v=inp.value.trim(); t.name=v&&v!==autoName(t)?v:t.name; } render(); }
+document.addEventListener("focusout",e=>{ if(e.target.dataset&&e.target.dataset.rename) commitRename(e.target,true); });
+document.addEventListener("keydown",e=>{
+  const t=e.target, c=cur();
+  if(t.dataset&&t.dataset.rename){ if(e.key==="Enter") commitRename(t,true); else if(e.key==="Escape") commitRename(t,false); return; }
+  if(t.dataset&&t.dataset.draft&&e.key==="Enter"){ acts.send({leaf:t.dataset.draft}); render(); const n=document.querySelector(`[data-draft="${t.dataset.draft}"]`); if(n) n.focus(); return; }
+  const p=ui.pop;
+  if(e.key==="Escape"){ if(p){ ui.pop=null; renderOver(); } else if(c&&c.zoom){ c.zoom=null; render(); } return; }
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"||(e.altKey&&e.code==="KeyP")){ e.preventDefault(); acts.palette(); renderOver(); return; }
+  if(p&&p.type==="pal"){ const n=palItems().length;
+    if(e.key==="ArrowDown"){ e.preventDefault(); p.i=(p.i+1)%Math.max(n,1); renderOver(); } else if(e.key==="ArrowUp"){ e.preventDefault(); p.i=(p.i-1+n)%Math.max(n,1); renderOver(); }
+    else if(e.key==="Enter"){ e.preventDefault(); acts.palPick({i:p.i},e); render(); } return; }
+  if(p&&p.type==="new"&&p.step==="mode"){ const m=e.key==="Enter"?"tab":e.key.toLowerCase()==="r"?"right":e.key.toLowerCase()==="b"?"below":null; if(m){ e.preventDefault(); acts.mode({mode:m}); render(); } return; }
+  if(!e.altKey||S.view!=="desktop") return;
+  const dirs={ArrowLeft:[-1,0],KeyH:[-1,0],ArrowRight:[1,0],KeyL:[1,0],ArrowUp:[0,-1],KeyK:[0,-1],ArrowDown:[0,1],KeyJ:[0,1]}[e.code];
+  if(dirs&&c){ e.preventDefault(); const n=neighbour(dirs[0],dirs[1]); if(!n) return;
+    if(e.shiftKey){ const a=locate(c.root,c.focus).node, b=locate(c.root,n).node, x=a.c; a.c=b.c; b.c=x; [ui.fview[a.id],ui.fview[b.id]]=[ui.fview[b.id],ui.fview[a.id]]; c.focus=n; render(); } else setFocus(n); return; }
+  if(/^Digit[1-9]$/.test(e.code)){ const x=S.tabs[+e.code.slice(5)-1]; if(x){ e.preventDefault(); S.active=x.id; render(); } return; }
+  if(!c) return;
+  const k={Backslash:()=>splitEmpty(c.id,c.focus,"row"),Minus:()=>splitEmpty(c.id,c.focus,"col"),KeyW:()=>closeLeaf(c.id,c.focus),KeyF:()=>{ if(isGroup(c)) c.zoom=c.zoom?null:c.focus; },KeyR:()=>{ if(isGroup(c)) ui.rename=c.id; }}[e.code];
+  if(k){ e.preventDefault(); k(); render(); }
+});
+/* dividers */
+document.addEventListener("pointerdown",e=>{
+  const dv=e.target.closest(".divider"); if(!dv) return; e.preventDefault();
+  const t=cur(), n=locate(t.root,dv.dataset.div).node, i=+dv.dataset.i, a=dv.previousElementSibling, b=dv.nextElementSibling, row=n.dir==="row";
+  const ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect(), start=row?ra.left:ra.top, total=(row?rb.right:rb.bottom)-start, sum=n.sizes[i]+n.sizes[i+1], min=Math.min(row?200:120,total/2-1);
+  dv.classList.add("is-drag"); document.body.classList.add("resizing");
+  const move=ev=>{ const px=Math.min(total-min,Math.max(min,(row?ev.clientX:ev.clientY)-start)); n.sizes[i]=sum*px/total; n.sizes[i+1]=sum-n.sizes[i]; a.style.flex=n.sizes[i]+" 1 0"; b.style.flex=n.sizes[i+1]+" 1 0"; };
+  const up=()=>{ removeEventListener("pointermove",move); removeEventListener("pointerup",up); document.body.classList.remove("resizing"); dv.classList.remove("is-drag"); renderChrome(); save(); };
+  addEventListener("pointermove",move); addEventListener("pointerup",up);
+});
+/* drag a tab or a pane header onto a pane */
+let dragSrc=null, dropEl=null;
+const zoneAt=(el,e)=>{ const r=el.getBoundingClientRect(), x=(e.clientX-r.left)/r.width, y=(e.clientY-r.top)/r.height, m=Math.min(x,1-x,y,1-y);
+  if(m>.3&&dragSrc&&dragSrc.leaf) return "center"; return m===x?"left":m===1-x?"right":m===y?"top":"bottom"; };
+document.addEventListener("dragstart",e=>{ const tb=e.target.closest(".tab"), ph=e.target.closest(".pane__head");
+  dragSrc=tb?{tab:tb.dataset.tab}:ph?{tab:S.active,leaf:ph.dataset.dragLeaf}:null; if(dragSrc&&e.dataTransfer){ e.dataTransfer.effectAllowed="move"; e.dataTransfer.setData("text/plain","pane"); } });
+document.addEventListener("dragover",e=>{ if(!dragSrc) return; const p=e.target.closest(".stage .pane[data-leaf]"); clearDrop(); if(!p) return;
+  if(!dragSrc.leaf&&dragSrc.tab===S.active) return; e.preventDefault();
+  const z=zoneAt(p,e), g={left:"0 50% 0 0",right:"0 0 0 50%",top:"0 0 50% 0",bottom:"50% 0 0 0",center:"8% 8% 8% 8%"}[z];
+  dropEl=document.createElement("div"); dropEl.className="drop"; dropEl.style.inset=g; p.appendChild(dropEl); });
+function clearDrop(){ if(dropEl){ dropEl.remove(); dropEl=null; } }
+document.addEventListener("drop",e=>{ const p=e.target.closest(".stage .pane[data-leaf]"); clearDrop(); if(!dragSrc||!p) return; e.preventDefault(); drop(dragSrc,S.active,p.dataset.leaf,zoneAt(p,e)); dragSrc=null; render(); });
+document.addEventListener("dragend",()=>{ clearDrop(); dragSrc=null; });
+
+load(); render();
+window.__mock={get S(){return S;},ui,open,drop,render,seed,chat,file,leaves,cur,splitEmpty,closeLeaf};
+</script>
+</body>
+</html>

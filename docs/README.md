@@ -32,6 +32,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, voice calls, known limits |
 | [Landing design system](landing-design-system.html) | Open locally in a browser for the standalone landing page and waitlist reference, live specimens and app recommendations |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
+| [Multiplexing mockup](design/multiplexing/notes.md) | Panes in a tab, tab groups, right-click in a conversation: a clickable mockup (`design/multiplexing/index.html`) with notes and open questions |
 | [Testing an install in VMs](testing-installs.md) | Throwaway QEMU VMs for live tests of the server install: the lab script, the test matrix, what to check, a public HTTPS test, the gotchas |
 | [Releasing](releasing.md) | Publishing a version: the version bump, the tag, the one approval, the release, upgrade notes, the live test, and the rules (tags never move, a partial publish uses the version up) |
 | [Brief for coding agents](../AGENTS.md) | The rules for a coding agent working in this repository |
