@@ -107,7 +107,7 @@ async function reach(c: SessionActionsCtx, w: Workspace, o: FolderDiskOpts): Pro
   try {
     return { ok: true, root: await c.workspaces.diskRoot(p) };
   } catch {
-    // Any failure (missing, not readable, not a directory) is "unreachable", never an error page.
+    // ignore: any failure (missing, not readable, not a directory) is "unreachable", never an error page.
     return { ok: false, reason: COPY_UNREACHABLE };
   }
 }
@@ -120,6 +120,7 @@ async function gitOf(c: SessionActionsCtx, w: Workspace, root: string, refresh: 
   try {
     git = await c.workspaces.gitStatus({ root });
   } catch {
+    // ignore: a git that cannot run reads as no git; its message may name the folder's path.
     git = null;
   }
   const fresh = { at: Date.now(), root, git };
@@ -207,7 +208,7 @@ export async function diskTree(
   const ignored = g.git
     ? await c.workspaces
         .checkIgnored({ root, paths: listing.entries.map((e) => e.path) })
-        .catch(() => new Set<string>())
+        .catch(() => new Set<string>() /* ignore: no ignore marks beats a failed listing */)
     : new Set<string>();
 
   const entries: FolderDiskEntryDto[] = listing.entries.map((e) => {
@@ -274,7 +275,7 @@ function classify(c: SessionActionsCtx, kind: "text" | "binary", data: Buffer, b
   const type = sniffImage(data);
   if (type) {
     if (bytes <= FOLDER_IMAGE_MAX_BYTES)
-      return { content: { kind: "image", mime: type.mime as ImageMime }, image: { mime: type.mime as ImageMime, data } };
+      return { content: { kind: "image", mime: type.mime }, image: { mime: type.mime, data } };
     return { content: { kind: "binary" } };
   }
   if (kind === "binary") return { content: { kind: "binary" } };
@@ -319,6 +320,7 @@ async function readOne(
   try {
     head = await c.workspaces.headBlob({ root, path, maxBytes: READ_MAX_BYTES });
   } catch {
+    // ignore: no readable HEAD version is answered as not found, in fixed words.
     head = null;
   }
   if (!head) throw new EngineError("not_found", "That path does not exist.");
