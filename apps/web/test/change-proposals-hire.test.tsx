@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { SPACE } from "../src/mock/fixtures/ids";
 import { user } from "./chat-helpers";
-import { renderApp } from "./helpers";
+import { mountApp, renderApp } from "./helpers";
 
 interface Row {
   id: string;
@@ -98,5 +98,25 @@ describe("a hire proposal in the review queue", () => {
     await u.click(await within(entry).findByRole("button", { name: "Reject" }));
     await waitFor(() => expect(mine().state).toBe("rejected"));
     await waitFor(() => expect(screen.queryByText(TITLE)).toBeNull());
+  });
+
+  it("draws the lead's text as text: no HTML, no links", async () => {
+    const u = user();
+    const first = renderApp("/review", { spaceId: SPACE.mavu });
+    const table = first.server.db.table<Row>("change_proposals");
+    const row = table.all().find((r) => r.kind === "agent_hire")!;
+    const evil = '<img src=x onerror="alert(1)"> [click](javascript:alert(1)) **bold**';
+    table.update(row.id, { payload: { ...row.payload, instructions: evil } } as Partial<Row>);
+    first.unmount();
+    mountApp("/review");
+    await u.click(await screen.findByRole("button", { name: /^Changes/ }));
+    const entry = await waitFor(() => {
+      const found = screen.getAllByTestId("review-entry").find((e) => within(e).queryByText(TITLE) !== null);
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(await within(entry).findByText(evil)).toBeVisible();
+    expect(entry.querySelector("img[src='x']")).toBeNull();
+    expect(within(entry).queryByRole("link", { name: "click" })).toBeNull();
   });
 });

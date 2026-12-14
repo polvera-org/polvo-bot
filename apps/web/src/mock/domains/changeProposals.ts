@@ -107,7 +107,11 @@ export const routes = [
     if (row.state !== "open")
       throw new HttpError("conflict", "This proposal is closed.", { reason: "not_open" });
     if (row.kind === "agent_hire" && input.decision === "approve") {
-      if (input.reviewedHash != null && input.reviewedHash !== hireHash(row.payload))
+      if (!input.reviewedHash)
+        throw new HttpError("validation_error", "Approving a hire needs the hash of the draft you read.", {
+          reason: "review_hash_required",
+        });
+      if (input.reviewedHash !== hireHash(row.payload))
         throw new HttpError("conflict", "The draft changed since you looked at it.", {
           reason: "stale",
           proposal: strip(row),
