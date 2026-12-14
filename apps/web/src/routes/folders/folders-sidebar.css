@@ -29,8 +29,19 @@
   padding: var(--polvo-space-1) var(--polvo-space-2) var(--polvo-space-1) var(--polvo-space-3);
 }
 .folders-side__title {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-weight: var(--polvo-label-weight);
+}
+/* On a phone it is the screen's title: left, in the heading face, like every other section. */
+.folders-home--phone .folders-side__title {
+  font-family: var(--polvo-font-heading);
+  font-size: var(--polvo-text-lg);
+  font-weight: var(--polvo-heading-weight);
+  letter-spacing: var(--polvo-heading-tracking-sm);
+  text-transform: none;
+  color: var(--polvo-text);
 }
 .folders-side__actions {
   display: flex;
