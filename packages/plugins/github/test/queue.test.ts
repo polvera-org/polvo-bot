@@ -725,4 +725,34 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect(await all()).toEqual([]);
     expect((await questions())[0]).toMatchObject({ state: "answered" });
   });
+
+  // ── A finding that needs a person (#542) ───────────────────────────────────────────────────
+
+  /** The standard rubric asks no thread: a needs-a-person finding stops the review as `escalated`. */
+  const stoppedOnPerson = () => review(sha("a"), v2([ask()]), { rubric: "standard" });
+
+  it("#542: a review that stopped on a finding for a person is its own entry, not the loop's \"nothing to do\"", async () => {
+    await setup({ own: false });
+    const stop = await stoppedOnPerson();
+    expect(stop).toMatchObject({ state: "escalated", reason: "needs_human" });
+    const [entry, ...rest] = await all();
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({ kind: "needs_person", id: stop.id, message: expect.stringContaining("1 finding needs a person"), findings: ["Where sessions live"] });
+  });
+
+  it("#542: the needs-a-person entry goes with a fix after it, and a dismiss leaves no loop in its place", async () => {
+    await setup({ own: false });
+    const stop = await stoppedOnPerson();
+    expect((await all()).map((i) => i.kind)).toEqual(["needs_person"]);
+    expect(await dismiss(stop.id)).toBe(true);
+    expect(await all()).toEqual([]);
+    expect(await getGhRun(w.space, stop.id)).toMatchObject({ state: "escalated", dismissedAt: w.clock.now });
+  });
+
+  it("#542: a fix run after the stop takes the needs-a-person entry off", async () => {
+    await setup({ own: false });
+    await stoppedOnPerson();
+    await row(1, { kind: "fix", state: "running" });
+    expect((await all()).map((i) => i.kind)).not.toContain("needs_person");
+  });
 });
