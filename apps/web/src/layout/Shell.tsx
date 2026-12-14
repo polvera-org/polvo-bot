@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { Outlet, useLocation, useMatches, useNavigate } from "react-router";
 
 import { useKeepThreadsFresh, usePushPresence } from "../api";
+import { useRecordNav } from "../lib/navLedger";
 import { useNotificationClicks } from "../lib/push";
 import { useViewport, type Viewport } from "../lib/viewport";
 import { BarSlot } from "./barSlot";
@@ -121,6 +122,7 @@ function Frame() {
     viewport,
     focus,
   );
+  useRecordNav();
   useKeepThreadsFresh();
   usePushPresence();
   useNotificationClicks();
