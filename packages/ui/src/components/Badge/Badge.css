@@ -37,13 +37,17 @@
     --_fill: var(--polvo-danger-subtle);
   }
 
-  /* dot: color lives in the dot only; the text stays muted and unfilled */
+  /* dot: a status, so sentence-case sans like StatusPill; only a label badge is uppercase mono.
+     Colour lives in the dot only; the text stays muted and unfilled */
   .polvo-badge--dot {
     padding: 0;
     height: auto;
     font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-sm);
     font-weight: var(--polvo-weight-regular);
+    letter-spacing: var(--polvo-body-tracking);
+    text-transform: none;
+    font-variant-numeric: normal;
     color: var(--polvo-text-muted);
     background: transparent;
   }
