@@ -34,12 +34,16 @@ describe("the chat list: chats grouped per agent", () => {
     expect(within(group).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
   });
 
-  it("the agent's row opens its main chat", async () => {
+  it("the agent's row opens its last chat, and links to its page", async () => {
     const u = user();
     const { router } = renderApp("/", polvera);
     const list = await roster();
-    await u.click(await within(list).findByRole("link", { name: /^Zine Editor/ }));
-    expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
+    const link = await within(list).findByRole("link", { name: /^Zine Editor/ });
+    expect(link).toHaveAttribute("href", `/agents/${AGENT.polZine}`);
+    await u.click(link);
+    // The newest chat the owner wrote in, not the main chat: "Cover ideas for issue 3", 40
+    // minutes ago.
+    expect(router.state.location.pathname).toBe(`/chat/${CHAT.zineCover}`);
   });
 
   it("shows how many runs are going, and how many wait", async () => {

@@ -250,6 +250,44 @@ export function useDeleteThread() {
 /** How often the chat list asks again, so "working" and unread badges stay live without a socket. */
 export const THREADS_REFRESH_MS = 4000;
 
+/**
+ * The chats of an agent whose chat the sidebar may open when its row is clicked: not archived,
+ * not a child chat (its lead opened it, the owner reads it there), the agent's own. Routine
+ * threads are not its.
+ */
+export function isAgentChat(t: Thread): boolean {
+  return t.kind === "agent" && !t.archived && !t.parentThreadId;
+}
+
+/** Newest first, a missing time last; then the id, so a tie never depends on the list's order. */
+const newerFirst = (a: string | null | undefined, b: string | null | undefined) =>
+  (b ?? "").localeCompare(a ?? "") || 0;
+
+/**
+ * Best chat first for the sidebar's click: the one the owner was last active in (their last
+ * message there), then the newest created, then the newest activity, then the id.
+ */
+function byOwnerActivity(a: Thread, b: Thread): number {
+  const owner = newerFirst(a.lastOwnerAt, b.lastOwnerAt);
+  if (owner !== 0) return owner;
+  return newerFirst(a.createdAt, b.createdAt) || newerFirst(a.updatedAt, b.updatedAt) || newerFirst(a.id, b.id);
+}
+
+/**
+ * The chat a plain click on the agent opens: its most recent chat by the owner's activity, from
+ * the chat list already loaded (no request). `undefined`: the list has no chat of it to open, so
+ * the caller asks the server for the main chat (which it makes when missing).
+ */
+export function lastChatOf(
+  threads: readonly Thread[] | undefined,
+  agentId: string,
+): Thread | undefined {
+  if (agentId === "") return undefined;
+  return (threads ?? [])
+    .filter((t) => t.agentId === agentId && isAgentChat(t))
+    .sort(byOwnerActivity)[0];
+}
+
 /** Every thread of the space, newest activity first. */
 export const useThreads = () => useSpaceQuery(["threads"], listThreads);
 
