@@ -258,16 +258,18 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
     const own = extra(c);
     if (own) return own;
     // the sidebar's order and fold prefs: nothing stored, and a save is accepted as sent
-    if (c.path === "/api/me/nav-prefs")
+    if (c.path === "/api/me/nav-prefs") {
+      const saved: Record<string, unknown> = c.method === "PUT" ? (c.body as Record<string, unknown>) : {};
       return {
         body: {
           sectionOrder: [],
           agentOrder: [],
           agentOpen: [],
           updatedAt: null,
-          ...(c.method === "PUT" ? c.body : {}),
+          ...saved,
         },
       };
+    }
     if (c.path === "/api/threads")
       return {
         body: {
