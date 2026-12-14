@@ -92,6 +92,25 @@ const SILENT: Announcements = {
   onDragCancel: () => undefined,
 };
 
+/**
+ * The click that follows a drag, when the pointer is let go over the item it carried: dnd-kit
+ * stops it reaching React, but the browser would still follow a link's href. Swallow it whole.
+ */
+function swallowNextClick() {
+  const stop = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cleanup();
+  };
+  const cleanup = () => {
+    document.removeEventListener("click", stop, true);
+    clearTimeout(timer);
+  };
+  document.addEventListener("click", stop, true);
+  // no click came (the pointer was let go elsewhere): do not eat the next, real one
+  const timer = setTimeout(cleanup, 100);
+}
+
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 
 /**
@@ -311,13 +330,17 @@ export function Reorderable({
   };
   const onDragEnd = (event: DragEndEvent) => {
     setLifted(false);
+    swallowNextClick();
     const from = String(event.active.id);
     const to = event.over ? String(event.over.id) : from;
     const next = moveAmong(live, from, to, pinned);
     say("dropped", from, next);
     if (!same(next, live)) onReorder(next);
   };
-  const onDragCancel = () => setLifted(false);
+  const onDragCancel = () => {
+    setLifted(false);
+    swallowNextClick();
+  };
 
   return (
     <DndContext

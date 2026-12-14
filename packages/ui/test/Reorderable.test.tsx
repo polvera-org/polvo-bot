@@ -178,4 +178,23 @@ describe("Reorderable", () => {
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
   });
+
+  it("does not follow a link when a drag is let go over it", () => {
+    render(
+      <Reorderable
+        items={ITEMS}
+        axis="horizontal"
+        onReorder={() => undefined}
+        renderItem={(item) => <a href={`/${item.id}`}>{item.label}</a>}
+      />,
+    );
+    const alpha = screen.getByRole("link", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 30, clientY: 10 });
+    // the browser's click after the drag: its default (navigation) must be cancelled
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    alpha.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
 });
