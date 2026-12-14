@@ -48,7 +48,7 @@ steps:
       that no longer exist, and to a list longer than 200 entries; who may read and write (the
       signed-in user, for the active space only). Steps N-3 to N-5 can be done from this file.
     test: "none (document)"
-    status: pending
+    status: done
 
   - id: N-3
     phase: implement
