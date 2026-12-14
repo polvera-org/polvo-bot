@@ -1,4 +1,8 @@
+import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { FileCodeIcon } from "@phosphor-icons/react/dist/csr/FileCode";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
   AgentAvatar,
@@ -14,9 +18,62 @@ import { useEffect, useRef } from "react";
 import { RoutineMark } from "../components/RoutineMark";
 import { useOpenChats, type OpenChat } from "./useTabThreads";
 
-/** A tab's 24px face: the agent's, a routine's bolt, nothing while the chat is read. */
+const TEXT = new Set(["md", "mdx", "markdown", "txt", "rst", "adoc"]);
+const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]);
+const CODE = new Set([
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "json",
+  "jsonc",
+  "yaml",
+  "yml",
+  "toml",
+  "css",
+  "scss",
+  "html",
+  "xml",
+  "py",
+  "rb",
+  "go",
+  "rs",
+  "java",
+  "kt",
+  "swift",
+  "c",
+  "h",
+  "cc",
+  "cpp",
+  "hpp",
+  "cs",
+  "php",
+  "sh",
+  "bash",
+  "zsh",
+  "sql",
+  "lua",
+  "vue",
+  "svelte",
+  "graphql",
+  "csv",
+]);
+
+/** A file's icon by its name: text, code, image, or a plain file. */
+function fileIconOf(name: string) {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  if (TEXT.has(ext)) return FileTextIcon;
+  if (CODE.has(ext)) return FileCodeIcon;
+  if (IMAGE.has(ext)) return ImageIcon;
+  return FileIcon;
+}
+
+/** A tab's 24px face: the agent's, a routine's bolt, a file's icon, nothing while the chat is read. */
 export function TabMedia({ chat }: { chat: OpenChat }) {
   if (chat.kind === "loading") return null;
+  if (chat.kind === "file") return <Icon icon={fileIconOf(chat.label)} size={20} />;
   if (chat.kind === "routine") return <RoutineMark size="sm" />;
   return <AgentAvatar seed={chat.seed} size={24} state={chat.face} />;
 }
@@ -26,6 +83,7 @@ export function TabMedia({ chat }: { chat: OpenChat }) {
  * a mark of its own shape, never colour alone. The selected tab shows no unread count.
  */
 export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean }) {
+  if (chat.kind === "file") return null;
   switch (chat.face) {
     case "working":
       // The kit's loader as it is, coloured only: `tab-mark` is a grid that centres one glyph and

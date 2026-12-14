@@ -2,10 +2,26 @@ import type { AgentAvatarState } from "@polvo/ui";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { ApiError, useAgents, useThreads, useThreadsById, type Agent, type Thread } from "../api";
+import {
+  ApiError,
+  useAgents,
+  useThreads,
+  useThreadsById,
+  useWorkspaces,
+  type Agent,
+  type Thread,
+  type Workspace,
+} from "../api";
 import { useAgentStatus } from "../api/agentProfile";
 import { agentSeed } from "../lib/agents";
 import { useIsPhone } from "../lib/viewport";
+import {
+  fileTabId,
+  fileUrl,
+  isFileTabId,
+  parseFileTabId,
+  parseFileUrl,
+} from "../routes/folders/urls";
 import { subjectOf } from "./places";
 import { rowStatus } from "./Roster";
 import { faceOfThread } from "./status";
@@ -17,9 +33,28 @@ export function useActiveChatId(): string | null {
 }
 
 /**
+ * The tab on screen in this window: a chat from `/chat/:id` (and anything under it), or a file
+ * from `/folders/:id/<path>`. Its tab id, or null.
+ */
+export function useActiveTabId(): string | null {
+  const { pathname } = useLocation();
+  const threadId = subjectOf(pathname).threadId;
+  if (threadId) return threadId;
+  const file = parseFileUrl(pathname);
+  return file ? fileTabId(file.workspaceId, file.path) : null;
+}
+
+/** Where a tab lives: a chat's URL, or a file's. */
+function urlOfTab(id: string): string {
+  const file = parseFileTabId(id);
+  return file ? fileUrl(file.workspaceId, file.path) : `/chat/${id}`;
+}
+
+/**
  * What the app knows about each open chat: the thread list first (refreshed every 4 s, it carries
  * every main chat and each agent's newest chats), then each chat it does not carry read on its
- * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`.
+ * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`. A file tab id is
+ * never asked for: it is not a thread.
  */
 export function useTabThreads(ids: readonly string[]): {
   threads: Map<string, Thread>;
@@ -28,7 +63,7 @@ export function useTabThreads(ids: readonly string[]): {
   const all = useThreads();
   const threads = new Map<string, Thread>();
   for (const t of all.data ?? []) threads.set(t.id, t);
-  const missing = all.isPending ? [] : ids.filter((id) => !threads.has(id));
+  const missing = all.isPending ? [] : ids.filter((id) => !isFileTabId(id) && !threads.has(id));
   const fetched = useThreadsById(missing);
   const gone = new Set<string>();
   missing.forEach((id, i) => {
@@ -45,7 +80,9 @@ export interface OpenChat {
   /** When its tab was last on screen (ms); 0 when not known. */
   at: number;
   thread: Thread | undefined;
-  kind: "agent" | "routine" | "deleted" | "loading";
+  kind: "agent" | "routine" | "deleted" | "loading" | "file";
+  /** The file, for a file tab. */
+  file: { workspaceId: string; path: string } | null;
   /** The agent whose chat it is, for an agent's chat. */
   agentId: string | null;
   seed: string;
@@ -63,6 +100,34 @@ export interface OpenChat {
   spoken: string;
 }
 
+/** A file's tab: its name, the folder it is in, and the words for both. */
+export function describeFileTab(
+  id: string,
+  workspaces: readonly Workspace[] | undefined,
+  at = 0,
+): OpenChat {
+  const ref = parseFileTabId(id);
+  const path = ref?.path ?? id;
+  const label = path.split("/").pop() || path;
+  const detail = workspaces?.find((w) => w.id === ref?.workspaceId)?.name ?? null;
+  return {
+    id,
+    at,
+    thread: undefined,
+    kind: "file",
+    file: ref,
+    agentId: null,
+    seed: "",
+    face: "idle",
+    label,
+    detail,
+    status: null,
+    unread: 0,
+    title: detail ? `${label} · ${detail}` : label,
+    spoken: detail ? `${label}, in ${detail}` : label,
+  };
+}
+
 /** Label, detail, face and words of a tab (docs/plans/chat-shell.design.md, section 2). */
 export function describeTab(
   id: string,
@@ -77,6 +142,7 @@ export function describeTab(
       at,
       thread,
       kind: "loading",
+      file: null,
       agentId: null,
       seed: "",
       face: "idle",
@@ -98,6 +164,7 @@ export function describeTab(
     at,
     thread,
     kind,
+    file: null,
     agentId: kind === "agent" ? thread.agentId : null,
     seed:
       kind === "agent" && agent
@@ -121,17 +188,19 @@ export function describeTab(
 export function useOpenChats() {
   const store = useOpenTabs();
   const { pathname } = useLocation();
-  const active = subjectOf(pathname).threadId ?? null;
+  const active = useActiveTabId();
   const navigate = useNavigate();
   const phone = useIsPhone();
   const { threads, gone } = useTabThreads(store.tabs.map((t) => t.id));
   const agents = useAgents().data;
+  const workspaces = useWorkspaces().data;
   const paused = new Set(
     (useAgentStatus().data ?? []).filter((s) => s.paused).map((s) => s.agentId),
   );
   const chats = store.tabs
     .filter((t) => !gone.has(t.id) && !(threads.get(t.id)?.archived === true && t.id !== active))
     .map((t) => {
+      if (isFileTabId(t.id)) return describeFileTab(t.id, workspaces, t.at);
       const thread = threads.get(t.id);
       const agent = agents?.find((a) => a.id === thread?.agentId);
       const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
@@ -147,7 +216,8 @@ export function useOpenChats() {
 
   /** Row 5: switching pushes, so Back returns to what you were looking at (phone: replace). */
   const select = (id: string) => {
-    if (pathname !== `/chat/${id}`) void navigate(`/chat/${id}`, { replace: phone });
+    const url = urlOfTab(id);
+    if (pathname !== url) void navigate(url, { replace: phone });
   };
 
   /** Rows 7 to 9. The set is saved first; the URL follows with replace, so Back skips it. */
@@ -158,9 +228,9 @@ export function useOpenChats() {
     }
     const next = afterClose(chats, id);
     store.close(id);
-    if (next) void navigate(`/chat/${next}`, { replace: true });
+    if (next) void navigate(urlOfTab(next), { replace: true });
     else {
-      void navigate("/", { replace: true });
+      void navigate(parseFileTabId(id) ? "/folders" : "/", { replace: true });
       focusNewChat();
     }
   };
@@ -187,13 +257,19 @@ export function useOpenChats() {
  * Keeps the invariants of the open set (docs/plans/chat-shell.design.md, section 4). Mounted once,
  * by the shell, on every width: the phone has no strip but still keeps the set.
  *
- * - Arrive: the chat on screen has a tab.
- * - Prune: a chat that answers 404 loses its tab, and an archived one once it is off screen.
+ * - Arrive: the chat or file on screen has a tab (a file only in a folder that is listed).
+ * - Prune: a chat that answers 404 loses its tab, and an archived one once it is off screen; a file
+ *   tab goes when its folder is no longer listed.
  */
 export function useKeepTabs(): void {
   const { spaceId, tabs, remoteRev, open, prune } = useOpenTabs();
-  const active = useActiveChatId();
+  const active = useActiveTabId();
   const { threads, gone } = useTabThreads(tabs.map((t) => t.id));
+  const workspaces = useWorkspaces().data;
+  const listed = workspaces ? new Set(workspaces.map((w) => w.id)) : null;
+  const activeFile = active ? parseFileTabId(active) : null;
+  // A file opens a tab once its folder is known to exist; until the list is read it waits.
+  const canOpen = !activeFile || (listed?.has(activeFile.workspaceId) ?? false);
   /** Chats known to be gone, per space: arriving at one again does not bring its tab back. */
   const goneSeen = useRef(new Set<string>());
   /** The arrival last counted, so another window's change only adds a missing tab back. */
@@ -203,7 +279,7 @@ export function useKeepTabs(): void {
   // tab changes the set one render before the URL moves, and an effect on the set would put the
   // tab straight back.
   useLayoutEffect(() => {
-    if (!spaceId || !active) {
+    if (!spaceId || !active || !canOpen) {
       arrived.current = null;
       return;
     }
@@ -213,11 +289,15 @@ export function useKeepTabs(): void {
     // write here would be echoed by the other window).
     open(active, arrived.current !== key);
     arrived.current = key;
-  }, [spaceId, active, remoteRev, open]);
+  }, [spaceId, active, canOpen, remoteRev, open]);
 
   const goneKey = [...gone].join(" ");
   const dropKey = tabs
-    .filter((t) => gone.has(t.id) || (t.id !== active && threads.get(t.id)?.archived === true))
+    .filter((t) => {
+      const file = parseFileTabId(t.id);
+      if (file) return listed !== null && !listed.has(file.workspaceId);
+      return gone.has(t.id) || (t.id !== active && threads.get(t.id)?.archived === true);
+    })
     .map((t) => t.id)
     .join(" ");
   useEffect(() => {
