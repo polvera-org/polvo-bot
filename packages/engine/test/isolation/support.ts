@@ -14,6 +14,7 @@ import type { RunAs, SpaceRef } from "@polvo/kernel";
 import { execCapture } from "@polvo/kernel/harness";
 import type { ExecResult } from "@polvo/kernel/harness";
 import { createWorkspaces } from "@polvo/workspaces";
+import type { Workspaces } from "@polvo/workspaces";
 
 import { DEFAULT_ENGINE_CONFIG, Spaces, enginePaths } from "../../src/core/context.js";
 import type { SpaceRuntime } from "../../src/core/context.js";
@@ -124,7 +125,7 @@ export const exists = (p: string) =>
 export const DENIED = /Permission denied/;
 
 /** The workspaces helpers over the container's data folder, as the API builds them. */
-export const workspaces = createWorkspaces({ dataDir: DATA });
+export const workspaces: Workspaces = createWorkspaces({ dataDir: DATA });
 
 /** The engine's own space folders helper (`ensureHome`), over the container's data folder. */
 const spaces = new Spaces({ ...DEFAULT_ENGINE_CONFIG, dataDir: DATA });
