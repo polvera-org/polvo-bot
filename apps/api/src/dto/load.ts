@@ -72,8 +72,10 @@ async function chatFacts(
 }
 
 /**
- * The sidebar: per agent the default chat (with `otherChats`) and its five newest other chats
- * that are not archived and not children; then routines; a deleted agent's default chat is
+ * The sidebar: per agent the default chat (with `otherChats`) and five other chats that are not
+ * archived and not children, the ones the owner last wrote in. Those other chats are listed in that
+ * order (last owner message, newest first; never written in: after them, newest created first),
+ * in the places the same agent's other chats held by activity; then routines; a deleted agent's default chat is
  * archived with it but stays readable, so it is listed, marked, when it has messages (one with
  * none has nothing to read; `GET /api/threads/:id` still finds it). Newest activity first.
  */
@@ -81,7 +83,29 @@ export async function loadThreads(space: SpaceRef): Promise<ThreadDto[]> {
   const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter((i) =>
     i.agent?.deletedAt ? i.thread.lastMessageAt !== null : !i.thread.archivedAt,
   );
-  return mapThreadItems(space, items);
+  return mapThreadItems(space, items, true);
+}
+
+/**
+ * An agent's other chats ranked by the owner's last message, newest first; a chat never written
+ * in after those, newest created first. They take the places the agent's other chats held, so the
+ * rest of the list keeps its order.
+ */
+function byOwnerMessage(items: ThreadListItem[], owners: Map<string, Date>): ThreadListItem[] {
+  const other = (i: ThreadListItem) =>
+    i.thread.kind === "agent" && !i.thread.isDefault && i.thread.agentId !== null;
+  const rank = (a: ThreadListItem, b: ThreadListItem) => {
+    const x = owners.get(a.thread.id)?.getTime();
+    const y = owners.get(b.thread.id)?.getTime();
+    if (x !== undefined && y !== undefined && x !== y) return y - x;
+    if (x !== undefined && y === undefined) return -1;
+    if (x === undefined && y !== undefined) return 1;
+    return b.thread.createdAt.getTime() - a.thread.createdAt.getTime() || (a.thread.id < b.thread.id ? 1 : -1);
+  };
+  const sorted = new Map<string, ThreadListItem[]>();
+  for (const i of items) if (other(i)) sorted.set(i.thread.agentId!, [...(sorted.get(i.thread.agentId!) ?? []), i]);
+  for (const list of sorted.values()) list.sort(rank);
+  return items.map((i) => (other(i) ? sorted.get(i.thread.agentId!)!.shift()! : i));
 }
 
 /** One agent's chats as DTOs, in the order given. */
@@ -96,13 +120,18 @@ export async function loadAgentThreads(
   );
 }
 
-async function mapThreadItems(space: SpaceRef, items: ThreadListItem[]): Promise<ThreadDto[]> {
+async function mapThreadItems(
+  space: SpaceRef,
+  listed: ThreadListItem[],
+  ownerOrder = false,
+): Promise<ThreadDto[]> {
   const workspaces = new Map((await listWorkspaces(space, { includeArchived: true })).map((w) => [w.id, w]));
   const agents = new Map((await listAgents(space, { includeDeleted: true })).map((a) => [a.id, a]));
   const extras = await listAllAgentWorkspaceIds(space);
-  const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
+  const sessionIds = listed.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
   const segments = new Map((await getSessionsByIds(space, sessionIds)).map((s) => [s.id, s]));
-  const owners = await lastOwnerMessageTimes(space, items.map((i) => i.thread.id));
+  const owners = await lastOwnerMessageTimes(space, listed.map((i) => i.thread.id));
+  const items = ownerOrder ? byOwnerMessage(listed, owners) : listed;
   const clears = await lastClearTimes(space, items.map((i) => i.thread.id));
   const leads = await listLeadsWithOpenChildren(space, items.map((i) => i.thread.id));
   const out: ThreadDto[] = [];

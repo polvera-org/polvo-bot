@@ -41,3 +41,18 @@ describe("Dock", () => {
     expect(onClick).toHaveBeenCalledOnce();
   });
 });
+
+describe("DockItem bare", () => {
+  it("draws the link without its own list item, for a parent that wraps it", () => {
+    render(
+      <Dock>
+        <li data-testid="cell" className="polvo-dock__cell">
+          <DockItem bare icon={<svg />} label="Chats" href="/" />
+        </li>
+      </Dock>,
+    );
+    const cell = screen.getByTestId("cell");
+    expect(cell.querySelector("li")).toBeNull();
+    expect(within(cell).getByRole("link", { name: "Chats" })).toBeInTheDocument();
+  });
+});

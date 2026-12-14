@@ -54,6 +54,7 @@ GET /api/market private space -
 GET /api/market/:id private space -
 GET /api/market/extras private space -
 GET /api/me private no-space -
+GET /api/me/nav-prefs private space -
 GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
 GET /api/pages private space -
@@ -211,4 +212,5 @@ POST /api/threads/:id/reset private space -
 POST /api/workspaces private space -
 POST /api/workspaces/:id/check private space -
 PUT /api/calls/:id/screen private space -
+PUT /api/me/nav-prefs private space -
 PUT /api/team/edges private space -

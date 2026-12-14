@@ -405,7 +405,8 @@ a.link {
   position: relative;
   display: flex;
 }
-.strip__cell--foot {
+/* Settings is pinned last, so the last cell takes the foot */
+.strip__cell:last-child {
   margin-top: auto;
 }
 .strip__item {
@@ -500,6 +501,48 @@ a.link {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* A foldable agent: the row, a caret column beside it, the fold under both. */
+.roster-agent__body--foldable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--polvo-space-1);
+}
+.roster-agent__toggle svg {
+  transition: transform var(--polvo-duration-fast, 120ms) ease;
+}
+.roster-agent__toggle.is-open svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .roster-agent__toggle svg {
+    transition: none;
+  }
+}
+.roster-agent__more {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-bottom: var(--polvo-space-2);
+}
+.roster-agent__chats {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 0 var(--polvo-space-4);
+  list-style: none;
+}
+.roster-chat__mark {
+  color: var(--polvo-text-subtle);
+}
+.roster-agent__all {
+  margin-left: var(--polvo-space-4);
 }
 
 /* ---- run slots: one quiet line at the top of the list, "Home" a link to the office ---- */

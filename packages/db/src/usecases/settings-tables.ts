@@ -11,6 +11,7 @@ export const SETTINGS_TABLES = {
       "account", // BetterAuth sign-in rows, password hashes included: login keeps working
       "spaces",
       "space_members",
+      "nav_prefs", // per user and space: section order, agent order, dropdowns
       "bootstrap", // who claimed the instance at first run
       "push_prefs",
       "push_subscriptions", // valid while the VAPID keys stay the same
