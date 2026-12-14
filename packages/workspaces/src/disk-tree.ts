@@ -23,7 +23,7 @@ import path from "node:path";
 
 import { WorkspaceError } from "./errors.js";
 import type { WsCore } from "./core.js";
-import { isInside } from "./paths.js";
+import { hasGitSegment, isGitName, isInside } from "./paths.js";
 import { sniffImage } from "./attachments.js";
 
 /** Longest path accepted. */
@@ -82,7 +82,7 @@ export function parseDiskPath(p: unknown, allowRoot: boolean): string[] {
   )
     throw new WorkspaceError("confinement", "invalid path");
   const names = p.split("/");
-  if (names.some((n) => n === "" || n === "." || n === ".." || n === ".git"))
+  if (names.some((n) => n === "" || n === "." || n === ".." || isGitName(n)))
     throw new WorkspaceError("confinement", "invalid path");
   return names;
 }
@@ -146,7 +146,20 @@ export async function walkDisk(rootIn: string, names: string[]): Promise<DiskWal
     if (st.dev !== rootSt.dev) throw new WorkspaceError("refused", "other_device");
     if (i < names.length - 1 && !st.isDirectory()) throw new WorkspaceError("notfound", "no such path");
   }
+  if (names.length > 0 && !st.isSymbolicLink()) await refuseGitAlias(root, cur);
   return { root, rootDev: rootSt.dev, full: cur, st };
+}
+
+/** The name the file system really holds must not be `.git` either, whatever spelling got here. */
+async function refuseGitAlias(root: string, full: string): Promise<void> {
+  let real: string;
+  try {
+    real = await realpath(full);
+  } catch (err) {
+    throw new WorkspaceError("notfound", "no such path", { cause: err });
+  }
+  if (!isInside(real, root)) throw new WorkspaceError("confinement", "the path leaves the folder");
+  if (hasGitSegment(path.relative(root, real))) throw new WorkspaceError("confinement", "invalid path");
 }
 
 const kindOfStats = (st: Stats): DiskEntryKind =>
@@ -177,6 +190,7 @@ async function readFileSafe(
       throw new WorkspaceError("notfound", "no such path", { cause: err });
     }
     if (!isInside(real, w.root) || real === w.root) throw new WorkspaceError("confinement", "the path leaves the folder");
+    if (hasGitSegment(path.relative(w.root, real))) throw new WorkspaceError("confinement", "invalid path");
     const buf = Buffer.alloc(cap + 1);
     let n = 0;
     while (n < buf.length) {
@@ -230,7 +244,7 @@ export function createDiskOps(core: WsCore) {
       const base = names.join("/");
       const all: Array<{ name: string; kind: DiskEntryKind }> = [];
       for (const d of dirents) {
-        if (d.name === ".git") continue;
+        if (isGitName(d.name)) continue;
         let kind: DiskEntryKind = d.isDirectory() ? "folder" : d.isSymbolicLink() ? "link" : d.isFile() ? "file" : "other";
         if (kind === "other" && !d.isFIFO() && !d.isSocket() && !d.isCharacterDevice() && !d.isBlockDevice()) {
           // the file system gave no type: ask

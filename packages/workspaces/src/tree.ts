@@ -19,7 +19,7 @@
 //     (`not_a_folder`, `not_a_file`).
 import { WorkspaceError } from "./errors.js";
 import { SHA_RE, type WsCore } from "./core.js";
-import { isBranchName } from "./paths.js";
+import { hasGitSegment, isBranchName } from "./paths.js";
 
 /** Longest path accepted. */
 export const TREE_PATH_MAX = 4096;
@@ -174,7 +174,7 @@ export function createTreeOps(core: WsCore) {
           path: p,
           kind,
           bytes: kind === "file" || kind === "link" ? r.size : null,
-          sensitive: isHidden(p),
+          sensitive: isHidden(p) || hasGitSegment(p),
         };
       });
       all.sort((a, b) => {
@@ -210,7 +210,7 @@ export function createTreeOps(core: WsCore) {
       if (kind === "submodule") return { kind: "submodule", bytes: 0, sha: row.object };
       const bytes = row.size ?? 0;
       if (kind === "link") return { kind: "link", bytes, sha: row.object };
-      if (isHidden(names.join("/"))) return { kind: "hidden", bytes, sha: row.object };
+      if (isHidden(names.join("/")) || hasGitSegment(names.join("/"))) return { kind: "hidden", bytes, sha: row.object };
       if (bytes > o.maxBytes) return { kind: "too_large", bytes, sha: row.object };
       const r = await hostGit(mirror, ["cat-file", "blob", row.object], {
         maxOutputBytes: bytes + 1,

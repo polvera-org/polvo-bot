@@ -107,10 +107,18 @@ describe("diskRoot", () => {
 });
 
 describe("path refusals", () => {
-  const bad = ["..", "../x", "a/../b", "/etc/passwd", "a\\b", "a\0b", "a//b", "a/", "./a", "a/.", "-x", "x".repeat(4097), ".git", ".git/config", "src/.git", "src/.git/x"];
+  const bad = ["..", "../x", "a/../b", "/etc/passwd", "a\\b", "a\0b", "a//b", "a/", "./a", "a/.", "-x", "x".repeat(4097), ".git", ".git/config", "src/.git", "src/.git/x", ".GIT", ".GIT/config", ".Git/config", "src/.GIT/config", ".git.", ".git ", ".git/", ".git. /config", ".g\u200bit/config", ".gi\u0074/config"];
   test.each(bad)("list and read refuse %j", async (p) => {
     await rejects(list(p), "confinement");
     await rejects(read(p), "confinement");
+  });
+  test("a listing never names .git in any case", async () => {
+    mkdirSync(path.join(dir, "src", ".Git"), { recursive: true });
+    try {
+      expect((await list("src")).entries.map((e) => e.name.toLowerCase())).not.toContain(".git");
+    } finally {
+      rmSync(path.join(dir, "src", ".Git"), { recursive: true, force: true });
+    }
   });
   test("the empty path is the root for a list and refused for a read", async () => {
     expect((await list("")).path).toBe("");

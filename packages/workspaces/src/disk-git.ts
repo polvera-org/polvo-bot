@@ -19,6 +19,7 @@ import path from "node:path";
 import type { WsCore } from "./core.js";
 import { DISK_PATH_MAX, parseDiskPath, walkDisk } from "./disk-tree.js";
 import { WorkspaceError } from "./errors.js";
+import { isGitName } from "./paths.js";
 
 /** What `git status` may print. */
 export const DISK_STATUS_MAX_BYTES = 8 * 1024 * 1024;
@@ -212,7 +213,7 @@ export function createDiskGitOps(core: WsCore) {
       for (const p of o.paths) {
         if (typeof p !== "string" || p.includes("\0") || p.startsWith("/") || p.length > DISK_PATH_MAX)
           throw new WorkspaceError("confinement", "invalid path");
-        if (p.split("/").some((x) => x === "" || x === "." || x === ".." || x === ".git"))
+        if (p.split("/").some((x) => x === "" || x === "." || x === ".." || isGitName(x)))
           throw new WorkspaceError("confinement", "invalid path");
       }
       const r = await run(o.root, gitDir, IGNORE_ARGV, {

@@ -302,4 +302,11 @@ describe.skipIf(!reachable)("folder disk", () => {
     }
     expect(folderSourceSchema.parse((await call(`/api/workspaces/${row.id}/source`)).json()).source).toBe("copy");
   });
+
+  it("the git folder is refused in every spelling", async () => {
+    for (const p of [".git/config", ".GIT/config", ".Git/HEAD", "docs/.GIT/x", ".git./config"]) {
+      expect((await call(`/api/workspaces/${id}/disk/file?path=${q(p)}`)).statusCode, p).toBe(400);
+      expect((await call(`/api/workspaces/${id}/disk/tree?path=${q(p.slice(0, p.lastIndexOf("/")))}`)).statusCode, p).toBe(400);
+    }
+  });
 });
