@@ -12,13 +12,11 @@ import type { DiskGitResult, DiskGitStatus, DiskGitSummary } from "@polvo/worksp
 
 import { EngineError } from "../../core/errors.js";
 import type { SessionActionsCtx } from "./ctx.js";
+import { FOLDER_IMAGE_MAX_BYTES, FOLDER_LIST_MAX, FOLDER_TEXT_MAX_BYTES } from "./folder-files.js";
 import type { FolderFileContent } from "./folder-files.js";
 
 // The engine does not depend on @polvo/shared, so the wire shapes of `folder-disk.ts` there are
 // restated here (structurally equal; the API validates every answer with the shared schemas).
-const FOLDER_LIST_MAX = 500;
-const FOLDER_TEXT_MAX_BYTES = 1024 * 1024;
-const FOLDER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 /** The most one read pulls into memory, so a big picture can be told from a big text. */
 const READ_MAX_BYTES = 16 * 1024 * 1024;
 

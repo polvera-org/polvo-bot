@@ -50,7 +50,7 @@ export interface SpaceFilesFileDto {
 
 /** `<handle>[/<rest>]`: a handle (`shared`, a slug, `former-<12 hex>`), then a path without dot-names. */
 const HANDLE_RE = /^(shared|[a-z][a-z0-9-]{0,38}[a-z0-9]|former-[0-9a-f]{12})$/;
-function pathAllowed(p: string): boolean {
+export function pathAllowed(p: string): boolean {
   if (p.length === 0 || p.length > 4096 || p.includes("\0") || p.includes("\\")) return false;
   const [handle, ...rest] = p.split("/");
   if (!HANDLE_RE.test(handle ?? "")) return false;

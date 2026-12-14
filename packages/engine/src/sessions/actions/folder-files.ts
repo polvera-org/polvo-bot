@@ -13,9 +13,10 @@ import { fetchBase } from "./folders.js";
 
 // The engine does not depend on @polvo/shared, so the wire shapes of `folder-files.ts` there are
 // restated here (structurally equal; the API validates every answer with the shared schemas).
-const FOLDER_LIST_MAX = 500;
-const FOLDER_TEXT_MAX_BYTES = 1024 * 1024;
-const FOLDER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+// `apps/api/test/folder-contract.test.ts` fails when any of these drifts from the shared copy.
+export const FOLDER_LIST_MAX = 500;
+export const FOLDER_TEXT_MAX_BYTES = 1024 * 1024;
+export const FOLDER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface FolderRefDto {
   branch: string;
