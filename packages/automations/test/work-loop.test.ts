@@ -6,11 +6,20 @@ import { randomUUID } from "node:crypto";
 
 import { MAIN_AGENT_REF } from "@polvo/base";
 import { bundles } from "@polvo/bundles";
-import { createApproval, createAutomation, getAutomation } from "@polvo/db";
-import { insertFixtureRun, insertFixtureSession } from "@polvo/db/testing";
+import {
+  createApproval,
+  createAutomation,
+  createChild,
+  createThread,
+  getAutomation,
+  getOrCreateDefaultThread,
+  setChildState,
+} from "@polvo/db";
+import { insertFixtureRun, insertFixtureSession, updateRows } from "@polvo/db/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { RETIRED_TOOL_REASON, automationHash } from "../src/index.js";
+import { RETIRED_TOOL_REASON, automationHash, editedSkillReason } from "../src/index.js";
+import type { AutomationsDeps } from "../src/index.js";
 import { databaseAvailable, openTestDb, SKIP_MESSAGE, type TestDb } from "./support/db.js";
 import { edge, graph, node } from "./support/graphs.js";
 import { statuses } from "./support/run.js";
@@ -38,9 +47,34 @@ describe.skipIf(!available)("the Work loop on the read steps (#643)", () => {
     await w.dispose();
   });
 
-  async function world(now = NOON) {
-    w = await createWorld(db, { plugins: [bundles], timezone: "America/Maceio", now });
+  async function world(now = NOON, o: { refreshSkills?: AutomationsDeps["refreshSkills"] } = {}) {
+    w = await createWorld(db, { plugins: [bundles], timezone: "America/Maceio", now, ...o });
     w.fakes.sessions.setMainAgent(w.space, w.agentId);
+  }
+
+  /** `n` children a lead started today (`spawn`): what the loop's daily cap counts. */
+  async function childrenToday(n: number) {
+    const lead = await getOrCreateDefaultThread(w.space, w.agentId);
+    for (let i = 0; i < n; i++) {
+      const thread = await createThread(w.space, {
+        agentId: w.agentId,
+        origin: "child",
+        parentThreadId: lead.id,
+      });
+      const c = await createChild(w.space, {
+        parentThreadId: lead.id,
+        childThreadId: thread.id,
+        kind: "independent",
+        title: `Child ${i}`,
+        task: "t",
+        baseSha: null,
+        grants: { tools: [], credentials: [] },
+        spawnedByRunId: null,
+      });
+      // Finished, so the hour is free: only the cap speaks. Started today on the world's clock.
+      await setChildState(w.space, c.id, "reported");
+      await updateRows(w.space, "children", { id: c.id }, { created_at: w.clock.now() });
+    }
   }
 
   /** The catalog's routine, installed and switched on by the owner. */
@@ -112,6 +146,13 @@ describe.skipIf(!available)("the Work loop on the read steps (#643)", () => {
       () => Promise.resolve(),
       "until",
     ],
+    ["eight children were started today, the daily cap", NOON, () => childrenToday(8), "cap"],
+    [
+      "it is 05:00 in the space's time zone, the last hour before the loop's day",
+      "2031-03-03T07:59:50.000Z",
+      () => Promise.resolve(),
+      "from",
+    ],
     [
       "six things wait on the owner",
       NOON,
@@ -141,6 +182,32 @@ describe.skipIf(!available)("the Work loop on the read steps (#643)", () => {
       expect(agentRuns()).toEqual([]);
       // Quiet: only read steps and branches ran, so the routine's thread gets no card.
       expect(w.fakes.sessions.messages.filter((m) => m.msg.card)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["seven children were started today, one under the cap", NOON, () => childrenToday(7)],
+    [
+      "it is 06:00 in the space's time zone, the first hour of the loop's day",
+      "2031-03-03T08:59:50.000Z",
+      () => Promise.resolve(),
+    ],
+    [
+      "it is 21:00 in the space's time zone, the last hour of the loop's day",
+      "2031-03-04T23:59:50.000Z",
+      () => Promise.resolve(),
+    ],
+  ] as const)(
+    "the edge of each limit still wakes the main agent: %s",
+    async (_why, now, arrange) => {
+      await world(now);
+      const id = await installed(LOOP);
+      await arrange();
+      const run = await nextHour(id);
+      for (const branch of ["idle", "from", "until", "cap", "owner"])
+        expect(run.nodes.find((n) => n.nodeId === branch)?.port, branch).toBe("true");
+      expect(statuses(run).loop).toBe("succeeded");
+      expect(agentRuns()).toEqual([w.agentId]);
     },
   );
 
@@ -217,6 +284,38 @@ describe.skipIf(!available)("the Work loop on the read steps (#643)", () => {
       // Opening again changes nothing.
       await w.restart();
       expect((await getAutomation(w.space, id))!.updatedAt).toEqual(row.updatedAt);
+    });
+
+    it("never edited: its skills are brought up to date first, so it never runs under the old skill", async () => {
+      const asked: { pluginId: string; skills: string[] }[] = [];
+      await world(NOON, {
+        refreshSkills: (_space, req) => {
+          asked.push(req);
+          return Promise.resolve({ updated: req.skills, edited: [] });
+        },
+      });
+      const id = await oldCopy();
+      await w.restart();
+      expect(asked).toEqual([{ pluginId: "bundles", skills: ["core/work-loop"] }]);
+      expect((await getAutomation(w.space, id))!).toMatchObject({
+        sourceVersion: "6",
+        enabled: true,
+      });
+    });
+
+    it("never edited, but its skill is the owner's edit of the old one: updated, then switched off with a reason naming the skill", async () => {
+      await world(NOON, {
+        refreshSkills: () => Promise.resolve({ updated: [], edited: ["work-loop"] }),
+      });
+      const id = await oldCopy();
+      await w.restart();
+      const row = (await getAutomation(w.space, id))!;
+      expect([row.sourceVersion, row.enabled, row.disabledReason]).toEqual([
+        "6",
+        false,
+        editedSkillReason(["work-loop"]),
+      ]);
+      expect(row.disabledReason).toContain('"work-loop" is your edited copy');
     });
 
     it("edited by the owner: switched off with a reason that says what to do, its edits kept", async () => {

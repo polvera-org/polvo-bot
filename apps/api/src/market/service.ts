@@ -33,7 +33,7 @@ import {
 } from "./entries.js";
 import type { MarketCtx } from "./entries.js";
 import { agentSlugOf, liveEdges, rehashAgent, versionNewer } from "./hashes.js";
-import { bundledAgentInstaller, drawLeadLines, installAgent, installSkill, removeRecord } from "./install.js";
+import { bundledAgentInstaller, drawLeadLines, installAgent, installSkill, removeRecord, updateSkillFromSource } from "./install.js";
 import { MARKET_PLUGIN, coreSource, pluginListings, pluginSource } from "./sources.js";
 import type { Source } from "./sources.js";
 
@@ -93,6 +93,13 @@ export interface Market {
    * direct chat off. A second call for the same agent changes nothing.
    */
   makeMain(space: SpaceRef, agentId: string): Promise<void>;
+  /**
+   * For `createAutomations({ refreshSkills })` (#643): brings the installed copies of a bundled
+   * automation's skills up to their source, as Update does. An untouched copy with a newer version
+   * takes it (`updated`, by key); a copy the owner edited is left as it is (`edited`, by name). A
+   * skill not in the space, or already current, is skipped. A source not on in the space: nothing.
+   */
+  refreshSkills(space: SpaceRef, req: { pluginId: string; skills: string[] }): Promise<{ updated: string[]; edited: string[] }>;
   /** Whether a bundled record has a newer version in the catalog (or its plugin's bundle). */
   updateAvailable(kind: "agent" | "skill", row: { sourcePlugin: string | null; sourceKey: string | null; sourceVersion: string | null }): boolean;
 }
@@ -309,15 +316,7 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
             });
             copyId = copy.id;
           }
-          const hash = sourceHash("skill", e);
-          await tx.updateSkill(s.id, {
-            description: e.description,
-            body: e.body,
-            files: e.files ?? [],
-            sourceVersion: String(e.version),
-            sourceHash: hash,
-            contentHash: hash,
-          });
+          await updateSkillFromSource(tx, s.id, e);
           return;
         }
         const a = have.agents.get(key)!;
@@ -482,6 +481,26 @@ export function createMarket(deps: Pick<ApiDeps, "catalog" | "automations" | "ke
       });
     },
 
+    async refreshSkills(space, req) {
+      const src = sourcesOf(space).find((s) => s.plugin === req.pluginId);
+      const updated: string[] = [];
+      const edited: string[] = [];
+      if (!src) return { updated, edited };
+      await inAgentsTx(space, async (tx) => {
+        for (const key of req.skills) {
+          const e = src.skills.get(key);
+          const s = e ? await tx.findSkillBySource(src.plugin, key) : null;
+          if (!e || !s || !versionNewer(e.version, s.sourceVersion)) continue;
+          if (s.sourceHash !== s.contentHash) {
+            edited.push(s.name);
+            continue;
+          }
+          await updateSkillFromSource(tx, s.id, e);
+          updated.push(key);
+        }
+      });
+      return { updated, edited };
+    },
     updateAvailable(kind, row) {
       if (row.sourcePlugin === null || !row.sourceKey) return false;
       const src = row.sourcePlugin === MARKET_PLUGIN ? core : seen.get(row.sourcePlugin);

@@ -66,6 +66,8 @@ export type {
   InstanceView,
   KernelLike,
   RunDetail,
+  SkillRefreshRequest,
+  SkillRefreshResult,
   UpdatePreview,
 } from "./service/types.js";
 

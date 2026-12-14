@@ -1,7 +1,9 @@
 // The Work loop's turns over HTTP (work loop first run design 2.6): the push a routine's turn in
 // the owner's chat makes, which is quiet when it ends well only when its step says `notify: false`
 // (the Work loop's). The goals are the agent's to read (#643): no route serves them.
-import { getRun, getSession, listNodeRuns } from "@polvo/db";
+import { MAIN_AGENT_REF } from "@polvo/base";
+import { automationHash, editedSkillReason } from "@polvo/automations";
+import { createAutomation, deleteAutomation, getAutomation, getRun, getSession, getSkill, inAgentsTx, listAutomations, listNodeRuns } from "@polvo/db";
 import type { RunState } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { automationRunSchema, automationSchema } from "@polvo/shared";
@@ -108,5 +110,97 @@ describe.skipIf(!reachable)("work loop pushes", () => {
       const got = await routineTurn(config, fakeScripts.crash("the harness fell over"));
       expect(got?.notice.title).toBe("Lead couldn't finish");
     }
+  });
+
+  describe("an install upgraded from before the read steps (#643)", () => {
+    const SKILL = "core/work-loop";
+    const OLD_BODY = "# Run the work loop\n\nCall `work_status`. With no `work_status` among your tools, Can lead is off: say so and stop.";
+    const v5 = {
+      nodes: [
+        { id: "when", type: "core.schedule", config: { at: "every 1h" }, position: { x: 0, y: 0 } },
+        { id: "status", type: "core.call_tool", config: { tool: "work_status", input: { dailyChildCap: 8, requireGoals: true } }, position: { x: 0, y: 0 } },
+        { id: "go", type: "core.branch", config: { left: "{{nodes.status.output.go}}", op: "eq", right: "true" }, position: { x: 0, y: 0 } },
+        { id: "loop", type: "core.prompt_agent", config: { agentId: MAIN_AGENT_REF, thread: "agent", prompt: "Work loop. {{nodes.status.output.why}}" }, position: { x: 0, y: 0 } },
+      ],
+      edges: [
+        { id: "e1", source: "when", target: "status" },
+        { id: "e2", source: "status", target: "go" },
+        { id: "e3", source: "go", target: "loop", sourcePort: "true" },
+      ],
+    };
+
+    /** The v9 skill as the old release installed it; `edited`: the owner changed its text since. */
+    async function oldSkill(edited: boolean): Promise<string> {
+      const ref = await w.spaceRef(space);
+      return inAgentsTx(ref, async (tx) => {
+        const fields = {
+          description: "Run the work loop.",
+          body: OLD_BODY,
+          files: [],
+          sourceVersion: "9",
+          sourceHash: "hash-of-v9",
+          contentHash: edited ? "hash-of-the-owners-text" : "hash-of-v9",
+        };
+        const have = await tx.findSkillBySource("bundles", SKILL);
+        if (have) {
+          await tx.updateSkill(have.id, fields);
+          return have.id;
+        }
+        return (await tx.createSkill({ name: "work-loop", sourcePlugin: "bundles", sourceKey: SKILL, ...fields })).id;
+      });
+    }
+
+    /** The Work loop v5 as installed then, never edited, switched on. */
+    async function oldLoop(): Promise<string> {
+      const ref = await w.spaceRef(space);
+      // One copy per source in a space: the previous case's copy goes first.
+      for (const a of await listAutomations(ref))
+        if (a.sourceKey === "core/hourly-work-loop") await deleteAutomation(ref, a.id);
+      const name = "Work loop";
+      const hash = automationHash({ name, description: "", graph: v5 });
+      const row = await createAutomation(ref, {
+        name,
+        description: "",
+        enabled: true,
+        graph: v5,
+        triggerType: "core.schedule",
+        sourcePlugin: "bundles",
+        sourceKey: "core/hourly-work-loop",
+        sourceVersion: "5",
+        sourceHash: hash,
+        contentHash: hash,
+        updatedBy: null,
+        enabledBy: null,
+      });
+      return row.id;
+    }
+
+    const latest = () => w.deps.catalog.bundle.skills.find((x) => x.key === SKILL)!;
+
+    it("an untouched v9 skill comes up to date with the routine, so the loop never runs under the old one", async () => {
+      const skillId = await oldSkill(false);
+      const loopId = await oldLoop();
+      const ref = await w.spaceRef(space);
+      await w.automations.openSpace(ref);
+      const skill = (await getSkill(ref, skillId))!;
+      expect(skill.sourceVersion).toBe(String(latest().version));
+      expect(Number(skill.sourceVersion)).toBeGreaterThanOrEqual(10);
+      expect(skill.body).toBe(latest().body);
+      expect(skill.body).not.toContain("work_status");
+      expect(skill.contentHash).toBe(skill.sourceHash);
+      const loop = (await getAutomation(ref, loopId))!;
+      expect([loop.sourceVersion, loop.enabled]).toEqual(["6", true]);
+    });
+
+    it("a v9 skill the owner edited is kept, and the updated routine is switched off with a reason naming it", async () => {
+      const skillId = await oldSkill(true);
+      const loopId = await oldLoop();
+      const ref = await w.spaceRef(space);
+      await w.automations.openSpace(ref);
+      const skill = (await getSkill(ref, skillId))!;
+      expect([skill.sourceVersion, skill.body]).toEqual(["9", OLD_BODY]);
+      const loop = (await getAutomation(ref, loopId))!;
+      expect([loop.sourceVersion, loop.enabled, loop.disabledReason]).toEqual(["6", false, editedSkillReason([skill.name])]);
+    });
   });
 });

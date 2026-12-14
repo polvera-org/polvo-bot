@@ -252,6 +252,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     kernel: () => kernel,
     log: klog,
     bundleDeps: (space, req) => market.bundleDeps(space, req),
+    refreshSkills: (space, req) => market.refreshSkills(space, req),
   });
   kernel = createKernel({
     store: dbPluginStore,

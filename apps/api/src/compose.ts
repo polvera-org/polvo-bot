@@ -384,6 +384,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
     kernel: () => kernel,
     log: log.child({ area: "automations" }),
     bundleDeps: async (space, req) => installPluginBundleDeps(kernel, space, req, await market.bundleDeps(space, req)),
+    refreshSkills: (space, req) => market.refreshSkills(space, req),
     ...opts.automations,
   });
   kernel = createKernel({
