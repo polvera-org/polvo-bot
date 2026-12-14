@@ -729,7 +729,11 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
   // ── A finding that needs a person (#542) ───────────────────────────────────────────────────
 
   /** The standard rubric asks no thread: a needs-a-person finding stops the review as `escalated`. */
-  const stoppedOnPerson = () => review(sha("a"), v2([ask()]), { rubric: "standard" });
+  const v1 = (findings: unknown[]) => v2(findings).replace('"version":2', '"version":1');
+  const stoppedOnPerson = () => {
+    const { question: _q, options: _o, recommended: _r, ...v1Finding } = ask();
+    return review(sha("a"), v1([v1Finding]), { rubric: "standard" });
+  };
 
   it("#542: a review that stopped on a finding for a person is its own entry, not the loop's \"nothing to do\"", async () => {
     await setup({ own: false });
