@@ -19,6 +19,8 @@ import {
   createScheduleHub,
   evaluateBranch,
   extrasOf,
+  localClock,
+  type WorkReads,
 } from "../src/index.js";
 import { busyChat } from "./support/busy.js";
 import { lookupOf, lookupTool, publishTool } from "./support/env.js";
@@ -26,20 +28,38 @@ import { createClock } from "./support/world.js";
 
 const clock = createClock("2031-03-03T07:59:00.000Z");
 const hub = createScheduleHub({ now: clock.now, log: createMemoryLogger() });
+/** What the read steps read: set per test, asked with the space and the instant they passed. */
+const reads = {
+  runs: { started: 0, queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, capped: 0, timedOut: 0, childrenStarted: 0 },
+  working: { runsActive: 0, runsQueued: 0, agents: [] as string[], childrenWorking: 0, childrenStuck: 0 },
+  waiting: 0,
+  since: [] as Date[],
+};
+const fakeReads: WorkReads = {
+  runsSince: (_space, since) => {
+    reads.since.push(since);
+    return Promise.resolve({ ...reads.runs });
+  },
+  agentsWorking: () => Promise.resolve({ ...reads.working }),
+  waitingOnOwner: () => Promise.resolve(reads.waiting),
+};
 const nodes = new Map(
-  createCoreNodes({ hub, now: clock.now }).map((n) => [n.type, n as NodeType]),
+  createCoreNodes({ hub, now: clock.now, reads: fakeReads }).map((n) => [n.type, n as NodeType]),
 );
 const get = (type: string): NodeType => nodes.get(type)!;
 const by = { userId: "owner", via: "app" as const };
 
 describe("conformance", () => {
-  it("there are exactly the seven core node types", () => {
+  it("there are exactly the ten core node types", () => {
     expect([...nodes.keys()].sort()).toEqual([...CORE_NODE_TYPES].sort());
     expect([...nodes.keys()].sort()).toEqual([
       "core.branch",
       "core.call_tool",
       "core.manual",
       "core.prompt_agent",
+      "core.read_agent_runs",
+      "core.read_agents_working",
+      "core.read_waiting_on_owner",
       "core.schedule",
       "core.send_message",
       "core.wait_approval",
@@ -161,6 +181,71 @@ describe("conformance", () => {
     }),
     it,
   );
+  for (const type of ["core.read_agent_runs", "core.read_agents_working", "core.read_waiting_on_owner"])
+    registerConformance(
+      nodeConformance(get(type), { pluginId: "core", config: {}, invalidConfig: { tool: "x" } }),
+      it,
+    );
+});
+
+describe("the read steps (#643)", () => {
+  const run = (type: string, space = testSpace()) =>
+    get(type).run!(createNodeRunContext({}, { space }));
+
+  it("Agent runs today counts from the space's local midnight and gives its date and hour", async () => {
+    reads.runs = { ...reads.runs, started: 4, running: 1, succeeded: 2, failed: 1, childrenStarted: 3 };
+    reads.since = [];
+    clock.set("2031-03-03T07:59:00.000Z");
+    // 07:59 UTC is 04:59 in Maceió (UTC-3), still 2031-03-03; its midnight is 03:00 UTC.
+    const out = await run("core.read_agent_runs", testSpace({ timezone: "America/Maceio" }));
+    expect(reads.since).toEqual([new Date("2031-03-03T03:00:00.000Z")]);
+    expect(out).toMatchObject({
+      status: "succeeded",
+      output: { localDate: "2031-03-03", localHour: 4, started: 4, running: 1, failed: 1, childrenStarted: 3 },
+      summary: "4 runs today, 3 children started.",
+    });
+  });
+
+  it("Agents working now is idle only with no run going or queued and no child at work", async () => {
+    reads.working = { runsActive: 0, runsQueued: 0, agents: [], childrenWorking: 0, childrenStuck: 2 };
+    expect(await run("core.read_agents_working")).toMatchObject({
+      status: "succeeded",
+      output: { idle: true, childrenStuck: 2, agents: [] },
+      summary: "Nobody is working.",
+    });
+    for (const busy of [{ runsActive: 1 }, { runsQueued: 1 }, { childrenWorking: 1 }]) {
+      reads.working = { runsActive: 0, runsQueued: 0, agents: ["Ori"], childrenWorking: 0, childrenStuck: 0, ...busy };
+      expect(await run("core.read_agents_working")).toMatchObject({ output: { idle: false, agents: ["Ori"] } });
+    }
+    reads.working = { runsActive: 2, runsQueued: 1, agents: ["Ori"], childrenWorking: 1, childrenStuck: 0 };
+    expect(await run("core.read_agents_working")).toMatchObject({
+      summary: "2 runs going, 1 run waiting for a slot, 1 child working.",
+    });
+  });
+
+  it("Waiting on you counts what waits on the owner", async () => {
+    reads.waiting = 1;
+    expect(await run("core.read_waiting_on_owner")).toMatchObject({
+      status: "succeeded",
+      output: { count: 1 },
+      summary: "1 thing waits on you.",
+    });
+  });
+
+  it("they cost nothing, are safe to repeat, retry twice and sit with the logic steps", () => {
+    for (const type of ["core.read_agent_runs", "core.read_agents_working", "core.read_waiting_on_owner"]) {
+      const x = extrasOf(get(type));
+      expect([x.paid?.({}, lookupOf()), x.repeatable?.({}, lookupOf()), x.category]).toEqual([false, true, "logic"]);
+      expect(x.policyFor?.({}, lookupOf())).toEqual({ retries: 2 });
+    }
+  });
+
+  it("localClock reads the wall clock of the time zone, across midnight", () => {
+    const at = new Date("2031-03-04T02:30:00.000Z");
+    expect(localClock(at, "UTC")).toEqual({ localDate: "2031-03-04", localHour: 2 });
+    expect(localClock(at, "America/Maceio")).toEqual({ localDate: "2031-03-03", localHour: 23 });
+    expect(localClock(at, "Asia/Tokyo")).toEqual({ localDate: "2031-03-04", localHour: 11 });
+  });
 });
 
 describe("core.branch", () => {

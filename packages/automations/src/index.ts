@@ -60,13 +60,16 @@ export {
   NO_MAIN_AGENT,
   PICKED_CHAT_OF_FORMER_MAIN,
   createCoreNodes,
+  dbWorkReads,
   evaluateBranch,
   extrasOf,
+  localClock,
   type BranchOp,
   type FieldProblem,
   type NodeExtras,
   type NodeWithExtras,
   type SpaceLookup,
+  type WorkReads,
 } from "./nodes/index.js";
 
 // The editor's catalog.

@@ -215,6 +215,9 @@ describe.skipIf(!available)("automations service", () => {
       "core.branch",
       "core.call_tool",
       "core.prompt_agent",
+      "core.read_agent_runs",
+      "core.read_agents_working",
+      "core.read_waiting_on_owner",
       "core.send_message",
       "core.wait_approval",
     ]);
