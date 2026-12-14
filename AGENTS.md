@@ -192,7 +192,6 @@ The look is direction A; [packages/ui/DESIGN-A.md](packages/ui/DESIGN-A.md) is t
 | `apps/web` (the app) | 4410 |
 | `apps/api` | 4420 |
 | MCP tool proxy, loopback only | 4421 |
-| Published pages and previews | 4430 |
 | Voice listener for ElevenLabs, only when `POLVO_VOICE_URL` is set | 4440 |
 
 The development stack's Postgres runs in Docker on `127.0.0.1:5440`. [docs/dev.md](docs/dev.md)

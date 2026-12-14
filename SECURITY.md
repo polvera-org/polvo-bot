@@ -52,8 +52,6 @@ We especially want to hear about:
   twice.
 - **The tool proxy.** Calling a tool a run was not granted, using another run's token, or reaching
   the proxy from outside the machine.
-- **Pages.** A built page that reaches the app's cookies, storage or API; a file that gets past
-  deploy validation; a preview or live link that exposes more than its own page.
 - **Prompt injection with a real effect.** Content from the web, a file or a message that makes an
   agent leak a secret or take an outward action without approval. Injection that only changes what
   an agent *says* is expected behaviour of language models and is not a vulnerability by itself.

@@ -303,8 +303,7 @@ were granted it.
 4. **Register it.**
    - In a plugin: `ctx.register.tool(tool)` inside `enable`.
    - As part of the host: a `HostContribution` in the list given to `createKernel({ host })` in
-     `apps/api/src/compose.ts`. Copy `webToolsHost` in `packages/web-tools/src/host.ts` or
-     `pagesHost` in `packages/pages/src/host.ts`.
+     `apps/api/src/compose.ts`. Copy `webToolsHost` in `packages/web-tools/src/host.ts`.
 5. **Grant it.** A run is offered only the tools its agent was given, in the agent editor or in a
    bundled agent's `tools` list. A tool marked `everyAgent: true` is granted to every run. It
    must be a `read` tool with no credential slots (`defineTool` refuses anything else). Only the

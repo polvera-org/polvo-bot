@@ -86,8 +86,6 @@ path has been run against test stubs far more than against real machines:
   review, commit, discard, or turn the result into a pull request.
 - **Pick your team.** Add ready-made agents, skills and automations from the Market, or write
   your own. [docs/market.md](docs/market.md)
-- **Build pages.** Agents build small websites. You get a private preview first.
-  [docs/pages.md](docs/pages.md)
 - **Automate.** Routines run on a schedule or when you start them.
 - **Set limits.** A spending limit for each agent and for the space. Agents stop at the limit.
 - **Review pull requests.** A bot account reviews and fixes pull requests on GitHub.
@@ -109,7 +107,6 @@ flowchart LR
     api["API and web app"] --> engine["Engine<br/>runs, approvals, budgets"]
     engine --> db[("SQLite")]
     engine --> memory[("Agent memory<br/>git repository")]
-    api --> pages["Pages<br/>own address"]
     proxy["Tool proxy"] --> engine
   end
   engine -- "starts a process" --> harness
@@ -122,7 +119,7 @@ flowchart LR
 
 Polvo does not run the agent loop. It starts the coding agent's CLI as a child process, gives it
 a prompt, a folder and a short list of tools, and records what it does. Everything around that
-process is Polvo's job: chats, approvals, budgets, secrets, automations and pages. The one
+process is Polvo's job: chats, approvals, budgets, secrets and automations. The one
 exception is a voice call, where a small fast model speaks for the agent and hands real work to
 its harness.
 
@@ -179,8 +176,6 @@ flowchart TB
 - **Keys stay out of reach.** Saved keys and logins are encrypted with AES-256-GCM under a key
   for each space. Known secrets are masked before an event is stored or streamed.
 - **Approvals fail closed.** No answer in time means no.
-- **Pages have an address of their own**, so a page's scripts cannot reach your session or the
-  app.
 - **The install is pinned.** `install.sh` checks every file it downloads against checksums it
   carries and pulls the image by digest. With the GitHub CLI it also checks the release's
   signature.

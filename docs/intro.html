@@ -148,7 +148,7 @@
     <p class="note">Status (from the project README): this is early software. It has been run and accepted on one developer’s Mac. Linux and Windows are untested. Claude Code is the tested harness path; Cursor support is written but has not been run through a real prompt.</p>
 
     <h2 id="fit">2. How the pieces fit</h2>
-    <p>One Node process hosts the API, the engine, automations and pages. The harness CLIs are separate processes that process starts and stops.</p>
+    <p>One Node process hosts the API, the engine and automations. The harness CLIs are separate processes that process starts and stops.</p>
 
     <div class="flow">
       <strong>A message becomes a run</strong>
@@ -167,7 +167,7 @@
                               ↑
                          tool proxy (MCP)
                               ↓
-                    tools, pages, plugins, DB</code></pre>
+                    tools, plugins, DB</code></pre>
 
     <h2 id="layout">3. How the repo is organized</h2>
     <p>This is a <strong>pnpm workspace</strong> monorepo. Apps live under <code>apps/</code>. Shared libraries live under <code>packages/</code>. Optional plugins live under <code>packages/plugins/</code>.</p>
@@ -207,8 +207,6 @@
         <tr><td><code>packages/db</code></td><td>Drizzle schemas, migrations, Postgres pool, typed repositories. One schema per space.</td></tr>
         <tr><td><code>packages/workspaces</code></td><td>Git mirrors, per-session checkouts, scratch folders, agent memory, attachments.</td></tr>
         <tr><td><code>packages/automations</code></td><td>Automation graphs: validation, runner, triggers, schedules.</td></tr>
-        <tr><td><code>packages/pages</code></td><td>Static pages agents build: validate, preview, publish, sandboxed listener.</td></tr>
-        <tr><td><code>packages/site-kit</code></td><td>Page template and <code>polvo-site</code> CLI agents use to build a page.</td></tr>
         <tr><td><code>packages/web-tools</code></td><td><code>search_web</code> and <code>ask_web</code>.</td></tr>
         <tr><td><code>packages/router</code></td><td>Picks harness/model for a first prompt; drafting helpers via OpenRouter.</td></tr>
         <tr><td><code>packages/bundles</code></td><td>Market catalog data: ready-made agents, skills, automations.</td></tr>
@@ -281,7 +279,6 @@ pnpm dev:stack</code></pre>
         <tr><td>4410</td><td>The app (<code>apps/web</code>) — open this</td></tr>
         <tr><td>4420</td><td>API</td></tr>
         <tr><td>4421</td><td>MCP tool proxy (loopback)</td></tr>
-        <tr><td>4430</td><td>Published pages and previews</td></tr>
         <tr><td>4440</td><td>Voice listener for ElevenLabs, only while <code>POLVO_VOICE_URL</code> is set</td></tr>
         <tr><td>5440</td><td>Postgres in Docker (<code>127.0.0.1</code>)</td></tr>
       </tbody>

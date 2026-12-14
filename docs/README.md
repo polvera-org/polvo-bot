@@ -12,7 +12,6 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [First run](onboarding.md) | Setup: your account, your main agent, its team, your first space |
 | [Web tools](web-tools.md) | `search_web` and `ask_web`: keys, costs, limits, the accepted risk |
 | [Memory and the sandbox](memory-and-sandbox.md) | Where an agent's memory lives, `MEMORY.md` and the space's shared folder, what each harness may do there, the memory line under a turn and its undo |
-| [Pages](pages.md) | How agents build small websites: build, private preview, publish with your OK |
 | [The Market](market.md) | Ready-made agents, skills and automations, and how updates keep your names and looks |
 | [Leads and children](orchestration.md) | A lead agent that runs children in parallel: the tools, reports, merge limits and the Review page (what waits, Under way, your rhythm), the check command, run slots, test databases, many chats per agent, Slack threads, children with no folder, commit and pull request text, the Home (`/office`) page |
 | [GitHub](github.md) | Pull-request reviews, automated fixes, CI fixes and base sync by a bot account: the token, repos, Auto review and Auto fix, limits, pause, escalations, what it never does, the safety rules |
@@ -25,7 +24,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Setup, branches and commits, tests, the pull request checklist, the CLA, proposing a plugin or a bundle entry |
-| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, pages, voice calls, plugins, the data model |
+| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, voice calls, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, reach a plugin from an API route, an automation step, a bundled agent or skill, an MCP tool |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
@@ -64,8 +63,6 @@ The detail of each part lives next to its code.
 | Database | [packages/db](../packages/db/README.md) |
 | Git checkouts, memory, attachments | [packages/workspaces](../packages/workspaces/README.md) |
 | Automations | [packages/automations](../packages/automations/README.md) |
-| Pages | [packages/pages](../packages/pages/README.md) |
-| The page builder agents use | [packages/site-kit](../packages/site-kit/README.md) |
 | Web tools | [packages/web-tools](../packages/web-tools/README.md) |
 | Router and writing helpers | [packages/router](../packages/router/README.md) |
 | The catalog | [packages/bundles](../packages/bundles/README.md) |
