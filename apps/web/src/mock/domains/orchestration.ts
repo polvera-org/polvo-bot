@@ -283,7 +283,7 @@ function approvalEntries(ctx: MockContext): QueueEntryDto[] {
     });
 }
 
-/** A review item: `merge` (a child's merge past a limit) or `pr_tick` (a pull request to tick off). */
+/** A review item: `merge` (a child's merge past a limit) or `pr_tick` (an open pull request, under way). */
 function reviewEntry(ctx: MockContext, v: ReviewItemDto): QueueEntryDto {
   const base = {
     sourceId: v.id,
@@ -305,14 +305,15 @@ function reviewEntry(ctx: MockContext, v: ReviewItemDto): QueueEntryDto {
       id: `pr_tick:${v.id}`,
       kind: "pr_tick",
       title: `Pull request for ${v.child.title}`,
-      asks: "Done closes the child once its pull request is merged or closed on GitHub.",
+      asks: "It closes by itself once its pull request is merged on GitHub. Done closes it now.",
       details: [
         ...detail("Pull request", v.prUrl),
         ...detail("Folder", v.workspaceName),
         ...detail("Branch", v.child.branch),
       ],
       actions: v.state === "open" ? ["done", "open"] : [],
-      state: v.state === "open" ? "waiting" : "in_progress",
+      // As the server: it waits for a merge on GitHub, not on the owner (#499).
+      state: "in_progress",
     };
   const approved = v.state === "approved";
   const limits = orchestrationLimits(ctx);

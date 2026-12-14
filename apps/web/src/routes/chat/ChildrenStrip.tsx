@@ -36,9 +36,11 @@ import {
   diffWords,
   filesWords,
   mergeOutcomeWords,
+  needsYou,
   openChildren,
   proposalStatus,
   refusalWords,
+  showsBranchFacts,
 } from "../../lib/children";
 import { formatCost } from "./run";
 
@@ -46,10 +48,9 @@ import "./children.css";
 
 export { childrenSummary };
 
+/** The face by state; "needs you" only for a real decision (`needsYou`, #499). */
 const FACE: Partial<Record<Child["state"], AgentAvatarState>> = {
   running: "working",
-  waiting: "needs-you",
-  in_review: "needs-you",
   conflicts: "failed",
   failed: "failed",
   reported: "done",
@@ -85,6 +86,16 @@ function ChildLinks({ child }: { child: Child }) {
   );
 }
 
+/** What closing a child does, for its dialog. */
+function closeWords(child: Child, report: boolean): string {
+  if (report || child.kind === "scratch")
+    return "Its chat is archived and its copy removed. You can still read its report.";
+  const kept = `Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`;
+  // Closing a row with a pull request out leaves the pull request alone (#499).
+  const pr = child.prUrl ? " Its pull request stays as it is on GitHub." : "";
+  return `Its chat is archived and its copy removed. ${kept}${pr}`;
+}
+
 function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null }) {
   const look = useAgentLook()(child.agentId);
   const navigate = useNavigate();
@@ -102,6 +113,9 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
       : childStatus(child.state, { queueAhead: child.queueAhead, reviewItemId: child.reviewItemId });
   // Its state only mirrors its pull request (in review, open): the proposal's pill says it once.
   const mirrored = proposed !== null && (child.state === "in_review" || child.state === "pr_open");
+  const face = needsYou(child, proposal) ? "needs-you" : (FACE[child.state] ?? "idle");
+  // Behind and checks are about a branch still going somewhere: not after its pull request ended.
+  const branchFacts = showsBranchFacts(proposal);
   const checks =
     child.checks === "passed"
       ? "Checks passed"
@@ -143,7 +157,7 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
       data-state={child.state}
       aria-label={`${child.title}, ${look.name}, ${mirrored && proposed ? `pull request: ${proposed.label}` : status.label}`}
     >
-      <AgentAvatar seed={look.seed} size={32} state={FACE[child.state] ?? "idle"} />
+      <AgentAvatar seed={look.seed} size={32} state={face} />
       <div className="child-row__main">
         <span className="child-row__title">
           <span className="child-row__name">{child.title}</span>
@@ -156,10 +170,10 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
               {filesWords(child.files)} · {diffWords(child.additions, child.deletions)}
             </span>
           ) : null}
-          {child.behind > 0 ? (
+          {branchFacts && child.behind > 0 ? (
             <span className="child-row__fact--warn">{child.behind} behind</span>
           ) : null}
-          {child.kind === "scratch" || next.report ? null : (
+          {child.kind === "scratch" || next.report || !branchFacts ? null : (
             <span className={child.checks === "failed" ? "child-row__fact--warn" : undefined}>
               {checks}
               {child.checksStale ? " (older commit)" : ""}
@@ -237,11 +251,7 @@ function ChildRow({ child, proposal }: { child: Child; proposal: Proposal | null
         onConfirm={close}
         loading={stop.isPending}
         title={`Close ${child.title}?`}
-        description={
-          next.report || child.kind === "scratch"
-            ? "Its chat is archived and its copy removed. You can still read its report."
-            : `Its chat is archived and its copy removed. Nothing is merged: its work stays on ${child.branch ?? "its branch"}.`
-        }
+        description={closeWords(child, next.report)}
         confirmLabel="Close it"
         tone="danger"
       />
@@ -331,13 +341,13 @@ function StripBody({
         variant="ghost"
         className="children-strip__summary"
         leadingIcon={<Icon icon={TreeStructureIcon} size={18} />}
-        aria-label={childrenLabel(list)}
+        aria-label={childrenLabel(list, proposalOf)}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="children-strip__words">
-          {childrenGroups(list).map((g) => (
+          {childrenGroups(list, proposalOf).map((g) => (
             <GroupFaces key={g.words} group={g} />
           ))}
         </span>

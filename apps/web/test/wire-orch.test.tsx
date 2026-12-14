@@ -1,5 +1,6 @@
 import {
   childSchema,
+  proposalSchema,
   queueEntrySchema,
   reviewItemSchema,
   workspaceSchema,
@@ -527,7 +528,7 @@ describe("the children strip on the real API", () => {
     ]);
     mount(<ChildrenStrip threadId={LEAD_CHAT} />);
     const { row } = await openStrip(
-      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 with a pull request open",
+      "4 helpers: 1 working, 1 waiting for you, 1 finished, 1 waiting for a merge",
     );
     expect(within(row("Task 2")).queryByRole("link", { name: "Pull request" })).toBeNull();
     expect(within(row("Task 4")).getByRole("link", { name: "Pull request" })).toHaveAttribute(
@@ -535,6 +536,103 @@ describe("the children strip on the real API", () => {
       "https://github.com/o/r/pull/4",
     );
     expect(document.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+
+  it("an open pull request waits for a merge, not for you, and its row can be closed (#499)", async () => {
+    const { calls, set } = stripApi((c) =>
+      c.path.endsWith("/stop")
+        ? { body: kid(4, { kind: "independent", state: "stopped", closed: true }) }
+        : undefined,
+    );
+    set([
+      kid(4, {
+        kind: "independent",
+        state: "pr_open",
+        prUrl: "https://github.com/o/r/pull/4",
+        reviewItemId: id(204),
+      }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const { u, row } = await openStrip("1 helper waiting for a merge");
+    expect(row("Task 4")).toHaveAccessibleName(/Waiting for a merge$/);
+    expect(within(row("Task 4")).getByTestId("child-next")).toHaveTextContent(
+      "Its pull request waits for a merge on GitHub. It closes by itself once merged.",
+    );
+    await u.click(within(row("Task 4")).getByRole("button", { name: "Close" }));
+    const dialog = await screen.findByRole("dialog", { name: "Close Task 4?" });
+    expect(dialog).toHaveTextContent("Its pull request stays as it is on GitHub.");
+    await u.click(within(dialog).getByRole("button", { name: "Close it" }));
+    await waitFor(() =>
+      expect(posts(calls)).toEqual([
+        expect.objectContaining({ path: `/api/children/${id(4)}/stop`, body: { discard: true } }),
+      ]),
+    );
+  });
+
+  it("a merged pull request is finished: no behind, no checks, and Close (#499)", async () => {
+    const merged = proposalSchema.parse({
+      id: id(304),
+      leadThreadId: LEAD_CHAT,
+      source: { threadId: id(104), title: "Task 4", agentId: HELPER, agentName: "Bram" },
+      childId: id(4),
+      parentId: null,
+      workspaceId: WS,
+      workspaceName: "book",
+      branch: "agent/task-4",
+      remoteBranch: "polvo/task-4",
+      baseKind: "folder",
+      baseBranch: "main",
+      tipSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      title: "Task 4",
+      body: "What it does.",
+      textVersion: "v1",
+      files: 3,
+      lines: 42,
+      reasons: [],
+      draft: false,
+      state: "merged",
+      proposedBy: "agent",
+      textBy: "agent",
+      unpushed: false,
+      remoteAhead: false,
+      prUrl: "https://github.com/o/r/pull/4",
+      prNumber: 4,
+      error: null,
+      note: null,
+      createdAt: at(30),
+      updatedAt: at(1),
+      decidedAt: at(20),
+    });
+    const { set } = stripApi((c) =>
+      c.path === `/api/threads/${LEAD_CHAT}/proposals` ? { body: { items: [merged] } } : undefined,
+    );
+    set([
+      kid(4, {
+        kind: "independent",
+        state: "pr_open",
+        prUrl: "https://github.com/o/r/pull/4",
+        reviewItemId: id(204),
+        behind: 2,
+        checks: "not_run",
+      }),
+    ]);
+    mount(<ChildrenStrip threadId={LEAD_CHAT} />);
+    const strip = await screen.findByTestId("children-strip");
+    await waitFor(() =>
+      expect(within(strip).getByRole("button", { expanded: false })).toHaveAccessibleName(
+        says("1 helper finished"),
+      ),
+    );
+    await user().click(within(strip).getByRole("button", { expanded: false }));
+    const row = within(strip).getByTestId("child-row");
+    expect(await within(row).findByTestId("child-proposal")).toHaveTextContent("Pull request: Merged");
+    expect(row).not.toHaveTextContent("behind");
+    expect(row).not.toHaveTextContent("No checks yet");
+    expect(within(row).getByTestId("child-next")).toHaveTextContent(
+      "Its pull request is merged. It closes by itself.",
+    );
+    expect(within(row).getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 
   it("stop posts discard false and says so", async () => {
