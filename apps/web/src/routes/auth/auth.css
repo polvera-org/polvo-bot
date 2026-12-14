@@ -92,19 +92,19 @@
 /* The question: printed big on the page, no box. A heading, not a control: no focus ring. */
 .auth-title {
   margin: 0;
-  font-family: var(--polvo-font-display);
+  font-family: var(--polvo-font-heading);
   font-size: clamp(1.875rem, 7.4vw, 2.5rem);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: 1.05;
-  letter-spacing: -0.03em;
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
   text-wrap: balance;
   overflow-wrap: anywhere;
   outline: none;
 }
 .auth-host[data-size="hero"] .auth-title {
   font-size: clamp(2.5rem, 11.5vw, 3.75rem);
-  line-height: 1;
-  letter-spacing: -0.04em;
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .auth-title__line {
   display: block;
@@ -314,7 +314,8 @@
 .auth-time {
   margin: calc(-1 * var(--polvo-space-3)) 0 0;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -433,7 +434,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .auth-choice:has(.auth-choice__input:focus-visible) {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
 .auth-choice__input {
@@ -457,9 +458,11 @@
   min-width: 0;
 }
 .auth-choice__label {
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .auth-choice__description {
   font-size: var(--polvo-text-sm);
@@ -507,8 +510,10 @@
   min-width: 0;
 }
 .auth-says__name {
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
   overflow-wrap: anywhere;
 }
 /* A new voice arrives like a new message. */
@@ -571,6 +576,6 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .auth-look:has(.auth-choice__input:focus-visible) {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
