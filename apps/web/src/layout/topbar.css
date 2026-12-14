@@ -19,7 +19,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--polvo-space-1);
 }
 .shell-bar__gap {
   flex: 1 1 0;

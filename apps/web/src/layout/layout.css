@@ -330,6 +330,28 @@ a.link {
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 
+/* Icon buttons in the two bars (44px of room under the hairline): the kit's small box (34px), so
+   there are 5px above and below, a 1px ring offset keeps the 2px ring clear of the edges, and
+   the touch target stays 44px tall through a pseudo-element. */
+.shell__bar,
+.roster__bar {
+  --polvo-focus-offset: 1px;
+}
+:is(.shell__bar, .roster__bar) .polvo-icon-button {
+  position: relative;
+  width: var(--polvo-control-h-sm);
+  height: var(--polvo-control-h-sm);
+}
+:is(.shell__bar, .roster__bar) .polvo-icon-button::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+:is(.shell__bar, .roster__bar) .polvo-icon-button .polvo-button__icon > svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* ---- jump sheet ---- */
 
 .jump__search {
