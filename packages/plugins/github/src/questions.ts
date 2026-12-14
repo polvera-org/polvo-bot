@@ -29,7 +29,6 @@ import {
   type GithubAnswerer,
   type GithubFinding,
   type GithubFindings,
-  type GithubFixNodeConfig,
 } from "@polvo/shared";
 
 import type { GhPrFile, GhThread } from "./api.js";
@@ -38,7 +37,6 @@ import { NEEDS_HUMAN_LABEL } from "./labels.js";
 import { buildQuestion, diffIndex, questionMarker, toGithubMarkdown } from "./markdown.js";
 import { unreadableAs } from "./reads.js";
 import { botIdOrNull, botUserId, redactorOf, withApi, type Scope } from "./scope.js";
-import { nextMidnight } from "./store.js";
 
 /** The label on a PR while any of the bot's questions on it is open. */
 export const QUESTION_LABEL = NEEDS_HUMAN_LABEL;
@@ -292,70 +290,6 @@ export async function dueAnswers(
   return { questionIds, reviewId: latest.reviewRunId, key: `${pr.fullName}#${pr.number}@answers:${hash}`, firings, fired };
 }
 
-/** A question the owner answered, with the finding it asks about and the head it was asked on. */
-export interface AnsweredFinding {
-  question: GhQuestion;
-  finding: GithubFinding;
-  /** The head the question's review read. */
-  askedOn: string;
-  comments: AnswerComment[];
-}
-
-/**
- * The questions of `ids` on this PR, in `states`, with their findings and answers, oldest first.
- * A question of another PR, or whose finding is not a question, is left out.
- */
-export async function answeredFindings(
-  s: Scope,
-  pr: { fullName: string; prNumber: number },
-  ids: string[],
-  states: string[],
-): Promise<AnsweredFinding[]> {
-  const questions = (await getGhQuestions(s.space, ids)).filter(
-    (q) => q.fullName === pr.fullName && q.prNumber === pr.prNumber && states.includes(q.state),
-  );
-  const reviews = new Map<string, GhRun | null>();
-  const out: AnsweredFinding[] = [];
-  for (const q of questions) {
-    if (!reviews.has(q.reviewRunId)) reviews.set(q.reviewRunId, await getGhRun(s.space, q.reviewRunId));
-    const review = reviews.get(q.reviewRunId);
-    const parsed = githubFindingsSchema.safeParse(review?.findings);
-    const finding = parsed.success ? parsed.data.findings[q.findingIndex] : undefined;
-    if (!review || !finding || finding.severity !== "needs_human") continue;
-    out.push({ question: q, finding, askedOn: review.headSha, comments: answerComments(q.answer) });
-  }
-  return out;
-}
-
-/** The fix config's answered questions on this review's PR; none for any other scope. */
-export const answersFor = (
-  s: Scope,
-  cfg: Pick<GithubFixNodeConfig, "findings" | "questionIds">,
-  review: Pick<GhRun, "fullName" | "prNumber">,
-  states: string[],
-): Promise<AnsweredFinding[]> =>
-  cfg.findings === "answered" ? answeredFindings(s, review, cfg.questionIds ?? [], states) : Promise.resolve([]);
-
-/**
- * The answered questions of a fix round, once the round ended (`row` is its terminal ledger row):
- *
- * - delivered (a stacked PR, a draft, or a commit landed on the branch): `fixed`;
- * - failed or skipped after the round was taken (the run broke, the push failed, the PR moved):
- *   asked again, so the next poll reads the resolved thread, records the answer anew and fires it
- *   in a new round, bounded by `fixPrsPerPr` and the daily cap;
- * - escalated without delivery (refused, the Fixer changed nothing): left `answered`, not fired
- *   again by itself; the run says why.
- *
- * A round refused before it was taken is `deferAnswers`'s.
- */
-export async function settleAnswers(s: Scope, row: Pick<GhRun, "state" | "delivered" | "fullName" | "prNumber">, ids: string[]): Promise<void> {
-  if (!ids.length) return;
-  const to = row.delivered ? "fixed" : row.state === "failed" || row.state === "skipped" ? "asked" : null;
-  if (!to) return;
-  for (const id of ids) await updateGhQuestion(s.space, id, { state: to }, ["answered"]);
-  if (to === "asked") await syncGhPrOpenQuestions(s.space, row.fullName, row.prNumber);
-}
-
 /**
  * Refusals of a fix of answers, before its round was taken, that pass by themselves, and when the
  * answers may fire again: the next local midnight for the daily cap and the budget, at once (after
@@ -371,21 +305,6 @@ export const DEFERRED_REFUSALS: Readonly<Record<string, "midnight" | "now">> = {
   stale_head: "now",
   ci_not_run: "now",
 };
-
-/**
- * A fix of answers refused before it started (`row` its terminal ledger row): the answers stay
- * `answered`, and their `answered_at` moves to when they may fire again (`DEFERRED_REFUSALS`).
- * The trigger reads that as a new answer, so they fire once more, under a new key, once it has
- * settled; until then the Review page shows them answered and not started. Any other refusal
- * leaves them as they are.
- */
-export async function deferAnswers(s: Scope, row: Pick<GhRun, "state" | "reason">, ids: string[]): Promise<void> {
-  const when = row.state === "skipped" && row.reason ? DEFERRED_REFUSALS[row.reason] : undefined;
-  if (!ids.length || !when) return;
-  const now = s.deps.now();
-  const at = when === "midnight" ? nextMidnight(now, s.space.timezone) : now;
-  for (const id of ids) await updateGhQuestion(s.space, id, { answeredAt: at }, ["answered"]);
-}
 
 // ── answered in Polvo (github-loop design §5) ──────────────────────────────────────────────
 

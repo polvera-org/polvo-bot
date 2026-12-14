@@ -245,12 +245,10 @@ describe("fake GitHub's review threads, through the client", () => {
     expect(gh.state.requests.filter((r) => r.path === "/graphql")).toHaveLength(2); // 50 a page
   });
 
-  it("needs Pull requests: read for threads and write for a comment; finds a user by login", async () => {
+  it("needs Pull requests: read for threads and write for a comment", async () => {
     const c = api(READ_ONLY);
     await expect(c.reviewThreads("acme/app", 1)).rejects.toMatchObject({ kind: "forbidden", acceptedPermissions: "pull_requests=read" });
     await expect(c.reviewComment("acme/app", 1, { commitId: "a".repeat(40), path: "src/a.ts", line: null, body: "x" })).rejects.toMatchObject({ kind: "forbidden" });
     await expect(api(TOKEN).reviewThreads("acme/nope", 1)).rejects.toMatchObject({ kind: "other" });
-    expect(await api(TOKEN).userByLogin("owner")).toMatchObject({ id: 7, login: "Owner" });
-    await expect(api(TOKEN).userByLogin("ghost")).rejects.toMatchObject({ kind: "not_found" });
   });
 });

@@ -50,7 +50,6 @@ import { slackPlugin } from "@polvo/plugin-slack";
  */
 export {
   GitHubControl,
-  GitHubLookup,
   GitHubOff,
   GithubError,
   GitHubWork,
@@ -58,7 +57,6 @@ export {
   isGithubError,
   missingConnection,
   type GitHubControlService,
-  type GitHubLookupService,
   type GitHubWorkService,
   type GithubSeenRepo,
   type InAppAnswer,

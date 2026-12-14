@@ -6,6 +6,9 @@ import { answerersField } from "./answerers.js";
 import { githubChecksMode, githubLandFixes } from "./nodes.js";
 
 // --- bundled automations -------------------------------------------------------------------------
+// The GitHub plugin bundles no automation since #623. The reviewer key is what the review tool
+// asks the core catalog for; the rest is read only by the web's GitHub screen and its mock, which
+// #622 removes with the switches.
 
 export const GITHUB_BUNDLE_KEYS = {
   /** The roster's reviewer, Vero, from the core catalog: PR reviews use its rubric, model and caps. */
@@ -46,14 +49,3 @@ export const githubAutomationParams = z.strictObject({
   onlyLabel: githubOnlyLabel.default(""),
 });
 export type GithubAutomationParams = z.infer<typeof githubAutomationParams>;
-
-const DEFAULTED = ["answerers", "landFixes", "checksMode", "onlyLabel"] as const;
-
-/**
- * The defaults of the parameters added after the first managed copies were installed: filled in
- * under a copy's stored parameters whenever its graph is rendered (update, its preview, reset), so
- * a copy stored before a parameter existed still renders.
- */
-export const githubAutomationParamDefaults = Object.fromEntries(
-  DEFAULTED.map((k) => [k, githubAutomationParams.shape[k].parse(undefined)]),
-) as Pick<GithubAutomationParams, (typeof DEFAULTED)[number]>;

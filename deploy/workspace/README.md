@@ -360,11 +360,12 @@ or the test does not apply. 2: the API did not
 answer. It asks the running API over its ops socket (`/var/lib/polvo/ops/api.sock`, the `polvo`
 user's alone), so it must run as `polvo`.
 
-## Sandboxed checks (GitHub Auto fix)
+## Sandboxed checks
 
-How `Sandbox.exec` runs a fix's checks (review R-01, R-04, R-08; `packages/engine/src/sandbox`).
-The users are baked into the image (`UNTRUSTED_UIDS`); `POLVO_UNTRUSTED_POOL` picks the slots.
-Without it, fixes with checks stop and escalate with the reason.
+How `Sandbox.exec` runs checks on untrusted code (review R-01, R-04, R-08;
+`packages/engine/src/sandbox`). GitHub's Auto fix, which ran a fix's checks here, was removed in
+0.5.4 (#623); no plugin calls it today. The users are baked into the image (`UNTRUSTED_UIDS`);
+`POLVO_UNTRUSTED_POOL` picks the slots. Without it, `Sandbox.exec` refuses with the reason.
 
 - A slot user (`polvo-untrusted-NN`) is leased for the whole batch: the install, then each check.
 - The checks never run in the agent's checkout. `git archive HEAD` of the checkout runs as the
@@ -372,7 +373,7 @@ Without it, fixes with checks stop and escalate with the reason.
   `/var/lib/polvo/untrusted/slot-<uid>/work/`. The host chowns nothing but the slot's empty
   folders, so a symlink in a pull request cannot hand the slot anything outside its own folder.
   The copy gets a git repository of its own: the change's commits from the merge base, no remote,
-  no credential, no hook (see [docs/github.md](../../docs/github.md), Checks).
+  no credential, no hook.
 - PATH is `/usr/local/bin:/usr/bin:/bin`, then Node's folder, then `untrusted/bin/`. The slot runs
   the image's pnpm (`/usr/local/bin/pnpm`, see [Build](#build)); nothing downloads pnpm. The
   engine's `untrusted/bin/pnpm` is found only when no pnpm is installed, and it says so and exits

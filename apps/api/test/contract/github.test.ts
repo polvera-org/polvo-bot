@@ -1,7 +1,7 @@
 // The GitHub screen's contract (§1, `docs/plans/health-github.contract.md`), live: the real GitHub
 // plugin pointed at the fake GitHub (`POLVO_GITHUB_API_BASE`), driven by the web app's own client
 // (`apps/web/src/api/github.ts`), every answer parsed with the shared schemas.
-import { addMember, getAutomation, listAgents, listAudit, listMembers, schemaNameForSpace, updateAutomation } from "@polvo/db";
+import { addMember, listAgents, listAudit, listMembers, schemaNameForSpace } from "@polvo/db";
 import { getGhQuestions, getGhRun, insertGhQuestions, insertGhRun, listGhRuns, seeGhPr } from "@polvo/db/github";
 import { startFakeGithub, type FakeGithub } from "@polvo/plugin-github/testing";
 import {
@@ -9,7 +9,6 @@ import {
   automationSchema,
   credentialSchema,
   githubAnswerResult,
-  githubCheckSuggestionsSchema,
   githubConnectionSchema,
   githubDismissResult,
   githubLimitsSchema,
@@ -18,12 +17,11 @@ import {
   githubRepoSchema,
   githubRunPageSchema,
   githubRunSchema,
-  GITHUB_BUNDLE_KEYS,
   GITHUB_NODE_TYPES,
   pluginDtoSchema,
   reviewListSchema,
 } from "@polvo/shared";
-import type { AutomationPatch, GithubConnectInput, GithubPauseInput, GithubRepoPatch, PluginPatchInput } from "@polvo/shared";
+import type { AutomationPatch, GithubConnectInput, GithubPauseInput, PluginPatchInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -41,11 +39,8 @@ interface GithubClient {
   connectGithub(body: GithubConnectInput): Promise<unknown>;
   checkGithubConnection(): Promise<unknown>;
   disconnectGithub(): Promise<unknown>;
-  updateGithubRepo(fullName: string, patch: GithubRepoPatch): Promise<unknown>;
-  getGithubCheckSuggestions(fullName: string): Promise<unknown>;
   pauseGithubRepo(fullName: string, body: GithubPauseInput): Promise<unknown>;
   pauseGithub(body: GithubPauseInput): Promise<unknown>;
-  resetGithubAutomation(fullName: string): Promise<unknown>;
   reviewGithubPullAgain(pull: { owner: string; repo: string; number: number; automationId?: string }): Promise<unknown>;
   canPretendGithubStates(): boolean;
 }
@@ -66,7 +61,6 @@ const UNKNOWN = `github_pat_${"u".repeat(40)}`;
 const APP = "acme/app";
 const DOCS = "acme/docs";
 const OLD = "acme/old";
-const RESOLVE = "acme/resolve";
 // Never given an automation, so no poller runs on it: the dismiss test seeds its pull request by hand (#185).
 const QUEUE = "acme/queue";
 const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
@@ -143,203 +137,33 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     for (const r of list.items) expect(r).toMatchObject({ view: "switches", automation: null, others: [] });
   });
 
-  it("PATCH: install, re-parameterise, switch preset, switch off", async () => {
-    const on = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoReview: true }));
-    expect(on.settings).toMatchObject({ autoReview: true, autoFix: false });
-    expect(on.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewPrs, custom: false });
-    const reviewId = on.automation!.automationId;
-    // The reviewer the routine brings comes in as the owner's act: on, audited in its transaction (#390).
+  // #623: the per-repo switches went with the automations they installed.
+  it("the switches are gone: no repo settings, no automation reset, no check suggestions; nothing is installed", async () => {
+    expect((await m.c.call("PATCH", `/api/plugins/github/repos/${APP}`, { autoReview: true })).status).toBe(404);
+    expect((await m.c.call("POST", `/api/plugins/github/repos/${APP}/automation/reset`, { discardEdits: true })).status).toBe(404);
+    expect((await m.c.call("GET", `/api/plugins/github/repos/${APP}/check-suggestions`)).status).toBe(404);
+    expect((await repoOf(APP)).settings).toMatchObject({ autoReview: false, autoFix: false, fixMode: "off" });
+    const bundled = (await m.c.call("GET", "/api/automations/bundled")).json as { items: { pluginId: string }[] };
+    expect(bundled.items.filter((b) => b.pluginId === "github")).toEqual([]);
     const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
-    const reviewer = (await listAgents(space)).find((x) => x.sourceKey === GITHUB_BUNDLE_KEYS.reviewer)!;
-    expect(reviewer.autonomy).toBe(true);
-    expect(await listAudit(space, { action: "agent.autonomy", target: reviewer.id })).toEqual([
-      expect.objectContaining({ actorKind: "owner", detail: { on: true, harness: null } }),
-    ]);
-
-    const tuned = githubRepoSchema.parse(await web.updateGithubRepo(APP, { reviewsPerDay: 7 }));
-    expect(tuned.settings.reviewsPerDay).toBe(7);
-    expect(tuned.automation!.automationId).toBe(reviewId); // the same instance, new parameters
-
-    const fix = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoFix: true }));
-    expect(fix.settings).toMatchObject({ autoReview: true, autoFix: true, reviewsPerDay: 7 });
-    expect(fix.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewFixPrs });
-    const old = automationSchema.parse(await automations.getAutomation(reviewId));
-    expect(old.enabled).toBe(false);
-
-    const back = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoFix: false }));
-    expect(back.automation!.automationId).toBe(reviewId); // the review instance comes back, not a copy
-
-    // The repo that has something running sorts first.
-    expect((await repos()).items[0]!.fullName).toBe(APP);
-    const overview = githubOverviewSchema.parse(await web.getGithubOverview());
-    expect(overview.limits.repos.find((r) => r.repo === APP)).toMatchObject({ reviews: 0, reviewsPerDay: 7 });
+    expect(await listAgents(space)).toEqual([]);
   });
 
-  it("PATCH onlyLabel: saved, read back, and handed to the managed automation's trigger; empty again acts on every PR (#235)", async () => {
-    expect((await repoOf(APP)).settings.onlyLabel).toBe("");
-    const saved = githubRepoSchema.parse(await web.updateGithubRepo(APP, { onlyLabel: " auto-review " }));
-    expect(saved.settings.onlyLabel).toBe("auto-review");
-    expect((await repoOf(APP)).settings.onlyLabel).toBe("auto-review");
-    const trigger = async (id: string) =>
-      automationSchema.parse(await automations.getAutomation(id)).nodes.find((n) => n.id === "when")!.config;
-    expect(await trigger(saved.automation!.automationId)).toMatchObject({ repo: APP, onlyLabel: "auto-review" });
-    // Another preset takes it with it; a label too long for GitHub is refused.
-    const fix = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoFix: true }));
-    expect(fix.settings.onlyLabel).toBe("auto-review");
-    expect(await trigger(fix.automation!.automationId)).toMatchObject({ onlyLabel: "auto-review" });
-    expect((await refusal(web.updateGithubRepo(APP, { onlyLabel: "x".repeat(51) }))).status).toBe(400);
-    const back = githubRepoSchema.parse(await web.updateGithubRepo(APP, { autoFix: false, onlyLabel: "" }));
-    expect(back.settings.onlyLabel).toBe("");
-    expect(await trigger(back.automation!.automationId)).toMatchObject({ onlyLabel: "" });
-  });
-
-  it("PATCH: refuses Auto fix without push, Auto review on an archived repo, and an unseen repo", async () => {
-    const noPush = await refusal(web.updateGithubRepo(DOCS, { autoReview: true, autoFix: true }));
-    expect(noPush).toMatchObject({ status: 409 });
-    expect(noPush.message).toMatch(/can't push/);
-    expect((await repoOf(DOCS)).automation).toBeNull();
-
-    const archived = await refusal(web.updateGithubRepo(OLD, { autoReview: true }));
-    expect(archived.status).toBe(409);
-    expect(archived.message).toMatch(/archived/);
-    // Switching off an archived repo is allowed.
-    expect(githubRepoSchema.parse(await web.updateGithubRepo(OLD, { autoReview: false })).automation).toBeNull();
-
-    expect((await refusal(web.updateGithubRepo("acme/nope", { autoReview: true }))).status).toBe(404);
-
-    // A program that is not on in this space, or that cannot do untrusted runs, is refused at save.
-    const program = await refusal(web.updateGithubRepo(APP, { harness: "not-a-program" }));
-    expect(program.status).toBe(400);
-    expect(JSON.stringify(program.details)).toMatch(/not switched on in this space/);
-  });
-
-  it("fix modes: an existing small fix stays as it is; Everything it can needs a check, then switches over and back", async () => {
-    gh.repo(RESOLVE, {
-      files: { "package.json": JSON.stringify({ packageManager: "pnpm@10.0.0", scripts: { lint: "eslint .", test: "vitest", dev: "vite" } }) },
-    });
-    gh.state.users.push({ id: 7, login: "Owner" });
-    // An older client's switches: the small fix, as installs made before this change have it.
-    const small = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: true, autoFix: true }));
-    expect(small.settings).toMatchObject({ fixMode: "small", autoFix: true });
-    expect(small.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewFixPrs });
-    const smallId = small.automation!.automationId;
-    const installed = automationSchema.parse(await automations.getAutomation(smallId));
-    // Reading the screen again changes nothing about it.
-    await repos();
-    expect((await repoOf(RESOLVE)).settings.fixMode).toBe("small");
-    expect(automationSchema.parse(await automations.getAutomation(smallId))).toEqual(installed);
-
-    // Without a check: refused, with the reason, and nothing moves.
-    const refused = await refusal(web.updateGithubRepo(RESOLVE, { fixMode: "all" }));
-    expect(refused.status).toBe(409);
-    expect(refused.message).toMatch(/at least one check/);
-    expect((await repoOf(RESOLVE)).automation).toMatchObject({ automationId: smallId, enabled: true });
-
-    // Suggestions come from the default branch's package.json scripts.
-    const suggested = githubCheckSuggestionsSchema.parse(await web.getGithubCheckSuggestions(RESOLVE));
-    expect(suggested.commands).toEqual(["pnpm lint", "pnpm test"]);
-
-    const all = githubRepoSchema.parse(
-      await web.updateGithubRepo(RESOLVE, { fixMode: "all", checks: suggested.commands, answerers: ["owner"] }),
-    );
-    expect(all.settings).toMatchObject({ fixMode: "all", autoFix: true, checks: ["pnpm lint", "pnpm test"], answerers: [{ id: 7, login: "Owner" }] });
-    expect(all.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewResolvePrs, custom: false });
-    const resolveId = all.automation!.automationId;
-    expect(automationSchema.parse(await automations.getAutomation(smallId)).enabled).toBe(false);
-    const graph = automationSchema.parse(await automations.getAutomation(resolveId));
-    const node = (id: string) => graph.nodes.find((n) => n.id === id)!;
-    expect(node("when").config).toMatchObject({ repo: RESOLVE, answerers: [{ id: 7, login: "Owner" }] });
-    expect(node("fix_all").config).toMatchObject({ findings: "all", landFixes: "own_prs", noChecks: "refuse", checks: ["pnpm lint", "pnpm test"] });
-
-    // The landing choice survives switching off and back (and through another preset).
-    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { landFixes: "same_repo" })).settings.landFixes).toBe("same_repo");
-    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { fixMode: "small" })).settings.landFixes).toBe("same_repo");
-    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: false })).settings.landFixes).toBe("same_repo");
-    const again = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: true, fixMode: "all" }));
-    expect(again.settings).toMatchObject({ fixMode: "all", landFixes: "same_repo" });
-    expect(automationSchema.parse(await automations.getAutomation(resolveId)).nodes.find((n) => n.id === "fix_all")!.config).toMatchObject({ landFixes: "same_repo" });
-    await web.updateGithubRepo(RESOLVE, { landFixes: "own_prs" });
-
-    // What gates a fix before it lands: GitHub CI by default, into the fix and sync steps.
-    expect(again.settings.checksMode).toBe("ci");
-    const sandboxed = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { checksMode: "sandbox" }));
-    expect(sandboxed.settings.checksMode).toBe("sandbox");
-    const gated = automationSchema.parse(await automations.getAutomation(resolveId)).nodes;
-    expect(gated.find((n) => n.id === "fix_all")!.config).toMatchObject({ checksMode: "sandbox" });
-    expect(gated.find((n) => n.id === "sync")!.config).toMatchObject({ checksMode: "sandbox" });
-    await web.updateGithubRepo(RESOLVE, { checksMode: "ci" });
-
-    // An unknown login is the field's error; a login saved before keeps its id without asking.
-    const lookups = () => gh.state.requests.filter((r) => r.path.startsWith("/users/")).length;
-    const asked = lookups();
-    const unknown = await refusal(web.updateGithubRepo(RESOLVE, { answerers: ["owner", "nobody-here"] }));
-    expect(unknown).toMatchObject({ status: 400, code: "validation_error" });
-    expect(unknown.details).toMatchObject({ issues: [{ key: "answerers", message: expect.stringMatching(/nobody-here/) }] });
-    expect(lookups()).toBe(asked + 1); // only the new login was asked
-    expect((await repoOf(RESOLVE)).settings.answerers).toEqual([{ id: 7, login: "Owner" }]);
-    // Empty: anyone who can resolve the thread.
-    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { answerers: [] })).settings.answerers).toEqual([]);
-    // Taking the checks away from Everything it can is refused too.
-    expect((await refusal(web.updateGithubRepo(RESOLVE, { checks: [] }))).status).toBe(409);
-
-    // Back to the small fix: the same instance as before comes back, and it does not land fixes.
-    const back = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { fixMode: "small" }));
-    expect(back.automation).toMatchObject({ automationId: smallId, enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewFixPrs });
-    expect(automationSchema.parse(await automations.getAutomation(resolveId)).enabled).toBe(false);
-    const off = githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { fixMode: "off" }));
-    expect(off.settings).toMatchObject({ autoReview: true, fixMode: "off", autoFix: false });
-    expect(off.automation).toMatchObject({ enabled: true, sourceKey: GITHUB_BUNDLE_KEYS.reviewPrs });
-    expect(githubRepoSchema.parse(await web.updateGithubRepo(RESOLVE, { autoReview: false })).automation).toBeNull();
-  });
-
-  it("custom: an edited automation shows as custom, refuses the switches, and resets", async () => {
-    const before = await repoOf(APP);
-    const id = before.automation!.automationId;
-    expect((await refusal(web.resetGithubAutomation(APP))).status).toBe(409); // nothing to reset yet
-
-    await automations.updateAutomation(id, { description: "My own words." });
-    const custom = await repoOf(APP);
-    expect(custom).toMatchObject({ view: "custom", automation: { automationId: id, custom: true, href: `/automations/${id}` } });
-    const refused = await refusal(web.updateGithubRepo(APP, { reviewsPerDay: 3 }));
-    expect(refused.status).toBe(409);
-    expect(refused.message).toMatch(/custom automation/);
-
-    const reset = githubRepoSchema.parse(await web.resetGithubAutomation(APP));
-    expect(reset).toMatchObject({ view: "switches", automation: { automationId: id, custom: false } });
-    expect(reset.settings.reviewsPerDay).toBe(7); // the stored parameters survive the reset
-  });
-
-  it("a copy installed before onlyLabel previews, updates and resets, with no label (#235)", async () => {
-    const id = (await repoOf(APP)).automation!.automationId;
-    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
-    // The copy as an older polvo left it: version 3, its stored parameters without onlyLabel.
-    const row = await getAutomation(space, id);
-    const { onlyLabel: _gone, ...older } = row!.sourceParams as Record<string, unknown>;
-    await updateAutomation(space, id, { sourceParams: older, sourceVersion: "3" });
-    const when = (nodes: { id: string; config: unknown }[]) => nodes.find((n) => n.id === "when")!.config;
-
-    const preview = await m.c.call("GET", `/api/automations/${id}/update-preview`);
-    expect(preview.status).toBe(200);
-    expect(when((preview.json as { incoming: { nodes: { id: string; config: unknown }[] } }).incoming.nodes)).toMatchObject({ repo: APP, onlyLabel: "" });
-
-    const updated = await m.c.call("POST", `/api/automations/${id}/update`, {});
-    expect(updated.status).toBe(200);
-    const after = automationSchema.parse(updated.json);
-    expect(when(after.nodes)).toMatchObject({ repo: APP, onlyLabel: "" });
-    expect((await getAutomation(space, id))!.sourceVersion).toBe("4");
-
-    // Edited by hand, then the GitHub screen's Reset: the stored parameters, the label's default.
-    await automations.updateAutomation(id, { description: "My own words." });
-    expect((await repoOf(APP)).view).toBe("custom");
-    const reset = githubRepoSchema.parse(await web.resetGithubAutomation(APP));
-    expect(reset).toMatchObject({ view: "switches", automation: { automationId: id, custom: false }, settings: { onlyLabel: "", reviewsPerDay: 7 } });
-    expect(when(automationSchema.parse(await automations.getAutomation(id)).nodes)).toMatchObject({ onlyLabel: "" });
-  });
+  /** An enabled automation of the owner's own whose GitHub trigger watches `repo`. */
+  const watch = async (repo: string, name: string): Promise<string> => {
+    const nodes = [
+      { id: "pr", type: GITHUB_NODE_TYPES.pullRequest, kind: "trigger", label: "", config: { repo }, position: { x: 0, y: 0 } },
+      { id: "tell", type: "core.send_message", kind: "action", label: "", config: { text: "A pull request." }, position: { x: 0, y: 0 } },
+    ];
+    const made = await m.c.call("POST", "/api/automations", { name, enabled: true, nodes, edges: [{ id: "e1", source: "pr", target: "tell" }] });
+    expect(made.status).toBe(201);
+    return automationSchema.parse(made.json).id;
+  };
 
   it("pause: per repo and global", async () => {
     const paused = githubRepoSchema.parse(await web.pauseGithubRepo(APP, { paused: true }));
     expect(paused.settings.paused).toBe(true);
-    expect(paused.automation?.enabled).toBe(true); // a pause does not switch the automation off
+    expect(paused.automation).toBeNull();
     expect((await repoOf(APP)).settings.paused).toBe(true);
     expect(githubRepoSchema.parse(await web.pauseGithubRepo(APP, { paused: false })).settings.paused).toBe(false);
 
@@ -359,6 +183,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     // A closed or missing PR: refused.
     expect((await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/99/run`, {})).status).toBeGreaterThanOrEqual(404);
 
+    const loop = await watch(APP, "My app review");
     gh.pull(APP, { number: 1, sha: "1".repeat(40), title: "Add a thing", user: { login: "dev", id: 42 }, head: { ref: "feat", sha: "1".repeat(40), repo: { full_name: APP } }, base: { ref: "main" } });
     // A member who does not own the space: refused before anything runs.
     const [spaceOwner] = (await listMembers(m.spaceId)).filter((x) => x.role === "owner");
@@ -370,12 +195,17 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     } finally {
       await addMember({ spaceId: m.spaceId, userId: spaceOwner!.userId, role: "owner" });
     }
-    const fired = await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/1/run`, { note: "again" });
-    expect(fired.status).toBe(201);
-    // The answer waits for the review step's ledger row: it says at once whether the review started.
-    const rows = z.array(githubRunSchema).parse(fired.json);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ kind: "review", repo: APP, prNumber: 1 });
+    try {
+      const fired = await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/1/run`, { note: "again" });
+      expect(fired.status).toBe(201);
+      // Its steps write no ledger row: nothing to show, but the run was fired.
+      expect(z.array(githubRunSchema).parse(fired.json)).toEqual([]);
+      const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+      const [audit] = await listAudit(space, { action: "github.rerun", limit: 1 });
+      expect(audit).toMatchObject({ target: `${APP}#1`, detail: expect.objectContaining({ automationRunId: expect.any(String) }) });
+    } finally {
+      await automations.updateAutomation(loop, { enabled: false });
+    }
   });
 
   it("answer a question in Polvo: the session, the options, once; a failed post on GitHub keeps the answer", async () => {
@@ -471,15 +301,9 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
   });
 
   it("a manual run also fires an enabled custom automation that watches the repository", async () => {
-    // acme/docs has no managed automation switched on.
+    // Nothing watches acme/docs yet.
     expect((await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {})).status).toBe(409);
-    const nodes = [
-      { id: "pr", type: GITHUB_NODE_TYPES.pullRequest, kind: "trigger", label: "", config: { repo: DOCS }, position: { x: 0, y: 0 } },
-      { id: "tell", type: "core.send_message", kind: "action", label: "", config: { text: "A pull request." }, position: { x: 0, y: 0 } },
-    ];
-    const made = await m.c.call("POST", "/api/automations", { name: "My docs loop", enabled: true, nodes, edges: [{ id: "e1", source: "pr", target: "tell" }] });
-    expect(made.status).toBe(201);
-    const id = automationSchema.parse(made.json).id;
+    const id = await watch(DOCS, "My docs loop");
     try {
       expect((await repoOf(DOCS)).others).toEqual([expect.objectContaining({ automationId: id, custom: true })]);
       const head = "4".repeat(40);
@@ -498,19 +322,9 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect((await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {})).status).toBe(409);
   });
 
-  it("Try again runs the automation whose run stopped, not the managed one or the first custom one", async () => {
-    const managed = (await repoOf(APP)).automation;
-    expect(managed).toMatchObject({ enabled: true, custom: false });
-    const nodes = [
-      { id: "pr", type: GITHUB_NODE_TYPES.pullRequest, kind: "trigger", label: "", config: { repo: APP }, position: { x: 0, y: 0 } },
-      { id: "tell", type: "core.send_message", kind: "action", label: "", config: { text: "A pull request." }, position: { x: 0, y: 0 } },
-    ];
-    const make = async (name: string) => {
-      const made = await m.c.call("POST", "/api/automations", { name, enabled: true, nodes, edges: [{ id: "e1", source: "pr", target: "tell" }] });
-      expect(made.status).toBe(201);
-      return automationSchema.parse(made.json).id;
-    };
-    const ids = [await make("My app loop"), await make("My other app loop")];
+  it("Try again runs the automation whose run stopped, else the first that watches the repository", async () => {
+    const ids = [await watch(APP, "My app loop"), await watch(APP, "My other app loop")];
+    const first = [...ids].sort()[0]!;
     const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
     const head = "5".repeat(40);
     gh.pull(APP, { number: 5, sha: head, title: "Again", user: { login: "dev", id: 42 }, head: { ref: "again", sha: head, repo: { full_name: APP } }, base: { ref: "main" } });
@@ -525,16 +339,15 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     };
     try {
       expect((await repoOf(APP)).others.map((o) => o.automationId)).toEqual([...ids].sort());
-      // Each custom automation whose run stopped, whichever is listed first, with the managed one on.
+      // Each automation whose run stopped, whichever is listed first.
       for (const id of ids) expect(await fired(id)).toBe(id);
-      // The managed one, named.
-      expect(await fired(managed!.automationId)).toBe(managed!.automationId);
-      // None named, or one that does not watch the repository: the managed one, as before.
-      expect(await fired()).toBe(managed!.automationId);
-      expect(await fired(crypto.randomUUID())).toBe(managed!.automationId);
-      // Switched off since it stopped: the managed one.
-      await automations.updateAutomation(ids[0]!, { enabled: false });
-      expect(await fired(ids[0])).toBe(managed!.automationId);
+      // None named, or one that does not watch the repository: the first that watches it.
+      expect(await fired()).toBe(first);
+      expect(await fired(crypto.randomUUID())).toBe(first);
+      // Switched off since it stopped: the other one.
+      await automations.updateAutomation(first, { enabled: false });
+      const other = ids.find((id) => id !== first)!;
+      expect(await fired(first)).toBe(other);
       // Not an id at all: refused.
       expect((await m.c.call("POST", `/api/plugins/github/repos/${APP}/pulls/5/run`, { automationId: "nope" })).status).toBe(400);
     } finally {
@@ -558,10 +371,8 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     const writes: Array<[string, string, string, unknown, string]> = [
       ["POST", "/connection", "set the GitHub token", { token: TOKEN }, "connection"],
       ["DELETE", "/connection", "remove the GitHub token", undefined, "disconnect"],
-      ["PATCH", `/repos/${APP}`, "change a repository's settings", { autoReview: false }, "repo settings"],
       ["POST", `/repos/${APP}/pause`, "pause a repository", { paused: true }, "repo pause"],
       ["POST", "/pause", "pause GitHub", { paused: true }, "global pause"],
-      ["POST", `/repos/${APP}/automation/reset`, "reset a repository's automation", { discardEdits: true }, "automation reset"],
       ["POST", `/questions/${"1".repeat(8)}-1111-4111-8111-${"1".repeat(12)}/answer`, "answer a question", { note: "x" }, "answer"],
       ["POST", `/questions/${"1".repeat(8)}-1111-4111-8111-${"1".repeat(12)}/answer/post`, "post an answer again", undefined, "answer post"],
     ];
@@ -645,6 +456,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect((await refusal(web.listGithubRepos())).status).toBe(409);
     const o = githubOverviewSchema.parse(await web.getGithubOverview());
     expect(o.connection.status).toBe("missing");
-    expect(o.limits.repos.map((r) => r.repo)).toContain(APP);
+    const names = z.object({ items: z.array(automationSchema) }).parse((await m.c.call("GET", "/api/automations")).json).items.map((a) => a.name);
+    expect(names).toEqual(expect.arrayContaining(["My app review", "My docs loop", "My app loop"]));
   });
 });

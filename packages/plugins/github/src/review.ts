@@ -486,18 +486,6 @@ async function run(c: Ctx, pull: GhPull, row: GhRun): Promise<ReviewStep> {
 }
 
 /**
- * What earlier reviews of this PR (other heads) found and what became of it, newest first: a
- * finding a fix acted on and delivered is `fixed`, a `major` left with its decision is `decided`, a
- * question is `asked` until the owner answers or drops it in its thread (`gh_questions`), then
- * `answered`. Minor findings nobody fixed are left out: raising them again is fair. A fix row lists
- * the findings it acted on; an older row without that list stands for every finding of its review,
- * as it did.
- */
-export async function ledgerOf(s: Scope, row: Pick<GhRun, "fullName" | "prNumber" | "headSha">): Promise<LedgerLine[]> {
-  return (await historyOf(s, row)).ledger;
-}
-
-/**
  * The PR's review history as a re-review sees it: whether an earlier head was already reviewed
  * (then this review is scoped, design §2.5 "re-reviews"), the settled ledger, the findings still
  * `open` (raised, not fixed, no decision) that the reviewer must check, and the key of every earlier

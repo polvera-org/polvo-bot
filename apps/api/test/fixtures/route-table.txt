@@ -64,7 +64,6 @@ GET /api/plugins/github/connection private space -
 GET /api/plugins/github/limits private space -
 GET /api/plugins/github/overview private space -
 GET /api/plugins/github/repos private space -
-GET /api/plugins/github/repos/:owner/:repo/check-suggestions private space -
 GET /api/plugins/github/runs private space -
 GET /api/plugins/github/runs/:id private space -
 GET /api/programs private no-space -
@@ -120,7 +119,6 @@ PATCH /api/budget private space -
 PATCH /api/change-proposals/:id private space -
 PATCH /api/credentials/:id private space -
 PATCH /api/plugins/:id private space -
-PATCH /api/plugins/github/repos/:owner/:repo private space -
 PATCH /api/proposals/:id private space -
 PATCH /api/push/prefs private no-space -
 PATCH /api/sessions/:id private space -
@@ -177,7 +175,6 @@ POST /api/plugins/github/connection/check private space -
 POST /api/plugins/github/pause private space -
 POST /api/plugins/github/questions/:id/answer private space -
 POST /api/plugins/github/questions/:id/answer/post private space -
-POST /api/plugins/github/repos/:owner/:repo/automation/reset private space -
 POST /api/plugins/github/repos/:owner/:repo/pause private space -
 POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run private space -
 POST /api/plugins/github/runs/:id/dismiss private space -

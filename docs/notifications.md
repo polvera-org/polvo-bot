@@ -37,8 +37,8 @@ has one. The development stack on your Mac
 
 **Tell me when** has two switches. They apply to every device at once, straight away.
 
-- **Something needs your OK.** An agent asks before a step, an automation waits for your
-  approval, or a pull request needs a person (a [GitHub escalation](github.md#escalations)).
+- **Something needs your OK.** An agent asks before a step, or an automation waits for your
+  approval.
   This one comes wherever you are, even with Polvo open.
 - **A task is done or failed.** An agent finished, failed, ran out of time, or stopped at a
   spending or step limit. This one comes **only when Polvo is not open on any of your screens**.

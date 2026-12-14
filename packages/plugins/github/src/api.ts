@@ -11,7 +11,6 @@ import { z } from "zod";
 
 import { scorecardReads } from "./scorecard-api.js";
 import type { GithubEnv } from "./env.js";
-import { isLogHost, JOB_LOG_BYTES, lastBytes } from "./log-hosts.js";
 import {
   actorOf,
   REPLY_MUTATION,
@@ -144,7 +143,6 @@ const issue = z.object({
 });
 const review = z.object({ id: z.number(), html_url: z.string() });
 const reviewComment = z.object({ id: z.number(), html_url: z.string() });
-const branch = z.object({ name: z.string(), protected: z.boolean().default(false) });
 const fileContent = z.object({ type: z.string(), encoding: z.string().optional(), content: z.string().optional() });
 const branchTip = z.object({ commit: z.object({ sha: z.string() }).optional() });
 const checkRun = z.object({
@@ -183,8 +181,6 @@ const actionsJob = z.object({
   runner_name: z.string().nullable().optional(),
 });
 const actionsJobs = z.object({ jobs: z.array(actionsJob) });
-const updateBranchAnswer = z.object({ message: z.string().optional() });
-const gitRef = z.object({ ref: z.string(), object: z.object({ sha: z.string() }) });
 const commitStatus = z.object({ state: z.string(), context: z.string().optional(), target_url: z.string().nullable().optional() });
 const combinedStatus = z.object({ statuses: z.array(commitStatus) });
 
@@ -379,13 +375,6 @@ export function createGithubApi(o: GithubApiOptions) {
         what: "the repository list",
       }),
     repo: async (fullName: string) => (await json("GET", repoPath(fullName), repo, { what: fullName })).data,
-    /** A branch: whether GitHub protects it. */
-    branch: async (fullName: string, name: string) =>
-      (
-        await json("GET", `${repoPath(fullName)}/branches/${enc(name)}`, branch, {
-          what: `the branch ${name} of ${fullName}`,
-        })
-      ).data,
     /** Open PRs, conditional on the stored ETag: `null` on 304. */
     async openPulls(fullName: string, etag: string | null) {
       const a = await call("GET", `${repoPath(fullName)}/pulls?state=open&per_page=100&sort=updated&direction=desc`, {
@@ -510,9 +499,6 @@ export function createGithubApi(o: GithubApiOptions) {
       if (!parsed.success || parsed.data.type !== "file" || parsed.data.encoding !== "base64") return null;
       return Buffer.from(parsed.data.content ?? "", "base64").toString("utf8");
     },
-    /** A user by login: its numeric id, which never changes when the login does. */
-    userByLogin: async (login: string) =>
-      (await json("GET", `/users/${enc(login)}`, user, { what: `the GitHub user ${login}` })).data,
     comment: async (fullName: string, n: number, body: string) =>
       (
         await json("POST", `${repoPath(fullName)}/issues/${n}/comments`, comment, {
@@ -584,77 +570,12 @@ export function createGithubApi(o: GithubApiOptions) {
           what: `the jobs of CI run ${runId}`,
         })
       ).data.jobs,
-    /**
-     * The end of a CI job's log, at most `maxBytes`. GitHub answers with a redirect to a signed
-     * URL; it is followed once, without the token, and only to GitHub's log hosts (`LOG_HOSTS`).
-     * Null when the job has no log (yet). Untrusted text.
-     */
-    async jobLog(fullName: string, jobId: number, maxBytes = JOB_LOG_BYTES): Promise<string | null> {
-      const what = `the log of CI job ${jobId}`;
-      const a = await call("GET", `${repoPath(fullName)}/actions/jobs/${jobId}/logs`, { what });
-      if (a.status === 404 || a.status === 410) return null;
-      if (a.status !== 302 && a.status !== 301 && a.status !== 307) throw failure(a, what);
-      let to: URL;
-      try {
-        to = new URL(a.headers.get("location") ?? "");
-      } catch (err) {
-        throw new GithubError("other", `GitHub sent no usable address for ${what}.`, { cause: err });
-      }
-      if (to.protocol !== "https:" || to.username || to.password || !isLogHost(to.hostname))
-        throw new GithubError("other", `Refused: ${what} is on ${to.hostname || "no host"}, not a GitHub log host.`);
-      let res: Response;
-      try {
-        // A fresh request: no Authorization, no cookies, no further redirect.
-        res = await doFetch(to, {
-          method: "GET",
-          redirect: "manual",
-          headers: { "user-agent": "polvo" },
-          ...(o.signal ? { signal: o.signal } : {}),
-        });
-      } catch (err) {
-        if (o.signal?.aborted) throw err;
-        throw new GithubError("network", `Could not reach GitHub's log host (${what}).`, { cause: err });
-      }
-      if (res.status === 404) return null;
-      if (res.status !== 200) {
-        await res.body?.cancel().catch(() => undefined); // ignore: the body is dropped; its status is the error
-        throw new GithubError("other", `GitHub's log host answered ${res.status} to ${what}.`, { status: res.status });
-      }
-      return lastBytes(res, maxBytes, o.signal);
-    },
     /** Re-runs the failed jobs of a finished workflow run. Needs Actions write. */
     async rerunFailedJobs(fullName: string, runId: number): Promise<void> {
       const what = `a re-run of CI run ${runId}`;
       const a = await call("POST", `${repoPath(fullName)}/actions/runs/${runId}/rerun-failed-jobs`, { body: {}, what });
       if (a.status < 200 || a.status >= 300) throw failure(a, what);
     },
-    /**
-     * Merges the base into the PR's branch on GitHub (github-loop design §4.3), only while its head
-     * is `expectedHeadSha`. GitHub answers 202 and does it in the background.
-     */
-    updateBranch: async (fullName: string, n: number, expectedHeadSha: string) =>
-      (
-        await json("PUT", `${repoPath(fullName)}/pulls/${n}/update-branch`, updateBranchAnswer, {
-          body: { expected_head_sha: expectedHeadSha },
-          what: `an update of ${fullName}#${n} from its base`,
-        })
-      ).data,
-    /** A new branch at a commit already on GitHub (#414). GitHub answers 422 when it exists. */
-    createBranch: async (fullName: string, name: string, sha: string) =>
-      void (await json("POST", `${repoPath(fullName)}/git/refs`, gitRef, {
-        body: { ref: `refs/heads/${name}`, sha },
-        what: `a new branch ${name} in ${fullName}`,
-      })),
-    /** Moves a branch to `sha`, never forced: GitHub answers 422 when that is no fast-forward. */
-    moveBranch: async (fullName: string, name: string, sha: string) =>
-      void (await json("PATCH", `${repoPath(fullName)}/git/refs/heads/${name.split("/").map(enc).join("/")}`, gitRef, {
-        body: { sha, force: false },
-        what: `a move of the branch ${name} in ${fullName}`,
-      })),
-    /** Opens a pull request from `head`, a branch of this repository, into `base`. */
-    openPull: async (fullName: string, o: { title: string; head: string; base: string; body: string }) =>
-      (await json("POST", `${repoPath(fullName)}/pulls`, pull, { body: { ...o, draft: false }, what: `a pull request into ${o.base} of ${fullName}` }))
-        .data,
     /** A reply in a review thread (GraphQL id), github-loop design §5. */
     async replyToThread(threadId: string, body: string): Promise<{ id: number | null; url: string | null }> {
       const what = "a reply in a review thread";

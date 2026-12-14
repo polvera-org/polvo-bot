@@ -7,8 +7,10 @@ import { answerersField } from "./answerers.js";
 
 // --- automation nodes ----------------------------------------------------------------------------
 //
-// Node types, all registered by the plugin in `enable(ctx)` (so they close over `ctx.secrets` and
-// `ctx.jobs`). Config schemas follow `packages/kernel/src/points/node.ts` and the core nodes in
+// Node types, registered by the plugin in `enable(ctx)` (so they close over `ctx.secrets` and
+// `ctx.jobs`). Since #623 the plugin registers only the trigger and the comment, label and list
+// steps; the review, fix and escalate schemas below are read by the web's mock editor catalog until
+// #622, and `githubReviewNodeOutput` is the review tool's answer. Config schemas follow `packages/kernel/src/points/node.ts` and the core nodes in
 // `packages/automations/src/nodes`: strict objects, `.meta()` for the editor form. A node has no
 // separate "input": it reads earlier results through `{{trigger.…}}` / `{{nodes.<id>.output.…}}`
 // templates in its config. A whole-string template keeps its JSON type, so `prNumber:
@@ -19,7 +21,6 @@ export const GITHUB_NODE_TYPES = {
   pullRequest: "github.pull_request",
   review: "github.review",
   fix: "github.fix",
-  sync: "github.sync",
   escalate: "github.escalate",
   comment: "github.comment",
   label: "github.label",
@@ -387,71 +388,6 @@ export const githubFixNodeOutput = z.strictObject({
   branch: z.string().nullable(),
 });
 export type GithubFixNodeOutput = z.infer<typeof githubFixNodeOutput>;
-
-/** Base syncs per pull request: each is a merge of the base into it (github-loop design §4.3). */
-export const GITHUB_DEFAULT_SYNCS_PER_PR = 3;
-
-/**
- * `github.sync` (action, github-loop design §4.3). Brings a pull request up to date with its base:
- * GitHub's update-branch when it is only behind, else an edit run that resolves the conflicts of
- * the base merged in, checked and landed as a merge commit. Never a rebase, never forced. Ports:
- * `synced`, `not_synced`.
- */
-export const githubSyncNodeConfig = z.strictObject({
-  repo: repoField,
-  prNumber: prNumberField,
-  headSha: headShaField,
-  /** The base commit to bring in. Usually {{trigger.baseSha}}. */
-  baseSha: gitSha.meta({ title: "Base commit", description: "Usually {{trigger.baseSha}}.", advanced: true }),
-  agentId: z.string().min(1).meta({ title: "Fixer", widget: "agent" }),
-  harness: harnessField,
-  model: z.string().min(1).optional().meta({ title: "Model", widget: "model", advanced: true }),
-  landFixes: githubLandFixes.default("never").meta({
-    title: "Land fixes",
-    description: "A conflict is resolved only where fixes may land on the pull request's branch.",
-    advanced: true,
-  }),
-  checksMode: githubChecksMode.default("ci").meta({
-    title: "Checks before landing",
-    description: "GitHub CI: land the merge and let CI on the pull request decide. Polvo sandbox: run the checks below first.",
-    advanced: true,
-  }),
-  attempts: z
-    .number()
-    .int()
-    .min(1)
-    .max(GITHUB_MAX_FIX_ATTEMPTS)
-    .default(GITHUB_DEFAULT_FIX_ATTEMPTS)
-    .meta({ title: "Tries when the checks fail", advanced: true }),
-  syncsPerPr: z.number().int().min(1).max(10).default(GITHUB_DEFAULT_SYNCS_PER_PR).meta({
-    title: "Base syncs per pull request",
-    advanced: true,
-  }),
-  fixesPerDay: z
-    .number()
-    .int()
-    .min(0)
-    .max(GITHUB_MAX_CAPS.fixesPerDay)
-    .default(GITHUB_DEFAULT_CAPS.fixesPerDay)
-    .meta({ title: "Fix runs a day for this repository" }),
-  checks: z.array(githubCheckCommand).max(5).default([]).meta({
-    title: "Checks",
-    description: "Commands that must pass, with no network and no secrets, before a merge lands.",
-    widget: "lines",
-  }),
-});
-export type GithubSyncNodeConfig = z.infer<typeof githubSyncNodeConfig>;
-
-export const GITHUB_SYNC_PORTS = ["synced", "not_synced"] as const;
-
-export const githubSyncNodeOutput = z.strictObject({
-  syncId: z.uuid(),
-  state: z.enum(["fixed", "skipped", "escalated", "failed"]),
-  reason: z.string().nullable(),
-  /** The head after the sync, when it landed. */
-  headSha: gitSha.nullable(),
-});
-export type GithubSyncNodeOutput = z.infer<typeof githubSyncNodeOutput>;
 
 /** `github.escalate` (action). Posts, labels, asks the owner, waits. Ports: `approved`, `denied`. */
 export const githubEscalateNodeConfig = z.strictObject({

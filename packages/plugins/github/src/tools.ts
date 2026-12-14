@@ -1,7 +1,7 @@
 // The plugin's tools (contract §2.5), `github_` prefixed. Writing to GitHub is outward: each such
 // tool's `confirm` shows the owner exactly what would go out, and `execute` acts only on the
 // approved binding. The comment, label and list tools also back the matching automation steps.
-import { getGhRun } from "@polvo/db/github";
+import { getGhRun, type GhRun } from "@polvo/db/github";
 import { Audit, BundledAgents, Runs, defineTool, type ToolCallContext, type ToolDef } from "@polvo/kernel";
 import {
   GITHUB_AGENT_SOURCE,
@@ -10,18 +10,20 @@ import {
   GITHUB_FULL_NAME_RE,
   githubCommentInput,
   githubCommentOutput,
+  githubFindingsSchema,
   githubLabelInput,
   githubLabelOutput,
   githubListPrsInput,
   githubListPrsOutput,
   githubReviewNodeOutput,
   githubReviewPrToolInput,
+  type GithubReviewNodeOutput,
 } from "@polvo/shared";
 import { z } from "zod";
 
 import { inlineText, toGithubMarkdown } from "./markdown.js";
-import { reviewOutput } from "./nodes.js";
 import { isFork } from "./common.js";
+import { countFindings } from "./findings.js";
 import { CURSOR_REFUSED, finishReview, REVIEW_ESTIMATE_MICROUSD, startReview, UNTRUSTED_HARNESSES } from "./review.js";
 import { redactorOf, withApi, type Scope } from "./scope.js";
 import type { ScopeOf } from "./nodes.js";
@@ -67,6 +69,31 @@ const actor = (ctx: ToolCallContext) =>
 
 async function audit(ctx: ToolCallContext, action: string, target: string, detail: Record<string, unknown>) {
   await ctx.services.maybe(Audit)?.write(ctx.space, { actor: actor(ctx), action, target, detail });
+}
+
+/** The review's `major` findings: version 2 only, read from the findings the row kept. */
+function majorOf(row: GhRun): number {
+  const parsed = githubFindingsSchema.safeParse(row.findings);
+  return parsed.success ? countFindings(parsed.data).major : 0;
+}
+
+/** A review's ledger row as the review tool answers it. */
+export function reviewOutput(row: GhRun): GithubReviewNodeOutput {
+  const major = majorOf(row);
+  return githubReviewNodeOutput.parse({
+    reviewId: row.id,
+    repo: row.fullName,
+    prNumber: row.prNumber,
+    headSha: row.headSha,
+    fromFork: row.fromFork,
+    skipReason: row.state === "skipped" ? row.reason : null,
+    minor: row.minor,
+    major,
+    fixable: row.minor + major,
+    needsHuman: row.needsHuman,
+    reviewUrl: row.reviewUrl,
+    sessionId: row.sessionId,
+  });
 }
 
 /**

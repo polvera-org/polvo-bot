@@ -14,5 +14,5 @@ What used to live here:
 | --- | --- |
 | `polvo.nft` (the egress filter template) | [`deploy/workspace/polvo.nft`](../workspace/polvo.nft), rendered by the entrypoint |
 | `backup.sh`, `restore.sh` | [`deploy/workspace/`](../workspace/README.md#backup-and-restore), run by `polvo backup` and `polvo restore` |
-| Sandboxed checks (GitHub Auto fix) | [deploy/workspace/README.md, Sandboxed checks](../workspace/README.md#sandboxed-checks-github-auto-fix) |
+| Sandboxed checks | [deploy/workspace/README.md, Sandboxed checks](../workspace/README.md#sandboxed-checks) |
 | `deploy.sh`, `compose.yaml`, `systemd/`, `caddy/`, `env.example`, `postgres.env.example`, `askpass.sh` | Removed with the systemd install |
