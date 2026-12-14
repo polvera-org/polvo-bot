@@ -6,6 +6,7 @@ import { harnessEventSchema } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { Grants, Harness, RunHandle, RunRequest } from "@polvo/kernel";
 import {
+  getSession,
   getWorkspace,
   lastContextTokens,
   lastRunCompacted,
@@ -148,7 +149,15 @@ export function createExecuteOps(
       };
     }
     if (a.ending) return;
-    const dotenvFailed = (err: unknown) =>
+    // Read again under the lock: a native `/compact` that held it may have moved the conversation
+    // to a new id (#554), and this run resumes where it left it, not the id read before.
+    const held = await getSession(space, a.session.id).catch((err: unknown) => {
+      log.warn({ err, runId: run.id }, "could not read the session again under the lock");
+      return null;
+    });
+    if (held && held.conversationId !== a.session.conversationId)
+      a.session = { ...a.session, conversationId: held.conversationId };
+    const dotenvFailed =(err: unknown) =>
       log.warn({ err, runId: run.id }, "could not read a folder's .env files for the redactor");
     await redactor.refreshDotenv(workdir.path).catch(dotenvFailed);
     for (const x of workdir.extras) await redactor.refreshDotenv(x.path).catch(dotenvFailed);

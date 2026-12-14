@@ -261,4 +261,26 @@ describe.skipIf(!reachable)("compactNative: the harness compacts its own convers
     const [card] = await cards(sessionId);
     expect(card).toBeDefined();
   });
+  it("a new conversation id from the compaction: the run that waited on the lock resumes it, not the old one", async () => {
+    const { threadId, sessionId } = await warm(native, "Moved", 150_000);
+    native.script([
+      { sleepMs: 600 },
+      { emit: { kind: "conversation", id: "conv-after-compact" } },
+      compacted({ preTokens: 150_000, postTokens: 20_000 }),
+      ...fakeScripts.reply("Compacted."),
+    ]);
+    const asked = compactCalls(native).length;
+    const compacting = t.engine.runs.compactNative(t.space, sessionId);
+    while (compactCalls(native).length === asked) await new Promise((r) => setTimeout(r, 20));
+    native.script(fakeScripts.reply("after"));
+    const sent = await t.engine.threads.send(t.space, threadId, { text: "meanwhile", origin: owner(t.ownerId) });
+    if (sent.kind !== "started") throw new Error(`meanwhile was ${sent.kind}`);
+    expect(await compacting).toMatchObject({ ok: true, noop: false });
+    await t.done(sent.runId);
+    expect((await getSession(t.space, sessionId))!.conversationId).toBe("conv-after-compact");
+    expect(native.calls.find((c) => c.req.runId === sent.runId)).toMatchObject({
+      mode: "resume",
+      req: { conversationId: "conv-after-compact" },
+    });
+  });
 });
