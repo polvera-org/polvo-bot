@@ -253,6 +253,10 @@ chat learns of them from the chat list, which the app reads every few seconds an
   stays until a page read after the end has the run finished (or no longer holds it). A turn
   never goes back to an older state than the stream had reached ("Getting ready…" after the
   answer was on screen).
+- **When the server lags at the end.** If the page read after the end still has the run going
+  (the server has not written its end yet), the page is read once more 1.5 s later
+  (`RE_READ_AFTER_END_MS`), so the turn folds in even when the chat list does not move. Once per
+  run, not a poll: if that read lags too, the next move of the chat list catches it up.
 - **When it cannot catch up.** A page that fails after one was read keeps the chat on screen with
   a banner: "Couldn't load the newest messages. What you see may be behind.", with Reload. The
   page is asked for again at each reading of the list, and the banner goes once one comes.

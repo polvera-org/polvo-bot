@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { spaceKey } from "../src/api/queryClient";
+import { RE_READ_AFTER_END_MS } from "../src/routes/chat/useLiveRun";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { idle, lastTurn, say, user } from "./chat-helpers";
 import { renderApp, type MountedApp } from "./helpers";
@@ -48,6 +49,62 @@ function failNewestPage(app: App, on: () => boolean): void {
         })
       : real(url, init);
 }
+
+interface PageRun {
+  id: string;
+  status: string;
+}
+interface Page {
+  runs: PageRun[];
+  activeRun: PageRun | null;
+}
+
+/**
+ * The server lags at a run's end: while `on()` says so, the newest page of this chat has the run in
+ * flight now still running after it finished. `lagged()`: pages that lag held back so far.
+ * `reads()`: reads of the newest page so far.
+ */
+async function lagRunEnds(
+  app: App,
+  on: () => boolean,
+): Promise<{ reads: () => number; lagged: () => number }> {
+  const real = app.server.fetch;
+  const now = await real(`/api/threads/${COPY}/messages`, {
+    headers: { "x-space-id": SPACE.cobu },
+  });
+  const inFlight = ((await now.json()) as Page).activeRun?.id;
+  expect(inFlight).toBeTruthy();
+  let reads = 0;
+  let lagged = 0;
+  app.server.fetch = async (url, init) => {
+    const res = await real(url, init);
+    const at = new URL(String(url), "http://x");
+    const newest =
+      (init?.method ?? "GET") === "GET" &&
+      at.pathname.endsWith(`/threads/${COPY}/messages`) &&
+      !at.searchParams.has("before");
+    if (!newest) return res;
+    reads++;
+    if (!on() || !res.ok) return res;
+    const page = (await res.json()) as Page;
+    const done = page.runs.find(
+      (r) => r.id === inFlight && r.status !== "running" && r.status !== "queued",
+    );
+    if (done) {
+      done.status = "running";
+      page.activeRun = done;
+      lagged++;
+    }
+    return new Response(JSON.stringify(page), {
+      status: res.status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return { reads: () => reads, lagged: () => lagged };
+}
+
+/** Wait `ms` of real time. */
+const pause = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 
 /** The newest turn, followed live or in history. */
 const newestTurn = () =>
@@ -136,5 +193,49 @@ describe("an open chat picks up turns it did not start", () => {
     await idle();
     expect(lastTurn()).toHaveTextContent(/finished cleanly/);
     await waitFor(() => expect(screen.queryByText(/may be behind/)).toBeNull());
+  });
+
+  it("reads the page once more when the server still had the run going at its end", async () => {
+    const u = user();
+    const app = renderApp(`/chat/${COPY}`, cobu);
+    await say(u, ASKS);
+    const card = await screen.findByTestId("approval-card");
+    let lag = true;
+    const server = await lagRunEnds(app, () => lag);
+
+    await u.click(within(card).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(server.lagged()).toBeGreaterThan(0));
+    // Every read around the end (the read at the end, the chat list moving) still has it running.
+    await pause(RE_READ_AFTER_END_MS / 2);
+    expect(screen.getByTestId("live-turn")).toHaveTextContent(/finished cleanly/);
+
+    // The server catches up; the chat list does not move again: only the delayed read folds it in.
+    lag = false;
+    await waitFor(() => expect(screen.queryByTestId("live-turn")).toBeNull(), {
+      timeout: RE_READ_AFTER_END_MS * 2,
+    });
+    expect(lastTurn()).toHaveTextContent(/finished cleanly/);
+    expect(screen.queryByText(/may be behind/)).toBeNull();
+  });
+
+  it("reads it once more only, not again and again, while the server keeps lagging", async () => {
+    const u = user();
+    const app = renderApp(`/chat/${COPY}`, cobu);
+    await say(u, ASKS);
+    const card = await screen.findByTestId("approval-card");
+    const server = await lagRunEnds(app, () => true);
+
+    await u.click(within(card).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(server.lagged()).toBeGreaterThan(0));
+    await pause(RE_READ_AFTER_END_MS / 2);
+    const settled = server.reads();
+
+    await waitFor(() => expect(server.reads()).toBe(settled + 1), {
+      timeout: RE_READ_AFTER_END_MS * 2,
+    });
+    await pause(RE_READ_AFTER_END_MS * 2);
+    expect(server.reads()).toBe(settled + 1);
+    // The turn stays where the stream left it.
+    expect(newestTurn()).toHaveTextContent(/finished cleanly/);
   });
 });

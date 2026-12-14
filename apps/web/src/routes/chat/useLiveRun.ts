@@ -38,6 +38,12 @@ function reducer(state: Followed | null, a: Action): Followed | null {
   }
 }
 
+/**
+ * How long after a run's stream ended to read its page once more when the read at its end still
+ * had the run going (the server had not written its end yet). One read, not a poll.
+ */
+export const RE_READ_AFTER_END_MS = 1500;
+
 /** Events after which the thread itself changed (its state, its changes, who is waiting). */
 const TOUCHES_THREAD: ReadonlySet<RunEvent["type"]> = new Set([
   "approval.requested",
@@ -89,7 +95,9 @@ export interface LiveRunState {
  * (`held`): finished, or not on the page at all. A refresh that fails, or a page that still has
  * the run where it was before, leaves the live turn as the stream left it, so the turn never goes
  * back to an older state; the next page that comes in (the screen reads it again when the chat
- * list says the chat moved) lets it go.
+ * list says the chat moved) lets it go. When the page read after the end still has the run going
+ * (the server lags behind the stream), the page is read once more `RE_READ_AFTER_END_MS` later,
+ * so the turn is folded in even when the chat list does not move.
  */
 export function useLiveRun(
   activeRun: RunDto | null | undefined,
@@ -130,6 +138,25 @@ export function useLiveRun(
     if (ended.reason === "terminal" && heldStatus && !isTerminalRunState(heldStatus)) return;
     dispatch({ type: "clear", runId });
   }, [runId, ended, held.at, heldStatus]);
+
+  // The server still had the finished run going when its page was read: read it once more, later.
+  const lagging =
+    runId !== null &&
+    ended?.reason === "terminal" &&
+    held.at >= ended.at &&
+    heldStatus !== undefined &&
+    !isTerminalRunState(heldStatus);
+  /** The run already read again after its end: once per run, never a poll. */
+  const reReadFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!lagging || !runId || reReadFor.current === runId) return;
+    const timer = setTimeout(() => {
+      reReadFor.current = runId;
+      // A failure is shown by the page's own read (the screen says it may be behind).
+      void refreshRef.current().catch(() => undefined);
+    }, RE_READ_AFTER_END_MS);
+    return () => clearTimeout(timer);
+  }, [lagging, runId]);
 
   useEffect(() => {
     if (!runId) return;
