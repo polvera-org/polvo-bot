@@ -74,19 +74,19 @@ describe("file viewer, on disk", () => {
   it("a modified file shows the working copy and its mark in words", async () => {
     open(BOOK, "README.md");
     expect(await screen.findByRole("heading", { name: "Polvera book" })).toBeTruthy();
-    expect(screen.getByText(/modified, not committed/)).toBeTruthy();
+    expect(screen.getAllByText(/modified, not committed/).length).toBeGreaterThan(0);
   });
 
   it("a deleted file shows HEAD's version under a banner", async () => {
     open(BOOK, "docs/old.md");
     expect(await screen.findByText("Deleted on disk. This is the last committed version.")).toBeTruthy();
-    expect(screen.getByText(/deleted, not committed/)).toBeTruthy();
+    expect(screen.getAllByText(/deleted, not committed/).length).toBeGreaterThan(0);
   });
 
   it("an untracked file is shown", async () => {
     open(BOOK, "src/new.ts");
     await screen.findByRole("region", { name: "new.ts" });
-    expect(screen.getByText(/not tracked by git/)).toBeTruthy();
+    expect(screen.getAllByText(/not tracked by git/).length).toBeGreaterThan(0);
   });
 
   it("a folder that is not here says so", async () => {
