@@ -30,7 +30,6 @@ export {
 } from "./work.js";
 export type { ScorecardCandidate, ScorecardFact, ScorecardSize } from "./scorecard-api.js";
 export type { ScorecardEvidence, ScorecardPullEvidence, ScorecardReadOptions } from "./scorecard.js";
-export { createLookup, GitHubLookup, SUGGESTED_SCRIPTS, suggestChecks, type GitHubLookupService } from "./lookup.js";
 export { buildNodes, type ScopeOf } from "./nodes.js";
 export { buildTools, REVIEW_TOOL_WAIT_MS, reviewOutput } from "./tools.js";
 export { PLUGIN_ID } from "./common.js";
@@ -64,7 +63,6 @@ export {
   buildReview,
   buildReviewsUsed,
   fixTitle,
-  NO_CHECKS,
   diffIndex,
   HOW_TO_ANSWER,
   inlineText,

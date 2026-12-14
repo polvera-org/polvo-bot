@@ -17,7 +17,6 @@ import { GITHUB_PLUGIN_ID, type PluginSetupGuide } from "@polvo/shared";
 
 import { connectionDto, factsOf, TOKEN_PAGE_URL, TOKEN_SLOT } from "./connection.js";
 import { createControl, GitHubControl } from "./control.js";
-import { createLookup, GitHubLookup } from "./lookup.js";
 import { createGithubEvalSource } from "./eval-source.js";
 import { readScorecard } from "./scorecard.js";
 import { createWork, GitHubWork } from "./work.js";
@@ -205,7 +204,6 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       env = githubEnv(host.env, { ...(o.apiBase ? { apiBase: o.apiBase } : {}), ...(o.gitBase ? { gitBase: o.gitBase } : {}) });
       markKey = markKeyOf(o.markKey ?? host.env[MARK_KEY_ENV]);
       host.services.provide(GitHubControl, createControl(scopes, deps));
-      host.services.provide(GitHubLookup, createLookup(scopes));
       const work = createWork(scopes);
       host.services.provide(GitHubWork, work);
       host.services.provide(evalSourceKey("github"), createGithubEvalSource(work));

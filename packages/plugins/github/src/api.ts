@@ -499,9 +499,6 @@ export function createGithubApi(o: GithubApiOptions) {
       if (!parsed.success || parsed.data.type !== "file" || parsed.data.encoding !== "base64") return null;
       return Buffer.from(parsed.data.content ?? "", "base64").toString("utf8");
     },
-    /** A user by login: its numeric id, which never changes when the login does. */
-    userByLogin: async (login: string) =>
-      (await json("GET", `/users/${enc(login)}`, user, { what: `the GitHub user ${login}` })).data,
     comment: async (fullName: string, n: number, body: string) =>
       (
         await json("POST", `${repoPath(fullName)}/issues/${n}/comments`, comment, {

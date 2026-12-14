@@ -434,7 +434,6 @@ export const buildTooLarge = (o: { lines: string; limit: string; ledgerId: strin
 /** The fix PR's title and its commit's subject: host text only. Nothing parses it. */
 export const fixTitle = (prNumber: number) => `[auto-fix] findings in #${prNumber}`;
 
-export const NO_CHECKS = "No checks were declared for this repo, so no checks ran on this fix.";
 /** A duration in words: `9s`, `1m 33s`. */
 export function duration(ms: number): string {
   const s = Math.round(ms / 1000);
