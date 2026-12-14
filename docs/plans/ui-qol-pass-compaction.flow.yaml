@@ -307,7 +307,7 @@ steps:
     artifacts: []
     done_when: "Every acceptance box in #553 is matched to a test, or listed as not covered. Cursor is untouched. pnpm check:changed passes on the head commit. Findings go back to the step that owns the file."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: C-P11
     phase: verify
