@@ -52,12 +52,14 @@ export const ANTIGRAVITY_CAPABILITIES: HarnessCapabilities = {
   // agy gives up on an MCP call after 3 minutes (spike 3, O-5): answer with a handle well before.
   toolCallHoldMs: 110_000,
   contextUsage: true,
-  // agy compacts itself (`compaction_update` when it says so) and is asked for it with a bare
-  // `/compact`, which the engine runs guarded (`unaskedWrites`). It may also compact without any
-  // event: the engine then reads the drop of `context.usedTokens`.
-  compaction: "self",
-  manualCompact: true,
-  compactionDropDetect: true,
+  // The engine compacts. agy 1.5.30 does compact on a bare `/compact` (its own transcript gets a
+  // CHECKPOINT), but tells the ACP client nothing: no `compaction_update`, no text, and the one
+  // `usage_update` of that turn is the summary request's size, which rises. Polvo cannot see it
+  // happen (live probe, C-P11, docs/reviews/ui-qol-pass-compaction.probes.md). The self path is
+  // kept in the base and the profile; turn these back on once agy reports its compactions.
+  compaction: "engine",
+  manualCompact: false,
+  compactionDropDetect: false,
   // agy asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
   permissionPrompt: false,
   hostPrompts: true,

@@ -661,12 +661,14 @@ describe("changes inside the folder, which agy does not ask about (review H2)", 
     }
   });
 
-  it("declares native compaction: self, manual /compact and drop detection", () => {
-    expect(antigravityProfile.capabilities).toMatchObject({ compaction: "self", manualCompact: true, compactionDropDetect: true });
+  it("declares engine compaction: agy compacts on /compact but tells ACP nothing (C-P11 probe)", () => {
+    expect(antigravityProfile.capabilities).toMatchObject({ compaction: "engine", manualCompact: false, compactionDropDetect: false });
   });
 
-  it("a compact run (edit permission, guarded) sends the bare /compact and reports one compacted", async () => {
-    const h = createAcpHarness(antigravityProfile, agyOptions());
+  it("with the self path turned back on, a compact run (edit permission, guarded) sends the bare /compact and reports one compacted", async () => {
+    // Kept for when agy reports its compactions: the profile itself is on engine compaction.
+    const self = { ...antigravityProfile, capabilities: { ...antigravityProfile.capabilities, compaction: "self" as const, manualCompact: true } };
+    const h = createAcpHarness(self, agyOptions());
     const req = request({
       request: { purpose: "compact", prompt: "/compact", permission: "edit", mcp: null, autonomy: false, context: "Now: x" },
       turn: [
