@@ -142,6 +142,16 @@ export {
 } from "./tree.js";
 export type { BlobKind, BlobRead, TreeEntry, TreeEntryKind, TreeListing } from "./tree.js";
 
+export { DISK_LIST_MAX_ENTRIES, DISK_PATH_MAX, DISK_SNIFF_BYTES } from "./disk-tree.js";
+export type { DiskEntry, DiskEntryKind, DiskImage, DiskListing, DiskRead, DiskReadKind } from "./disk-tree.js";
+export type {
+  DiskGitResult,
+  DiskGitStatus,
+  DiskGitSummary,
+  HeadBlob,
+  HeadBlobKind,
+} from "./disk-git.js";
+
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";
 
