@@ -1,11 +1,10 @@
 import type { FolderDiskFileDto, FolderDiskTreeDto, FolderSourceDto } from "@polvo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
 
 import { getActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
 import { apiBase, request } from "./client";
 import { spaceKey } from "./queryClient";
-import { isMockTransport, transportFetch } from "./transport";
+import { useRawImage } from "./rawImage";
 
 /*
  * A folder as it is on disk (`GET /workspaces/:id/source`, `/disk/tree|file|raw`): git marks on
@@ -59,15 +58,20 @@ export function useFolderSource(id: string) {
   });
 }
 
+/** The query of one disk listing: the one definition the hook, the tree's batch read and refresh share. */
+export const diskTreeQuery = (spaceId: string | null, id: string, path: string) => ({
+  queryKey: diskKey(spaceId, id, "tree", path),
+  queryFn: () => getDiskTree(id, path),
+  staleTime: FOLDER_DISK_STALE_MS,
+  refetchOnWindowFocus: true,
+});
+
 /** A folder's entries on disk at `path`. Pass `enabled` false until the branch opens. */
 export function useDiskTree(id: string, path: string, enabled = true) {
   const spaceId = useActiveSpaceId();
   return useQuery({
-    queryKey: diskKey(spaceId, id, "tree", path),
-    queryFn: () => getDiskTree(id, path),
+    ...diskTreeQuery(spaceId, id, path),
     enabled: spaceId !== null && enabled && id !== "",
-    staleTime: FOLDER_DISK_STALE_MS,
-    refetchOnWindowFocus: true,
   });
 }
 
@@ -83,39 +87,9 @@ export function useDiskFile(id: string, path: string) {
   });
 }
 
-/**
- * The `src` of a picture on disk. The API serves it at `diskRawUrl`, which the `<img>` loads
- * itself. The mock answers inside the page, where an `<img>` cannot reach it: its picture comes
- * through the transport and is handed over as an object URL, freed when it changes. `src` is null
- * until there is one; `failed`: the mock had none.
- */
+/** The `src` of a picture here (`useRawImage` at `diskRawUrl`). */
 export function useDiskImage(id: string, path: string): { src: string | null; failed: boolean } {
-  const url = diskRawUrl(id, path);
-  const mock = isMockTransport();
-  const [loaded, setLoaded] = useState<{ url: string; src: string | null } | null>(null);
-  useEffect(() => {
-    if (!mock) return;
-    let gone = false;
-    let made: string | null = null;
-    const space = getActiveSpaceId();
-    transportFetch(url, { headers: space ? { "x-space-id": space } : {} })
-      .then((res) => (res.ok ? res.blob() : null))
-      .then((blob) => {
-        if (gone) return;
-        made = blob ? URL.createObjectURL(blob) : null;
-        setLoaded({ url, src: made });
-      })
-      .catch(() => {
-        if (!gone) setLoaded({ url, src: null });
-      });
-    return () => {
-      gone = true;
-      if (made) URL.revokeObjectURL(made);
-    };
-  }, [mock, url]);
-  if (!mock) return { src: url, failed: false };
-  const now = loaded?.url === url ? loaded : null;
-  return { src: now?.src ?? null, failed: now !== null && now.src === null };
+  return useRawImage(diskRawUrl(id, path));
 }
 
 /**

@@ -3,21 +3,21 @@ import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { LockIcon } from "@phosphor-icons/react/dist/csr/Lock";
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
-import type { FolderDiskEntryDto, FolderGitStatus, FolderSourceDto } from "@polvo/shared";
+import type {
+  FolderDiskEntryDto,
+  FolderDiskTreeDto,
+  FolderGitStatus,
+  FolderSourceDto,
+  FolderTreeDto,
+} from "@polvo/shared";
 import { Icon, TreeView, useToast, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router";
 
-import { ApiError } from "../../api/client";
-import {
-  FOLDER_DISK_STALE_MS,
-  getDiskTree,
-  useFolderSource,
-  useRefreshFolder,
-} from "../../api/folderDisk";
-import { FOLDER_STALE_MS, getFolderTree } from "../../api/folders";
-import { spaceKey } from "../../api/queryClient";
+import { reasonOf } from "../../api/client";
+import { diskTreeQuery, useFolderSource, useRefreshFolder } from "../../api/folderDisk";
+import { folderTreeQuery } from "../../api/folders";
 import type { Workspace } from "../../api";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { fileIconOf } from "./fileKind";
@@ -44,15 +44,6 @@ interface Listing {
 }
 
 type Mode = "disk" | "copy";
-
-/** The `reason` the API puts in an error's details ("not_on_disk", "not_git"). */
-function reasonOf(err: unknown): string | null {
-  if (!(err instanceof ApiError)) return null;
-  const d = err.details;
-  return typeof d === "object" && d !== null && "reason" in d && typeof d.reason === "string"
-    ? d.reason
-    : null;
-}
 
 /** "On disk · main" or "polvo's copy · main"; the reason polvo fell back goes in the title. */
 export function sourceLabel(
@@ -261,40 +252,34 @@ export function buildFolderItems({ ws, open, selected, source, lists }: BuildInp
   return out;
 }
 
-/** One listing's query: the disk's, or polvo's copy's. Both under the keys the hooks of `api/` use. */
+/** One listing's query: the disk's or polvo's copy's, under the keys the hooks of `api/` use. */
 function listingQuery(mode: Mode | null, spaceId: string | null, id: string, path: string) {
   if (mode === "disk") {
     return {
-      // the keys `useDiskTree` and `useRefreshFolder` use, so a refresh reaches these
-      queryKey: spaceKey(spaceId, "workspaces", id, "disk", "tree", path),
-      queryFn: async (): Promise<Listing> => {
-        const t = await getDiskTree(id, path);
-        return { entries: t.entries.map(fromDisk), total: t.total, truncated: t.truncated };
-      },
+      ...diskTreeQuery(spaceId, id, path),
       enabled: spaceId !== null,
-      staleTime: FOLDER_DISK_STALE_MS,
-      refetchOnWindowFocus: true,
+      select: (t: FolderDiskTreeDto): Listing => ({
+        entries: t.entries.map(fromDisk),
+        total: t.total,
+        truncated: t.truncated,
+      }),
     };
   }
   return {
-    queryKey: spaceKey(spaceId, "workspaces", id, "tree", path),
-    queryFn: async (): Promise<Listing> => {
-      const t = await getFolderTree(id, path);
-      return {
-        entries: t.entries.map((e): Entry => ({
-          name: e.name,
-          path: e.path,
-          kind: e.kind,
-          sensitive: e.sensitive,
-          status: null,
-          changesInside: 0,
-        })),
-        total: t.total,
-        truncated: t.truncated,
-      };
-    },
+    ...folderTreeQuery(spaceId, id, path),
     enabled: spaceId !== null,
-    staleTime: FOLDER_STALE_MS,
+    select: (t: FolderTreeDto): Listing => ({
+      entries: t.entries.map((e): Entry => ({
+        name: e.name,
+        path: e.path,
+        kind: e.kind,
+        sensitive: e.sensitive,
+        status: null,
+        changesInside: 0,
+      })),
+      total: t.total,
+      truncated: t.truncated,
+    }),
   };
 }
 

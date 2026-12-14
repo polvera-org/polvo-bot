@@ -37,15 +37,20 @@ export function useSpaceRoots() {
   });
 }
 
+/** The query of one space listing: the one definition the hook and the tree's batch read share. */
+export const spaceTreeQuery = (spaceId: string | null, path: string) => ({
+  queryKey: spaceKey(spaceId, "spaceFiles", "tree", path),
+  queryFn: () => getSpaceTree(path),
+  staleTime: SPACE_FILES_STALE_MS,
+  refetchOnWindowFocus: true,
+});
+
 /** A folder's entries at `path`. Pass `enabled` false until the branch opens. */
 export function useSpaceTree(path: string, enabled = true) {
   const spaceId = useActiveSpaceId();
   return useQuery({
-    queryKey: spaceKey(spaceId, "spaceFiles", "tree", path),
-    queryFn: () => getSpaceTree(path),
+    ...spaceTreeQuery(spaceId, path),
     enabled: spaceId !== null && enabled && path !== "",
-    staleTime: SPACE_FILES_STALE_MS,
-    refetchOnWindowFocus: true,
   });
 }
 

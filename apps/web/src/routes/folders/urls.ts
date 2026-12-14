@@ -1,6 +1,5 @@
 /**
- * URLs and tab ids of the Folders place. Frozen API: later steps import these and nothing else
- * builds or parses a folder file URL.
+ * URLs and tab ids of the Folders place. Nothing else builds or parses a folder file URL.
  *
  * A file's URL is `/folders/<workspaceId>/<path>`, each path segment through
  * `encodeURIComponent`. Its tab id is `file:<workspaceId>:<path>` (a chat tab id is a bare uuid).

@@ -9,7 +9,7 @@ import { Banner, Button, Icon, IconButton, useToast } from "@polvo/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import { ApiError, errorMessage } from "../../api/client";
+import { ApiError, errorMessage, reasonOf } from "../../api/client";
 import { useDiskFile, useDiskImage, useFolderSource, useRefreshFolder } from "../../api/folderDisk";
 import { useFolderFile, useFolderImage } from "../../api/folders";
 import { useWorkspaces } from "../../api/settings";
@@ -27,15 +27,6 @@ import {
 } from "./FileViewer";
 import { GitMark, statusWords } from "./GitMark";
 import { fileTabId, parseFileUrl } from "./urls";
-
-/** The `reason` the API puts in an error's details ("not_on_disk", "not_ready", "not_git"). */
-export function reasonOf(err: unknown): string | null {
-  if (!(err instanceof ApiError)) return null;
-  const d = err.details;
-  return typeof d === "object" && d !== null && "reason" in d && typeof d.reason === "string"
-    ? d.reason
-    : null;
-}
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 

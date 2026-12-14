@@ -8,8 +8,7 @@ import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { SPACE_FILES_STALE_MS, getSpaceTree, useSpaceRoots } from "../../api/spaceFiles";
-import { spaceKey } from "../../api/queryClient";
+import { spaceTreeQuery, useSpaceRoots } from "../../api/spaceFiles";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { SpaceRootMedia, rootWords } from "./SpaceRootLabel";
@@ -154,7 +153,7 @@ export function SpaceRootTree() {
     if (arrivedKeys.length > 0) reveal(arrivedKeys);
   }, [arrivedKeys, reveal]);
 
-  const rootList: SpaceFilesRoot[] = roots.data?.roots ?? [];
+  const rootList: SpaceFilesRoot[] = useMemo(() => roots.data?.roots ?? [], [roots.data]);
   const rootOpen = open.has(ROOT_ID);
 
   // every open folder path asks for its entries, and only those
@@ -163,12 +162,7 @@ export function SpaceRootTree() {
     [open, rootOpen],
   );
   const trees = useQueries({
-    queries: openPaths.map((path) => ({
-      queryKey: spaceKey(spaceId, "spaceFiles", "tree", path),
-      queryFn: () => getSpaceTree(path),
-      enabled: spaceId !== null,
-      staleTime: SPACE_FILES_STALE_MS,
-    })),
+    queries: openPaths.map((path) => ({ ...spaceTreeQuery(spaceId, path), enabled: spaceId !== null })),
   });
   const treeOf = useMemo(() => new Map(openPaths.map((p, i) => [p, trees[i]!])), [openPaths, trees]);
 

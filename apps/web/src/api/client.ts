@@ -32,6 +32,15 @@ export class ApiError extends Error {
   }
 }
 
+/** The `reason` the API puts in an error's details ("not_on_disk", "not_git"), or null. */
+export function reasonOf(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const d = err.details;
+  return typeof d === "object" && d !== null && "reason" in d && typeof d.reason === "string"
+    ? d.reason
+    : null;
+}
+
 /** `retry-after` in seconds (the API sends whole seconds), or undefined when absent or unreadable. */
 function retryAfterOf(res: Response): number | undefined {
   const raw = res.headers.get("retry-after");
