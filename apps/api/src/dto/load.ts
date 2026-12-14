@@ -10,6 +10,8 @@ import {
   getChildByThread,
   getCurrentSegment,
   getSegment,
+  firstContextTokens,
+  firstContextTokensAfter,
   lastContextTokens,
   getSession,
   getThread,
@@ -32,7 +34,7 @@ import {
 } from "@polvo/db";
 import type { Session, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { INTERNAL_EVENT_TYPES, INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
+import { INTERNAL_EVENT_TYPES, INTERNAL_NOTICE_CODES, childNoteCardSchema, compactionCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
   AgentDtoOutput as AgentDto,
   ApprovalDto,
@@ -235,7 +237,7 @@ export async function loadSessionDetail(
   const active = await getActiveRun(space, session.id);
   return {
     session: await loadSessionDto(space, session, pending),
-    messages: msgs.map((m) => messageDto(m, url)),
+    messages: msgs.filter((m) => (m.card as { kind?: string } | null)?.kind !== "compaction").map((m) => messageDto(m, url)),
     runs,
     events: await finishedEvents(engine, space, runs),
     activeRun: active ? runDto(active) : null,
@@ -248,7 +250,11 @@ const DIVIDER: Record<string, Exclude<ThreadDividerReason, "handover"> | undefin
   workspace_changed: "workspace-changed",
 };
 
+/** A context size a divider may show: a report of 0 (a refused turn, a quota notice) is no count. */
+const counted = (n: number | null | undefined): number | null => (n != null && n > 0 ? n : null);
+
 /** One page of a thread's scroll (`GET /threads/:id/messages`). */
+
 export async function loadTranscript(
   space: SpaceRef,
   engine: Engine,
@@ -289,18 +295,22 @@ export async function loadTranscript(
     const reason: ThreadDividerReason = plain;
     const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
     if (reason !== "compact") return base;
+    // A segment with no card is a pre-card compaction: the numbers come from the runs around it,
+    // and stay null where the harness never reported them.
     return {
       ...base,
       compaction: {
-        tokensBefore: prev ? await lastContextTokens(space, prev.id) : null,
-        tokensAfter: seg.summary ? Math.ceil(seg.summary.length / 4) : null,
+        tokensBefore: counted(prev ? await lastContextTokens(space, prev.id) : null),
+        tokensAfter: counted(await firstContextTokens(space, seg.id)),
       },
     };
   };
   for (const it of p.items) {
     const seg = segmentOf.get(it.sessionId);
     const segmentIndex = seg?.segmentIndex ?? 0;
-    if (lastSegment !== null && segmentIndex !== lastSegment && seg) {
+    const cardHere = it.kind === "message" ? compactionCardSchema.safeParse(it.message.card) : null;
+    // A compaction that has its card gets the divider from the card, not a second one from the boundary.
+    if (lastSegment !== null && segmentIndex !== lastSegment && seg && !(cardHere?.success && seg.startedReason === "compact")) {
       const divider = await dividerOf(seg);
       if (divider) items.push(divider);
     }
@@ -312,6 +322,38 @@ export async function loadTranscript(
     const m = it.message;
     if (m.status === "cancelled") continue;
     const card = m.card as { kind?: string; automationRunId?: string } | null;
+    if (card?.kind === "compaction") {
+      // A silent record, never a message: the divider it draws carries the numbers.
+      if (cardHere?.success) {
+        const c = cardHere.data;
+        const reported = counted(c.tokensAfter);
+        const tokensAfter =
+          reported ??
+          counted(
+            c.path === "native"
+              ? await firstContextTokensAfter(space, m.sessionId, it.seq)
+              : await firstContextTokens(space, m.sessionId),
+          );
+        items.push({
+          kind: "divider",
+          id: m.id,
+          at: iso(m.createdAt),
+          segmentIndex,
+          reason: "compact",
+          compaction: {
+            tokensBefore: counted(c.tokensBefore),
+            tokensAfter,
+            // The estimate is the card's: a count read from the next run is exact.
+            ...(reported !== null && c.tokensAfterEstimated ? { tokensAfterEstimated: true } : {}),
+            path: c.path,
+            trigger: c.trigger,
+            ...(c.summarySource ? { summarySource: c.summarySource } : {}),
+            ...(c.fallbackNotice ? { fallbackNotice: c.fallbackNotice } : {}),
+          },
+        });
+      }
+      continue;
+    }
     if (card?.kind === "child_note") {
       // News for a lead (a child's report, a review decision): a card when it parses, else a message.
       const note = childNoteCardSchema.safeParse(m.card);

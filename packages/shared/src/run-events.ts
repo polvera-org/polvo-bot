@@ -439,7 +439,15 @@ export type RunEventBody =
       contextTokens?: number;
     }
   /** The conversation was tidied up to make room, and carries on. */
-  | { type: "context.compacted"; trigger: "auto" | "manual"; preTokens?: number }
+  | {
+      type: "context.compacted";
+      trigger: "auto" | "manual";
+      preTokens?: number;
+      /** Whole-conversation tokens after, when the harness said. */
+      postTokens?: number;
+      /** True when `postTokens` is the harness's estimate, not a provider count. */
+      postTokensEstimated?: boolean;
+    }
   | {
       type: "notice";
       code: NoticeCode;

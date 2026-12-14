@@ -198,6 +198,8 @@ interface Harness {
 | `toolCallHoldMs` | How long the proxy may hold one tool call before answering with a handle |
 | `contextUsage` | Emits `context` events |
 | `compaction` | `self`: the CLI compacts its own context and the adapter emits `compacted`. `engine`: it does not, and the engine summarises and starts a new conversation ([Threads and compaction](#threads-and-compaction)) |
+| `manualCompact?` | Optional. `true`: the harness compacts its own conversation when asked (`compactRequest`, `purpose: "compact"`, a bare `/compact`), so the owner's `/compact` keeps the conversation. Absent: `/compact` is the engine's compaction, with a notice |
+| `compactionDropDetect?` | Optional. `true`: the harness compacts without a `compacted` event; the engine takes a sharp fall of `context.usedTokens` for one |
 | `permissionPrompt?` | Optional. `true`: the CLI sends the prompts it would show a person to the proxy's `permission` tool, which is then listed for its runs. `false` or absent: it does not, and the tool is not listed |
 | `hostPrompts?` | Optional. `true`: the adapter answers its agent's own permission requests in the host, through the `RunPermissions` service (ACP). Independent of `permissionPrompt`: unless it also sets that, the MCP `permission` tool is neither listed nor served for its runs |
 | `untrusted?` | Optional. `true`: implements `RunRequest.profile: "untrusted"` (read/edit tools only, no shell, no app tools, no skills, no memory). Absent or `false`: refused for untrusted runs |
@@ -255,7 +257,7 @@ type HarnessEvent =
       mode: "delta" | "total" }
   | { kind: "cost"; microusd: number; mode: "delta" | "total"; estimated: boolean }
   | { kind: "context"; usedTokens: number; limitTokens: number | null }    // tokens the conversation holds now
-  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number }  // the CLI compacted itself
+  | { kind: "compacted"; trigger: "auto" | "manual"; preTokens?: number; postTokens?: number; postTokensEstimated?: boolean }  // the CLI compacted itself
   | { kind: "result"; ok: boolean; text: string; stopReason: string; numTurns?: number; durationMs?: number }
   | { kind: "error"; message: string; fatal: boolean; retry?: false };     // retry false: a refusal a fresh attempt would meet again
 ```
@@ -600,7 +602,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `review.requested` | `reviewItemId`, `childId`, `childThreadId`, `title`, `kind: child_merge \| pull_request`, `reasons`, `files`, `lines` |
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
-| `context.compacted` | `trigger: auto \| manual`, `preTokens?` |
+| `context.compacted` | `trigger: auto \| manual`, `preTokens?`, `postTokens?`, `postTokensEstimated?` |
 | `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
@@ -651,6 +653,8 @@ A segment can begin with no run yet (the owner types `/new` and nothing else), s
 4. The next run starts with `conversationId: null` and the summary in `context`. Its log has `segment.started` with `reason: "compact"`.
 
 A harness that cannot resume cannot be asked; the engine then writes the summary from the stored transcript. A harness with `compaction: "self"` needs none of this: the engine turns its `compacted` event into `context.compacted`.
+
+**The divider's numbers.** Both sides count the same thing: the tokens the whole conversation holds. A harness compaction carries `preTokens` and `postTokens` (`postTokensEstimated` when the CLI only estimated the after, as Codex and pi do); a count the harness did not send is the engine's (the last `context` report before, the first one after). A native `/compact` and an engine compaction each leave a silent `system` message with a `compaction` card (`compactionCardSchema` in `@polvo/shared`: path, trigger, both counts, the summary's source and the fallback notice); the API draws the divider from it. A count that is unknown, or 0, is left out, never guessed from the summary's length.
 
 ---
 

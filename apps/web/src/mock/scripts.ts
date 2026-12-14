@@ -815,7 +815,7 @@ export function buildScript(input: ScriptInput): Script {
         input: { path: "notes/thread.md" },
         result: "A long way back",
       });
-      b.push({ type: "context.compacted", trigger: "auto", preTokens: 168_000 }, 900);
+      b.push({ type: "context.compacted", trigger: "auto", preTokens: 168_000, postTokens: 31_200 }, 900);
       b.text(
         "I tidied up the earlier part of our conversation to make room; I kept the decisions and " +
           `dropped the back-and-forth. On "${ask}": we agreed on the short version first, the ` +

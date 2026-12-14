@@ -26,6 +26,7 @@ import {
   workspaceCreateInput,
   agentThreadsQuery,
   childNoteCardSchema,
+  compactionCardSchema,
   reviewDecisionInput,
   spaceSettingsPatch,
   spaceSettingsSchema,
@@ -518,5 +519,32 @@ describe("orchestration defaults, written once (settings-simplify §7.6)", () =>
       ...ORCHESTRATION_DEFAULTS,
       protectProduction: true,
     });
+  });
+});
+
+describe("compaction card", () => {
+  it("parses a native card", () => {
+    const card = { kind: "compaction", path: "native", trigger: "manual", tokensBefore: 136307, tokensAfter: 28400, tokensAfterEstimated: true };
+    expect(compactionCardSchema.parse(card)).toEqual(card);
+  });
+
+  it("parses a fallback card with a reason", () => {
+    const r = compactionCardSchema.parse({
+      kind: "compaction",
+      path: "engine",
+      trigger: "auto",
+      tokensBefore: 90000,
+      tokensAfter: null,
+      summarySource: "transcript_clip",
+      fallbackNotice: "Compacted by Polvo (Cursor does not support native compaction).",
+    });
+    expect(r.fallbackNotice).toContain("Cursor");
+    expect(r.tokensAfter).toBeNull();
+  });
+
+  it("reads a missing count as null and rejects a wrong kind", () => {
+    const r = compactionCardSchema.parse({ kind: "compaction", path: "native", trigger: "manual", tokensBefore: 5 });
+    expect(r.tokensAfter).toBeNull();
+    expect(compactionCardSchema.safeParse({ kind: "other", path: "native", trigger: "auto" }).success).toBe(false);
   });
 });

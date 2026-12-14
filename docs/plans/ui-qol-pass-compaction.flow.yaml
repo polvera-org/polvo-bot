@@ -193,7 +193,7 @@ steps:
       emit postTokens. HARNESS_CONTRACT_VERSION changes only if the ticket says so. Every existing
       harness still type-checks without edits (new fields are optional). Kernel tests pass.
     test: "pnpm --filter @polvo/kernel test && pnpm --filter @polvo/shared test"
-    status: pending
+    status: done
 
   - id: C-P2
     phase: implement
@@ -205,7 +205,7 @@ steps:
     artifacts: ["packages/kernel/src/points/harness.ts", "packages/kernel/test/**"]
     done_when: "buildSummaryPrompt exists with the seven sections and the size parameter #553 names; SUMMARY_PROMPT equals buildSummaryPrompt() with defaults; summaryRequest uses it. A test pins the section headings."
     test: "pnpm --filter @polvo/kernel test"
-    status: pending
+    status: done
 
   - id: C-P3
     phase: implement
@@ -217,7 +217,7 @@ steps:
     artifacts: ["packages/acp/src/session.ts", "packages/acp/src/skills.ts", "packages/acp/src/computer.ts", "packages/acp/src/bridge.ts", "packages/acp/test/**"]
     done_when: "As #553's ACP section: the client advertises session.compaction to every ACP agent; a run with purpose compact sends the bare /compact prompt with no instructions, skills or computer preamble; the purpose checks at session.ts ~293 and bridge.ts ~70 and ~712 use isAuxiliaryPurpose. Tests cover the advertised capability and the bare prompt."
     test: "pnpm --filter @polvo/acp test"
-    status: pending
+    status: done
 
   - id: C-P4
     phase: implement
@@ -235,7 +235,7 @@ steps:
       ~365) still works and the two never both emit for one compaction. Tests: both orders, failed,
       legacy only, both present.
     test: "pnpm --filter @polvo/acp exec vitest run test/events.test.ts"
-    status: pending
+    status: done
 
   - id: C-P5
     phase: implement
@@ -247,7 +247,7 @@ steps:
     artifacts: ["packages/plugins/codex/src/profile.ts", "packages/plugins/codex/test/**"]
     done_when: "As #553's Codex section: compaction is self (profile.ts ~73), manualCompact is set, the post count is marked estimated where the ticket says. Tests updated."
     test: "pnpm --filter @polvo/plugin-codex test"
-    status: pending
+    status: done
 
   - id: C-P6
     phase: implement
@@ -259,7 +259,7 @@ steps:
     artifacts: ["packages/plugins/antigravity/src/profile.ts", "packages/plugins/antigravity/test/**"]
     done_when: "As #553's Antigravity section: compaction is self (profile.ts ~55), compactionDropDetect and manualCompact are set, the bare /compact runs under FolderGuard and counts no unasked writes. Tests updated."
     test: "pnpm --filter @polvo/plugin-antigravity test"
-    status: pending
+    status: done
 
   - id: C-P7
     phase: implement
@@ -271,7 +271,7 @@ steps:
     artifacts: ["packages/plugins/claude/src/harness.ts", "packages/plugins/claude/src/args.ts", "packages/plugins/claude/src/stream.ts", "packages/plugins/claude/test/**"]
     done_when: "As #553's Claude section: manualCompact is set; a compact run sends the bare /compact; stream.ts (~289-306) reports postTokens from the context that follows compact_boundary. A new fixture compact-manual.jsonl drives a stream test; args.test.ts covers the bare prompt."
     test: "pnpm --filter @polvo/plugin-claude test"
-    status: pending
+    status: done
 
   - id: C-P8
     phase: implement
@@ -283,7 +283,7 @@ steps:
     artifacts: ["packages/plugins/pi/src/harness.ts", "packages/plugins/pi/src/rpc.ts", "packages/plugins/pi/src/stream.ts", "packages/plugins/pi/test/**"]
     done_when: "As #553's pi section: manualCompact is set; a compact run sends {\"type\":\"compact\"} over rpc; mapCompactionEnd (stream.ts ~234) reports tokensBefore and estimatedTokensAfter. Tests cover the call and the mapping."
     test: "pnpm --filter @polvo/plugin-pi test"
-    status: pending
+    status: done
 
   - id: C-P9
     phase: implement
@@ -295,7 +295,7 @@ steps:
     artifacts: ["packages/plugins/crabagent/src/profile.ts", "packages/plugins/crabagent/test/**"]
     done_when: "crabagentCompaction (profile.ts ~417) returns preTokens and postTokens from _meta.sandcrab on a compaction_update and, as today, from _meta.sandcrab.compaction on a usage_update. manualCompact stays unset until C-P26. Tests cover both shapes."
     test: "pnpm --filter @polvo/plugin-crabagent test"
-    status: pending
+    status: done
 
   - id: C-P10
     phase: verify
@@ -307,7 +307,7 @@ steps:
     artifacts: []
     done_when: "Every acceptance box in #553 is matched to a test, or listed as not covered. Cursor is untouched. pnpm check:changed passes on the head commit. Findings go back to the step that owns the file."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: C-P11
     phase: verify
@@ -318,7 +318,7 @@ steps:
     depends_on: ["C-P10"]
     artifacts: ["docs/reviews/ui-qol-pass-compaction.probes.md"]
     done_when: "For each of the two: a real session is compacted automatically or by /compact, and the events Polvo records are written down with the CLI's version. A harness whose probe fails goes back to compaction engine in its profile, and a ticket is opened."
-    status: pending
+    status: done
 
   # ── Polvo, #554: database and engine ────────────────────────────────────────────────────────
   - id: C-P12
@@ -331,7 +331,7 @@ steps:
     artifacts: ["packages/db/src/repos/runs.ts", "packages/db/src/repos/messages.ts", "packages/db/test/**"]
     done_when: "As #554's db section: firstContextTokens, firstContextTokensAfter, the compaction-card clause in lastRunCompacted (runs.ts ~490), and the silent flag on system messages. No migration. Both dialects. Tests for each."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/db test"
-    status: pending
+    status: done
 
   - id: C-P13
     phase: implement
@@ -343,7 +343,7 @@ steps:
     artifacts: ["packages/db/src/repos/threads.ts", "packages/db/src/usecases/engine.ts", "packages/db/src/index.ts", "packages/db/test/**"]
     done_when: "As #554: SegmentStart.compactionCard and recordNativeCompaction write the silent system message that carries the card, in one transaction with what they belong to. Tests cover a native record and a fallback record."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/db test"
-    status: pending
+    status: done
 
   - id: C-P14
     phase: implement
@@ -360,7 +360,7 @@ steps:
       native compaction with both counts; a harness without the capability is never subject to it;
       a new session or segment does not trigger it. Tests for each, with the fake harness.
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P15
     phase: implement
@@ -379,7 +379,7 @@ steps:
       thread lock a run holds. Tests for success, each failure, and concurrency with an arriving
       message.
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P16
     phase: implement
@@ -391,7 +391,7 @@ steps:
     artifacts: ["packages/engine/src/threads/segments.ts", "packages/engine/src/threads/compaction.ts", "packages/engine/test/**"]
     done_when: "compactNow (segments.ts ~165, dispatched at ~233) calls compactNative when the harness has manualCompact and falls back to compactSegment on any reported failure, passing the reason on. The automatic trigger (compaction.ts ~20-33) is unchanged for engine harnesses and never fires for self harnesses. Tests for both paths and the fallback."
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P17
     phase: implement
@@ -403,7 +403,7 @@ steps:
     artifacts: ["packages/engine/src/runs/summaries.ts", "packages/engine/src/runs/compact.ts", "packages/engine/src/runs/ctx.ts", "packages/engine/test/**"]
     done_when: "As #554's fallback section: the summary ladder (ask the session, then the transcript, then the last resort) using buildSummaryPrompt; a budget that grows with the session in place of the fixed MAX_SUMMARY (ctx.ts ~162) within the bounds the ticket gives; workspaceStateBlock; handOver (summaries.ts ~105) carries the new summary. Tests for each rung and the budget's bounds."
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P18
     phase: implement
@@ -415,7 +415,7 @@ steps:
     artifacts: ["packages/engine/src/runs/record.ts", "packages/engine/src/runs/request.ts", "packages/engine/src/runs/instructions.ts", "packages/engine/src/threads/compaction.ts", "packages/engine/test/**"]
     done_when: "As #554: the new segment's first request carries the summary and the last turns verbatim within the token budget the ticket gives, never splitting a tool call from its result; compactSegment (compaction.ts ~36) writes a compactionCard with the reason for the fallback. Tests for the tail's bounds and the card."
     test: "pnpm --filter @polvo/engine test"
-    status: pending
+    status: done
 
   - id: C-P19
     phase: verify
@@ -427,7 +427,7 @@ steps:
     artifacts: []
     done_when: "Every acceptance box in #554 is matched to a test, or listed as not covered. No migration was added. A thread compacted before this change still loads. pnpm check:changed passes on the head commit."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   # ── Polvo, #555: shared, API, web ───────────────────────────────────────────────────────────
   - id: C-P20
@@ -440,7 +440,7 @@ steps:
     artifacts: ["packages/shared/src/threads.ts", "packages/shared/src/run-events.ts", "packages/shared/test/**"]
     done_when: "As #555's shared section: the two types and their zod schemas, exported. Tests parse a native card, a fallback card with a reason, and a card with one count missing."
     test: "pnpm --filter @polvo/shared test"
-    status: pending
+    status: done
 
   - id: C-P21
     phase: implement
@@ -452,7 +452,7 @@ steps:
     artifacts: ["apps/api/src/dto/load.ts", "apps/api/test/contract/chat.test.ts"]
     done_when: "loadTranscript (load.ts ~240-271) builds the divider from the compaction card; summary.length/4 is gone; a legacy segment with no card gets a divider with no numbers; a compaction never gets two dividers; loadSessionDetail leaves out the silent message. Contract tests for a native card, a fallback card, a legacy segment and the no-double case."
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/chat.test.ts"
-    status: pending
+    status: done
 
   - id: C-P22
     phase: implement
@@ -465,7 +465,7 @@ steps:
     notes: "Start only after the theme lane has merged into the integration branch and the integration branch is merged into this lane: theme batch B4 edits the same files."
     done_when: "As #555's web section: the live divider fills in postTokens when it arrives (run.ts ~567); Conversation.tsx (~35-52, ~264) shows before and after as the same quantity, an estimate marked as one, and no numbers when there are none; a fallback shows a notice that names the reason in plain words (words.ts ~45, ~76). Light and dark, 1280 and 390. Tests for each text."
     test: "pnpm --filter @polvo/web test"
-    status: pending
+    status: done
 
   - id: C-P23
     phase: implement
@@ -477,7 +477,7 @@ steps:
     artifacts: ["apps/web/src/mock/scripts.ts", "changes/498-native-compaction.md"]
     done_when: "Mock mode has a chat with a native compaction, one with a fallback and its notice, and one legacy divider. The changelog entry exists and passes the check."
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
 
   - id: C-P24
     phase: verify
@@ -489,7 +489,7 @@ steps:
     artifacts: ["docs/reviews/ui-qol-pass-compaction.review.md"]
     done_when: "Every acceptance box in #555 and #498 is matched to a test or a screenshot, or listed as not covered. Screenshots of the three mock chats in light and dark at 1280 and 390. pnpm check:changed passes on the head commit. The lane is merged into the integration branch; crabagent's manual compaction follows in C-P25 and C-P26."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   # ── After the sandcrab release ──────────────────────────────────────────────────────────────
   - id: C-P25
@@ -502,7 +502,7 @@ steps:
     artifacts: ["deploy/sandcrab/sandcrab.pin", "packages/plugins/crabagent/src/pin.ts"]
     done_when: "One commit changes the version, archive name and sha256 in sandcrab.pin and the version and four digests in pin.ts. Each digest was computed from the downloaded release asset and matches the release's SHA256SUMS; the report shows both. C-S0's report is reread for anything on the epic that changes the server API the launcher uses; if it does, stop and tell the owner. crabagent's tests pass."
     test: "pnpm --filter @polvo/plugin-crabagent test"
-    status: pending
+    status: done
 
   - id: C-P26
     phase: implement
@@ -514,4 +514,5 @@ steps:
     artifacts: ["packages/plugins/crabagent/src/profile.ts", "packages/plugins/crabagent/test/**", "docs/reviews/ui-qol-pass-compaction.probes.md"]
     done_when: "manualCompact is set in the crabagent profile; its fallback notice no longer says manual compaction is unavailable. One real crabagent session is compacted with /compact and the recorded events, with both counts, are added to the probes file. Merged into the integration branch."
     test: "pnpm --filter @polvo/plugin-crabagent test"
-    status: pending
+    status: done
+    notes: "Code done (c9846d57: manualCompact on, tests, README caveat). Live run done 2026-12-14 on crabagent 0.4.2 (SubQ; OpenRouter key refused with 401): /compact ran a summary request and ended in failed (not completed, not nothing-to-compact); polvo mapped it to one non-fatal error, no compacted event. Run 2 recorded the completed path: tokensBefore 6825, tokensAfter 4160, one compacted event; see probes.md, Crabagent."

@@ -6,7 +6,10 @@ import { harnessEventSchema } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { Grants, Harness, RunHandle, RunRequest } from "@polvo/kernel";
 import {
+  getSession,
   getWorkspace,
+  lastContextTokens,
+  lastRunCompacted,
   listSessionRuns,
   markRunRunning,
   setRunProcess,
@@ -146,7 +149,15 @@ export function createExecuteOps(
       };
     }
     if (a.ending) return;
-    const dotenvFailed = (err: unknown) =>
+    // Read again under the lock: a native `/compact` that held it may have moved the conversation
+    // to a new id (#554), and this run resumes where it left it, not the id read before.
+    const held = await getSession(space, a.session.id).catch((err: unknown) => {
+      log.warn({ err, runId: run.id }, "could not read the session again under the lock");
+      return null;
+    });
+    if (held && held.conversationId !== a.session.conversationId)
+      a.session = { ...a.session, conversationId: held.conversationId };
+    const dotenvFailed =(err: unknown) =>
       log.warn({ err, runId: run.id }, "could not read a folder's .env files for the redactor");
     await redactor.refreshDotenv(workdir.path).catch(dotenvFailed);
     for (const x of workdir.extras) await redactor.refreshDotenv(x.path).catch(dotenvFailed);
@@ -372,6 +383,20 @@ export function createExecuteOps(
     a.checkpoint.unref();
 
     a.resumed = req.conversationId !== null;
+    // A conversation that compacts by itself may do so before its first report of this run: what
+    // the session's last run left is the size it fell from.
+    // Unknown after a compaction since that run (a native `/compact` records no run): the size it
+    // left is no longer the conversation's, and the compaction is already recorded.
+    a.priorContextTokens = null;
+    if (a.resumed && harness.capabilities.compaction === "self") {
+      try {
+        if (!(await lastRunCompacted(space, a.session.id, run.id)))
+          a.priorContextTokens = await lastContextTokens(space, a.session.id);
+      } catch (err) {
+        // Unknown: no drop is detected against it.
+        log.warn({ err, runId: run.id }, "could not read the conversation's last size");
+      }
+    }
     let played = await play(a, harness, req, onStarted);
     if (freshRetryAllowed(a)) {
       // The chat could not be continued and nothing was said or done yet: once, a fresh
@@ -441,6 +466,12 @@ export function createExecuteOps(
       a.fatal = null;
       a.handle = null;
       a.resumed = false;
+      // A fresh conversation holds nothing from before: its small first report is no drop.
+      a.priorContextTokens = null;
+      a.contextTokens = null;
+      a.sawCompacted = false;
+      a.dropReported = false;
+      a.awaitingPostContext = false;
       const ended = a.ending;
       if (!ended) played = await play(a, harness, req, onStarted);
       a.holdConversation = false;

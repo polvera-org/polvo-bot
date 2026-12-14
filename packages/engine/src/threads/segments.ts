@@ -114,6 +114,7 @@ export async function nextSegment(
     {
       reason: p.reason,
       ...(p.summary !== undefined ? { summary: p.summary } : {}),
+      ...(p.compactionCard ? { compactionCard: p.compactionCard } : {}),
       ...(p.workspaceId !== undefined ? { workspaceId: p.workspaceId } : {}),
       ...(p.pin
         ? {
@@ -184,8 +185,33 @@ export async function compactNow(
   c.presence.setBusy(thread.id, true);
   await c.presence.refresh(space, thread.id);
   try {
+    const harness = current.harness ? c.deps.registry(space.id).harness(current.harness) : undefined;
+    let fallback: { reason: string; trigger: "manual" } | undefined;
+    if (
+      harness?.capabilities.manualCompact === true &&
+      harness.capabilities.resume &&
+      current.conversationId !== null
+    ) {
+      // The harness compacts its own conversation: the segment stays, and the card is written.
+      const native = await c.runs.compactNative(space, current.id);
+      // Compacted, or (decision 9) nothing to compact: a normal end, no engine compaction.
+      if (native.ok) {
+        // A card was written: the chat shows its divider without a reload (#554).
+        if (!native.noop)
+          c.events.emit("session.changed", { spaceId: space.id, sessionId: current.id, threadId: thread.id });
+        return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
+      }
+      fallback = { reason: native.reason, trigger: "manual" };
+    } else {
+      fallback = {
+        reason: harness
+          ? `${harness.name} cannot compact on request`
+          : "the harness is not available",
+        trigger: "manual",
+      };
+    }
     return (
-      (await c.ops.compactSegment(space, thread.id, current, by)) ?? {
+      (await c.ops.compactSegment(space, thread.id, current, by, fallback)) ?? {
         ok: false,
         reason: "busy",
         runId: null,
@@ -196,6 +222,13 @@ export async function compactNow(
     c.presence.setBusy(thread.id, false);
     pending.resolve();
     await c.presence.refresh(space, thread.id);
+    // A message sent meanwhile waited in line (#554): it starts now, below the card or in the
+    // new segment. Still under the thread's mutex, as `startNext` wants.
+    try {
+      await c.ops.startNext(space, thread.id, (m) => c.state.liveQueued.has(m.id));
+    } catch (err) {
+      c.log.error({ threadId: thread.id, err }, "could not start a message queued during /compact");
+    }
   }
 }
 

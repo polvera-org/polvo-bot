@@ -699,6 +699,8 @@ export function chat(): ChatSeed {
       model: "auto",
       pickedBy: "owner",
       segment: 1,
+      // The engine summed this chat up (the harness could not compact itself): see `threads.ts`.
+      reason: "compact",
       prompts: [
         {
           text: "Fix the date formatting bug on the history screen",

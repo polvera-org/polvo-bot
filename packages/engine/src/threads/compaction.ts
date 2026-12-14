@@ -2,7 +2,7 @@
 // compacting before it ends; after it, the segment is summarised into a new one, then what waited
 // starts.
 import type { SpaceRef } from "@polvo/kernel";
-import { getSession } from "@polvo/db";
+import { getSession, lastContextTokens } from "@polvo/db";
 import type { Session } from "@polvo/db";
 
 import { deferred } from "../core/util.js";
@@ -32,15 +32,37 @@ export function beforeRunEnds(
   c.presence.setBusy(threadId, true);
 }
 
+/**
+ * The notice a card carries, in plain words: why the engine compacted instead of the harness, and
+ * why the note is not the harness's own. Null when neither applies.
+ */
+export function fallbackNotice(why: string | null, summaryReason: string | null): string | null {
+  const first = why ? `Compacted by Polvo instead of the harness (${why}).` : "";
+  const second = summaryReason ? `${summaryReason[0]!.toUpperCase()}${summaryReason.slice(1)}.` : "";
+  return [first, second].filter(Boolean).join(" ") || null;
+}
+
 /** A new segment seeded with a summary of `session`, same folder and pick. Under the thread lock. */
 export async function compactSegment(
   c: ThreadsCtx,
   space: SpaceRef,
   threadId: string,
   session: Session,
-  by?: { userId: string },
+  o: {
+    by?: { userId: string } | undefined;
+    /**
+     * Why the engine compacts instead of the harness, and what asked for it; the card carries
+     * both (#498: never silent). Absent: an automatic compaction whose harness is not known.
+     */
+    fallback?: { reason: string; trigger: "auto" | "manual" } | undefined;
+  } = {},
 ): Promise<CommandResult | null> {
-  const { summary } = await c.runs.summarize(space, session.id);
+  const { by, fallback } = o;
+  // Read before the summary: the new segment's numbers compare with it (decision: the divider).
+  const tokensBefore = await lastContextTokens(space, session.id).catch(() => null); // ignore: card shows no number
+  const { summary, source, fallbackReason } = await c.runs.summarize(space, session.id, {
+    tokensBefore,
+  });
   const thread = await threadOf(space, threadId);
   // Only if the segment is still the current one (a /new may have come first).
   if (thread.currentSessionId !== session.id) return null;
@@ -49,6 +71,15 @@ export async function compactSegment(
     reason: "compact",
     summary,
     keepWork: true,
+    compactionCard: {
+      kind: "compaction",
+      path: "engine",
+      trigger: fallback?.trigger ?? "auto",
+      tokensBefore,
+      tokensAfter: null,
+      summarySource: source,
+      fallbackNotice: fallbackNotice(fallback?.reason ?? null, fallbackReason),
+    },
     ...(by ? { by } : {}),
     ...(fresh.harness
       ? {
@@ -70,7 +101,13 @@ export async function compact(
   session: Session,
 ): Promise<void> {
   try {
-    const result = await compactSegment(c, space, threadId, session);
+    // Only a harness the engine compacts for gets here (`beforeRunEnds`): the card says so.
+    const harness = session.harness ? c.deps.registry(space.id).harness(session.harness) : undefined;
+    const result = await compactSegment(c, space, threadId, session, {
+      ...(harness
+        ? { fallback: { reason: `${harness.name} does not support native compaction`, trigger: "auto" } }
+        : {}),
+    });
     if (result && !result.ok)
       c.log.warn({ threadId, reason: result.reason }, "compaction could not open a segment");
   } catch (err) {

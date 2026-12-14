@@ -38,6 +38,35 @@ export interface EventState {
   text: string;
   /** Set when a permission request was refused; cleared by text that follows it. */
   deniedLast: string | null;
+  /** The last `used` of a `usage_update`: the conversation's size when a compaction starts. */
+  lastContextTokens: number | null;
+  /** The compaction a `compaction_update` opened and that has not been reported yet. */
+  compacting: Compacting | null;
+  /**
+   * The agent sent a `compaction_update` in this run: it speaks the standard shape, so a compaction
+   * its `usage_update`s also describe (`profile.compaction`) is never reported a second time.
+   */
+  nativeCompaction: boolean;
+  /**
+   * A compaction was reported from a `usage_update` (`profile.compaction`) and no
+   * `compaction_update` has opened one since: a `completed` with no `in_progress` before it is
+   * that same compaction, not another.
+   */
+  legacyReported: boolean;
+}
+
+/**
+ * One compaction between its `compaction_update`s. `done`: `completed` came but the size after has
+ * not (it comes in the `usage_update` that follows); that update, or `flushCompaction`, ends it.
+ */
+interface Compacting {
+  preTokens: number | null;
+  postTokens: number | null;
+  postTokensEstimated: boolean;
+  /** The counts came from `profile.compactionCounts`, which wins over a `usage_update`. */
+  preFromMeta: boolean;
+  postFromMeta: boolean;
+  done: boolean;
 }
 
 export const createEventState = (): EventState => ({
@@ -46,6 +75,10 @@ export const createEventState = (): EventState => ({
   turns: 0,
   text: "",
   deniedLast: null,
+  lastContextTokens: null,
+  compacting: null,
+  nativeCompaction: false,
+  legacyReported: false,
 });
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -145,9 +178,12 @@ export function mapUpdate(i: MapInput): HarnessEvent[] {
       return textEvents(i);
     case "tool_call":
     case "tool_call_update":
-      return toolEvents(i);
+      // The agent works again: the size after of a completed compaction is not coming any more.
+      return [...flushCompaction(i.state, i.req), ...toolEvents(i)];
     case "usage_update":
       return usageEvents(i);
+    case "compaction_update":
+      return compactionEvents(i);
     default:
       return [];
   }
@@ -355,18 +391,144 @@ function toolEvents({ update, state, profile }: MapInput): HarnessEvent[] {
 const count = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
 
-function usageEvents({ update, profile, req }: MapInput): HarnessEvent[] {
+type Compacted = Extract<HarnessEvent, { kind: "compacted" }>;
+
+/** The one `compacted` event of the open compaction, which it closes. */
+function closeCompaction(state: EventState, req: RunRequest): Compacted {
+  const c = state.compacting;
+  state.compacting = null;
+  return {
+    kind: "compacted",
+    trigger: req.purpose === "compact" ? "manual" : "auto",
+    ...(c?.preTokens != null ? { preTokens: c.preTokens } : {}),
+    ...(c?.postTokens != null ? { postTokens: c.postTokens } : {}),
+    ...(c?.postTokens != null && c.postTokensEstimated ? { postTokensEstimated: true } : {}),
+  };
+}
+
+/** What the profile reads from a `compaction_update`'s `_meta`, over what the base saw itself. */
+function takeCounts(c: Compacting, counts: Partial<Omit<Compacted, "kind" | "trigger">> | null | undefined): void {
+  const pre = count(counts?.preTokens);
+  if (pre !== null) {
+    c.preTokens = pre;
+    c.preFromMeta = true;
+  }
+  const post = count(counts?.postTokens);
+  if (post !== null) {
+    c.postTokens = post;
+    c.postTokensEstimated = counts?.postTokensEstimated === true;
+    c.postFromMeta = true;
+  }
+}
+
+const openCompaction = (state: EventState): Compacting => ({
+  preTokens: state.lastContextTokens,
+  postTokens: null,
+  postTokensEstimated: false,
+  preFromMeta: false,
+  postFromMeta: false,
+  done: false,
+});
+
+/**
+ * `compaction_update` (ACP): `in_progress`, then `completed` or `failed`. One `compacted` per
+ * compaction, emitted once both counts are known: at `completed` when the size after is already
+ * known (a `usage_update` before it, or the profile's `_meta`), else at the `usage_update` that
+ * follows. `in_progress` alone emits nothing; `failed` or `cancelled` is a non-fatal error. Only
+ * with capability `compaction: "self"`.
+ */
+function compactionEvents({ update, state, profile, req }: MapInput): HarnessEvent[] {
+  if (profile.capabilities.compaction !== "self") return [];
+  state.nativeCompaction = true;
+  const status = str(update.status);
+  if (status === "in_progress") {
+    // A compaction that completed without its size after is over: a new one starts.
+    const out = flushCompaction(state, req);
+    state.legacyReported = false;
+    state.compacting ??= openCompaction(state);
+    takeCounts(state.compacting, profile.compactionCounts?.(update));
+    return out;
+  }
+  if (status === "failed" || status === "cancelled") {
+    // An earlier compaction that completed is still reported; this one changed nothing.
+    const out = state.compacting?.done ? flushCompaction(state, req) : [];
+    state.compacting = null;
+    state.legacyReported = false;
+    // Nothing to compact is a normal answer to `/compact`, not an error (sandcrab §5.7).
+    if (status === "failed" && profile.compactionNothingToCompact?.(update) === true) return out;
+    const why = str(update.error)?.trim();
+    out.push({
+      kind: "error",
+      message: `${profile.name} could not compact the conversation (${status}${why ? `: ${why}` : ""}). It goes on as it was.`,
+      fatal: false,
+    });
+    return out;
+  }
+  if (status !== "completed") return [];
+  if (!state.compacting && state.legacyReported) {
+    // The compaction a `usage_update` already reported, completed without an `in_progress`.
+    state.legacyReported = false;
+    return [];
+  }
+  const c = (state.compacting ??= openCompaction(state));
+  takeCounts(c, profile.compactionCounts?.(update));
+  c.done = true;
+  return c.postTokens === null ? [] : [closeCompaction(state, req)];
+}
+
+/**
+ * The compaction that completed while its size after never came, reported without it; none
+ * otherwise. Asked before the agent works again (a tool call, the next compaction) and meant for
+ * the end of the turn, so a completed compaction is never lost.
+ */
+export function flushCompaction(state: EventState, req: RunRequest): HarnessEvent[] {
+  return state.compacting?.done ? [closeCompaction(state, req)] : [];
+}
+
+/** The older shape's counts fill an open compaction where `_meta` named none. */
+function takeLegacyCounts(c: Compacting, legacy: Omit<Compacted, "kind">): void {
+  if (!c.preFromMeta && count(legacy.preTokens) !== null) takeCounts(c, { preTokens: legacy.preTokens });
+  if (!c.postFromMeta && count(legacy.postTokens) !== null)
+    takeCounts(c, { postTokens: legacy.postTokens, postTokensEstimated: legacy.postTokensEstimated });
+}
+
+/**
+ * What a `usage_update` says about compaction, and its `context`: the counts of an open compaction
+ * (the older `_meta` shape and `used`), its close once done, or a compaction told in the update
+ * itself (older shape, crabagent without the capability), never reported twice.
+ */
+function usageCompactionEvents({ update, state, profile, req }: MapInput): HarnessEvent[] {
   const out: HarnessEvent[] = [];
   const used = count(update.used);
+  const self = profile.capabilities.compaction === "self";
+  const legacy = self ? (profile.compaction?.(update) ?? null) : null;
+  const c = self ? state.compacting : null;
+  if (c && legacy) takeLegacyCounts(c, legacy);
   if (used !== null) {
     const size = count(update.size);
     out.push({ kind: "context", usedTokens: used, limitTokens: size ? size : null });
+    if (c && !c.postFromMeta) {
+      // `used` after (or just before the end of) a compaction is the size after (decision 8).
+      c.postTokens = used;
+      c.postTokensEstimated = profile.compactionPostEstimated === true;
+    }
+    state.lastContextTokens = used;
   }
-  if (profile.capabilities.compaction === "self") {
-    const compacted = profile.compaction?.(update) ?? null;
-    if (compacted) out.unshift({ kind: "compacted", ...compacted });
+  if (c?.done && c.postTokens !== null) out.unshift(closeCompaction(state, req));
+  else if (legacy && !c && !state.nativeCompaction) {
+    out.unshift({ kind: "compacted", ...legacy });
+    state.legacyReported = true;
   }
-  const request = profile.requestUsage?.(update) ?? null;
+  return out;
+}
+
+function usageEvents(i: MapInput): HarnessEvent[] {
+  const { update, profile, req } = i;
+  // A usage_update inside an open compaction (between its in_progress and the size after) is the
+  // new context size, not a model request: billing it would charge `used` as input per compaction.
+  const compacting = i.state.compacting !== null;
+  const out = usageCompactionEvents(i);
+  const request = compacting ? null : (profile.requestUsage?.(update) ?? null);
   const input = count(request?.inputTokens);
   const output = count(request?.outputTokens);
   if (input !== null && output !== null)

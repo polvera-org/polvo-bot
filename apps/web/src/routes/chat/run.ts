@@ -83,6 +83,12 @@ export interface CompactedPart {
   id: string;
   seq: number;
   at: string;
+  trigger: "auto" | "manual";
+  /** Whole-conversation tokens before; null when nobody reported them. */
+  preTokens: number | null;
+  /** Whole-conversation tokens after; null until the harness says (the next usage fills it). */
+  postTokens: number | null;
+  postTokensEstimated: boolean;
 }
 /**
  * What a lead did with its children in this run: started one (`spawn`), merged one, or sent one
@@ -555,6 +561,14 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
     case "usage.request":
       break;
     case "usage":
+      if (e.contextTokens !== undefined) {
+        // A harness that reports the context right after a compaction (Claude ACP's usage_update).
+        const at = view.parts.findLastIndex((p) => p.kind === "compacted");
+        const part = view.parts[at];
+        if (part && part.kind === "compacted" && part.postTokens === null) {
+          next.parts = view.parts.map((p, i) => (i === at ? { ...part, postTokens: e.contextTokens as number } : p));
+        }
+      }
       next.usage = {
         turns: e.turns,
         costMicrousd: e.costMicrousd,
@@ -567,7 +581,21 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
     case "context.compacted":
       next.parts = [
         ...view.parts,
-        { kind: "compacted", id: `${e.runId}:${e.seq}`, seq: e.seq, at: e.at },
+        {
+          kind: "compacted",
+          id: `${e.runId}:${e.seq}`,
+          seq: e.seq,
+          at: e.at,
+          trigger: e.trigger,
+          // The last report, unless it is already the size after (Codex reports it inside).
+          preTokens:
+            e.preTokens ??
+            (view.usage?.contextTokens != null && view.usage.contextTokens !== e.postTokens
+              ? view.usage.contextTokens
+              : null),
+          postTokens: e.postTokens ?? null,
+          postTokensEstimated: e.postTokensEstimated ?? false,
+        },
       ];
       return next;
     case "notice": {

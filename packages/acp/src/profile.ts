@@ -237,7 +237,28 @@ export interface AcpProfile {
    * The agent compacted its own context, read from a `usage_update`; null when the update says no
    * such thing. Only with capability `compaction: "self"`: the base then emits `compacted`.
    */
-  compaction?(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null;
+  compaction?(update: Record<string, unknown>): AcpCompaction | null;
+  /**
+   * The counts a `compaction_update` carries in its `_meta`, in the agent's own shape (crabagent:
+   * `_meta.sandcrab.{tokensBefore,tokensAfter}`); null or absent fields when it names none. Only
+   * with capability `compaction: "self"`. They win over what the base saw itself: `preTokens` over
+   * the last `usage_update` before the compaction, `postTokens` over the one around its end. The
+   * trigger is never read here: a run with purpose `compact` is manual, any other automatic.
+   * Absent: the base reads only the `usage_update`s.
+   */
+  compactionCounts?(update: Record<string, unknown>): Omit<AcpCompaction, "trigger"> | null;
+  /**
+   * A `failed` `compaction_update` that only says there was nothing to compact (crabagent:
+   * `_meta.sandcrab.nothingToCompact`): the conversation is unchanged and that is no error, so the
+   * base reports nothing; the agent's own message says so. Absent: every `failed` is an error.
+   */
+  compactionNothingToCompact?(update: Record<string, unknown>): boolean;
+  /**
+   * The size after a compaction that the `usage_update` around a `compaction_update` carries is the
+   * agent's own estimate, not a count from the provider (Codex: `recompute_token_usage()`): the
+   * `compacted` event then says `postTokensEstimated`. Absent: false.
+   */
+  compactionPostEstimated?: boolean;
   /**
    * Why a turn that did not end by itself stopped, from the `session/prompt` answer (a stop reason
    * other than `end_turn` and `cancelled`), for the owner; null for the agent's text so far. It
@@ -346,6 +367,17 @@ export interface AcpPluginOptions {
    * plugin remember a stored login the agent refused, for its health check (#389). Must not throw.
    */
   onSignIn?: (o: { req: RunRequest; auth: AcpAuth["kind"]; accepted: boolean }) => void;
+}
+
+/** A compaction the agent did itself, as a profile reads it (`compaction`, `compactionCounts`). */
+export interface AcpCompaction {
+  trigger: "auto" | "manual";
+  /** Tokens the conversation held before compacting. */
+  preTokens?: number;
+  /** Tokens it holds after. */
+  postTokens?: number;
+  /** `postTokens` is the agent's own estimate, not a count from the provider. */
+  postTokensEstimated?: boolean;
 }
 
 interface AcpTokenUsage {

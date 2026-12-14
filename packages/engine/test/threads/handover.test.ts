@@ -3,7 +3,6 @@
 // cannot answer in time. The note is carried as data, and /clear carries nothing.
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SUMMARY_PROMPT } from "@polvo/kernel";
 import type { RunEvent, RunHandle, RunRequest } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
@@ -91,9 +90,15 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
       { by: by() },
     );
   const sessionOf = (id: string) => getSession(t.space, id);
-  /** The asks (forked resumes with the summary prompt) a harness got. */
+  /** The asks (forked resumes with the seven-section summary prompt) a harness got. */
   const asks = (h: FakeHarness) =>
-    h.calls.filter((c) => c.mode === "resume" && c.req.fork && c.req.prompt === SUMMARY_PROMPT);
+    h.calls.filter(
+      (c) =>
+        c.mode === "resume" &&
+        c.req.fork &&
+        c.req.purpose === "summary" &&
+        c.req.prompt.includes("## Goal & requirements"),
+    );
   /** The hand-over block of a run's context: its nonce tag and its body. */
   const noteIn = (instructions: string) => {
     const part = instructions.split("\n\n---\n\n").find((p) => p.includes("<handover-note-"));
@@ -117,6 +122,8 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect(asks(claude)).toHaveLength(before + 1);
     // The ask continued a copy of the conversation, not the conversation itself.
     expect(asks(claude).at(-1)!.req.conversationId).toBeTruthy();
+    // Sized to the conversation (#554): a short one gets the floor, 800 tokens.
+    expect(asks(claude).at(-1)!.req.prompt).toContain("520–680 words");
     const seg = await sessionOf(result.ref.sessionId);
     expect(seg).toMatchObject({
       startedReason: "new",
@@ -330,17 +337,17 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
     expect((await sessionOf(result.ref.sessionId))?.summary).toBeTruthy();
   });
 
-  it("redacts the asked note before clipping it to 8000 characters", async () => {
+  it("redacts the asked note before clipping it to 32 000 characters", async () => {
     const agent = await t.agent({ name: "Long", harness: claude.id });
     const ref = await t.engine.threads.open(t.space, agent.id);
     await say(claude, ref.threadId, "go", fakeScripts.reply("Went."));
-    // The secret straddles the cut at 8000.
-    claude.script(fakeScripts.reply(`${"n".repeat(7990)}${SECRET}${"m".repeat(20_000)}`));
+    // The secret straddles the cut at 32 000 (`MAX_COMPACTION_SUMMARY`, #554).
+    claude.script(fakeScripts.reply(`${"n".repeat(31_990)}${SECRET}${"m".repeat(20_000)}`));
     const result = await switchTo(ref.threadId, cursor);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
     const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
-    expect(summary.length).toBeLessThanOrEqual(8000);
-    expect(summary.startsWith("n".repeat(7990))).toBe(true);
+    expect(summary.length).toBeLessThanOrEqual(32_000);
+    expect(summary.startsWith("n".repeat(31_990))).toBe(true);
     expect(summary).not.toContain(SECRET.slice(0, 9));
   });
 
@@ -352,16 +359,16 @@ describe.skipIf(!reachable)("the hand-over note of a harness or model switch", (
       await say(cursor, ref.threadId, `${i} ${long("q")}`, fakeScripts.reply(long("a")));
     // An earlier note stored before the credential was known, longer than the cap.
     const current = await getSession(t.space, ref.sessionId);
-    await updateSession(t.space, current!.id, { summary: `old ${SECRET} ${"e".repeat(20_000)}` });
+    await updateSession(t.space, current!.id, { summary: `old ${SECRET} ${"e".repeat(40_000)}` });
     const result = await switchTo(ref.threadId, claude);
     if (!result.ok) throw new Error(`switch was ${result.reason}`);
     const summary = (await sessionOf(result.ref.sessionId))?.summary ?? "";
     expect(summary.startsWith(`It started from this earlier note:\nold [redacted] eee`)).toBe(true);
     expect(summary).not.toContain(SECRET);
     expect(summary).toMatch(/earlier items left out/);
-    // 8000 for the earlier note, 32 000 for the record, and the two headings.
-    expect(summary.length).toBeGreaterThan(32_000);
-    expect(summary.length).toBeLessThanOrEqual(8000 + 32_000 + 100);
+    // 32 000 for the earlier note, 32 000 for the record, and the two headings.
+    expect(summary.length).toBeGreaterThan(32_000 + 30_000);
+    expect(summary.length).toBeLessThanOrEqual(32_000 + 32_000 + 100);
   });
 
   it("two switches at once ask the old agent once", async () => {

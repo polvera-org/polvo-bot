@@ -153,12 +153,36 @@ export type ThreadDtoOutput = z.infer<typeof threadSchema>;
 export const THREAD_DIVIDER_REASONS = ["new", "compact", "workspace-changed", "handover"] as const;
 export type ThreadDividerReason = (typeof THREAD_DIVIDER_REASONS)[number];
 
-/** Tokens around a compaction. Null where the harness never said (before) or nothing was kept. */
+/** Tokens around a compaction, as the divider shows them. Null where not reported or not measured yet. */
 export interface CompactionNumbers {
+  /** Whole conversation context tokens before compaction, or null if unreported. */
   tokensBefore: number | null;
-  /** About: the summary's length / 4. */
+  /** Whole conversation context tokens after compaction (harness post-compact report or next run's first contextTokens), or null until measured. */
   tokensAfter: number | null;
+  /** True when `tokensAfter` is a harness estimate (pi, Codex, crabagent) rather than an exact provider count. */
+  tokensAfterEstimated?: boolean;
+  path?: "native" | "engine";
+  trigger?: "auto" | "manual";
+  summarySource?: "harness" | "auxiliary" | "transcript_clip";
+  /** Plain-English note shown directly under the divider whenever a fallback ran. */
+  fallbackNotice?: string | null;
 }
+
+const tokenCount = z.number().int().nonnegative();
+
+/** The `card` of a silent `system` message that records a compaction (`kind: "compaction"`). */
+export const compactionCardSchema = z.object({
+  kind: z.literal("compaction"),
+  path: z.enum(["native", "engine"]),
+  trigger: z.enum(["auto", "manual"]),
+  /** A missing count reads as null: not reported (before) or not measured yet (after). */
+  tokensBefore: tokenCount.nullable().default(null),
+  tokensAfter: tokenCount.nullable().default(null),
+  tokensAfterEstimated: z.boolean().optional(),
+  summarySource: z.enum(["harness", "auxiliary", "transcript_clip"]).optional(),
+  fallbackNotice: z.string().nullish(),
+});
+export type CompactionCard = z.infer<typeof compactionCardSchema>;
 
 interface ThreadItemBase {
   id: string;

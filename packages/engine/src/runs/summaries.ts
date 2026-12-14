@@ -3,26 +3,84 @@
 import { randomUUID } from "node:crypto";
 
 import { clip } from "@polvo/base";
-import { SUMMARY_PROMPT, harnessEventSchema, summaryRequest } from "@polvo/kernel";
+import { harnessEventSchema, summaryRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
 import type { FolderGuard } from "@polvo/workspaces";
 import {
   getAgent,
   getSession,
+  lastContextTokens,
   listSessionMessages,
   listSessionRuns,
   updateSession,
 } from "@polvo/db";
+import type { Message, Run, Session } from "@polvo/db";
 
 import { billingOf, createCostEstimator, isSubscription } from "../budget/index.js";
 import { EngineError } from "../core/errors.js";
 import { raceTimeout } from "../core/util.js";
 import type { AskFolderLeft } from "../sessions/writeup.js";
-import { MAX_SUMMARY, priorCostOf } from "./ctx.js";
+import {
+  AUXILIARY_INPUT_MAX,
+  CLIPPED_TRANSCRIPT_MAX,
+  auxiliarySummary,
+  checkGuardedFolder,
+  guessedTokens,
+  summaryPromptFor,
+  workspaceStateBlock,
+} from "./compact.js";
+import { MAX_COMPACTION_SUMMARY, priorCostOf } from "./ctx.js";
 import type { RunCtx, RunOps } from "./ctx.js";
-import { recordBody, recordItems } from "./record.js";
+import { TAIL_OLDER_ITEM_MAX, recordBody, recordItems } from "./record.js";
 import { removeRunDir } from "./run-dir.js";
+import type { SessionSummary } from "./types.js";
+
+/** The characters of what was said in a session: its sent messages and its runs' answers. */
+export function transcriptChars(
+  messages: readonly Pick<Message, "text" | "status">[],
+  runs: readonly Pick<Run, "report">[],
+): number {
+  let n = 0;
+  for (const m of messages) if (m.status === "sent") n += m.text.length;
+  for (const r of runs) {
+    const report: { answer?: unknown; summary?: unknown } | null =
+      typeof r.report === "object" ? r.report : null;
+    const text = typeof report?.answer === "string" ? report.answer : report?.summary;
+    if (typeof text === "string") n += text.length;
+  }
+  return n;
+}
+
+/**
+ * The newest whole turns of a record (`recordItems` lines, oldest first) that fit in `max`
+ * characters, oldest first, and how many older lines were left out. A turn is what was asked and
+ * the answers after it; one is never split, but for the newest when it alone is over `max`, which
+ * is then clipped.
+ */
+export function wholeTurns(lines: readonly string[], max: number): { lines: string[]; dropped: number } {
+  const turns: string[][] = [];
+  for (const line of lines) {
+    const answer = line.startsWith("You: ");
+    const last = turns.at(-1);
+    // A new turn starts at what was asked after an answer (or at the first line).
+    if (!last || (!answer && last.at(-1)!.startsWith("You: "))) turns.push([line]);
+    else last.push(line);
+  }
+  let first = turns.length;
+  let room = max;
+  while (first > 0) {
+    const cost = turns[first - 1]!.reduce((n, l) => n + l.length + 1, 0);
+    if (cost > room) break;
+    room -= cost;
+    first -= 1;
+  }
+  const dropped = (end: number) => turns.slice(0, end).reduce((n, t) => n + t.length, 0);
+  // Not even the newest turn fits: it alone, clipped.
+  if (first === turns.length && turns.length > 0)
+    return { lines: [clip(turns.at(-1)!.join("\n"), max)], dropped: dropped(turns.length - 1) };
+  return { lines: turns.slice(first).flat(), dropped: dropped(first) };
+}
 
 export function createSummaryOps(
   c: RunCtx,
@@ -30,28 +88,44 @@ export function createSummaryOps(
   const { r, deps, envGuard } = c;
   const { spaces, workdirs } = r;
   const { config, redactor, budget, workspaces } = deps;
-  async function transcriptSummary(space: SpaceRef, sessionId: string): Promise<string> {
-    const { messages, runs } = {
-      messages: await listSessionMessages(space, sessionId),
-      runs: await listSessionRuns(space, sessionId),
-    };
-    const asked = messages
-      .filter((m) => m.authorKind === "owner" && m.text.trim())
-      .slice(-6)
-      .map((m) => `- ${clip(m.text.trim().replace(/\s+/g, " "), 400)}`);
-    const reported = runs
-      .map((x) => (x.report as { summary?: unknown } | null)?.summary)
-      .filter((s): s is string => typeof s === "string" && s.trim() !== "")
-      .slice(-3)
-      .map((s) => `- ${clip(s.trim().replace(/\s+/g, " "), 800)}`);
-    return redactor.redact(
-      [
-        "What the owner asked, most recent last:",
-        ...(asked.length ? asked : ["- (nothing recorded)"]),
-        "What was reported back, most recent last:",
-        ...(reported.length ? reported : ["- (nothing recorded)"]),
-      ].join("\n"),
-    );
+
+  /** Agent names by id, for messages another agent posted (a helper's report in its lead's chat). */
+  async function agentNamesOf(space: SpaceRef, messages: readonly Message[]) {
+    const names = new Map<string, string>();
+    for (const m of messages) {
+      if (m.authorKind !== "agent" || !m.authorRef || names.has(m.authorRef)) continue;
+      const agent = await getAgent(space, m.authorRef);
+      if (agent) names.set(agent.id, agent.name);
+    }
+    return names;
+  }
+
+  /**
+   * The ladder's last rung: the earlier note, then the newest whole turns, redacted, at most
+   * `CLIPPED_TRANSCRIPT_MAX`, with a line that says no model summary could be made.
+   */
+  async function clippedTranscript(
+    space: SpaceRef,
+    session: Session,
+    said: { messages: Message[]; runs: Run[] },
+  ): Promise<string> {
+    const earlier = session.summary?.trim()
+      ? `It started from this earlier note:\n${clip(redactor.redact(session.summary.trim()), 4_000)}\n\n`
+      : "";
+    const lines = recordItems({
+      ...said,
+      currentRunId: null,
+      itemMax: TAIL_OLDER_ITEM_MAX,
+      agentNames: await agentNamesOf(space, said.messages),
+      redact: (s) => redactor.redact(s),
+    });
+    const intro = "A model summary could not be made. What was said, oldest first";
+    const kept = wholeTurns(lines, CLIPPED_TRANSCRIPT_MAX - earlier.length - intro.length - 60);
+    const left = kept.dropped > 0 ? ` (${kept.dropped} earlier items left out)` : "";
+    return [
+      `${earlier}${intro}${left}:`,
+      ...(kept.lines.length > 0 ? kept.lines : ["(nothing recorded)"]),
+    ].join("\n");
   }
 
   /**
@@ -66,40 +140,104 @@ export function createSummaryOps(
   ): Promise<string | null> {
     const messages = await listSessionMessages(space, sessionId);
     const runs = await listSessionRuns(space, sessionId);
-    // Who posted the messages another agent wrote (a helper's report in its lead's chat).
-    const agentNames = new Map<string, string>();
-    for (const m of messages) {
-      if (m.authorKind !== "agent" || !m.authorRef || agentNames.has(m.authorRef)) continue;
-      const agent = await getAgent(space, m.authorRef);
-      if (agent) agentNames.set(agent.id, agent.name);
-    }
     if (!runs.some((x) => x.id !== currentRunId)) return null;
     return recordBody(
       recordItems({
         messages,
         runs,
         currentRunId,
-        agentNames,
+        agentNames: await agentNamesOf(space, messages),
         redact: (s) => redactor.redact(s),
       }),
     );
   }
 
+  /**
+   * The engine's note of a session's conversation (#554), sized to it: `tokensBefore` when the
+   * caller read it, else guessed from what was said. Three rungs, the first that gives a note:
+   * 1. `harness`: the session's own conversation is asked (`askSession`), behind the folder guard
+   *    for a harness that writes unasked.
+   * 2. `auxiliary`: a fresh run of its harness in an empty folder, given the earlier note and the
+   *    turns (`auxiliarySummary`). Never after a guarded ask left its folder unproven.
+   * 3. `transcript_clip`: the earlier note and the newest whole turns (`clippedTranscript`).
+   * The host's workspace state follows the note. Below the first rung, `fallbackReason` says why.
+   */
   async function summarize(
     space: SpaceRef,
     sessionId: string,
-  ): Promise<{ summary: string; fromHarness: boolean }> {
-    // Not guarded: never `AskFolderLeft`.
-    const asked = await askSession(space, sessionId, {
-      prompt: SUMMARY_PROMPT,
-      ref: `summary:${sessionId}`,
-    });
-    const text = typeof asked === "string" ? asked : null;
-    // Redacted whole, then clipped: a clip could cut a secret into a piece the redactor misses.
-    const summary = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
-    return summary
-      ? { summary, fromHarness: true }
-      : { summary: await transcriptSummary(space, sessionId), fromHarness: false };
+    opts: { tokensBefore?: number | null } = {},
+  ): Promise<SessionSummary> {
+    const session = await getSession(space, sessionId);
+    if (!session) throw new EngineError("not_found", "That session does not exist.");
+    const agent = session.agentId ? await getAgent(space, session.agentId) : null;
+    const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
+    const said = {
+      messages: await listSessionMessages(space, sessionId),
+      runs: await listSessionRuns(space, sessionId),
+    };
+    const earlier = session.summary?.trim() ?? "";
+    const preTokens =
+      opts.tokensBefore ?? guessedTokens(transcriptChars(said.messages, said.runs) + earlier.length);
+    const prompt = summaryPromptFor(preTokens, earlier !== "");
+    const state = agent ? await workspaceStateBlock(c, space, session, agent) : "";
+    // The note, then the state, whole within the bound. Redacted whole, then clipped: a clip could
+    // cut a secret into a piece the redactor misses.
+    const withState = (note: string): string => {
+      const body = clip(redactor.redact(note), MAX_COMPACTION_SUMMARY - (state ? state.length + 2 : 0));
+      return state ? `${body}\n\n${state}` : body;
+    };
+
+    // Rung 1. Its reasons for not asking are askSession's own, read here to say which.
+    let reason: string;
+    let folderLeft = false;
+    if (!harness || !agent) reason = "its harness or agent is gone";
+    else if (!harness.capabilities.resume) reason = "the session could not be resumed";
+    else if (!session.conversationId) reason = "there was no conversation to resume";
+    else if (harness.capabilities.unaskedWrites === true && !session.workspaceId)
+      reason = "a scratch folder cannot be guarded";
+    else {
+      const asked = await askSession(space, sessionId, {
+        prompt,
+        ref: `summary:${sessionId}`,
+        guard: "folder-unchanged",
+      });
+      if (typeof asked === "string" && asked.trim())
+        return { summary: withState(asked), source: "harness", fallbackReason: null };
+      folderLeft = asked !== null && typeof asked === "object";
+      reason = folderLeft ? "the folder could not be checked" : "the session gave no summary";
+    }
+
+    // Rung 2.
+    if (harness && agent && !folderLeft) {
+      const lead = earlier
+        ? `The note this conversation started from:\n${redactor.redact(earlier)}\n\n`
+        : "";
+      const record = recordBody(
+        recordItems({
+          ...said,
+          currentRunId: null,
+          agentNames: await agentNamesOf(space, said.messages),
+          redact: (x) => redactor.redact(x),
+        }),
+        Math.max(4_000, AUXILIARY_INPUT_MAX - lead.length - 40),
+      );
+      const input = clip(`${lead}What was said, oldest first:\n${record ?? "(nothing recorded)"}`, AUXILIARY_INPUT_MAX);
+      const aux = await auxiliarySummary(c, { space, session, agent, harness, prompt, input });
+      if ("text" in aux)
+        return {
+          summary: withState(aux.text),
+          source: "auxiliary",
+          fallbackReason: `used an auxiliary summary (${reason})`,
+        };
+      reason = aux.reason;
+    }
+
+    // Rung 3.
+    return {
+      summary: withState(await clippedTranscript(space, session, said)),
+      source: "transcript_clip",
+      fallbackReason: `model summary failed (${reason}); used clipped transcript`,
+    };
   }
 
   async function handOver(
@@ -107,73 +245,58 @@ export function createSummaryOps(
     sessionId: string,
     o: { askMs?: number },
   ): Promise<string | null> {
-    if (o.askMs !== undefined) {
-      // A fork, so the old conversation is left as it was. The ask caps its own run at `askMs`;
-      // the race also covers what comes before the run (budget, folder) and a harness that does
-      // not stop when told. A late answer is dropped.
+    const session = await getSession(space, sessionId);
+    // Redacted again: a credential added since the note was stored is masked too.
+    const earlier = session?.summary?.trim()
+      ? clip(redactor.redact(session.summary.trim()), MAX_COMPACTION_SUMMARY)
+      : "";
+    if (o.askMs !== undefined && session) {
+      // Sized to the conversation, as a compaction's note is.
+      const known = await lastContextTokens(space, sessionId).catch(() => null); // ignore: guessed below
+      const tokens =
+        known ??
+        guessedTokens(
+          transcriptChars(
+            await listSessionMessages(space, sessionId),
+            await listSessionRuns(space, sessionId),
+          ) + earlier.length,
+        );
+      const harness = session.harness ? deps.registry(space.id).harness(session.harness) : undefined;
+      // A fork, so the old conversation is left as it was. A harness that writes unasked is asked
+      // behind the folder guard, on a fork where it can fork, else in the conversation the owner is
+      // leaving. The ask caps its own run at `askMs`; the race also covers what comes before the
+      // run (budget, folder) and a harness that does not stop when told. A late answer is dropped.
       const ask = askSession(space, sessionId, {
-        prompt: SUMMARY_PROMPT,
+        prompt: summaryPromptFor(tokens, earlier !== ""),
         ref: `handover:${sessionId}`,
-        fork: true,
+        fork: harness?.capabilities.unaskedWrites === true ? "prefer" : true,
         timeoutMs: o.askMs,
+        guard: "folder-unchanged",
       }).catch(() => null); // ignore: askSession logs its own failure; the record is the fallback
       const asked = await raceTimeout(ask, o.askMs, null);
-      // Not guarded: never `AskFolderLeft`.
+      // A guarded ask whose folder was left unproven (`AskFolderLeft`) gives no note.
       const text = typeof asked === "string" ? asked : null;
-      const note = text ? clip(redactor.redact(text), MAX_SUMMARY) : "";
+      const note = text ? clip(redactor.redact(text), MAX_COMPACTION_SUMMARY) : "";
       if (note) return note;
     }
     // No answer (no resume, no fork, no budget, too slow, failed): the record of the turns, the
     // same one a harness without resume is given, after the note this session itself started from.
-    const session = await getSession(space, sessionId);
     const record = await conversationRecord(space, sessionId, null);
-    // Redacted again: a credential added since the note was stored is masked too.
-    const earlier = session?.summary?.trim()
-      ? clip(redactor.redact(session.summary.trim()), MAX_SUMMARY)
-      : "";
     if (!record) return earlier || null;
     return earlier
       ? `It started from this earlier note:\n${earlier}\n\nWhat was said after it, oldest first:\n${record}`
       : `What was said, oldest first:\n${record}`;
   }
 
-  /**
-   * After a guarded ask, under its run lock: `same` when its folder is as it was before; else the
-   * answer is not used and the folder is put back (`restored`), or, when that cannot be done or
-   * proven, left as it is (`left`), with a warning that names the guard's copy of the files before.
-   */
-  async function checkFolder(
-    log: RunCtx["log"],
-    guard: FolderGuard,
-    sessionId: string,
-    ref: string,
-  ): Promise<"same" | "restored" | "left"> {
-    let changed: string[];
-    try {
-      changed = await guard.changed();
-    } catch (err) {
-      log.warn(
-        { sessionId, ref, err, kept: guard.dir },
+  /** After a guarded ask, under its run lock (`checkGuardedFolder`): a changed folder's answer is not used. */
+  const checkFolder = (log: RunCtx["log"], guard: FolderGuard, sessionId: string, ref: string) =>
+    checkGuardedFolder(log, guard, { sessionId, ref }, {
+      unchecked:
         "could not check the folder after a short ask: its answer is not used and the folder is left as it is",
-      );
-      return "left";
-    }
-    if (changed.length === 0) return "same";
-    try {
-      await guard.restore();
-      log.warn(
-        { sessionId, ref, files: changed.slice(0, 20) },
+      restored:
         "a short ask changed files in its folder: its answer is not used and the files were put back",
-      );
-      return "restored";
-    } catch (err) {
-      log.warn(
-        { sessionId, ref, err, files: changed.slice(0, 20), kept: guard.dir },
-        "a short ask changed files in its folder and polvo could not put them back: its answer is not used and the folder is left as it is",
-      );
-      return "left";
-    }
-  }
+      left: "a short ask changed files in its folder and polvo could not put them back: its answer is not used and the folder is left as it is",
+    });
 
   /**
    * One short resumed run of the session's own conversation that answers `prompt` (no tools, no

@@ -18,7 +18,7 @@
 //   `/login` is in it, and only the model proxy's token is in the environment: a provider the
 //   proxy cannot carry, or a run it was not granted, is refused (`crabagentKeyRefusal`).
 // - A computer run (#345): crabagent hands its `bash` and `process_start` commands its own
-//   environment less the model key variables (sandcrab v0.4.1, `acp/host.rs` `model_key_vars`,
+//   environment less the model key variables (sandcrab v0.4.2, `acp/host.rs` `model_key_vars`,
 //   `sandcrab-guest` `tools/exec.rs`), and changes neither HOME nor PATH. Its process gets the
 //   engine's env unchanged (`@polvo/acp`'s `checkComputerLaunch`), so its commands see HOME, PATH
 //   with the agent's shims first, git and the broker's variables, as Claude Code's do. It reads
@@ -45,7 +45,7 @@
 // root. Since Sandcrab 0.4.0 crabagent also loads `.agents/skills` from every session folder
 // itself, which would list each staged skill twice; `SANDCRAB_AGENT_HOST_OWNED=skills`
 // (`CRABAGENT_HOST_OWNED`) tells it polvo owns skills, so it loads none. That switch turns off
-// crabagent's skill loading and nothing else (Sandcrab v0.4.1, `host_mode.rs`; `acp/server.rs`
+// crabagent's skill loading and nothing else (Sandcrab v0.4.2, `host_mode.rs`; `acp/server.rs`
 // reads `skills` only to skip loading and the resume note). `CRABAGENT_SKILLS` and
 // `CRABAGENT_HOST_OWNED` change together.
 //
@@ -68,7 +68,7 @@
 import { isAbsolute, join } from "node:path";
 
 import { CREDENTIAL_PROXY_SPECS, isCredentialProxyToken, isRecord } from "@polvo/base";
-import { AcpError, acpSkillsRoot, type AcpAuth, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
+import { AcpError, acpSkillsRoot, type AcpAuth, type AcpCompaction, type AcpFailure, type AcpHomes, type AcpProfile, type LaunchInput, type ToolCallView } from "@polvo/acp";
 import type { HarnessCapabilities, HarnessModel, RunRequest, UpstreamAuth } from "@polvo/kernel";
 
 import { CRABAGENT_PROVIDER_MODELS, type CrabagentProvider } from "./models.js";
@@ -310,8 +310,13 @@ export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities
     toolCallHoldMs: CRABAGENT_TOOL_CALL_HOLD_MS,
     contextUsage: true,
     // crabagent compacts its own conversation (at 80 % of the window, and when a request does
-    // not fit) and says so in a `usage_update`.
+    // not fit) and says so in a `compaction_update` (its counts in `_meta.sandcrab`) or, older, in a
+    // `usage_update`. Since Sandcrab 0.4.2 (sandcrab#135) a bare `/compact` in `session/prompt`
+    // compacts it on request, with no model turn of its own (host-mode §5.7). A compact run gets no
+    // skills index (`isAuxiliaryPurpose`), so its appended prompt differs from the chat's and the
+    // provider's prompt cache misses once for it.
     compaction: "self",
+    manualCompact: true,
     // crabagent asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
     permissionPrompt: false,
     hostPrompts: true,
@@ -413,12 +418,29 @@ export function crabagentAllowedRoots(req: RunRequest): string | null {
 const sandcrabOf = (value: Record<string, unknown>): Record<string, unknown> =>
   isRecord(value._meta) && isRecord(value._meta.sandcrab) ? value._meta.sandcrab : {};
 
+/** The counts of a compaction in crabagent's shape (`tokensBefore`, `tokensAfter`); crabagent counts the size after itself. */
+function crabagentCounts(c: Record<string, unknown>): Omit<AcpCompaction, "trigger"> {
+  const pre = tokenCount(c.tokensBefore);
+  const post = tokenCount(c.tokensAfter);
+  return { ...(pre !== null ? { preTokens: pre } : {}), ...(post !== null ? { postTokens: post, postTokensEstimated: true } : {}) };
+}
+
 /** A compaction crabagent reports in a `usage_update` (`reason`: `auto`, `manual` or `overflow`). */
-export function crabagentCompaction(update: Record<string, unknown>): { trigger: "auto" | "manual"; preTokens?: number } | null {
+export function crabagentCompaction(update: Record<string, unknown>): AcpCompaction | null {
   const c = sandcrabOf(update).compaction;
   if (!isRecord(c)) return null;
-  const pre = typeof c.tokensBefore === "number" && Number.isFinite(c.tokensBefore) && c.tokensBefore >= 0 ? Math.round(c.tokensBefore) : null;
-  return { trigger: c.reason === "manual" ? "manual" : "auto", ...(pre !== null ? { preTokens: pre } : {}) };
+  return { trigger: c.reason === "manual" ? "manual" : "auto", ...crabagentCounts(c) };
+}
+
+/** The counts a `compaction_update` carries in `_meta.sandcrab` (`tokensBefore`, `tokensAfter`); null when it has none. */
+export function crabagentCompactionCounts(update: Record<string, unknown>): Omit<AcpCompaction, "trigger"> | null {
+  const counts = crabagentCounts(sandcrabOf(update));
+  return Object.keys(counts).length > 0 ? counts : null;
+}
+
+/** A `failed` `compaction_update` that only says the conversation was too short to compact (`/compact`). */
+export function crabagentNothingToCompact(update: Record<string, unknown>): boolean {
+  return sandcrabOf(update).nothingToCompact === true;
 }
 
 export const STOPPED_AT_REQUESTS = "crabagent stopped this turn at its limit of model requests. Say continue to go on.";
@@ -731,6 +753,8 @@ export function crabagentProfile(o: CrabagentProfileOptions): AcpProfile {
     requestUsage: crabagentRequestUsage,
     ...(costReported(o.provider) ? { cost: crabagentCost } : {}),
     compaction: crabagentCompaction,
+    compactionCounts: crabagentCompactionCounts,
+    compactionNothingToCompact: crabagentNothingToCompact,
     stopMessage: crabagentStopMessage,
     classifyError: crabagentClassifyError,
     // crabagent reads AGENTS.md and CLAUDE.md of the session's folders as instructions and

@@ -418,6 +418,11 @@ describe("the process for recovery", () => {
 });
 
 describe("capabilities", () => {
+  it("offers manual compaction", () => {
+    expect(CLAUDE_CAPABILITIES.manualCompact).toBe(true);
+    expect(harness().capabilities.manualCompact).toBe(true);
+  });
+
   it("says it asks the permission tool exactly when configured to", () => {
     expect(harness().capabilities.permissionPrompt).toBe(false);
     expect(harness(undefined, { permissionTool: true }).capabilities.permissionPrompt).toBe(true);

@@ -12,7 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isRecord } from "@polvo/base";
-import type { RunPermissionRequest, RunRequest } from "@polvo/kernel";
+import { isAuxiliaryPurpose, type RunPermissionRequest, type RunRequest } from "@polvo/kernel";
 
 import { mergeView, toolView, type EventState } from "./events.js";
 import { COMMAND_KEY, SHELL, placedWords } from "./placed.js";
@@ -67,7 +67,7 @@ type GuardMatch = { hit: string; matchedText?: string };
  * asked for `auto` too (`approvalsAskGate`), so only its answer counts: the two never disagree.
  */
 export function unasked(req: RunRequest, o: AcpPluginOptions, profile: AcpProfile): boolean {
-  if (req.purpose === "summary" || req.profile === "untrusted" || req.permission !== "edit")
+  if (isAuxiliaryPurpose(req.purpose) || req.profile === "untrusted" || req.permission !== "edit")
     return false;
   if (req.autonomy === true) return true;
   if (o.ownLoginAutonomy === true) return false;
@@ -180,7 +180,7 @@ function pathsOf(profile: AcpProfile, view: ToolCallView): string[] {
  */
 export function unaskedCallProblem(profile: AcpProfile, req: RunRequest, view: ToolCallView): string | null {
   if (!profile.unaskedWrites || profile.appTool(view)) return null;
-  if (req.permission === "read" && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
+  if ((req.permission === "read" || isAuxiliaryPurpose(req.purpose)) && CHANGING_KINDS.has(view.kind)) return "it changed something in a read-only run";
   if (!UNASKED_KINDS.has(view.kind)) return null;
   const paths = pathsOf(profile, view);
   const names = [...profile.controlFiles, ...ALWAYS_CONTROL];
@@ -709,7 +709,7 @@ function decideByRules(i: BridgeInput, view: ToolCallView, request: RunPermissio
   const { req, profile } = i;
   const app = profile.appTool(view);
   if (app && req.mcp?.tools.includes(app)) return { allow: true, notice: false };
-  if (req.purpose === "summary") return { allow: false, rule: "summary", message: "a summary run does not use tools" };
+  if (isAuxiliaryPurpose(req.purpose)) return { allow: false, rule: "summary", message: "a summary or compact run does not use tools" };
   if (req.profile === "untrusted") return { allow: false, rule: "untrusted", message: "this run may not use that tool" };
   if (req.permission === "read" && CHANGING_KINDS.has(view.kind))
     return { allow: false, rule: "read_only", message: "this run may read only, so it may not change files or run commands" };
