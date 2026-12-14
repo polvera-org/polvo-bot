@@ -213,10 +213,6 @@ export const fakeScripts = {
   approval(name: string, input: unknown, reply = "done"): FakeStep[] {
     return fakeScripts.appTool(name, input, reply);
   },
-  /** Delegation: calls the host tool `delegate`, then reports what the child said. */
-  delegation(toAgentId: string, task: string, reply = "The delegate finished."): FakeStep[] {
-    return fakeScripts.appTool("delegate", { agentId: toAgentId, task }, reply);
-  },
   /** The harness reports a failed result (rate limit, refusal, max budget). */
   failedResult(message = "the model refused", stopReason = "error"): FakeStep[] {
     return [text("m1", "Trying."), turn(), cost(3_000), result(message, false, stopReason)];

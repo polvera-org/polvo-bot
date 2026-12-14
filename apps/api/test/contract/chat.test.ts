@@ -754,24 +754,6 @@ describe.skipIf(!reachable)("contract: chat", () => {
     await settled(runId);
   });
 
-  it("delegation: the parent's run links the helper's own session (the work screen reads getSession)", async () => {
-    const lead = await agentWithThread("Lead");
-    const helper = await agentWithThread("Helper", { job: "Answers questions for the lead." });
-    expect((await raw.post("/api/team/edges", { fromAgentId: lead.agentId, toAgentId: helper.agentId })).status).toBe(201);
-    stack.fake.script(fakeScripts.delegation(helper.agentId, "Find the answer", "Lead is done."));
-    stack.fake.script(fakeScripts.reply("The helper found 42."));
-    const { events, sent } = await say(lead.threadId, "Ask the helper");
-    const started = events.find((e) => e.type === "delegation.started");
-    const finished = events.find((e) => e.type === "delegation.finished");
-    expect(started).toMatchObject({ toAgentId: helper.agentId, task: "Find the answer" });
-    expect(finished).toMatchObject({ state: "succeeded" });
-    if (started?.type !== "delegation.started") throw new Error("no delegation");
-    const child = await web.getSession(started.childSessionId);
-    expect(sessionSchema.parse(child.session)).toMatchObject({ agentId: helper.agentId, parentSessionId: sent.message.sessionId, threadId: null });
-    expect(child.messages[0]).toMatchObject({ author: "agent", text: expect.stringContaining("Find the answer") });
-    expect(textOf(child.events)).toContain("42");
-  });
-
   it("listSessions leaves out voice calls and the work handed off from them", async () => {
     const { agentId, threadId } = await agentWithThread("Talker");
     const { sent } = await say(threadId, "Hello", fakeScripts.reply("Hi."));

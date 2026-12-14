@@ -1,13 +1,11 @@
 // The lead's guide (design 13.1): what it teaches, and who gets it. Only a lead's own chat does: an
 // agent with `can_lead`, at depth 0, in a chat that is not a child chat. Not the same agent when it
-// is spawned as a child, not a helper it is delegated to, not a run outside a chat, not an agent
-// without `can_lead`. (Untrusted runs get no guide at all: test/runs/guides.test.ts.)
+// is spawned as a child, not a run outside a chat, not an agent without `can_lead`. (Untrusted runs get no guide at all: test/runs/guides.test.ts.)
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { Sessions } from "@polvo/kernel";
 
-import { childGuide, createBudgetService, createDelegation, leadGuide } from "../../src/index.js";
-import { handOff } from "../delegation/support.js";
+import { childGuide, leadGuide } from "../../src/index.js";
 import { owner } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
@@ -27,9 +25,17 @@ describe("leadGuide", () => {
       "sync_child",
       "merge_child",
       "run_checks",
-      "delegate",
     ])
       expect(guide, tool).toMatch(new RegExp(`\\b${tool}\\b`));
+  });
+
+  it("hands every job to another agent through spawn, steered with message_child (#666)", () => {
+    for (const computer of [false, true]) {
+      const text = leadGuide({ computer });
+      expect(text).not.toMatch(/\bdelegat/i);
+      expect(text).toMatch(/Anything for another agent goes through spawn, even one short job/);
+      expect(text).toMatch(/message_child steers it while it works/);
+    }
   });
 
   it("uses the options as the tools take them", () => {
@@ -110,7 +116,7 @@ describe("leadGuide", () => {
   it("tells a lead when to propose a hire, and that the owner decides", () => {
     expect(guide).toMatch(/\bpropose_hire\b/);
     expect(guide).toMatch(/the owner asks for an agent, or the work needs a kind of agent your team lacks/);
-    expect(guide).toMatch(/check your current delegates first/);
+    expect(guide).toMatch(/check your current team first/);
     expect(guide).toMatch(/Propose once per need\. Never to split work an existing agent can do\./);
     expect(guide).toMatch(/The owner decides\./);
     expect(guide).toMatch(/answer with a revision, propose_hire again with supersedesId/);
@@ -179,16 +185,6 @@ describe.skipIf(!reachable)("who gets the guide", () => {
   beforeAll(async () => {
     db = await openTestDb();
     t = await startCrew({ space: await db.space() });
-    t.engine.extend(
-      createDelegation(t.engine, {
-        registry: (id) => t.kernel.registry(id),
-        budget: createBudgetService(),
-        redactor: t.redactor,
-        log: t.log,
-        config: { shutdownWaitMs: 3000 },
-        delegation: { progressEveryMs: 0 },
-      }),
-    );
   });
   afterAll(async () => {
     await t?.dispose();
@@ -248,22 +244,6 @@ describe.skipIf(!reachable)("who gets the guide", () => {
     const text = instructionsOf(child.lastRunId!);
     expect(text.endsWith(`\n\n${childGuide({ kind: "independent", computer: false })}`)).toBe(true);
     expect(text).not.toContain("gh pr create");
-  });
-
-  it("a lead that is delegated to, as a helper, does not", async () => {
-    const lead = await t.lead();
-    const helper = await t.lead("Helper");
-    await t.line(lead, helper);
-    t.script(lead, handOff(helper, "look something up"));
-    t.script(helper, reply("found it"));
-    const sent = await t.ask(lead);
-    await t.done(sent.runId);
-    await t.settle();
-    const helperRun = t.fake.runs.find(
-      (r) => r.runId !== sent.runId && r.instructions.includes(`You are ${helper.name}, working for`),
-    );
-    expect(helperRun).toBeDefined();
-    expect(helperRun!.instructions).not.toContain("## Leading children");
   });
 
   it("a routine's run in the lead's own chat (thread: agent) does: it leads like the owner's", async () => {

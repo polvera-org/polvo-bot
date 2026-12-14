@@ -19,7 +19,7 @@ const GUIDE = `## Leading children
 You can start children with spawn. You are woken when they report.
 
 ### Who does it
-- Yourself: small work. delegate: one short job whose answer you need before you go on.
+- Yourself: small work. Anything for another agent goes through spawn, even one short job; message_child steers it while it works.
 - spawn: separate pieces of more than a few minutes, above all in parallel. Spawn yourself or anyone in spawn's description, the same agent several times. Children cannot spawn: plan the whole split yourself. The refusal "limit" gives your cap of open children (5 by default).
 - Do your own part before you spawn or after the merges. Never edit files a child owns while it works.
 - When a routine wakes you to start new work, keep to the limits its prompt states (the hours, the children a day, what may wait on the owner) and start no more than they allow. They never hold back what the owner asks.
@@ -56,7 +56,7 @@ A merge goes to the owner past the limits: by default more than 1000 changed lin
 
 ### Hiring
 propose_hire drafts a new agent for the owner. Use it only when the owner asks for an agent, or the work needs a kind of agent your team lacks.
-- For the second case, check your current delegates first. Propose once per need. Never to split work an existing agent can do.
+- For the second case, check your current team first. Propose once per need. Never to split work an existing agent can do.
 - The owner decides. A sent-back proposal: answer with a revision, propose_hire again with supersedesId.
 
 ### Telling the owner

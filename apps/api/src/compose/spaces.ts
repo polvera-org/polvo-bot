@@ -46,7 +46,7 @@ export function createSpaceOpener({ config, kernel, engine, automations, log }: 
       try {
         await ensureHarnessUser(config, space);
         await kernel.openSpace(space);
-        // `engine.openSpace` runs each extension's recovery (delegation) before its own.
+        // `engine.openSpace` runs each extension's recovery (orchestration) before its own.
         await engine.openSpace(space);
         await automations.openSpace(space);
       } catch (err) {

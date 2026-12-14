@@ -1,9 +1,9 @@
 // The composition root (step `assemble`): builds every package for real and wires them into one
 // process, in the order the package READMEs require.
 //
-//   safety (redactor, credentials, budget, workspaces, egress) → kernel → engine (+ delegation)
+//   safety (redactor, credentials, budget, workspaces, egress) → kernel → engine
 //   → engine.provide() (+ Budget, Redact) → kernel.load(plugins) → engine.start()
-//   → per space: kernel.openSpace → delegation.recoverSpace → engine.openSpace → automations.openSpace
+//   → per space: kernel.openSpace → engine.openSpace (each extension's recovery first) → automations.openSpace
 //   → per space: the call sessions a restart cut off are ended → automations.start()
 //
 // Nothing here is a fake. Tests inject fakes through `ComposeOptions` (a harness plugin in place of
@@ -20,7 +20,6 @@ import {
   createBudgetService,
   createCredentialStore,
   OrchestrationService,
-  createDelegation,
   createEgressProxy,
   createEngine,
   createOrchestration,
@@ -424,8 +423,6 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   const engine = createEngine(engineOptions);
   spaceStates = engine.internals.spaces;
   onEgressDecision = (d) => engine.runs.recordEgress(d);
-  const delegation = createDelegation(engine, engineOptions);
-  engine.extend(delegation);
   const changeProposals: ChangeProposalService = createChangeProposals({ engine, kernel, log, redactor }, [
     registered(agentPromptHandler({ redactor, propose: (...args) => changeProposals.propose(...args) })),
     registered(

@@ -1,7 +1,7 @@
 // The team contract, live: who may hand work to whom, through the web app's own client
 // (`apps/web/src/api/team.ts`). The server refuses with shared's rule functions, so its refusal is
-// the one the screen predicts (`details` equals `checkDelegationSet`); a line a helper is working on
-// right now is `inUse`, from a real handed-off run (the fake harness calls `delegate`).
+// the one the screen predicts (`details` equals `checkDelegationSet`); a line a child is working on
+// right now is `inUse`, from a real child chat (the fake harness calls `spawn`).
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
   agentSchema,
@@ -52,8 +52,9 @@ describe.skipIf(!reachable)("team contract (web client against the composed serv
     web = await m.web<TeamClient>("api/team.ts");
     const agents = await m.web<AgentsClient>("api/agents.ts");
     ids = {};
+    // Ada leads: it hands work to Bea with `spawn`.
     for (const name of ["Ada", "Bea", "Cy", "Dot", "Eve"])
-      ids[name] = agentSchema.parse(await agents.createAgent({ name, job: `${name}'s job`, harness: "claude" })).id;
+      ids[name] = agentSchema.parse(await agents.createAgent({ name, job: `${name}'s job`, harness: "claude", ...(name === "Ada" ? { canLead: true } : {}) })).id;
   });
   afterAll(async () => {
     await m?.stop();
@@ -100,19 +101,21 @@ describe.skipIf(!reachable)("team contract (web client against the composed serv
     expect(edges(await web.listEdges())).toHaveLength(2);
   });
 
-  it("inUse: a helper working on handed-off work; its line cannot be removed until it ends", async () => {
-    // Ada hands work to Bea; Bea takes its time.
-    m.fake!.script(fakeScripts.appTool("delegate", { agent: "Bea", task: "Look into it." }));
+  it("inUse: a child working on handed-off work; its line cannot be removed until it ends", async () => {
+    // Ada spawns Bea in a chat with no folder; Bea takes its time.
+    m.fake!.script(fakeScripts.appTool("spawn", { agent: "Bea", task: "Look into it.", title: "Look", folder: "none" }));
     m.fake!.script([{ hang: true }]);
     const { runId } = await send(m.c, await threadOf(m.c, ids.Ada!), "Ask Bea to look into it.");
+    await finished(m.c, runId);
     const busy = await until(async () => edges(await web.listEdges()).find((e) => e.toAgentId === ids.Bea && e.inUse), "the line in use", 20_000);
     const del = await refusal(web.deleteEdge(busy.id));
     expect(del.status).toBe(409);
     expect(del.details).toEqual({ reason: "in_use", path: [ids.Ada, ids.Bea] });
     const rep = await refusal(web.replaceEdges([line("Bea", "Cy")]));
     expect(rep.status).toBe(409);
-    await m.c.post(`/api/runs/${runId}/cancel`, {});
-    await finished(m.c, runId);
+    const child = await until(async () => m.fake!.runs.find((r) => r.instructions.includes("You are Bea, working for")), "the child's run", 20_000);
+    await m.c.post(`/api/runs/${child.runId}/cancel`, {});
+    await finished(m.c, child.runId);
     await until(async () => !edges(await web.listEdges()).some((e) => e.inUse), "the line free again", 20_000);
   });
 

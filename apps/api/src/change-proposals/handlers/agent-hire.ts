@@ -1,6 +1,6 @@
 // The `agent_hire` kind of the change-proposal path (#177): the lead drafts a new agent, when the
 // owner asks for one or when work needs a kind of agent the team lacks. The owner approves (the
-// agent is created and the lead can delegate to it), rejects (nothing is left behind) or sends it
+// agent is created and the lead can spawn it), rejects (nothing is left behind) or sends it
 // back. There is no target before approval; after it, the target is the new agent. A hired agent
 // starts with autonomy off, without lead rights, logins or folders (owner's decision 15): the
 // owner adds those. Only a lead proposes (decision 16), at most 3 open per space (decision 14).
