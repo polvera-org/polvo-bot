@@ -418,6 +418,7 @@ export function threadDto(f: ThreadFacts): ThreadDtoOutput {
     parentThreadId: t.parentThreadId,
     archived: t.archivedAt !== null,
     child: f.child ?? null,
+    lastOwnerAt: f.lastOwnerMessageAt ? iso(f.lastOwnerMessageAt) : null,
     otherChats: t.isDefault ? (f.otherChats ?? 0) : 0,
     canDelete: canDeleteThread(t, { agentDeleted: f.agentDeleted === true, openChildren: f.openChildren === true }),
   };

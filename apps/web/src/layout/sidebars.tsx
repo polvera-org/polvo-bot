@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 
+import { FoldersSidebar } from "../routes/folders/FoldersSidebar";
 import { SettingsSidebar } from "../routes/settings/SettingsSidebar";
 import { placeOf, type PlaceId } from "./places";
 
@@ -25,6 +26,7 @@ export interface PlaceSidebar {
  * place's route folder; the shell does the rest (the band, the resize handle, the phone).
  */
 const PLACE_SIDEBARS: Partial<Record<PlaceId, PlaceSidebar>> = {
+  folders: { label: "Folders", Body: FoldersSidebar, root: "/folders" },
   settings: { label: "Settings", Body: SettingsSidebar, root: "/settings" },
 };
 

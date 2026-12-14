@@ -111,7 +111,27 @@ export interface Active {
   openMessage: string | null;
   deltaSeen: Set<string>;
   contextTokens: number | null;
+  /**
+   * What the conversation held before the last report (`contextTokens`), for a `compacted` whose
+   * last report is already its size after (Codex: `usage_update` inside the compaction).
+   */
+  contextTokensBefore?: number | null;
   contextLimit: number | null;
+  /**
+   * What the conversation held when this resumed run began (the last report of an earlier run of
+   * the session), for a harness that compacts by itself: its first report may already be after a
+   * compaction. Absent or null: unknown, or a fresh conversation (never a drop).
+   */
+  priorContextTokens?: number | null;
+  /** A `compacted` event arrived, or a drop was taken for one: a drop is not reported twice. */
+  sawCompacted?: boolean;
+  /**
+   * A drop was taken for a compaction in this run: the harness's own `compacted` for it, if one
+   * still comes (an ACP `compaction_update` reported at turn end), is not a second divider.
+   */
+  dropReported?: boolean;
+  /** `compacted` came without `postTokens`: the next `context` report is the size after it. */
+  awaitingPostContext?: boolean;
   models: HarnessModel[];
   usageRequestN?: number;
   lastUsageAt: number;
@@ -160,6 +180,12 @@ export const STATE_OF_REASON: Record<EndReason, RunState> = {
 };
 
 export const MAX_SUMMARY = 8000;
+/**
+ * A compaction's or hand-over's note, at most, in characters (#554): sized to the conversation
+ * (`summaryBudget`), the host's workspace state included. A run report's summary stays at
+ * `MAX_SUMMARY`.
+ */
+export const MAX_COMPACTION_SUMMARY = 32_000;
 /**
  * The final answer kept whole for a caller that parses it (`RunOutcome.answer`); only a bound on
  * the stored row. The report's `summary` is its first `MAX_SUMMARY` characters.
@@ -396,6 +422,8 @@ export interface RunOps {
   summarize: EngineRuns["summarize"];
   handOver: EngineRuns["handOver"];
   askSession: EngineRuns["ask"];
+  // compact.ts
+  compactNative: EngineRuns["compactNative"];
 }
 
 /** What every module of the runner is built from. */

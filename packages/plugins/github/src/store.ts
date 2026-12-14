@@ -37,6 +37,15 @@ export function dayOf(at: Date, timezone: string): string {
 /** When a run stopped, by the plugin's clock (`finishedAt`, which it sets); the row's own time if none. */
 export const skippedAt = (row: { finishedAt: Date | null; createdAt: Date }): Date => row.finishedAt ?? row.createdAt;
 
+/**
+ * A fix or base sync skipped because the branch was busy (#456): `stale_head` with one of
+ * `busyReason`'s sentences, which all start "Waiting:" (`busy.ts`), alone or with what was dropped.
+ * The other `stale_head` skips (the head moved, the PR is gone, a sync or fix of the head ran)
+ * have sentences of their own.
+ */
+export const isBusySkip = (row: Pick<GhRun, "state" | "reason" | "message">): boolean =>
+  row.state === "skipped" && row.reason === "stale_head" && (row.message ?? "").startsWith("Waiting:");
+
 /** The next local midnight, when the counters start again. */
 export function nextMidnight(at: Date, timezone: string): Date {
   const z = zoned(at, zoneOf(timezone));

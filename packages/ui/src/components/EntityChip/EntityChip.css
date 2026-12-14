@@ -45,7 +45,7 @@
   .polvo-entity-chip__title {
     min-width: 0;
     overflow: hidden;
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-semibold);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -80,8 +80,8 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-entity-chip--interactive:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 
   @media (max-width: 639px) {

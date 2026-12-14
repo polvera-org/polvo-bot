@@ -95,7 +95,7 @@ import { guardFix } from "./fix-patch.js";
 import { failuresGiven, FIX_ESTIMATE_MICROUSD, firstFailures, nextAttempt, startAttempt, workspaceOf } from "./fix-try.js";
 export { FIX_ESTIMATE_MICROUSD } from "./fix-try.js";
 import { buildFixPr, buildFixReply, CI_CHECKS, DEV_MODE_CHECKS, fixCommitMessage, fixTitle, NO_CHECKS, type FixInto, type FixPrChecks } from "./markdown.js";
-import { busyReason, sayBusy } from "./busy.js";
+import { busyReason, sayBusy, sayFree } from "./busy.js";
 import { sayDailyCap } from "./daily-cap.js";
 import { answersFor, deferAnswers, settleAnswers, type AnsweredFinding } from "./questions.js";
 import { CURSOR_REFUSED, UNTRUSTED_HARNESSES } from "./review.js";
@@ -199,8 +199,8 @@ const fixOf = async (s: Scope, ctx: Ctx, review: GhRun, head: string, states: st
 
 /**
  * Today's fix cap held the fix back (#451): said on the PR once a day (`sayDailyCap`). A fix of
- * answers fires again after midnight (`deferAnswers`); a fix of a review's findings does not, so
- * its comment says a new commit starts it again.
+ * answers fires again after midnight (`deferAnswers`), and so does a fix of a review's findings
+ * (#542: the trigger's `FIX_RETRIES`, like a fix skipped for a busy branch once it is free).
  */
 const sayFixCapped = (f: Fix, row: GhRun) =>
   sayDailyCap(f.s, { repo: row.fullName, prNumber: row.prNumber, row, kind: f.answered.length ? "fix_again" : "fix", perDay: f.ctx.config.fixesPerDay });
@@ -260,6 +260,7 @@ export async function runFix(s: Scope, ctx: Ctx): Promise<Result> {
   // A branch someone else is working on is hands off (#456): no fix run; reviews go on.
   const busy = await busyReason(s, { repo: review.fullName, prNumber: review.prNumber, headRef: pull.head.ref, headSha: f.review.headSha });
   if (busy) return f.end("skipped", "stale_head", busy).finally(() => sayBusy(s, ctx.log, { repo: review.fullName, prNumber: review.prNumber }, busy));
+  await sayFree(s, ctx.log, { repo: review.fullName, prNumber: review.prNumber });
 
   const day = dayOf(s.deps.now(), s.space.timezone);
   const { pr, daily } = {

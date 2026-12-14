@@ -13,9 +13,10 @@ describe("the first-fold demo", () => {
     const { container } = render(<App />);
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
-    expect(demo.dataset.step).toBe("rest");
+    expect(demo.dataset.step).toBe("ask");
+    playUntil(demo, "rest");
     expect(d.queryByText(content.DEMO.you)).toBeNull();
-    /* it opens on the overview: the strip says so, and the team chart is drawn */
+    /* the next job starts on the overview: the strip says so, and the team chart is drawn */
     const place = () =>
       demo.querySelector('.strip [aria-current="page"]')!.getAttribute("data-place");
     expect(place()).toBe("overview");
@@ -127,11 +128,12 @@ describe("the first-fold demo", () => {
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
     const places = within(d.getByRole("navigation", { name: content.PLACES_LABEL }));
+    playUntil(demo, "rest");
     /* every place of the app is in the strip, by name */
     for (const place of content.PLACES) {
       expect(places.getByRole("button", { name: place.label })).toBeInTheDocument();
     }
-    /* it opens on the overview */
+    /* the next job starts on the overview */
     expect(places.getByRole("button", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -165,7 +167,7 @@ describe("the first-fold demo", () => {
     expect(list.getByText(content.OVERVIEW.waiting)).toBeInTheDocument();
     expect(list.getByText(content.OFFICE.words.folders)).toBeInTheDocument();
     expect(list.getByText(content.OFFICE.words.reach)).toBeInTheDocument();
-    expect(list.getByText("studio-site")).toBeInTheDocument();
+    expect(list.getByText("docs-site")).toBeInTheDocument();
     expect(list.getByText(content.OFFICE.words.hierarchy)).toBeInTheDocument();
     fireEvent.click(d.getByRole("radio", { name: content.OFFICE.chart }));
 
@@ -216,10 +218,9 @@ describe("the first-fold demo", () => {
     const { container } = render(<App />);
     const demo = scene(container, '[data-mock="demo"]');
     const d = within(demo);
-    /* a press anywhere takes it over where it stands: here, in the overview */
+    /* Take over directly from the opening approval. */
     fireEvent.pointerDown(demo.querySelector(".demo__app")!);
-    expect(d.getByRole("group", { name: content.OFFICE.label })).toBeInTheDocument();
-    fireEvent.click(demo.querySelector<HTMLElement>('[data-chat="polvo"] button')!);
+    expect(demo.dataset.step).toBe("ask");
     fireEvent.click(d.getByRole("button", { name: content.DEMO.approval.deny }));
     expect(d.getByText(content.DEMO.approval.no)).toBeInTheDocument();
     expect(d.getByText(content.DEMO.pixel.stopped)).toBeInTheDocument();

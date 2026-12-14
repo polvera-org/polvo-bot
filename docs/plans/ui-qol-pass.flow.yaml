@@ -1,0 +1,141 @@
+# ministack execution flow: ui-qol-pass (index). One step per lane, the human gates, the final check.
+# Each lane's own steps are in ui-qol-pass-<lane>.flow.yaml. Plan: ui-qol-pass.plan.mdx.
+#
+# Extra fields used in every flow of this plan:
+#   tier:      opus | sonnet | savant (subq/savant-1.4) | human
+#   size:      S | M | L
+#   done_when: what must be true to mark the step done
+#   test:      the narrowest command for the step (AGENTS.md: no repo-wide checks per step)
+
+slug: ui-qol-pass
+name: "UI changes and owner quality-of-life pass (v0.5.3)"
+summary: >-
+  One integration branch, feat/ui-changes-and-owner-qol-pass, cut from feat/landing-product. Six
+  lanes work on their own branches and merge back: the landing's design system across the app,
+  navigation (drag to reorder, chats tab, recent-chats dropdown), native compaction (#498, #553,
+  #554, #555, sandcrab#135), the diagnostics "[circular]" bug (#614), the review loop's skipped
+  fixes and stale cards (#542), and hire proposals from the orchestrator (#177). The owner opens
+  the final pull request into v0.5.3.
+created: "2026-12-13"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: plan
+    phase: plan
+    agent: ori
+    tier: opus
+    title: "Brainstorm with the owner, scout the code, write the plan and the six lane flows"
+    depends_on: []
+    artifacts: ["docs/plans/ui-qol-pass*.flow.yaml", "docs/plans/ui-qol-pass.plan.mdx"]
+    status: done
+
+  - id: plan-approval
+    phase: plan
+    agent: nicolas
+    tier: human
+    title: "Owner reads the plan and approves it (human)"
+    depends_on: ["plan"]
+    artifacts: []
+    status: done
+
+  - id: lane-redactor
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: S
+    title: "Lane 4, #614: ui-qol-pass-redactor.flow.yaml on fix/qol-redactor-614"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/plans/ui-qol-pass-redactor.flow.yaml"]
+    done_when: "The lane's last step is done and the lane branch is merged into the integration branch."
+    status: done
+
+  - id: lane-theme
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: L
+    title: "Lane 1, theme: ui-qol-pass-theme.flow.yaml on feat/qol-theme"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/plans/ui-qol-pass-theme.flow.yaml"]
+    done_when: "The lane's last step is done, the owner has looked at it, and the lane branch is merged into the integration branch."
+    status: done
+
+  - id: lane-nav
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: L
+    title: "Lane 2, navigation: ui-qol-pass-nav.flow.yaml on feat/qol-nav"
+    depends_on: ["lane-theme"]
+    artifacts: ["docs/plans/ui-qol-pass-nav.flow.yaml"]
+    done_when: "The lane's last step is done and the lane branch is merged into the integration branch."
+    status: done
+
+  - id: compaction-gate
+    phase: plan
+    agent: nicolas
+    tier: human
+    title: "Owner signs the compaction decision sheet in the plan, lifting the hold on #498 (human)"
+    depends_on: ["plan-approval"]
+    artifacts: []
+    status: done
+
+  - id: lane-compaction
+    phase: implement
+    agent: ayan
+    tier: opus
+    size: L
+    title: "Lane 3, compaction: ui-qol-pass-compaction.flow.yaml on feat/qol-compaction and sandcrab feat/acp-compaction"
+    depends_on: ["compaction-gate"]
+    artifacts: ["docs/plans/ui-qol-pass-compaction.flow.yaml"]
+    notes: "Its web steps (C-P22 to C-P24) wait for lane-theme. Its last two steps wait for the owner to publish the sandcrab release."
+    done_when: "The lane's last step is done and the lane branch is merged into the integration branch."
+    status: done
+
+  - id: lane-review-retry
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: L
+    title: "Lane 5, #542: ui-qol-pass-review-retry.flow.yaml on fix/qol-review-retry-542"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/plans/ui-qol-pass-review-retry.flow.yaml"]
+    notes: "Its web step (R8) waits for lane-theme."
+    done_when: "The lane's last step is done and the lane branch is merged into the integration branch."
+    status: done
+
+  - id: lane-hire
+    phase: implement
+    agent: ayan
+    tier: opus
+    size: L
+    title: "Lane 6, #177: ui-qol-pass-hire.flow.yaml on feat/qol-hire-177"
+    depends_on: ["plan-approval"]
+    artifacts: ["docs/plans/ui-qol-pass-hire.flow.yaml"]
+    notes: "Its web step (H6) waits for lane-theme."
+    done_when: "The lane's last step is done and the lane branch is merged into the integration branch."
+    status: done
+
+  - id: integrated-check
+    phase: verify
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "One check on the integrated branch, and one screenshot sweep in light and dark"
+    depends_on: ["lane-redactor", "lane-theme", "lane-nav", "lane-compaction", "lane-review-retry", "lane-hire"]
+    artifacts: []
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base origin/v0.5.3"
+    done_when: >-
+      The check passes on the integration branch's head commit, with its output kept in the report.
+      Screenshots exist for every route in the plan's theme table at 1280 and 390, light and dark,
+      with no console or page errors. node scripts/changelog.mjs check passes.
+    status: done
+
+  - id: owner-pr
+    phase: verify
+    agent: nicolas
+    tier: human
+    title: "Owner looks at the app, pushes, opens the pull request into v0.5.3, closes drafts #558 and #559 (human)"
+    depends_on: ["integrated-check"]
+    artifacts: []
+    status: pending

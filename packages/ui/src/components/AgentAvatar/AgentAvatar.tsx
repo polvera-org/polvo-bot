@@ -46,6 +46,12 @@ export interface AgentAvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 
    */
   animated?: boolean;
   /**
+   * Live and attentive: like `animated`, and the eyes follow the pointer (`AgentCharacter`
+   * `alive`; off under "reduce motion", on touch and below 48px). All live characters share one
+   * pointer listener, so a grid of them is cheap.
+   */
+  alive?: boolean;
+  /**
    * What the agent is doing: `idle`, `thinking`, `working`, `needs-you`, `done`, `failed`,
    * `sleeping` or `talking`. Each is a face; above 28px `needs-you`, `done` and `failed` also get a
    * badge (lime, a check, flame).
@@ -154,6 +160,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
     name,
     size = "md",
     animated,
+    alive,
     state = "idle",
     mood,
     detail,
@@ -172,7 +179,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
   const drawSeed = agentAvatarSeed(seed, look);
   const feeling = agentAvatarFeeling(state, mood);
   const motion = usePolvoMotion();
-  const moving = animated === true && motion;
+  const moving = (animated === true || alive === true) && motion;
 
   const styleId = styleIdFor(characterStyle);
   const loaded = useCharacterStyle(styleId);
@@ -224,6 +231,7 @@ export const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(functio
           characterStyle={drawWith.id}
           characterLook={own}
           size={px}
+          alive={alive}
           state={feeling.state}
           emotion={feeling.emotion}
         />

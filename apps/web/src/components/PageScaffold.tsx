@@ -1,8 +1,11 @@
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Button, Fab, Icon, Screen, type ScreenProps } from "@polvo/ui";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 
+import { MenuButton } from "../layout/MenuButton";
+import { useNavDrawer } from "../layout/navDrawerContext";
+import { isRoot } from "../layout/places";
 import { useSidebarRoot } from "../layout/sidebarRoot";
 import { useGoBack } from "../lib/back";
 import { useTabTitle } from "../lib/title";
@@ -30,10 +33,11 @@ export interface PageScaffoldProps extends Omit<ScreenProps, "leading" | "fab" |
   /** Name for the browser tab when `title` is not a string. */
   documentTitle?: string;
   /**
-   * The parent screen's path. Give it on every screen that is not one of the four roots: it puts
-   * the back arrow in the bar. Back returns to where you came from; the parent is where it goes
-   * when there is no history (a pasted link, a reload). Where the place's own sidebar is beside
-   * the screen and already lists the parent (a section of Settings on a desktop), there is none.
+   * The parent screen's path. Give it on every screen that is not a place's root: it puts the
+   * back arrow in the bar. Back is "up": it goes to this screen (popping when it is the entry
+   * behind, else replacing), never replaying history (`useGoBack`). Where the place's own sidebar
+   * is beside the screen and already lists the parent (a section of Settings on a desktop), there
+   * is none; nor on a phone's root screens, where the menu is the way across.
    */
   back?: string;
   /** `phone`: show back only on a phone (the thread, whose list is beside it on wider screens). */
@@ -60,11 +64,15 @@ function useScreenNames(title: ReactNode, documentTitle: string | undefined) {
   useTabTitle(tabName, words.trim() ? words : tabName);
 }
 
-/** The start of the bar: back, then the screen's own control. Nothing at all when both are absent. */
-function barStart(back: ReactNode, extra: ReactNode): ReactNode {
-  if (back == null && extra == null) return null;
+/**
+ * The start of the bar: the phone's menu, back, then the screen's own control. Nothing at all
+ * when all are absent.
+ */
+function barStart(menu: ReactNode, back: ReactNode, extra: ReactNode): ReactNode {
+  if (menu == null && back == null && extra == null) return null;
   return (
     <>
+      {menu}
       {back}
       {extra}
     </>
@@ -90,6 +98,9 @@ export function PageScaffold({
 }: PageScaffoldProps) {
   const phone = useIsPhone();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // On a phone every screen opens the navigation drawer from its bar; its roots have no back.
+  const drawer = useNavDrawer();
   const goBack = useGoBack(back ?? "/");
   useScreenNames(title, documentTitle);
 
@@ -101,13 +112,21 @@ export function PageScaffold({
     : undefined;
   // The sidebar beside the page already shows the list back would lead to.
   const listed = useSidebarRoot();
-  const showBack = back !== undefined && back !== listed && (backOn === "always" || phone);
+  const showBack =
+    back !== undefined &&
+    back !== listed &&
+    (backOn === "always" || phone) &&
+    !(drawer && isRoot(pathname));
 
   return (
     <Screen
       {...screen}
       title={title}
-      leading={barStart(showBack ? <BackButton onClick={goBack} /> : null, leading)}
+      leading={barStart(
+        drawer ? <MenuButton /> : null,
+        showBack ? <BackButton onClick={goBack} /> : null,
+        leading,
+      )}
       actions={
         actions != null || (primaryAction && !phone) ? (
           <>

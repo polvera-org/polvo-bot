@@ -19,7 +19,7 @@
 // could not be read there, the sync waits for CI (`ci_not_run`, `ci-pause.ts`); the CI watch starts
 // it again once CI runs.
 // Every outcome is a `kind: "sync"` ledger row.
-import { busyReason, sayBusy } from "./busy.js";
+import { busyReason, sayBusy, sayFree } from "./busy.js";
 import {
   findGhRunOfNode,
   getGhIdentity,
@@ -264,6 +264,7 @@ export async function runSync(s: Scope, ctx: Ctx): Promise<Result> {
   // A branch someone else is working on is hands off (#456): no sync; reviews go on.
   const busy = await busyReason(s, { repo: cfg.repo, prNumber: cfg.prNumber, headRef: pull.head.ref, headSha: head });
   if (busy) return y.end("skipped", "stale_head", busy).finally(() => sayBusy(s, ctx.log, { repo: cfg.repo, prNumber: cfg.prNumber }, busy));
+  await sayFree(s, ctx.log, { repo: cfg.repo, prNumber: cfg.prNumber });
   let gate: Awaited<ReturnType<typeof mayChange>>;
   try {
     gate = await mayChange(y, pull);

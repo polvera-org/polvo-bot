@@ -143,6 +143,7 @@ describe("acpSkillsRoot", () => {
   it("is null for a summary or untrusted run, no skills, no state folder, or a profile without skills", () => {
     const a = req();
     expect(acpSkillsRoot({ ...a, purpose: "summary" }, PROFILE)).toBeNull();
+    expect(acpSkillsRoot({ ...a, purpose: "compact" }, PROFILE)).toBeNull();
     expect(acpSkillsRoot({ ...a, profile: "untrusted" }, PROFILE)).toBeNull();
     expect(acpSkillsRoot({ ...a, skills: [] }, PROFILE)).toBeNull();
     const noState: RunRequest = { ...a };

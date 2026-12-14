@@ -1,88 +1,18 @@
 /*
  * The app, drawn on the page. Each mock is built from the same @polvo/ui components the app uses
- * (Button, ChatRow, Switch, Input, TypingDots, AgentCharacter) in the landing's theme scope, and
+ * (Button, Switch, Input, TypingDots, AgentCharacter) in the landing's theme scope, and
  * shows only what the app has today, in the app's own words (see content.ts).
  *
  * A mock is a picture: it is `inert`, so nothing in it takes focus or a click, and the caption
  * under it says what it shows. The first fold is the one you can use (demo/AppDemo.tsx,
  * demo/shell.tsx). Anything that asks for your OK never carries a character.
  */
-import { Button, ChatList, ChatRow, Switch, type PolvoExpression } from "@polvo/ui";
+import { Button, Switch } from "@polvo/ui";
 
 import { castColor } from "../cast";
 import { MOCK } from "../content";
 import { Icon } from "../lib/icons";
 import { Face, MockFigure, MockHead } from "../screen/parts";
-
-/** The approval card on its own, with every fact. No character on it; the action is ink. */
-export function ApprovalMock() {
-  const a = MOCK.approval;
-  return (
-    <MockFigure name="approval" caption={a.caption}>
-      <MockHead who="polvo" expression="needs" title={MOCK.lead} sub={a.status} tone="needs" />
-      <div className="approve" data-testid="approval-card">
-        <p className="status status--needs">
-          <Icon name="hand" size={14} />
-          {a.status}
-        </p>
-        <h4 className="approve__title">{a.title.replace(`${a.status}: `, "")}</h4>
-        <p className="approve__literal">{a.summary}</p>
-        <dl className="facts">
-          {a.facts.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <div className="approve__actions">
-          <Button variant="primary">{a.allow}</Button>
-          <Button>{a.deny}</Button>
-        </div>
-        <p className="approve__note">{a.note}</p>
-      </div>
-    </MockFigure>
-  );
-}
-
-const ROW_STATE = {
-  needs: "needs",
-  working: "working",
-  done: "done",
-  failed: "failed",
-} as const satisfies Record<string, PolvoExpression>;
-
-/** Beside the card: the chat list is where you see who needs you. */
-export function InboxMock() {
-  const inbox = MOCK.inbox;
-  return (
-    <MockFigure name="inbox" caption={inbox.caption}>
-      <MockHead title={inbox.title} />
-      <ChatList aria-label={inbox.title} className="inbox">
-        {inbox.rows.map((row) => (
-          <ChatRow
-            key={row.who}
-            name={row.name}
-            avatar={<Face who={row.who} size={44} expression={ROW_STATE[row.kind]} />}
-            preview={row.preview}
-            time={row.time}
-            attention={row.kind === "needs"}
-            typing={row.kind === "working"}
-            tone={
-              row.kind === "needs"
-                ? "warning"
-                : row.kind === "failed"
-                  ? "danger"
-                  : row.kind === "working"
-                    ? "accent"
-                    : "default"
-            }
-          />
-        ))}
-      </ChatList>
-    </MockFigure>
-  );
-}
 
 /** The foot of an answer, opened. */
 export function ReceiptMock() {
@@ -225,7 +155,7 @@ export function PausedMock() {
   const p = MOCK.budget.paused;
   return (
     <MockFigure name="paused" caption={p.caption}>
-      <MockHead who="polvo" expression="sleeping" title={MOCK.lead} sub={p.sub} />
+      <MockHead title={MOCK.lead} />
       <div className="approve" data-testid="paused-card">
         <p className="status status--needs">
           <Icon name="clock" size={14} />
@@ -238,24 +168,6 @@ export function PausedMock() {
           <span className="link">{p.change}</span>
         </div>
         <p className="approve__note">{p.note}</p>
-      </div>
-    </MockFigure>
-  );
-}
-
-/** The first screen of setup. Polvo says hello; nothing here asks for access. */
-export function OnboardMock() {
-  const o = MOCK.onboard;
-  return (
-    <MockFigure name="onboard" caption={o.caption}>
-      <div className="onb">
-        <Face who="polvo" size={112} expression="hello" />
-        <h4 className="onb__hello">{o.hello}</h4>
-        <p>{o.line}</p>
-        <Button variant="sky" size="lg">
-          {o.go}
-        </Button>
-        <p className="mono onb__time">{o.time}</p>
       </div>
     </MockFigure>
   );

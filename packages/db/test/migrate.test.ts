@@ -1,5 +1,9 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -21,6 +25,8 @@ import {
   pgOnly,
 } from "./helpers.js";
 import { openTestSpaceIn } from "./space.js";
+import { regexp } from "../src/sqlite/adapter.js";
+import { SQLITE_SPACE_MIGRATIONS, migrateSqlite, schemaVersion } from "../src/sqlite/migrate.js";
 import { createAgent, getAgent, listAgents } from "../src/repos/agents.js";
 import { appendMessage } from "../src/repos/messages.js";
 import {
@@ -102,6 +108,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
       "account",
       "bootstrap",
       "invitations",
+      "nav_prefs",
       "push_prefs",
       "push_subscriptions",
       "session",
@@ -243,5 +250,92 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
     // A has used its sequence (a message); B has not.
     expect(Number(a.rows[0]!.v)).toBeGreaterThan(1);
     expect(b.rows[0]!.v).toBe("1");
+  });
+});
+
+/**
+ * Space 0024 (tenant 0048 on Postgres) widens `change_proposals.kind` for `agent_hire`. On SQLite
+ * that rebuilds the table: every row, every reference to it and every index must survive.
+ */
+describe("space 0024: change proposals of kind agent_hire", () => {
+  it("rebuilds change_proposals with its rows, references and indexes kept", () => {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-mig-hire-"));
+    try {
+      const folder = join(dir, "upto-0023");
+      mkdirSync(folder);
+      const files = readdirSync(SQLITE_SPACE_MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f));
+      for (const f of files.filter((f) => f < "0024"))
+        copyFileSync(join(SQLITE_SPACE_MIGRATIONS, f), join(folder, f));
+      const db = new DatabaseSync(join(dir, "space.db"));
+      db.exec("PRAGMA foreign_keys = ON");
+      db.function("regexp", { deterministic: true }, regexp);
+      migrateSqlite(db, folder);
+      expect(schemaVersion(db)).toBe(24);
+      const run = (q: string) => () => db.exec(q);
+      // The old constraint refuses the new kind.
+      expect(
+        run(`INSERT INTO change_proposals (id, kind, title, reason, payload)
+             VALUES ('x', 'agent_hire', 't', 'r', '{}')`),
+      ).toThrow(/CHECK constraint failed/);
+      db.exec(`
+        INSERT INTO agents (id, name, slug) VALUES ('a1', 'Ada', 'ada');
+        INSERT INTO change_proposals (id, kind, target_id, state, title, reason, payload, proposer_agent_id)
+          VALUES ('p1', 'agent_prompt', 'a1', 'approved', 'First', 'Why', '{"instructions":"x"}', 'a1');
+        INSERT INTO change_proposals (id, kind, title, reason, payload, proposer_agent_id, supersedes_id)
+          VALUES ('p2', 'skill', 'Second', 'Why', '{}', 'a1', 'p1');
+        INSERT INTO agent_prompt_versions (id, agent_id, version, instructions, content_hash, source, proposal_id)
+          VALUES ('v1', 'a1', 1, 'x', 'h', 'proposal', 'p1');
+      `);
+
+      expect(migrateSqlite(db, SQLITE_SPACE_MIGRATIONS)).toBe(files.length - 24);
+      const all = (q: string) => db.prepare(q).all();
+      expect(
+        all("SELECT id, kind, state, supersedes_id AS s FROM change_proposals ORDER BY id"),
+      ).toEqual([
+        { id: "p1", kind: "agent_prompt", state: "approved", s: null },
+        { id: "p2", kind: "skill", state: "open", s: "p1" },
+      ]);
+      expect(all("SELECT id, proposal_id AS p FROM agent_prompt_versions")).toEqual([
+        { id: "v1", p: "p1" },
+      ]);
+      expect(
+        all(`SELECT "table" AS t FROM pragma_foreign_key_list('agent_prompt_versions')`),
+      ).toContainEqual({ t: "change_proposals" });
+      expect(
+        all(`SELECT "table" AS t FROM pragma_foreign_key_list('change_proposals')`),
+      ).toContainEqual({ t: "change_proposals" });
+      expect(all("PRAGMA foreign_key_check")).toEqual([]);
+      expect(db.prepare("PRAGMA legacy_alter_table").get()).toEqual({ legacy_alter_table: 0 });
+      expect(all("SELECT name FROM sqlite_master WHERE name LIKE '%_old'")).toEqual([]);
+      expect(
+        all(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'change_proposals'
+              AND name NOT LIKE 'sqlite_%' ORDER BY name`),
+      ).toEqual(
+        [
+          "change_proposals_agent_created_idx",
+          "change_proposals_state_created_idx",
+          "change_proposals_target_state_idx",
+        ].map((name) => ({ name })),
+      );
+
+      // The new kind passes; an unknown one still fails; references still hold.
+      run(`INSERT INTO change_proposals (id, kind, title, reason, payload, proposer_agent_id)
+           VALUES ('p3', 'agent_hire', 'Hire', 'Why', '{}', 'a1')`)();
+      expect(
+        run(`INSERT INTO change_proposals (id, kind, title, reason, payload)
+             VALUES ('x', 'bogus', 't', 'r', '{}')`),
+      ).toThrow(/CHECK constraint failed/);
+      expect(
+        run(`INSERT INTO change_proposals (id, kind, title, reason, payload, supersedes_id)
+             VALUES ('y', 'skill', 't', 'r', '{}', 'nope')`),
+      ).toThrow(/FOREIGN KEY/);
+      db.exec("DELETE FROM change_proposals WHERE id = 'p1'");
+      expect(all("SELECT id, proposal_id AS p FROM agent_prompt_versions")).toEqual([
+        { id: "v1", p: null },
+      ]);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

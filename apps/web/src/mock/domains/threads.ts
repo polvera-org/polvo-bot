@@ -371,11 +371,26 @@ function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto
   };
 }
 
+/** When the owner last wrote in a chat, as the API's `lastOwnerAt`; null if never. */
+function lastOwnerAt(ctx: MockContext, threadId: string): string | null {
+  const sessions = new Set(
+    ctx.db
+      .table<SessionRow>(T.sessions)
+      .where((s) => s.threadId === threadId)
+      .map((s) => s.id),
+  );
+  let at: string | null = null;
+  for (const m of ctx.db.table<MessageRow>(T.messages).where((m) => m.status === "sent"))
+    if (sessions.has(m.sessionId) && m.createdAt > (at ?? "")) at = m.createdAt;
+  return at;
+}
+
 /** The fields of many chats per agent: where the chat came from, its child, its siblings. */
 function manyChats(ctx: MockContext, row: ThreadRowX) {
   const isDefault = isDefaultChat(row);
   return {
     isDefault,
+    lastOwnerAt: lastOwnerAt(ctx, row.id),
     origin: row.origin ?? "owner",
     parentThreadId: row.parentThreadId ?? null,
     archived: row.archived === true,
@@ -705,13 +720,38 @@ export const routes = [
     const dtos = (list: ThreadRowX[]) =>
       list.map((row) => toDto(ctx, row)).filter((t): t is ThreadDto => t !== null);
     const main = dtos(rows.filter((t) => t.kind === "routine" || isDefaultChat(t)));
+    // As the API: each agent's five other chats are the ones the owner last wrote in (never
+    // written in: after those, newest created first), not the ones with the newest agent reply.
+    const sessionIds = new Map<string, string>();
+    for (const s of ctx.db.table<SessionRow>(T.sessions).where(() => true)) if (s.threadId) sessionIds.set(s.id, s.threadId);
+    const ownerAt = new Map<string, string>();
+    for (const m of ctx.db.table<MessageRow>(T.messages).where((m) => m.status === "sent")) {
+      const tid = sessionIds.get(m.sessionId);
+      if (tid !== undefined && m.createdAt > (ownerAt.get(tid) ?? "")) ownerAt.set(tid, m.createdAt);
+    }
+    const byOwner = (a: ThreadDto, b: ThreadDto) => {
+      const x = ownerAt.get(a.id);
+      const y = ownerAt.get(b.id);
+      if (x !== undefined && y !== undefined && x !== y) return y.localeCompare(x);
+      if (x !== undefined && y === undefined) return -1;
+      if (x === undefined && y !== undefined) return 1;
+      return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
+    };
     const others = new Map<string, ThreadDto[]>();
-    for (const t of dtos(rows.filter(isOtherChat)).sort(byActivity)) {
+    for (const t of dtos(rows.filter(isOtherChat)).sort(byOwner)) {
       const list = others.get(t.agentId ?? "") ?? [];
       if (list.length < SIDEBAR_CHATS) list.push(t);
       others.set(t.agentId ?? "", list);
     }
-    return { items: [...main, ...[...others.values()].flat()].sort(byActivity) };
+    // The rows keep activity order; an agent's other chats take that agent's places in it, ranked
+    // by the owner's last message.
+    const picked = [...main, ...[...others.values()].flat()].sort(byActivity);
+    const slots = new Map<string, ThreadDto[]>();
+    for (const [agentId, list] of others) slots.set(agentId, [...list]);
+    const otherIds = new Set([...others.values()].flat().map((t) => t.id));
+    return {
+      items: picked.map((t) => (otherIds.has(t.id) ? (slots.get(t.agentId ?? "")?.shift() ?? t) : t)),
+    };
   }),
 
   /** One agent's chats, newest first, a page at a time. `archived=true`: the archived ones. */

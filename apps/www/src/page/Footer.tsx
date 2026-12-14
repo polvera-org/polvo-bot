@@ -12,9 +12,7 @@ export function Footer() {
           <PolvoIcon size={32} bare label="" />
           <PolvoWordmark height={18} label="polvo" />
         </span>
-        <p>
-          {FOOTER.line} <span className="mono">{DOMAIN}</span>
-        </p>
+        <p className="mono">{DOMAIN}</p>
         <p>{FOOTER.privacy}</p>
         <p>{MOCK.tag}</p>
         <LegalLinks />

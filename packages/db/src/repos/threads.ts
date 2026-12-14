@@ -6,6 +6,7 @@ import { ACTIVE_RUN_STATES } from "../types.js";
 import type { PickedBy, SegmentReason, ThreadOrigin, ThreadState } from "../types.js";
 import { sql } from "../sql.js";
 import type { Sql } from "../sql.js";
+import { appendMessage } from "./messages.js";
 import type { ChannelBinding } from "./channels.js";
 import {
   messageRow,
@@ -69,6 +70,11 @@ export interface SegmentStart {
   model?: string | null;
   pickedBy?: PickedBy | null;
   pickReason?: string | null;
+  /**
+   * The divider's record: a silent `system` message with this card, written into the new segment
+   * before the queued messages move in, so the divider sits strictly above them.
+   */
+  compactionCard?: Record<string, unknown>;
 }
 
 type Row = Record<string, unknown>;
@@ -288,8 +294,10 @@ export const SIDEBAR_OTHER_CHATS = 5;
 
 /**
  * The sidebar list, most recent activity first, with the agent or automation each thread talks
- * to: per agent the default chat and the `SIDEBAR_OTHER_CHATS` newest other chats that are not
- * archived and not children, then the routine threads, as before. `all: true` lists every
+ * to: per agent the default chat and the `SIDEBAR_OTHER_CHATS` other chats that are not archived
+ * and not children, picked by when the owner last wrote in them (newest first; a chat the owner
+ * never wrote in comes after those, by creation time, newest first), then the routine threads,
+ * as before. The rows come back in activity order (the API orders each agent's other chats). `all: true` lists every
  * thread (recovery needs every one). Keyset paging: pass the last row's `{ lastActivityAt, id }`
  * as `after`.
  */
@@ -310,7 +318,11 @@ export async function listThreads(
     where.push(sql`(t.kind = 'routine' OR t.is_default = ${yes} OR t.id IN (
       SELECT ranked.id FROM (
         SELECT o.id, row_number() OVER (
-          PARTITION BY o.agent_id ORDER BY o.last_activity_at DESC, o.id DESC
+          PARTITION BY o.agent_id
+          ORDER BY (
+            SELECT max(m.created_at) FROM messages m
+            WHERE m.thread_id = o.id AND m.author_kind = 'owner'
+          ) DESC NULLS LAST, o.created_at DESC, o.id DESC
         ) AS rn
         FROM threads o
         WHERE o.kind = 'agent' AND o.is_default = ${no} AND o.origin <> 'child'
@@ -470,7 +482,7 @@ export async function startSegment(
   start: SegmentStart,
 ): Promise<Session | null> {
   const opened = await insertSegment(db, threadId, start, false);
-  return opened ? openedSegment(db, opened) : null;
+  return opened ? openedSegment(db, opened, start) : null;
 }
 
 /**
@@ -577,7 +589,17 @@ async function insertSegment(
 async function openedSegment(
   db: Db,
   opened: { id: string; previous: string | null },
+  start: Pick<SegmentStart, "compactionCard"> = {},
 ): Promise<Session | null> {
+  if (start.compactionCard) {
+    await appendMessage(db, {
+      sessionId: opened.id,
+      author: { kind: "system", ref: null },
+      text: "",
+      card: start.compactionCard,
+      silent: true,
+    });
+  }
   if (opened.previous) await moveQueuedMessages(db, opened.previous, opened.id);
   const row = await db.one(sql`SELECT * FROM sessions WHERE id = ${opened.id}`);
   return row ? sessionRow(row, db.kind) : null;

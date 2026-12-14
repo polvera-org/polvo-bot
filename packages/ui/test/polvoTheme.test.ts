@@ -21,8 +21,8 @@ describe("character colours (theme/tokens.css)", () => {
     return m[1]!;
   };
   /* the light page and the dark page (tokens.css: --polvo-bg in each theme) */
-  const PAPER = "#f1faee";
-  const INK_PAGE = "#252422";
+  const PAPER = "#f6f7f5";
+  const INK_PAGE = "#101110";
   const luminance = (hex: string): number => {
     const [r, g, b] = [1, 3, 5].map((i) => {
       const c = parseInt(hex.slice(i, i + 2), 16) / 255;

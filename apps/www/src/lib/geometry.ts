@@ -1,8 +1,4 @@
-/*
- * The geometry every drawn line on the page shares: the hero's team chart (demo/TeamChart.tsx)
- * and the team picture (diagrams/OrgDiagram.tsx) write their paths with these.
- */
-
+/* Coordinates for the team chart in the workspace demo. */
 /** A coordinate as it is written into a path: one decimal. */
 export const px = (n: number) => Math.round(n * 10) / 10;
 

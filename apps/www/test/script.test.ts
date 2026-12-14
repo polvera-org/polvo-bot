@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEMO, DEMO_STEPS, ORG_STEPS, TEAM } from "../src/content";
+import { DEMO, DEMO_STEPS } from "../src/content";
 import { SCRIPT_START, beatAt, reached, scriptNext } from "../src/lib/script";
 
 describe("a script", () => {
@@ -24,6 +24,5 @@ describe("a script", () => {
     expect(beatAt(DEMO_STEPS, DEMO.beats, "typing")).toBe(0);
     expect(beatAt(DEMO_STEPS, DEMO.beats, "scout")).toBe(2);
     expect(beatAt(DEMO_STEPS, DEMO.beats, "result")).toBe(DEMO.beats.length - 1);
-    expect(beatAt(ORG_STEPS, TEAM.beats, "hold")).toBe(TEAM.beats.length - 1);
   });
 });

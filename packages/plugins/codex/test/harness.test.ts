@@ -271,11 +271,36 @@ describe("codex requests", () => {
   });
 });
 
+describe("codex native compaction", () => {
+  const usage = (used: number) => ({ update: { sessionUpdate: "usage_update", used, size: 200_000 } });
+  const compaction = (status: string) => ({ update: { sessionUpdate: "compaction_update", status } });
+
+  it("a compaction_update with the usage_update around it is one compacted, post marked estimated", async () => {
+    const req = request({
+      request: { purpose: "compact", prompt: "/compact" },
+      turn: [usage(150_000), compaction("in_progress"), usage(12_000), compaction("completed"), { stop: "end_turn" }],
+    });
+    const { events } = await run(harness(), req);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "manual", preTokens: 150_000, postTokens: 12_000, postTokensEstimated: true },
+    ]);
+    expect(sent(req, "session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "/compact" }] });
+  });
+
+  it("the usage_update after the completed update gives the post count the same way, automatic", async () => {
+    const req = request({ turn: [usage(150_000), compaction("in_progress"), compaction("completed"), usage(12_000), { stop: "end_turn" }] });
+    const { events } = await run(harness(), req);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 12_000, postTokensEstimated: true },
+    ]);
+  });
+});
+
 describe("the codex harness", () => {
-  it("declares no untrusted or fork, autonomy (on the space's own sign-in), engine compaction and no cost", () => {
+  it("declares no untrusted or fork, autonomy (on the space's own sign-in), native compaction and no cost", () => {
     const h = harness();
     // Asks through the bridge; never offered the MCP `permission` tool (review M2).
-    expect(h.capabilities).toMatchObject({ cost: "none", compaction: "engine", permissionPrompt: false, hostPrompts: true, extraDirs: true });
+    expect(h.capabilities).toMatchObject({ cost: "none", compaction: "self", manualCompact: true, permissionPrompt: false, hostPrompts: true, extraDirs: true });
     expect(h.capabilities.untrusted).toBeUndefined();
     expect(h.capabilities.fork).toBeUndefined();
     expect(h.capabilities.autonomy).toBe(true);

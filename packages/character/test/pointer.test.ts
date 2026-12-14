@@ -66,3 +66,39 @@ describe("followPointer", () => {
     el.remove();
   });
 });
+
+describe("followPointer, many followers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shares one window listener and one frame, and removes it with the last", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const boxed = () => {
+      const el = document.createElement("div");
+      el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect;
+      return el;
+    };
+    const a: (PointerPoint | null)[] = [];
+    const b: (PointerPoint | null)[] = [];
+    const one = followPointer(boxed(), (p) => a.push(p));
+    const two = followPointer(boxed(), (p) => b.push(p));
+    expect(add.mock.calls.filter(([t]) => t === "pointermove")).toHaveLength(1);
+    const event = new Event("pointermove") as PointerEvent;
+    Object.assign(event, { clientX: 10, clientY: 20, pointerType: "mouse" });
+    window.dispatchEvent(event);
+    expect(frames).toHaveLength(1);
+    frames.shift()!(0);
+    expect(a).toEqual([[10, 20]]);
+    expect(b).toEqual([[10, 20]]);
+    one.dispose();
+    expect(remove.mock.calls.filter(([t]) => t === "pointermove")).toHaveLength(0);
+    two.dispose();
+    expect(remove.mock.calls.filter(([t]) => t === "pointermove")).toHaveLength(1);
+  });
+});

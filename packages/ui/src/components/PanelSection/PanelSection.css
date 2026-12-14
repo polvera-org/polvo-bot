@@ -14,11 +14,12 @@
   }
   .polvo-panel-section__title {
     margin: 0;
-    font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-bold);
-    letter-spacing: 0.04em;
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
+    letter-spacing: var(--polvo-tracking-label);
     text-transform: uppercase;
-    color: var(--polvo-text-muted);
+    color: var(--polvo-text-subtle);
   }
   /* ghost notes: the text lines up with the section title; the hover box bleeds into the gutter */
   .polvo-panel-section > .polvo-field:has(.polvo-textarea--ghost) {

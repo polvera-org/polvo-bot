@@ -25,6 +25,7 @@ import { createEgressLog } from "../computer/index.js";
 import { restartNotice } from "../events/index.js";
 import { stopUidProcesses } from "../sandbox/index.js";
 import { createRunEnvGuard, hostAutonomy } from "./autonomy.js";
+import { createCompactOps } from "./compact.js";
 import { ComputerRuns } from "./computer.js";
 import { STATE_OF_REASON, outcomeOf } from "./ctx.js";
 import type { RunCtx, RunOps, RunnerState } from "./ctx.js";
@@ -144,6 +145,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     ...createStreamOps(c),
     ...createFinalizeOps(c),
     ...createSummaryOps(c),
+    ...createCompactOps(c),
   };
   Object.assign(c.ops, ops);
 
@@ -208,6 +210,7 @@ export function createRunner(r: RunnerDeps): EngineRuns {
     summarize: ops.summarize,
     handOver: ops.handOver,
     ask: ops.askSession,
+    compactNative: ops.compactNative,
     onFinished(fn) {
       finished.add(fn);
       return { dispose: () => void finished.delete(fn) };

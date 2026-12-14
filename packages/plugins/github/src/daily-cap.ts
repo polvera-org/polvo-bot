@@ -53,7 +53,7 @@ export function capText(o: { kind: CapKind; perDay: number; at: Date; timezone: 
     case "fix_again":
       return `[auto-fix] waits for tomorrow: today's ${o.perDay} fix runs for this repo are used. It is tried again after midnight, ${after}. To fix more pull requests a day, raise Fixes a day ${where}.`;
     case "fix":
-      return `[auto-fix] did not run: today's ${o.perDay} fix runs for this repo are used. A new commit after midnight, ${after}, is reviewed and fixed again. To fix more pull requests a day, raise Fixes a day ${where}.`;
+      return `[auto-fix] did not run: today's ${o.perDay} fix runs for this repo are used. It is tried again by itself after midnight, ${after}; no new commit is needed. To fix more pull requests a day, raise Fixes a day ${where}.`;
   }
 }
 

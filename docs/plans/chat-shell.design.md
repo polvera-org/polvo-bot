@@ -691,3 +691,32 @@ Each has a default, so nothing waits on an answer.
    the chat list's bar on paper?
 5. **The reference's sidebar toggle and back/forward arrows**: later (default), or in v1?
 6. **Shortcuts**: Alt+. Alt+, Alt+W Alt+N (default). Other keys you would rather have?
+
+---
+
+## 9. Reorderable lists and the agent dropdown (lane 2 of the UI pass)
+
+Three lists can be dragged, with a pointer, by touch after a short press, or from the keyboard
+(Space lifts, arrows move, Space drops, Escape cancels, each step announced in a live region). All
+use `Reorderable` from `@polvo/ui`.
+
+| List | Where it draws | Where the order is stored |
+| --- | --- | --- |
+| Chat tabs | top bar (`TabStrip`) | the browser: `polvo.tabs.v1.<spaceId>`, the order of the `tabs` array; other windows follow through the storage event |
+| App sections | section strip and phone dock (`MainDock`) | server, `nav_prefs.section_order`, per user per space |
+| Sidebar agents | `Roster` | server, `nav_prefs.agent_order`, per user per space |
+
+Settings is always last in the strip and the dock and cannot be dragged or displaced. A section
+missing from the stored list keeps its default place after the stored ones. An agent missing from
+the stored list comes after the stored ones in today's order; a stored id with no agent is ignored
+and dropped on the next save. The 4-second poll does not move a row while one is lifted.
+
+`GET` and `PUT /api/me/nav-prefs` (contract: `ui-qol-pass-nav.contract.md`) serve the lists; the
+web reads them through `useNavPrefs()` (optimistic save, rolls back with a toast on failure).
+
+Under each agent row a caret opens a dropdown: the main chat first, up to 5 other chats, and "See
+all chats" (`/chats/:agentId`) when the agent has any other chat. The 5 are the chats the owner
+last wrote in, newest first; chats never written in follow, newest created first. The active agent
+opens by default; a choice made with the caret is saved in `nav_prefs.agent_open` and wins over
+the default on every device. The chats tab lists agents only: routines no longer appear there, but
+a routine thread still opens as a tab.

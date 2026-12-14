@@ -1,0 +1,214 @@
+import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
+import { PlanetIcon } from "@phosphor-icons/react/dist/csr/Planet";
+import type { FolderEntryDto, SpaceFilesRoot, SpaceFilesTreeDto } from "@polvo/shared";
+import { Icon, TreeView, type TreeItem } from "@polvo/ui";
+import { useQueries, type UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
+import { useLocation, useNavigate } from "react-router";
+
+import { spaceTreeQuery, useSpaceRoots } from "../../api/spaceFiles";
+import { useActiveSpaceId } from "../../state/activeSpace";
+import { useActiveSpace } from "../../state/useActiveSpace";
+import { SpaceRootMedia, rootWords } from "./SpaceRootLabel";
+import { parseSpaceFileUrl, spaceFileUrl } from "./spaceUrls";
+import { ancestorsOf, useTreeState } from "./treeState";
+
+import "./space-root.css";
+
+/** The tree row of the space itself; a path can never be this. */
+const ROOT_ID = "~root";
+const storageKey = (spaceId: string) => `polvo.spaceRoot.v1.${spaceId}`;
+/** First visit: the space's own row is open. Bad JSON: none open. */
+const TREE_OPTIONS = { storageKey, initial: [ROOT_ID] };
+
+const fileIcon = (name: string) => (
+  <Icon icon={/\.(md|mdx|txt)$/i.test(name) ? FileTextIcon : FileIcon} />
+);
+
+interface BuildInput {
+  /** The active space's name: the label of the first row. */
+  spaceName: string;
+  open: ReadonlySet<string>;
+  arrived: string | null;
+  roots: { isPending: boolean; isError: boolean; list: SpaceFilesRoot[] };
+  treeOf: Map<string, UseQueryResult<SpaceFilesTreeDto>>;
+}
+
+/** The visible rows, flattened: the space, then the roots, then whatever is open below them. */
+function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): TreeItem[] {
+  const rootOpen = open.has(ROOT_ID);
+  const out: TreeItem[] = [
+    {
+      id: ROOT_ID,
+      label: spaceName,
+      depth: 0,
+      kind: "branch",
+      expanded: rootOpen,
+      icon: <Icon icon={PlanetIcon} className="space-root__glyph" />,
+      detail: "This space",
+      title: `${spaceName}, this space`,
+    },
+  ];
+  if (!rootOpen) return out;
+
+  const addChildren = (path: string, depth: number) => {
+    const q = treeOf.get(path);
+    if (!q || q.isPending) {
+      out.push({
+        id: `~loading:${path}`,
+        label: "Loading…",
+        depth,
+        kind: "leaf",
+        disabled: true,
+      });
+      return;
+    }
+    if (q.isError || !q.data) {
+      out.push({
+        id: `~retry:${path}`,
+        label: "Couldn't load. Try again",
+        depth,
+        kind: "leaf",
+      });
+      return;
+    }
+    for (const e of q.data.entries) addEntry(e, depth);
+    if (q.data.truncated) {
+      out.push({
+        id: `~more:${path}`,
+        label: `${q.data.total - q.data.entries.length} more not shown`,
+        depth,
+        kind: "leaf",
+        disabled: true,
+      });
+    }
+  };
+
+  const addEntry = (e: FolderEntryDto, depth: number) => {
+    if (e.kind === "folder") {
+      const expanded = open.has(e.path);
+      out.push({
+        id: e.path,
+        label: e.name,
+        depth,
+        kind: "branch",
+        expanded,
+        icon: <Icon icon={FolderSimpleIcon} />,
+      });
+      if (expanded) addChildren(e.path, depth + 1);
+      return;
+    }
+    out.push({
+      id: e.path,
+      label: e.name,
+      depth,
+      kind: "leaf",
+      icon: fileIcon(e.name),
+      selected: e.path === arrived,
+    });
+  };
+
+  if (roots.isPending) {
+    out.push({ id: "~loading:roots", label: "Loading…", depth: 1, kind: "leaf", disabled: true });
+  } else if (roots.isError) {
+    out.push({ id: "~retry:roots", label: "Couldn't load. Try again", depth: 1, kind: "leaf" });
+  }
+  for (const r of roots.list) {
+    const expanded = open.has(r.handle);
+    out.push({
+      id: r.handle,
+      label: r.label,
+      depth: 1,
+      kind: "branch",
+      expanded,
+      icon: <SpaceRootMedia root={r} />,
+      title: rootWords(r),
+      disabled: false,
+    });
+    if (expanded) addChildren(r.handle, 2);
+  }
+  return out;
+}
+
+/**
+ * The fixed first root of the Folders tree: this space's own polvo files, shared knowledge and
+ * each agent's memory. Read only: no menu, no remove. A root shows its name and avatar, never its
+ * handle. A branch is fetched when it opens.
+ */
+export function SpaceRootTree() {
+  const spaceId = useActiveSpaceId();
+  const spaceName = useActiveSpace().space?.name || "This space";
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const arrived = parseSpaceFileUrl(pathname);
+  const roots = useSpaceRoots();
+
+  const { open, toggle, reveal } = useTreeState(spaceId, TREE_OPTIONS);
+
+  // arrival at a space file URL opens the row's ancestors
+  const arrivedKeys = useMemo(() => (arrived ? [ROOT_ID, ...ancestorsOf(arrived)] : []), [arrived]);
+  useEffect(() => {
+    if (arrivedKeys.length > 0) reveal(arrivedKeys);
+  }, [arrivedKeys, reveal]);
+
+  const rootList: SpaceFilesRoot[] = useMemo(() => roots.data?.roots ?? [], [roots.data]);
+  const rootOpen = open.has(ROOT_ID);
+
+  // every open folder path asks for its entries, and only those
+  const openPaths = useMemo(
+    () => (rootOpen ? [...open].filter((p) => p !== ROOT_ID) : []),
+    [open, rootOpen],
+  );
+  const trees = useQueries({
+    queries: openPaths.map((path) => ({ ...spaceTreeQuery(spaceId, path), enabled: spaceId !== null })),
+  });
+  const treeOf = useMemo(() => new Map(openPaths.map((p, i) => [p, trees[i]!])), [openPaths, trees]);
+
+  const items = useMemo(
+    () =>
+      buildItems({
+        spaceName,
+        open,
+        arrived,
+        roots: { isPending: roots.isPending, isError: roots.isError, list: rootList },
+        treeOf,
+      }),
+    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf],
+  );
+
+  const onToggle = toggle;
+
+  const onActivate = (id: string) => {
+    if (id === "~retry:roots") {
+      void roots.refetch();
+      return;
+    }
+    if (id.startsWith("~retry:")) {
+      void treeOf.get(id.slice("~retry:".length))?.refetch();
+      return;
+    }
+    if (id.startsWith("~")) return;
+    void navigate(spaceFileUrl(id));
+  };
+
+  // the arrival row is scrolled into view once it is drawn
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!arrived) return;
+    const row = box.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
+  }, [arrived, items.length]);
+
+  return (
+    <div className="space-root__tree" ref={box}>
+      <TreeView
+        items={items}
+        onToggle={onToggle}
+        onActivate={onActivate}
+        aria-label="Polvo's own files"
+      />
+    </div>
+  );
+}

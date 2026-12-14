@@ -315,7 +315,8 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
 
   beforeAll(async () => {
     db = await openTestDb();
-    resuming = createFakeHarness();
+    // Compacts on request too (#554): only `/compact` uses it.
+    resuming = createFakeHarness({ capabilities: { manualCompact: true } });
     fresh = createFakeHarness({
       id: "fresh",
       name: "Fresh",
@@ -414,6 +415,26 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     const { req: after } = await say(resuming, ref.threadId, "go on", fakeScripts.reply("on"));
     expect(after.conversationId).toBeTruthy();
     expect(after.context).toContain("- keep answers short");
+    const { req: later } = await say(resuming, ref.threadId, "and then", fakeScripts.reply("ok"));
+    expect(later.context).not.toContain("MEMORY.md");
+  });
+
+  it("comes again with the run after a native /compact, which is no run (#554)", async () => {
+    const agent = await t.agent({ name: "Compacts by hand" });
+    remember(agent, "# Memory\n- name the branch\n");
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    await say(resuming, ref.threadId, "hello", fakeScripts.reply("hi"));
+    await say(resuming, ref.threadId, "more", fakeScripts.reply("more"));
+    resuming.script([
+      { emit: { kind: "compacted", trigger: "manual", preTokens: 90_000, postTokens: 9_000 } },
+      ...fakeScripts.reply("Compacted."),
+    ]);
+    expect(
+      await t.engine.threads.command(t.space, ref.threadId, { kind: "compact", by: { userId: t.ownerId } }),
+    ).toMatchObject({ ok: true });
+    const { req: after } = await say(resuming, ref.threadId, "go on", fakeScripts.reply("on"));
+    expect(after.conversationId).toBeTruthy();
+    expect(after.context).toContain("- name the branch");
     const { req: later } = await say(resuming, ref.threadId, "and then", fakeScripts.reply("ok"));
     expect(later.context).not.toContain("MEMORY.md");
   });

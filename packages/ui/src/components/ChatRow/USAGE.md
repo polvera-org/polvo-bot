@@ -30,6 +30,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `href`          | `string`                                         | -           | renders a link; add `onClick` for client-side routing |
 | `onClick`       | `(event) => void`                                | -           |                                                       |
 | `actionLabel`   | `string`                                         | name        | full sentence for screen readers                      |
+| `compact`       | `boolean`                                        | `false`     | one thin line: small mark, name, short `time`; for nested chats |
 | `...rest`       | native `<li>` attributes                         | -           | `ref` forwarded                                       |
 
 ### ChatList

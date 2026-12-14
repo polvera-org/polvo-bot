@@ -303,6 +303,8 @@ export const routes = [
     "/workspaces",
     (ctx) => {
       const v = parse(workspaceCreateInput, ctx.body);
+      if (v.source.kind === "path" && ctx.db.table<SpaceRow>(T.spaces).get(ctx.space())?.role === "member")
+        throw new HttpError("forbidden", "Only the space's owner can add a folder from this computer.");
       const now = ctx.now();
       const row = ctx.db.table<WorkspaceRow>(T.workspaces).insert({
         ...v,

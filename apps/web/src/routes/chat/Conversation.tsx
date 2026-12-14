@@ -69,6 +69,11 @@ export function Divider({
         </Button>
       </div>
       {numbers ? <p className="chat-divider__numbers">{numbers}</p> : null}
+      {compaction?.fallbackNotice ? (
+        <p className="chat-divider__notice" data-testid="divider-notice">
+          {compaction.fallbackNotice}
+        </p>
+      ) : null}
       {open ? <p className="chat-divider__why">{words.why}</p> : null}
     </div>
   );
@@ -262,7 +267,18 @@ function Part({
     case "child":
       return <ChildPartCard part={part} />;
     case "compacted":
-      return <Divider kind="compact-self" />;
+      return (
+        <Divider
+          kind="compact-self"
+          compaction={{
+            tokensBefore: part.preTokens,
+            tokensAfter: part.postTokens,
+            ...(part.postTokensEstimated ? { tokensAfterEstimated: true } : {}),
+            path: "native",
+            trigger: part.trigger,
+          }}
+        />
+      );
   }
 }
 

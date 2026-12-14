@@ -41,13 +41,27 @@ export function changesHeadline(files: readonly ReportFile[]): string {
 
 export type DividerKind = ThreadDividerReason | "compact-self" | "compacting" | "hidden";
 
-/** "16,006 tokens → about 601", or null when neither side is known. */
+/**
+ * What a compaction did to the context, in one quantity (tokens held by the conversation):
+ * "136,307 → 28,400 tokens", "136,307 → ~28,400 tokens" for an estimate, "136,307 tokens before"
+ * when the after is not measured or is not smaller than the before, "→ 28,400 tokens" when the before is not. Null when neither
+ * side is known; a missing count (or a 0) is never drawn as 0 or "?".
+ */
 export function compactionNumbers(c: CompactionNumbers | undefined): string | null {
-  if (!c || (c.tokensBefore === null && c.tokensAfter === null)) return null;
+  if (!c) return null;
   const n = (v: number) => v.toLocaleString("en-US");
-  const before = c.tokensBefore === null ? "?" : `${n(c.tokensBefore)} tokens`;
-  const after = c.tokensAfter === null ? "?" : `about ${n(c.tokensAfter)}`;
-  return `${before} → ${after}`;
+  // A report of 0 (a refused turn) is no count either.
+  const known = (v: number | null) => (v !== null && v > 0 ? v : null);
+  const before = known(c.tokensBefore);
+  let after = known(c.tokensAfter);
+  // An after that is not smaller than the before is no compaction result worth drawing (Codex's
+  // estimate runs high): show the before alone. The API keeps the honest numbers.
+  if (before !== null && after !== null && after >= before) after = null;
+  if (before === null && after === null) return null;
+  const mark = c.tokensAfterEstimated ? "~" : "";
+  if (before !== null && after !== null) return `${n(before)} → ${mark}${n(after)} tokens`;
+  if (before !== null) return `${n(before)} tokens before`;
+  return `→ ${mark}${n(after as number)} tokens`;
 }
 
 /** The line a divider draws, and the one sentence behind it. */

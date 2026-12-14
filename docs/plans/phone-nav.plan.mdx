@@ -1,0 +1,349 @@
+---
+slug: phone-nav
+name: "Phone navigation: a drawer instead of the dock, and back that always goes up"
+---
+
+import { ExecutionFlowchart, PhaseTimeline } from "ministack/components";
+
+# Phone navigation — Execution Plan
+
+No issue yet (step P-0 opens one). Planned 2026-12-14 on `feat/ui-changes-and-owner-qol-pass`.
+Flow: `phone-nav.flow.yaml`. Scope: phone only (`< 768px`, `PHONE_QUERY` in
+`apps/web/src/lib/viewport.ts`). Tablet and desktop keep their frame; they only get the new
+meaning of back (it fixes the same loop there).
+
+<PhaseTimeline src="./phone-nav.flow.yaml" />
+
+## Owner's ask, in one line
+
+Drop the phone's bottom dock. Every phone screen: hamburger (left), title, the screen's own
+actions. The hamburger opens a drawer holding the desktop's left strip and the section's sidebar
+side by side, every section reachable (Folders and Home too), in `sectionOrder`. Back = "up" to the
+parent screen, never a replay of history. Kill the agent-chat ↔ helper-chat loop at its cause.
+
+## Findings (read from code, 2026-12-14, HEAD `5a36b8dc`)
+
+### Phone frame and dock
+
+- `apps/web/src/layout/Shell.tsx:179-187`: on a phone the shell renders `MainDock` instead of
+  `PlaceStrip`, no `TopBar`, a `Fab` "New agent" in the roster, and `useSidebar` returns no place
+  sidebar (`:75`, `phone ? null : sidebarOf(pathname)`), so the phone never sees a place sidebar.
+- `apps/web/src/layout/layout.css:167-191`: phone grid is `stage` only; `.shell--root` adds the
+  `dock` row; `.shell--home` (`/`) shows the roster (`.shell__roster`) as the screen and hides the
+  stage. Call-bar variants `:209-216`.
+- `apps/web/src/layout/MainDock.tsx:14-27` `useOrderedPlaces(onPhone)` filters `wideOnly`;
+  `:73-100` `MainDock` (kit `Dock` + `Reorderable` horizontal); `:152-198` `PlaceStrip` (vertical,
+  one tab stop, arrow keys, `Reorderable`).
+- `apps/web/src/layout/places.ts:30-31` `wideOnly` ("left out of the phone's dock");
+  Home (`:40`) and Folders (`:46`) carry it; `:91` `DOCK_PLACES`; `:119-122` `isRoot` = a dock
+  place's `to`, so `/office` and `/folders` are not roots and the dock is hidden there.
+- Folders on a phone: reachable only from Settings › Folders; `routes/folders/FoldersHome.tsx:20-27`
+  draws `FoldersPane` full width with `useGoBack("/settings")`; `FoldersSidebar.tsx:32-64` takes
+  `onBack` for that. Commit `97579ac6` added this stop-gap. Home (`/office`):
+  `routes/office/OfficePage.tsx:49` `back="/"`.
+- Kit: `packages/ui/src/components/Sheet/Sheet.tsx` has the only modal focus trap (`:95-130`,
+  Escape + Tab wrap + focus return); no left drawer exists. `Dock`/`DockItem`
+  (`packages/ui/src/index.ts:239`) are used only by `MainDock`.
+
+### Tabs on a phone
+
+- `TopBar` (the chat tabs, `layout/TopBar.tsx`) is not rendered on a phone (`Shell.tsx:187`) and
+  `BarSlot` is null there (`:190`). A thread's own header carries `OpenChatsButton`
+  (`routes/chat/ThreadScreen.tsx:898`) as the phone's way to the open chats. Kept as is: it is a
+  context action of the thread, and fits the new bar.
+
+### Back today (the "state machine")
+
+- `apps/web/src/lib/back.ts:13-24` `useGoBack(parent)`: **history replay**. `navigate(-1)` unless
+  the entry is the visit's first (`location.key === "default"`) or marked `noHistory`; only then
+  `navigate(parent, { replace: true })`. The declared parent is a fallback, not the target.
+- `apps/web/src/components/PageScaffold.tsx:93,104,110` wires every screen's `back` through it;
+  `backOn="phone"` for the thread; no arrow when `back === useSidebarRoot()`.
+- Every screen already declares its parent (`back=` on ~45 `PageScaffold`s; list in
+  `grep -rn "back=" apps/web/src/routes`). So the hierarchy exists; only the semantics are wrong.
+- `docs/design/ux.md` ("Back") states the replay rule. That file is build history (AGENTS.md: do
+  not edit); the new rule is written where code docs live (P-12).
+
+### The loop (root cause)
+
+Two controls, two semantics, on the two ends of one edge:
+
+1. A helper's (child's) chat has **one** way out, the chevron `ParentBack`
+   (`ThreadScreen.tsx:183-193`, rendered `:872-875`; the arrow to the list is removed on purpose
+   `:869-871`). Its `toParent` (`:726`) is `navigate(\`/chat/${parentThreadId}\`)`: a **push**.
+2. The lead's chat has the phone back arrow, `back="/"` (`:871`), which is `navigate(-1)` because
+   there is history (`lib/back.ts:22`).
+
+Walk: list → lead (push) → tap the helper row in `ChildrenStrip` (`ChildrenStrip.tsx:75`, push) →
+helper's chevron (push) → history is `[…, list, lead, helper, lead]`. Back on the lead pops to the
+helper. The helper offers only the chevron, which pushes the lead again (truncating forward
+history to the same shape). Back → helper → chevron → lead → … **forever**; the list is never
+reached. The same shape happens with `WorkScreen` (`routes/chat/WorkScreen.tsx:34,82`,
+`back=/chat/:id` but `-1` in practice) when it was opened from a call card or a routine run and
+the user then navigates "up" with a link. Tests never caught it: `child-chat-header.test.tsx:46-78`
+starts each test on the helper with no history, so the chevron is the only hop and back's `-1` is
+never exercised.
+
+Cause = back replays history while the way up pushes. Fix = **one** "up" operation used by every
+back control, which never pushes (P-1), and the helper's chevron becoming that up (P-2).
+
+### Tests and tooling today
+
+- Phone nav tests: `apps/web/test/shell.test.tsx:120-171` (dock of five, back badge, Folders back),
+  `:420-442` (thread back to list), `places-order.test.tsx:123-` (dock order),
+  `child-chat-header.test.tsx` (chevron), `contextual-sidebar.test.tsx` (sidebar paths and back),
+  `shell-tabs.test.tsx:130-142` (uses `router.navigate(-1)`). Helpers: `renderApp(path,
+  { viewport: "phone" })`, `stubViewport` (`test/helpers.tsx:55-77`, memory router).
+- Screenshots: `pnpm web:screenshot <routes> --widths 1280,390` (`scripts/web-screenshot.mjs`,
+  mock mode, light + dark). The drawer's open state is not a route: shoot it with `agent-browser`.
+- Mock ids for the loop: lead `CHAT.leadSprint`, helper `CHILD_CHAT.running` / `.queued`
+  (`apps/web/src/mock/fixtures/orchestration.ts:50,77,172-`).
+
+## Design
+
+### Component tree (phone)
+
+```
+Shell (Frame)
+├─ CallBar place="top"                    (unchanged)
+├─ aside.shell__roster                    (unchanged; shown as the screen on "/")
+│   └─ header.roster__bar  ── MenuButton (new, phone only) · SpaceSwitcher · Search
+├─ PlaceStrip                             (desktop/tablet only, as today)
+├─ main.shell__stage → Outlet → PageScaffold
+│   └─ Screen bar: leading = MenuButton · UpButton? (deep screens) | title | actions
+├─ NavDrawer (new, phone only, portal)    open = drawerAt === pathname
+│   └─ Drawer (new @polvo/ui, side="start", modal)
+│       ├─ PlaceStrip  variant="drawer"   (same component, all places, sectionOrder)
+│       └─ DrawerSidebar                  sidebarOf(pathname)?.Body ?? <Roster/>
+└─ JumpSheet                              (unchanged)
+```
+
+- `MainDock` and `DOCK_PLACES` go; `wideOnly` goes (it only meant "not on the dock"). Kit
+  `Dock`/`DockItem` stay in `@polvo/ui` (public kit; removal is a follow-up issue).
+- Drawer width: `min(360px, 100vw - 48px)` (342px at 390: strip 56 + sidebar 286), leaving a
+  scrim edge to tap. Strip and sidebar use the desktop components and tokens: same look as wide.
+- Places without their own sidebar (Home, Chats, Review, Automations, Pages) show the agents
+  (`Roster`), exactly as desktop does. Folders and Settings show their sidebars.
+- `/` on a phone stays the chat list screen (roster), now with `MenuButton` in its bar; the
+  roster's `Fab` stays.
+
+### State
+
+- `drawerAt: string | null` in `Frame`, the same pattern as `jumpAt` (`Shell.tsx:115-116`):
+  `open = drawerAt === pathname`, so **any navigation closes it** with no effect. A tap on the
+  current place (same path) closes it explicitly (`onNavigate`).
+- `NavDrawerContext` (new `layout/navDrawer.ts`, no app imports, like `sidebarRoot.ts`) gives
+  `{ open(): void } | null`; null off the phone. `MenuButton` and `PageScaffold` read it.
+- Nav ledger (new `lib/navLedger.ts`): a module store keyed by React Router `location.key`:
+  `{ path, prevKey }`. Recorded by `useRecordNav()` in `Frame` from `useLocation` +
+  `useNavigationType`: PUSH → `prevKey = previous key`; REPLACE → inherits the replaced entry's
+  `prevKey`; POP → entry already known (unknown = treat as first). Works on browser and memory
+  routers (tests). Cleared on space switch is not needed (keys are unique).
+- `useGoBack(parent)` keeps its name and call sites, new meaning ("up"):
+  `prev = ledger[ledger[key].prevKey]`; if `prev.path === parent` → `navigate(-1)` (pop: browser
+  back and in-app back agree, scroll restored); else → `navigate(parent, { replace: true })`.
+  **Never a push.** Compare pathnames only (search/hash ignored).
+
+### Up rules (per screen)
+
+"Root" = a place's `to` (`/`, `/office`, `/review`, `/automations`, `/pages`, `/folders`,
+`/settings`): no up control; the hamburger is the way across. `isRoot` becomes "any place's
+`to`".
+
+| Screen (route) | Up goes to | Source of truth | Change |
+| --- | --- | --- | --- |
+| Agent's main chat `/chat/:id` (`isDefault`) | `/` | `parentOfThread` | was `-1` |
+| Agent's named chat `/chat/:id` (`isDefault: false`, not a child) | `/chats/:agentId` | `parentOfThread` | was `/` via `-1` |
+| Helper/child chat `/chat/:id` (`parentThreadId`) | `/chat/:parentThreadId` | `parentOfThread` | chevron was a push |
+| Child whose parent is gone (404) | `/chats/:agentId`, else `/` | `parentOfThread` | new |
+| Routine's thread `/chat/:id` (`kind: "routine"`) | `/automations/:automationId`, else `/automations` | `parentOfThread` | was `/` |
+| Chat loading / error | `/` | ThreadScreen | same |
+| Handed-off work `/chat/:id/work/:sid` | `/chat/:id` | WorkScreen `:34` | semantics only |
+| Agent's chats `/chats/:agentId` | `/` | AgentChats `:91` | semantics only |
+| Calls `/chats/:agentId/calls` | the agent's main chat, else `/` | CallsList `:46` | semantics only |
+| Folder file `/folders/:ws/*` | `/folders/:ws` (phone) ; `/folders` wide | FileScreen | was `/folders` |
+| Space file `/folders/space/*` | `/folders/space` (phone) ; `/folders` wide | SpaceFileScreen | was `/folders` |
+| `/folders`, `/folders/:ws` | root (none) | FoldersHome | drop `useGoBack("/settings")` |
+| `/office` | root (none) | OfficePage `:49` | drop `back="/"` |
+| Settings subpages, agents, skills, plugins, market, automations, pages details | their declared `back=` | each screen | semantics only |
+
+`parentOfThread(thread, parentFound)` is a pure function (new `routes/chat/parent.ts`), unit
+tested; its chain is finite because each hop goes to a lead's chat or a list (a child's parent is a
+lead chat; a lead chat's parent is a list). Defensive cap: the loop test walks up at most 6 taps.
+
+Wide screens: the same `useGoBack` runs behind every back arrow and the desktop `ParentLink`
+(`ThreadScreen.tsx:1020`), so the loop is gone there too; nothing else changes.
+
+### Bar on a phone
+
+`[☰ MenuButton + waiting badge] [← Up, deep screens only] [media] title … [≤2 actions]`.
+The "chats waiting" badge moves from `BackButton` to `MenuButton` on a phone (the drawer is where
+the chats are); `BackButton` keeps it on a tablet focus screen. Hamburger on **every** screen,
+deep ones included, so there is never a screen with no way out (open question 1 offers the
+lighter variant).
+
+## Accessibility
+
+- **Drawer**: `role="dialog"`, `aria-modal="true"`, `aria-label="Navigation"`; the rest of the app
+  gets `inert` while open (fallback: `aria-hidden` on `#root > .shell` siblings). Focus goes to the
+  current place's strip link on open (else the first), Tab wraps inside, focus returns to
+  `MenuButton` on close. Escape closes, but only when focus is inside the panel (a `Sheet` opened
+  from a sidebar, e.g. Folders "+", must get Escape first: document listeners fire in
+  registration order). Scrim click closes. Swipe toward start (pointer events, > 64px or
+  > 0.5px/ms, `touch-action: pan-y` on the panel so vertical scroll still works) closes.
+- **MenuButton**: kit `IconButton`, Phosphor `List`, `aria-label="Open navigation"` (with count:
+  "Open navigation, 3 chats waiting for you"), `aria-expanded`, `aria-controls` = drawer id,
+  `aria-haspopup="dialog"`.
+- **UpButton**: existing `BackButton`, `aria-label="Back"` kept (tests and screen readers know
+  it); a child's chat says `Back to <lead chat name>` (`parentName`, `:175`).
+- **Strip in the drawer**: keeps `nav aria-label="Main"`, `aria-current="page"`, one tab stop with
+  arrow keys; hover tooltips (`data-tip`) off in the drawer (touch has no hover); names stay in
+  `aria-label` as wide. Printed labels under icons = open question 3.
+- **Targets**: every control ≥ 44×44 (strip items are `polvo-icon-button--md`; check ≥44 at 390,
+  ux.md "Every target is at least 44×44px").
+- **Motion**: slide 200ms `transform` only; `prefers-reduced-motion: reduce` → no transition (open
+  and close instant, scrim fade off). No glow, no gradient.
+- **Theme**: tokens only (`tokens.css` untouched unless a scrim token is missing; reuse the
+  Sheet's backdrop token). Light + dark; hover vs `aria-current` contrast on strip and sidebar rows.
+
+## Open owner questions (defaults chosen; none block)
+
+1. Hamburger on deep screens too (default: yes, beside Up), or Up alone on deep screens and the
+   drawer only from roots (lighter bar, one more tap to cross sections)?
+2. A named chat's Up: the agent's chat list `/chats/:agentId` (default) or straight to `/`?
+3. Drawer strip: icons only like wide (default), or icon + small label (wider strip, ~72px)?
+4. Hardware/gesture back while the drawer is open: default = it navigates back (and the drawer
+   closes because the path changed). Alternative: a history entry per open, so back closes the
+   drawer (costs a ledger case and a stray entry).
+5. Left-edge swipe to **open** the drawer? Default: no (fights iOS Safari's back swipe).
+6. Long-press reorder of places inside the drawer: default on (same `Reorderable` as wide).
+7. Thread bar at 390 is tight (☰ + ← + avatar + Open chats + Call + "…"): move Call into "…"
+   on a phone (default: only if the title is under ~120px at 390 in P-5's screenshots).
+
+## Risks
+
+1. **Back semantics change app-wide.** ~45 screens. Mitigation: call sites untouched (same
+   `useGoBack` name and `back=` props); ledger unit tests; `shell.test.tsx` "shell: back" kept
+   green; agent-editor dirty-guard test (`agent-editor.test.tsx:303`) kept green.
+2. **Replace loses an entry.** Up with a non-parent behind replaces the current entry, so browser
+   back skips it. Intended (up is not back); called out to the owner in P-9.
+3. **Nested modals** (Sheet over Drawer): Escape/Tab ownership. Mitigation in a11y above; P-3 test.
+4. **Roster double mount** on `/` while the drawer is open (screen + drawer). Cheap (query cache);
+   drawer list opens scrolled to top. Watch in owner test.
+5. **Bar crowding at 390** (question 7). Screenshot gate in P-5.
+6. **Shared checkout.** Steps run in one working tree; exclusive `artifacts` and the rules below.
+
+## Out of scope
+
+Tablet/desktop frame changes; deleting kit `Dock`; edge-swipe open; per-section remembered
+sidebar scroll in the drawer; `docs/design/ux.md` (history; P-12 writes the new rule in current
+docs). Each becomes an issue in P-12.
+
+## How the work is cut
+
+- **One checkout, one branch** (`feat/ui-changes-and-owner-qol-pass`). No worktrees.
+- **Exclusive files** per step (`artifacts`). A file passes between steps only along `depends_on`.
+- **Commit only your paths**: `git add <paths>` then `git commit -m "<msg>" -- <paths>`. Never
+  `-A`, `.`, stash, reset, amend, rebase, push. `index.lock` → wait 2 s, retry. No attribution
+  lines.
+- **Narrow tests only** while implementing (the step's `test`); the whole check once, in P-9.
+- Red first: P-1 writes the loop test, runs it, sees it fail on HEAD, then fixes.
+
+### Lanes
+
+```
+start ─┬─ P-0  issue + board (gh only)
+       ├─ P-1  up semantics: navLedger + useGoBack + loop test (red→green) ──┬─ P-2 thread parents (ThreadScreen, parent.ts)
+       │                                                                    └─ P-7 folder file parents
+       └─ P-3  @polvo/ui Drawer (kit) ─────────────┐
+              P-1 ─────────────────────────────────┴─▶ P-4 shell: NavDrawer, MenuButton, no dock, isRoot
+                                                        ├─▶ P-5 PageScaffold bar on phone (☰ + ←, badge move)
+                                                        └─▶ P-6 roots: FoldersHome/FoldersPane, OfficePage
+              P-8  screenshots + agent-browser walk  ◀── P-2, P-5, P-6, P-7
+              P-9  integrated check (vero)           ◀── P-8
+              P-10 OWNER LIVE TEST (gate, human)     ◀── P-9
+              P-11 UI + a11y + code review (vero)    ◀── P-10
+              P-12 fix batch + docs + changelog + issues ◀── P-11
+              P-13 rerun check after fixes (vero)    ◀── P-12
+```
+
+Lanes: nav semantics (P-1 → P-2, P-7), kit (P-3), shell (P-4 → P-5, P-6). Frontier 1: P-0, P-1,
+P-3 in parallel. Frontier 2: P-2, P-7, P-4. Frontier 3: P-5, P-6. Steps: 14, all `tier: sonnet`
+except P-10 (the owner); P-0 is a gh chore. **Complexity: M** (one new kit component, one shell
+change, one semantic change touching every back control through one hook; ~20 files, no API or
+DB).
+
+## Tests (written by the step that owns them)
+
+**Loop repro, `apps/web/test/phone-nav-loop.test.tsx` (P-1, must fail on HEAD `5a36b8dc`):**
+
+```ts
+it("up from a helper's chat and its lead never cycles; it reaches the chat list", async () => {
+  const u = user();
+  const { router } = renderApp("/", { ...polvera, viewport: "phone" });
+  await act(() => router.navigate(`/chat/${CHAT.leadSprint}`));          // push: list → lead
+  await u.click(await screen.findByRole("link", { name: /Check the sources in chapter 3/ }));
+  await waitFor(() => expect(path(router)).toBe(`/chat/${CHILD_CHAT.running}`));
+  await u.click(await screen.findByRole("button", { name: /^Back to / })); // helper → lead (up)
+  await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.leadSprint}`));
+  const seen: string[] = [];
+  for (let i = 0; i < 6 && !["/"].includes(path(router)); i++) {
+    seen.push(path(router));
+    await u.click(await screen.findByRole("button", { name: /^Back/ }));
+  }
+  expect(path(router)).toBe("/");                                 // HEAD: stuck on the helper
+  expect(seen).not.toContain(`/chat/${CHILD_CHAT.running}`);
+});
+```
+
+(On HEAD the first Back on the lead lands on the helper: `navigate(-1)`. The link name comes from
+`ChildrenStrip`; if the mock row's accessible name differs, match the child's title from
+`orchestration.ts:176`.) Same file: a desktop variant through `parent-link`; and "browser back
+after up pops to the list, not to the helper" (`router.navigate(-1)` after the up).
+
+**Ledger, `apps/web/test/nav-up.test.tsx` (P-1):** parent behind → pop (history length shrinks);
+no parent behind → replace (length same, previous entry kept); first entry of a visit → replace;
+POP then up; search params ignored.
+
+**Shell, `apps/web/test/phone-drawer.test.tsx` (P-4):** no dock on any phone screen; `MenuButton`
+on `/`, a root and a deep screen; drawer lists every place in `sectionOrder` incl. Home and Folders
+with Settings last; current place `aria-current`; Folders/Settings show their sidebar, others the
+agents; tap a place → navigates and drawer closes; Escape / scrim close and focus returns to the
+button; Tab stays inside; not rendered at tablet/desktop.
+
+## Acceptance
+
+1. All step tests green; `shell.test.tsx`, `places-order.test.tsx`, `child-chat-header.test.tsx`,
+   `contextual-sidebar.test.tsx`, `shell-tabs*.test.tsx` updated where they asserted the dock or
+   the chevron's push, and green; `POLVO_TEST_DB=sqlite pnpm check:changed --base
+   "$(node scripts/default-branch.mjs)"` green (P-9).
+2. Screenshots at 390 (and 1280 for no regression), light and dark, routes under "Screenshot
+   routes"; every PNG read; `I looked at: …` with routes, widths, themes, console/page errors.
+3. `agent-browser` walk at 390×844, light and dark: open drawer from `/`, a root and a deep
+   screen; every place reachable; Folders → a file → Up → folder list; the **loop repro** (list →
+   lead → helper row → "Back to …" → Back ×n reaches `/` without the helper); hardware back
+   (`agent-browser back`) after an up; Escape, scrim, swipe close; keyboard-only drawer walk;
+   reduced motion (`agent-browser set media reduced-motion` if supported, else note untested).
+4. **Owner live test (P-10) before any review.** Owner's notes become steps; P-9 reruns.
+
+## Rules every step follows
+
+1. Touch only the step's `artifacts`. 2. Run only the step's `test`. 3. Visual steps: `pnpm
+--filter @polvo/shared --filter @polvo/ui build`, then `pnpm web:screenshot <routes> --widths
+1280,390`; read every PNG; report `I looked at: …`. 4. `@polvo/ui` components only, Phosphor
+icons, tokens only, `polvo-scroll` on every scroller. 5. Light + dark; hover vs current contrast.
+6. Never read `.env`. 7. Report: what changed, test output, what was not verified.
+
+## Screenshot routes (mock)
+
+`L = CHAT.leadSprint`, `C = CHILD_CHAT.running`, `B = WORKSPACE.polBook` (ids in
+`apps/web/src/mock/fixtures/`). `/`, `/office`, `/review`, `/automations`, `/pages`, `/folders`,
+`/settings`, `/settings/general`, `/chat/L`, `/chat/C`, `/chats/<AGENT.polZine>`,
+`/folders/B/README.md`. Drawer open (each of Chats, Folders, Settings sections): `agent-browser`.
+
+## Not verified while planning
+
+- No build, test or screenshot run. Whether `ChildrenStrip`'s row for the running child is
+  visible on the lead chat at 390 in mock (test may need `CHILD_CHAT.queued` or a push instead).
+- `inert` support in jsdom (P-3 tests assert the attribute, not behaviour).
+- `agent-browser` reduced-motion emulation flag: check `agent-browser --help` in P-8.

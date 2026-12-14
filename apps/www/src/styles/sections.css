@@ -1,5 +1,5 @@
 /* The written sections (page/sections.tsx, market/Market.tsx, page/Footer.tsx): type, points,
-   connections, limits, the closing and the footer. */
+   connections, pricing and the footer. */
 
 /* ------------------------------------------------------------------ */
 /* Typography sections                                                 */
@@ -33,6 +33,18 @@
     margin-bottom: 28px;
   }
 }
+#memory {
+  background-color: color-mix(in srgb, var(--polvo-char-sil-rose) 14%, var(--polvo-bg));
+}
+.memory-brain {
+  place-self: center;
+}
+@media (max-width: 899px) {
+  .memory-brain {
+    width: 168px;
+    height: 168px;
+  }
+}
 /* points are printed on the page, one hairline between them: no cards */
 .points {
   display: grid;
@@ -47,9 +59,30 @@
   max-width: 56ch;
   color: var(--polvo-text-muted);
 }
-.points--wide {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  column-gap: clamp(24px, 4vw, 56px);
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  min-height: 44px;
+  text-decoration: none;
+}
+.source-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (min-width: 900px) {
+  .source-link {
+    margin-top: 18px;
+  }
+}
+@media (max-width: 899px) {
+  #yours .block-head {
+    margin-bottom: 12px;
+  }
+  .source-link {
+    margin-bottom: 20px;
+  }
 }
 /* connections: a mark, a name, one sentence */
 /* Connections: a small marketplace. Entries are printed on the page under one hairline each, in
@@ -131,63 +164,85 @@
 .conn.is-soon :is(.conn__icon, h3) {
   color: var(--polvo-text-subtle);
 }
-.steps {
+.pricing {
   display: grid;
-  gap: 12px;
-  margin-bottom: 28px;
-  counter-reset: step;
+  grid-template-columns: 1.55fr 1fr;
+  gap: clamp(28px, 4vw, 48px) 24px;
 }
-/* The call to action under the setup steps needs air: without it, it touches the list. */
-.steps + .row {
-  margin-top: var(--polvo-space-6);
+.pricing h2 {
+  grid-column: 1 / -1;
 }
-.steps li {
+.plan {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 10px;
-  max-width: 56ch;
-  font-size: 16px;
-}
-.steps li::before {
-  counter-increment: step;
-  content: counter(step);
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-top: 1px;
-  border-radius: 50%;
-  background: var(--polvo-surface-2);
-  color: var(--polvo-text-muted);
-  font-family: var(--polvo-font-mono);
-  font-size: 12px;
-}
-.aside-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 36px;
-  margin-bottom: clamp(24px, 4vw, 40px);
-}
-.aside-head .block-head {
-  flex: 1 1 28ch;
-  margin-bottom: 0;
-}
-.closing__in {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px 56px;
-}
-.closing__copy {
-  display: grid;
-  gap: 12px;
   justify-items: start;
-  flex: 1 1 28ch;
-  min-width: 0;
+  align-content: center;
+  gap: 20px;
+  padding: clamp(24px, 3.5vw, 44px);
+  border: 1px solid var(--polvo-border-strong);
+  border-radius: 14px;
+  color: var(--polvo-text-muted);
+  font-size: clamp(16px, 1.45vw, 18px);
+  line-height: 1.6;
 }
-.closing__copy .quote {
-  font-size: 19px;
+.plan--hosted {
+  border-color: var(--polvo-text);
+  background: var(--polvo-surface);
+}
+.pricing .plan h3 {
+  font-size: 23px;
+  color: var(--polvo-text);
+}
+.plan .eyebrow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.plan .eyebrow::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--polvo-sky);
+  border-radius: 50%;
+}
+.plan-price {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+.plan-price .polvo-agent-character {
+  margin-block: -16px;
+}
+.plan-price strong {
+  font:
+    600 clamp(56px, 5vw, 72px)/1 "Inter Tight Variable",
+    var(--polvo-font-sans);
+  letter-spacing: -0.045em;
+  color: var(--polvo-text);
+}
+.plan-notice {
+  font: 13px/1.55 var(--polvo-font-mono);
+  max-width: 48ch;
+}
+.pricing-alternative {
+  align-self: end;
+}
+@media (max-width: 800px) {
+  .pricing {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .plan-price .polvo-agent-character {
+    display: none;
+  }
+  .plan {
+    padding: 24px 20px;
+    gap: 16px;
+  }
+  .plan .polvo-button {
+    width: 100%;
+  }
 }
 .foot {
   padding: 28px 0 56px;

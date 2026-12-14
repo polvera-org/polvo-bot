@@ -39,9 +39,9 @@ a.link {
   text-underline-offset: 2px;
 }
 
-/* ---- frame: strip + chat list + stage, or stage + dock (docs/design/ux.md, "Layouts") ----
+/* ---- frame: strip + chat list + stage, or stage alone on a phone (docs/design/ux.md, "Layouts") ----
    Breakpoints (the same numbers are in src/lib/viewport.ts):
-     phone   < 768        one pane at a time, the dock under the root screens
+     phone   < 768        one pane at a time; the strip is in the navigation drawer (NavDrawer)
      tablet  768 – 1099   strip 56px + list 304px + stage
      desktop >= 1100      strip 56px + list 320px + stage
    From 768px the list's width can be dragged (`SidebarHandle`): the shell then sets
@@ -80,10 +80,6 @@ a.link {
   /* above the chat list, so a place's name can be printed over it */
   position: relative;
   z-index: 2;
-}
-.shell__dock {
-  grid-area: dock;
-  min-width: 0;
 }
 .shell__stage {
   grid-area: stage;
@@ -163,21 +159,14 @@ a.link {
   }
 }
 
-/* phone: the chat list is the home screen; the dock shows on the four roots only */
+/* phone: the chat list is the home screen; the places are in the drawer */
 @media (max-width: 767px) {
   .shell {
     grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr);
   }
-  .shell__roster,
-  .shell__dock {
+  .shell__roster {
     display: none;
     border-right: none;
-  }
-  .shell--root {
-    grid-template: "stage" minmax(0, 1fr) "dock" auto / minmax(0, 1fr);
-  }
-  .shell--root > .shell__dock {
-    display: block;
   }
   .shell--home > .shell__roster {
     grid-area: stage;
@@ -209,9 +198,6 @@ a.link {
 @media (max-width: 767px) {
   .shell--call-top {
     grid-template: "call" auto "stage" minmax(0, 1fr) / minmax(0, 1fr);
-  }
-  .shell--call-top.shell--root {
-    grid-template: "call" auto "stage" minmax(0, 1fr) "dock" auto / minmax(0, 1fr);
   }
 }
 
@@ -248,8 +234,8 @@ a.link {
 .roster__scroll .polvo-chat-list__title {
   padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-1);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -294,12 +280,20 @@ a.link {
   flex: 1 1 auto;
   justify-content: flex-start;
   gap: var(--polvo-space-2);
+  position: relative;
   min-width: 0;
-  height: 44px;
+  height: var(--polvo-control-h-sm);
   padding: 0 var(--polvo-space-2);
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-heavy);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
+}
+.space-switch.polvo-button::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
 }
 .space-switch__avatar {
   flex: none;
@@ -326,6 +320,28 @@ a.link {
 }
 .on-band.polvo-button:active:not(:disabled) {
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+}
+
+/* Icon buttons in the two bars (44px of room under the hairline): the kit's small box (34px), so
+   there are 5px above and below, a 1px ring offset keeps the 2px ring clear of the edges, and
+   the touch target stays 44px tall through a pseudo-element. */
+.shell__bar,
+.roster__bar {
+  --polvo-focus-offset: 1px;
+}
+:is(.shell__bar, .roster__bar) .polvo-icon-button {
+  position: relative;
+  width: var(--polvo-control-h-sm);
+  height: var(--polvo-control-h-sm);
+}
+:is(.shell__bar, .roster__bar) .polvo-icon-button::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+:is(.shell__bar, .roster__bar) .polvo-icon-button .polvo-button__icon > svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* ---- jump sheet ---- */
@@ -368,10 +384,11 @@ a.link {
 }
 .first-space__title {
   margin: 0;
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-display-leading);
-  letter-spacing: var(--polvo-display-tracking);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .first-space > .polvo-form-stack,
 .first-space > form {
@@ -402,7 +419,8 @@ a.link {
   position: relative;
   display: flex;
 }
-.strip__cell--foot {
+/* Settings is pinned last, so the last cell takes the foot */
+.strip__cell:last-child {
   margin-top: auto;
 }
 .strip__item {
@@ -440,7 +458,7 @@ a.link {
   right: 5px;
   pointer-events: none;
 }
-/* Review's count, lime like the dock's, held on the paper by its rim */
+/* Review's count, lime (your turn), held on the paper by its rim */
 .strip__badge {
   position: absolute;
   top: -2px;
@@ -448,7 +466,7 @@ a.link {
   pointer-events: none;
   color: var(--polvo-on-lime);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 /* the place's name, printed beside it under the pointer and on keyboard focus */
 .strip [data-tip]::before {
@@ -460,12 +478,12 @@ a.link {
   width: max-content;
   max-width: 220px;
   padding: 5px 10px;
-  border-radius: 10px;
+  border-radius: var(--polvo-radius-md);
   background: var(--polvo-solid);
   color: var(--polvo-on-solid);
   font-family: var(--polvo-font-sans);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: var(--polvo-weight-semibold);
   line-height: 1.35;
   transform: translateY(-50%);
   opacity: 0;
@@ -478,11 +496,34 @@ a.link {
   visibility: visible;
 }
 
-/* Review's count in the dock is lime (your turn), held on the paper by its rim */
-.dock-item--needs .polvo-count-badge {
-  color: var(--polvo-on-lime);
-  background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+/* ---- the phone's navigation drawer: the strip beside the place's sidebar ----
+   The panel is the kit's Drawer. Same strip as wide (sunken tone, hairline), items grown to the
+   44px touch target; the sidebar takes the rest and scrolls itself. */
+.nav-drawer {
+  --polvo-focus-offset: 1px;
+}
+.nav-drawer__body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.nav-drawer__strip {
+  flex: none;
+  width: 56px;
+}
+.strip--drawer .strip__item {
+  width: 44px;
+  height: 44px;
+}
+.nav-drawer__side {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* the agents' list and each sidebar's body scroll themselves (polvo-scroll), as beside the page */
+  overflow: hidden;
 }
 
 /* ---- an agent, with a count of its other chats (opened, they are tabs in the top bar) ---- */
@@ -499,36 +540,138 @@ a.link {
   list-style: none;
 }
 
-/* ---- run slots: one quiet line at the top of the list, "Home" a link to the office ---- */
+/* A foldable agent: the row, a caret column beside it, the fold under both. */
+.roster-agent__body--foldable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--polvo-space-1);
+}
+.roster-agent__toggle svg {
+  transition: transform var(--polvo-duration-fast, 120ms) ease;
+}
+.roster-agent__toggle.is-open svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .roster-agent__toggle svg {
+    transition: none;
+  }
+}
+/* Under the agent's row only (not the caret column), so its right edge is the row's. The gap
+   keeps two lit rows from touching. A file-tree guide runs in the gutter on the left: down from
+   the agent avatar's centre (the row's padding plus half its 56px slot), an elbow into each
+   child at its middle, ending at the last one. The children's backgrounds start right of it. */
+.roster-agent__more {
+  --roster-guide-x: calc(var(--polvo-space-3) + 28px);
+  --roster-elbow: var(--polvo-space-3);
+  grid-column: 1;
+  min-width: 0;
+  padding: var(--polvo-space-1) 0 var(--polvo-space-2)
+    calc(var(--roster-guide-x) + var(--roster-elbow));
+}
+.roster-agent__chats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--polvo-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.roster-agent__chats > li {
+  position: relative;
+}
+.roster-agent__chats > li::before,
+.roster-agent__chats > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--roster-elbow));
+  pointer-events: none;
+}
+/* elbow: from the previous child's middle (the gap above) down to this one's, then across */
+.roster-agent__chats > li::before {
+  top: calc(-1 * var(--polvo-space-1));
+  width: var(--roster-elbow);
+  height: calc(50% + var(--polvo-space-1));
+  border-left: 1px solid var(--polvo-border);
+  border-bottom: 1px solid var(--polvo-border);
+  border-bottom-left-radius: var(--polvo-space-1);
+}
+.roster-agent__chats > li:first-child::before {
+  top: calc(-1 * (var(--polvo-space-1) + var(--polvo-space-3)));
+  height: calc(50% + var(--polvo-space-1) + var(--polvo-space-3));
+}
+/* the guide on past this child, to the next */
+.roster-agent__chats > li:not(:last-child)::after {
+  top: 50%;
+  bottom: calc(-1 * var(--polvo-space-1));
+  border-left: 1px solid var(--polvo-border);
+}
+.roster-chat__mark {
+  color: var(--polvo-text-subtle);
+}
+.roster-chat__mark--busy,
+.roster-chat__mark--new {
+  color: var(--polvo-sky-text);
+}
+.roster-chat__mark--asking {
+  color: var(--polvo-warning);
+}
+.roster-agent__all {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* ---- run slots: one quiet line at the top of the list, only while runs go ---- */
 
 .slot-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
   margin: 0;
   padding: var(--polvo-space-1) var(--polvo-space-3) var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   line-height: 1.5;
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
 }
+/* flame text: danger is the theme's orange dark enough to be words on paper, light enough on ink */
 .slot-meter--full .slot-meter__words {
-  color: var(--polvo-text-muted);
+  color: var(--polvo-danger);
 }
-/* `.polvo-link` gives the sky text and the underline (sky-text reads on paper and on ink). Hover
-   and the office being open both turn it ink, so neither can hide the other; the underline
-   thickens on hover only. Same specificity for all three, so order decides nothing. */
-.slot-meter__link {
+.slot-meter__info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: var(--polvo-danger);
+  cursor: help;
   border-radius: var(--polvo-radius-sm);
-  text-decoration-thickness: 1px;
 }
-.slot-meter__link:hover,
-.slot-meter__link[aria-current="page"] {
+.slot-meter__info:hover {
   color: var(--polvo-text);
 }
-.slot-meter__link:hover {
-  text-decoration-thickness: 2px;
+.slot-meter__info:focus-visible {
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
-.slot-meter__link:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+.slot-meter__office {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--polvo-text-muted);
+  border-radius: var(--polvo-radius-sm);
+}
+.slot-meter__office:hover,
+.slot-meter__office[aria-current="page"] {
+  color: var(--polvo-text);
+}
+.slot-meter__office:focus-visible {
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }

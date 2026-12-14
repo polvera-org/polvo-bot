@@ -21,7 +21,15 @@ import {
 } from "../src/harness/index.js";
 import { dropPrivileges, spawnHarness } from "../src/harness/local/index.js";
 import { probeChildCaps } from "../src/harness/proc.js";
-import { harnessEventSchema, summaryRequest, type RunRequest } from "../src/index.js";
+import {
+  compactRequest,
+  harnessEventSchema,
+  isAuxiliaryPurpose,
+  summaryRequest,
+  buildSummaryPrompt,
+  SUMMARY_PROMPT,
+  type RunRequest,
+} from "../src/index.js";
 import {
   FAKE_CLI_PATH,
   collectRun,
@@ -805,5 +813,85 @@ describe("summaryRequest", () => {
     expect(s.limits.maxTurns).toBeLessThanOrEqual(4);
     expect(s.limits.timeoutMs).toBeLessThanOrEqual(5 * 60_000);
     expect(s.env).toBe(req.env);
+  });
+});
+
+describe("buildSummaryPrompt", () => {
+  const headings = [
+    "## Goal & requirements",
+    "## Decisions & dead ends",
+    "## Files",
+    "## Commands, tests & checks",
+    "## Current state",
+    "## Progress",
+    "## Standing instructions",
+  ];
+
+  it("pins the seven section headings in order and the closing line", () => {
+    const p = buildSummaryPrompt();
+    const found = p.split("\n").filter((l) => l.startsWith("## "));
+    expect(found).toEqual(headings);
+    expect(p.endsWith("Reply with the note only. Do not call tools. Do not change files.")).toBe(
+      true,
+    );
+  });
+
+  it("scales the word guidance and merges an earlier summary only when asked", () => {
+    expect(buildSummaryPrompt()).toContain("520\u2013680 words");
+    const p = buildSummaryPrompt({ targetWordsLow: 900, targetWordsHigh: 1100, hasEarlierSummary: true });
+    expect(p).toContain("900\u20131100 words");
+    expect(p).toMatch(/earlier summary/);
+    expect(buildSummaryPrompt()).not.toMatch(/earlier summary/);
+  });
+
+  it("is what SUMMARY_PROMPT and summaryRequest use", () => {
+    expect(SUMMARY_PROMPT).toBe(buildSummaryPrompt());
+    const req = tempRunRequest({ conversationId: "c" });
+    made.push(req);
+    expect(summaryRequest(req).prompt).toBe(SUMMARY_PROMPT);
+  });
+});
+
+describe("compactRequest", () => {
+  it("asks the same conversation to compact itself with a bare /compact, read-only and without tools", () => {
+    const req = tempRunRequest({
+      conversationId: "conv-1",
+      prompt: "carry on",
+      context: "<polvo-context>framed</polvo-context>",
+      autonomy: true,
+      permission: "edit",
+      mcp: { name: "polvo", url: "u", token: "t", tools: ["a"] },
+      network: true,
+    });
+    made.push(req);
+    const c = compactRequest(req);
+    expect(c).toMatchObject({
+      purpose: "compact",
+      prompt: "/compact",
+      conversationId: "conv-1",
+      autonomy: false,
+      permission: "read",
+      mcp: null,
+      network: false,
+      skills: [],
+      attachments: [],
+    });
+    expect(c.context).toBeUndefined();
+    expect(c.limits.maxTurns).toBe(Math.min(req.limits.maxTurns, 4));
+    expect(c.limits.timeoutMs).toBe(Math.min(req.limits.timeoutMs, 5 * 60_000));
+    expect(c.limits.idleTimeoutMs).toBe(Math.min(req.limits.idleTimeoutMs, 2 * 60_000));
+    expect(c.env).toBe(req.env);
+    // The input request is untouched.
+    expect(req.purpose).not.toBe("compact");
+    expect(req.prompt).toBe("carry on");
+  });
+});
+
+describe("isAuxiliaryPurpose", () => {
+  it("is true for summary and compact runs, false for a turn", () => {
+    expect(isAuxiliaryPurpose("summary")).toBe(true);
+    expect(isAuxiliaryPurpose("compact")).toBe(true);
+    expect(isAuxiliaryPurpose("turn")).toBe(false);
+    expect(isAuxiliaryPurpose(undefined)).toBe(false);
   });
 });

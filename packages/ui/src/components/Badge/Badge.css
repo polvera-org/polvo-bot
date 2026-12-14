@@ -8,8 +8,10 @@
     height: 24px;
     padding: 0 calc(var(--polvo-space-2) + 2px);
     font-family: var(--polvo-font-mono);
-    font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-regular);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
+    letter-spacing: var(--polvo-tracking-label);
+    text-transform: uppercase;
     font-variant-numeric: var(--polvo-numeric);
     line-height: 1;
     white-space: nowrap;
@@ -35,13 +37,17 @@
     --_fill: var(--polvo-danger-subtle);
   }
 
-  /* dot: color lives in the dot only; the text stays muted and unfilled */
+  /* dot: a status, so sentence-case sans like StatusPill; only a label badge is uppercase mono.
+     Colour lives in the dot only; the text stays muted and unfilled */
   .polvo-badge--dot {
     padding: 0;
     height: auto;
     font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-sm);
     font-weight: var(--polvo-weight-regular);
+    letter-spacing: var(--polvo-body-tracking);
+    text-transform: none;
+    font-variant-numeric: normal;
     color: var(--polvo-text-muted);
     background: transparent;
   }
@@ -56,7 +62,7 @@
     --_tone: var(--polvo-flame);
   }
   .polvo-badge--dot.polvo-badge--warning > .polvo-badge__dot {
-    box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+    box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
   }
   .polvo-badge--dot.polvo-badge--neutral {
     --_tone: var(--polvo-text-subtle);

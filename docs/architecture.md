@@ -235,7 +235,9 @@ sequenceDiagram
    chat and any number of others (New chat; a Slack thread; a child a lead started); a routine has
    one. A thread is a list of segments, and a segment is one engine session: one harness
    conversation, one folder, one pinned harness and model. `/clear`, a workspace change and
-   compaction each start a new segment. There is no `/new`: another conversation is another chat.
+   the engine's compaction each start a new segment; a harness that compacts its own
+   conversation (automatically, or on `/compact` when it can) keeps it. There is no `/new`:
+   another conversation is another chat.
 2. **Send.** `engine.threads.send` either starts a run or queues the message behind the run in
    progress. A session has at most one active run, enforced in the database. Two chats of one
    agent can run at once.

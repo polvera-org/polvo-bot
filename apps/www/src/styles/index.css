@@ -8,7 +8,7 @@
  * an edge because it is a screen, an approval has one because it is an object you act on.
  * Diagrams, lists and Polvo are drawn straight on the page.
  * Motion has one switch: `.no-motion` on .page (set from the system preference, and by the
- * pause button in the top bar).
+ * pause button on the board).
  *
  * One file per concern, imported in cascade order. The order is part of the styles: a later file
  * may override an earlier one, so do not sort these lines.
@@ -24,4 +24,6 @@
 @import "./sections.css";
 @import "./waitlist.css";
 @import "./legal.css";
+@import "./home.css";
+@import "./motion.css";
 @import "./last.css";

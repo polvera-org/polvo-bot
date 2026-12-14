@@ -40,6 +40,26 @@ export function chatTime(iso: string, now: Date = new Date()): string {
   });
 }
 
+/**
+ * The short age on a nested chat row: "Now", "5m", "2h", "1d", then the date ("Oct 25") from a
+ * week on. Units and words come from `Intl`, so they follow the locale.
+ */
+export function chatAgo(iso: string, now: Date = new Date()): string {
+  const s = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));
+  const unit = (n: number, u: "minute" | "hour" | "day") =>
+    new Intl.NumberFormat(undefined, { style: "unit", unit: u, unitDisplay: "narrow" }).format(n);
+  if (s < 60) {
+    const w = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(0, "second");
+    return w.charAt(0).toLocaleUpperCase() + w.slice(1);
+  }
+  const m = Math.floor(s / 60);
+  if (m < 60) return unit(m, "minute");
+  const h = Math.floor(m / 60);
+  if (h < 24) return unit(h, "hour");
+  const d = Math.floor(h / 24);
+  return d < 7 ? unit(d, "day") : chatTime(iso, now);
+}
+
 /** "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago". */
 export function ago(at: number, now: number = Date.now()): string {
   const s = Math.max(0, Math.round((now - at) / 1000));

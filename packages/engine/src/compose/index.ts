@@ -46,6 +46,8 @@ import { createRunMemory, createRunner } from "../runs/index.js";
 import { startTestDatabases, testDatabaseEnv } from "../testdb/index.js";
 import type { TestDatabasesStarter } from "../testdb/index.js";
 import type { EngineMemory, EngineRuns } from "../runs/index.js";
+import { createSpaceFiles } from "../runs/space-files.js";
+import type { EngineSpaceFiles } from "../runs/space-files.js";
 import { createSessionActions, createSessions, createWorkdirs } from "../sessions/index.js";
 import type { EngineSessions, SessionActions, Workdirs } from "../sessions/index.js";
 import { createPresence, createThreads } from "../threads/index.js";
@@ -91,6 +93,8 @@ export interface Engine {
   sessions: EngineSessions;
   /** What runs changed in agents' memory: diffs, undo, folder listings (agent memory phase 2). */
   memory: EngineMemory;
+  /** The space's own files root: shared knowledge and agent memory, read-only (folders tab). */
+  spaceFiles: EngineSpaceFiles;
   tools: EngineTools;
   approvals: EngineApprovals;
   intake: EngineIntake;
@@ -278,6 +282,7 @@ export function createEngine(o: EngineOptions): Engine {
   );
   const sessions = createSessions({ threads, actions, redactor, events });
   const memory = createRunMemory({ spaces, workspaces: deps.workspaces, redactor });
+  const spaceFiles = createSpaceFiles({ spaces, workspaces: deps.workspaces, redactor });
   // Design 10.1: a test database per run slot, only with `POLVO_TEST_PG_URL`. Made at `start`,
   // where the live address is known; runs get nothing until it started.
   let testDatabases: TestDatabases | null = null;
@@ -354,6 +359,7 @@ export function createEngine(o: EngineOptions): Engine {
     threads,
     sessions,
     memory,
+    spaceFiles,
     tools,
     approvals,
     intake,

@@ -376,7 +376,7 @@ describe("a computer run (#345): the polvo backend takes it as Claude Code and C
     expect(last(events)).toMatchObject({ kind: "result", ok: true, text: "Hello." });
     expect(runs.spawns()[0]!.as).toEqual({ kind: "run", runAs: RUN_AS });
     // `crabagent acp --host-sandbox` hands its own env to `bash` and `process_start` children,
-    // less the model key variables (sandcrab v0.4.1, `acp/host.rs` `model_key_vars`); so what the
+    // less the model key variables (sandcrab v0.4.2, `acp/host.rs` `model_key_vars`); so what the
     // process gets is what a command gets.
     const { env, argv } = launched(req);
     for (const [k, v] of Object.entries(req.env)) expect(env[k], k).toBe(v);

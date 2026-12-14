@@ -16,7 +16,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | ---------- | ---------------------------- | -------- | ------------------------------------------------ |
 | `icon`     | `ReactNode`                  | required | a Phosphor icon through `Icon`, decorative       |
 | `label`    | `string`                     | required | accessible name, tooltip, and text when extended |
-| `extended` | `boolean`                    | `false`  | pill with the label next to the icon             |
+| `extended` | `boolean`                    | `false`  | 9px button with the label next to the icon             |
 | `...rest`  | native `<button>` attributes | -        | `ref` forwarded                                  |
 
 ## Examples

@@ -17,9 +17,12 @@ import {
   getGhDaily,
   getGhRun,
   getGhPr,
+  getGhRepo,
   insertGhRun,
   listGhRuns,
   seeGhPr,
+  setGhPrRerun,
+  upsertGhRepo,
   takeGhQuota,
   updateGhRun,
 } from "../src/repos/github.js";
@@ -81,6 +84,18 @@ describe.skipIf(!reachable)("tenant 0005: github tables", () => {
       const moved = await seeGhPr(db, pr({ headSha: SHA_B }), t1);
       expect(moved).toMatchObject({ event: "new_commit", headOwn: null });
       expect(moved.firstSeenHeadAt.toISOString()).toBe(t1.toISOString());
+    });
+  });
+
+  it("matches a repository in any letter case for the PR, the repo and a re-run mark", async () => {
+    await withSpaceDb(ctx, async (db) => {
+      await seeGhPr(db, pr({ fullName: "Case/Repo", number: 31 }), new Date("2026-11-10T09:00:00Z"));
+      await upsertGhRepo(db, "Case/Repo");
+      expect((await getGhPr(db, "case/repo", 31))?.fullName).toBe("Case/Repo");
+      expect((await getGhRepo(db, "case/repo"))?.fullName).toBe("Case/Repo");
+      expect((await getGhRepo(db, "Case/Repo"))?.fullName).toBe("Case/Repo");
+      await setGhPrRerun(db, "CASE/REPO", 31, SHA_B);
+      expect((await getGhPr(db, "Case/Repo", 31))?.rerunSha).toBe(SHA_B);
     });
   });
 

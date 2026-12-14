@@ -157,9 +157,11 @@
   gap: var(--polvo-space-3);
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-bold);
   line-height: 24px;
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 /* The mark speaks the grammar of an agent's state glyph: an ink check, ink on lime, ink on
    flame. Sky and lime are fills under ink, never words. */

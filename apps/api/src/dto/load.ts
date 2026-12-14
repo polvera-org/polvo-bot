@@ -10,6 +10,8 @@ import {
   getChildByThread,
   getCurrentSegment,
   getSegment,
+  firstContextTokens,
+  firstContextTokensAfter,
   lastContextTokens,
   getSession,
   getThread,
@@ -32,7 +34,7 @@ import {
 } from "@polvo/db";
 import type { Session, Thread, ThreadListItem, Workspace } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { INTERNAL_EVENT_TYPES, INTERNAL_NOTICE_CODES, childNoteCardSchema, isTerminalRunState } from "@polvo/shared";
+import { INTERNAL_EVENT_TYPES, INTERNAL_NOTICE_CODES, childNoteCardSchema, compactionCardSchema, isTerminalRunState } from "@polvo/shared";
 import type {
   AgentDtoOutput as AgentDto,
   ApprovalDto,
@@ -72,8 +74,10 @@ async function chatFacts(
 }
 
 /**
- * The sidebar: per agent the default chat (with `otherChats`) and its five newest other chats
- * that are not archived and not children; then routines; a deleted agent's default chat is
+ * The sidebar: per agent the default chat (with `otherChats`) and five other chats that are not
+ * archived and not children, the ones the owner last wrote in. Those other chats are listed in that
+ * order (last owner message, newest first; never written in: after them, newest created first),
+ * in the places the same agent's other chats held by activity; then routines; a deleted agent's default chat is
  * archived with it but stays readable, so it is listed, marked, when it has messages (one with
  * none has nothing to read; `GET /api/threads/:id` still finds it). Newest activity first.
  */
@@ -81,7 +85,29 @@ export async function loadThreads(space: SpaceRef): Promise<ThreadDto[]> {
   const items = (await listThreads(space, { limit: 500, includeArchived: true })).filter((i) =>
     i.agent?.deletedAt ? i.thread.lastMessageAt !== null : !i.thread.archivedAt,
   );
-  return mapThreadItems(space, items);
+  return mapThreadItems(space, items, true);
+}
+
+/**
+ * An agent's other chats ranked by the owner's last message, newest first; a chat never written
+ * in after those, newest created first. They take the places the agent's other chats held, so the
+ * rest of the list keeps its order.
+ */
+function byOwnerMessage(items: ThreadListItem[], owners: Map<string, Date>): ThreadListItem[] {
+  const other = (i: ThreadListItem) =>
+    i.thread.kind === "agent" && !i.thread.isDefault && i.thread.agentId !== null;
+  const rank = (a: ThreadListItem, b: ThreadListItem) => {
+    const x = owners.get(a.thread.id)?.getTime();
+    const y = owners.get(b.thread.id)?.getTime();
+    if (x !== undefined && y !== undefined && x !== y) return y - x;
+    if (x !== undefined && y === undefined) return -1;
+    if (x === undefined && y !== undefined) return 1;
+    return b.thread.createdAt.getTime() - a.thread.createdAt.getTime() || (a.thread.id < b.thread.id ? 1 : -1);
+  };
+  const sorted = new Map<string, ThreadListItem[]>();
+  for (const i of items) if (other(i)) sorted.set(i.thread.agentId!, [...(sorted.get(i.thread.agentId!) ?? []), i]);
+  for (const list of sorted.values()) list.sort(rank);
+  return items.map((i) => (other(i) ? sorted.get(i.thread.agentId!)!.shift()! : i));
 }
 
 /** One agent's chats as DTOs, in the order given. */
@@ -96,13 +122,18 @@ export async function loadAgentThreads(
   );
 }
 
-async function mapThreadItems(space: SpaceRef, items: ThreadListItem[]): Promise<ThreadDto[]> {
+async function mapThreadItems(
+  space: SpaceRef,
+  listed: ThreadListItem[],
+  ownerOrder = false,
+): Promise<ThreadDto[]> {
   const workspaces = new Map((await listWorkspaces(space, { includeArchived: true })).map((w) => [w.id, w]));
   const agents = new Map((await listAgents(space, { includeDeleted: true })).map((a) => [a.id, a]));
   const extras = await listAllAgentWorkspaceIds(space);
-  const sessionIds = items.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
+  const sessionIds = listed.map((i) => i.thread.currentSessionId).filter((v): v is string => v !== null);
   const segments = new Map((await getSessionsByIds(space, sessionIds)).map((s) => [s.id, s]));
-  const owners = await lastOwnerMessageTimes(space, items.map((i) => i.thread.id));
+  const owners = await lastOwnerMessageTimes(space, listed.map((i) => i.thread.id));
+  const items = ownerOrder ? byOwnerMessage(listed, owners) : listed;
   const clears = await lastClearTimes(space, items.map((i) => i.thread.id));
   const leads = await listLeadsWithOpenChildren(space, items.map((i) => i.thread.id));
   const out: ThreadDto[] = [];
@@ -206,7 +237,7 @@ export async function loadSessionDetail(
   const active = await getActiveRun(space, session.id);
   return {
     session: await loadSessionDto(space, session, pending),
-    messages: msgs.map((m) => messageDto(m, url)),
+    messages: msgs.filter((m) => (m.card as { kind?: string } | null)?.kind !== "compaction").map((m) => messageDto(m, url)),
     runs,
     events: await finishedEvents(engine, space, runs),
     activeRun: active ? runDto(active) : null,
@@ -219,7 +250,11 @@ const DIVIDER: Record<string, Exclude<ThreadDividerReason, "handover"> | undefin
   workspace_changed: "workspace-changed",
 };
 
+/** A context size a divider may show: a report of 0 (a refused turn, a quota notice) is no count. */
+const counted = (n: number | null | undefined): number | null => (n != null && n > 0 ? n : null);
+
 /** One page of a thread's scroll (`GET /threads/:id/messages`). */
+
 export async function loadTranscript(
   space: SpaceRef,
   engine: Engine,
@@ -260,18 +295,22 @@ export async function loadTranscript(
     const reason: ThreadDividerReason = plain;
     const base = { kind: "divider" as const, id: `divider-${seg.id}`, at: iso(seg.createdAt), segmentIndex, reason };
     if (reason !== "compact") return base;
+    // A segment with no card is a pre-card compaction: the numbers come from the runs around it,
+    // and stay null where the harness never reported them.
     return {
       ...base,
       compaction: {
-        tokensBefore: prev ? await lastContextTokens(space, prev.id) : null,
-        tokensAfter: seg.summary ? Math.ceil(seg.summary.length / 4) : null,
+        tokensBefore: counted(prev ? await lastContextTokens(space, prev.id) : null),
+        tokensAfter: counted(await firstContextTokens(space, seg.id)),
       },
     };
   };
   for (const it of p.items) {
     const seg = segmentOf.get(it.sessionId);
     const segmentIndex = seg?.segmentIndex ?? 0;
-    if (lastSegment !== null && segmentIndex !== lastSegment && seg) {
+    const cardHere = it.kind === "message" ? compactionCardSchema.safeParse(it.message.card) : null;
+    // A compaction that has its card gets the divider from the card, not a second one from the boundary.
+    if (lastSegment !== null && segmentIndex !== lastSegment && seg && !(cardHere?.success && seg.startedReason === "compact")) {
       const divider = await dividerOf(seg);
       if (divider) items.push(divider);
     }
@@ -283,6 +322,38 @@ export async function loadTranscript(
     const m = it.message;
     if (m.status === "cancelled") continue;
     const card = m.card as { kind?: string; automationRunId?: string } | null;
+    if (card?.kind === "compaction") {
+      // A silent record, never a message: the divider it draws carries the numbers.
+      if (cardHere?.success) {
+        const c = cardHere.data;
+        const reported = counted(c.tokensAfter);
+        const tokensAfter =
+          reported ??
+          counted(
+            c.path === "native"
+              ? await firstContextTokensAfter(space, m.sessionId, it.seq)
+              : await firstContextTokens(space, m.sessionId),
+          );
+        items.push({
+          kind: "divider",
+          id: m.id,
+          at: iso(m.createdAt),
+          segmentIndex,
+          reason: "compact",
+          compaction: {
+            tokensBefore: counted(c.tokensBefore),
+            tokensAfter,
+            // The estimate is the card's: a count read from the next run is exact.
+            ...(reported !== null && c.tokensAfterEstimated ? { tokensAfterEstimated: true } : {}),
+            path: c.path,
+            trigger: c.trigger,
+            ...(c.summarySource ? { summarySource: c.summarySource } : {}),
+            ...(c.fallbackNotice ? { fallbackNotice: c.fallbackNotice } : {}),
+          },
+        });
+      }
+      continue;
+    }
     if (card?.kind === "child_note") {
       // News for a lead (a child's report, a review decision): a card when it parses, else a message.
       const note = childNoteCardSchema.safeParse(m.card);

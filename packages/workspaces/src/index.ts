@@ -32,6 +32,9 @@ export {
   isBranchName,
   ciConfigPaths,
   dependencyFilePaths,
+  foldName,
+  hasGitSegment,
+  isGitName,
   isSensitivePath,
   makeSlug,
   PACKAGE_DEPENDENCY_KEYS,
@@ -134,6 +137,23 @@ export type {
   ReplaceMemoryInput,
   RestoreMemoryInput,
 } from "./memory-merge.js";
+
+export {
+  TREE_LIST_MAX_ENTRIES,
+  TREE_PATH_MAX,
+  TREE_SNIFF_BYTES,
+} from "./tree.js";
+export type { BlobKind, BlobRead, TreeEntry, TreeEntryKind, TreeListing } from "./tree.js";
+
+export { DISK_LIST_MAX_ENTRIES, DISK_PATH_MAX, DISK_SNIFF_BYTES } from "./disk-tree.js";
+export type { DiskEntry, DiskEntryKind, DiskImage, DiskListing, DiskRead, DiskReadKind } from "./disk-tree.js";
+export type {
+  DiskGitResult,
+  DiskGitStatus,
+  DiskGitSummary,
+  HeadBlob,
+  HeadBlobKind,
+} from "./disk-git.js";
 
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";

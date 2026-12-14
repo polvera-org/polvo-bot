@@ -1,0 +1,22 @@
+.space-root__label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.space-root__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.space-root__glyph {
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+.space-root__glyph--dim {
+  color: var(--polvo-text-subtle);
+}
+.space-root__tree {
+  min-width: 0;
+}

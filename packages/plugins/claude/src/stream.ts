@@ -295,6 +295,9 @@ function mapSystem(msg: Rec, state: ClaudeStreamState): HarnessEvent[] {
         ...(typeof meta.pre_tokens === "number"
           ? { preTokens: Math.max(0, Math.round(meta.pre_tokens)) }
           : {}),
+        ...(typeof meta.post_tokens === "number"
+          ? { postTokens: Math.max(0, Math.round(meta.post_tokens)) }
+          : {}),
       },
     ];
     if (typeof meta.post_tokens === "number")

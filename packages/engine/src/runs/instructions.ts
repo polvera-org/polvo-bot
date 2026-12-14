@@ -284,6 +284,8 @@ export function runContext(p: {
    * `carrySummary`, as a data block after the hand-over note.
    */
   record?: string | null;
+  /** `record` is the verbatim tail of recent turns after a compaction, not the whole record. */
+  recordIsTail?: boolean;
   /**
    * The agent's memory folder and `MEMORY.md` (`memoryBlock`): given only on the first run of a
    * harness conversation, or the first after the harness compacted it (`request.ts` decides).
@@ -316,7 +318,7 @@ export function runContext(p: {
     );
   }
   const record = p.carrySummary ? (p.record?.trim() ?? "") : "";
-  if (record) parts.push(recordBlock(record, { afterSummary: summary !== "" }));
+  if (record) parts.push(recordBlock(record, { afterSummary: summary !== "", ...(p.recordIsTail ? { tail: true } : {}) }));
   return parts.join("\n\n---\n\n");
 }
 

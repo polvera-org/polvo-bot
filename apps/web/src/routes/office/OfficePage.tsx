@@ -46,7 +46,6 @@ export function OfficePage() {
   return (
     <PageScaffold
       title="Home"
-      back="/"
       width="wide"
       description={
         <span

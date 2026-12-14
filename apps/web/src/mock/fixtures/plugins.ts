@@ -479,7 +479,7 @@ export const pluginManifests: PluginManifest[] = [
       "Work on the agent's computer when it is on (POLVO_COMPUTER=on) and the agent works without asking: its commands get the computer's HOME, git and gh, as on Claude Code; its file tools stay limited to the agent's folders. With polvo's isolation only, not with libkrun or docker.",
     ],
     needs: [
-      "crabagent 0.4.1, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
+      "crabagent 0.4.2, installed from this page (or its path below, or POLVO_CRABAGENT_BIN).",
       "A server install, where polvo runs agents as a run user or in a Sandcrab sandbox. Without one (POLVO_ISOLATION=none), libkrun or docker under Advanced, that the run user can use, and the Sandcrab template built on this computer.",
       "The API key of the chosen provider pasted below.",
     ],

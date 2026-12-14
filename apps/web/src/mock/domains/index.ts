@@ -6,9 +6,12 @@ import { freshInstall, routes as auth } from "./auth";
 import { routes as automations } from "./automations";
 import { routes as calls } from "./calls";
 import { routes as chat } from "./chat";
+import { routes as folderDisk } from "./folderDisk";
+import { routes as folders } from "./folders";
 import { routes as github } from "./github";
 import { routes as market } from "./market";
 import { routes as memory } from "./memory";
+import { routes as navPrefs } from "./navPrefs";
 import { routes as office } from "./office";
 import { routes as orchestration } from "./orchestration";
 import { routes as pages } from "./pages";
@@ -18,6 +21,7 @@ import { routes as proposals } from "./proposals";
 import { routes as push } from "./push";
 import { routes as settings } from "./settings";
 import { routes as skills } from "./skills";
+import { routes as spaceFiles } from "./spaceFiles";
 import { routes as spaces } from "./spaces";
 import { routes as team } from "./team";
 import { routes as threads } from "./threads";
@@ -46,12 +50,16 @@ export const allRoutes: MockRoute[] = [
   ...team,
   ...automations,
   ...pages,
+  ...folders,
+  ...folderDisk,
+  ...spaceFiles,
   ...plugins,
   ...github,
   ...market,
   ...settings,
   ...updates,
   ...push,
+  ...navPrefs,
   ...calls,
   // Mock-only: Settings → General → Reset demo data. Back to a fresh install, so the first run
   // can be walked through again; `?demo=1` (POST /__mock/sample-data) brings the samples back.

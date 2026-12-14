@@ -62,8 +62,8 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .child-note__row:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .child-note__text {
   display: grid;
@@ -140,7 +140,7 @@
 .children-strip__face {
   border-radius: 50%;
   background: var(--polvo-surface);
-  box-shadow: 0 0 0 1.5px var(--polvo-surface);
+  box-shadow: 0 0 0 var(--polvo-border-width) var(--polvo-surface);
 }
 .children-strip__face + .children-strip__face,
 .children-strip__faces > .children-strip__more {
@@ -157,8 +157,8 @@
   font-weight: var(--polvo-weight-semibold);
   color: var(--polvo-text-muted);
   background: var(--polvo-surface-2);
-  border-radius: 999px;
-  box-shadow: 0 0 0 1.5px var(--polvo-surface);
+  border-radius: var(--polvo-radius-pill);
+  box-shadow: 0 0 0 var(--polvo-border-width) var(--polvo-surface);
 }
 /* a phone: faces and numbers only ("[faces] 2  [faces] 4"): two smaller faces a stack, no +N
    (the number counts), no dots, no icon. Five counts fit one line at 360px. The words stay in
@@ -223,7 +223,10 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--polvo-space-2);
-  font-weight: var(--polvo-weight-semibold);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .child-row__name {
   min-width: 0;
@@ -279,8 +282,8 @@
   border-radius: var(--polvo-radius-sm);
 }
 .child-row__link:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 
 /* ---- one agent's chats ---- */

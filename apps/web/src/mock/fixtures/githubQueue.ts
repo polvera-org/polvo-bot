@@ -25,7 +25,7 @@ type Row = Pick<QueueEntryDto, "title" | "asks" | "details" | "problem" | "url" 
   n: number;
   minutesAgo: number;
   /** The plugin's kind (`GithubQueueKind`): it decides the entry's actions, as the engine does. */
-  kind: "question" | "answered" | "ready" | "fix" | "fix_failed" | "rounds" | "conflict" | "loop";
+  kind: "question" | "answered" | "ready" | "fix" | "fix_failed" | "rounds" | "conflict" | "needs_person" | "loop";
   /** The pull request. */
   pr: number;
   /** A stopped loop: the stop's reason and sentence. */
@@ -34,7 +34,7 @@ type Row = Pick<QueueEntryDto, "title" | "asks" | "details" | "problem" | "url" 
 
 /** What the owner can run again (the engine's `retriable`): a stopped loop, a failed fix, rounds used, a conflict. */
 const retriable = (r: Row): boolean =>
-  r.kind === "fix_failed" || r.kind === "rounds" || r.kind === "conflict" || (r.kind === "loop" && r.stop !== undefined);
+  r.kind === "fix_failed" || r.kind === "rounds" || r.kind === "conflict" || r.kind === "needs_person" || (r.kind === "loop" && r.stop !== undefined);
 
 const LARGE = "3,342 changed lines, over the 3,000 limit. Raise the limit in the automation's settings or split the pull request.";
 const CAP = "This pull request had its 10 reviews.";
@@ -156,6 +156,23 @@ const ROWS: Row[] = [
     ],
     problem: null,
     url: pr(41),
+  },
+  {
+    // A review that stopped on a finding only a person can decide (#542).
+    n: 10,
+    kind: "needs_person",
+    pr: 33,
+    minutesAgo: 450,
+    title: "Needs your decision: Cache the playlist per device",
+    asks: "The review found something only a person can decide, and nothing is asking you about it yet. Open the pull request and decide it. Then try again here so Polvo reviews and fixes from your decision, or dismiss this if it is dealt with.",
+    details: [
+      { label: "Finding", value: "Cache entries outlive the signed-in account" },
+      { label: "Review", value: "1 finding needs a person." },
+      repo(33),
+      { label: "Pull request", value: pr(33) },
+    ],
+    problem: null,
+    url: pr(33),
   },
   {
     n: 7,

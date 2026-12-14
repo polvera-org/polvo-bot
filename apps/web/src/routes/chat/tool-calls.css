@@ -37,8 +37,8 @@
   overflow-wrap: anywhere;
 }
 .tool-url:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
   border-radius: var(--polvo-radius-sm);
 }
 .tool-diffs {
@@ -127,8 +127,8 @@
 }
 .tool-image .chat-picture:focus-visible,
 .chat-picture.tool-images__thumb:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .tool-images__name {
   overflow: hidden;

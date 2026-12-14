@@ -185,6 +185,13 @@ describe("run events", () => {
     },
     { type: "context.compacted", trigger: "auto", preTokens: 190_000 },
     {
+      type: "context.compacted",
+      trigger: "manual",
+      preTokens: 136_000,
+      postTokens: 9_000,
+      postTokensEstimated: true,
+    },
+    {
       type: "usage",
       turns: 1,
       costMicrousd: 12_000,
@@ -474,6 +481,13 @@ describe("harness events", () => {
       { kind: "cost", microusd: 10, mode: "total", estimated: false },
       { kind: "context", usedTokens: 190_000, limitTokens: null },
       { kind: "compacted", trigger: "auto", preTokens: 190_000 },
+      {
+        kind: "compacted",
+        trigger: "manual",
+        preTokens: 190_000,
+        postTokens: 12_000,
+        postTokensEstimated: true,
+      },
       { kind: "result", ok: true, text: "done", stopReason: "end_turn" },
       { kind: "error", message: "m", fatal: false },
     ];
@@ -485,6 +499,18 @@ describe("harness events", () => {
     expect(
       harnessEventSchema.safeParse({ kind: "text", text: "no id", delta: false }).success,
     ).toBe(false);
+    for (const bad of [
+      { postTokens: -1 },
+      { postTokens: 1.5 },
+      { postTokensEstimated: "yes" },
+    ])
+      expect(
+        harnessEventSchema.safeParse({ kind: "compacted", trigger: "auto", ...bad }).success,
+      ).toBe(false);
+    for (const bad of [{ postTokens: -1 }, { postTokensEstimated: 1 }])
+      expect(
+        runEventBodySchema.safeParse({ type: "context.compacted", trigger: "auto", ...bad }).success,
+      ).toBe(false);
   });
 
   it("lets a tool call report its kind, late input, diff and output, all optional", () => {
@@ -775,6 +801,10 @@ describe("engine-gaps additions", () => {
     expect(harnessCapabilitiesSchema.safeParse({ ...base, hostPrompts: true }).success).toBe(true);
     expect(harnessCapabilitiesSchema.safeParse({ ...base, unaskedWrites: true }).success).toBe(true);
     expect(harnessCapabilitiesSchema.safeParse({ ...base, unaskedWrites: "yes" }).success).toBe(false);
+    for (const key of ["manualCompact", "compactionDropDetect"]) {
+      expect(harnessCapabilitiesSchema.safeParse({ ...base, [key]: true }).success).toBe(true);
+      expect(harnessCapabilitiesSchema.safeParse({ ...base, [key]: "yes" }).success).toBe(false);
+    }
   });
 
   it("an agent can be an author, and delegation has notice codes", async () => {

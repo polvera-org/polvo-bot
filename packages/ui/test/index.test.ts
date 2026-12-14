@@ -31,7 +31,9 @@ describe("@polvo/ui public API", () => {
       "POLVO_PRESETS",
       "Icon",
       "Popover",
+      "Tooltip",
       "Dialog",
+      "Drawer",
       "ToastProvider",
       "useToast",
       "DatePicker",
@@ -72,6 +74,8 @@ describe("@polvo/ui public API", () => {
       "Diff",
       "DiffCounts",
       "FilePath",
+      "TreeView",
+      "CodeView",
     ]) {
       expect(ui).toHaveProperty(k);
     }

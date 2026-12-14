@@ -62,8 +62,8 @@ export async function recordGhPoll(
   });
 }
 
-/** Sees a PR at `at` and marks its current head for a rerun, together. */
-export async function markGhPrRerun(space: SpaceRef, pr: GhPrSeen, at: Date): Promise<GhPr> {
+/** Sees a PR at `at` and marks its current head for a rerun, together. `reopened`: see `seeGhPr`. */
+export async function markGhPrRerun(space: SpaceRef, pr: GhPrSeen, at: Date): Promise<GhPr & { reopened: boolean }> {
   return inSpaceTx(space, async (db) => {
     const row = await seeGhPr(db, pr, at);
     await setGhPrRerun(db, pr.fullName, pr.number, row.headSha);
