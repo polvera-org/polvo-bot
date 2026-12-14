@@ -279,6 +279,14 @@ HOME stays the engine's. Nothing is stripped from the checkout: crabagent reads 
   `usage_update` gives `context` events with the real window (`size`), and one with
   `_meta.sandcrab.compaction` is a `compacted` event first (`overflow` counts as `auto`), so the
   engine gives the run after it the memory index again and never summarises the thread itself.
+- Manual compaction (`manualCompact: true`, since the Sandcrab 0.4.2 pin): the owner's `/compact`
+  resumes the session with a bare `/compact` prompt, which crabagent runs without a model turn of
+  its own and reports as `compaction_update` (`in_progress`, then `completed` with
+  `_meta.sandcrab.{reason: "manual", tokensBefore, tokensAfter}`, or `failed` with
+  `nothingToCompact` for a conversation too short to compact). The engine's summary is the fallback
+  only when that run fails. Known cost, not fixed: a compact run is auxiliary, so it gets no skills
+  index, and its appended system prompt differs from the chat's; the provider's prompt cache misses
+  once for it (#553 review).
 - How a turn ends, beyond `end_turn`, `refusal` and `cancelled`:
 
   | crabagent says | The owner reads |
@@ -695,6 +703,8 @@ seccomp profile (the image's build checks those with its own smoke test, #303), 
 - The outcomes for `context_limit`, `max_turn_requests` with `_meta.sandcrab.stop`, the
   `model_error` classes and a compaction: checked against the scripted agent and crabagent's
   source, not provoked in the real one. Nor a run long enough to compact.
+- A real `/compact` on crabagent 0.4.2 through polvo's ACP path: no provider key was in the
+  environment when manual compaction was turned on (C-P26); the scripted agent covers the wire.
 - `CRABAGENT_ALLOWED_ROOTS` refusing a folder: every live run had it set and worked; no run asked
   for a folder outside it.
 - Skills against the real agent: that it lists its skills from the index, reads a `SKILL.md` in

@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { SKILLS_INDEX_HEAD, type AcpProfile } from "@polvo/acp";
 import { asComputerRun, fakeAcpRecord, fakeAcpRequest, fakeAcpScript, FAKE_ACP_TURNS } from "@polvo/acp/testing";
-import type { HarnessEvent, RunRequest, RunSkill } from "@polvo/kernel";
+import { compactRequest, type HarnessEvent, type RunRequest, type RunSkill } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
@@ -619,9 +619,37 @@ describe("context", () => {
     expect(b.events.filter((e) => e.kind === "error")).toEqual([expect.objectContaining({ kind: "error", fatal: false })]);
   });
 
-  it("manual compaction stays off until crabagent runs /compact", () => {
-    expect(capabilitiesOf("anthropic").manualCompact).toBeUndefined();
-    expect(capabilitiesOf("anthropic").compaction).toBe("self");
+  it("manual compaction is on for every provider (Sandcrab 0.4.2 runs a bare /compact)", () => {
+    for (const p of ["anthropic", "openrouter", "openai"] as const) {
+      expect(capabilitiesOf(p).manualCompact).toBe(true);
+      expect(capabilitiesOf(p).compaction).toBe("self");
+    }
+  });
+
+  it("a compact run resumes the session with a bare /compact and records crabagent's counts as manual", async () => {
+    const cu = (status: string, sandcrab: Record<string, unknown>) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_2", status, _meta: { sandcrab } },
+    });
+    const base = request({
+      request: { conversationId: "sess-earlier", skills: [SKILL], stateDir: temp() },
+      turn: [
+        cu("in_progress", { reason: "manual" }),
+        { update: { sessionUpdate: "usage_update", used: 2_100, size: 200_000 } },
+        cu("completed", { reason: "manual", method: "summary", tokensBefore: 9_400, tokensAfter: 2_100 }),
+        { stop: "end_turn" },
+      ],
+    });
+    const req = compactRequest(base);
+    const { events } = await run(req);
+    expect(sent(req, "session/resume")[0]).toMatchObject({ sessionId: "sess-earlier" });
+    expect(sent(req, "session/prompt")[0]!.prompt).toEqual([{ type: "text", text: "/compact" }]);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "manual", preTokens: 9_400, postTokens: 2_100, postTokensEstimated: true },
+    ]);
+    expect(events.filter((e) => e.kind === "error")).toEqual([]);
+    // Known (#553 review): a compact run gets no skills index, so its appended prompt is not the
+    // chat's and the prompt cache misses once. Documented, not fixed.
+    expect(JSON.stringify(sent(req, "session/resume")[0]!.systemPrompt ?? null)).not.toContain(SKILLS_INDEX_HEAD);
   });
 });
 

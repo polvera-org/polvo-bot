@@ -311,8 +311,12 @@ export function capabilitiesOf(provider: CrabagentProvider): HarnessCapabilities
     contextUsage: true,
     // crabagent compacts its own conversation (at 80 % of the window, and when a request does
     // not fit) and says so in a `compaction_update` (its counts in `_meta.sandcrab`) or, older, in a
-    // `usage_update`. `manualCompact` stays unset until crabagent runs a bare `/compact` (C-P26).
+    // `usage_update`. Since Sandcrab 0.4.2 (sandcrab#135) a bare `/compact` in `session/prompt`
+    // compacts it on request, with no model turn of its own (host-mode §5.7). A compact run gets no
+    // skills index (`isAuxiliaryPurpose`), so its appended prompt differs from the chat's and the
+    // provider's prompt cache misses once for it.
     compaction: "self",
+    manualCompact: true,
     // crabagent asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
     permissionPrompt: false,
     hostPrompts: true,
