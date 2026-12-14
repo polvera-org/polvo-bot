@@ -9,11 +9,14 @@ on. Adding one installs it into the current space; automations are installed swi
 Most catalog routines need nothing but the agent they ask. Two need the GitHub plugin, and the
 Market says so on their page:
 
-- **Work loop** (`core/hourly-work-loop`): every hour from 06:00 to 22:00 in the space's time
-  zone, it reads `work_status` and, only when it says go, wakes the main agent in its own chat.
-  Until you have set goals with the main agent it starts nothing and wakes no one; its page shows
-  the goals, or a Set goals button that opens that chat with a draft. A round that ends well does
-  not push to your phone.
+- **Work loop** (`core/hourly-work-loop`): every hour it reads who is working, today's agent runs
+  and what waits on you, and wakes the main agent in its own chat only when five branch steps all
+  say yes: nobody is working, it is 06:00 or later, it is before 22:00 (the space's time zone),
+  fewer than 8 children started today, and fewer than 6 things wait on you. Those limits are its
+  branch steps, where you read and change them; its prompt states the same numbers to the main
+  agent, so change both. The prompt also says where the goals are (`work-loop.md` in shared
+  memory): until you have set goals with the main agent, a round it wakes starts nothing and
+  answers in one line. A round that ends well does not push to your phone.
   The main agent follows the "Run the work loop" skill: it reads the GitHub project board with
   `gh`, tends stuck children, moves the next Ready issues to In progress and starts one child per
   issue, readies Backlog issues (`Specs per day` in its `work-loop.md` settings note, 0 to 6,

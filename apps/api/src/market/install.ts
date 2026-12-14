@@ -1,6 +1,6 @@
 // Installing one record from a source into the space, and removing one.
 import { sourceHash } from "@polvo/bundles";
-import type { BundledAgent } from "@polvo/bundles";
+import type { BundledAgent, BundledSkill } from "@polvo/bundles";
 import { inAgentsTx, isUniqueViolation } from "@polvo/db";
 import type { Agent, AgentOps, Skill } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
@@ -46,6 +46,19 @@ export async function installSkill(tx: AgentOps, src: Source, key: string): Prom
     }
   }
   throw conflict(`No free name for the skill "${base}".`);
+}
+
+/** Brings an installed skill to its source entry, as the Market's Update does: text, version, hashes. */
+export async function updateSkillFromSource(tx: AgentOps, skillId: string, e: BundledSkill): Promise<void> {
+  const hash = sourceHash("skill", e);
+  await tx.updateSkill(skillId, {
+    description: e.description,
+    body: e.body,
+    files: e.files ?? [],
+    sourceVersion: String(e.version),
+    sourceHash: hash,
+    contentHash: hash,
+  });
 }
 
 /** Whether a new agent from a source starts working without asking ("Work without asking"). */

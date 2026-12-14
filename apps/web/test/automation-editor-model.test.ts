@@ -374,9 +374,12 @@ describe("references as chips", () => {
 });
 
 describe("the ready-made automations", () => {
-  // Three steps in a row, but the Work loop: its status read branches, one arm going on.
+  // Three steps in a row, but the Work loop and the Morning brief: three read steps, then the
+  // brief's prompt, or the loop's chain of branches, each going on by its true arm alone (#643).
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => i * 156);
   const shapes: Record<string, { kinds: string[]; ys: number[] }> = {
-    "core/hourly-work-loop": { kinds: ["step", "step", "branch"], ys: [0, 156, 312, 468] },
+    "core/hourly-work-loop": { kinds: ["step", "step", "step", "step", "branch"], ys: rows(10) },
+    "core/morning-brief": { kinds: ["step", "step", "step", "step", "step"], ys: rows(5) },
   };
   const straight = { kinds: ["step", "step", "step"], ys: [0, 156, 312] };
   for (const b of bundledAutomations)

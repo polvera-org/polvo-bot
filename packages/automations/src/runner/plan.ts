@@ -5,6 +5,7 @@
 import { DEFAULT_PORT, type AutomationGraph, type GraphNode } from "@polvo/kernel";
 
 import { topoOrder } from "../graph/topology.js";
+import { CORE_READ_NODE_TYPES } from "../nodes/extras.js";
 
 export type NodeStatus = "pending" | "running" | "waiting" | "succeeded" | "failed" | "skipped";
 export type RunCloseState = "succeeded" | "partial" | "failed";
@@ -122,12 +123,13 @@ export function planStep(
 }
 
 /**
- * A step that only decides whether a run does anything: a `core.branch`, or a `core.call_tool`
- * whose tool only reads (`isReadTool`). A tool that writes, or one the space does not know, is not
- * a gate: it may have changed something, which is worth a message.
+ * A step that only decides whether a run does anything: a `core.branch`, a core read step
+ * (`CORE_READ_NODE_TYPES`), or a `core.call_tool` whose tool only reads (`isReadTool`). A tool
+ * that writes, or one the space does not know, is not a gate: it may have changed something, which
+ * is worth a message.
  */
 export function isGate(node: GraphNode, isReadTool: (name: string) => boolean): boolean {
-  if (node.type === "core.branch") return true;
+  if (node.type === "core.branch" || CORE_READ_NODE_TYPES.includes(node.type)) return true;
   return node.type === "core.call_tool" && typeof node.config.tool === "string" && isReadTool(node.config.tool);
 }
 

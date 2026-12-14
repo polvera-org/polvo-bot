@@ -24,6 +24,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@polvo/bundles": "workspace:*",
     "vitest": "^3.2.0"
   }
 }

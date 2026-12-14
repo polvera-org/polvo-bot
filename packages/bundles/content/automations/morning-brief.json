@@ -1,10 +1,10 @@
 {
   "key": "core/morning-brief",
-  "version": 3,
+  "version": 4,
   "name": "Morning brief",
   "summary": "Every morning at 8 your main agent briefs you on your GitHub board in your chat with it.",
   "pitch": "The board-driven morning note: today's priorities, what the work loop started, what waits on you and what is blocked, in your chat with your main agent.",
-  "whenOn": "Every day at 08:00 (your space's time zone) it reads the work status and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
+  "whenOn": "Every day at 08:00 (your space's time zone) it reads who is working, today's agent runs and what waits on you, and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads your goals in work-loop.md in shared memory, the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
   "tags": [
     "routine",
     "github"
@@ -31,15 +31,32 @@
         }
       },
       {
-        "id": "status",
-        "type": "core.call_tool",
-        "label": "Read the work status",
-        "config": {
-          "tool": "work_status",
-          "input": {}
-        },
+        "id": "working",
+        "type": "core.read_agents_working",
+        "label": "Who is working now",
+        "config": {},
         "position": {
           "x": 240,
+          "y": 0
+        }
+      },
+      {
+        "id": "runs",
+        "type": "core.read_agent_runs",
+        "label": "Today's agent runs",
+        "config": {},
+        "position": {
+          "x": 480,
+          "y": 0
+        }
+      },
+      {
+        "id": "waiting",
+        "type": "core.read_waiting_on_owner",
+        "label": "What waits on you",
+        "config": {},
+        "position": {
+          "x": 720,
           "y": 0
         }
       },
@@ -51,7 +68,7 @@
           "agentId": "main",
           "thread": "agent",
           "notify": true,
-          "prompt": "Morning brief, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Work status: {{nodes.status.output.why}} Working: {{nodes.status.output.childrenWorking}}, stuck: {{nodes.status.output.childrenStuck}}, waiting on me: {{nodes.status.output.awaitingOwner}}. Goals: {{nodes.status.output.goals}}. Read today's and yesterday's ledger and the board. Start nothing in this turn."
+          "prompt": "Morning brief, {{now}} (today is {{nodes.runs.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Your goals and settings are in `work-loop.md` in the shared memory folder; with no goals there, open by offering to set them. Working now: {{nodes.working.output.runsActive}} runs, {{nodes.working.output.childrenWorking}} children; stuck: {{nodes.working.output.childrenStuck}}; children started today: {{nodes.runs.output.childrenStarted}}; waiting on me: {{nodes.waiting.output.count}}. Read today's and yesterday's ledger and the board. Start nothing in this turn."
         },
         "policy": {
           "retries": 0,
@@ -59,7 +76,7 @@
           "timeoutMs": 7200000
         },
         "position": {
-          "x": 480,
+          "x": 960,
           "y": 0
         }
       }
@@ -68,11 +85,21 @@
       {
         "id": "e1",
         "source": "when",
-        "target": "status"
+        "target": "working"
       },
       {
         "id": "e2",
-        "source": "status",
+        "source": "working",
+        "target": "runs"
+      },
+      {
+        "id": "e3",
+        "source": "runs",
+        "target": "waiting"
+      },
+      {
+        "id": "e4",
+        "source": "waiting",
         "target": "brief"
       }
     ]

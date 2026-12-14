@@ -35,9 +35,11 @@ owner picked) is different: its run lands in the agent's own chat, so a lead wok
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
 also gets a guide to leading children appended to its instructions
 (`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
-start new work, it calls `work_status` first, with the inputs the routine names, and starts
-nothing new when `go` is false or the call fails. The
-owner's own requests in the chat are never held back by it.
+start new work, it keeps to the limits the routine's prompt states (the hours, the children a day,
+what may wait on the owner) and starts no more than they allow. The routine itself decides
+whether to wake the lead, with its read steps and branches
+([packages/automations](../packages/automations/README.md#step-types)). The owner's own requests
+in the chat are never held back by it.
 
 Settings › Leads and merging holds the four numbers of the space (`/api/space/settings`):
 
@@ -110,12 +112,7 @@ that says what to do next; the codes are listed in
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
 | `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
 | `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, before its pull request | `{ result, sha, dirty, detail, tail }` |
-| `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22), `requireGoals` (default false), `requireLead` (default false) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, pull request proposals waiting on an approval, and open pull requests the space's agents opened, drafts left out: a `pr_open` child, a chat's pull request the work watcher still reads (a folder the chat still has, read within a day; merged or closed from any record is final), a published proposal, or a pull request the GitHub plugin's poll tracks whose author is the plugin's own account and whose branch Polvo named (`agent/` or `polvo/`), in a repository the plugin still polls (not paused, last poll not an error and less than a day old); each counted once, an approval card that opens a proposal's pull request together with that proposal, from what Polvo already stored, with no call to GitHub). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner, goals, goalCount, lead }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order. With `requireGoals`, goals come first: unless `work-loop.md` in shared memory has goals (`goals` is `set`), `go` is false and `why` says what to do. `goals` and `goalCount` are always reported. With `requireLead`, the lead comes before the goals: the agent to wake (an automation's: its run's first `core.prompt_agent` step's agent, the space's main agent now when the step holds `"main"`; an agent's: itself) must exist and have Can lead on, or `go` is false and `why` says which. A step that holds `"main"` in a space with no main agent is `missing`, and `why` says the space has no main agent (not that the agent is gone) and where to make one. `lead` is `can_lead`, `cannot_lead`, `missing`, or `unchecked` without `requireLead` |
 | `propose_hire` | `name`, `job`, `instructions`, `harness`, `model`, `skills`, `perRunLimitUsd`, `weeklyLimitUsd`, `gap`, optional `title`, `supersedesId` | Drafts a new agent for the owner's review queue; nothing is created until they approve, and the agent starts with autonomy off, no lead rights, logins or folders. Leads only, from their own chat; at most 3 open hire proposals per space. Answer a sent-back proposal with `supersedesId` | The proposal |
-
-`work_status` is also a kernel tool (registered under `core` by `workStatusHost(deps)`, which reads the goals through the injected `readNote`, on the
-automation and agent surfaces), so an automation's `core.call_tool` can branch on `go` before it
-wakes the lead. Another agent gets it only when it is in the agent's tools.
 
 `spawn` refuses with `limit` when the lead chat already has `maxChildren` live children. A child
 is live until it is closed or its pull request is open. Children cannot spawn.

@@ -60,7 +60,6 @@ import { spaceRoutes } from "./modules/spaces/spaces.routes.js";
 import { teamRoutes } from "./modules/team/team.routes.js";
 import { threadRoutes } from "./modules/threads/threads.routes.js";
 import { threadWorkspaceRoutes } from "./modules/threads/workspace.routes.js";
-import { workLoopRoutes } from "./modules/work/work-loop.routes.js";
 import { workRoutes } from "./modules/work/work.routes.js";
 import { registerStatic } from "./static.js";
 import { SSE_HEARTBEAT_MS } from "./http/sse.js";
@@ -197,7 +196,6 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   runRoutes(z, ctx);
   runMemoryRoutes(z, ctx);
   workRoutes(z, ctx);
-  workLoopRoutes(z, ctx);
   agentRoutes(z, ctx);
   agentProfileRoutes(z, ctx);
   agentMemoryRoutes(z, ctx);

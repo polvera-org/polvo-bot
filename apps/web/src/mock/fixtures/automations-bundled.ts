@@ -88,14 +88,14 @@ export const bundledAutomations: BundledEntry[] = [
   },
   {
     key: "core/hourly-work-loop",
-    version: 5,
+    version: 6,
     name: "Work loop",
     summary:
       "Every hour your main agent starts the next issues on your GitHub board, when nothing else is running.",
     pitch:
       "Your main agent keeps the GitHub board moving: when the space is idle it starts the next few Ready issues as parallel work and readies a few a day.",
     whenOn:
-      "Every hour from 06:00 to 22:00 (your space's time zone) it checks the work status first: nothing running, no child working, fewer than 8 children started today and fewer than 6 things waiting on you. Only then it wakes your main agent in your own chat with it. Your main agent reads your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies Backlog issues, 3 a day unless your settings note says otherwise, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and your goals: until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one. If you change the limits in its work status step, change the same numbers in the prompt: your main agent re-checks with them before it claims.",
+      "Every hour it reads who is working, today's agent runs and what waits on you, and wakes your main agent in your own chat with it only when nobody is working, it is between 06:00 and 22:00 (your space's time zone), fewer than 8 children started today and fewer than 6 things wait on you. Your main agent reads your goals in work-loop.md in shared memory and your board with gh, tends stuck work, moves the next 3 to 5 Ready issues to In progress and starts one child each, readies Backlog issues, 3 a day unless your settings note says otherwise, and keeps a ledger in shared memory. Children open pull requests; you merge. It needs the GitHub plugin, your main agent with Can lead on and on its computer, a token with access to the board, and your goals: until you set goals with your main agent, a round it wakes starts nothing and answers in one line. The limits are its branch steps, where you can read and change them; if you change one, change the same number in its prompt too.",
     agents: [],
     graph: {
       nodes: [
@@ -113,20 +113,10 @@ export const bundledAutomations: BundledEntry[] = [
           kind: "trigger",
         },
         {
-          id: "status",
-          type: "core.call_tool",
-          label: "Read the work status",
-          config: {
-            tool: "work_status",
-            input: {
-              dailyChildCap: 8,
-              awaitingOwnerCap: 6,
-              fromHour: 6,
-              toHour: 22,
-              requireGoals: true,
-              requireLead: true,
-            },
-          },
+          id: "working",
+          type: "core.read_agents_working",
+          label: "Who is working now",
+          config: {},
           position: {
             x: 240,
             y: 0,
@@ -134,16 +124,98 @@ export const bundledAutomations: BundledEntry[] = [
           kind: "action",
         },
         {
-          id: "go",
+          id: "runs",
+          type: "core.read_agent_runs",
+          label: "Today's agent runs",
+          config: {},
+          position: {
+            x: 480,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "waiting",
+          type: "core.read_waiting_on_owner",
+          label: "What waits on you",
+          config: {},
+          position: {
+            x: 720,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "idle",
           type: "core.branch",
-          label: "Free to start work?",
+          label: "Nobody working?",
           config: {
-            left: "{{nodes.status.output.go}}",
+            left: "{{nodes.working.output.idle}}",
             op: "eq",
             right: "true",
           },
           position: {
-            x: 480,
+            x: 960,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "from",
+          type: "core.branch",
+          label: "06:00 or later?",
+          config: {
+            left: "{{nodes.runs.output.localHour}}",
+            op: "gt",
+            right: "5",
+          },
+          position: {
+            x: 1200,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "until",
+          type: "core.branch",
+          label: "Before 22:00?",
+          config: {
+            left: "{{nodes.runs.output.localHour}}",
+            op: "lt",
+            right: "22",
+          },
+          position: {
+            x: 1440,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "cap",
+          type: "core.branch",
+          label: "Fewer than 8 children today?",
+          config: {
+            left: "{{nodes.runs.output.childrenStarted}}",
+            op: "lt",
+            right: "8",
+          },
+          position: {
+            x: 1680,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "owner",
+          type: "core.branch",
+          label: "Fewer than 6 waiting on you?",
+          config: {
+            left: "{{nodes.waiting.output.count}}",
+            op: "lt",
+            right: "6",
+          },
+          position: {
+            x: 1920,
             y: 0,
           },
           kind: "action",
@@ -157,7 +229,7 @@ export const bundledAutomations: BundledEntry[] = [
             thread: "agent",
             notify: false,
             prompt:
-              'Work loop, {{now}} (today is {{nodes.status.output.localDate}}). Follow the "Run the work loop" skill. Gate: dailyChildCap 8, awaitingOwnerCap 6, fromHour 6, toHour 22, requireGoals true, requireLead true; before you claim, call `work_status` again with these inputs, and start nothing if it says no or fails. Work status: {{nodes.status.output.why}} Stuck children: {{nodes.status.output.childrenStuck}}. Tend stuck children first. Start at most {{nodes.status.output.childrenLeftToday}} children this round, specs included. Write today\'s ledger. Answer in at most 5 lines; a round that starts nothing answers in one.',
+              "Work loop, {{now}} (today is {{nodes.runs.output.localDate}}). Follow the \"Run the work loop\" skill. Your goals and settings are in `work-loop.md` in the shared memory folder; with no goals there, start nothing and answer in one line. This routine's limits: it wakes you only from 06:00 to 22:00, when nobody is working, while fewer than 8 children started today and fewer than 6 things wait on the owner. Children started today: {{nodes.runs.output.childrenStarted}} of 8; start no more than the rest this round, specs included. Waiting on the owner: {{nodes.waiting.output.count}}. Stuck children: {{nodes.working.output.childrenStuck}}. Tend stuck children first. Write today's ledger. Answer in at most 5 lines; a round that starts nothing answers in one.",
           },
           policy: {
             retries: 0,
@@ -165,7 +237,7 @@ export const bundledAutomations: BundledEntry[] = [
             timeoutMs: 3600000,
           },
           position: {
-            x: 720,
+            x: 2160,
             y: 0,
           },
           kind: "action",
@@ -175,16 +247,50 @@ export const bundledAutomations: BundledEntry[] = [
         {
           id: "e1",
           source: "when",
-          target: "status",
+          target: "working",
         },
         {
           id: "e2",
-          source: "status",
-          target: "go",
+          source: "working",
+          target: "runs",
         },
         {
           id: "e3",
-          source: "go",
+          source: "runs",
+          target: "waiting",
+        },
+        {
+          id: "e4",
+          source: "waiting",
+          target: "idle",
+        },
+        {
+          id: "e5",
+          source: "idle",
+          sourcePort: "true",
+          target: "from",
+        },
+        {
+          id: "e6",
+          source: "from",
+          sourcePort: "true",
+          target: "until",
+        },
+        {
+          id: "e7",
+          source: "until",
+          sourcePort: "true",
+          target: "cap",
+        },
+        {
+          id: "e8",
+          source: "cap",
+          sourcePort: "true",
+          target: "owner",
+        },
+        {
+          id: "e9",
+          source: "owner",
           sourcePort: "true",
           target: "loop",
         },
@@ -193,14 +299,14 @@ export const bundledAutomations: BundledEntry[] = [
   },
   {
     key: "core/morning-brief",
-    version: 3,
+    version: 4,
     name: "Morning brief",
     summary:
       "Every morning at 8 your main agent briefs you on your GitHub board in your chat with it.",
     pitch:
       "The board-driven morning note: today's priorities, what the work loop started, what waits on you and what is blocked, in your chat with your main agent.",
     whenOn:
-      "Every day at 08:00 (your space's time zone) it reads the work status and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
+      "Every day at 08:00 (your space's time zone) it reads who is working, today's agent runs and what waits on you, and wakes your main agent in your own chat with it, even when work is in flight; if you are typing to it then, it waits its turn. Your main agent reads your goals in work-loop.md in shared memory, the ledger, your board and its children and briefs you in one screen: 3 to 5 priorities for today, what started, the goals that look done, the issues readied, what waits on you, what is blocked, and one question. With no goals set yet, it opens by offering to set them with you. It starts and moves nothing. It needs the GitHub plugin and your main agent on its computer, with a token that can read the board. For a plain morning note without GitHub, use Morning summary.",
     agents: [],
     graph: {
       nodes: [
@@ -218,15 +324,34 @@ export const bundledAutomations: BundledEntry[] = [
           kind: "trigger",
         },
         {
-          id: "status",
-          type: "core.call_tool",
-          label: "Read the work status",
-          config: {
-            tool: "work_status",
-            input: {},
-          },
+          id: "working",
+          type: "core.read_agents_working",
+          label: "Who is working now",
+          config: {},
           position: {
             x: 240,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "runs",
+          type: "core.read_agent_runs",
+          label: "Today's agent runs",
+          config: {},
+          position: {
+            x: 480,
+            y: 0,
+          },
+          kind: "action",
+        },
+        {
+          id: "waiting",
+          type: "core.read_waiting_on_owner",
+          label: "What waits on you",
+          config: {},
+          position: {
+            x: 720,
             y: 0,
           },
           kind: "action",
@@ -240,7 +365,7 @@ export const bundledAutomations: BundledEntry[] = [
             thread: "agent",
             notify: true,
             prompt:
-              "Morning brief, {{now}} (today is {{nodes.status.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Work status: {{nodes.status.output.why}} Working: {{nodes.status.output.childrenWorking}}, stuck: {{nodes.status.output.childrenStuck}}, waiting on me: {{nodes.status.output.awaitingOwner}}. Goals: {{nodes.status.output.goals}}. Read today's and yesterday's ledger and the board. Start nothing in this turn.",
+              "Morning brief, {{now}} (today is {{nodes.runs.output.localDate}}). Follow the \"Run the work loop\" skill's brief (references/brief.md). Your goals and settings are in `work-loop.md` in the shared memory folder; with no goals there, open by offering to set them. Working now: {{nodes.working.output.runsActive}} runs, {{nodes.working.output.childrenWorking}} children; stuck: {{nodes.working.output.childrenStuck}}; children started today: {{nodes.runs.output.childrenStarted}}; waiting on me: {{nodes.waiting.output.count}}. Read today's and yesterday's ledger and the board. Start nothing in this turn.",
           },
           policy: {
             retries: 0,
@@ -248,7 +373,7 @@ export const bundledAutomations: BundledEntry[] = [
             timeoutMs: 7200000,
           },
           position: {
-            x: 480,
+            x: 960,
             y: 0,
           },
           kind: "action",
@@ -258,11 +383,21 @@ export const bundledAutomations: BundledEntry[] = [
         {
           id: "e1",
           source: "when",
-          target: "status",
+          target: "working",
         },
         {
           id: "e2",
-          source: "status",
+          source: "working",
+          target: "runs",
+        },
+        {
+          id: "e3",
+          source: "runs",
+          target: "waiting",
+        },
+        {
+          id: "e4",
+          source: "waiting",
           target: "brief",
         },
       ],

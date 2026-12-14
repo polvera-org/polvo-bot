@@ -150,8 +150,9 @@ environment; every problem is reported together and the process exits with code 
    the template's self-test passed, it mounts folders and forwards ports) and destroys the
    sandboxes an earlier process of this install left (by the owner label). A server that cannot be
    used stops the start with what to check; there is no fallback to `users`.
-4. The kernel, with host contributions registered as plugin `core`: the automation step types,
-   the web tools and `work_status`.
+4. The kernel, with host contributions registered as plugin `core`: the automation step types
+   (the Work loop reads with the core read steps, #643) and the web tools `search_web` and
+   `ask_web`.
 5. The engine, with delegation and orchestration added through its extension point. Before
    orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
    kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`,
@@ -441,9 +442,10 @@ Guide: [orchestration.md](orchestration.md). Detail:
 An automation is a small graph stored as JSON: exactly one trigger, then steps. A routine is an
 automation that is switched on.
 
-- **Step types** are kernel `NodeType`s. Seven are built in (`core.schedule`, `core.manual`,
+- **Step types** are kernel `NodeType`s. Ten are built in (`core.schedule`, `core.manual`,
   `core.prompt_agent`, `core.call_tool`, `core.branch`, `core.wait_approval`,
-  `core.send_message`). A plugin adds its own, usually from a tool with `nodeFromTool`.
+  `core.send_message`, and three reads: `core.read_agent_runs`, `core.read_agents_working`,
+  `core.read_waiting_on_owner`). A plugin adds its own, usually from a tool with `nodeFromTool`.
 - **References** such as `{{find.output.items}}` pass results between steps. Nothing is evaluated
   as code.
 - **Firing** is exactly-once: one insert keyed by automation and trigger key. A missed schedule

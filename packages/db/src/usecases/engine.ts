@@ -4,7 +4,6 @@
  * the engine: it reaches these through callbacks that run inside the transaction, so a throw
  * from one rolls the transaction back.
  */
-import { ts } from "../codec.js";
 import type { SpaceRef } from "../db.js";
 import { getAgent } from "../repos/agents.js";
 import type { Agent } from "../repos/agents.js";
@@ -52,15 +51,11 @@ import {
 } from "../repos/threads.js";
 import type { DeletedChats, SegmentStart } from "../repos/threads.js";
 import { getWorkspace } from "../repos/workspaces.js";
-import { BUSY_CHILD_STATES } from "../types.js";
-import type { ChildState, SessionChanges, ThreadOrigin } from "../types.js";
+import type { SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
 import { isUniqueViolation } from "../errors.js";
 import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
-import { num } from "../repos/rows.js";
 import { inSpaceTx, onSpace } from "../scope.js";
-import { sql } from "../sql.js";
-import { countAwaitingOwner } from "./awaiting-owner.js";
 
 // ── Credentials ────────────────────────────────────────────────────────────
 
@@ -387,73 +382,6 @@ export function startSegmentWithFolders(
     // One folder, one owner: the ended segment keeps its branch name for the record, not the path.
     await updateSession(db, from.id, { checkoutPath: null });
     return moved ?? created;
-  });
-}
-
-// ── Work status ────────────────────────────────────────────────────────────
-
-/** What the `work_status` tool reads (daily loop design 2.1). Every count is space-wide. */
-export interface WorkCounts {
-  /** Runs with a slot (`running`), of any agent and origin. */
-  runsActive: number;
-  /** Runs waiting for a slot (`queued`). */
-  runsQueued: number;
-  /** Open children, chat not archived, in `queued`, `running` or `waiting`. */
-  childrenWorking: number;
-  /** Open children, chat not archived, in `failed`, `conflicts` or `stopped`. */
-  childrenStuck: number;
-  /** Children created at or after `since`, closed ones included. */
-  childrenStartedToday: number;
-  /**
-   * Open review items, approvals still pending and not past their time, pull request proposals
-   * waiting on an approval, and open pull requests the space's agents opened (a `pr_open` child, a
-   * chat's `session_work` row the work watcher still reads: of a folder the chat still has, read
-   * within a day; a published proposal, the GitHub plugin's tracked pull requests by its own
-   * account from a branch Polvo named, in a repository it still polls), drafts left out. Merged or
-   * closed from any record is final. Each thing once, a proposal's approval card with its proposal
-   * (`countAwaitingOwner`).
-   */
-  awaitingOwner: number;
-}
-
-const WORKING: readonly ChildState[] = BUSY_CHILD_STATES;
-const STUCK: readonly ChildState[] = ["failed", "conflicts", "stopped"];
-
-/**
- * The counts behind `work_status`. `since` is the local midnight the caller computed;
- * `exceptRunId` leaves out the calling run (an agent asking from its own run is not "busy" by
- * asking). A pure read.
- */
-export function readWorkCounts(
-  space: SpaceRef,
-  o: { since: Date; exceptRunId?: string | null },
-): Promise<WorkCounts> {
-  return onSpace(space, async (db) => {
-    const notMine = o.exceptRunId ? sql`AND id <> ${o.exceptRunId}` : sql``;
-    // The IN list as `runs_one_active_uq`'s WHERE has it, so SQLite can use that partial index.
-    const runs = await db.one<{ active: unknown; queued: unknown }>(sql`
-      SELECT
-        coalesce(sum(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS active,
-        coalesce(sum(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued
-      FROM runs WHERE status IN ('queued', 'running') ${notMine}`);
-    const kids = await db.one<{ working: unknown; stuck: unknown; started: unknown }>(sql`
-      SELECT
-        coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
-          AND c.state IN ${sql.in([...WORKING])} THEN 1 ELSE 0 END), 0) AS working,
-        coalesce(sum(CASE WHEN c.closed_at IS NULL AND t.archived_at IS NULL
-          AND c.state IN ${sql.in([...STUCK])} THEN 1 ELSE 0 END), 0) AS stuck,
-        coalesce(sum(CASE WHEN c.created_at >= ${ts.enc(o.since, db.kind)}
-          THEN 1 ELSE 0 END), 0) AS started
-      FROM children c LEFT JOIN threads t ON t.id = c.child_thread_id`);
-    const awaitingOwner = await countAwaitingOwner(db);
-    return {
-      runsActive: num(runs?.active ?? 0),
-      runsQueued: num(runs?.queued ?? 0),
-      childrenWorking: num(kids?.working ?? 0),
-      childrenStuck: num(kids?.stuck ?? 0),
-      childrenStartedToday: num(kids?.started ?? 0),
-      awaitingOwner,
-    };
   });
 }
 

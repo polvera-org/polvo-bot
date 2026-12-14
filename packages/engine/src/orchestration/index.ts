@@ -36,7 +36,6 @@ import {
 import type { Ctx, OrchestrationConfig, Reports } from "./service.js";
 import { spawnTools } from "./tools.js";
 import { listViews, viewOf } from "./views.js";
-import { workStatusTool } from "./work-status.js";
 import type { ChildView } from "./views.js";
 
 export interface Orchestration {
@@ -128,9 +127,6 @@ export function createOrchestration(
     hostTools: [
       ...spawnTools(ctx),
       ...mergeTools(ctx),
-      // The lead's door reads the goals through the engine's own shared-note reader, as the
-      // kernel tool does (compose.ts), so both doors answer the same.
-      workStatusTool({ readNote: (space, name) => engine.memory.sharedNote(space, name) }),
     ],
     recoverSpace: (space) => recoverSpace(ctx, space),
     spaceOpened: (space) => spaceOpened(ctx, space),
@@ -243,33 +239,3 @@ export { childrenInput, messageChildInput, spawnInput, stopChildInput } from "./
 export type { MessageChildInput, SpawnInput, StopChildInput } from "./tools.js";
 export { batchKey } from "./reports.js";
 export { childGuide, leadGuide } from "./guide.js";
-export {
-  WORK_STATUS_TOOL,
-  decideWorkStatus,
-  inHours,
-  localClock,
-  WORK_LEAD_STATES,
-  readWorkLead,
-  readWorkStatus,
-  workStatusHost,
-  workStatusInput,
-  workStatusKernelTool,
-  workStatusOutput,
-} from "./work-status.js";
-export type {
-  WorkAsker,
-  WorkLead,
-  WorkLeadState,
-  WorkStatus,
-  WorkStatusDeps,
-  WorkStatusInput,
-} from "./work-status.js";
-export {
-  WORK_GOAL_STATES,
-  WORK_GOALS_MAX,
-  WORK_GOAL_MAX_CHARS,
-  WORK_LOOP_NOTE,
-  readNoteGoals,
-  readWorkGoals,
-} from "./work-goals.js";
-export type { ReadSharedNote, WorkGoalState, WorkGoals } from "./work-goals.js";

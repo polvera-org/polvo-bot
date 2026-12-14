@@ -13,19 +13,11 @@ export const FIXTURE_FILES = {
 };
 
 /**
- * The fixtures' data. `pkgs`: { kernel, automations,
- * workStatus (the engine's work-status module), bundles, research, slack }; `root`: the repository.
+ * The fixtures' data. `pkgs`: { kernel, automations, bundles, research, slack }; `root`: the repository.
  */
 export function fixtureData(pkgs, root) {
   const { kernel, automations: autos, bundles, research, slack: slackPkg } = pkgs;
   const core = autos.createCoreNodes({ hub: {} });
-  // `work_status`, the read the Work loop and the Morning brief branch on: registered under `core`
-  // by the API (`workStatusHost`). The stub reader is never called: nothing is executed here.
-  const workStatus = pkgs.workStatus.workStatusKernelTool({
-    readNote: () => {
-      throw new Error("not called");
-    },
-  });
 
   // The Research plugin's own steps and tools (`buildContributions`, exactly what it registers per
   // space; the stub deps are never called: nothing is executed here).
@@ -78,7 +70,6 @@ export function fixtureData(pkgs, root) {
     ...researchNodes.map((n) => reg("research", n)),
   ];
   const tools = [
-    reg("core", workStatus),
     reg("slack", slackPost),
     ...researchTools.map((t) => reg("research", t)),
   ];

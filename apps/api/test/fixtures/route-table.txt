@@ -102,7 +102,6 @@ GET /api/threads/:id/messages private space -
 GET /api/threads/:id/proposals private space -
 GET /api/threads/:id/work private space -
 GET /api/threads/:id/workspace private space -
-GET /api/work-loop/goals private space -
 GET /api/workspaces private space -
 GET /api/workspaces/:id/branches private space -
 GET /api/workspaces/:id/disk/file private space -

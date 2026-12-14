@@ -354,7 +354,7 @@ describe.skipIf(!reachable)("work watcher", () => {
       broken.delete("polvo/broken");
     }
     expect((await row(id))?.remoteSha).toBe(sha("e"));
-    // Tried, never read: `seenAt` still says so, which `work_status` relies on.
+    // Tried, never read: `seenAt` still says so, which the Waiting on you count relies on.
     for (const r of [await row(bad), await getSessionWork(space, offGithub, local.id)]) {
       expect(r?.triedAt).not.toBeNull();
       expect(r?.seenAt).toBeNull();

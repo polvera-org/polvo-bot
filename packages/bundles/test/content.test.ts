@@ -204,7 +204,7 @@ describe("skills", () => {
 
 // ---- automations --------------------------------------------------------------------------------
 
-const CORE_NODES = new Set(["core.schedule", "core.manual", "core.prompt_agent", "core.call_tool", "core.branch", "core.wait_approval", "core.send_message"]);
+const CORE_NODES = new Set(["core.schedule", "core.manual", "core.prompt_agent", "core.call_tool", "core.branch", "core.wait_approval", "core.send_message", "core.read_agent_runs", "core.read_agents_working", "core.read_waiting_on_owner"]);
 const TRIGGERS = new Set(["core.schedule", "core.manual"]);
 const SCHEDULE = /^(?:daily \d{2}:\d{2}|every (?:[1-9]|1\d|2[0-4])h|(?:(?:mon|tue|wed|thu|fri|sat|sun)(?:,(?:mon|tue|wed|thu|fri|sat|sun))*) \d{2}:\d{2})$/;
 
@@ -569,13 +569,19 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
   const node = (k: string, type: string): GraphNode => auto(k).graph.nodes.find((n) => n.type === type)!;
   const skill = bundle.skills.find((s) => s.key === "core/work-loop")!;
   const file = (path: string) => skill.files?.find((f) => f.path === path)?.content ?? "";
-  // The work_status contract (engine `work-status.ts`): the only fields a graph may pass or read.
-  const STATUS_INPUT = ["dailyChildCap", "awaitingOwnerCap", "fromHour", "toHour", "requireGoals", "requireLead"];
-  const STATUS_OUTPUT = [
-    "go", "why", "localDate", "localHour", "idle", "runsActive", "runsQueued", "childrenWorking",
-    "childrenStuck", "childrenStartedToday", "childrenLeftToday", "awaitingOwner", "goals", "goalCount",
-    "lead",
-  ];
+  // The read steps' outputs (`@polvo/automations` nodes/reads.ts): the only fields a graph may read.
+  const READ_OUTPUT: Record<string, string[]> = {
+    "core.read_agents_working": ["idle", "runsActive", "runsQueued", "agents", "childrenWorking", "childrenStuck"],
+    "core.read_agent_runs": [
+      "localDate", "localHour", "started", "queued", "running", "succeeded", "failed", "cancelled", "capped",
+      "timedOut", "childrenStarted",
+    ],
+    "core.read_waiting_on_owner": ["count"],
+  };
+  const READS = Object.keys(READ_OUTPUT);
+  /** Every `{{nodes.<id>.output.<field>}}` in a text, as [step id, field]. */
+  const refs = (text: string) =>
+    [...text.matchAll(/\{\{\s*nodes\.([a-z]+)\.output\.([a-zA-Z]+)\s*\}\}/g)].map((m) => [m[1]!, m[2]!] as const);
 
   it("ships both routines, each with the main agent, the skill and the GitHub plugin", () => {
     for (const k of WORK_LOOP_ROUTINES) {
@@ -589,34 +595,50 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(auto("core/morning-brief").name).toBe("Morning brief");
   });
 
-  it("both wake the main agent in its own chat, where it may lead, after reading work_status", () => {
+  it("both read with the generic read steps and wake the main agent in its own chat, where it may lead (#643)", () => {
     for (const k of WORK_LOOP_ROUTINES) {
-      const status = node(k, "core.call_tool");
-      expect(status.config.tool, k).toBe("work_status");
-      for (const f of Object.keys(status.config.input as object)) expect(STATUS_INPUT, `${k}: ${f}`).toContain(f);
+      const g = auto(k).graph;
+      // No bespoke tool: nothing calls a tool, every read is a core read step.
+      expect(g.nodes.some((n) => n.type === "core.call_tool"), k).toBe(false);
+      expect(g.nodes.filter((n) => READS.includes(n.type)).map((n) => n.type).sort(), k).toEqual([...READS].sort());
       const ask = node(k, "core.prompt_agent");
       expect(ask.config).toMatchObject({ agentId: MAIN_AGENT_REF, thread: "agent" });
       expect(String(ask.config.prompt), k).toMatch(/"Run the work loop" skill/);
-      for (const m of String(ask.config.prompt).matchAll(/\{\{\s*nodes\.status\.output\.([a-zA-Z]+)\s*\}\}/g))
-        expect(STATUS_OUTPUT, `${k}: ${m[1]}`).toContain(m[1]);
+      // The prompt says where the goals are.
+      expect(String(ask.config.prompt), k).toContain("Your goals and settings are in `work-loop.md` in the shared memory folder");
+      // Every reference names a read step of the graph and a field it answers.
+      const texts = [String(ask.config.prompt), ...g.nodes.filter((n) => n.type === "core.branch").map((n) => String(n.config.left))];
+      for (const t of texts)
+        for (const [id, field] of refs(t)) {
+          const step = g.nodes.find((n) => n.id === id);
+          expect(step && READS.includes(step.type), `${k}: ${id}`).toBe(true);
+          expect(READ_OUTPUT[step!.type], `${k}: ${id}.${field}`).toContain(field);
+        }
       // No send_message: the answer is already in the owner's chat with the main agent.
-      expect(auto(k).graph.nodes.some((n) => n.type === "core.send_message"), k).toBe(false);
+      expect(g.nodes.some((n) => n.type === "core.send_message"), k).toBe(false);
     }
+    expect(auto("core/hourly-work-loop").version).toBe(6);
+    expect(auto("core/morning-brief").version).toBe(4);
   });
 
-  it("the loop runs hourly and asks the main agent only when work_status says go", () => {
+  it("the loop runs hourly and asks the main agent only past every branch: idle, in hours, under both caps", () => {
     const g = auto("core/hourly-work-loop").graph;
     expect(node("core/hourly-work-loop", "core.schedule").config.at).toBe("every 1h");
-    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toEqual({
-      dailyChildCap: 8, awaitingOwnerCap: 6, fromHour: 6, toHour: 22, requireGoals: true, requireLead: true,
-    });
-    const gate = node("core/hourly-work-loop", "core.branch");
-    expect(gate.config).toEqual({ left: "{{nodes.status.output.go}}", op: "eq", right: "true" });
-    const ask = node("core/hourly-work-loop", "core.prompt_agent");
-    expect(g.edges.filter((e) => e.target === ask.id)).toEqual([
-      expect.objectContaining({ source: gate.id, sourcePort: "true" }),
+    const gates = g.nodes.filter((n) => n.type === "core.branch").map((n) => [n.id, n.config]);
+    expect(gates).toEqual([
+      ["idle", { left: "{{nodes.working.output.idle}}", op: "eq", right: "true" }],
+      ["from", { left: "{{nodes.runs.output.localHour}}", op: "gt", right: "5" }],
+      ["until", { left: "{{nodes.runs.output.localHour}}", op: "lt", right: "22" }],
+      ["cap", { left: "{{nodes.runs.output.childrenStarted}}", op: "lt", right: "8" }],
+      ["owner", { left: "{{nodes.waiting.output.count}}", op: "lt", right: "6" }],
     ]);
-    expect(String(ask.config.prompt)).toMatch(/\{\{nodes\.status\.output\.childrenLeftToday\}\}/);
+    // A chain: each gate on the true port of the one before, the prompt on the last one's.
+    const ask = node("core/hourly-work-loop", "core.prompt_agent");
+    const into = (id: string) => g.edges.filter((e) => e.target === id);
+    expect(into(ask.id)).toEqual([expect.objectContaining({ source: "owner", sourcePort: "true" })]);
+    for (const [from, to] of [["idle", "from"], ["from", "until"], ["until", "cap"], ["cap", "owner"]])
+      expect(into(to!)).toEqual([expect.objectContaining({ source: from, sourcePort: "true" })]);
+    expect(g.edges.some((e) => e.sourcePort === "false")).toBe(false);
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 3_600_000 });
     // Quiet: `notify: false`, no push when a round ends well (absent would push), and a round that
     // starts nothing answers in one line.
@@ -624,19 +646,25 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(String(ask.config.prompt)).toMatch(/Answer in at most 5 lines; a round that starts nothing answers in one\.$/);
   });
 
-  it("the loop wakes no one while there are no goals, and its listing says so", () => {
-    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireGoals: true });
+  it("the loop's prompt states the limits its branches hold, and its listing says where to change them", () => {
+    const prompt = String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt);
+    expect(prompt).toContain(
+      "it wakes you only from 06:00 to 22:00, when nobody is working, while fewer than 8 children started today and fewer than 6 things wait on the owner.",
+    );
+    expect(prompt).toContain("Children started today: {{nodes.runs.output.childrenStarted}} of 8;");
+    expect(prompt).toContain("with no goals there, start nothing and answer in one line.");
     const whenOn = catalog.listing("core/hourly-work-loop")!.whenOn;
-    expect(whenOn).toMatch(/until your main agent can lead and you set goals with it, it checks quietly each hour and wakes no one/);
+    expect(whenOn).toMatch(/between 06:00 and 22:00 \(your space's time zone\), fewer than 8 children started today and fewer than 6 things wait on you/);
+    expect(whenOn).toMatch(/The limits are its branch steps, where you can read and change them; if you change one, change the same number in its prompt too\./);
+    expect(whenOn).toMatch(/until you set goals with your main agent, a round it wakes starts nothing and answers in one line/);
     expect(whenOn).not.toMatch(/work-loop\.md note in shared memory naming the board/);
   });
 
-  it("the loop wakes no one while the main agent can't lead, and the skill says so once", () => {
-    expect(node("core/hourly-work-loop", "core.call_tool").config.input).toMatchObject({ requireLead: true });
-    expect(String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt)).toContain(
-      "requireGoals true, requireLead true;",
-    );
-    expect(skill.body).toMatch(/No `work_status`, `children` or `spawn` among your tools: Can lead is off for you\. Say so once/);
+  it("the skill keeps to the prompt's limits, re-checks children before it claims, and says once when it can't lead", () => {
+    expect(skill.body).not.toMatch(/work_status/);
+    expect(skill.body).toMatch(/No `children` or `spawn` among your tools: Can lead is off for you\. Say so once/);
+    expect(section(6)).toMatch(/its prompt states them: the hours, the children a day, what may wait on the owner\. Keep to them\./);
+    expect(section(6)).toMatch(/Just before the first claim, call `children` again/);
   });
 
   it("the brief runs daily at 08:00, whatever work is in flight, and starts nothing", () => {
@@ -647,8 +675,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     expect(ask.policy).toEqual({ retries: 0, onFailure: "stop", timeoutMs: 7_200_000 });
     // The brief still pushes when it is ready, and reads the goals without gating on them.
     expect(ask.config.notify).toBe(true);
-    expect(String(ask.config.prompt)).toContain("Goals: {{nodes.status.output.goals}}.");
-    expect(node("core/morning-brief", "core.call_tool").config.input).toEqual({});
+    expect(String(ask.config.prompt)).toContain("with no goals there, open by offering to set them.");
     expect(catalog.listing("core/morning-brief")!.whenOn).toMatch(/With no goals set yet, it opens by offering to set them with you\./);
   });
 
@@ -658,7 +685,7 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     const noGoals = skill.body.slice(skill.body.indexOf("## No goals"), skill.body.indexOf("## Trust"));
     expect(skill.body.indexOf("## Goals")).toBeLessThan(skill.body.indexOf("## No goals"));
     expect(noGoals).toMatch(/`work-loop\.md` is missing from the shared memory folder/);
-    // The same rule as `readWorkGoals` in the engine: when in doubt, the goals are set.
+    // When in doubt, the goals are set: a false "none" quietly stops the owner's loop.
     expect(noGoals).toMatch(/as a heading, a bullet or a bold line/);
     expect(noGoals).toMatch(/Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals/);
     expect(noGoals).toMatch(/when no such list has an item/);
@@ -786,7 +813,6 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
 
   it("the skill claims before it spawns, caps attempts at two, and never merges", () => {
     const b = skill.body;
-    expect(b).toMatch(/`work_status`/);
     expect(b).toMatch(/`spawn`/);
     expect(b).toMatch(/`children`/);
     expect(b).toMatch(/Status to In progress, then `spawn`/);
@@ -881,23 +907,11 @@ describe("the daily work loop (the main agent keeps the GitHub board moving)", (
     for (const t of [section(6), file("references/brief.md")]) expect(t).toMatch(/no free slot: N children wait on you/);
   });
 
-  it("the loop's listing says to keep the gate's numbers in the prompt in step", () => {
-    expect(catalog.listing("core/hourly-work-loop")!.whenOn).toMatch(/change the same numbers in the prompt/);
-  });
-
   it("never closes an issue, removes a board item or deletes a branch", () => {
     const never = skill.body.slice(skill.body.indexOf("## Never"));
     expect(never).toMatch(/Never close an issue, by any means/);
     expect(never).toMatch(/Never delete or archive a board item/);
     expect(never).toMatch(/Never delete a branch/);
-  });
-
-  it("the loop's prompt names the gate's inputs, so the lead re-checks with the same ones", () => {
-    const input = node("core/hourly-work-loop", "core.call_tool").config.input as Record<string, number>;
-    const prompt = String(node("core/hourly-work-loop", "core.prompt_agent").config.prompt);
-    for (const [k, v] of Object.entries(input)) expect(prompt, k).toContain(`${k} ${v}`);
-    expect(prompt).toMatch(/call `work_status` again with these inputs/);
-    expect(section(6)).toMatch(/`work_status` again with the inputs the routine named/);
   });
 
   it("ships the generic standing orders every child gets with its task", () => {

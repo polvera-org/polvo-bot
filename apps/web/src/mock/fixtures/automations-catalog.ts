@@ -583,6 +583,323 @@ export const fullEditorCatalog: EditorCatalog = {
       mayAskApproval: true,
     },
     {
+      type: "core.read_agent_runs",
+      kind: "action",
+      pluginId: "core",
+      pluginName: "polvo",
+      label: "Agent runs today",
+      description:
+        "Counts the agent runs started today in the space's time zone, by state, and the child chats leads started. Also gives today's date and the hour.",
+      category: "logic",
+      ports: ["out"],
+      policy: {
+        retries: 0,
+        backoffMs: 5000,
+        timeoutMs: 120000,
+        onFailure: "stop",
+      },
+      configSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+      outputSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {
+          localDate: {
+            type: "string",
+            description: "Today in the space's time zone, as YYYY-MM-DD.",
+          },
+          localHour: {
+            type: "integer",
+            minimum: 0,
+            maximum: 23,
+            description: "The hour now in the space's time zone, 0 to 23.",
+          },
+          started: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Agent runs started today, whatever their state.",
+          },
+          queued: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, waiting for a slot.",
+          },
+          running: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, running now.",
+          },
+          succeeded: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, finished well.",
+          },
+          failed: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, failed.",
+          },
+          cancelled: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, stopped by someone.",
+          },
+          capped: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, stopped by a spending or turn limit.",
+          },
+          timedOut: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Of those, stopped for taking too long.",
+          },
+          childrenStarted: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Child chats leads started today, closed ones included.",
+          },
+        },
+        required: [
+          "localDate",
+          "localHour",
+          "started",
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "capped",
+          "timedOut",
+          "childrenStarted",
+        ],
+        additionalProperties: false,
+      },
+      outputs: [
+        {
+          path: "localDate",
+          type: "string",
+          description: "Today in the space's time zone, as YYYY-MM-DD.",
+        },
+        {
+          path: "localHour",
+          type: "integer",
+          description: "The hour now in the space's time zone, 0 to 23.",
+        },
+        {
+          path: "started",
+          type: "integer",
+          description: "Agent runs started today, whatever their state.",
+        },
+        {
+          path: "queued",
+          type: "integer",
+          description: "Of those, waiting for a slot.",
+        },
+        {
+          path: "running",
+          type: "integer",
+          description: "Of those, running now.",
+        },
+        {
+          path: "succeeded",
+          type: "integer",
+          description: "Of those, finished well.",
+        },
+        {
+          path: "failed",
+          type: "integer",
+          description: "Of those, failed.",
+        },
+        {
+          path: "cancelled",
+          type: "integer",
+          description: "Of those, stopped by someone.",
+        },
+        {
+          path: "capped",
+          type: "integer",
+          description: "Of those, stopped by a spending or turn limit.",
+        },
+        {
+          path: "timedOut",
+          type: "integer",
+          description: "Of those, stopped for taking too long.",
+        },
+        {
+          path: "childrenStarted",
+          type: "integer",
+          description: "Child chats leads started today, closed ones included.",
+        },
+      ],
+      mayAskApproval: false,
+    },
+    {
+      type: "core.read_agents_working",
+      kind: "action",
+      pluginId: "core",
+      pluginName: "polvo",
+      label: "Agents working now",
+      description:
+        "Says who is working now: agent runs going or waiting for a slot, and child chats at work or stuck.",
+      category: "logic",
+      ports: ["out"],
+      policy: {
+        retries: 0,
+        backoffMs: 5000,
+        timeoutMs: 120000,
+        onFailure: "stop",
+      },
+      configSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+      outputSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {
+          idle: {
+            type: "boolean",
+            description:
+              "True when no run is running or waiting for a slot and no child is working.",
+          },
+          runsActive: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Agent runs running now.",
+          },
+          runsQueued: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Agent runs waiting for a slot.",
+          },
+          agents: {
+            type: "array",
+            items: {
+              type: "string",
+            },
+            description: "The names of the agents with a run going or waiting.",
+          },
+          childrenWorking: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Open child chats at work: queued, running or waiting.",
+          },
+          childrenStuck: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "Open child chats that failed, are in conflict or were stopped.",
+          },
+        },
+        required: [
+          "idle",
+          "runsActive",
+          "runsQueued",
+          "agents",
+          "childrenWorking",
+          "childrenStuck",
+        ],
+        additionalProperties: false,
+      },
+      outputs: [
+        {
+          path: "idle",
+          type: "boolean",
+          description: "True when no run is running or waiting for a slot and no child is working.",
+        },
+        {
+          path: "runsActive",
+          type: "integer",
+          description: "Agent runs running now.",
+        },
+        {
+          path: "runsQueued",
+          type: "integer",
+          description: "Agent runs waiting for a slot.",
+        },
+        {
+          path: "agents",
+          type: "array",
+          description: "The names of the agents with a run going or waiting.",
+        },
+        {
+          path: "childrenWorking",
+          type: "integer",
+          description: "Open child chats at work: queued, running or waiting.",
+        },
+        {
+          path: "childrenStuck",
+          type: "integer",
+          description: "Open child chats that failed, are in conflict or were stopped.",
+        },
+      ],
+      mayAskApproval: false,
+    },
+    {
+      type: "core.read_waiting_on_owner",
+      kind: "action",
+      pluginId: "core",
+      pluginName: "polvo",
+      label: "Waiting on you",
+      description:
+        "Counts what waits on you: open review items, approvals, proposals to decide and open pull requests your agents opened (drafts left out).",
+      category: "logic",
+      ports: ["out"],
+      policy: {
+        retries: 0,
+        backoffMs: 5000,
+        timeoutMs: 120000,
+        onFailure: "stop",
+      },
+      configSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+      outputSchema: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {
+          count: {
+            type: "integer",
+            minimum: 0,
+            maximum: 9007199254740991,
+            description: "How many things wait on you, each once.",
+          },
+        },
+        required: ["count"],
+        additionalProperties: false,
+      },
+      outputs: [
+        {
+          path: "count",
+          type: "integer",
+          description: "How many things wait on you, each once.",
+        },
+      ],
+      mayAskApproval: false,
+    },
+    {
       type: "core.send_message",
       kind: "action",
       pluginId: "core",
@@ -2221,199 +2538,6 @@ export const fullEditorCatalog: EditorCatalog = {
           path: "externalId",
           type: "string",
           description: "The Slack message id.",
-        },
-      ],
-    },
-    {
-      name: "work_status",
-      title: "Work status",
-      description:
-        "Says whether to start a new batch of work now: go is true when nothing runs or waits for a slot and no child is working, it is inside the active hours, today's child cap is not reached and less than the cap waits on the owner. why says the first reason in one sentence. goals says whether work-loop.md in shared memory holds goals (set, missing, empty, placeholder, unreadable); with requireGoals true, go is false until it is set. With requireLead true, go is false while the agent to wake cannot lead (lead says which). Counts are space-wide; your own run is not counted. Reads only.",
-      effect: "read",
-      pluginId: "core",
-      needsApproval: false,
-      paid: false,
-      inputSchema: {
-        $schema: "https://json-schema.org/draft/2020-12/schema",
-        type: "object",
-        properties: {
-          dailyChildCap: {
-            default: 8,
-            description: "Children that may start per local day, space-wide. Default 8.",
-            type: "integer",
-            minimum: 0,
-            maximum: 50,
-          },
-          awaitingOwnerCap: {
-            default: 6,
-            description:
-              "No new work while this many things wait on the owner (review items, approvals, pull request proposals, open pull requests agents opened). Default 6.",
-            type: "integer",
-            minimum: 0,
-            maximum: 100,
-          },
-          fromHour: {
-            default: 6,
-            description:
-              "First hour new work may start, in the space's time zone (inclusive). Default 6.",
-            type: "integer",
-            minimum: 0,
-            maximum: 23,
-          },
-          toHour: {
-            default: 22,
-            description:
-              "Hour new work stops starting, in the space's time zone (exclusive). Default 22. Below fromHour, the hours run past midnight.",
-            type: "integer",
-            minimum: 1,
-            maximum: 24,
-          },
-          requireGoals: {
-            default: false,
-            description:
-              "When true, go is false until work-loop.md in shared memory holds goals. Default false.",
-            type: "boolean",
-          },
-          requireLead: {
-            default: false,
-            description:
-              "When true, go is false while the agent to wake cannot lead (Can lead is off, or it is gone): the agent of the routine's prompt step, or you. Default false.",
-            type: "boolean",
-          },
-        },
-        additionalProperties: false,
-      },
-      outputSchema: {
-        $schema: "https://json-schema.org/draft/2020-12/schema",
-        type: "object",
-        properties: {
-          go: {
-            type: "boolean",
-          },
-          why: {
-            type: "string",
-          },
-          localDate: {
-            type: "string",
-          },
-          localHour: {
-            type: "number",
-          },
-          idle: {
-            type: "boolean",
-          },
-          runsActive: {
-            type: "number",
-          },
-          runsQueued: {
-            type: "number",
-          },
-          childrenWorking: {
-            type: "number",
-          },
-          childrenStuck: {
-            type: "number",
-          },
-          childrenStartedToday: {
-            type: "number",
-          },
-          childrenLeftToday: {
-            type: "number",
-          },
-          awaitingOwner: {
-            type: "number",
-          },
-          goals: {
-            type: "string",
-            enum: ["set", "missing", "empty", "placeholder", "unreadable"],
-          },
-          goalCount: {
-            type: "number",
-          },
-          lead: {
-            type: "string",
-            enum: ["unchecked", "can_lead", "cannot_lead", "missing"],
-          },
-        },
-        required: [
-          "go",
-          "why",
-          "localDate",
-          "localHour",
-          "idle",
-          "runsActive",
-          "runsQueued",
-          "childrenWorking",
-          "childrenStuck",
-          "childrenStartedToday",
-          "childrenLeftToday",
-          "awaitingOwner",
-          "goals",
-          "goalCount",
-          "lead",
-        ],
-        additionalProperties: false,
-      },
-      outputs: [
-        {
-          path: "go",
-          type: "boolean",
-        },
-        {
-          path: "why",
-          type: "string",
-        },
-        {
-          path: "localDate",
-          type: "string",
-        },
-        {
-          path: "localHour",
-          type: "number",
-        },
-        {
-          path: "idle",
-          type: "boolean",
-        },
-        {
-          path: "runsActive",
-          type: "number",
-        },
-        {
-          path: "runsQueued",
-          type: "number",
-        },
-        {
-          path: "childrenWorking",
-          type: "number",
-        },
-        {
-          path: "childrenStuck",
-          type: "number",
-        },
-        {
-          path: "childrenStartedToday",
-          type: "number",
-        },
-        {
-          path: "childrenLeftToday",
-          type: "number",
-        },
-        {
-          path: "awaitingOwner",
-          type: "number",
-        },
-        {
-          path: "goals",
-          type: "string",
-        },
-        {
-          path: "goalCount",
-          type: "number",
-        },
-        {
-          path: "lead",
-          type: "string",
         },
       ],
     },

@@ -39,8 +39,7 @@
         "$TURBO_ROOT$/deploy/workspace/compose.yaml",
         "$TURBO_ROOT$/deploy/workspace/compose.sandcrab.yaml",
         "$TURBO_ROOT$/deploy/workspace/compose.dev.yaml",
-        "$TURBO_ROOT$/deploy/workspace/env.example",
-        "$TURBO_ROOT$/packages/bundles/content/skills/work-loop/references/settings-template.md"
+        "$TURBO_ROOT$/deploy/workspace/env.example"
       ],
       "env": ["TEST_DATABASE_URL", "POLVO_TEST_DATABASE_URL", "POLVO_TEST_DB", "POLVO_REQUIRE_TEST_DB", "POLVO_RUN_SLOT", "POLVO_PORT_BASE"],
       "outputs": [".vitest/**"]
@@ -62,7 +61,6 @@
         "@polvo/bundles#build",
         "@polvo/automations#transit",
         "@polvo/kernel#transit",
-        "@polvo/engine#transit",
         "@polvo/plugin-research#transit",
         "@polvo/plugin-slack#transit"
       ],

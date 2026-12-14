@@ -9,9 +9,9 @@
 // (`listDueSessionWork`, least recently tried first, at most `batch` per space per round). A read
 // that writes nothing (nothing to read, an error) still stamps the row's `triedAt`, so a row that
 // keeps failing goes to the back and never fills the batch; `seenAt` stays its last good read,
-// which `work_status` uses: a row not read for a day does not count as an open pull request. A
-// space backs off after GitHub's rate limit. The same rounds remove `run_egress` rows older than
-// 30 days, once an hour per space.
+// which the Waiting on you count uses: a row not read for a day does not count as an open pull
+// request. A space backs off after GitHub's rate limit. The same rounds remove `run_egress` rows
+// older than 30 days, once an hour per space.
 //
 // A pull request is the chat's only when its head commit is in the chat's adopted history and its
 // author is the bot's account (design 8.4, step 3). Then `sessions.pr_url` /

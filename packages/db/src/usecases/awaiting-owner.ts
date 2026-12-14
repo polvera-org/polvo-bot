@@ -1,6 +1,6 @@
-// What waits on the owner, for `work_status` (issue 221): open review items, approvals still
-// pending, pull request proposals waiting on an approval, and every open pull request the space's
-// agents opened, each counted once however many records hold it.
+// What waits on the owner, for the automations' "Waiting on you" step (issues 221, 643): open
+// review items, approvals still pending, pull request proposals waiting on an approval, and every
+// open pull request the space's agents opened, each counted once however many records hold it.
 //
 // A pull request is known from up to four records, none of them complete alone: a child in
 // `pr_open` (its link), the work watcher's row of a chat folder (`session_work`, which drops the
