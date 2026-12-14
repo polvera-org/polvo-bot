@@ -135,6 +135,13 @@ export type {
   RestoreMemoryInput,
 } from "./memory-merge.js";
 
+export {
+  TREE_LIST_MAX_ENTRIES,
+  TREE_PATH_MAX,
+  TREE_SNIFF_BYTES,
+} from "./tree.js";
+export type { BlobKind, BlobRead, TreeEntry, TreeEntryKind, TreeListing } from "./tree.js";
+
 export { CheckoutLocks, KeyedMutex } from "./locks.js";
 export type { LeaseOption, Release } from "./locks.js";
 

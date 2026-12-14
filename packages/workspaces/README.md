@@ -141,6 +141,31 @@ the harness user): after a host commit its entries carry no stat data and `read-
 every such file changed. Like `read-tree -u`, the refresh may run a clean filter the agent
 configured in its own `.git/config`, as the harness user only.
 
+### Folder trees (`tree.ts`)
+
+Read-only, for the Folders tab: a folder's files at one commit of its host-owned mirror, read with
+git plumbing only. No path of the owner's folder or of a checkout is opened.
+
+| Function | What it does |
+| --- | --- |
+| `listTree({ mirrorPath, rev, path, max? })` | Entries of directory `path` (`""` is the root) at `rev` (a full sha or a branch name): `{ sha, path, entries, total, truncated }`. Each entry is `{ name, path, kind: "folder" \| "file" \| "link" \| "submodule", bytes, sensitive }`; `bytes` is for files and links only; `sensitive` is `isHidden(path)`. Folders first, then by name in code-point order; at most `max` (default 500, `TREE_LIST_MAX_ENTRIES`), `total` counts all. Throws `notfound`, or `refused` with message `not_a_folder`. |
+| `readBlob({ mirrorPath, rev, path, maxBytes, sniffBytes? })` | One file at `rev`: `{ kind, bytes, sha, data? }`. `kind`: `link`, `submodule`, `hidden` (sensitive path) and `too_large` (over `maxBytes`) are answered from the tree listing and the blob is never read. Otherwise `data` holds the bytes and `kind` is `binary` when a NUL is in the first `sniffBytes` (default 8 KiB), else `text`; the caller sniffs an image from a `binary`. Throws `notfound`, or `refused` with message `not_a_file`. |
+
+Safety notes:
+
+- `rev` is a 40 or 64 hex sha or a branch name that passes `isBranchName` (never option-like); it
+  is resolved once to a commit sha (`refs/heads/<branch>` for a name), and every later read uses
+  that sha. Anything else is `confinement`.
+- A path is parsed by one function in `tree.ts`: at most 4096 characters, no NUL, backslash,
+  leading `/` or `-`, and no empty, `.` or `..` segment (so no trailing `/` either), else
+  `confinement`. Dot-names are tracked repository content and are allowed. The path only ever
+  reaches git as `<sha>:<path>`.
+- The mirror goes through `mirrorOf` (a real directory inside the data directory, never a link)
+  and git through `hostGit` (hardened env). Symlinks and submodules are tree entries that are
+  never followed or read, and a path that passes through one is `notfound`.
+- Size is known from the listing before any read; a blob is read by the object id the listing
+  gave, with git's output capped at size + 1. Sensitive paths are listed and never read.
+
 ### Memory (6.4) and attachments (6.7)
 
 | Function | What it does |

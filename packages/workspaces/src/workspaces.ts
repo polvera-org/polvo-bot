@@ -27,6 +27,7 @@ import { createRangeOps } from "./ranges.js";
 import { createRemoteOps } from "./remotes.js";
 import { createSnapshotOps } from "./snapshot.js";
 import { createSyncOps } from "./sync.js";
+import { createTreeOps } from "./tree.js";
 import type { WorkspacesOptions } from "./types.js";
 
 export type {
@@ -141,6 +142,10 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     // -- folder guards: a run that must change nothing (guard.ts) --
 
     ...createGuardOps(core, snap),
+
+    // -- folder trees: read a mirror's files at a commit (tree.ts) --
+
+    ...createTreeOps(core),
 
     // -- agent memory (6.4) --
 
