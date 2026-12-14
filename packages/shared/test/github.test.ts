@@ -13,9 +13,7 @@ import {
   GITHUB_FINDING_CATEGORIES,
   githubFindingsSchema,
   githubFixBranch,
-  githubFixCheckoutBranch,
   githubFixNodeConfig,
-  githubSyncBranch,
   GITHUB_FIX_BRANCH_RE,
   githubFullName,
   githubPullRequestPayload,
@@ -78,19 +76,14 @@ describe("github names", () => {
     expect(githubFullName.safeParse("a/b/c").success).toBe(false);
   });
 
-  it("the fix branch is polvo/ on GitHub and agent/ in the checkout; both, and the old name, are polvo's", () => {
+  it("the fix branch is polvo/ on GitHub; it, and the old agent/ name, are polvo's", () => {
     const b = githubFixBranch(42, SHA.toUpperCase());
     expect(b).toBe("polvo/fix-42-0123456789ab");
     expect(/^polvo\/[a-z0-9]+(-[a-z0-9]+)*$/.test(b)).toBe(true);
-    const local = githubFixCheckoutBranch(42, SHA.toUpperCase());
-    expect(local).toBe("agent/fix-42-0123456789ab");
-    // The local branch passes the workspace guard's shape.
-    expect(/^agent\/[a-z0-9]+(-[a-z0-9]+)*$/.test(local)).toBe(true);
     // Fix PRs opened before the rename (`agent/fix-…`) are still recognised as polvo's own.
-    for (const name of [b, local]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
-    // A base sync's merge branch into a held head (#414) is polvo's own too.
-    expect(githubSyncBranch(414)).toBe("polvo/sync_414");
-    expect(GITHUB_FIX_BRANCH_RE.test(githubSyncBranch(414))).toBe(true);
+    for (const name of [b, "agent/fix-42-0123456789ab"]) expect(GITHUB_FIX_BRANCH_RE.test(name)).toBe(true);
+    // A base sync's merge branch into a held head (#414), opened before #623, is polvo's own too.
+    expect(GITHUB_FIX_BRANCH_RE.test("polvo/sync_414")).toBe(true);
     // A chat or proposal titled "Sync" (or "Sync 2") publishes `polvo/sync`, then `polvo/sync-2`…:
     // those are a person's pull requests, reviewed and fixed like any other.
     for (const name of [

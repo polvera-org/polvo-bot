@@ -8,6 +8,9 @@ import { githubChecksMode, githubLandFixes } from "./nodes.js";
 import { GITHUB_BUNDLE_KEYS, type GithubAutomationParams, type GithubPreset } from "./bundled.js";
 
 // --- repos ---------------------------------------------------------------------------------------
+// The per-repo switches installed the bundled automations, which went in #623. The API no longer
+// serves the settings and the patch (GET /repos reports every switch off); the web's GitHub screen
+// and its mock still read these types until #622 removes the switches.
 
 /** The fix select on the GitHub screen: Off, Small things, Everything it can. */
 export const GITHUB_FIX_MODES = ["off", "small", "all"] as const;
