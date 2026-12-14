@@ -14,11 +14,18 @@ export const rootKey = (workspaceId: string) => workspaceId;
 export const folderKey = (workspaceId: string, path: string) =>
   path === "" ? workspaceId : `${workspaceId}:${path}`;
 
-export function loadOpen(spaceId: string | null): Set<string> {
-  if (!spaceId) return new Set();
+/** Where a tree keeps its open rows, and which are open before anything is saved. */
+export interface TreeStateOptions {
+  storageKey?: (spaceId: string) => string;
+  initial?: readonly string[];
+}
+
+export function loadOpen(spaceId: string | null, o: TreeStateOptions = {}): Set<string> {
+  const first = () => new Set(o.initial ?? []);
+  if (!spaceId) return first();
   try {
-    const raw = window.localStorage.getItem(treeStorageKey(spaceId));
-    if (raw === null) return new Set();
+    const raw = window.localStorage.getItem((o.storageKey ?? treeStorageKey)(spaceId));
+    if (raw === null) return first();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
     return new Set(parsed.filter((v): v is string => typeof v === "string").slice(0, OPEN_CAP));
@@ -27,11 +34,15 @@ export function loadOpen(spaceId: string | null): Set<string> {
   }
 }
 
-export function saveOpen(spaceId: string | null, open: ReadonlySet<string>): void {
+export function saveOpen(
+  spaceId: string | null,
+  open: ReadonlySet<string>,
+  o: TreeStateOptions = {},
+): void {
   if (!spaceId) return;
   try {
     window.localStorage.setItem(
-      treeStorageKey(spaceId),
+      (o.storageKey ?? treeStorageKey)(spaceId),
       JSON.stringify([...open].slice(-OPEN_CAP)),
     );
   } catch {
@@ -63,24 +74,29 @@ interface Held {
 }
 
 /** The open rows of the space, kept in localStorage. Follows the active space. */
-export function useTreeState(spaceId: string | null): TreeState {
-  const [held, setHeld] = useState<Held>(() => ({ spaceId, open: loadOpen(spaceId) }));
+export function useTreeState(spaceId: string | null, options: TreeStateOptions = {}): TreeState {
+  // the options are fixed for a tree's life: read once, kept in a ref-like state
+  const [opts] = useState(options);
+  const [held, setHeld] = useState<Held>(() => ({ spaceId, open: loadOpen(spaceId, opts) }));
   // another space: read its rows (state adjusted while rendering, not in an effect)
   let current = held;
   if (held.spaceId !== spaceId) {
-    current = { spaceId, open: loadOpen(spaceId) };
+    current = { spaceId, open: loadOpen(spaceId, opts) };
     setHeld(current);
   }
   const open = current.open;
 
-  const commit = useCallback((fn: (prev: ReadonlySet<string>) => ReadonlySet<string> | null) => {
-    setHeld((prev) => {
-      const next = fn(prev.open);
-      if (!next) return prev;
-      saveOpen(prev.spaceId, next);
-      return { spaceId: prev.spaceId, open: next };
-    });
-  }, []);
+  const commit = useCallback(
+    (fn: (prev: ReadonlySet<string>) => ReadonlySet<string> | null) => {
+      setHeld((prev) => {
+        const next = fn(prev.open);
+        if (!next) return prev;
+        saveOpen(prev.spaceId, next, opts);
+        return { spaceId: prev.spaceId, open: next };
+      });
+    },
+    [opts],
+  );
   const toggle = useCallback(
     (key: string) =>
       commit((prev) => {

@@ -5,7 +5,7 @@ import { PlanetIcon } from "@phosphor-icons/react/dist/csr/Planet";
 import type { FolderEntryDto, SpaceFilesRoot, SpaceFilesTreeDto } from "@polvo/shared";
 import { Icon, TreeView, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { SPACE_FILES_STALE_MS, getSpaceTree, useSpaceRoots } from "../../api/spaceFiles";
@@ -14,42 +14,15 @@ import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { SpaceRootMedia, rootWords } from "./SpaceRootLabel";
 import { parseSpaceFileUrl, spaceFileUrl } from "./spaceUrls";
+import { ancestorsOf, useTreeState } from "./treeState";
 
 import "./space-root.css";
 
 /** The tree row of the space itself; a path can never be this. */
 const ROOT_ID = "~root";
-const OPEN_CAP = 500;
 const storageKey = (spaceId: string) => `polvo.spaceRoot.v1.${spaceId}`;
-
-/** The open rows, from localStorage. Absent: first visit, the space row open. Bad JSON: none open. */
-function loadOpen(spaceId: string | null): Set<string> {
-  if (!spaceId) return new Set([ROOT_ID]);
-  try {
-    const raw = window.localStorage.getItem(storageKey(spaceId));
-    if (raw === null) return new Set([ROOT_ID]);
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((v): v is string => typeof v === "string").slice(0, OPEN_CAP));
-  } catch {
-    return new Set();
-  }
-}
-
-function saveOpen(spaceId: string | null, open: Set<string>): void {
-  if (!spaceId) return;
-  try {
-    window.localStorage.setItem(storageKey(spaceId), JSON.stringify([...open].slice(0, OPEN_CAP)));
-  } catch {
-    /* best effort */
-  }
-}
-
-/** `a/b/c.md` → `["a", "a/b"]`. */
-const ancestorsOf = (path: string): string[] => {
-  const parts = path.split("/");
-  return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
-};
+/** First visit: the space's own row is open. Bad JSON: none open. */
+const TREE_OPTIONS = { storageKey, initial: [ROOT_ID] };
 
 const fileIcon = (name: string) => (
   <Icon icon={/\.(md|mdx|txt)$/i.test(name) ? FileTextIcon : FileIcon} />
@@ -58,7 +31,7 @@ const fileIcon = (name: string) => (
 interface BuildInput {
   /** The active space's name: the label of the first row. */
   spaceName: string;
-  open: Set<string>;
+  open: ReadonlySet<string>;
   arrived: string | null;
   roots: { isPending: boolean; isError: boolean; list: SpaceFilesRoot[] };
   treeOf: Map<string, UseQueryResult<SpaceFilesTreeDto>>;
@@ -173,38 +146,13 @@ export function SpaceRootTree() {
   const arrived = parseSpaceFileUrl(pathname);
   const roots = useSpaceRoots();
 
-  const [open, setOpen] = useState<Set<string>>(() => loadOpen(spaceId));
-  const loadedFor = useRef(spaceId);
+  const { open, toggle, reveal } = useTreeState(spaceId, TREE_OPTIONS);
+
+  // arrival at a space file URL opens the row's ancestors
+  const arrivedKeys = useMemo(() => (arrived ? [ROOT_ID, ...ancestorsOf(arrived)] : []), [arrived]);
   useEffect(() => {
-    if (loadedFor.current === spaceId) return;
-    loadedFor.current = spaceId;
-    setOpen(loadOpen(spaceId));
-  }, [spaceId]);
-
-  const update = useCallback(
-    (fn: (prev: Set<string>) => Set<string>) => {
-      setOpen((prev) => {
-        const next = fn(prev);
-        saveOpen(spaceId, next);
-        return next;
-      });
-    },
-    [spaceId],
-  );
-
-  // arrival at a space file URL opens the row's ancestors (state adjusted while rendering)
-  const [seen, setSeen] = useState<string | null>(null);
-  if (arrived !== seen) {
-    setSeen(arrived);
-    if (arrived) {
-      const need = [ROOT_ID, ...ancestorsOf(arrived)];
-      if (!need.every((p) => open.has(p))) {
-        const next = new Set([...open, ...need]);
-        setOpen(next);
-        saveOpen(spaceId, next);
-      }
-    }
-  }
+    if (arrivedKeys.length > 0) reveal(arrivedKeys);
+  }, [arrivedKeys, reveal]);
 
   const rootList: SpaceFilesRoot[] = roots.data?.roots ?? [];
   const rootOpen = open.has(ROOT_ID);
@@ -222,7 +170,7 @@ export function SpaceRootTree() {
       staleTime: SPACE_FILES_STALE_MS,
     })),
   });
-  const treeOf = new Map(openPaths.map((p, i) => [p, trees[i]!]));
+  const treeOf = useMemo(() => new Map(openPaths.map((p, i) => [p, trees[i]!])), [openPaths, trees]);
 
   const items = useMemo(
     () =>
@@ -233,18 +181,10 @@ export function SpaceRootTree() {
         roots: { isPending: roots.isPending, isError: roots.isError, list: rootList },
         treeOf,
       }),
-    // treeOf is rebuilt every render from `trees`
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, trees],
+    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf],
   );
 
-  const onToggle = (id: string) =>
-    update((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const onToggle = toggle;
 
   const onActivate = (id: string) => {
     if (id === "~retry:roots") {
