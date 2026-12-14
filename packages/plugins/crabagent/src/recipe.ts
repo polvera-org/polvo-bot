@@ -86,7 +86,7 @@ export function crabagentRecipe(
     // A ~12 MB static binary, plus its ~5 MB archive while it is unpacked.
     sizeMb: 40,
     // clap names the program by how it was started (Sandcrab's `entry.rs`): run as `crabagent`,
-    // `--version` prints `crabagent 0.4.1` (read in the v0.4.1 source, 2026-12-13).
+    // `--version` prints `crabagent 0.4.2` (read in the v0.4.2 source, 2026-12-13).
     versionMatches: (out) => out.trim() === `crabagent ${v}`,
     async fetch(dir, step) {
       const tgz = path.join(step.work, "crabagent.tar.gz");

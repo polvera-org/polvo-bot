@@ -7,6 +7,6 @@
 # x86_64 Linux only: the sandboxed path is refused on Linux arm64 for now, which runs `users`
 # isolation instead. To change the pin, read the new release, hash the archive yourself and check
 # it against the release's SHA256SUMS, then change all three lines in one reviewed commit.
-SANDCRAB_VERSION=0.4.1
-SANDCRAB_ARCHIVE=sandcrab-0.4.1-x86_64-unknown-linux-gnu.tar.gz
-SANDCRAB_SHA256=407d445256368149d2ce463f84b4c645b2b4877c204ba0e7cb4c8af3602302d9
+SANDCRAB_VERSION=0.4.2
+SANDCRAB_ARCHIVE=sandcrab-0.4.2-x86_64-unknown-linux-gnu.tar.gz
+SANDCRAB_SHA256=1dc05899bbd8bf1ecba8c6815434ba6a3af1e07afab40f75b25d66fffc57a522
