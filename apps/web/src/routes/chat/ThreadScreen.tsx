@@ -67,6 +67,7 @@ import { useCallWriteUp, useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
 import { RoutineMark } from "../../components/RoutineMark";
 import { lookOf, UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
+import { useGoBack } from "../../lib/back";
 import { skillTitle } from "../../lib/skills";
 import { useIsPhone } from "../../lib/viewport";
 import { usePageVisible } from "../../lib/visible";
@@ -85,6 +86,7 @@ import { MIC_ON_CALL, VOICE_PLUGIN_PATH } from "./dictation";
 import { Conversation } from "./Conversation";
 import { ChatEnvContext, type ChatEnv } from "./env";
 import { buildTimeline, scrollIds, type Row } from "./history";
+import { parentOfThread } from "./parent";
 import { activityOf, isRunning, pendingApproval, type RunView } from "./run";
 import {
   ApprovalSheet,
@@ -350,8 +352,12 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
     [agent, thread?.title],
   );
   // A child chat: the lead's chat it belongs to, whose agent asked for the work.
-  const parent = useThread(thread?.parentThreadId ?? "").data;
+  const parentQuery = useThread(thread?.parentThreadId ?? "");
+  const parent = parentQuery.data;
   const parentAgentId = parent?.agentId ?? null;
+  // Up: the chat's parent screen (`parent.ts`). A pop when it is behind, else a replace; never a push.
+  const parentPath = thread ? parentOfThread(thread, !parentQuery.isError) : "/";
+  const goUp = useGoBack(parentPath);
   const asker = useMemo(
     () => (parentAgentId ? agentLook(parentAgentId) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -723,8 +729,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   // Who it is (the tab's label) and which of its chats (the tab's detail).
   const name = routine ? thread.title : look.name;
   const chatTitle = !isMain && !routine && !gone ? thread.title : null;
-  const toParent = () => void navigate(`/chat/${thread.parentThreadId ?? ""}`);
-  // The Call button (`routes/call`): shown while calls are on, for an agent that takes a call.
+    // The Call button (`routes/call`): shown while calls are on, for an agent that takes a call.
   const callButton =
     thread.agentId && agent ? (
       <CallButton
@@ -868,10 +873,10 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       subtitle={<PhoneSubLine title={chatTitle} status={status} tone={tone} />}
       // A child's chat has one way back: its chevron to the lead's chat. The phone's arrow to the
       // chat list would be a second one, so it is left out there.
-      {...(isChild && thread.parentThreadId ? {} : { back: "/", backOn: "phone" as const })}
+      {...(isChild && thread.parentThreadId ? {} : { back: parentPath, backOn: "phone" as const })}
       leading={
         isChild && thread.parentThreadId ? (
-          <ParentBack name={parentName(parent, asker?.name)} onClick={toParent} />
+          <ParentBack name={parentName(parent, asker?.name)} onClick={goUp} />
         ) : null
       }
       media={
@@ -1018,7 +1023,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       {routine ? null : (
         <BarContext>
           {isChild && thread.parentThreadId ? (
-            <ParentLink name={parentName(parent, asker?.name)} onClick={toParent} />
+            <ParentLink name={parentName(parent, asker?.name)} onClick={goUp} />
           ) : null}
           <ThreadStatus status={status} />
           {callButton}
