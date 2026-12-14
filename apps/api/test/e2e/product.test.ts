@@ -5,8 +5,7 @@
 //
 // The detailed cases live one level down, in the contract suites (test/contract), which boot the
 // same composed server: /new with unsaved work, delegation (chat.test.ts), skills reaching a run
-// (skills.test.ts), pages built, published and served to the owner only (pages.test.ts),
-// schedules on a fake clock (automations.test.ts), a marketplace set (market.test.ts) and the
+// (skills.test.ts), schedules on a fake clock (automations.test.ts), a marketplace set (market.test.ts) and the
 // research plugin's routine and editor (plugins.test.ts).
 import { fakeScripts } from "@polvo/kernel/testing";
 import { createFakeSlack, createSlackPluginForFake } from "@polvo/plugin-slack/testing";

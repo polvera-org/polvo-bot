@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -149,8 +149,6 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "eval_defect_links",
         "eval_results",
         "messages",
-        "page_deployments",
-        "pages",
         "permission_rules",
         "plugin_state",
         "pr_proposals",
@@ -337,5 +335,84 @@ describe("space 0024: change proposals of kind agent_hire", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * Space 0025 (tenant 0049 on Postgres) drops the page tables (#620): Pages are gone, and their rows
+ * go with them. A live page (the two tables reference each other) must not stop the upgrade.
+ */
+describe("space 0025: pages dropped", () => {
+  it("drops pages and page_deployments with their rows and leaves no broken reference", () => {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-mig-pages-"));
+    try {
+      const folder = join(dir, "upto-0024");
+      mkdirSync(folder);
+      const files = readdirSync(SQLITE_SPACE_MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f));
+      for (const f of files.filter((f) => f < "0025"))
+        copyFileSync(join(SQLITE_SPACE_MIGRATIONS, f), join(folder, f));
+      const db = new DatabaseSync(join(dir, "space.db"));
+      db.exec("PRAGMA foreign_keys = ON");
+      db.function("regexp", { deterministic: true }, regexp);
+      migrateSqlite(db, folder);
+      expect(schemaVersion(db)).toBe(25);
+      db.exec(`
+        INSERT INTO pages (id, name, title) VALUES ('pg1', 'landing', 'Landing');
+        INSERT INTO page_deployments (id, page_id, version, checksum, size_bytes, file_count)
+          VALUES ('d1', 'pg1', 1, 'c', 1, 1);
+        UPDATE pages SET status = 'live', live_deployment_id = 'd1' WHERE id = 'pg1';
+      `);
+
+      expect(migrateSqlite(db, SQLITE_SPACE_MIGRATIONS)).toBe(files.length - 25);
+      const all = (q: string) => db.prepare(q).all();
+      expect(
+        all(`SELECT name FROM sqlite_master WHERE name LIKE 'page%' ORDER BY name`),
+      ).toEqual([]);
+      expect(all("PRAGMA foreign_key_check")).toEqual([]);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * Tenant 0049 on Postgres, where foreign keys are always checked: `pages` and `page_deployments`
+ * reference each other, so the drop must take both in one statement. A schema migrated to 0048 by
+ * the migration files themselves, with a live page, then 0049.
+ */
+describe.skipIf(!reachable || pgOnly)("tenant 0049: pages dropped on Postgres", () => {
+  it("drops pages and page_deployments with a live page and leaves the schema's other tables", async () => {
+    const dir = join(pkgRoot, "drizzle", "tenant");
+    const files = readdirSync(dir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+    const run = (c: import("pg").Client, f: string) =>
+      readFileSync(join(dir, f), "utf8")
+        .split("--> statement-breakpoint")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .reduce((p, s) => p.then(() => c.query(s)).then(() => undefined), Promise.resolve());
+    const schema = `mig_pages_${randomBytes(4).toString("hex")}`;
+    await admin(BASE_URL!, async (c) => {
+      await c.query(`CREATE SCHEMA "${schema}"`);
+      try {
+        await c.query(`SET search_path TO "${schema}", public`);
+        for (const f of files.filter((f) => f < "0049")) await run(c, f);
+        await c.query(`INSERT INTO pages (name, title) VALUES ('landing', 'Landing')`);
+        await c.query(`INSERT INTO page_deployments (page_id, version, checksum, size_bytes, file_count)
+          SELECT id, 1, 'c', 1, 1 FROM pages WHERE name = 'landing'`);
+        await c.query(`UPDATE pages SET status = 'live',
+          live_deployment_id = (SELECT id FROM page_deployments LIMIT 1) WHERE name = 'landing'`);
+        await run(c, "0049_drop_pages.sql");
+        const left = await c.query<{ t: string }>(
+          "select table_name as t from information_schema.tables where table_schema = $1 order by 1",
+          [schema],
+        );
+        const names = left.rows.map((r) => r.t);
+        expect(names.filter((n) => n.startsWith("page"))).toEqual([]);
+        expect(names).toContain("runs");
+      } finally {
+        await c.query(`DROP SCHEMA "${schema}" CASCADE`);
+      }
+    });
   });
 });

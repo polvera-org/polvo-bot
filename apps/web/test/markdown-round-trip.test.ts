@@ -49,9 +49,9 @@ const bundled = CORE_SOURCE.flatMap((s) =>
 describe("markdown editor round trip: the bundled instructions and skills", () => {
   it("has every bundled agent and skill to check", () => {
     expect(bundled.filter((b) => b.name.endsWith(" instructions")).length).toBeGreaterThanOrEqual(
-      9,
+      8,
     );
-    expect(bundled.filter((b) => b.name.endsWith(" body")).length).toBeGreaterThanOrEqual(17);
+    expect(bundled.filter((b) => b.name.endsWith(" body")).length).toBeGreaterThanOrEqual(16);
   });
 
   it.each(bundled)("$name keeps every line of text as written", ({ markdown }) => {

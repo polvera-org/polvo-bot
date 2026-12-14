@@ -35,7 +35,7 @@ async function expectView(path: string, heading?: string | RegExp) {
     within(dock)
       .getAllByRole("link")
       .map((l) => l.getAttribute("href")),
-  ).toEqual(["/office", "/", "/review", "/automations", "/pages", "/folders", "/settings"]);
+  ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/settings"]);
 }
 
 const agent = AGENT.polZine;
@@ -75,9 +75,9 @@ describe("route smoke tests (mock transport)", () => {
   it("new automation", () => expectView("/automations/new", "New automation"));
   it("edit automation", () => expectView(`/automations/${automation()}/edit`, /^Edit /));
 
-  // ui-pages
-  it("pages", () => expectView("/pages", "Pages"));
-  it("page", () => expectView(`/pages/${first(T.pages, "name")}`));
+  // Pages were removed (#620): an old link lands on the app's own "Not found".
+  it("pages are gone", () => expectView("/pages", "Not found"));
+  it("a page is gone", () => expectView("/pages/zine-001", "Not found"));
 
   // ui-settings
   it("settings home", () => expectView("/settings", "Settings"));

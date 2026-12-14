@@ -470,7 +470,6 @@ function ensureBuilt() {
   for (const f of [
     "apps/api/dist/main.js",
     "apps/api/dist/ops/cli.js",
-    "packages/site-kit/dist/index.js",
   ])
     if (!existsSync(path.join(ROOT, f)))
       fail(`${f} is missing: run \`pnpm install && pnpm build\` first.`);
@@ -620,7 +619,6 @@ async function start() {
   say(`landing   http://localhost:${PORTS.www}`);
   say(`app       http://localhost:${PORTS.web}   (open this one; first visit runs setup)`);
   say(`api       http://127.0.0.1:${PORTS.api}   in the container, POLVO_ISOLATION=users`);
-  say(`pages     http://localhost:${PORTS.pages}`);
   if (voice())
     say(`voice     http://127.0.0.1:${PORTS.voice}   ElevenLabs only; forward POLVO_VOICE_URL to it (tailscale funnel --bg ${PORTS.voice})`);
   say(`database  127.0.0.1:${pg ?? "?"} (user and password polvo)`);

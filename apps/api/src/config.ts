@@ -58,14 +58,12 @@ export interface ApiConfig {
    * Postgres; neither means SQLite under `$POLVO_DATA_DIR/db`.
    */
   database: DbConfig;
-  /** `POLVO_DATA_DIR`: repos, checkouts, pages, run files. */
+  /** `POLVO_DATA_DIR`: repos, checkouts, run files. */
   dataDir: string;
   /** `POLVO_PUBLIC_URL`: the origin the web app is served from. CSRF and auth check against it. */
   publicUrl: string;
   /** `POLVO_PUBLIC_URL` reduced to its origin (`scheme://host[:port]`). */
   publicOrigin: string;
-  /** `POLVO_PAGES_URL`: where published pages are served. Null: pages are local-only. */
-  pagesUrl: string | null;
   /**
    * `POLVO_VOICE_URL` and `POLVO_VOICE_PORT` (4440): the voice listener, ElevenLabs'
    * `POST /v1/responses` only. Null (and absent, in hand-built configs): it does not start.
@@ -142,7 +140,7 @@ export interface ApiConfig {
   authRateLimit?: number;
   /**
    * Host names a request's `Host` header may carry (S-04, DNS rebinding): the hosts of
-   * `POLVO_PUBLIC_URL` and `POLVO_PAGES_URL`, plus `POLVO_ALLOWED_HOSTS`. Loopback names are
+   * `POLVO_PUBLIC_URL`, plus `POLVO_ALLOWED_HOSTS`. Loopback names are
    * always allowed on top. Unset (hand-built configs in tests): only loopback names.
    */
   allowedHosts?: string[];
@@ -171,7 +169,7 @@ export interface ApiConfig {
    * the plugin registry, not here.
    */
   harnessAutoInstall?: string[];
-  /** `POLVO_MCP_PORT` (4421), `POLVO_PAGES_PORT` (4430), `POLVO_EGRESS_PORT` (4422): 0 to 65535, 0 picks one. */
+  /** `POLVO_MCP_PORT` (4421), `POLVO_EGRESS_PORT` (4422): 0 to 65535, 0 picks one. */
   ports: SidePorts;
   /**
    * `POLVO_UNTRUSTED_POOL` (`first-last` uids from 1 up): slots for untrusted runs and sandboxed
@@ -243,7 +241,7 @@ export function loadConfig(env: Env): ApiConfig {
     return v ?? "";
   };
 
-  const dataDir = required("POLVO_DATA_DIR", "the folder for repos, checkouts and pages");
+  const dataDir = required("POLVO_DATA_DIR", "the folder for repos, checkouts and run files");
   let database: DbConfig = { kind: "sqlite", dir: "" };
   try {
     database = dbConfigFrom({ POLVO_DB: env.POLVO_DB, DATABASE_URL: env.DATABASE_URL, POLVO_DATA_DIR: env.POLVO_DATA_DIR });
@@ -259,15 +257,6 @@ export function loadConfig(env: Env): ApiConfig {
     } catch {
       // ignore: reported as a problem below
       problems.push(`POLVO_PUBLIC_URL is not a URL (got "${publicUrl}").`);
-    }
-  }
-  const pagesUrl = str("POLVO_PAGES_URL");
-  if (pagesUrl) {
-    try {
-      new URL(pagesUrl);
-    } catch {
-      // ignore: reported as a problem below
-      problems.push(`POLVO_PAGES_URL is not a URL (got "${pagesUrl}").`);
     }
   }
   const voice = voiceFrom(r, problems);
@@ -312,7 +301,7 @@ export function loadConfig(env: Env): ApiConfig {
     problems.push("POLVO_HARNESS_LOGIN_UID must differ from POLVO_HARNESS_CHECK_UID.");
 
   const egressAllow = egressAllowFrom(r, warnings);
-  const allowedHosts = allowedHostsFrom(r, [publicUrl, pagesUrl], problems);
+  const allowedHosts = allowedHostsFrom(r, [publicUrl], problems);
 
   const testPgUrl = str("POLVO_TEST_PG_URL");
   if (testPgUrl) {
@@ -355,7 +344,6 @@ export function loadConfig(env: Env): ApiConfig {
     dataDir,
     publicUrl,
     publicOrigin,
-    pagesUrl,
     voice,
     host,
     port,

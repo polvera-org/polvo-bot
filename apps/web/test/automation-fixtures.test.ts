@@ -54,7 +54,6 @@ describe("automation fixtures match their generator", () => {
     const pkgs: FixturePackages = {
       kernel: await load(`${ROOT}/packages/kernel/src/index.ts`),
       automations: await load(`${ROOT}/packages/automations/src/index.ts`),
-      pagesTools: await load(`${ROOT}/packages/pages/src/tools.ts`),
       workStatus: await load(`${ROOT}/packages/engine/src/orchestration/work-status.ts`),
       bundles,
       research: await load(`${ROOT}/packages/plugins/research/src/index.ts`),

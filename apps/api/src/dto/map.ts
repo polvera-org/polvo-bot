@@ -461,9 +461,7 @@ export function approvalDto(a: ApprovalView): ApprovalDto {
   const kind: ApprovalDto["kind"] =
     a.origin.kind === "session_action" && a.origin.action === "pr"
       ? "pull_request"
-      : a.tool === "page_publish"
-        ? "page_publish"
-        : "tool";
+      : "tool";
   return {
     id: a.id,
     kind,

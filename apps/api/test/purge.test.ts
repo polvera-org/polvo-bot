@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { heldUids, holdUid } from "../src/ops/held-uids.js";
 import type { AsRunUser } from "../src/purge.js";
-import { removeUnder, runUserOf, spaceFolders, stopRunUser } from "../src/purge.js";
+import { removePagesLeftovers, removeUnder, runUserOf, spaceFolders, stopRunUser } from "../src/purge.js";
 
 const made: string[] = [];
 const temp = () => {
@@ -39,7 +39,6 @@ describe("purge: a space's folders", () => {
       `agent-home/${hex}`,
       `harness-state/${hex}`,
       `policy/${hex}`,
-      `pages/spaces/${hex}`,
       `runs/${run}`,
     ]);
     expect(() => spaceFolders({ schemaName: "public" }, [])).toThrow();
@@ -47,15 +46,15 @@ describe("purge: a space's folders", () => {
 });
 
 describe("purge: removeUnder", () => {
-  it("removes a read-only tree (a published page version)", async () => {
+  it("removes a read-only tree", async () => {
     const root = temp();
-    const v = path.join(root, "pages/spaces/abc/page/deploys/v1");
+    const v = path.join(root, "memory/abc/notes/v1");
     mkdirSync(v, { recursive: true });
-    writeFileSync(path.join(v, "index.html"), "x");
-    chmodSync(path.join(v, "index.html"), 0o444);
+    writeFileSync(path.join(v, "index.md"), "x");
+    chmodSync(path.join(v, "index.md"), 0o444);
     chmodSync(v, 0o555);
-    expect(await removeUnder(root, "pages/spaces/abc")).toBe(true);
-    expect(existsSync(path.join(root, "pages/spaces/abc"))).toBe(false);
+    expect(await removeUnder(root, "memory/abc")).toBe(true);
+    expect(existsSync(path.join(root, "memory/abc"))).toBe(false);
   });
 
   it("removes a space's harness state (Cursor's chats), keeping the shared root", async () => {
@@ -229,5 +228,41 @@ describe("purge: users isolation", () => {
     writeFileSync(path.join(root, "held-uids.jsonl"), "not json\n", { flag: "a" });
     expect(await heldUids(root)).toEqual(new Set());
     await expect(holdUid(root, -1, [])).rejects.toThrow();
+  });
+});
+
+describe("purge: what Pages left (#620)", () => {
+  const log = () => ({ warn: vi.fn(), error: vi.fn() });
+
+  it("deletes the published page versions and unfinished uploads once, and says so in the log", async () => {
+    const root = temp();
+    const v = path.join(root, "pages/spaces/abc/page/deploys/v1");
+    mkdirSync(v, { recursive: true });
+    writeFileSync(path.join(v, "index.html"), "x");
+    chmodSync(path.join(v, "index.html"), 0o444);
+    chmodSync(v, 0o555);
+    mkdirSync(path.join(root, "pages/staging/u1"), { recursive: true });
+    const l = log();
+    expect(await removePagesLeftovers(root, l)).toBe(true);
+    expect(existsSync(path.join(root, "pages/spaces"))).toBe(false);
+    expect(existsSync(path.join(root, "pages/staging"))).toBe(false);
+    // The folder itself is the container's (its entrypoint makes it): left, empty.
+    expect(existsSync(path.join(root, "pages"))).toBe(true);
+    expect(l.warn).toHaveBeenCalledTimes(1);
+    expect(l.warn.mock.calls[0]!.at(-1)).toMatch(/^Pages were removed/);
+    expect(l.error).not.toHaveBeenCalled();
+
+    const again = log();
+    expect(await removePagesLeftovers(root, again)).toBe(false);
+    expect(again.warn).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on an install that never had pages", async () => {
+    const root = temp();
+    mkdirSync(path.join(root, "pages"));
+    const l = log();
+    expect(await removePagesLeftovers(root, l)).toBe(false);
+    expect(await removePagesLeftovers(temp(), l)).toBe(false);
+    expect(l.warn).not.toHaveBeenCalled();
   });
 });

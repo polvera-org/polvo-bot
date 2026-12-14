@@ -32,7 +32,8 @@ describe("places", () => {
     expect(placeOf("/")).toBe("chats");
     expect(placeOf("/chat/abc")).toBe("chats");
     expect(placeOf("/automations/abc/edit")).toBe("automations");
-    expect(placeOf("/pages/home")).toBe("pages");
+    // Pages were removed (#620): an old link is no place of the app.
+    expect(placeOf("/pages/home")).toBeNull();
     for (const p of ["/settings", "/settings/budgets", "/agents", "/agents/a/edit", "/skills"])
       expect(placeOf(p)).toBe("settings");
     for (const p of ["/team", "/plugins/x", "/market"]) expect(placeOf(p)).toBe("settings");
@@ -45,7 +46,6 @@ describe("places", () => {
       "/office",
       "/review",
       "/automations",
-      "/pages",
       "/folders",
       "/settings",
       "/settings/",
@@ -94,7 +94,6 @@ describe("shell: the strip of places", () => {
     for (const [label, to, title] of [
       ["Home", "/office", "Home"],
       ["Automations", "/automations", "Automations"],
-      ["Pages", "/pages", "Pages"],
       ["Settings", "/settings", "Settings"],
     ] as const) {
       await user.click(within(await dock()).getByRole("link", { name: label }));
@@ -136,7 +135,7 @@ describe("shell: the strip of places", () => {
       within(nav)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/office", "/", "/review", "/automations", "/pages", "/folders", "/settings"]);
+    ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/settings"]);
     expect(nav).not.toHaveClass("polvo-dock");
   });
 

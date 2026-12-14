@@ -21,14 +21,15 @@ const BASE_ENV = {
 };
 
 describe("S-04 allowed hosts", () => {
-  it("are the public and pages hosts plus POLVO_ALLOWED_HOSTS", () => {
+  it("are the public host plus POLVO_ALLOWED_HOSTS", () => {
     const c = loadConfig({
       ...BASE_ENV,
       POLVO_PUBLIC_URL: "https://polvo.tail1234.ts.net",
+      // Pages were removed (#620): an install's old POLVO_PAGES_URL names no host of this server.
       POLVO_PAGES_URL: "https://pages.example.org:8443",
       POLVO_ALLOWED_HOSTS: "Homelab.lan, 10.0.0.5",
     });
-    expect(c.allowedHosts).toEqual(["polvo.tail1234.ts.net", "pages.example.org", "homelab.lan", "10.0.0.5"]);
+    expect(c.allowedHosts).toEqual(["polvo.tail1234.ts.net", "homelab.lan", "10.0.0.5"]);
   });
 
   it("refuses an entry with a scheme or a port", () => {

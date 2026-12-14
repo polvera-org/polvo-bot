@@ -23,7 +23,6 @@ import type { Step } from "./player";
  * - `approval`: asks before a command that reaches outside. `expire`: the same, but the card
  *   expires after 20 seconds.
  * - `diff`: edits files and ends with changes to keep or discard. Needs a workspace.
- * - `page`: builds a page that can be previewed and published.
  * - `delegation`: hands part of the work to another agent. Needs someone to ask.
  * - `budget`: stops at the spending limit. `failure`: stops on an error.
  * - `restart`: the app restarts mid-command (a deploy): the engine's restart notice, the open
@@ -46,7 +45,6 @@ export const SCRIPT_KINDS = [
   "approval",
   "expire",
   "diff",
-  "page",
   "delegation",
   "budget",
   "failure",
@@ -67,7 +65,6 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "failure", words: ["fail", "crash", "break"] },
   { kind: "restart", words: ["restart", "reboot"] },
   { kind: "compact", words: ["compact", "tidy", "summarise", "summarize"] },
-  { kind: "page", words: ["page", "site", "website", "landing"] },
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
   { kind: "tools", words: ["tools", "terminal"] },
@@ -112,8 +109,6 @@ export interface ScriptInput {
     childSessionId: string;
     childRunId: string;
   } | null;
-  /** `page`: the page this run builds (the caller stores it). */
-  page?: { name: string; title: string; version: number; previewUrl: string } | null;
   /** `budget`: the per-task limit the run stops at, in dollars. */
   limitUsd?: number;
   /** A canned answer, for fixtures: one message, said in one go. */
@@ -612,46 +607,6 @@ export function buildScript(input: ScriptInput): Script {
         tokens: [12_300, 1_480],
       });
       return { steps: b.steps, diffFiles: DIFF_FILES };
-    }
-
-    case "page": {
-      const page = input.page;
-      if (!page) return buildScript({ ...input, kind: "default" });
-      b.text(`A page it is. I'll draft it from what we have and build a preview.`);
-      b.tool("read_file", "Reading the brief", {
-        input: { path: "brief.md" },
-        result: "A page and a half",
-      });
-      b.tool("write_file", "Writing the page", {
-        input: { path: `pages/${page.name}/index.html` },
-        progress: ["Laying out the sections", "Writing the copy"],
-        result: "4 sections",
-      });
-      b.tool("bash", "Building the preview", {
-        input: { command: `pnpm build --filter ${page.name}` },
-        progress: ["Bundling", "Checking links and contrast"],
-        result: "6 files, 212 KB",
-      });
-      b.tool("page_publish", "Saving it as a draft", {
-        origin: "app",
-        input: { page: page.name },
-        result: `Version ${page.version}`,
-      });
-      b.push({
-        type: "card",
-        card: {
-          kind: "page",
-          pageName: page.name,
-          version: page.version,
-          previewUrl: page.previewUrl,
-        },
-      });
-      b.text(
-        `Here it is: **${page.title}**. It is a draft, so only you can see it. Open the preview, ` +
-          "and publish it when it reads right. Tell me what to change and I'll build it again.",
-      );
-      b.finish({ summary: `Built the page "${page.title}".`, tokens: [14_800, 2_100] });
-      return { steps: b.steps };
     }
 
     case "long": {

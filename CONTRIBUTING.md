@@ -76,13 +76,13 @@ the scope:
 
 ```
 feat(ui): StatusPill, one look for a state in words
-fix(pages): page_deploy never hands the preview link to the model
-test(api): a delegated page's preview token never reaches any model
-docs: guides for onboarding, web tools, memory, pages, market, deleting data
+fix(engine): a delegated run never hands its token to the model
+test(api): a helper's token never reaches any model
+docs: guides for onboarding, web tools, memory, market, deleting data
 ```
 
 - Types in use: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `style`, `chore`.
-- Scopes are package or area names: `web`, `api`, `ui`, `engine`, `kernel`, `db`, `pages`,
+- Scopes are package or area names: `web`, `api`, `ui`, `engine`, `kernel`, `db`,
   `automations`, `bundles`, `www`, `plugin-claude`, and so on. Leave the scope out when a change
   spans the repository.
 - The subject says what is true after the change, in plain words. No full stop at the end.
@@ -123,8 +123,8 @@ pnpm test
 How the test runs are set up, so they stay fast:
 
 - Tests read the workspace packages (`@polvo/*`) from their TypeScript source (`vitest.shared.ts`),
-  so a test run needs no build of its dependencies. Only `@polvo/pages`, `@polvo/site-kit` and
-  `@polvo/api` build first (turbo does it), because part of their tests runs Node outside vitest.
+  so a test run needs no build of its dependencies. Only `@polvo/api` builds first (turbo does
+  it), because part of its tests runs Node outside vitest.
 - Run one package, or `test:affected`, while you iterate. Run the full `pnpm test` once at the
   end, and never two full runs at the same time on one machine: they share the CPU and the one
   Postgres, and each makes the other several times slower.

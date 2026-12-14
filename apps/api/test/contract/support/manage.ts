@@ -19,7 +19,7 @@ import { compose } from "../../../src/compose.js";
 import type { ComposeOptions } from "../../../src/compose.js";
 import type { PushSender } from "../../../src/push/index.js";
 import { loadConfig } from "../../../src/config.js";
-import { Client, FAST_ENGINE, ORIGIN, fakeHarnessPlugin, freePort, removeDir, retryOnPortClash, setupOwner, stackEnv, tempDir, throwawayDb } from "../../e2e/support/stack.js";
+import { Client, FAST_ENGINE, ORIGIN, fakeHarnessPlugin, removeDir, retryOnPortClash, setupOwner, stackEnv, tempDir, throwawayDb } from "../../e2e/support/stack.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const WEB = path.resolve(here, "../../../../web/src");
@@ -94,10 +94,8 @@ export async function startManage(o: {
     harnessEnv.POLVO_CLAUDE_BIN = wrapper;
     harnessEnv.POLVO_CURSOR_BIN = FAKE_CURSOR;
   }
-  // The pages port is picked again when another process took it before the listen.
   const { composed, urls } = await retryOnPortClash(async () => {
-    const pagesPort = await freePort();
-    const env = { ...stackEnv({ dbUrl: db.url, dataDir, pagesPort }), PATH: cleanPath(), ...o.env, ...harnessEnv };
+    const env = { ...stackEnv({ dbUrl: db.url, dataDir }), PATH: cleanPath(), ...o.env, ...harnessEnv };
     const composed = await compose(loadConfig(env), {
       env,
       ...(harnessPlugins ? { harnessPlugins } : {}),

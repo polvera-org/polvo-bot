@@ -40,7 +40,6 @@ export async function main(env: Record<string, string | undefined> = process.env
 
   // One clear line per listener.
   say(`polvo api      ${urls.api}`);
-  say(`polvo pages    ${urls.pages}`);
   say(`polvo tools    ${urls.mcp} (MCP proxy, loopback only)`);
   if (urls.voice) say(`polvo voice    ${urls.voice} (ElevenLabs only, public at ${config.voice?.url ?? ""})`);
   say(`polvo open     ${config.publicUrl}`);

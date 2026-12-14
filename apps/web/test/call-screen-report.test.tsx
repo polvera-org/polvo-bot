@@ -69,7 +69,7 @@ describe("the area of a path", () => {
     ["/office", "office"],
     ["/review", "review"],
     ["/automations/a1/runs/r1", "automations"],
-    ["/pages/my-page", "pages"],
+    ["/pages/my-page", "other"],
     ["/skills/s1", "skills"],
     ["/plugins/cursor", "plugins"],
     ["/market/agents/x", "market"],

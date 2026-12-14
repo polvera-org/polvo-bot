@@ -12,7 +12,7 @@ const INTERVAL = 3000;
 const ROWS = 5;
 
 function builder(id: number) {
-  return BOARD.owners.builders[id % 2]!;
+  return BOARD.owners.builders[id % BOARD.owners.builders.length]!;
 }
 
 function ticket(id: number, lane: number, row: number, approved = false) {

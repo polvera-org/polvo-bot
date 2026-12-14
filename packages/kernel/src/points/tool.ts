@@ -23,7 +23,7 @@ export const TOOL_EFFECTS = ["read", "write", "outward"] as const;
 export type ToolEffect = (typeof TOOL_EFFECTS)[number];
 
 export interface ToolDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
-  /** `<plugin>_<verb>`: `research_web`, `slack_post`, `page_publish`. */
+  /** `<plugin>_<verb>`: `research_web`, `slack_post`. */
   name: string;
   title: string;
   /** Shown to the model. */

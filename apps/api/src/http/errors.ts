@@ -41,7 +41,7 @@ export class ApiError extends CodedError<ErrorCode, unknown> {
     this.name = "ApiError";
     this.status = status ?? statusOf(code);
   }
-  /** Fastify's and `@polvo/pages`' error handlers read this name. */
+  /** Fastify's error handler reads this name. */
   get statusCode(): number {
     return this.status;
   }

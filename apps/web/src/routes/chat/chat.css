@@ -823,7 +823,7 @@
 /* ---- what an agent shows ----
    The card itself (printed, consent, its facts) is `components/ChatCard.tsx` with
    `components/chat-card.css`: the call screen draws approvals with it too. What is the chat's
-   own (files, the page card, routines) is below. */
+   own (files, routines) is below. */
 
 .chat-files {
   display: grid;

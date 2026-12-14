@@ -186,16 +186,6 @@ export function past(s: PastSession, out: ChatSeed): void {
         agentName: s.agentName,
         workspaceName: s.workspaceName ?? null,
         delegate: s.delegate ?? null,
-        ...(p.kind === "page"
-          ? {
-              page: {
-                name: "zine-001",
-                title: "How a model reads a prompt",
-                version: 3,
-                previewUrl: "http://pages.local/zine-001?v=3",
-              },
-            }
-          : {}),
         ...(p.reply !== undefined ? { reply: p.reply } : {}),
       });
       const steps = [...preamble, ...script.steps];
@@ -448,8 +438,8 @@ function longThread(out: ChatSeed): void {
     }
     if (part.segment === 2) {
       prompts[prompts.length - 6] = {
-        text: "Build the web page for the first issue",
-        kind: "page",
+        text: "Audit the first issue against the brief, step by step",
+        kind: "steps",
         minutesAgo: prompts[prompts.length - 6]!.minutesAgo,
       };
     }

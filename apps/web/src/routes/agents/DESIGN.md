@@ -61,7 +61,7 @@ near the limit; each piece of recent work carries a mark of how it ended.
 3. **What it knows how to do**: its skills, one row each (name, one line), each leads to
    `/skills/:id`. None: one muted line and a row "Give it a skill" → the editor's skills section.
 4. **What it may touch**: sentences, not ids. "Can read and write files in polvera-site." "Can run
-   commands, after your OK." "Can publish pages, after your OK." "Can use the login Slack (shop
+   commands, after your OK." "Can post in Slack, after your OK." "Can use the login Slack (shop
    team)." The server sends raw facts (workspace, tools with a label and whether they ask first,
    logins); the screen turns them into sentences. No access at all: "It can only think and answer.
    It can't touch files or other tools."

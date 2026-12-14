@@ -5,7 +5,6 @@
     { "from": "core/lead", "to": "core/wren", "why": "The main agent asks the reviewer to check a change." },
     { "from": "core/lead", "to": "core/scout", "why": "The main agent asks the researcher to look something up or check a fact." },
     { "from": "core/lead", "to": "core/quill", "why": "The main agent hands writing to the writer." },
-    { "from": "core/lead", "to": "core/pixel", "why": "The main agent hands page work to the designer." },
     { "from": "core/lead", "to": "core/noor", "why": "The main agent asks Noor to pin down what done means." },
     { "from": "core/lead", "to": "core/sweep", "why": "The main agent asks Sweep for housekeeping." }
   ]

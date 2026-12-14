@@ -19,7 +19,7 @@ const seeds = readdirSync(agentsDir)
 
 describe("bundled agent presets", () => {
   it("reads every bundled agent's seed", () => {
-    expect(seeds.length).toBeGreaterThanOrEqual(9);
+    expect(seeds.length).toBeGreaterThanOrEqual(8);
     for (const s of seeds) expect(s.seed, s.file).toBeTruthy();
   });
 

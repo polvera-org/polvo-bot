@@ -303,9 +303,8 @@ export function useRefreshThread(id: string): () => Promise<void> {
   const spaceId = useActiveSpaceId();
   return useCallback(async () => {
     await qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads"), refetchType: "none" });
-    // What a run did may have changed a page or asked for an OK: the cards in the conversation
-    // show the page's and the question's real state, so those are read again too (not waited for).
-    void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "pages") });
+    // What a run did may have asked for an OK: the cards in the conversation show the question's
+    // real state, so it is read again too (not waited for).
     void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "approvals") });
     await Promise.all([
       qc.refetchQueries({ queryKey: spaceKey(spaceId, "threads", id, "messages") }),

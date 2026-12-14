@@ -133,7 +133,7 @@ describe("run events", () => {
     {
       type: "card",
       toolCallId: "c1",
-      card: { kind: "page", pageName: "launch", version: 3, previewUrl: "http://x/p" },
+      card: { kind: "link", title: "Launch", url: "http://x/p" },
     },
     { type: "tool.finished", toolCallId: "c1", name: "page_publish", ok: true, durationMs: 12 },
     {

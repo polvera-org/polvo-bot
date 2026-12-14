@@ -322,9 +322,8 @@ with no error; open UDP 443 as well to use HTTP/3.
 
 ### Why pages need their own address
 
-Pages that agents build run their own scripts. On an origin of their own, those scripts cannot
-reach your session or the app; [pages.md](pages.md#where-pages-are-served) says how you are still
-signed in to see them.
+Pages were removed in 0.5.4 (#620): nothing listens on the pages address any more. The installer
+still asks for it and maps its port until the install catches up; you can leave it as it is.
 
 ### Caddy
 

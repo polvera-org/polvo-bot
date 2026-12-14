@@ -304,14 +304,14 @@ describe("a tool call as a row", () => {
     expect(run.steps).toEqual([
       { ...step, id: "t1", seq: 4, name: "Bash", origin: "harness", kind: "terminal", title: "Bash git status --short", summary: "Checking what changed", input: { command: "git status --short" }, ok: true, result: "2 files", startedAt: t(2), durationMs: 1000 },
       { ...step, id: "t2", seq: 6, name: "read_file", origin: "harness", kind: "other", title: "Reading the brief", summary: "Reading the brief", input: { path: "brief.md" }, ok: false, error: "Not found", startedAt: t(4), durationMs: 1000 },
-      { ...step, id: "t3", seq: 8, name: "page_deploy", origin: "app", kind: "app", title: "Deploy page", summary: "Deploying the page", input: null, ok: true, startedAt: t(6), durationMs: 800 },
+      { ...step, id: "t3", seq: 8, name: "page_deploy", origin: "app", kind: "app", title: "Deploy page", summary: "Deploy page", input: null, ok: true, startedAt: t(6), durationMs: 800 },
     ]);
     // The text match still decides which allowed requests are rows of their own.
     expect(workRows(run).map((s) => [s.summary, s.allowed])).toEqual([
       ["Ran a command: gh auth status", "Run a command: Scout wants to run: gh auth status"],
       ["Checking what changed", undefined],
       ["Reading the brief", undefined],
-      ["Deploying the page", undefined],
+      ["Deploy page", undefined],
     ]);
     expect(run.allowed.map((n) => n.toolCallId)).toEqual([null, null]);
   });
@@ -371,7 +371,6 @@ const PROMPTS: Record<ScriptKind, string> = {
   approval: "Install the dependencies",
   expire: "This one expires",
   diff: "Fix the date format in the footer",
-  page: "Build a landing page for the mugs",
   delegation: "Ask the stock checker what is left",
   budget: "This will be expensive",
   failure: "Make it crash",
@@ -427,7 +426,6 @@ describe("what streams is what replays", () => {
       if (kind === "steps") expect(live.steps.length).toBeGreaterThan(4);
       if (kind === "computer") expect(live).toMatchObject({ about: [{}, {}], allowed: [{}, {}], steps: [{}] });
       if (kind === "diff") expect(live.report?.files.length).toBeGreaterThan(0);
-      if (kind === "page") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "page")).toBe(true);
       if (kind === "image") expect(live.parts.some((p) => p.kind === "card" && p.card.kind === "image")).toBe(true);
       if (kind === "delegation") expect(live.parts.find((p) => p.kind === "delegation")).toMatchObject({ state: "succeeded" });
       if (kind === "restart") {

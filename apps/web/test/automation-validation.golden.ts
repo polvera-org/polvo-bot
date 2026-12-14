@@ -743,7 +743,7 @@ export const validationGolden: {
             id: "pub",
             type: "core.call_tool",
             config: {
-              tool: "page_publish",
+              tool: "slack_post",
               input: {},
             },
             position: {
@@ -781,8 +781,15 @@ export const validationGolden: {
           severity: "error",
           code: "invalid_config",
           nodeId: "pub",
-          field: "input.name",
-          message: '"Call a tool": The tool "Publish page" needs a value for "name".',
+          field: "input.place",
+          message: '"Call a tool": The tool "Post to Slack" needs a value for "place".',
+        },
+        {
+          severity: "error",
+          code: "invalid_config",
+          nodeId: "pub",
+          field: "input.text",
+          message: '"Call a tool": The tool "Post to Slack" needs a value for "text".',
         },
         {
           severity: "error",

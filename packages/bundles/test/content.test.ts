@@ -19,8 +19,8 @@ describe("bundle", () => {
   });
 
   it("has the planned shape", () => {
-    expect(bundle.agents.length).toBe(9);
-    expect(bundle.skills.length).toBe(17);
+    expect(bundle.agents.length).toBe(8);
+    expect(bundle.skills.length).toBe(16);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -70,9 +70,8 @@ describe("agents", () => {
     for (const a of catalog.bundle.agents) expect(a.description.length, a.key).toBeLessThanOrEqual(200);
   });
 
-  it("grant only the page tools, and only to the page maker", () => {
-    for (const a of bundle.agents)
-      expect(a.tools).toEqual(a.key === "core/pixel" ? ["page_deploy", "page_publish", "page_list"] : []);
+  it("grant no host tools: every agent's tools come with the space", () => {
+    for (const a of bundle.agents) expect(a.tools, a.key).toEqual([]);
   });
 
   it("are all offered in chat", () => {
@@ -105,7 +104,6 @@ describe("agents", () => {
       "core/bram": "Ayan",
       "core/wren": "Vero",
       "core/quill": "Pena",
-      "core/pixel": "Pixel",
       "core/noor": "Noor",
       "core/sweep": "Sweep",
     });
@@ -202,23 +200,6 @@ describe("skills", () => {
     expect(shape).toMatch(/^- \*\*Looked at:\*\* .*pages.*widths.*themes/m);
   });
 
-  it("build-a-page agrees with the site-kit agent guide", () => {
-    const guide = readFileSync(fileURLToPath(new URL("../../site-kit/AGENT_GUIDE.md", import.meta.url)), "utf8");
-    const skill = bundle.skills.find((s) => s.key === "core/build-a-page")!.body;
-    const commands = (t: string) => new Set([...t.matchAll(/polvo-site (new|blocks|build|package)\b[^\n`]*/g)].map((m) => m[0].trim()));
-    for (const c of commands(skill)) {
-      // Every command line in the skill appears in the guide, character for character.
-      expect(guide.includes(c), c).toBe(true);
-    }
-    for (const must of ["polvo-site new", "polvo-site blocks", "polvo-site build"]) expect(skill).toContain(must);
-    const tool = (t: string) => new Set([...t.matchAll(/`(page_[a-z]+)`/g)].map((m) => m[1]!));
-    for (const t of tool(skill)) expect([...tool(guide), "page_list"]).toContain(t);
-    const codes = (t: string) => [...t.matchAll(/^\| `([a-z_]+)`/gm)].map((m) => m[1]);
-    expect(codes(skill)).toEqual(codes(guide));
-    for (const rule of ["`react`, `react-dom` and `@polvo/ui` only", ".polvo/out/site/", "`liveUrl`", "Never build a page URL yourself"])
-      expect(skill).toContain(rule);
-    expect(guide).toContain(".polvo/out/site/");
-  });
 });
 
 // ---- automations --------------------------------------------------------------------------------
@@ -360,7 +341,7 @@ describe("starter picks", () => {
       expect(s.firstMessage.length).toBeGreaterThan(20);
       expect(s.blurb.length).toBeGreaterThan(0);
     }
-    // The core team: architect, builder, reviewer, researcher. Pixel and Pena come from the Market.
+    // The core team: architect, builder, reviewer, researcher. Pena comes from the Market.
     expect(catalog.starters.map((s) => s.agent)).toEqual(["core/juno", "core/bram", "core/wren", "core/scout"]);
   });
 
@@ -373,38 +354,6 @@ describe("starter picks", () => {
       expect(s.firstMessage).toMatch(/what you can/);
       expect(s.firstMessage).toMatch(/ask me/i);
     }
-  });
-});
-
-describe("a page always ends as a private preview", () => {
-  const pixel = bundle.agents.find((a) => a.key === "core/pixel")!;
-  const skill = bundle.skills.find((s) => s.key === "core/build-a-page")!;
-
-  it("Pixel deploys every build, even when a teammate said not to publish, and returns the link", () => {
-    expect(pixel.tools).toContain("page_deploy");
-    expect(pixel.instructions).toMatch(/Every build ends with `page_deploy`/);
-    expect(pixel.instructions).toMatch(/do not publish/);
-    expect(pixel.instructions).toMatch(/A private preview is not publishing/);
-    expect(pixel.instructions).toMatch(/Never tell anyone to open a file path/);
-  });
-
-  it("points to the preview card and never writes, retypes or invents a link (live: a retyped token 404'd)", () => {
-    expect(pixel.instructions).toMatch(/preview card/);
-    expect(pixel.instructions).toMatch(/Never write a preview link yourself and never invent a URL/);
-    expect(skill.body).toMatch(/Never write a preview link yourself, never retype a link from someone's report, and never invent a URL/);
-    for (const text of [pixel.instructions, skill.body]) expect(text).not.toMatch(/previewUrl/);
-  });
-
-  it("the skill says deploy is not publish and never points at a file path", () => {
-    expect(skill.body).toMatch(/\*\*Deploy is not publish\.\*\*/);
-    expect(skill.body).toMatch(/Always finish a build with `page_deploy`/);
-    expect(skill.body).toMatch(/Deploy, always:/);
-    expect(skill.body).toMatch(/Never send anyone to `\.polvo\/out\/site\/`/);
-  });
-
-  it("no agent or skill tells the owner to open a built file", () => {
-    for (const text of [...bundle.agents.map((a) => a.instructions), ...bundle.skills.map((s) => s.body)])
-      expect(text).not.toMatch(/open [^.\n]*index\.html/i);
   });
 });
 
@@ -568,13 +517,9 @@ describe("the main agent", () => {
     expect(agent.tools).toEqual([]);
   });
 
-  it("asks for a private preview when it hands over a page, and never sends the owner to a file path", () => {
-    expect(agent.instructions).toMatch(/private preview \(`page_deploy`\) is not publishing/);
-    expect(agent.instructions).toMatch(/Never tell a teammate "do not deploy"/);
+  it("never sends the owner to a file path or to internal tool names", () => {
     expect(agent.instructions).toMatch(/Never tell the owner to open a file path/);
     expect(agent.instructions).toMatch(/internal tool names/);
-    expect(agent.instructions).toMatch(/Point the owner to its preview card/);
-    expect(agent.instructions).toMatch(/Never retype a teammate's link or invent a URL/);
   });
 
   it("opens with a message that can be sent as it is, about it and its team", () => {
@@ -604,8 +549,8 @@ describe("listings", () => {
   });
 
   it("say exactly what adding an agent or an automation brings with it", () => {
-    expect(catalog.listing("core/pixel")!.adds.map((i) => i.key)).toEqual([
-      "core/pixel", "core/build-a-page", "core/house-voice", "core/keep-memory-tidy",
+    expect(catalog.listing("core/quill")!.adds.map((i) => i.key)).toEqual([
+      "core/quill", "core/house-voice", "core/comms-craft", "core/write-a-changelog", "core/update-the-docs", "core/keep-memory-tidy",
     ]);
     // The routine asks the main agent: the add brings its skill, no agent (the API gives the
     // skill to the main agent, and installs the lead only when the space has no main agent).
@@ -613,7 +558,7 @@ describe("listings", () => {
       agents: [], skills: ["core/break-down-a-request"], automations: ["core/morning-summary"],
     });
     expect(catalog.listing("core/morning-summary")!.addsText).toContain("switched off");
-    expect(catalog.installSet("core/build-a-page")).toEqual({ agents: [], skills: ["core/build-a-page"], automations: [] });
+    expect(catalog.installSet("core/house-voice")).toEqual({ agents: [], skills: ["core/house-voice"], automations: [] });
   });
 });
 

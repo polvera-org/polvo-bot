@@ -8,7 +8,7 @@ import { bundles, catalog, sourceHash } from "@polvo/bundles";
 await kernel.load([claude, cursor, slack, research, bundles]);
 
 catalog.listings;                    // marketplace data, one per entry
-catalog.installSet("core/pixel");    // { agents, skills, automations } to install with it
+catalog.installSet("core/quill");    // { agents, skills, automations } to install with it
 catalog.team;                        // suggested delegation lines between the bundled agents
 catalog.teamFor(installedKeys);      // only the lines whose two agents are installed
 catalog.starters;                    // first-run picks, each with a first message
@@ -17,7 +17,7 @@ catalog.lead;                        // the main agent first run sets up (core/l
 
 ## The catalog
 
-Agents (9). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Iza designs, Ayan builds, Vero reviews, Mila looks things up, and the owner merges.
+Agents (8). All are offered in chat. Names are friendly on purpose; they are teammates in a messenger. The default team is a small software factory: the main agent plans and hands out work, Iza designs, Ayan builds, Vero reviews, Mila looks things up, and the owner merges.
 
 The names below are what a new install gets. Keys never change, and a Market update never renames an installed agent: a space set up before this roster keeps the names it has (its main agent as named at setup, Polvo by default; Juno, Bram, Wren, Quill, Scout) until the owner renames them, and any agent can be renamed in its editor.
 
@@ -30,10 +30,9 @@ The names below are what a new install gets. Keys never change, and a Market upd
 | `core/wren` | Vero | Checks a change, runs it, and says plainly what is wrong | review-a-change, live-qa, keep-memory-tidy |
 | `core/quill` | Pena | Writes posts, emails, pitches, docs and changelogs in your voice | house-voice, comms-craft, write-a-changelog, update-the-docs, keep-memory-tidy |
 | `core/scout` | Mila | Looks things up, checks facts and keeps the docs true, with sources | research-brief, update-the-docs, keep-memory-tidy |
-| `core/pixel` | Pixel | Builds a small website and asks you before it goes live (tools `page_deploy`, `page_publish`, `page_list`) | build-a-page, house-voice, keep-memory-tidy |
 | `core/sweep` | Sweep | Tidies up notes, memory and loose ends, and asks before deleting | tidy-a-workspace, keep-memory-tidy |
 
-Skills (17): `core/build-a-page`, `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`, `core/system-architect`, `core/systematic-debug`, `core/live-qa`, `core/catch-me-up`, `core/comms-craft`, `core/work-loop`. The engineering and writing skills carry their depth in `references/` beside SKILL.md (checklists, report shapes, examples); a test checks that each SKILL.md names every file it ships and ships every file it names. `build-a-page` is the page skill from `packages/site-kit/AGENT_GUIDE.md` plus a short craft section; a test checks its commands, tool names and error codes against the guide.
+Skills (16): `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`, `core/system-architect`, `core/systematic-debug`, `core/live-qa`, `core/catch-me-up`, `core/comms-craft`, `core/work-loop`. The engineering and writing skills carry their depth in `references/` beside SKILL.md (checklists, report shapes, examples); a test checks that each SKILL.md names every file it ships and ships every file it names.
 
 Automations (6), all core node types only, all installed switched off:
 
@@ -103,5 +102,5 @@ Front matter fields. Every file: `key`, `version`, `name`, `summary` (one line f
 ## Things the installer must do (decisions)
 
 - **Agent references in graphs.** `core.prompt_agent` nodes hold a bundled agent **key** in `config.agentId` (for example `core/quill`). On install, replace each such key with the id of the installed agent. Install the automation's `agents` and `skills` first. `"main"` is not a key: it stays as it is, and the step asks the space's main agent when it runs (`bundleDeps` gets `mainAgent: true`).
-- **Skill names.** `BundledSkill.name` is a display name ("Build a page"). Derive the `SKILL.md` frontmatter name (a slug such as `build-a-page`) from the key's last segment.
+- **Skill names.** `BundledSkill.name` is a display name ("Write in the house voice"). Derive the `SKILL.md` frontmatter name (a slug such as `house-voice`) from the key's last segment.
 - **Memory.** Instructions say the memory folder is named in the notes after them (architecture 6.4); the skills never hard-code a path.

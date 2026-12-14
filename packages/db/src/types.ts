@@ -126,15 +126,6 @@ export type NodeState = (typeof NODE_STATES)[number];
 export const SPEND_KINDS = ["router", "assist", "node", "deleted_chat", "voice"] as const;
 export type SpendKind = (typeof SPEND_KINDS)[number];
 
-export const PAGE_STATUSES = ["draft", "live", "unpublished"] as const;
-export type PageStatus = (typeof PAGE_STATUSES)[number];
-
-export const PAGE_TARGETS = ["local", "domain", "external"] as const;
-export type PageTarget = (typeof PAGE_TARGETS)[number];
-
-export const DEPLOYMENT_STATUSES = ["ready", "pruned"] as const;
-export type DeploymentStatus = (typeof DEPLOYMENT_STATUSES)[number];
-
 export const ACTOR_KINDS = ["owner", "automation", "channel", "system", "agent"] as const;
 export type ActorKind = (typeof ACTOR_KINDS)[number];
 

@@ -763,7 +763,7 @@ it on GitHub.
 | Cursor HOME guard | cursor-agent 2026.11.10 reads `$HOME/.cursor/mcp.json` and starts every stdio server in it at start, whatever the run's permissions, with the run's key in their env. The repository scan stops at HOME, so the host refuses the run, "Send a test prompt", Check continue and Check tools when `<HOME>/.cursor/mcp.json` or `hooks.json` exists (`HOME_EXEC_FILES`, `packages/plugins/cursor/src/permissions.ts`). It checks the HOME the run would use and the space HOME, before polvo writes anything, as the run user in users mode (`setpriv` and `stat`), and fails closed. In development HOME is your own: a global `~/.cursor/mcp.json` stops every Cursor run until you move it aside. Nothing is deleted |
 | Cursor kept chat folder | With Continue chats on, the config dir `<data>/harness-state/<hex>/cursor/<sha16>` outlives the run and the run's group can write in it. The same refusal covers `mcp.json` and `hooks.json` there (`refuseConfigDirExec`), checked as the host. A refusal before a run starts is final: a resumed run is not retried as a fresh chat |
 | S-03 Shared identity | Run folders `0710` and run files `0600`, owned by the run's user. An untrusted run gets a fresh HOME. Partial: see limits |
-| S-04 Host header | Every request's `Host` must be the public URL's, the pages URL's, one in `POLVO_ALLOWED_HOSTS`, or a loopback name. The pages listener checks it too |
+| S-04 Host header | Every request's `Host` must be the public URL's, one in `POLVO_ALLOWED_HOSTS`, or a loopback name |
 | S-05 Host-side network tools | Untrusted runs get no app tools. `research_read` refuses query strings unless the URL is stored, refuses untrusted runs, and reads only stored URLs when the run's network is off |
 | S-06 DNS rebinding | `research_read` connects to the address it vetted |
 | S-07 Rate-limit key | In users mode the API trusts `X-Forwarded-For` from loopback only; sign-in limits use the real client address; failures are also limited per account. This holds behind Caddy on the same machine |
@@ -778,16 +778,15 @@ the first `onRequest` hook, so the guard's refusals, 404s and event streams carr
 
 | Header | Value | Why |
 | --- | --- | --- |
-| `X-Frame-Options` | `DENY` | No site may frame the app, so a signed-in owner cannot be clickjacked. Nothing frames the app's own origin: the page preview frames the pages listener, another origin |
+| `X-Frame-Options` | `DENY` | No site may frame the app, so a signed-in owner cannot be clickjacked. Nothing frames the app's own origin |
 | `Content-Security-Policy` | `frame-ancestors 'none'` | The same rule for browsers that read the CSP. There is no `script-src` policy yet |
 | `X-Content-Type-Options` | `nosniff` | A file is only what its content type says |
 | `Referrer-Policy` | `same-origin` | App addresses carry space, thread and run ids; a link out sends no `Referer`. Requests to the app keep theirs, and `Origin`, which the CSRF check reads, is unchanged for them |
-| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a public name, and only to requests whose `Host` is that name. Never on an IP address, a single-label name (`localhost`, `box`) or a private-use one (`.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost`), never to another allowed host, and not when `POLVO_PAGES_URL` is plain http on the same name (HSTS covers every port of a host). No `includeSubDomains`: the pages may live on a sibling or child name served another way |
+| `Strict-Transport-Security` | `max-age=31536000` | Only when `POLVO_PUBLIC_URL` is https on a public name, and only to requests whose `Host` is that name. Never on an IP address, a single-label name (`localhost`, `box`) or a private-use one (`.lan`, `.local`, `.home.arpa`, `.internal`, `.localhost`), and never to another allowed host. No `includeSubDomains`: a sibling or child name may be one served another way |
 
 HSTS covers every port of the name for a year, so give Polvo a name of its own.
 
-The pages listener sends its own set (`SECURITY_HEADERS` in `packages/pages/src/server.ts`). The
-voice listener answers ElevenLabs only and sets none of these.
+The voice listener answers ElevenLabs only and sets none of these.
 
 ## Cursor: chats and Polvo's tools
 
@@ -936,7 +935,7 @@ The adapter refuses, before a sandbox is made: a folder outside the mount roots,
 mount path, a folder that is a whole mount root, read-write under a read-only root, and a fifth
 extra folder. The server checks again against its own `[[mount_roots]]`
 (`deploy/sandcrab/server.toml`): polvo's data folders by name and the harness root read-only,
-never the data folder itself, so the database, the keys and the pages cannot be mounted.
+never the data folder itself, so the database and the keys cannot be mounted.
 
 **Network.** None, and no DNS. The sandbox gets four loopback forwards into polvo's own process:
 the tool proxy, the egress proxy, the model proxy and the test database. A run reaches the
@@ -1136,7 +1135,7 @@ that live call; the owner and space are checked before the rate limit, so nobody
 call's 30 reports a minute.
 
 - **Names only.** The page's name is the one its tab shows: an agent's name, a chat's title (set or
-  accepted by the owner, or a channel thread's title), the title of a published page, an
+  accepted by the owner, or a channel thread's title), the title of an
   automation or a skill (written by the owner or an agent), a marketplace entry's name (third
   party), or a fixed screen name. Never a message's text, a page's contents or an address: the
   path becomes one of a closed list of areas in the browser.

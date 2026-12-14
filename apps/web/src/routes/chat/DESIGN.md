@@ -19,9 +19,7 @@ The rules are in `packages/ui/DESIGN-A.md`. What they mean here:
   bubble around the agent's words, no box around a hand-off, a failure, a link or a run report.
 - **Two things earn a box.** What the owner wrote (a sunken bubble on the right, tail at the
   corner nearest them) and what waits on a yes or a no (the kit's consent card: an ink edge).
-  The page card is the one object that keeps an outline, because a page is a thing you pick up.
 - **No card inside a card.** Facts are hairline rows with a small mono label, not a filled panel.
-  The page card's preview is a band of the card, flush inside it.
 - **Four colours, one job each.** Ink is consent (Approve, Keep, Publish). Sky is conversation and
   work in motion (Send, Run now, Try again, Resume, "Working", links). Lime is your turn (the
   "Needs your OK" pill, the top bar's status, the row of the call it stopped at). Flame is
@@ -55,7 +53,7 @@ The agent's face is the status, and one mapping feeds every place it shows:
   a no ("Lesson Writer needs you", or "2 chats need you") and opens it. It does not count the
   chat on screen. Home says the same in one lime line. The dock badge and the back arrow's count
   are unchanged.
-- **Not on consent surfaces.** The approval card, the page card while a publish waits, and every confirm sheet carry no character. The face stays
+- **Not on consent surfaces.** The approval card and every confirm sheet carry no character. The face stays
   beside the turn; the card is plain so the owner reads the question, not the mascot.
 - The owner's pick of how an agent looks comes from its saved seed. Nothing here forces a look on
   an agent.

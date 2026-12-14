@@ -59,7 +59,7 @@ export interface NewStep {
   type: string;
   label: string;
   config: Record<string, unknown>;
-  /** A word for its id: "ask", "publish". */
+  /** A word for its id: "ask", "tool". */
   idHint: string;
 }
 

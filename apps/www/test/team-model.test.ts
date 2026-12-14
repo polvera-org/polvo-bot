@@ -18,11 +18,11 @@ import { demoPlace, demoView, officeTiers, officeView, type OfficeView } from ".
 const state = (view: OfficeView, who: string) => view.agents.find((a) => a.who === who)!.state;
 
 describe("the team, as the job stands", () => {
-  it("has one thing waiting on you at the approval, and Pixel at work", () => {
+  it("has one thing waiting on you at the approval, and Ayan at work", () => {
     const view = officeView(demoView("ask"));
     expect(view.asks.map((ask) => ask.who)).toEqual(["polvo"]);
     expect(state(view, "polvo")).toBe("needs");
-    expect(state(view, "pixel")).toBe("working");
+    expect(state(view, "bram")).toBe("working");
     expect(state(view, "scout")).toBe("done");
   });
 
@@ -46,10 +46,10 @@ describe("the team, as the job stands", () => {
     }
   });
 
-  it("has Pixel hand the words to Pena once Mila is back", () => {
+  it("has Ayan hand the words to Pena once Mila is back", () => {
     const view = officeView(demoView("scout"));
     const quill = view.agents.find((a) => a.who === "quill")!;
-    expect(quill).toMatchObject({ state: "working", forWhom: "pixel" });
+    expect(quill).toMatchObject({ state: "working", forWhom: "bram" });
     expect(view.lines.find((l) => l.to === "quill")!.inUse).toBe(true);
     expect(view.lines.find((l) => l.to === "scout")!.inUse).toBe(false);
   });
@@ -59,11 +59,11 @@ describe("the team, as the job stands", () => {
     expect(Object.fromEntries(officeTiers(view.lines))).toEqual({
       polvo: 1,
       scout: 2,
-      pixel: 2,
+      bram: 2,
       juno: 2,
       quill: 3,
     });
-    expect(chartRows(view)).toEqual([["polvo"], ["scout", "pixel", "juno"], ["quill"]]);
+    expect(chartRows(view)).toEqual([["polvo"], ["scout", "bram", "juno"], ["quill"]]);
   });
 
   it("opens on the overview, and comes back to it while the team works", () => {
@@ -73,9 +73,9 @@ describe("the team, as the job stands", () => {
 
   it("says each thing in one sentence", () => {
     const view = officeView(demoView("ask"));
-    const pixel = view.agents.find((a) => a.who === "pixel")!;
-    expect(agentSentence(pixel, view)).toBe(
-      "Pixel, pages. Working in docs-site for Ori: Build the release notes page. Ori asks Pixel; Pixel can ask Pena.",
+    const bram = view.agents.find((a) => a.who === "bram")!;
+    expect(agentSentence(bram, view)).toBe(
+      "Ayan, building. Working in docs-site for Ori: Add the release notes for ENG-128. Ori asks Ayan; Ayan can ask Pena.",
     );
     expect(
       agentSentence(
@@ -84,10 +84,10 @@ describe("the team, as the job stands", () => {
       ),
     ).toContain(OFFICE.words.scratch);
     expect(folderSentence("docs-site", view)).toBe(
-      "Folder docs-site. Working here now: Pixel. Pixel, Pena and Ori can use it.",
+      "Folder docs-site. Working here now: Ayan. Ayan, Pena and Ori can use it.",
     );
     expect(reachSentence("skills", view)).toBe(
-      "Skills: Build a page, Research brief, Write in the house voice. Mila, Pixel and Pena can use them.",
+      "Skills: Make a code change, Research brief, Write in the house voice. Mila, Ayan and Pena can use them.",
     );
   });
 
@@ -102,7 +102,7 @@ describe("the team, as the job stands", () => {
     expect(word("rest", "polvo")).toBeNull();
     expect(word("handoff", "polvo")).toEqual({ text: "Working", tone: "working" });
     expect(word("handoff", "scout")).toEqual({ text: "for Ori", tone: "working" });
-    expect(word("scout", "quill")).toEqual({ text: "for Pixel", tone: "working" });
+    expect(word("scout", "quill")).toEqual({ text: "for Ayan", tone: "working" });
     expect(word("ask", "polvo")).toEqual({ text: "Needs you", tone: "needs" });
     expect(word("ask", "scout")).toEqual({ text: "Done", tone: "quiet" });
     expect(word("ask", "juno")).toBeNull();
@@ -159,16 +159,16 @@ describe("the chart's layout", () => {
       }
     }
     /* you, then the lead in the middle, large; rank reads top down */
-    const { polvo, scout, pixel, juno, quill } = l.spots;
+    const { polvo, scout, bram, juno, quill } = l.spots;
     expect(polvo.lead).toBe(true);
     expect(polvo.x).toBe(l.cx);
-    expect(polvo.size).toBeGreaterThan(pixel.size);
-    expect(scout.x).toBeLessThan(pixel.x);
-    expect(pixel.x).toBeLessThan(juno.x);
-    expect(quill.x).toBe(pixel.x);
+    expect(polvo.size).toBeGreaterThan(bram.size);
+    expect(scout.x).toBeLessThan(bram.x);
+    expect(bram.x).toBeLessThan(juno.x);
+    expect(quill.x).toBe(bram.x);
     /* every line runs down, with room to curve */
-    expect(pixel.y - polvo.out).toBeGreaterThanOrEqual(24);
-    expect(quill.y - pixel.out).toBeGreaterThanOrEqual(24);
+    expect(bram.y - polvo.out).toBeGreaterThanOrEqual(24);
+    expect(quill.y - bram.out).toBeGreaterThanOrEqual(24);
   });
 
   it("gives a wide enough place for every name and status word", () => {
@@ -202,7 +202,7 @@ describe("the chart's layout", () => {
     expect(roomy.height).toBeLessThan(900);
     expect(tight.spots.polvo.size).toBeLessThan(132);
     expect(short.spots.polvo.size).toBeLessThan(tight.spots.polvo.size);
-    const wordsOf = (l: typeof roomy) => l.spots.pixel.height - l.spots.pixel.size;
+    const wordsOf = (l: typeof roomy) => l.spots.bram.height - l.spots.bram.size;
     expect(wordsOf(short)).toBe(wordsOf(roomy));
     expect(short.height).toBeLessThanOrEqual(CHART_MIN.wide);
     expect(chartLayout(view, { width: 339, height: CHART_MIN.compact }).height).toBeLessThanOrEqual(
@@ -214,6 +214,6 @@ describe("the chart's layout", () => {
     const withWord = chartLayout(view, { width: 678, height: 536 });
     const without = chartLayout(view, { width: 678, height: 536 }, () => false);
     expect(without.spots.polvo.out).toBeLessThan(withWord.spots.polvo.out);
-    expect(without.spots.pixel.y).toBe(withWord.spots.pixel.y);
+    expect(without.spots.bram.y).toBe(withWord.spots.bram.y);
   });
 });

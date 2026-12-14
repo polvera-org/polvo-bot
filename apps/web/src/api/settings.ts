@@ -77,7 +77,7 @@ export function useArchiveSpace() {
 /* ---- hard delete: a space, or the whole account (Settings › About, "Danger zone") ---- */
 
 /**
- * Deletes a space for good: its chats, agents, automations, pages, files and keys. `confirm` is
+ * Deletes a space for good: its chats, agents, automations, files and keys. `confirm` is
  * the phrase `sudo delete <space name>`; the server checks it and the password again.
  */
 export const deleteSpace = (id: string, body: SpaceDeleteInput) =>

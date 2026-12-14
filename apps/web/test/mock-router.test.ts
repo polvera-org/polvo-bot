@@ -67,7 +67,6 @@ describe("mock route table", () => {
       "GET /skills",
       "GET /team/edges",
       "GET /automations",
-      "GET /pages",
       "GET /plugins",
       "GET /market",
       "GET /workspaces",

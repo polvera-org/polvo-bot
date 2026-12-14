@@ -21,7 +21,6 @@ const ICON: Record<string, IconGlyph> = {
   "core.send_message": STEP_ICONS.message,
   "core.branch": STEP_ICONS.branch,
   "core.call_tool": STEP_ICONS.tool,
-  "preset.publish_page": STEP_ICONS.publish,
 };
 const iconFor = (o: AddOption): ReactNode => {
   if (o.type === "core.prompt_agent") return <AgentAvatar seed="ask" size="sm" />;

@@ -152,7 +152,7 @@ declare module "@polvo/kernel" {
 }
 ```
 
-Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`, `page.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
+Built-in events: `plugin.enabled`, `plugin.disabled`, `plugin.reconfigured`, `thread.changed`, `agent.deleted` (the API emits it after an agent's row is soft-deleted), `session.changed`, `run.started`, `run.finished`, `approval.requested`, `approval.resolved`, `automation.changed`, `automation.run.changed`. `session.changed`, `run.started` and `run.finished` carry `threadId: string | null`.
 
 **Errors.** Everything the kernel throws is a `KernelError` with a `code` (`unknown_plugin`, `unknown_space`, `requirement_disabled`, `invalid_config`, `duplicate_registration`, ...).
 
@@ -333,26 +333,26 @@ const handle = runHarnessDuplex({
 ## Tool
 
 ```ts
-const publish = defineTool({
-  name: "page_publish", title: "Publish page",
-  description: "Makes a deployed version of a page live.",
-  input: z.strictObject({ page: z.string(), version: z.number().int() }),
-  output: z.strictObject({ liveUrl: z.string() }),
+const post = defineTool({
+  name: "notes_post", title: "Post a note",
+  description: "Posts a note on the team's board.",
+  input: z.strictObject({ board: z.string(), text: z.string() }),
+  output: z.strictObject({ url: z.string() }),
   effect: "outward",                                  // needs approval, always
   async confirm(input, ctx) {
-    if (!(await exists(input))) return { blocked: "That version does not exist." };
+    if (!(await exists(input.board))) return { blocked: "That board does not exist." };
     return {
-      action: "Publish page",
-      summary: `${input.page} v${input.version}`,
-      details: [{ label: "Page", value: input.page }],
-      binding: { page: input.page, version: input.version },   // exactly what will be done; plain JSON
+      action: "Post a note",
+      summary: `On ${input.board}`,
+      details: [{ label: "Board", value: input.board }],
+      binding: { board: input.board, text: input.text },   // exactly what will be done; plain JSON
     };
   },
   async execute(_input, ctx) {
-    const { page, version } = ctx.approved!.binding as { page: string; version: number };  // act on the binding
-    const liveUrl = await swap(page, version, ctx.idempotencyKey);
-    ctx.emit({ type: "card", card: { kind: "page", pageName: page, version, previewUrl: liveUrl, liveUrl } });
-    return { output: { liveUrl } };
+    const { board, text } = ctx.approved!.binding as { board: string; text: string };  // act on the binding
+    const url = await postNote(board, text, ctx.idempotencyKey);
+    ctx.emit({ type: "card", card: { kind: "link", title: "The note", url } });
+    return { output: { url } };
   },
 });
 ```
@@ -509,7 +509,6 @@ A `secret` field is stored as a credential, never in the config, and is write-on
 type Card =
   | { kind: "document"; title: string; body: string /* markdown */; fields?: { label; value }[]; links?: { label; url }[] }
   | { kind: "link"; title: string; url: string }
-  | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   | { kind: "approval"; approvalId: string }
   | { kind: "automation_run"; automationId: string; automationRunId: string }
   | { kind: "call"; callSessionId: string; startedAt: string; durationMs: number;

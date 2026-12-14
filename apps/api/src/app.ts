@@ -4,7 +4,6 @@
 import { randomUUID } from "node:crypto";
 
 import multipart from "@fastify/multipart";
-import { pagesRoutes } from "@polvo/pages";
 import { MAX_ATTACHMENT_BYTES } from "@polvo/shared";
 import Fastify from "fastify";
 import type {
@@ -20,12 +19,10 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { createAuth } from "./auth.js";
 import type { Auth } from "./auth.js";
 import type { ApiDeps } from "./deps.js";
-import { userOf, spaceOf } from "./http/context.js";
-import { ApiError, PLAIN_NOT_FOUND, errorBody, handleError } from "./http/errors.js";
+import { PLAIN_NOT_FOUND, errorBody, handleError } from "./http/errors.js";
 import { API_ROUTER_OPTIONS, createGuard, isPublicPath } from "./http/guard.js";
 import { securityHeaders } from "./http/security-headers.js";
 import { DEFAULT_TRUSTED_PROXY, trustedProxyCheck } from "./http/trusted-proxy.js";
-import { pageMakers } from "./pages-makers.js";
 import { createMarket } from "./market/service.js";
 import type { Market } from "./market/service.js";
 import { accountRoutes } from "./modules/account/account.routes.js";
@@ -47,7 +44,6 @@ import { instanceRoutes } from "./modules/instance/instance.routes.js";
 import { updateRoutes } from "./modules/instance/update.routes.js";
 import { marketRoutes } from "./modules/market/market.routes.js";
 import { officeRoutes } from "./modules/office/office.routes.js";
-import { pagesOpenRoutes } from "./modules/pages/pages-open.routes.js";
 import { pluginRoutes } from "./modules/plugins/plugins.routes.js";
 import { proposalRoutes } from "./modules/proposals/proposals.routes.js";
 import { meRoutes } from "./modules/me/me.routes.js";
@@ -166,7 +162,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   });
 
   // First, so the guard's refusals carry them too.
-  app.addHook("onRequest", securityHeaders({ publicUrl: deps.config.publicUrl, pagesUrl: deps.config.pagesUrl }));
+  app.addHook("onRequest", securityHeaders({ publicUrl: deps.config.publicUrl }));
   app.addHook(
     "onRequest",
     createGuard(auth, { publicOrigin: deps.config.publicOrigin, allowedHosts: deps.config.allowedHosts ?? [] }),
@@ -222,22 +218,6 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   meRoutes(z, ctx);
   dictationRoutes(z, ctx);
   callsRoutes(z, ctx);
-  pagesOpenRoutes(z, ctx);
-
-  // Pages: the package's own routes, with its own error handler, under the guard.
-  await app.register(pagesRoutes, {
-    prefix: "/api/pages",
-    service: deps.pages.service,
-    resolve: (req) => {
-      if (!req.authUser) return Promise.reject(new ApiError("unauthenticated", "Sign in first."));
-      return Promise.resolve({ space: spaceOf(req), userId: userOf(req).id });
-    },
-    tools: () => deps.engine.tools,
-    makers: pageMakers,
-    approvalBinding:
-      deps.pages.approvalBinding ??
-      (async (space, approvalId) => (await deps.engine.approvals.view(space, approvalId)).binding),
-  });
 
   if (deps.config.webDist) await registerStatic(app, deps.config.webDist);
   else

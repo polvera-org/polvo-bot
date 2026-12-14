@@ -39,13 +39,10 @@ export const EXTRA_DEPENDENTS = {
   // packages/engine/test/orchestration/work-goals.test.ts reads the work loop's
   // references/settings-template.md (its fixture is that block, word for word).
   "@polvo/bundles": ["@polvo/web", "@polvo/ui", "@polvo/www", "@polvo/engine"],
-  // packages/bundles/test/content.test.ts reads packages/site-kit/AGENT_GUIDE.md.
-  "@polvo/site-kit": ["@polvo/bundles"],
   // apps/web/test/automation-fixtures.test.ts runs the mock fixtures' generator on these packages'
   // source (automations-gen/generate.mjs) and compares its output with the committed fixtures.
   "@polvo/automations": ["@polvo/web"],
   "@polvo/kernel": ["@polvo/web"],
-  "@polvo/pages": ["@polvo/web"],
   "@polvo/engine": ["@polvo/web"],
   "@polvo/plugin-research": ["@polvo/web"],
   "@polvo/plugin-slack": ["@polvo/web"],

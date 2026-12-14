@@ -29,7 +29,7 @@ export function trustedProxyFrom(r: Reader, isolation: Isolation, container: boo
 }
 
 /**
- * Host names a request's `Host` header may carry (S-04): the hosts of the public and pages URLs
+ * Host names a request's `Host` header may carry (S-04): the host of the public URL
  * (already checked by the caller; an unparsable one is skipped here), plus `POLVO_ALLOWED_HOSTS`.
  */
 export function allowedHostsFrom(r: Reader, urls: (string | null)[], problems: string[]): string[] {
@@ -68,7 +68,6 @@ export function egressAllowFrom(r: Reader, warnings: string[]): string[] {
 
 export interface SidePorts {
   mcp: number;
-  pages: number;
   egress: number;
 }
 
@@ -76,7 +75,6 @@ export interface SidePorts {
 export function sidePortsFrom(r: Reader): SidePorts {
   return {
     mcp: r.int("POLVO_MCP_PORT", 4421, 0, 65535),
-    pages: r.int("POLVO_PAGES_PORT", 4430, 0, 65535),
     egress: r.int("POLVO_EGRESS_PORT", 4422, 0, 65535),
   };
 }

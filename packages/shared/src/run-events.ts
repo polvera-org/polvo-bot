@@ -160,7 +160,6 @@ export type Card =
       links?: { label: string; url: string }[];
     }
   | { kind: "link"; title: string; url: string }
-  | { kind: "page"; pageName: string; version: number; previewUrl: string; liveUrl?: string }
   /** An approval with no run behind it (a routine's thread). */
   | { kind: "approval"; approvalId: string }
   | { kind: "automation_run"; automationId: string; automationRunId: string }

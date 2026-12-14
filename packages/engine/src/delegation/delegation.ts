@@ -436,12 +436,6 @@ export function createDelegation(
           progress(`${target.name} needs your OK.`, true);
           break;
         }
-        case "card":
-          // A page the helper deployed is the owner's to open: show its preview card in the
-          // caller's thread too, where the owner is looking (the helper's work is a side screen).
-          if (e.card.kind === "page")
-            parent.log.append({ type: "card", toolCallId: flight.toolCallId, card: e.card });
-          break;
         case "approval.resolved":
           if (flight.approvals.delete(e.approvalId))
             parent.log.append({

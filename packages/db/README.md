@@ -94,7 +94,6 @@ connection when it opens (`src/sqlite/vec.ts`); a platform without a build of it
 | Safety           | `approvals`, `audit_log` (append-only by trigger), `spend`, `permission_rules` |
 | Automations      | `automations` (soft delete), `automation_runs`, `automation_node_runs` |
 | Channels         | `channel_bindings`, `channel_inbound` |
-| Pages            | `pages`, `page_deployments` |
 | GitHub           | `gh_repos`, `gh_prs`, `gh_runs`, `gh_daily`, `gh_identity`, `gh_checks`, `gh_questions` |
 | Research         | `rs_runs`, `rs_sources`, `rs_run_sources`, `rs_items`, `rs_item_metrics`, `rs_item_texts`, `rs_embeddings` (`vector(768)`, hnsw), `rs_clusters` (hnsw), `rs_signals`, `rs_stories`, `rs_story_items`, `rs_story_sources`, `rs_source_stats`, `rs_dossiers`, `rs_dossier_days`, `rs_mkt_watchlist`, `rs_mkt_quotes`, `rs_mkt_series`, `rs_mkt_headlines`, `rs_story_tickers` |
 
@@ -277,9 +276,8 @@ export-settings <file>` and `polvo import-settings <file>` (apps/api, `src/ops/c
   settings, agents, skills, credentials, workspaces, automations (not their runs), plugin state,
   permission rules, watched GitHub repositories (poll cache reset) and the market watchlist.
   `SETTINGS_TABLES` lists every table, with the reason for each one left out: chats, runs,
-  transcripts, approvals, spend, published pages, GitHub loop state, research data, sessions,
-  invitations and the audit log. Pages stay out on purpose: they are content, not settings (a
-  backup keeps them).
+  transcripts, approvals, spend, GitHub loop state, research data, sessions, invitations and the
+  audit log.
 - Values: timestamps as ISO-8601 UTC with milliseconds, JSON and arrays as JSON text, booleans as
   0/1, bytes as `{ "$base64": "…" }`. Each side converts from and to its own column types, read
   from the database (Postgres `information_schema`, SQLite `pragma_table_info`).

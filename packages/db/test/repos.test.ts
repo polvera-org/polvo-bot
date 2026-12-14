@@ -66,13 +66,6 @@ import {
 } from "../src/repos/credentials.js";
 import { appendMessage, listQueuedMessages, settleQueuedMessage } from "../src/repos/messages.js";
 import {
-  createDeployment,
-  createPage,
-  getPage,
-  setPageLive,
-  unpublishPage,
-} from "../src/repos/pages.js";
-import {
   getPluginState,
   listPluginStates,
   savePluginData,
@@ -818,7 +811,7 @@ describe.skipIf(!reachable)("repositories", () => {
     });
   });
 
-  describe("channels, pages, audit", () => {
+  describe("channels, audit", () => {
     it("inbound dedup claims once; bindings upsert", async () => {
       const claims = await Promise.all(
         [1, 2, 3].map(() => withSpaceDb(S, (db) => claimInbound(db, "slack", "evt-1"))),
@@ -830,33 +823,6 @@ describe.skipIf(!reachable)("repositories", () => {
       expect(await withSpaceDb(S, (db) => getChannelBinding(db, "slack", "C1:1.2"))).toMatchObject({
         sessionId: session.id,
       });
-    });
-
-    it("deployments get consecutive versions under concurrency; live pointer follows publish", async () => {
-      const page = await withSpaceDb(S, (db) =>
-        createPage(db, { name: "landing", title: "Landing" }),
-      );
-      const deps = await Promise.all(
-        Array.from({ length: 5 }, (_, i) =>
-          withSpaceDb(S, (db) =>
-            createDeployment(db, {
-              pageId: page.id,
-              checksum: `c${i}`,
-              sizeBytes: 10,
-              fileCount: 1,
-            }),
-          ),
-        ),
-      );
-      expect(deps.map((d) => d.version).sort()).toEqual([1, 2, 3, 4, 5]);
-      const live = await withSpaceDb(S, (db) => setPageLive(db, page.id, deps[0]!.id));
-      expect(live).toMatchObject({ status: "live", liveDeploymentId: deps[0]!.id });
-      expect(await withSpaceDb(S, (db) => setPageLive(db, page.id, randomUUID()))).toBeNull();
-      expect(await withSpaceDb(S, (db) => unpublishPage(db, page.id))).toMatchObject({
-        status: "unpublished",
-        liveDeploymentId: null,
-      });
-      expect(await withSpaceDb(S, (db) => getPage(db, page.id))).toMatchObject({ name: "landing" });
     });
 
     it("the audit log is append-only", async () => {
@@ -969,21 +935,6 @@ describe.skipIf(!reachable)("repositories", () => {
       };
       await ins("automation_runs", autoRun);
       await expectDuplicate("automation_runs_trigger_uq", () => ins("automation_runs", autoRun));
-      await expectDuplicate("pages_name_unique", () =>
-        ins("pages", { name: "landing", title: "t" }),
-      );
-      const page = (await withSpaceDb(S, (db) =>
-        db.one<{ id: string }>(sql`select id from pages where name = 'landing'`),
-      ))!;
-      await expectDuplicate("page_deployments_page_version_uq", () =>
-        ins("page_deployments", {
-          page_id: page.id,
-          version: 1,
-          checksum: "c",
-          size_bytes: 1,
-          file_count: 1,
-        }),
-      );
       // An agent has many chats, but one default chat.
       await expectDuplicate("threads_default_uq", () =>
         ins("threads", { kind: "agent", agent_id: agent.id, is_default: true }),

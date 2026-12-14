@@ -128,11 +128,9 @@ export const ISOLATION = pathsRegex(ISOLATION_PATHS);
  * What the app image's `prod` stage is built from (deploy/workspace/Dockerfile): the image build
  * runs when one of these changed. Not every source file the build stage compiles: the static job
  * builds those the same way. These are what only an image build exercises: the Dockerfile, its
- * context allowlist, the install's root files, and the page kit its smoke step deploys and builds
- * (@polvo/site-kit, and its workspace dependencies @polvo/ui, @polvo/character and @polvo/base:
- * `pnpm deploy --prod` lays them out by their `files` with production dependencies only, and the
- * smoke step builds a page from that production output, which no other job does). Plus this
- * workflow. Same form as ISOLATION_PATHS.
+ * context allowlist and the install's root files. @polvo/ui, @polvo/character and @polvo/base stay
+ * listed from when the image also laid out the page kit (#620 removed it): an image build more is
+ * cheap. Plus this workflow. Same form as ISOLATION_PATHS.
  */
 export const IMAGE_PATHS = [
   "deploy/workspace/",
@@ -140,7 +138,6 @@ export const IMAGE_PATHS = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "packages/site-kit/",
   "packages/ui/",
   "packages/character/",
   "packages/base/",

@@ -240,14 +240,6 @@ const OUTPUT_WORDS: Record<string, Record<string, string>> = {
   "slack.send": {},
   "core.send_message": {},
 };
-const TOOL_WORDS: Record<string, Record<string, string>> = {
-  page_publish: {
-    liveUrl: "The page's address",
-    name: "The page's name",
-    version: "The page's version",
-  },
-  page_list: { pages: "The list of pages" },
-};
 
 const possessive = (name: string) => (name.endsWith("s") ? `${name}'` : `${name}'s`);
 
@@ -269,7 +261,7 @@ export function outputsOf(
     const tool = catalog.tools.find((t) => t.name === node.config.tool);
     return {
       fields: tool?.outputs ?? [],
-      words: TOOL_WORDS[tool?.name ?? ""] ?? {},
+      words: {},
       ...(tool ? { tool } : {}),
     };
   }
@@ -377,7 +369,6 @@ export type StepLook =
   | "message"
   | "branch"
   | "tool"
-  | "publish"
   | "slack"
   | "research"
   | "unknown";
@@ -400,7 +391,7 @@ export function stepLook(
     case "core.branch":
       return "branch";
     case "core.call_tool":
-      return node.config.tool === "page_publish" ? "publish" : "tool";
+      return "tool";
     default:
       if (node.type.startsWith("slack.")) return "slack";
       if (node.type.startsWith("research.")) return "research";
