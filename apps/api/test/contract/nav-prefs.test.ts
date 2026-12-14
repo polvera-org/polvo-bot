@@ -77,6 +77,13 @@ describe.skipIf(!reachable)("nav-prefs contract", () => {
     expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["chats", "overview"]);
   });
 
+  it("saves the folders section in the order", async () => {
+    const put = await m.c.call<{ sectionOrder: string[] }>("PUT", URL_, { sectionOrder: ["folders", "chats"] });
+    expect(put.status).toBe(200);
+    expect(put.json.sectionOrder).toEqual(["folders", "chats"]);
+    expect((await m.c.get<{ sectionOrder: string[] }>(URL_)).json.sectionOrder).toEqual(["folders", "chats"]);
+  });
+
   it.each([
     ["an unknown section id", { sectionOrder: ["nope"] }],
     ["settings", { sectionOrder: ["settings"] }],
