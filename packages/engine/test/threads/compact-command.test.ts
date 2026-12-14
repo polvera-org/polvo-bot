@@ -1,0 +1,106 @@
+// `/compact` by hand (#554): a harness that compacts on request does it itself and the segment
+// stays; nothing to compact is a normal end; any reported failure falls back to the engine's
+// compaction (a new segment), and a harness that cannot compact on request goes there at once.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
+import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
+import { listSessionMessages, listThreadSegments } from "@polvo/db";
+
+import { owner, startEngine } from "../support/engine.js";
+import type { TestEngine } from "../support/engine.js";
+import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
+import type { TestDb } from "../support/safety-db.js";
+
+const reachable = await postgresReachable();
+if (!reachable) console.warn(SKIP_MESSAGE);
+
+const NOTE = "Summed up by the engine.";
+const report = (usedTokens: number): FakeStep => ({
+  emit: { kind: "context", usedTokens, limitTokens: 1_000_000 },
+});
+
+describe.skipIf(!reachable)("/compact: native first, the engine as the fallback", () => {
+  let db: TestDb;
+  let t: TestEngine;
+  let native: FakeHarness;
+  let plain: FakeHarness;
+
+  beforeAll(async () => {
+    db = await openTestDb();
+    native = createFakeHarness({ id: "native", name: "Native", capabilities: { manualCompact: true } });
+    plain = createFakeHarness({ id: "plain", name: "Plain" });
+    t = await startEngine({ space: await db.space(), harnesses: [native, plain] });
+  });
+  afterAll(async () => {
+    await t?.dispose();
+    await db?.cleanup();
+  });
+
+  const by = () => ({ userId: t.ownerId });
+  async function warm(h: FakeHarness, name: string) {
+    const agent = await t.agent({ name, harness: h.id });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    h.script([report(80_000), ...fakeScripts.reply("did it")]);
+    const sent = await t.engine.threads.send(t.space, ref.threadId, {
+      text: "work",
+      origin: owner(t.ownerId),
+    });
+    if (sent.kind !== "started") throw new Error(`was ${sent.kind}`);
+    const out = await t.done(sent.runId);
+    return { threadId: ref.threadId, sessionId: out.sessionId };
+  }
+  const compact = (threadId: string) =>
+    t.engine.threads.command(t.space, threadId, { kind: "compact", by: by() });
+  const cards = async (sessionId: string) =>
+    (await listSessionMessages(t.space, sessionId)).filter(
+      (m) => (m.card as { kind?: unknown } | null)?.kind === "compaction",
+    );
+  const summaryAsks = (h: FakeHarness) => h.calls.filter((c) => c.req.purpose === "summary");
+
+  it("native: the segment stays, one card, no engine summary", async () => {
+    const { threadId, sessionId } = await warm(native, "Native ok");
+    native.script([
+      { emit: { kind: "compacted", trigger: "manual", preTokens: 80_000, postTokens: 9_000 } },
+      ...fakeScripts.reply("Compacted."),
+    ]);
+    const asks = summaryAsks(native).length;
+    const result = await compact(threadId);
+    expect(result).toMatchObject({ ok: true });
+    expect(await listThreadSegments(t.space, threadId)).toHaveLength(1);
+    expect(await cards(sessionId)).toHaveLength(1);
+    expect(summaryAsks(native)).toHaveLength(asks);
+  });
+
+  it("nothing to compact: a normal end, no card, no engine compaction", async () => {
+    const { threadId, sessionId } = await warm(native, "Native noop");
+    native.script(fakeScripts.reply("Nothing to compact yet."));
+    expect(await compact(threadId)).toMatchObject({ ok: true });
+    expect(await listThreadSegments(t.space, threadId)).toHaveLength(1);
+    expect(await cards(sessionId)).toEqual([]);
+  });
+
+  it("native failure: the engine compacts into a new segment", async () => {
+    const { threadId } = await warm(native, "Native unseen");
+    // The native attempt fails (harness_error); the next ask is the engine's summary.
+    native.script([
+      { emit: { kind: "error", message: "compaction failed upstream", fatal: true } },
+      { exit: { code: 1, signal: null, stderrTail: "" } },
+    ]);
+    native.script(fakeScripts.summary(NOTE));
+    const result = await compact(threadId);
+    expect(result).toMatchObject({ ok: true });
+    const segments = await listThreadSegments(t.space, threadId);
+    expect(segments).toHaveLength(2);
+    expect(segments[1]).toMatchObject({ startedReason: "compact" });
+  });
+
+  it("a harness that cannot compact on request: the engine compacts at once", async () => {
+    const { threadId } = await warm(plain, "Plain");
+    plain.script(fakeScripts.summary(NOTE));
+    expect(await compact(threadId)).toMatchObject({ ok: true });
+    const segments = await listThreadSegments(t.space, threadId);
+    expect(segments).toHaveLength(2);
+    expect(segments[1]).toMatchObject({ startedReason: "compact", summary: NOTE });
+    expect(plain.calls.some((c) => c.req.prompt === "/compact")).toBe(false);
+  });
+});

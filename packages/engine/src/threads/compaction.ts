@@ -39,7 +39,10 @@ export async function compactSegment(
   threadId: string,
   session: Session,
   by?: { userId: string },
+  /** Why the engine compacts instead of the harness (a manual `/compact`); the card carries it (C-P18). */
+  fallback?: { reason: string },
 ): Promise<CommandResult | null> {
+  void fallback;
   const { summary } = await c.runs.summarize(space, session.id);
   const thread = await threadOf(space, threadId);
   // Only if the segment is still the current one (a /new may have come first).

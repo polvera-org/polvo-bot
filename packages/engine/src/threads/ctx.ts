@@ -27,6 +27,7 @@ export interface ThreadsOps {
     threadId: string,
     session: Session,
     by?: { userId: string },
+    fallback?: { reason: string },
   ): Promise<CommandResult | null>;
   /** Starts the oldest waiting message in the current segment. Call under the thread's mutex. */
   startNext(

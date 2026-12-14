@@ -184,8 +184,27 @@ export async function compactNow(
   c.presence.setBusy(thread.id, true);
   await c.presence.refresh(space, thread.id);
   try {
+    const harness = current.harness ? c.deps.registry(space.id).harness(current.harness) : undefined;
+    let fallback: { reason: string } | undefined;
+    if (
+      harness?.capabilities.manualCompact === true &&
+      harness.capabilities.resume &&
+      current.conversationId !== null
+    ) {
+      // The harness compacts its own conversation: the segment stays, and the card is written.
+      const native = await c.runs.compactNative(space, current.id);
+      // Compacted, or (decision 9) nothing to compact: a normal end, no engine compaction.
+      if (native.ok) return { ok: true, ref: refOf(thread.id, current), carried: !!current.checkoutPath };
+      fallback = { reason: native.reason };
+    } else {
+      fallback = {
+        reason: harness
+          ? `${harness.name} cannot compact on request`
+          : "the harness is not available",
+      };
+    }
     return (
-      (await c.ops.compactSegment(space, thread.id, current, by)) ?? {
+      (await c.ops.compactSegment(space, thread.id, current, by, fallback)) ?? {
         ok: false,
         reason: "busy",
         runId: null,
