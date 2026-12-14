@@ -4,16 +4,19 @@
 // comment. Against the fake GitHub, a real tenant schema and the real trigger.
 import { randomUUID } from "node:crypto";
 
-import { getGhDaily, takeGhQuota, type GhRun } from "@polvo/db/github";
-import type { TriggerContext } from "@polvo/kernel";
-import { githubPullRequestTriggerConfig, type GithubPullRequestTriggerConfig } from "@polvo/shared";
+import { getGhDaily, saveGhIdentity, seeGhPr, takeGhQuota, type GhRun } from "@polvo/db/github";
+import type { NodeResult, NodeRunContext, TriggerContext } from "@polvo/kernel";
+import { createMemoryLogger } from "@polvo/kernel/testing";
+import { GITHUB_PR_EVENTS, githubPullRequestTriggerConfig, type GithubFixNodeOutput, type GithubPullRequestTriggerConfig } from "@polvo/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { buildCapComment, capDayMarker, capText, CAP_DAY_MARKER_RE, sayDailyCap } from "../src/daily-cap.js";
+import { buildNodes } from "../src/nodes.js";
 import { githubQueue } from "../src/queue.js";
 import { finishReview, startReview, type ReviewRequest } from "../src/review.js";
+import { buildTools } from "../src/tools.js";
 import { pollOnce } from "../src/trigger.js";
-import { databaseAvailable, findingsMessage, minor, openTestDb, PATCH, REPO, sha, SKIP_MESSAGE, world, type TestDb, type World } from "./support.js";
+import { BOT, databaseAvailable, findingsMessage, minor, openTestDb, PATCH, REPO, sha, SKIP_MESSAGE, world, type TestDb, type World } from "./support.js";
 
 const available = databaseAvailable();
 if (!available) console.warn(SKIP_MESSAGE);
@@ -228,6 +231,77 @@ describe.skipIf(!available)("the daily review cap on the pull request", () => {
     expect((await githubQueue(w.scope)).find((i) => i.prNumber === 1)).toMatchObject({ dailyCap: { until: new Date("2026-11-11T03:00:00Z") } });
   });
 
+  it("a fix skipped by the daily cap starts on the first tick after the reset, once (#542)", async () => {
+    w = await world(db, { timezone: ZONE });
+    const head = sha("a");
+    w.gh.pull(REPO, { number: 1, sha: head, head: { ref: "feature-1", sha: head, repo: { full_name: REPO } }, files: [{ filename: "src/a.ts", patch: PATCH }] });
+    await saveGhIdentity(w.space, { userId: BOT.id, login: BOT.login, avatarUrl: null, tokenKind: "fine_grained", expiresAt: null, scopes: [], status: "ok", message: null, checkedAt: new Date() });
+    await seeGhPr(
+      w.space,
+      { fullName: REPO, number: 1, headSha: head, headRef: "feature-1", baseRef: "main", fromFork: false, draft: false, title: "PR 1", url: `${w.gh.url}/${REPO}/pull/1`, authorLogin: "dev", labels: [] },
+      w.clock.now,
+    );
+    w.fakes.runs.respond(() => null);
+    w.sandbox.onExec(() => ({ exitCode: 0, timedOut: false, output: "ok", durationMs: 1000 }));
+    const tools = buildTools(() => w.scope);
+    const node = buildNodes(() => w.scope, new Map(tools.map((t) => [t.name, t]))).find((n) => n.type === "github.fix")!;
+    const reviewed = await review({ key: "k", payload: { prNumber: 1, headSha: head } });
+    // Today's cap is used up: the fix is skipped, the review stays.
+    const fix = async (fixesPerDay: number) => {
+      const automationRunId = randomUUID();
+      const c = {
+        space: w.space,
+        automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
+        automationRunId,
+        nodeId: "fix",
+        attempt: 1,
+        idempotencyKey: `${automationRunId}:fix:1`,
+        config: node.config.parse({ agentId: "a1", checks: ["pnpm test"], reviewId: reviewed.id, findings: "all", attempts: 1, landFixes: "same_repo", fixesPerDay }),
+        trigger: {},
+        services: w.fakes.services,
+        signal: new AbortController().signal,
+        log: createMemoryLogger(),
+      } as NodeRunContext<GithubFixNodeOutput>;
+      let out = (await node.run!(c)) as NodeResult<GithubFixNodeOutput>;
+      for (let i = 0; out.status === "waiting" && i < 5; i++) {
+        w.fakes.runs.finish(out.wait.ref, { summary: "Done.", costMicrousd: 100_000 });
+        out = (await node.resume!(c, out.wait)) as NodeResult<GithubFixNodeOutput>;
+      }
+      return out;
+    };
+    expect(await fix(0)).toMatchObject({ output: { state: "skipped" } });
+    const fired: { key: string; payload: { event: string; prNumber: number; headSha: string; reviewId?: string } }[] = [];
+    const tctx: TriggerContext<GithubPullRequestTriggerConfig> = {
+      space: w.space,
+      automation: { id: AUTOMATION, name: "Review and fix issues · acme/app" },
+      config: githubPullRequestTriggerConfig.parse({ repo: REPO, debounceMinutes: 1, events: [...GITHUB_PR_EVENTS], answerers: [] }),
+      services: w.fakes.services,
+      fire: (e) => {
+        fired.push(e as (typeof fired)[number]);
+        return Promise.resolve();
+      },
+    };
+    const armed = { fired: new Map<number, string>(), ticks: 0 };
+    const poll = () => pollOnce(w.scope, tctx, armed, { overdueBy: 0 });
+    const retries = () => fired.filter((f) => f.payload.event === "ci_resumed");
+    for (const time of ["2026-11-10T09:00:00Z", "2026-11-10T09:02:00Z", "2026-11-10T20:00:00Z", "2026-11-11T02:58:00Z"]) {
+      at(time);
+      await poll();
+    }
+    expect(retries()).toHaveLength(0); // before midnight there: nothing
+
+    at("2026-11-11T03:02:00Z");
+    await poll();
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]!.payload).toMatchObject({ prNumber: 1, headSha: head, reviewId: reviewed.id });
+    await poll();
+    expect(retries()).toHaveLength(1);
+    expect(await fix(5)).toMatchObject({ output: { state: "fixed" } });
+    at("2026-11-11T03:05:00Z");
+    await poll();
+    expect(retries()).toHaveLength(1);
+  });
+
   it("a capped fix of findings, then a capped fix of answers the same day, rewrite the one comment with what each says", async () => {
     w = await world(db, { timezone: ZONE });
     pull(1, "a");
@@ -258,7 +332,7 @@ describe("the daily cap comment", () => {
     expect(capText({ ...o, kind: "fix_again" })).toBe(
       "[auto-fix] waits for tomorrow: today's 5 fix runs for this repo are used. It is tried again after midnight, 2026-11-11 00:00 (America/Maceio). To fix more pull requests a day, raise Fixes a day in the review bot's settings for this repo.",
     );
-    expect(capText({ ...o, kind: "fix" })).toContain("[auto-fix] did not run: today's 5 fix runs for this repo are used. A new commit after midnight, 2026-11-11 00:00 (America/Maceio), is reviewed and fixed again.");
+    expect(capText({ ...o, kind: "fix" })).toContain("[auto-fix] did not run: today's 5 fix runs for this repo are used. It is tried again by itself after midnight, 2026-11-11 00:00 (America/Maceio); no new commit is needed.");
     expect(capText({ ...o, kind: "review" })).toMatch(/^\[auto-review\] waits for tomorrow: today's 5 reviews for this repo are used\./);
     // A zone Intl does not know counts in UTC, and says so.
     expect(capText({ ...o, kind: "review", timezone: "Nowhere/Else" })).toContain("after midnight, 2026-11-11 00:00 (UTC).");

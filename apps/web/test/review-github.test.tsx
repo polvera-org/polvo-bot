@@ -27,6 +27,7 @@ describe("GitHub on the review page", () => {
       "Stopped: Load the lyrics view",
       "Stopped: Tune the playlist cache",
       "Stopped: Rework the audio pipeline",
+      "Needs your decision: Cache the playlist per device",
       "Fix rounds used: Split the settings screen",
       "Fix did not pass its checks: Move sessions to Postgres",
       "Fix to merge: Sort the settings list",
@@ -39,7 +40,7 @@ describe("GitHub on the review page", () => {
       const names = within(e).queryAllByRole("button").map((b) => b.textContent);
       // Nothing that waits on the owner is left without a way to settle it here.
       expect(names).not.toEqual([]);
-      if (/Stopped:|Fix did not pass its checks|Fix rounds used/.test(e.textContent ?? ""))
+      if (/Stopped:|Needs your decision|Fix did not pass its checks|Fix rounds used/.test(e.textContent ?? ""))
         expect(names).toEqual(["Try again", "Dismiss"]);
       else if (!e.textContent?.includes("Question for you")) expect(names).toEqual(["Dismiss"]);
       else {
@@ -77,6 +78,11 @@ describe("GitHub on the review page", () => {
     expect(entryOf("Fix did not pass its checks")).toHaveTextContent("Its checks failed.");
     expect(entryOf("Fix did not pass its checks").className).toContain("review-item--problem");
     expect(entryOf("Ready to merge")).toHaveTextContent("Needs you");
+    // A finding that needs a person states the finding, and is not the loop's "nothing to do yet" (#542).
+    const person = entryOf("Needs your decision");
+    expect(person).toHaveTextContent("Cache entries outlive the signed-in account");
+    expect(person).toHaveTextContent("only a person can decide");
+    expect(person).not.toHaveTextContent("Nothing to do yet");
   });
 
   it("answers a question here: the recommended option chosen, a note, sent once", async () => {
@@ -93,7 +99,7 @@ describe("GitHub on the review page", () => {
     expect(await screen.findByText("Answered. The fix starts from your answer.")).toBeInTheDocument();
     // It leaves the queue: the poll would see it answered.
     await waitFor(() => expect(github().some((e) => e.textContent?.includes("Question for you"))).toBe(false));
-    expect(github()).toHaveLength(8);
+    expect(github()).toHaveLength(9);
   });
 
   const waitingList = () => screen.getByRole("list", { name: "Waiting for your decision" });
@@ -205,7 +211,7 @@ describe("GitHub on the review page", () => {
     const total = (await screen.findAllByTestId("review-entry")).length;
     const dismissable = github().filter((e) => !e.textContent?.includes("Question for you"));
     const titles = dismissable.map((e) => e.querySelector("h2")!.textContent);
-    expect(titles).toHaveLength(8);
+    expect(titles).toHaveLength(9);
     for (const [k, title] of titles.entries()) {
       await user.click(within(entryOf(title)).getByRole("button", { name: "Dismiss" }));
       await waitFor(() => expect(github().some((e) => e.querySelector("h2")?.textContent === title)).toBe(false));
@@ -214,7 +220,7 @@ describe("GitHub on the review page", () => {
     expect(github().map((e) => e.querySelector("h2")?.textContent)).toEqual([
       "Question for you: Keep chat tabs across reloads",
     ]);
-    await waitFor(async () => expect(await badgeCount()).toBe(total - 8));
+    await waitFor(async () => expect(await badgeCount()).toBe(total - 9));
   });
 
   it("one by one: Dismiss leaves the queue and the next entry takes its place", async () => {
@@ -266,7 +272,7 @@ describe("GitHub on the review page", () => {
   it("counts them: the page and the badge agree", async () => {
     renderApp("/review", mavu);
     const all = await screen.findAllByTestId("review-entry");
-    expect(github()).toHaveLength(9);
+    expect(github()).toHaveLength(10);
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${all.length} wait on you`);
     await waitFor(async () => expect(await badgeCount()).toBe(all.length));
   });

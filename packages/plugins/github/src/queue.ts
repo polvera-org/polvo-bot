@@ -20,7 +20,7 @@ import { DEFERRED_REFUSALS } from "./questions.js";
 import { loopOf, type LoopState } from "./loop.js";
 import { checkPassed, fixTally, headChecks, storedChecks } from "./ready.js";
 import { redactorOf, type Scope } from "./scope.js";
-import { nextMidnight, skippedAt } from "./store.js";
+import { isBusySkip, nextMidnight, skippedAt } from "./store.js";
 
 /**
  * - `question`: a `needs_human` thread is open ("Question for you").
@@ -30,6 +30,9 @@ import { nextMidnight, skippedAt } from "./store.js";
  * - `fix_failed`: a fix that did not pass its checks after its last try ("Fix did not pass its checks").
  * - `rounds`: the fix rounds stopped the loop with findings left ("Fix rounds used").
  * - `conflict`: a base sync on the head stopped (`base_conflict`): a person merges the base.
+ * - `needs_person`: the newest review of the head stopped with findings only a person can decide
+ *   (`escalated`, `needs_human`), no question open or answered for it and nothing run since
+ *   ("Needs your decision"). The findings' titles are on the entry.
  * - `loop`: none of the above; where the loop stands (`loopOf`), shown as in progress, or as
  *   waiting on the owner when it stopped (`waitingOn: "owner"`, e.g. a review skipped for size)
  *   or is held on CI the token cannot read (`waitingOn: "ci"`, `ci.state: "unknown"`).
@@ -38,7 +41,7 @@ import { nextMidnight, skippedAt } from "./store.js";
  * `gh_runs.dismissed_at`): a dismissed row leaves no entry, and no `loop` in its place, until a new
  * run on the PR. A run under way always shows.
  */
-export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "loop"] as const;
+export const GITHUB_QUEUE_KINDS = ["question", "answered", "ready", "fix", "fix_failed", "rounds", "conflict", "needs_person", "loop"] as const;
 export type GithubQueueKind = (typeof GITHUB_QUEUE_KINDS)[number];
 
 /** One thing GitHub leaves for the owner. The engine's `GithubQueueItem` has the same shape. */
@@ -58,6 +61,8 @@ export interface GithubQueueItem {
   since: Date;
   /** `question`: the question, its options and the one polvo would pick. Model text, redacted. */
   question?: { text: string; options: string[]; recommended: string | null };
+  /** `needs_person`: the titles of the findings that need a person (untrusted model text, redacted). */
+  findings?: string[];
   /** `answered`: how many answers wait, and the refusal's reason (`gh_runs.reason`). */
   count?: number;
   reason?: string | null;
@@ -199,6 +204,32 @@ async function fixItems(s: Scope, f: PrFacts): Promise<{ items: GithubQueueItem[
   return { items, suppressedAt };
 }
 
+/**
+ * The review of the head that stopped on findings only a person can decide, when nothing carries
+ * them yet: no question (asked ones are `question` entries, answered ones start a fix), no live run,
+ * and no fix or sync after it.
+ */
+function needsPersonReview(f: PrFacts): GhRun | null {
+  if (f.runs.some(live) || f.questions.length) return null;
+  const review = f.runs.find((r) => r.kind === "review" && r.headSha === f.pr.headSha && r.reason !== "duplicate");
+  if (!review || review.state !== "escalated" || review.reason !== "needs_human") return null;
+  if (f.runs.some((r) => (r.kind === "fix" || r.kind === "sync") && r.headSha === f.pr.headSha && r.createdAt > review.createdAt)) return null;
+  return review;
+}
+
+/** The titles of a review's findings that need a person, redacted and cut. */
+function personTitles(s: Scope, review: GhRun): string[] {
+  const redact = redactorOf(s.ctx.services);
+  const parsed = githubFindingsSchema.safeParse(review.findings);
+  if (!parsed.success) return [];
+  return parsed.data.findings
+    .filter((x) => x.severity === "needs_human")
+    .map((x) => redact(x.title.replace(/\s+/g, " ")).slice(0, 160));
+}
+
+/** The `answered` card of answers whose fix has not been refused: the next check starts it. */
+const ANSWERS_NEXT_CHECK = "The answers start on the next check.";
+
 /** Everything one open PR leaves for the owner, but what the owner dismissed. */
 async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   const out = await questionItems(s, f);
@@ -212,8 +243,24 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   const newestFix = f.runs.find((r) => r.kind === "fix") ?? null;
   const answered = f.questions.filter((q) => q.state === "answered");
   const refused = newestFix?.state === "skipped" && !!newestFix.reason && (newestFix.reason in DEFERRED_REFUSALS || newestFix.reason === "rounds_used");
-  if (answered.length && newestFix && refused)
-    keep(newestFix, { ...base(f, newestFix, newestFix.createdAt), kind: "answered", id: newestFix.id, url: f.pr.url, count: answered.length, reason: newestFix.reason, message: newestFix.message });
+  if (answered.length && newestFix && refused) {
+    // A busy skip of the review's findings fix that is older than the answer (#541, #542) says
+    // nothing about the answers: they were never refused, and the branch may be free for hours.
+    // A fix of answers skipped as busy is the answers' own refusal (they fired before it): it stays.
+    const answeredAt = answered.reduce<Date | null>((m, q) => (q.answeredAt && (!m || q.answeredAt > m) ? q.answeredAt : m), null);
+    const at = skippedAt(newestFix);
+    const ofAnswers = answered.some((q) => q.firedAnswerAt !== null && q.firedAnswerAt <= at);
+    const passed = isBusySkip(newestFix) && !ofAnswers && answeredAt !== null && at < answeredAt;
+    keep(newestFix, {
+      ...base(f, newestFix, newestFix.createdAt),
+      kind: "answered",
+      id: newestFix.id,
+      url: f.pr.url,
+      count: answered.length,
+      reason: newestFix.reason,
+      message: passed ? ANSWERS_NEXT_CHECK : newestFix.message,
+    });
+  }
   if (f.pr.readySha && f.pr.readySha === f.pr.headSha) {
     const review = f.runs.find((r) => r.kind === "review" && r.headSha === f.pr.headSha && r.state === "posted");
     if (review)
@@ -236,6 +283,16 @@ async function prItems(s: Scope, f: PrFacts): Promise<GithubQueueItem[]> {
   const sync = f.runs.find((r) => r.kind === "sync" && r.headSha === f.pr.headSha);
   if (sync?.state === "escalated" && sync.reason === "base_conflict")
     keep(sync, { ...base(f, sync, sync.finishedAt ?? sync.createdAt), kind: "conflict", id: sync.id, url: f.pr.url, message: sync.message });
+  const person = out.length ? null : needsPersonReview(f);
+  if (person)
+    keep(person, {
+      ...base(f, person, person.finishedAt ?? person.createdAt),
+      kind: "needs_person",
+      id: person.id,
+      url: person.reviewUrl ?? f.pr.url,
+      message: person.message,
+      findings: personTitles(s, person),
+    });
   if (!out.length) {
     // The run the loop stands on: one under way, else the newest that is not a `duplicate` skip
     // (which only says the head's earlier outcome stands), so dismissing it dismisses that outcome.
