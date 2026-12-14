@@ -31,6 +31,17 @@ describe("the divider's numbers", () => {
     expect(compactionNumbers(nums({}))).toBeNull();
     expect(compactionNumbers(undefined)).toBeNull();
   });
+
+  it("takes a 0 for no count", () => {
+    expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe("→ ~21,199 tokens");
+    expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 0 }))).toBeNull();
+  });
+
+  it("reads a Codex compaction as it was probed: before from the run before, the high estimate after", () => {
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe(
+      "17,610 → ~21,199 tokens",
+    );
+  });
 });
 
 const ev = (seq: number, body: Record<string, unknown>) =>
@@ -53,6 +64,14 @@ describe("the live compaction part", () => {
       preTokens: 120000,
       postTokens: null,
     });
+  });
+
+  it("does not take the size after for the before (Codex reports it inside the compaction)", () => {
+    const view = reduce([
+      usage(1, 21199),
+      ev(2, { type: "context.compacted", trigger: "auto", postTokens: 21199, postTokensEstimated: true }),
+    ]);
+    expect(compacted(view)).toMatchObject({ preTokens: null, postTokens: 21199 });
   });
 
   it("has no numbers when nobody reported any", () => {

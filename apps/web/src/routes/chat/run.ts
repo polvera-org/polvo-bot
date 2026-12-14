@@ -587,7 +587,12 @@ export function applyRunEvent(view: RunView, e: RunEvent): RunView {
           seq: e.seq,
           at: e.at,
           trigger: e.trigger,
-          preTokens: e.preTokens ?? view.usage?.contextTokens ?? null,
+          // The last report, unless it is already the size after (Codex reports it inside).
+          preTokens:
+            e.preTokens ??
+            (view.usage?.contextTokens != null && view.usage.contextTokens !== e.postTokens
+              ? view.usage.contextTokens
+              : null),
           postTokens: e.postTokens ?? null,
           postTokensEstimated: e.postTokensEstimated ?? false,
         },

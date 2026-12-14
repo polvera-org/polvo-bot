@@ -45,12 +45,15 @@ export type DividerKind = ThreadDividerReason | "compact-self" | "compacting" | 
  * What a compaction did to the context, in one quantity (tokens held by the conversation):
  * "136,307 → 28,400 tokens", "136,307 → ~28,400 tokens" for an estimate, "136,307 tokens before"
  * when the after is not measured, "→ 28,400 tokens" when the before is not. Null when neither
- * side is known; a missing count is never drawn as 0 or "?".
+ * side is known; a missing count (or a 0) is never drawn as 0 or "?".
  */
 export function compactionNumbers(c: CompactionNumbers | undefined): string | null {
   if (!c) return null;
   const n = (v: number) => v.toLocaleString("en-US");
-  const { tokensBefore: before, tokensAfter: after } = c;
+  // A report of 0 (a refused turn) is no count either.
+  const known = (v: number | null) => (v !== null && v > 0 ? v : null);
+  const before = known(c.tokensBefore);
+  const after = known(c.tokensAfter);
   if (before === null && after === null) return null;
   const mark = c.tokensAfterEstimated ? "~" : "";
   if (before !== null && after !== null) return `${n(before)} → ${mark}${n(after)} tokens`;
