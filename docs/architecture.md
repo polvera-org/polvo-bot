@@ -150,8 +150,9 @@ environment; every problem is reported together and the process exits with code 
    the template's self-test passed, it mounts folders and forwards ports) and destroys the
    sandboxes an earlier process of this install left (by the owner label). A server that cannot be
    used stops the start with what to check; there is no fallback to `users`.
-4. The kernel, with host contributions registered as plugin `core`: the automation step types,
-   the web tools and `work_status`.
+4. The kernel, with host contributions registered as plugin `core`: the automation step types
+   (the Work loop reads with the core read steps, #643) and the web tools `search_web` and
+   `ask_web`.
 5. The engine, with delegation and orchestration added through its extension point. Before
    orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
    kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`,
