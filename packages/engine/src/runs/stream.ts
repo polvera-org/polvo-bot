@@ -155,6 +155,7 @@ export function createStreamOps(
             postTokens: ev.usedTokens,
           });
         }
+        a.contextTokensBefore = before;
         a.contextTokens = ev.usedTokens;
         if (ev.limitTokens !== null) a.contextLimit = ev.limitTokens;
         // The report after a `compacted` without `postTokens` is the size after it: stored now,
@@ -169,7 +170,14 @@ export function createStreamOps(
         a.sawCompacted = true;
         // The drop already showed this compaction, with both counts.
         if (!live || a.dropReported) break;
-        const preTokens = ev.preTokens ?? a.contextTokens ?? a.priorContextTokens ?? undefined;
+        // The last report may already be the size after (Codex reports it inside the compaction):
+        // then the one before it is the size before.
+        const lastIsAfter = ev.postTokens !== undefined && a.contextTokens === ev.postTokens;
+        const preTokens =
+          ev.preTokens ??
+          (lastIsAfter ? a.contextTokensBefore : a.contextTokens) ??
+          a.priorContextTokens ??
+          undefined;
         a.log.append({
           type: "context.compacted",
           trigger: ev.trigger,

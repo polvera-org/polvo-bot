@@ -111,6 +111,11 @@ export interface Active {
   openMessage: string | null;
   deltaSeen: Set<string>;
   contextTokens: number | null;
+  /**
+   * What the conversation held before the last report (`contextTokens`), for a `compacted` whose
+   * last report is already its size after (Codex: `usage_update` inside the compaction).
+   */
+  contextTokensBefore?: number | null;
   contextLimit: number | null;
   /**
    * What the conversation held when this resumed run began (the last report of an earlier run of
