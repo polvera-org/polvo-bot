@@ -1,12 +1,19 @@
-// The counts behind the `work_status` tool (daily loop design 2.1): runs with a slot and runs
-// waiting for one, children working and stuck, children started since a local midnight, and what
-// waits on the owner (open review items, live approvals, pull request proposals waiting on an
-// approval, and every open pull request an agent opened, each once). Space-wide, on both backends.
+// The reads behind the automations' read steps (#643): agent runs and children started since a
+// local midnight, runs with a slot and runs waiting for one, the agents they belong to, children
+// working and stuck, and what waits on the owner (open review items, live approvals, pull request
+// proposals waiting on an approval, and every open pull request an agent opened, each once).
+// Space-wide, on both backends.
 import { readFileSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createChangeProposal, setChangeProposalState, readWorkCounts } from "../src/index.js";
+import {
+  createChangeProposal,
+  readAgentsWorking,
+  readRunsSince,
+  readWaitingOnOwner,
+  setChangeProposalState,
+} from "../src/index.js";
 import type { Agent, Child, ChildState, SpaceRef, Thread } from "../src/index.js";
 import type { TenantContext } from "./helpers.js";
 import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./helpers.js";
@@ -42,7 +49,7 @@ if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
 const GRANTS = { tools: [] as string[], credentials: [] as string[] };
 const DAY = 24 * 60 * 60 * 1000;
 
-describe.skipIf(!reachable)("work counts", () => {
+describe.skipIf(!reachable)("work reads", () => {
   let t: TestSpaces;
 
   beforeAll(async () => {
@@ -265,8 +272,7 @@ describe.skipIf(!reachable)("work counts", () => {
         patch,
       }),
     );
-  const awaiting = async (w: World) =>
-    (await readWorkCounts(w.space, { since: since() })).awaitingOwner;
+  const awaiting = (w: World) => readWaitingOnOwner(w.space);
 
   const since = () => new Date(Date.now() - 60_000);
 
@@ -280,14 +286,25 @@ describe.skipIf(!reachable)("work counts", () => {
 
   it("is all zero in an empty space", async () => {
     const w = await world();
-    expect(await readWorkCounts(w.space, { since: since() })).toEqual({
+    expect(await readAgentsWorking(w.space)).toEqual({
       runsActive: 0,
       runsQueued: 0,
+      agents: [],
       childrenWorking: 0,
       childrenStuck: 0,
-      childrenStartedToday: 0,
-      awaitingOwner: 0,
     });
+    expect(await readRunsSince(w.space, since())).toEqual({
+      started: 0,
+      queued: 0,
+      running: 0,
+      succeeded: 0,
+      failed: 0,
+      cancelled: 0,
+      capped: 0,
+      timedOut: 0,
+      childrenStarted: 0,
+    });
+    expect(await readWaitingOnOwner(w.space)).toBe(0);
   });
 
   it("counts running and queued runs of any agent, not ended ones, and leaves out the caller's run", async () => {
@@ -297,13 +314,18 @@ describe.skipIf(!reachable)("work counts", () => {
     await run(w, w.helper, "queued");
     await run(w, w.lead, "queued");
     await run(w, w.lead, "succeeded");
-    expect(await readWorkCounts(w.space, { since: since() })).toMatchObject({
+    expect(await readAgentsWorking(w.space)).toMatchObject({
       runsActive: 2,
       runsQueued: 2,
+      agents: ["Helper", "Lead"],
     });
-    expect(
-      await readWorkCounts(w.space, { since: since(), exceptRunId: mine.id }),
-    ).toMatchObject({ runsActive: 1, runsQueued: 2 });
+    expect(await readAgentsWorking(w.space, { exceptRunId: mine.id })).toMatchObject({
+      runsActive: 1,
+      runsQueued: 2,
+      agents: ["Helper", "Lead"],
+    });
+    await withSpaceDb(w.S, (db) => db.run(sql`UPDATE runs SET status = 'succeeded' WHERE agent_id = ${w.lead.id}`));
+    expect(await readAgentsWorking(w.space)).toMatchObject({ agents: ["Helper"] });
   });
 
   it("counts working and stuck children that are open, with a chat that is not archived", async () => {
@@ -317,7 +339,7 @@ describe.skipIf(!reachable)("work counts", () => {
     await child(w, "stopped", { closed: true });
     const gone = await child(w, "running");
     await withSpaceDb(w.S, (db) => setThreadArchived(db, gone.childThreadId, true));
-    expect(await readWorkCounts(w.space, { since: since() })).toMatchObject({
+    expect(await readAgentsWorking(w.space)).toMatchObject({
       childrenWorking: 3,
       childrenStuck: 3,
     });
@@ -331,8 +353,34 @@ describe.skipIf(!reachable)("work counts", () => {
     await child(w, "failed", { at: new Date(midnight.getTime() + 1) });
     await child(w, "running", { at: new Date(midnight.getTime() - 1) });
     await child(w, "merged", { closed: true, at: new Date(midnight.getTime() - DAY) });
-    expect(await readWorkCounts(w.space, { since: midnight })).toMatchObject({
-      childrenStartedToday: 3,
+    expect(await readRunsSince(w.space, midnight)).toMatchObject({ childrenStarted: 3 });
+  });
+
+  it("counts the agent runs created since the given instant, by state", async () => {
+    const w = await world();
+    const midnight = new Date(Date.now() - 3_600_000);
+    await run(w, w.lead, "running");
+    await run(w, w.helper, "queued");
+    await run(w, w.lead, "succeeded");
+    for (const status of ["failed", "cancelled", "capped", "timed_out"] as const) {
+      const r = await run(w, w.helper, "queued");
+      await withSpaceDb(w.S, (db) => db.run(sql`UPDATE runs SET status = ${status} WHERE id = ${r.id}`));
+    }
+    // Before midnight: not today's, whatever its state.
+    const old = await run(w, w.lead, "running");
+    await withSpaceDb(w.S, (db) =>
+      db.run(sql`UPDATE runs SET created_at = ${ts.enc(new Date(midnight.getTime() - 1), db.kind)} WHERE id = ${old.id}`),
+    );
+    expect(await readRunsSince(w.space, midnight)).toEqual({
+      started: 7,
+      queued: 1,
+      running: 1,
+      succeeded: 1,
+      failed: 1,
+      cancelled: 1,
+      capped: 1,
+      timedOut: 1,
+      childrenStarted: 0,
     });
   });
 
@@ -358,9 +406,7 @@ describe.skipIf(!reachable)("work counts", () => {
     await withSpaceDb(w.S, (db) =>
       decideApproval(db, decided.id, "approve", { userId: "u", via: "app" }),
     );
-    expect(await readWorkCounts(w.space, { since: since() })).toMatchObject({
-      awaitingOwner: 2 + 1 + 1 + 1,
-    });
+    expect(await readWaitingOnOwner(w.space)).toBe(2 + 1 + 1 + 1);
   });
 
   it("does not count a child's open pull request twice when it also has an open review item", async () => {
@@ -368,7 +414,7 @@ describe.skipIf(!reachable)("work counts", () => {
     const c = await child(w, "pr_open");
     await review(w, c.id);
     await pullRequest(w, c, "open");
-    expect(await readWorkCounts(w.space, { since: since() })).toMatchObject({ awaitingOwner: 1 });
+    expect(await readWaitingOnOwner(w.space)).toBe(1);
   });
 
   it("counts an open pull request the space's agents opened, from the GitHub plugin's tracked pull requests (#221)", async () => {
