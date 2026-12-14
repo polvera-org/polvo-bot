@@ -36,17 +36,17 @@ export const navPrefsPutSchema = z
     sectionOrder: z
       .array(navSectionIdSchema)
       .max(NAV_PREFS_MAX)
-      .refine(unique((s) => s), "duplicate section id")
+      .refine(unique<string>((s) => s), "duplicate section id")
       .optional(),
     agentOrder: z
       .array(z.uuid())
       .max(NAV_PREFS_MAX)
-      .refine(unique((s) => s), "duplicate agent id")
+      .refine(unique<string>((s) => s), "duplicate agent id")
       .optional(),
     agentOpen: z
       .array(navAgentOpenSchema)
       .max(NAV_PREFS_MAX)
-      .refine(unique((e) => e.agentId), "duplicate agent id")
+      .refine(unique<{ agentId: string }>((e) => e.agentId), "duplicate agent id")
       .optional(),
   })
   .strict();
