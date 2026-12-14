@@ -72,7 +72,12 @@ async function open(c: SessionActionsCtx, space: SpaceRef, workspaceId: string) 
   const workspace = await gitFolder(space, workspaceId);
   const rt = await c.spaces.resolve(space);
   const mirrorPath = c.spaces.paths(rt).mirror(workspace.id);
-  const branch = workspace.baseBranch!;
+  const branch = workspace.baseBranch;
+  // `gitFolder` already refuses this; the guard keeps the answer the same if that ever moves.
+  if (!branch)
+    throw new EngineError("workspace_unavailable", "That folder is not a git repository.", {
+      reason: "not_git",
+    });
   const found = (await c.workspaces.listBranches({ mirrorPath, q: branch, limit: 1000 })).find(
     (b) => b.name === branch,
   );

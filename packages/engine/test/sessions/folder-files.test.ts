@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness } from "@polvo/kernel/testing";
-import { setWorkspaceArchived, setWorkspaceStatus } from "@polvo/db";
+import { setWorkspaceArchived, setWorkspaceStatus, updateWorkspace } from "@polvo/db";
 
 import { startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -137,6 +137,16 @@ describe.skipIf(!reachable)("folder files", () => {
     } finally {
       renameSync(away, ws.sourcePath!);
     }
+  });
+
+  it("a folder with no base branch answers the fixed not-a-git-folder words, not a crash", async () => {
+    const ws = await t.workspace();
+    await updateWorkspace(t.space, ws.id, { baseBranch: null });
+    await expect(t.engine.sessions.folderTree(t.space, ws.id, "")).rejects.toMatchObject({
+      code: "workspace_unavailable",
+      message: "That folder is not a git repository.",
+      detail: { reason: "not_git" },
+    });
   });
 
   it("refuses archived, cloning, and a folder of another space", async () => {
