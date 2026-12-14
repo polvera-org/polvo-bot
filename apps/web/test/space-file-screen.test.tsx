@@ -44,6 +44,24 @@ async function agentRoot() {
 
 const crumbs = () => screen.getByRole("navigation", { name: "Path" }).textContent ?? "";
 
+describe("space file screen, up", () => {
+  it("phone: Up lands on the space's folders; wide has no Back", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(spaceFileUrl("shared/notes/glossary.md"), {
+      spaceId: SPACE.polvera,
+      viewport: "phone",
+    });
+    await screen.findByRole("heading", { name: "Glossary" });
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/folders/space"));
+    cleanup();
+    vi.unstubAllGlobals();
+    open("shared/notes/glossary.md");
+    await screen.findByRole("heading", { name: "Glossary" });
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+});
+
 describe("space file screen", () => {
   it("a shared file: the space's name, the root's name, the path; the handle is not text", async () => {
     open("shared/notes/glossary.md");

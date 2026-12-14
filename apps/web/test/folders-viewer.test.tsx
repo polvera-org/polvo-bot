@@ -102,6 +102,26 @@ describe("file viewer, on disk", () => {
   });
 });
 
+describe("file viewer, up", () => {
+  it("phone: Up from a file lands on its folder, with that folder open", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp(`/folders/${BOOK}/docs/guide.md`, {
+      spaceId: SPACE.polvera,
+      viewport: "phone",
+    });
+    await screen.findByRole("heading", { name: "Guide" });
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/folders/${BOOK}`));
+    expect((await screen.findAllByRole("tree")).length).toBeGreaterThan(0); // the folder is open
+  });
+
+  it("wide: the sidebar is the root, so no Back", async () => {
+    open(BOOK, "docs/guide.md");
+    await screen.findByRole("heading", { name: "Guide" });
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  });
+});
+
 describe("file viewer, polvo's copy", () => {
   it("labels the copy with its branch, sha and reason", async () => {
     open(SHOP, "src/main.ts", SPACE.cobu);

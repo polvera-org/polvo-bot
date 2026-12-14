@@ -10,6 +10,7 @@ import { ApiError, errorMessage } from "../../api/client";
 import { spaceKey } from "../../api/queryClient";
 import { useSpaceFile, useSpaceRoots } from "../../api/spaceFiles";
 import { PageScaffold } from "../../components/PageScaffold";
+import { useIsPhone } from "../../lib/viewport";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { fileIconOf } from "./fileKind";
@@ -48,6 +49,8 @@ export function SpaceFileScreen() {
 }
 
 function SpaceFile({ path }: { path: string }) {
+  // Up: on a phone the space's folder list (no sidebar beside the file); wide, the sidebar's root.
+  const phone = useIsPhone();
   const handle = path.split("/")[0] ?? "";
   // the folder-relative path: what Copy path puts on the clipboard, never the handle
   const rest = path.slice(handle.length + 1);
@@ -124,7 +127,7 @@ function SpaceFile({ path }: { path: string }) {
     <PageScaffold
       title={name}
       documentTitle={label ? `${name} · ${label}` : name}
-      back="/folders"
+      back={phone ? "/folders/space" : "/folders"}
       width="full"
       padded={false}
       media={<Icon icon={fileIconOf(name)} size={20} />}

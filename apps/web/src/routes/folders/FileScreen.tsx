@@ -18,6 +18,7 @@ import { useWorkspaces } from "../../api/settings";
 import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useOpenTabs } from "../../layout/tabs";
+import { useIsPhone } from "../../lib/viewport";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { fileIconOf } from "./fileKind";
 import {
@@ -128,6 +129,8 @@ export function FileScreen() {
 }
 
 function FolderFile({ id, path }: { id: string; path: string }) {
+  // Up: on a phone the folder's own list (no sidebar beside the file); wide, the sidebar's root.
+  const phone = useIsPhone();
   const name = path.slice(path.lastIndexOf("/") + 1);
   const source = useFolderSource(id);
   const qc = useQueryClient();
@@ -145,7 +148,7 @@ function FolderFile({ id, path }: { id: string; path: string }) {
   return (
     <PageScaffold
       title={name}
-      back="/folders"
+      back={phone ? `/folders/${id}` : "/folders"}
       width="full"
       padded={false}
       media={<Icon icon={fileIconOf(path)} size={20} />}
