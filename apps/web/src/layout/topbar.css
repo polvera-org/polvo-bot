@@ -76,6 +76,22 @@
   min-width: 0;
   max-width: none;
 }
+/* A file's tab keeps room for a whole file name (media, ~16 characters, the cross's spot): the strip
+   scrolls before the name is cut to a few letters. The folder's name after it still gives way. */
+.shell-tabs__item:has(.shell-tab--file) {
+  flex-basis: 220px;
+  min-width: 176px;
+}
+.shell-tab--file[data-closable] {
+  min-width: 0;
+}
+.shell-tab--file .polvo-window-tab__label {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.shell-tab--file .polvo-window-tab__text {
+  flex-shrink: 1;
+}
 /* The strip scrolls sideways, which clips anything drawn outside it: a held tab's ring goes inside. */
 .shell-tabs__item.polvo-reorderable__item--lifted {
   outline-offset: calc(var(--polvo-focus-width) * -1);

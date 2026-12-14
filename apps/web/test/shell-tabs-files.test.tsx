@@ -34,6 +34,15 @@ const path = (router: Router) => router.state.location.pathname;
 const GLOSSARY = /^Zine Editor, Glossary for the zine/;
 
 describe("file tabs", () => {
+  it("a file tab is marked for its own width and hints its whole path on hover", async () => {
+    const u = user();
+    renderApp(fileUrl(BOOK, "src/index.ts"), polvera);
+    const tab = await (await strip()).findByRole("tab", { name: "index.ts, in book" });
+    expect(tab.closest(".polvo-window-tab")).toHaveClass("shell-tab--file");
+    await u.hover(tab);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("book/src/index.ts");
+  });
+
   it("arriving at a file URL opens a selected tab with the file's name and its folder", async () => {
     renderApp(fileUrl(BOOK, "README.md"), polvera);
     const tab = await (await strip()).findByRole("tab", { name: "README.md, in book" });

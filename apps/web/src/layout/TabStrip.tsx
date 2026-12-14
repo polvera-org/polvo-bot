@@ -9,6 +9,7 @@ import {
   CountBadge,
   Icon,
   Reorderable,
+  Tooltip,
   TypingDots,
   WindowTab,
   WindowTabs,
@@ -17,6 +18,7 @@ import { useEffect, useRef } from "react";
 
 import { RoutineMark } from "../components/RoutineMark";
 import { SpaceRootMedia } from "../routes/folders/SpaceRootLabel";
+import { parseSpaceTabId } from "../routes/folders/spaceUrls";
 import { useOpenChats, type OpenChat } from "./useTabThreads";
 
 const TEXT = new Set(["md", "mdx", "markdown", "txt", "rst", "adoc"]);
@@ -116,6 +118,18 @@ export function TabMark({ chat, selected }: { chat: OpenChat; selected: boolean 
   }
 }
 
+/** The tooltip of a tab: a file's whole path (with its folder), else the tab's words. */
+export function tabHint(chat: OpenChat): string {
+  if (chat.kind === "file" && chat.file) {
+    return chat.detail ? `${chat.detail}/${chat.file.path}` : chat.file.path;
+  }
+  if (chat.kind === "space") {
+    const path = parseSpaceTabId(chat.id);
+    if (path) return chat.detail ? `${chat.detail}: ${path}` : path;
+  }
+  return chat.title;
+}
+
 /**
  * The open chats as window tabs: one per chat, any agent, in the order the owner left them (a new
  * tab opens at the end). Dragging a tab, or Space then the arrows on it, changes the place.
@@ -150,20 +164,28 @@ export function TabStrip() {
         renderItem={({ id }) => {
           const chat = chats.find((c) => c.id === id)!;
           const selected = chat.id === active;
+          const isFile = chat.kind === "file" || chat.kind === "space";
           return (
-            <WindowTab
-              selected={selected}
-              tabStop={!anySelected && chats[0]?.id === chat.id}
-              media={<TabMedia chat={chat} />}
-              label={chat.label}
-              detail={chat.detail ?? undefined}
-              mark={<TabMark chat={chat} selected={selected} />}
-              accessibleName={chat.spoken}
-              controls="shell-stage"
-              onSelect={() => select(chat.id)}
-              onClose={() => close(chat.id)}
-              closeLabel={`Close the tab "${chat.title}"`}
-              closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
+            <Tooltip
+              content={tabHint(chat)}
+              trigger={(tip) => (
+                <WindowTab
+                  {...tip}
+                  className={isFile ? "shell-tab--file" : undefined}
+                  selected={selected}
+                  tabStop={!anySelected && chats[0]?.id === chat.id}
+                  media={<TabMedia chat={chat} />}
+                  label={chat.label}
+                  detail={chat.detail ?? undefined}
+                  mark={<TabMark chat={chat} selected={selected} />}
+                  accessibleName={chat.spoken}
+                  controls="shell-stage"
+                  onSelect={() => select(chat.id)}
+                  onClose={() => close(chat.id)}
+                  closeLabel={`Close the tab "${chat.title}"`}
+                  closeTitle={selected ? "Close tab (Alt+W)" : "Close tab"}
+                />
+              )}
             />
           );
         }}
