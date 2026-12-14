@@ -15,8 +15,8 @@
   .polvo-row-group__title {
     margin: 0;
     font-family: var(--polvo-font-mono);
-    font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-regular);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
     letter-spacing: var(--polvo-tracking-label);
     text-transform: uppercase;
     color: var(--polvo-text-subtle);
@@ -32,7 +32,7 @@
     flex-direction: column;
   }
   .polvo-row-group__surface > * {
-    box-shadow: inset 0 1px 0 var(--polvo-border);
+    border-top: var(--polvo-border-width) solid var(--polvo-border);
   }
   .polvo-row-group__note {
     margin: 0;

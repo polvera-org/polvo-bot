@@ -1,7 +1,7 @@
 # @polvo/ui theme
 
 `tokens.css` is the only file with raw colours. Everything else reads `var(--polvo-*)`. The look
-is direction A, shared by the app and the landing page: read `../../DESIGN-A.md` first (which
+is direction A, shared by the app and the landing page (the neutral paper, Inter and Inter Tight, DM Mono labels, 9px controls, 1px edges, no shadows): read `../../DESIGN-A.md` first (which
 colour does which job, the no-nested-cards rule, icons, avatars). Contrast for every pair is
 asserted in `test/contrast.test.ts` (run it with `POLVO_CONTRAST_REPORT=1` to print every ratio).
 
@@ -11,9 +11,9 @@ Pick the step by what the surface _is_. Never paint a surface with a raw colour.
 
 | Step      | Token                                        | Light     | Dark      | Use for                                               |
 | --------- | -------------------------------------------- | --------- | --------- | ----------------------------------------------------- |
-| page      | `--polvo-bg`, `--polvo-sidebar-bg`           | `#f1faee` | `#252422` | the window, the chat thread, lists, the sidebar       |
-| surface   | `--polvo-surface`, `-raised`, `-field-bg`    | `#fbfef9` | `#302f2c` | what lifts off the page: fields, cards, menus, sheets |
-| surface 2 | `--polvo-surface-2`                          | `#e4efe0` | `#1b1a19` | what sinks under it: tracks, code, your own bubble    |
+| page      | `--polvo-bg`, `--polvo-sidebar-bg`           | `#f6f7f5` | `#101110` | the window, the chat thread, lists, the sidebar       |
+| surface   | `--polvo-surface`, `-raised`, `-field-bg`    | `#ffffff` | `#191b1a` | what lifts off the page: fields, cards, menus, sheets |
+| surface 2 | `--polvo-surface-2`                          | `#e9ebe9` | `#252726` | what sinks under it: tracks, code, your own bubble    |
 | selected  | `--polvo-selected-bg` (`--polvo-sky-tint`)   | `#d6f1f3` | `#2b4a50` | the selected row, a pressed chip, the focus glow      |
 | your turn | `--polvo-lime-tint`                          | `#e9f5c4` | `#3d4230` | a banner or row that waits on the owner               |
 | failed    | `--polvo-danger-subtle`                      | `#fbe3d8` | `#4a2c22` | a banner that reports a failure                       |

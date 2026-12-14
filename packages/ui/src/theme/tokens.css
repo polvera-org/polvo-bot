@@ -5,7 +5,7 @@
  *
  * Look: Polvo, direction A (docs/design/moodboard-a, the approved landing). Four colours, one
  * job each:
- *   paper  #f1faee  the page in light, the words in dark. Never pure white.
+ *   paper  #f6f7f5  the page in light, the words in dark. Never pure white.
  *   ink    #252422  the words, every face, every consent button. The page in dark.
  *   sky    #48cae4  Polvo, and work in motion. A fill under ink, never text on paper
  *                   (words use --polvo-sky-text).
@@ -23,35 +23,35 @@
     color-scheme: light;
 
     /* the owner's palette, exact values. Everything below derives from these four. */
-    --polvo-paper: #f1faee;
+    --polvo-paper: #f6f7f5;
     --polvo-ink: #252422;
     --polvo-sky: #48cae4;
     --polvo-lime: #d9ed92;
 
     /* surfaces. Three tones of one paper:
-         bg #f1faee         the page: the window, the chat thread, sidebars
-         surface #fbfef9    a card that earned its place, a field, anything raised
-         surface-2 #e4efe0  sunken: your own bubble, tracks, code, a hovered ghost button */
-    --polvo-bg: #f1faee;
-    --polvo-surface: #fbfef9;
-    --polvo-surface-2: #e4efe0;
-    --polvo-raised: #fbfef9;
+         bg #f6f7f5         the page: the window, the chat thread, sidebars
+         surface #ffffff    a card that earned its place, a field, anything raised
+         surface-2 #e9ebe9  sunken: your own bubble, tracks, code, a hovered ghost button */
+    --polvo-bg: #f6f7f5;
+    --polvo-surface: #ffffff;
+    --polvo-surface-2: #e9ebe9;
+    --polvo-raised: #ffffff;
     /* rules: border is the hairline between printed things; border-strong marks a functional
        edge (fields, chips, a floating layer) and holds 3:1 on every tone */
-    --polvo-border: #cfdacb;
-    --polvo-border-strong: #7f8a7c;
+    --polvo-border: #daddda;
+    --polvo-border-strong: #7d817e;
     /* text: ink. subtle = placeholders, timestamps and mono labels, never the only carrier of
        meaning */
-    --polvo-text: #252422;
-    --polvo-text-muted: #4f524c;
-    --polvo-text-subtle: #5b5e58;
+    --polvo-text: #141615;
+    --polvo-text-muted: #4c504e;
+    --polvo-text-subtle: #555957;
 
     /* solid ink: the consent colour. The button that lets something happen is solid ink.
        Hover and pressed are fills of their own: an ink tint over an ink button would not show. */
-    --polvo-solid: #252422;
-    --polvo-solid-hover: #3b3a37;
-    --polvo-solid-active: #111110;
-    --polvo-on-solid: #f1faee;
+    --polvo-solid: #141615;
+    --polvo-solid-hover: #2e312f;
+    --polvo-solid-active: #050605;
+    --polvo-on-solid: #ffffff;
     /* sky: Polvo, conversation, work in motion. sky-text is sky dark enough to be words. */
     --polvo-sky-hover: #2fbcd9;
     --polvo-sky-active: #1eaac8;
@@ -70,9 +70,9 @@
     --polvo-flame-hover: #f07443;
     --polvo-flame-active: #f38b62;
     --polvo-on-flame: #252422;
-    --polvo-danger: #a83513;
+    --polvo-danger: #a3320f;
     --polvo-danger-subtle: #fbe3d8;
-    --polvo-danger-contrast: #f1faee;
+    --polvo-danger-contrast: #ffffff;
     /* a diff's two counts ("+78 −52"): lines added and lines removed. The only green in the
        theme, and only ever on a number that carries its sign: muted enough to sit on paper, dark
        enough to be words there, also under the pointer. Not a status: done stays ink. */
@@ -81,13 +81,13 @@
     /* a diff's lines (the Diff view, on the sunken tone): an added line is diff-add at 14% over
        surface-2, a removed one danger-subtle at 80% over it. Ink reads on both; the sign carries
        the meaning, the tint only helps. */
-    --polvo-diff-add-bg: #caddcb;
-    --polvo-diff-del-bg: #f6e5da;
+    --polvo-diff-add-bg: #cfdad2;
+    --polvo-diff-del-bg: #f7e5db;
 
     /* interaction overlays: ink blended over a surface, so hover and pressed work on any fill */
-    --polvo-hover-overlay: rgb(37 36 34 / 0.06);
-    --polvo-active-overlay: rgb(37 36 34 / 0.11);
-    --polvo-overlay-scrim: rgb(37 36 34 / 0.5);
+    --polvo-hover-overlay: rgb(20 22 21 / 0.06);
+    --polvo-active-overlay: rgb(20 22 21 / 0.11);
+    --polvo-overlay-scrim: rgb(20 22 21 / 0.5);
 
     /* The kit's older role names, kept so nothing that reads them changes shape. They resolve
        per theme through their targets, so dark needs no override.
@@ -147,8 +147,8 @@
 
     /* shadow colours. The elevation scale below does not use them (nothing floats); they stay
        for the one-off that needs a real drop. */
-    --polvo-shadow-color: rgb(37 36 34 / 0.08);
-    --polvo-shadow-color-strong: rgb(37 36 34 / 0.14);
+    --polvo-shadow-color: rgb(20 22 21 / 0.08);
+    --polvo-shadow-color-strong: rgb(20 22 21 / 0.14);
     --polvo-elevation-edge: 0 0 0 1px var(--polvo-border);
 
     /* Polvo character engine (PolvoCharacter, AgentAvatar, PolvoIcon): flat solid ink, the same
@@ -212,12 +212,12 @@
     --polvo-map-marker-fill: var(--polvo-solid);
     --polvo-map-marker-ring: var(--polvo-surface);
     --polvo-map-marker-dot: var(--polvo-on-solid);
-    --polvo-map-marker-shadow: rgb(37 36 34 / 0.35);
+    --polvo-map-marker-shadow: rgb(20 22 21 / 0.35);
     --polvo-map-control-bg: var(--polvo-raised);
     --polvo-map-control-fg: var(--polvo-text);
     --polvo-map-control-border: var(--polvo-border-strong);
     --polvo-map-control-hover: var(--polvo-surface-2);
-    --polvo-map-attribution-bg: rgb(241 250 238 / 0.86);
+    --polvo-map-attribution-bg: rgb(246 247 245 / 0.86);
     --polvo-map-attribution-fg: var(--polvo-text-muted);
     --polvo-map-attribution-link: var(--polvo-sky-text);
     --polvo-map-attribution-size: 0.625rem;
@@ -232,18 +232,18 @@
        A row inside a floating list uses item (lg minus the list's 6px padding), so the inner
        and outer curves stay concentric. Your bubble is 16px with one tighter tail corner. */
     --polvo-radius-sm: 6px;
-    --polvo-radius-md: 12px;
-    --polvo-radius-lg: 16px;
-    --polvo-radius-xl: 20px;
+    --polvo-radius-md: 9px;
+    --polvo-radius-lg: 12px;
+    --polvo-radius-xl: 14px;
     --polvo-radius-full: 9999px;
     --polvo-radius-control: var(--polvo-radius-md);
-    --polvo-radius-button: var(--polvo-radius-full);
-    --polvo-radius-item: 10px;
+    --polvo-radius-button: var(--polvo-radius-md);
+    --polvo-radius-item: 6px;
     --polvo-radius-card: var(--polvo-radius-lg);
     --polvo-radius-floating: var(--polvo-radius-lg);
-    --polvo-radius-sheet: 24px;
+    --polvo-radius-sheet: var(--polvo-radius-xl);
     --polvo-radius-pill: var(--polvo-radius-full);
-    --polvo-radius-bubble: 16px;
+    --polvo-radius-bubble: 12px;
     --polvo-radius-bubble-tail: 4px;
 
     /* spacing scale (4px base) */
@@ -269,25 +269,34 @@
        iOS Safari frosts a band below the status bar and would blur the bar's top half. */
     --polvo-top-edge: max(var(--polvo-space-1), env(safe-area-inset-top));
 
-    /* typography. Figtree speaks, DM Mono counts.
-       sans    = Figtree: everything said in words, headings included (800, tight);
+    /* typography. Inter speaks, Inter Tight titles, DM Mono counts.
+       sans    = Inter: everything said in words;
+       heading = Inter Tight 600, tight: titles (display is the older name for the same role);
        mono    = DM Mono: money, time, receipts, small uppercase labels, code.
-       display, serif and hand are older role names; all three are Figtree now. */
+       serif and hand are older role names; both are Inter now. */
     --polvo-font-sans:
-      "Figtree Variable", "Figtree", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+      "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
       "Helvetica Neue", Arial, sans-serif;
+    --polvo-font-heading: "Inter Tight Variable", "Inter Tight", var(--polvo-font-sans);
     --polvo-font-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    --polvo-font-display: var(--polvo-font-sans);
+    --polvo-font-display: var(--polvo-font-heading);
     --polvo-font-serif: var(--polvo-font-sans);
     --polvo-font-hand: var(--polvo-font-sans);
-    --polvo-display-weight: 800;
+    --polvo-heading-weight: 600;
+    /* titles 24px and up; under 24px (row, card, section titles) use the -sm pair */
+    --polvo-heading-tracking: -0.035em;
+    --polvo-heading-tracking-sm: -0.02em;
+    --polvo-heading-leading: 1.08;
+    --polvo-heading-leading-sm: 1.15;
+    --polvo-display-weight: var(--polvo-heading-weight);
     --polvo-display-stretch: 100%;
-    --polvo-display-leading: 1.1;
-    --polvo-display-tracking: -0.025em;
+    --polvo-display-leading: var(--polvo-heading-leading);
+    --polvo-display-tracking: var(--polvo-heading-tracking);
+    --polvo-body-tracking: -0.015em;
     --polvo-text-xs: 0.75rem;
     --polvo-text-sm: 0.875rem;
     /* the size a button, a chip and a tab speak in */
-    --polvo-text-control: 0.9375rem;
+    --polvo-text-control: 0.875rem;
     --polvo-text-md: 1rem;
     --polvo-text-lg: 1.125rem;
     --polvo-text-xl: 1.5rem;
@@ -296,12 +305,15 @@
     --polvo-weight-medium: 500;
     --polvo-weight-semibold: 600;
     --polvo-weight-bold: 700;
-    --polvo-weight-heavy: 800;
+    /* kept so old readers lose 800; new code reads --polvo-heading-weight */
+    --polvo-weight-heavy: var(--polvo-heading-weight);
     --polvo-leading-tight: 1.25;
     --polvo-leading-normal: 1.55;
     --polvo-tracking-tight: -0.01em;
     /* a small uppercase mono label (a group title, an eyebrow) */
-    --polvo-tracking-label: 0.04em;
+    --polvo-tracking-label: 0.1em;
+    --polvo-text-label: 0.6875rem;
+    --polvo-label-weight: 400;
     --polvo-numeric: tabular-nums;
 
     /* control sizing. md is what a person reaches for: 44px everywhere, phone or desk. sm is for
@@ -311,7 +323,15 @@
     --polvo-control-h-lg: 48px;
     --polvo-item-h: 40px;
     /* the edge of a button, a chip and a checkbox */
-    --polvo-control-border: 1.5px;
+    --polvo-border-width: 1px;
+    --polvo-control-border: 1px;
+    --polvo-control-pad-x: 18px;
+    --polvo-control-pad-x-sm: 14px;
+    --polvo-control-pad-x-lg: 22px;
+    --polvo-press-scale: 0.98;
+    --polvo-disabled-opacity: 0.45;
+    --polvo-focus-width: 2px;
+    --polvo-focus-offset: 2px;
 
     /* elevation: flat. Nothing floats, so a layer that sits above the page is told apart by one
        hairline and its lighter paper, never a drop shadow.
@@ -353,23 +373,23 @@
     :root:not([data-theme="light"]) {
       color-scheme: dark;
       /* dark is the same page turned over: ink is the paper, paper is the ink.
-           bg #252422         the page (warm, never terminal black)
-           surface #302f2c    a card, a field, anything raised: one step lighter
-           surface-2 #1b1a19  sunken: your own bubble, tracks, code: one step darker
+           bg #101110         the page (neutral, near black)
+           surface #191b1a    a card, a field, anything raised
+           surface-2 #252726  set apart: your own bubble, tracks, code: one step lighter
          Sky and lime keep their exact values; on ink they are light enough to be words. */
-      --polvo-bg: #252422;
-      --polvo-surface: #302f2c;
-      --polvo-surface-2: #1b1a19;
-      --polvo-raised: #302f2c;
-      --polvo-border: #44423e;
-      --polvo-border-strong: #7a7872;
-      --polvo-text: #f1faee;
-      --polvo-text-muted: #c9d1c6;
-      --polvo-text-subtle: #b0b6ae;
-      --polvo-solid: #f1faee;
+      --polvo-bg: #101110;
+      --polvo-surface: #191b1a;
+      --polvo-surface-2: #252726;
+      --polvo-raised: #191b1a;
+      --polvo-border: #363937;
+      --polvo-border-strong: #7d817e;
+      --polvo-text: #f4f5f3;
+      --polvo-text-muted: #d0d4d1;
+      --polvo-text-subtle: #aeb2b0;
+      --polvo-solid: #f4f5f3;
       --polvo-solid-hover: #ffffff;
-      --polvo-solid-active: #dbe6d8;
-      --polvo-on-solid: #252422;
+      --polvo-solid-active: #d9dcda;
+      --polvo-on-solid: #101110;
       --polvo-sky-hover: #6fd6ea;
       --polvo-sky-active: #8adfef;
       --polvo-sky-tint: #2b4a50;
@@ -380,14 +400,14 @@
       --polvo-lime-text: #d9ed92;
       --polvo-danger: #ff9a76;
       --polvo-danger-subtle: #4a2c22;
-      --polvo-danger-contrast: #252422;
+      --polvo-danger-contrast: #101110;
       --polvo-diff-add: #9bd6a3;
       --polvo-diff-del: #f2a08a;
-      --polvo-diff-add-bg: #2d342c;
-      --polvo-diff-del-bg: #412820;
+      --polvo-diff-add-bg: #364038;
+      --polvo-diff-del-bg: #432b23;
       --polvo-rule-strength: 45%;
-      --polvo-hover-overlay: rgb(241 250 238 / 0.06);
-      --polvo-active-overlay: rgb(241 250 238 / 0.11);
+      --polvo-hover-overlay: rgb(244 245 243 / 0.06);
+      --polvo-active-overlay: rgb(244 245 243 / 0.11);
       --polvo-overlay-scrim: rgb(0 0 0 / 0.6);
       --polvo-shadow-color: rgb(0 0 0 / 0.32);
       --polvo-shadow-color-strong: rgb(0 0 0 / 0.48);
@@ -396,7 +416,7 @@
       --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.4) brightness(0.86)
         contrast(0.9);
       --polvo-map-marker-shadow: rgb(0 0 0 / 0.6);
-      --polvo-map-attribution-bg: rgb(37 36 34 / 0.86);
+      --polvo-map-attribution-bg: rgb(16 17 16 / 0.86);
     }
   }
 
@@ -411,23 +431,23 @@
   :root[data-theme="dark"] {
     color-scheme: dark;
     /* dark is the same page turned over: ink is the paper, paper is the ink.
-         bg #252422         the page (warm, never terminal black)
-         surface #302f2c    a card, a field, anything raised: one step lighter
-         surface-2 #1b1a19  sunken: your own bubble, tracks, code: one step darker
+         bg #101110         the page (neutral, near black)
+         surface #191b1a    a card, a field, anything raised
+         surface-2 #252726  set apart: your own bubble, tracks, code: one step lighter
        Sky and lime keep their exact values; on ink they are light enough to be words. */
-    --polvo-bg: #252422;
-    --polvo-surface: #302f2c;
-    --polvo-surface-2: #1b1a19;
-    --polvo-raised: #302f2c;
-    --polvo-border: #44423e;
-    --polvo-border-strong: #7a7872;
-    --polvo-text: #f1faee;
-    --polvo-text-muted: #c9d1c6;
-    --polvo-text-subtle: #b0b6ae;
-    --polvo-solid: #f1faee;
+    --polvo-bg: #101110;
+    --polvo-surface: #191b1a;
+    --polvo-surface-2: #252726;
+    --polvo-raised: #191b1a;
+    --polvo-border: #363937;
+    --polvo-border-strong: #7d817e;
+    --polvo-text: #f4f5f3;
+    --polvo-text-muted: #d0d4d1;
+    --polvo-text-subtle: #aeb2b0;
+    --polvo-solid: #f4f5f3;
     --polvo-solid-hover: #ffffff;
-    --polvo-solid-active: #dbe6d8;
-    --polvo-on-solid: #252422;
+    --polvo-solid-active: #d9dcda;
+    --polvo-on-solid: #101110;
     --polvo-sky-hover: #6fd6ea;
     --polvo-sky-active: #8adfef;
     --polvo-sky-tint: #2b4a50;
@@ -438,14 +458,14 @@
     --polvo-lime-text: #d9ed92;
     --polvo-danger: #ff9a76;
     --polvo-danger-subtle: #4a2c22;
-    --polvo-danger-contrast: #252422;
+    --polvo-danger-contrast: #101110;
     --polvo-diff-add: #9bd6a3;
     --polvo-diff-del: #f2a08a;
-    --polvo-diff-add-bg: #2d342c;
-    --polvo-diff-del-bg: #412820;
+    --polvo-diff-add-bg: #364038;
+    --polvo-diff-del-bg: #432b23;
     --polvo-rule-strength: 45%;
-    --polvo-hover-overlay: rgb(241 250 238 / 0.06);
-    --polvo-active-overlay: rgb(241 250 238 / 0.11);
+    --polvo-hover-overlay: rgb(244 245 243 / 0.06);
+    --polvo-active-overlay: rgb(244 245 243 / 0.11);
     --polvo-overlay-scrim: rgb(0 0 0 / 0.6);
     --polvo-shadow-color: rgb(0 0 0 / 0.32);
     --polvo-shadow-color-strong: rgb(0 0 0 / 0.48);
@@ -454,7 +474,7 @@
     --polvo-map-tile-filter: invert(1) hue-rotate(180deg) saturate(0.4) brightness(0.86)
       contrast(0.9);
     --polvo-map-marker-shadow: rgb(0 0 0 / 0.6);
-    --polvo-map-attribution-bg: rgb(37 36 34 / 0.86);
+    --polvo-map-attribution-bg: rgb(16 17 16 / 0.86);
   }
 
   /*
@@ -490,10 +510,10 @@
     --polvo-site-cta-fg: var(--polvo-site-primary-contrast);
     --polvo-site-footer-bg: var(--polvo-site-surface-alt);
     --polvo-site-footer-fg: var(--polvo-site-text);
-    --polvo-site-lightbox-bg: rgb(37 36 34 / 0.95);
-    --polvo-site-lightbox-fg: #f1faee;
+    --polvo-site-lightbox-bg: rgb(20 22 21 / 0.95);
+    --polvo-site-lightbox-fg: #f4f5f3;
 
-    /* type: Figtree for headings and body, DM Mono for labels. Sizes follow the landing. */
+    /* type: Inter Tight for headings, Inter for body, DM Mono for labels. Sizes follow the landing. */
     --polvo-site-font-heading: var(--polvo-font-display);
     --polvo-site-font-body: var(--polvo-font-sans);
     --polvo-site-font-label: var(--polvo-font-mono);
@@ -526,24 +546,4 @@
     --polvo-site-gap: clamp(1.5rem, 3vw, 3rem);
     --polvo-site-duration: var(--polvo-duration-base);
   }
-}
-
-/* Only the marketing homepage opts into neutral paper. */
-:root.polvo-home {
-  --polvo-bg: #f6f7f5;
-  --polvo-surface: #ffffff;
-  --polvo-surface-2: #e9ebe9;
-  --polvo-border: #daddda;
-  --polvo-text: #141615;
-  --polvo-solid: #141615;
-  --polvo-on-solid: #ffffff;
-}
-:root.polvo-home[data-theme="dark"] {
-  --polvo-bg: #101110;
-  --polvo-surface: #191b1a;
-  --polvo-surface-2: #252726;
-  --polvo-border: #363937;
-  --polvo-text: #f4f5f3;
-  --polvo-solid: #f4f5f3;
-  --polvo-on-solid: #101110;
 }

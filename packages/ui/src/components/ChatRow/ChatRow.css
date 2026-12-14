@@ -45,7 +45,7 @@
     cursor: pointer;
   }
   .polvo-chat-row__action:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   .polvo-chat-row > :not(.polvo-chat-row__action) {
@@ -91,9 +91,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-family: var(--polvo-font-heading);
     font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-bold);
-    line-height: var(--polvo-leading-tight);
+    font-weight: var(--polvo-heading-weight);
+    letter-spacing: var(--polvo-heading-tracking-sm);
+    line-height: var(--polvo-heading-leading-sm);
   }
   .polvo-chat-row__meta,
   .polvo-chat-row__time {

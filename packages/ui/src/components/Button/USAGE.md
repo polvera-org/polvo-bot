@@ -14,9 +14,9 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 
 | Prop        | Type                                           | Default       | Notes                                                        |
 | ----------- | ---------------------------------------------- | ------------- | ------------------------------------------------------------ |
-| `variant`   | `"primary" \| "sky" \| "secondary" \| "ghost" \| "danger"` | `"secondary"` | `primary` = solid ink, for consent and the one main action of a screen; `sky` = the sky fill under ink, for talking to Polvo (Send, Start, Ask); `secondary` = an edged pill on the page; `ghost` = no edge; `danger` = flame words in an edge |
+| `variant`   | `"primary" \| "sky" \| "secondary" \| "ghost" \| "danger"` | `"secondary"` | `primary` = solid ink, for consent and the one main action of a screen; `sky` = the sky fill under ink, for talking to Polvo (Send, Start, Ask); `secondary` = an edged 9px outline on the page; `ghost` = no edge; `danger` = flame words in an edge |
 | `tone`      | `"subtle" \| "solid"`                          | `"subtle"`    | only affects `danger`: `solid` is the flame fill under ink; use only for the confirm button of something that cannot be undone (see `ConfirmDialog`) |
-| `size`      | `"sm" \| "md" \| "lg"`                         | `"md"`        | 34 / 44 / 48px. Every button is a pill                        |
+| `size`      | `"sm" \| "md" \| "lg"`                         | `"md"`        | 34 / 44 / 48px. Every button has the 9px corner                        |
 | `leadingIcon` / `trailingIcon` | `ReactNode`                  | -             | decorative Phosphor icon through `Icon`, `aria-hidden`; spinner replaces the leading icon while `loading` |
 | `loading`   | `boolean`                                      | `false`       | spinner, `aria-busy`, click blocked, stays focusable         |
 | `type`      | `"button" \| "submit" \| "reset"`              | `"button"`    | never submits a form unless you say so                       |

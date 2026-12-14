@@ -191,6 +191,13 @@ function Matrix({ days, cleared, pulse }: { days: MatrixDay[]; cleared: boolean;
     months.push(m !== last ? m : "");
     last = m;
   }
+  // A month label is about three columns wide: when the next label starts sooner (a partial
+  // first week, then the next month), the earlier one would print over it, so it is left out.
+  for (let i = months.length - 1, next = Infinity; i >= 0; i--) {
+    if (!months[i]) continue;
+    if (next - i < 3) months[i] = "";
+    else next = i;
+  }
   const total = days.reduce((s, d) => s + d.count, 0);
   const active = days.filter((d) => d.count > 0).length;
   const shown = hover !== null ? days[hover] : undefined;

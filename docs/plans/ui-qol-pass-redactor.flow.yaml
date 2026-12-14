@@ -28,7 +28,7 @@ steps:
       existing cycle tests (self at ~248, the error cause loop at ~292) pass unchanged. The
       changelog entry exists.
     test: "pnpm --filter @polvo/engine exec vitest run test/redact/redactor.test.ts"
-    status: pending
+    status: done
 
   - id: X-2
     phase: implement
@@ -43,7 +43,7 @@ steps:
       timestamp string, passes the cursor back, and gets the following runs with no overlap. No
       file under apps/api/src is edited; if the test cannot pass without one, stop and report.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/diagnostics.test.ts"
-    status: pending
+    status: done
 
   - id: X-3
     phase: verify

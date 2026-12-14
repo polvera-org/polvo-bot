@@ -5,7 +5,7 @@ import { cx } from "../../internal/cx.js";
 
 /** A Phosphor icon component (phosphoricons.com), the product's one icon set. */
 export type IconGlyph = PhosphorIcon;
-/** `bold` is the house weight. `fill` marks the current item of a set; `regular` is for 40px+. */
+/** `regular` is the house weight, at 16px beside text. `bold` is for a small icon that must hold up on its own; `fill` marks the current item of a set. */
 export type IconWeight = PhosphorWeight;
 
 export interface IconProps extends Omit<SVGAttributes<SVGSVGElement>, "children"> {
@@ -14,7 +14,7 @@ export interface IconProps extends Omit<SVGAttributes<SVGSVGElement>, "children"
    * `import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";`
    */
   icon: IconGlyph;
-  /** Pixels, or any CSS length. Default 18. A parent that sizes its `svg` in CSS still wins. */
+  /** Pixels, or any CSS length. Default 16. A parent that sizes its `svg` in CSS still wins. */
   size?: number | string;
   weight?: IconWeight;
   /** Accessible name. Leave it out when words next to the icon, or the control, say it. */
@@ -22,13 +22,13 @@ export interface IconProps extends Omit<SVGAttributes<SVGSVGElement>, "children"
 }
 
 /**
- * One Phosphor icon in the house style: bold, in the text colour, decorative unless labelled.
+ * One Phosphor icon in the house style: regular weight, 16px, in the text colour, decorative unless labelled.
  * Every icon in the kit and the app goes through this, so weight and size stay consistent.
  */
 export function Icon({
   icon: Glyph,
-  size = 18,
-  weight = "bold",
+  size = 16,
+  weight = "regular",
   label,
   className,
   ...rest
