@@ -67,9 +67,9 @@ describe.skipIf(!reachable)("folder files", () => {
     expect(root.workspaceId).toBe(ws.id);
     expect(root.ref).toMatchObject({ branch: "main", sha: head, stale: null });
     expect(root.ref.fetchedAt).not.toBeNull();
-    expect(root.entries.map((e) => `${e.kind}:${e.name}`)).toEqual(["folder:src", "file:README.md"]);
+    expect(root.entries.map((e: { kind: string; name: string }) => `${e.kind}:${e.name}`)).toEqual(["folder:src", "file:README.md"]);
     const sub = await t.engine.sessions.folderTree(t.space, ws.id, "src");
-    expect(sub.entries.map((e) => e.path)).toEqual(["src/b", "src/a.txt"]);
+    expect(sub.entries.map((e: { path: string }) => e.path)).toEqual(["src/b", "src/a.txt"]);
     expect(JSON.stringify([root, sub])).not.toContain(ws.sourcePath!);
     await expect(t.engine.sessions.folderTree(t.space, ws.id, "../x")).rejects.toMatchObject({
       code: "invalid",

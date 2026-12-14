@@ -4,14 +4,46 @@
 import type { SpaceRef } from "@polvo/kernel";
 import type { Workspace } from "@polvo/db";
 import { isWorkspaceError, remoteFailureCause, sniffImage } from "@polvo/workspaces";
-import type { BlobRead } from "@polvo/workspaces";
-import { FOLDER_IMAGE_MAX_BYTES, FOLDER_LIST_MAX, FOLDER_TEXT_MAX_BYTES } from "@polvo/shared";
-import type { FolderFileDto, FolderRefDto, FolderTreeDto } from "@polvo/shared";
+import type { BlobRead, TreeEntry } from "@polvo/workspaces";
 
 import { EngineError } from "../../core/errors.js";
 import type { SessionActionsCtx } from "./ctx.js";
 import { gitFolder } from "./branches.js";
 import { fetchBase } from "./folders.js";
+
+// The engine does not depend on @polvo/shared, so the wire shapes of `folder-files.ts` there are
+// restated here (structurally equal; the API validates every answer with the shared schemas).
+const FOLDER_LIST_MAX = 500;
+const FOLDER_TEXT_MAX_BYTES = 1024 * 1024;
+const FOLDER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+export interface FolderRefDto {
+  branch: string;
+  sha: string;
+  fetchedAt: string | null;
+  stale: string | null;
+}
+export interface FolderTreeDto {
+  workspaceId: string;
+  path: string;
+  ref: FolderRefDto;
+  entries: TreeEntry[];
+  total: number;
+  truncated: boolean;
+}
+export type FolderFileContent =
+  | { kind: "text"; text: string }
+  | { kind: "image"; mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp" }
+  | { kind: "binary" }
+  | { kind: "too_large"; limit: number }
+  | { kind: "hidden" | "link" | "submodule" };
+export interface FolderFileDto {
+  workspaceId: string;
+  path: string;
+  ref: FolderRefDto;
+  bytes: number;
+  content: FolderFileContent;
+}
 
 /** The most one read pulls into memory, so a big picture can be told from a big text. */
 const READ_MAX_BYTES = 16 * 1024 * 1024;
