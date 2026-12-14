@@ -10,8 +10,9 @@
 //     --stdin`, `cat-file --batch`), and every command ends its fixed options before any data.
 //   - Output is capped (8 MiB) and timed (10 s); past either the statuses read so far are kept and
 //     `partial` is true.
-//   - Known residual (git's behaviour): a clean filter or other driver the owner configured in the
-//     repository's own `.git/config` may run during status.
+//   - Status reads attributes from the empty tree (`GIT_ATTR_SOURCE`, git 2.40+) and no
+//     attributes file, so a clean filter named by the folder's `.gitattributes` is not applied.
+//     Residual: a git older than 2.40 ignores the variable, and `.git/info/attributes` still applies.
 //   - Linked worktrees and submodule checkouts (`.git` is a file) answer null, not a repository.
 import { lstat } from "node:fs/promises";
 import path from "node:path";
@@ -58,9 +59,15 @@ export interface HeadBlob {
   data?: Buffer;
 }
 
+/** The empty tree: git knows it without an object. Attributes come from it, so no filter applies. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const NO_ATTRIBUTES = { GIT_ATTR_SOURCE: EMPTY_TREE };
+
 const STATUS_ARGV = [
   "-c",
   "core.untrackedCache=false",
+  "-c",
+  "core.attributesFile=/dev/null",
   "--no-optional-locks",
   "status",
   "--porcelain=v2",
@@ -172,7 +179,7 @@ export function createDiskGitOps(core: WsCore) {
     root: string,
     gitDir: string,
     args: string[],
-    c: { input?: string; maxOutputBytes?: number; timeoutMs?: number; ok?: number[] } = {},
+    c: { input?: string; maxOutputBytes?: number; timeoutMs?: number; ok?: number[]; extraEnv?: Record<string, string> } = {},
   ) =>
     hostGit(gitDir, args, {
       workTree: root,
@@ -190,6 +197,7 @@ export function createDiskGitOps(core: WsCore) {
       const gitDir = await gitDirOf(o.root);
       if (!gitDir) return null;
       const r = await run(o.root, gitDir, STATUS_ARGV, {
+        extraEnv: NO_ATTRIBUTES,
         maxOutputBytes: DISK_STATUS_MAX_BYTES,
         timeoutMs: DISK_STATUS_TIMEOUT_MS,
         ok: [0, 128, -1],

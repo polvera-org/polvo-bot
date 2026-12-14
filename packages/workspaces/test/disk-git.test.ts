@@ -209,6 +209,23 @@ describe("gitStatus", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  test("a clean filter named by the folder's attributes does not run during status", async () => {
+    const root = await repo();
+    const marker = path.join(tmp, `filter-marker${n}`);
+    const script = path.join(tmp, `filter${n}.sh`);
+    writeFileSync(script, `#!/bin/sh\necho ran >> '${marker}'\ncat\n`);
+    chmodSync(script, 0o755);
+    appendFileSync(path.join(root, ".git", "config"), `[filter "x"]\n\tclean = ${script}\n`);
+    writeFileSync(path.join(root, ".gitattributes"), "* filter=x\n");
+    sh(root, "add", ".gitattributes");
+    sh(root, "commit", "-q", "-m", "attrs");
+    rmSync(marker, { force: true });
+    writeFileSync(path.join(root, "README.md"), "changed\n");
+    const r = (await status(root))!;
+    expect(r.byPath.get("README.md")).toBe("modified");
+    expect(existsSync(marker)).toBe(false);
+  });
+
   test("status leaves .git/index unchanged", async () => {
     const root = await repo();
     const idx = path.join(root, ".git", "index");
