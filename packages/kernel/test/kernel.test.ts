@@ -555,6 +555,28 @@ describe("stored state", () => {
     await kernel.dispose();
   });
 
+  it("switching a plugin off and on again keeps its settings", async () => {
+    const sample = createSamplePlugin();
+    const host = await createTestHost({ plugins: [sample.plugin] });
+    const { space, store } = host;
+    await host.kernel.reconfigure(space.id, "sample", { greeting: "hi", loud: true });
+    await host.kernel.disable(space.id, "sample");
+    // Off is the one thing that changed: the saved settings are still in the row.
+    expect(store.rows.get(space.id)?.[0]).toMatchObject({
+      pluginId: "sample",
+      enabled: false,
+      config: { greeting: "hi", loud: true },
+    });
+    await host.kernel.enable(space.id, "sample");
+    expect(store.rows.get(space.id)?.[0]).toMatchObject({
+      enabled: true,
+      config: { greeting: "hi", loud: true },
+    });
+    // The plugin itself reads them again, as defaults fill in what was never saved.
+    expect(sample.contexts.at(-1)!.config).toMatchObject({ greeting: "hi", loud: true, limit: 3 });
+    await host.dispose();
+  });
+
   it("opening a space twice is an error; closing keeps the stored state", async () => {
     const { plugin } = createSamplePlugin({ defaultEnabled: true });
     const { kernel, store } = rawKernel();
