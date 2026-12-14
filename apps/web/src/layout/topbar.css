@@ -68,7 +68,7 @@
   display: flex;
   flex: 1 1 220px;
   align-items: flex-end;
-  min-width: 112px;
+  min-width: 176px;
   max-width: 220px;
 }
 .shell-tabs__item > .polvo-window-tab {
@@ -76,12 +76,8 @@
   min-width: 0;
   max-width: none;
 }
-/* A file's tab keeps room for a whole file name (media, ~16 characters, the cross's spot): the strip
-   scrolls before the name is cut to a few letters. The folder's name after it still gives way. */
-.shell-tabs__item:has(.shell-tab--file) {
-  flex-basis: 220px;
-  min-width: 176px;
-}
+/* A tab keeps room for a whole name (media, ~14 characters, the mark or cross): the strip scrolls
+   before a name is cut to a few letters. The detail after it (a file's folder) gives way first. */
 .shell-tab--file[data-closable] {
   min-width: 0;
 }
