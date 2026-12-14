@@ -70,7 +70,7 @@ export const CORE_TEAM: readonly { from: string; to: string; why: string }[] = [
 ];
 
 /**
- * The nine bundled agents, the main agent first, as the demo's "add the ready-made team" puts them
+ * The eight bundled agents, the main agent first, as the demo's "add the ready-made team" puts them
  * in a space (mock only, from the team screen's "Demo states"). Names and jobs are the catalog's:
  * the catalog's team is hub and spoke, so its lines all start at the main agent.
  */
