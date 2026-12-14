@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { getSpace, listRunEvents, recordNativeCompaction, startSegment } from "@polvo/db";
 import { runEventSchema } from "@polvo/kernel";
 import { fakeScripts } from "@polvo/kernel/testing";
+import type { FakeStep } from "@polvo/kernel/testing";
 import {
   INTERNAL_NOTICE_CODES,
   NOTICE_CODES,
@@ -616,7 +617,7 @@ describe.skipIf(!reachable)("contract: chat", () => {
    * `completed`, so the harness reports only the size after (estimated, and high: 21,199 for a chat
    * that held 17,610), never the size before. The before is the engine's: the run before.
    */
-  const codexCompaction = (trigger: "auto" | "manual", after: number): Parameters<Stack["fake"]["script"]>[0] => [
+  const codexCompaction = (trigger: "auto" | "manual", after: number): FakeStep[] => [
     { emit: { kind: "context", usedTokens: after, limitTokens: 475_000 } },
     { emit: { kind: "compacted", trigger, postTokens: after, postTokensEstimated: true } },
   ];
