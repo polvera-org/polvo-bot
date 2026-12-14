@@ -30,13 +30,13 @@
 .settings-side__title {
   margin: 0;
   padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-1);
-  font-weight: var(--polvo-weight-regular);
+  font-weight: var(--polvo-label-weight);
 }
 .settings-side__row.polvo-nav-row {
   min-height: 40px;
   gap: var(--polvo-space-3);
   padding: var(--polvo-space-1) var(--polvo-space-3);
-  border-radius: var(--polvo-radius-lg);
+  border-radius: var(--polvo-radius-control);
   font-size: var(--polvo-text-sm);
 }
 .settings-side__row .polvo-nav-row__label {
