@@ -252,6 +252,25 @@ describe("office: the sidebar line", () => {
     );
   }, 20000);
 
+  it("leaves out waiting when nothing waits", async () => {
+    const { server } = renderApp("/", polvera);
+    await screen.findByTestId("slot-meter");
+    setCapacity(server, { running: 5, max: 6, queued: 0 });
+    await waitFor(() => expect(screen.getByTestId("slot-meter")).toHaveTextContent(/^5 running$/), {
+      timeout: 7000,
+    });
+    expect(screen.getByTestId("slot-meter")).not.toHaveTextContent("waiting");
+  }, 15000);
+
+  it("on a phone the Home link is marked while the office is open", async () => {
+    renderApp("/office", { ...polvera, viewport: "phone" });
+    const meter = await screen.findByTestId("slot-meter");
+    expect(within(meter).getByRole("link", { name: "Home" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("on a phone the office is a house link named Home, beside the words, and stays at 0 runs", async () => {
     const { router, server } = renderApp("/", { ...polvera, viewport: "phone" });
     const meter = await screen.findByTestId("slot-meter");
