@@ -1,11 +1,13 @@
-import type { CompactionNumbers, RunEvent } from "@polvo/shared";
+import type { CompactionNumbers, RunEvent, ThreadItem } from "@polvo/shared";
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import { getThreadTranscript } from "../src/api";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { applyRunEvent, newRunView } from "../src/routes/chat/run";
 import { compactionNumbers } from "../src/routes/chat/words";
-import { renderApp } from "./helpers";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { renderApp, startMockServer } from "./helpers";
 
 const nums = (c: Partial<CompactionNumbers>): CompactionNumbers => ({
   tokensBefore: null,
@@ -111,10 +113,23 @@ describe("compaction dividers on the mock", () => {
     expect(text.join(" ")).not.toMatch(/\b0 tokens|\?/);
   });
 
-  it("draws a legacy compact divider with no numbers", async () => {
-    renderApp(`/chat/${threadOf(AGENT.polZine)}`, { spaceId: SPACE.polvera });
-    const dividers = await screen.findAllByTestId("divider");
-    const compact = dividers.filter((d) => d.textContent?.includes("Conversation compacted here"));
-    for (const d of compact) expect(d.textContent).not.toMatch(/tokens/);
+  it("has a legacy compact divider with no numbers", async () => {
+    startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    const threadId = threadOf(AGENT.polZine);
+    // The Zine Editor's compaction is weeks back: page through the whole scroll to reach it.
+    const dividers: ThreadItem[] = [];
+    let before: string | undefined;
+    for (let i = 0; i < 50; i++) {
+      const page = await getThreadTranscript(threadId, before ? { before } : {});
+      dividers.push(...page.items.filter((it) => it.kind === "divider"));
+      if (!page.prevCursor) break;
+      before = page.prevCursor;
+    }
+    const compact = dividers.filter((d) => d.kind === "divider" && d.reason === "compact");
+    expect(compact).toHaveLength(1);
+    const only = compact[0]!;
+    if (only.kind !== "divider") throw new Error("no divider");
+    expect(compactionNumbers(only.compaction)).toBeNull();
   });
 });
