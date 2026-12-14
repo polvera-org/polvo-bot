@@ -393,7 +393,7 @@ steps:
     tier: sonnet
     size: M
     title: "Sidebar: the folder tree with Add a folder, disk or copy"
-    depends_on: ["F-6", "F-8", "F-9", "F-24", "F-25"]
+    depends_on: ["F-6", "F-8", "F-9", "F-24", "F-25", "F-30"]
     artifacts:
       - "apps/web/src/routes/folders/FoldersSidebar.tsx"
       - "apps/web/src/routes/folders/FolderTree.tsx"
@@ -423,7 +423,9 @@ steps:
       rows: rollup count when changesInside > 0. Row spoken text includes the status words. A
       Refresh IconButton (ArrowClockwise, "Refresh folders") on the band calls useRefreshFolder for
       every folder. A 409 not_on_disk refetches the source. Tests add: disk vs copy switch, badges
-      and words, rollup, ahead/behind words, refresh, fallback on not_on_disk.
+      and words, rollup, ahead/behind words, refresh, fallback on not_on_disk. Space root: the
+      first item of the sidebar is <SpaceRootTree /> (F-30), always, above the folders, with no
+      remove action; the folders follow. Test: it is first with and without folders.
     test: "pnpm --filter @polvo/web exec vitest run test/folders-sidebar.test.tsx"
     screens: >-
       /folders at 1280 and 390, light and dark; with agent-browser: book open, src open, a selected
@@ -478,7 +480,7 @@ steps:
     tier: sonnet
     size: M
     title: "Integrated check and screenshot sweep"
-    depends_on: ["F-5", "F-10", "F-11", "F-12", "F-23"]
+    depends_on: ["F-5", "F-10", "F-11", "F-12", "F-23", "F-28", "F-31", "F-32"]
     artifacts: []
     done_when: >-
       `POLVO_TEST_DB=sqlite pnpm check:changed --base "$(node scripts/default-branch.mjs)"` output
@@ -523,7 +525,9 @@ steps:
     done_when: >-
       Review of packages/workspaces/src/tree.ts, disk-tree.ts, disk-git.ts,
       packages/engine/src/sessions/actions/folder-files.ts, folder-disk.ts,
-      apps/api/src/modules/settings/folder-files.routes.ts, folder-disk.routes.ts and their tests,
+      apps/api/src/modules/settings/folder-files.routes.ts, folder-disk.routes.ts,
+      packages/engine/src/runs/space-files.ts, apps/api/src/modules/agents/space-files.routes.ts
+      (allow/deny table, handles, no uuid or data path in bodies) and their tests,
       read against the plan's contract and "Live disk › Security" (realpath containment, segment
       lstat walk, O_NOFOLLOW + dev/ino check, FIFO never opened, no mount crossing, .git refused,
       fixed git argv with paths on stdin only, no fetch, no host path in bodies or errors): space scoping, authz (member read), every path refusal, no filesystem path from the
@@ -587,7 +591,7 @@ steps:
       node scripts/changelog.mjs check passes. layout/DESIGN.md says tabs hold chats and files and
       how a file tab id and URL look; routes/folders/DESIGN.md describes the place, the tree, the
       viewer states and what is read (the disk where reachable, else the base branch of polvo's
-      copy) and the status badges. architecture.md lists the three
+      copy), the status badges, and the space root (what it shows and denies). architecture.md lists the three
       routes in one line where the workspaces routes are described. One issue per out-of-scope item
       the owner still wants (plan "Out of scope" and open questions), labelled enhancement, on the
       board as Backlog with Priority and Area. Every command and path written exists.
@@ -813,4 +817,193 @@ steps:
       light and dark. Tests: letters, words, nothing for null/ignored, singular/plural words.
     test: "pnpm --filter @polvo/web exec vitest run test/folders-git-mark.test.tsx"
     commit: "feat(web): git status marks for folders"
+    status: pending
+
+  # ---- space root lane (owner decision 2026-12-14, plan "The space's own root") ---------------
+
+  - id: F-26
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Contract: space-files shapes in @polvo/shared"
+    depends_on: ["F-1", "F-19"]
+    artifacts:
+      - "packages/shared/src/space-files.ts"
+      - "packages/shared/src/index.ts"
+      - "packages/shared/test/space-files.test.ts"
+    done_when: >-
+      Takes over index.ts after F-19 (one export line). space-files.ts per the plan's "API":
+      spaceFilesRootSchema ({handle, kind enum shared|agent|former, label, avatarSeed nullable}),
+      spaceFilesRootsSchema ({roots}), spaceFilesTreeSchema ({path, root, entries:
+      array(folderEntrySchema), total, truncated}), spaceFilesFileSchema ({path, root, bytes,
+      content: folderFileContentSchema}), spaceFilesPathQuery (path 1..4096), the handle regex
+      (shared | a slug | former-<12 hex>) and isSpaceFilesPathAllowed(path) (first segment matches
+      the handle regex; the rest passes isFolderPathAllowed and has no dot-name). Tests: schemas
+      parse examples; a body with an extra uuid field is stripped; path table.
+    test: "pnpm --filter @polvo/shared exec vitest run test/space-files.test.ts"
+    commit: "feat(shared): space files contract"
+    status: pending
+
+  - id: F-27
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Engine: the space's own root over memory and shared knowledge"
+    depends_on: ["F-26"]
+    artifacts:
+      - "packages/engine/src/runs/space-files.ts"
+      - "packages/engine/src/compose/index.ts"
+      - "packages/engine/test/runs/space-files.test.ts"
+    done_when: >-
+      createSpaceFiles({spaces, workspaces, redactor}) exposed as engine.spaceFiles (one field on
+      Engine in compose/index.ts; sessions files untouched). roots(space): reads the top-level
+      folders of spaces.paths(rt).memoryRoot (lstat, real folders only, no dot-names), maps
+      "_shared" → {handle "shared", kind shared, label "Shared knowledge"}, a live agent's slug →
+      {handle slug, kind agent, label name, avatarSeed avatarSeedOf(agent)}, anything else →
+      {handle former-<sha256(space.id + ":" + name) first 12 hex>, kind former, label "Former agent"
+      (numbered 2, 3 … by folder name when several)}; shared first, agents by name, former last;
+      shared listed even when its folder does not exist yet (empty). tree(space, path) and
+      file(space, path): resolve the handle to its folder (unknown → not_found), then
+      workspaces.listMemoryFiles / readMemoryFile with roots [{name: handle, dir}] and rt.runAs,
+      mapping entries to folderEntrySchema (sensitive false; such files are not listed) and
+      refusals to EngineError (not_allowed → invalid, not_found → not_found, binary → content
+      binary, a file over 256 KB → too_large with limit); text through redactor.redact. Only
+      memory/<hex>/ is ever touched (plan allow/deny table). Tests (temp data dir, pattern of
+      test/runs/memory-index.test.ts): roots with a live agent, a deleted one (former, stable
+      handle across calls, no name or uuid in it) and shared; "../agent-home" and ".git" paths
+      refused; a symlink inside memory to the data dir not listed and refused; a .env not listed;
+      another space's agent slug → not_found; secret masked; no uuid in any result.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/engine exec vitest run test/runs/space-files.test.ts"
+    commit: "feat(engine): the space's own files root"
+    status: pending
+
+  - id: F-28
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "API: /api/space-files/roots, /tree, /file"
+    depends_on: ["F-23", "F-27"]
+    artifacts:
+      - "apps/api/src/modules/agents/space-files.routes.ts"
+      - "apps/api/src/app.ts"
+      - "apps/api/test/space-files.test.ts"
+    done_when: >-
+      Takes over app.ts after F-23 (one registration line). spaceFilesRoutes in the agents domain
+      (memory routes live there), any space member, queries validated with spaceFilesPathQuery +
+      isSpaceFilesPathAllowed (400), responses with the F-26 schemas. Tests (world pattern; plant
+      files in the space's memory folder through the engine's paths): signed out 401; roots order
+      and labels; a deleted agent shows "Former agent" with a former- handle; tree and file of
+      shared and of an agent; refusals for "..", "%2e%2e", ".git", "shared/.hidden", an unknown
+      handle, another space's slug (404); a symlink and a .env inside memory are neither listed
+      nor read; no body matches a uuid pattern or contains the data dir; file over 256 KB →
+      too_large.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/space-files.test.ts test/module-layout.test.ts"
+    commit: "feat(api): read-only space files routes"
+    status: pending
+
+  - id: F-29
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Web data: space-files hooks and mock"
+    depends_on: ["F-26", "F-24"]
+    artifacts:
+      - "apps/web/src/api/spaceFiles.ts"
+      - "apps/web/src/mock/domains/spaceFiles.ts"
+      - "apps/web/src/mock/fixtures/spaceFiles.ts"
+      - "apps/web/src/mock/domains/index.ts"
+      - "apps/web/test/space-files-api.test.tsx"
+    done_when: >-
+      Takes over mock/domains/index.ts after F-24 (one line); api/index.ts untouched (import from
+      "../../api/spaceFiles"). Hooks useSpaceRoots(), useSpaceTree(path, enabled),
+      useSpaceFile(path), keys spaceKey(spaceId, "spaceFiles", …), refetchOnWindowFocus. Mock
+      answers the F-26 shapes with the API's refusals; fixtures per space: shared with an
+      INDEX.md and a notes/ folder, each fixture agent with MEMORY.md (markdown with a list and a
+      table) and one more file, one former folder, one binary-looking file; labels from the mock's
+      agents (names and seeds), never their ids. Tests: hooks, refusals, no uuid in the mock's
+      bodies.
+    test: "pnpm --filter @polvo/web exec vitest run test/space-files-api.test.tsx test/mock-router.test.ts"
+    commit: "feat(web): space files hooks and mock"
+    status: pending
+
+  - id: F-30
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "SpaceRootTree: the fixed first root with agents' names and avatars"
+    depends_on: ["F-6", "F-29"]
+    artifacts:
+      - "apps/web/src/routes/folders/SpaceRootTree.tsx"
+      - "apps/web/src/routes/folders/spaceUrls.ts"
+      - "apps/web/src/routes/folders/SpaceRootLabel.tsx"
+      - "apps/web/src/routes/folders/space-root.css"
+      - "apps/web/test/space-root-tree.test.tsx"
+    done_when: >-
+      spaceUrls.ts: spaceFileUrl(path) = /folders/space/<segments encoded>, parseSpaceFileUrl,
+      spaceTabId(path) = "space:<path>", parseSpaceTabId, isSpaceTabId. SpaceRootLabel({root})
+      renders the label with AgentAvatar (seed, size "xs", animated false) for agent roots, Books
+      for shared, a dim generic glyph for former; exports rootWords(root). SpaceRootTree: a TreeView
+      whose first row is "Polvo" (AgentAvatar seed "polvo", xs, static; detail "This space"), open
+      by default on first visit (own key in localStorage polvo.spaceRoot.v1.<spaceId>), children
+      from useSpaceRoots, each lazy via useSpaceTree; file rows navigate to spaceFileUrl; no remove
+      or menu; arrival at a space file URL opens its ancestors and selects it. A root's handle is
+      never shown as text. Tests: order, labels and avatars, former label, handle never in the
+      DOM text, lazy fetch, arrival selection.
+    test: "pnpm --filter @polvo/web exec vitest run test/space-root-tree.test.tsx"
+    screens: "/folders at 1280 and 390, light and dark, with Polvo open and one agent open; hover on a selected row"
+    commit: "feat(web): the space's own root in the folders tree"
+    status: pending
+
+  - id: F-31
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Space file screen and its route"
+    depends_on: ["F-12", "F-29", "F-30"]
+    artifacts:
+      - "apps/web/src/routes/folders/SpaceFileScreen.tsx"
+      - "apps/web/src/routes/folders/index.tsx"
+      - "apps/web/test/space-file-screen.test.tsx"
+    done_when: >-
+      Takes over routes/folders/index.tsx after F-2 (adds "folders/space" → FoldersHome and
+      "folders/space/*" → SpaceFileScreen, ranked above "folders/:workspaceId/*"; a test proves
+      /folders/space/x does not reach FileScreen). SpaceFileScreen reads parseSpaceFileUrl, shows
+      the header "Polvo › <SpaceRootLabel> › path…" with Copy path (the folder-relative path
+      without the handle) and renders F-12's FileViewer with useSpaceFile's content. Unknown
+      handle (404) → "This folder isn't here any more." Tests: agent file, shared file, former,
+      404, binary, too_large; the handle never appears as text.
+    test: "pnpm --filter @polvo/web exec vitest run test/space-file-screen.test.tsx test/folders-urls.test.ts"
+    screens: "/folders/space/shared/INDEX.md and an agent's MEMORY.md at 1280 and 390, light and dark"
+    commit: "feat(web): space file screen"
+    status: pending
+
+  - id: F-32
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Tabs: space files as tabs, named by agent, never by id"
+    depends_on: ["F-10", "F-29", "F-30"]
+    artifacts:
+      - "apps/web/src/layout/useTabThreads.ts"
+      - "apps/web/src/layout/TabStrip.tsx"
+      - "apps/web/src/layout/OpenChatsMenu.tsx"
+      - "apps/web/test/shell-tabs-space.test.tsx"
+    done_when: >-
+      Takes over the three layout files after F-10 (committed 8ddb5f4e). Space tab ids
+      (isSpaceTabId) are never fetched as threads; OpenChat kind "space" with label = file name,
+      detail = the root's label (agent name, "Shared knowledge", "Former agent") from
+      useSpaceRoots, media = SpaceRootLabel's avatar or glyph; active from parseSpaceFileUrl;
+      arrival opens the tab; a tab whose root is gone is pruned; select/close navigate with
+      spaceFileUrl. Tests: arrive → tab titled "MEMORY.md · Quill"-style with no handle; mixed
+      reorder with chats and files persists; prune; shell-tabs.test.tsx and
+      shell-tabs-files.test.tsx pass unchanged.
+    test: "pnpm --filter @polvo/web exec vitest run test/shell-tabs-space.test.tsx test/shell-tabs-files.test.tsx test/shell-tabs.test.tsx"
+    commit: "feat(web): space files open as tabs"
     status: pending

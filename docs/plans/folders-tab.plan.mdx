@@ -346,6 +346,83 @@ folder is the owner's, agents never write there.
 - Viewer header for disk files: "On disk" + the file's GitMark + words; `fromHead` banner "Deleted
   on disk. This is the last committed version."
 
+## The space's own root (owner decision 2026-12-14)
+
+A fixed first root in the Folders tree: **this space's polvo files**. Always first, cannot be
+removed or deleted, not draggable (folder roots never are). Inside: the shared knowledge base,
+then one entry per agent with that agent's memory. Read-only.
+
+### Where it lives (findings)
+
+- Under the data folder (`POLVO_DATA_DIR`; `~/.polvo-dev` in development), on the host that runs
+  the API; in the Docker install, the `data` volume at `/var/lib/polvo`
+  (`deploy/workspace/compose.yaml:77`). Not in a sandbox.
+- Per space, keyed by the space id's 32 hex (`enginePaths`, `packages/engine/src/core/context.ts:242-256`):
+  `memory/<hex>/` is a git repo whose `.git` is host-only 0700; `memory/<hex>/_shared/` is the
+  shared knowledge (`SHARED_DIR`, `packages/workspaces/src/memory-index.ts:22`);
+  `memory/<hex>/<agent slug>/` is each agent's memory (`MEMORY.md` plus what it writes).
+- **Agent folders are named by the agent's slug, not its uuid.** The space hex is the only id in
+  these paths, and it never leaves the server.
+- Already owner-visible: `GET /api/agents/:id/memory` lists an agent's memory files to any member
+  (`apps/api/src/modules/agents/agent-memory.routes.ts`); run memory diffs show content
+  (`runs/memory.routes.ts`). The read-only reader with every path rule exists:
+  `listMemoryFiles` / `readMemoryFile` (`packages/workspaces/src/memory-files.ts`, named roots,
+  inside the data dir, links never followed, dot-names and sensitive paths refused, 200 entries,
+  256 KB, binary refused, read as the space's run user). The engine already builds such roots
+  for a voice call (`filesOf`, `packages/engine/src/runs/memory.ts:218-232`).
+
+### Allow and deny
+
+| Path under the data folder | Root shows it? | Why |
+| --- | --- | --- |
+| `memory/<hex>/_shared/**` | **yes** | the shared knowledge |
+| `memory/<hex>/<slug>/**` | **yes** | an agent's memory, already listed to members |
+| `memory/<hex>/.git`, any dot-name at any depth | no | host-only history; dotfiles refused by the reader |
+| sensitive paths (`isSensitivePath` + host rule) | no | never shown anywhere |
+| `agent-home/<hex>/` | no | harness CLIs' sign-ins and tokens (question 9) |
+| `harness-state/<hex>/` | no | harness session state (Cursor's chats) |
+| `runs/<run id>/` | no | run logs, run TMPDIR |
+| `checkouts/<hex>/`, `scratch/<hex>/` | no | chat work; seen through the chat's changes |
+| `repos/<hex>/` | no | mirrors; shown as the folder roots |
+| `db/` (SQLite files), credential store, `policy/`, known hosts | no | data and secrets |
+| `pages/` | no | the Pages place |
+
+The server builds the roots itself; a request can only name a root handle, never a folder.
+
+### Id hiding
+
+Today the web already gets agent `id`, `name`, `slug`, `avatarSeed` in agent DTOs
+(`packages/shared/src/agents.ts:182-195`). Least-exposing choice:
+
+- Root handles: `shared`; a live agent's **slug** (already in its DTO, equals its folder name);
+  a folder with no live agent: `former-<12 hex>` = first 12 hex of sha256(space id + ":" + folder
+  name), computed by the server, stable, not reversible.
+- Responses carry display data, never ids: `{ handle, kind: shared|agent|former, label,
+  avatarSeed }`. `label` is "Shared knowledge", the agent's name, or "Former agent". No uuid
+  and no space hex in any body; tests assert no uuid pattern in these responses.
+- Web shows `label` (and `AgentAvatar` seed, `size="xs"`, `animated={false}`) for the root
+  segment everywhere: tree, breadcrumb, tab title, open-chats menu. The handle is only in the URL.
+- URL `/folders/space/<handle>/<path>`; tab id `space:<handle>/<path>`. `space` is a fixed route
+  segment, ranked above `folders/:workspaceId/*`.
+
+### API (F-26 contract `packages/shared/src/space-files.ts`, reuses F-1 shapes)
+
+- `GET /api/space-files/roots` → `{ roots: SpaceFilesRoot[] }`: shared first, then agents by name,
+  then former ones.
+- `GET /api/space-files/tree?path=<handle>[/<rest>]` → `{ path, root, entries: FolderEntry[],
+  total, truncated }` (`folderEntrySchema`; `sensitive` always false, such files are not listed).
+- `GET /api/space-files/file?path=` → `{ path, root, bytes, content }` (`folderFileContentSchema`:
+  `text`, `binary`, `too_large`).
+- Any space member, like the memory list. Refusals map: not_allowed → 400, not_found → 404.
+
+### UI
+
+- `SpaceRootTree`: root row "Polvo" (Polvo silhouette, `AgentAvatar seed="polvo"` xs static),
+  detail "This space", no caret menu, no remove; children "Shared knowledge" (Phosphor `Books`)
+  then each agent (avatar + name), then "Former agent" rows (dim; numbered "Former agent 2" when
+  more than one). Opens by default on first visit.
+- File screen for `/folders/space/*` reuses `FileViewer`; breadcrumb starts "Polvo › <label>".
+
 ## UX decisions (defaults chosen)
 
 1. **Strip position**: after Pages, before Settings (where a pre-existing saved order also puts it).
@@ -371,14 +448,19 @@ folder is the owner's, agents never write there.
    F-19 to F-25).
 2. Show agents' branches (`agent/*`) or a branch picker in the folder header?
 3. Phone: give Folders a dock slot (and drop which one)?
-4. Include agents' memory folders and the space's shared folder as extra roots (what #138 first
-   asked)? The read code exists (`memory-files.ts`).
+4. ~~Memory and shared folders as roots?~~ **Decided 2026-12-14: yes, in round 1** as the fixed
+   first root (section "The space's own root", steps F-26 to F-32).
 5. Text cap 1 MiB, image cap 10 MiB, 500 entries per folder: right numbers?
 6. Live disk: show a diff against HEAD for a modified file (round 2), or is "working copy content
    + M badge" enough?
 7. Live disk: should polvo fetch the folder's upstream to make "behind" current? Round 1 never
    touches the owner's remote; ahead/behind is as of the owner's last fetch.
 8. Ignored files (`node_modules/`, build output): dim them (default) or hide them?
+9. Space root: also show each agent's own folder in the harness home
+   (`agent-home/<hex>/agents/<slug>`)? Denied in round 1: agent-writable, beside the harness
+   CLIs' sign-ins. Needs its own allow rules.
+10. Space root: images in memory folders (round 1 shows them as "can't show": the memory reader is
+   text-only).
 
 ## Risks
 
@@ -438,7 +520,13 @@ start ─┬─ F-0  issue chore (no files)
               F-4 ─────────────────────────────────────────┴▶ F-22 engine disk ──▶ F-23 API disk routes (after F-5)
               F-11 sidebar tree  ◀── F-6, F-8, F-9, F-24, F-25                       │
               F-12 file viewer   ◀── F-7, F-8, F-24, F-25                            │
-              F-13 integrated check + screenshots ◀── F-5, F-10, F-11, F-12, F-23 ───┘
+       └─ space root lane (added 2026-12-14):
+              F-26 contract (←F-19) ──┬─ F-29 web data + mock (←F-24)
+              F-27 engine space files ┴─▶ F-28 API (←F-23, app.ts)
+              F-30 SpaceRootTree (←F-6, F-29) ──▶ F-11
+              F-31 space file screen + route (←F-12, F-29, F-30)
+              F-32 tabs for space files (←F-10, F-30)
+              F-13 integrated check + screenshots ◀── F-5, F-10, F-11, F-12, F-23, F-28, F-31, F-32 ──┘
               F-14 OWNER LIVE TEST (gate, human)
               F-15 security review  ║  F-16 UI + code review      (after the gate)
               F-17 fix batch + one rerun
@@ -446,8 +534,8 @@ start ─┬─ F-0  issue chore (no files)
 ```
 
 Lanes: server (F-3 → F-4 → F-5), ui kit (F-6, F-7), web data (F-8), web shell (F-10), settings
-(F-9), live disk (F-19 to F-25), then features (F-11, F-12). Steps: 26 (24 sonnet, F-0 a chore,
-F-14 the owner).
+(F-9), live disk (F-19 to F-25), space root (F-26 to F-32), then features (F-11, F-12).
+Steps: 33 (31 sonnet, F-0 a chore, F-14 the owner).
 
 **Taking over a finished step's file.** F-1, F-2 and F-3 are committed (`fd54ae5f`, `161ee7a4`,
 `49cb5fa8`). A live-disk step that needs a line in one of their shared files (an `index.ts`
@@ -476,7 +564,8 @@ changed, test output, what was not verified.
 `/folders/B/empty.txt`, `/folders/B/gone.md`, `/folders/00000004-0000-4000-8000-000000000202/x`
 (missing folder). Disk (mock `book` is a path folder, on disk): `/folders/B/README.md` (M),
 `/folders/B/src/new.ts` (U), `/folders/B/docs/old.md` (D, from HEAD), `/folders/B/notes/merge.md`
-(C); `shop-site` (cobu space) shows polvo's copy. Tree open states need `agent-browser` clicks (F-11, F-13).
+(C); `shop-site` (cobu space) shows polvo's copy. Space root: `/folders/space/shared/<file>`,
+`/folders/space/<agent slug>/MEMORY.md`, a `former-…` handle from the mock. Tree open states need `agent-browser` clicks (F-11, F-13).
 
 ## Not verified while planning
 
