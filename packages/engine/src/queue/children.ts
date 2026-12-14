@@ -1,4 +1,6 @@
 // The queue's entries from a lead's children (design 2.9): review items only (`merge`, `pr_tick`).
+// A `pr_tick` is under way, not counted: its pull request waits for a merge on GitHub, which ends
+// the child by itself (#499); Done stays for the owner who wants it gone now.
 // Each links to the lead's chat, where the child's row is. Decided at `/api/review/:id/decision`.
 // A child that ended with changes and has no item is its lead's to merge or propose (`merge_child`),
 // never the owner's to ask for (#517): it adds nothing here.
@@ -39,14 +41,15 @@ export function reviewItemEntry(v: ReviewView): QueueEntry {
       id: `pr_tick:${v.id}`,
       kind: "pr_tick",
       title: `Pull request for ${v.child.title}`,
-      asks: "Done closes the child once its pull request is merged or closed on GitHub.",
+      asks: "It closes by itself once its pull request is merged on GitHub. Done closes it now.",
       details: [
         ...detail("Pull request", v.prUrl),
         ...detail("Folder", v.workspaceName),
         ...detail("Branch", v.child.branch),
       ],
       actions: v.state === "open" ? ["done", "open"] : [],
-      state: v.state === "open" ? "waiting" : "in_progress",
+      // It waits for a merge on GitHub, not on the owner: under way, and not counted (#499).
+      state: "in_progress",
     };
   const approved = v.state === "approved";
   return {

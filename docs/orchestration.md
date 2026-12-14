@@ -208,7 +208,7 @@ from Slack. For a direct message's own chat it is posted top-level in the direct
 | `stopped` | The lead or the owner stopped it | only with `discard` |
 | `conflicts` | A merge or a sync found conflicts | no |
 | `in_review` | Waits for the owner: a review item (stacked), or the pull request approval (independent) | no |
-| `pr_open` | Independent: its pull request is open, or was closed without being merged | when the owner ticks the item off, or by itself once a pull request it opened itself is merged |
+| `pr_open` | Independent: its pull request is open and waits for a merge on GitHub | by itself once its pull request is merged, whoever opened it; or when the owner ticks the item off or closes the row |
 | `merged` | Its work is in the lead's branch | yes |
 | `rejected` | The owner rejected the merge | yes |
 
@@ -220,11 +220,20 @@ for the child chat's folder (the GitHub plugin's bot opened it, and its head is 
 history, see [github.md](github.md#the-agents-computer-real-git-and-gh)), the child gets its link
 and goes from `reported`, `stopped` or `failed` to `pr_open`; a child that is running, waiting or
 in review gets the link only. Merged, the child closes by itself (state `pr_open`, its branch
-kept). Closed without merging, it stays open in `pr_open` for its lead. The lead hears of the link
-and of the close once. No review item is made: nobody was asked, so there is nothing to tick off,
+kept). Closed without merging, a `pr_open` child goes back to `reported`, still open, for its lead
+(an ended child keeps its state and gets the link). The lead hears of the link and of the close
+once. No review item is made: nobody was asked, so there is nothing to tick off,
 and the Review page stops asking for its pull request. The same check runs at start-up for every
 open independent child. A child that works without asking and opened no pull request still waits
 for one on the Review page.
+
+**A pull request Polvo opened ends the same way** (#499). Its pull request item no longer waits for
+the owner's tick: when the work watcher, or the proposal's own watch, reads it merged on GitHub
+(directly or through a merge queue), the child closes and the item is resolved (`done`); closed
+without merging, the child goes back to `reported` and the item is resolved too. Until then the
+item is listed under way on the Review page ("Waiting for a merge") and is not counted: an open
+pull request waits for a merge, not for the owner. Done still closes it at once, and so does Close
+on the child's row in the app.
 
 A closed child never runs again. A `done` child is not closed. Its branch is kept, except after a merge. Writing to a child
 directly (as the owner) wakes it again like any chat; it then reports again.
@@ -246,7 +255,7 @@ of these **reasons**, in this order:
 | `agent_config` | `.claude/`, `.cursor/`, `.polvo/`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.cursorrules`, `.cursorignore` |
 | `lead_choice` | The lead passed `route: "review"` |
 | `owner` | The owner pressed merge on a child that is past a limit |
-| `pull_request` | An independent child's open pull request, to tick off |
+| `pull_request` | An independent child's open pull request, resolved by itself once merged or closed |
 
 Renames are not detected: a moved file counts every line twice (deleted and added) and both paths.
 A binary file counts as one file with 0 lines. `route: "local"` is only a wish; the reasons decide,

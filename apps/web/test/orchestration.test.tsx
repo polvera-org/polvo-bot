@@ -173,7 +173,9 @@ describe("a lead's chat and its children", () => {
 });
 
 describe("the review queue", () => {
-  const entries = () => screen.getAllByTestId("review-entry");
+  // What waits on the owner: an open pull request is listed apart, under way (#499).
+  const entries = () =>
+    screen.getAllByTestId("review-entry").filter((e) => !e.closest(".review-underway"));
   const entryOf = (t: string) => entries().find((e) => e.textContent?.includes(t));
   const kindsOf = (list: HTMLElement[]) => list.map((e) => e.dataset.kind);
 
@@ -206,8 +208,14 @@ describe("the review queue", () => {
       `/chat/${CHAT.leadSprint}`,
     );
 
-    // Every entry waits on the owner, the proposals too.
-    const count = list.length;
+    // Every entry waits on the owner, the proposals too, but an open pull request: it waits for
+    // its merge on GitHub, under way (#499).
+    const below = within(screen.getByRole("region", { name: "Under way" })).getAllByTestId(
+      "review-entry",
+    );
+    expect(kindsOf(below)).toEqual(["pr_tick"]);
+    expect(below[0]).toHaveTextContent("Waiting for a merge");
+    const count = list.length - below.length;
     expect(screen.getByTestId("review-count")).toHaveTextContent(`${count} wait on you`);
     const dock = screen.getByRole("navigation", { name: "Main" });
     await waitFor(() =>
@@ -271,8 +279,8 @@ describe("the review queue", () => {
   it("one by one: one entry at a time, Next and the arrow keys step, a decision moves on", async () => {
     const u = user();
     const { router } = renderApp("/review", polvera);
-    const all = await screen.findAllByTestId("review-entry");
-    const total = all.length;
+    await screen.findAllByTestId("review-entry");
+    const total = entries().length;
     await u.click(screen.getByRole("radio", { name: "One by one" }));
     await waitFor(() => expect(entries()).toHaveLength(1));
     const where = () => screen.getByText(/^\d+ of \d+$/);

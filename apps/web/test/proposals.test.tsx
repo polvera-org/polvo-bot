@@ -325,7 +325,9 @@ describe("a child whose work is proposed on its lead", () => {
 });
 
 describe("proposals on the review page", () => {
-  const entries = () => screen.getAllByTestId("review-entry");
+  // What waits on the owner: an open pull request is listed apart, under way (#499).
+  const entries = () =>
+    screen.getAllByTestId("review-entry").filter((e) => !e.closest(".review-underway"));
   const entryOf = (t: string) => entries().find((e) => e.textContent?.includes(t));
 
   it("each has the card's buttons, and every one counts", async () => {
@@ -342,7 +344,7 @@ describe("proposals on the review page", () => {
         name: "Propose on the base instead",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("review-count")).toHaveTextContent(`${list.length} wait on you`);
+    expect(screen.getByTestId("review-count")).toHaveTextContent(`${entries().length} wait on you`);
   });
 
   it("one whose card cannot be read can still be rejected from its entry (#224)", async () => {

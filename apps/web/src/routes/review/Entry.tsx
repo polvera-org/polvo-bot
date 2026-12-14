@@ -18,7 +18,7 @@ const KIND_WORDS: Record<QueueKind, string> = {
   merge: "Merge past a limit",
   proposal: "Pull request proposal",
   change: "Proposed change",
-  pr_tick: "Pull request to tick off",
+  pr_tick: "Open pull request",
   github: "On GitHub",
 };
 
@@ -43,7 +43,12 @@ function fromWords(from: QueueEntry["from"]): string {
  */
 function EntryState({ entry }: { entry: QueueEntry }) {
   if (entry.problem) return <StatusPill tone="failed">Stuck</StatusPill>;
-  if (entry.state === "in_progress") return <StatusPill tone="working">In progress</StatusPill>;
+  if (entry.state === "in_progress")
+    return (
+      <StatusPill tone="working">
+        {entry.kind === "pr_tick" ? "Waiting for a merge" : "In progress"}
+      </StatusPill>
+    );
   if (entry.blocking)
     return (
       <StatusPill tone="needs" data-testid="review-blocking">

@@ -73,8 +73,9 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  *   pull request card.
  * - `merge`: a child's merge past a limit (`POST /api/review/:sourceId/decision`,
  *   `approve | reject | send_back`).
- * - `pr_tick`: an independent child's open pull request to tick off (`POST
- *   /api/review/:sourceId/decision`, `done`).
+ * - `pr_tick`: an independent child's open pull request (`POST /api/review/:sourceId/decision`,
+ *   `done`). Under way, not counted: it waits for a merge on GitHub, which closes the child by
+ *   itself (#499); `done` closes it now.
  * - `proposal`: a pull request proposal (added with the proposals).
  * - `github`: what the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6): a
  *   question waiting in its thread, answers whose fix has not started, a pull request ready to

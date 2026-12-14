@@ -37,7 +37,8 @@ export function childStatus(
         ? { label: "Waiting for your approval", tone: "needs" }
         : { label: "In your review queue", tone: "needs" };
     case "pr_open":
-      return { label: "Pull request open", tone: "done" };
+      // Its pull request waits for a merge on GitHub, not for the owner (#499).
+      return { label: "Waiting for a merge", tone: "quiet" };
     case "merged":
       return { label: "Merged", tone: "done" };
     case "rejected":
@@ -206,7 +207,8 @@ export type ChildFacts = Pick<
   | "branch"
   | "workspaceName"
   | "reviewItemId"
->;
+> &
+  Partial<Pick<ChildDto, "prUrl">>;
 
 /** What the owner can do with a child now, and one plain sentence that says so. */
 export interface ChildNext {
@@ -216,7 +218,10 @@ export interface ChildNext {
   report: boolean;
   /** Merge into this chat's work (stacked, with changes). */
   merge: boolean;
-  /** Close it: its copy goes, its branch stays. */
+  /**
+   * Close it: its copy goes, its branch stays. Offered on every row that is not working and has no
+   * decision of the owner's open on it, so a stale row never gets stuck (#499).
+   */
   close: boolean;
 }
 
@@ -228,7 +233,8 @@ export type ProposalFacts = Pick<ProposalDto, "state" | "unpushed">;
 /**
  * A child whose work is proposed as a pull request on its lead: the proposal decides what is next
  * (pr-proposals design 2.8). It neither merges nor gets another pull request: one branch never
- * goes out twice. The row's pill says the state; these words only say what to do about it.
+ * goes out twice. The row's pill says the state; these words only say what to do about it. Close
+ * only once nothing waits on the owner (`proposalWaits`): open with nothing to send, or ended.
  */
 function proposedNext(p: ProposalFacts): ChildNext | null {
   switch (p.state) {
@@ -243,6 +249,16 @@ function proposedNext(p: ProposalFacts): ChildNext | null {
         words: p.unpushed
           ? "New commits wait for your OK in Changes, under Pull requests."
           : null,
+        // New commits to send are a decision of the owner's: it is answered, not closed.
+        close: !p.unpushed,
+      };
+    case "merged":
+      return { ...NOTHING, words: "Its pull request is merged. It closes by itself.", close: true };
+    case "closed":
+      return {
+        ...NOTHING,
+        words: "Its pull request was closed without being merged.",
+        close: true,
       };
     case "failed":
       return { ...NOTHING, words: "Retry its pull request in Changes, under Pull requests." };
@@ -255,6 +271,16 @@ function proposedNext(p: ProposalFacts): ChildNext | null {
       return null;
   }
 }
+
+/**
+ * Whether the row shows how far behind its branch is and its checks: not once its pull request
+ * is merged or closed (#499), when neither says anything any more.
+ */
+export const showsBranchFacts = (proposal?: ProposalFacts | null): boolean =>
+  proposal?.state !== "merged" && proposal?.state !== "closed";
+
+/** At work, or waiting on the owner's OK in its chat: not something to close. */
+const BUSY = new Set<ChildState>(["queued", "running", "waiting"]);
 
 /** Ran and ended: its work stays as it is until someone writes to it again. */
 const FINISHED = new Set<ChildState>(["reported", "stopped", "failed", "done"]);
@@ -281,12 +307,15 @@ const workWords = (c: Pick<ChildDto, "files">) => (c.files > 0 ? filesWords(c.fi
 export function childNext(c: ChildFacts, proposal?: ProposalFacts | null): ChildNext {
   if (c.closed) return NOTHING;
   const proposed = proposal ? proposedNext(proposal) : null;
-  if (proposed) return proposed;
+  // A child at work, or waiting on the owner's OK, is never closed from its row, whatever its
+  // proposal says.
+  if (proposed) return BUSY.has(c.state) ? { ...proposed, close: false } : proposed;
   switch (c.state) {
     case "conflicts":
       return {
         ...NOTHING,
         words: "Its work clashes with this chat's. The lead brings it up to date, then it fixes the clash.",
+        close: true,
       };
     case "in_review":
       return {
@@ -297,9 +326,11 @@ export function childNext(c: ChildFacts, proposal?: ProposalFacts | null): Child
             : "Waits for you in the review queue.",
       };
     case "pr_open":
+      // Merged on GitHub, the server closes it (#499); Close is there for one the owner drops.
       return {
         ...NOTHING,
-        words: "Its pull request is open. Tick it off in the review queue once it is merged.",
+        words: "Its pull request waits for a merge on GitHub. It closes by itself once merged.",
+        close: true,
       };
     default:
       break;
@@ -317,6 +348,8 @@ export function childNext(c: ChildFacts, proposal?: ProposalFacts | null): Child
       merge: true,
       close: true,
     };
+  // Its pull request was closed without being merged (or it went back to work after one): pushed.
+  if (c.prUrl) return { ...NOTHING, words: `${ended} · ${work} changed, see its pull request`, close: true };
   if (!c.canOpenPr) {
     const folder = c.workspaceName ?? "Its folder";
     const stays = c.branch ? `: its work stays on ${c.branch}` : "";
@@ -350,20 +383,50 @@ const BUCKET_WORDS: Record<Bucket, string> = {
   finished: "finished",
   conflicts: "with conflicts",
   failed: "didn't finish",
-  pr: "with a pull request open",
+  pr: "waiting for a merge",
   closed: "closed",
 };
 
-function bucketOf(c: Pick<ChildDto, "state" | "closed">): Bucket {
+/** The fields of a child its bucket is read from. */
+type BucketFacts = Pick<ChildDto, "state" | "closed">;
+
+/**
+ * Where a child whose pull request is out stands, by its proposal: one the owner approved or that
+ * is open waits for a merge; one merged or closed is finished. Null: the child's state says.
+ */
+function proposalBucket(p: ProposalFacts | null | undefined): Bucket | null {
+  switch (p?.state) {
+    case "approved":
+    case "publishing":
+    case "open":
+      return "pr";
+    case "merged":
+    case "closed":
+      return "finished";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Only a real decision waits for the owner (#499): an OK, a review item, a proposal to answer or
+ * new commits to send. An open pull request waits for a merge on GitHub; conflicts and a failure
+ * have counts of their own.
+ */
+function bucketOf(c: BucketFacts, proposal?: ProposalFacts | null): Bucket {
   if (c.closed) return "closed";
+  if (proposal && proposalWaits(proposal)) return "you";
   switch (c.state) {
     case "running":
       return "working";
     case "queued":
       return "queued";
     case "waiting":
-    case "in_review":
       return "you";
+    case "in_review":
+      return proposalBucket(proposal) ?? "you";
+    case "pr_open":
+      return proposalBucket(proposal) ?? "pr";
     case "reported":
     case "stopped":
     case "done":
@@ -372,13 +435,18 @@ function bucketOf(c: Pick<ChildDto, "state" | "closed">): Bucket {
       return "conflicts";
     case "failed":
       return "failed";
-    case "pr_open":
-      return "pr";
     case "merged":
     case "rejected":
       return "closed";
   }
 }
+
+/** The child waits on a decision of the owner's: its face and count say "needs you". */
+export const needsYou = (c: BucketFacts, proposal?: ProposalFacts | null): boolean =>
+  bucketOf(c, proposal) === "you";
+
+/** A child's live proposal, or null; the strip reads it from the lead's proposals. */
+export type ProposalOf<C> = (c: C) => ProposalFacts | null;
 
 const helpers = (n: number) => `${n} ${n === 1 ? "helper" : "helpers"}`;
 
@@ -396,13 +464,19 @@ export interface ChildGroup {
   agents: { id: string; name: string }[];
 }
 
-/** The open children in counts, in the strip's order. Closed ones are left out (`openChildren`). */
-export function childrenGroups(
-  all: readonly Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">[],
+type GroupFacts = Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">;
+
+/**
+ * The open children in counts, in the strip's order. Closed ones are left out (`openChildren`).
+ * `proposalOf` gives each child's pull request proposal, which can say more than its state.
+ */
+export function childrenGroups<C extends GroupFacts>(
+  all: readonly C[],
+  proposalOf: ProposalOf<C> = () => null,
 ): ChildGroup[] {
   const groups = new Map<Bucket, ChildGroup>();
   for (const c of openChildren(all)) {
-    const b = bucketOf(c);
+    const b = bucketOf(c, proposalOf(c));
     const g = groups.get(b) ?? { words: BUCKET_WORDS[b], count: 0, agents: [] };
     g.count += 1;
     if (!g.agents.some((a) => a.id === c.agentId))
@@ -416,10 +490,11 @@ export function childrenGroups(
  * "1 helper finished", "2 helpers: 1 working, 1 finished". The web calls children helpers. Closed
  * children are left out (`openChildren`); with none open it is the empty string.
  */
-export function childrenSummary(
-  all: readonly Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">[],
+export function childrenSummary<C extends GroupFacts>(
+  all: readonly C[],
+  proposalOf: ProposalOf<C> = () => null,
 ): string {
-  const groups = childrenGroups(all);
+  const groups = childrenGroups(all, proposalOf);
   const total = groups.reduce((n, g) => n + g.count, 0);
   if (groups.length === 0) return "";
   if (groups.length === 1) return `${helpers(total)} ${groups[0]!.words}`;
@@ -427,14 +502,15 @@ export function childrenSummary(
 }
 
 /** The summary as a label, then who is in each count: "…. Working: Bram. Waiting for a slot: Ada." */
-export function childrenLabel(
-  all: readonly Pick<ChildDto, "state" | "closed" | "agentId" | "agentName">[],
+export function childrenLabel<C extends GroupFacts>(
+  all: readonly C[],
+  proposalOf: ProposalOf<C> = () => null,
 ): string {
-  const who = childrenGroups(all).map((g) => {
+  const who = childrenGroups(all, proposalOf).map((g) => {
     const names = g.agents.map((a) => a.name).join(", ");
     return ` ${g.words[0]!.toUpperCase()}${g.words.slice(1)}: ${names}.`;
   });
-  return `${childrenSummary(all)}.${who.join("")}`;
+  return `${childrenSummary(all, proposalOf)}.${who.join("")}`;
 }
 
 /* ---- pull request proposals ---- */
