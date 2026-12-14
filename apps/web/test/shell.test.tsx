@@ -13,6 +13,7 @@ import { isRoot, placeOf, subjectOf } from "../src/layout/places";
 import { readViewport } from "../src/lib/viewport";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { AGENT, SPACE, WORKSPACE, threadOf } from "../src/mock/fixtures/ids";
+import { CHAT } from "../src/mock/fixtures/orchestration";
 import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
@@ -308,8 +309,9 @@ describe("shell: the chat list", () => {
     const { router } = renderApp("/", polvera);
     const row = await within(await roster()).findByRole("link", { name: /^Zine Editor/ });
     await user.click(row);
-    expect(path(router)).toBe(`/chat/${threadOf(AGENT.polZine)}`);
-    await screen.findByRole("heading", { level: 1, name: "Zine Editor" });
+    // A plain click opens the agent's last chat, not its main one.
+    expect(path(router)).toBe(`/chat/${CHAT.zineCover}`);
+    await screen.findByRole("heading", { level: 1, name: /Cover ideas for issue 3/ });
     const list = await roster();
     const lit = () => within(list).getByRole("link", { name: /^Zine Editor/ });
     expect(lit()).toHaveAttribute("aria-current", "page");

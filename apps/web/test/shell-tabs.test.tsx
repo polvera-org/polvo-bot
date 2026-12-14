@@ -64,6 +64,7 @@ describe("the tab strip", () => {
     const u = user();
     const { router } = renderApp(`/chat/${threadOf(ZINE)}`, polvera);
     await (await strip()).findByRole("tab", { name: ZINE_MAIN });
+    // The Researcher has one chat: its main one.
     const row = await within(await roster()).findByRole("link", { name: /^Researcher/ });
     await u.click(row);
     expect(path(router)).toBe(`/chat/${threadOf(AGENT.polResearch)}`);
@@ -72,13 +73,20 @@ describe("the tab strip", () => {
     expect(tabs.getAllByRole("tab")[0]).toHaveAccessibleName(ZINE_MAIN);
     expect(tabs.getAllByRole("tab")[1]).toHaveAccessibleName(/^Researcher/);
     expect(tabs.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true");
-    // The first agent again: its tab is focused, no third one.
+    // The first agent again opens its last chat, a tab of its own beside its main one: the
+    // newest chat the owner wrote in is focused.
     await u.click(within(await roster()).getByRole("link", { name: /^Zine Editor/ }));
     await waitFor(async () =>
-      expect((await selectedTab())?.getAttribute("aria-label")).toMatch(ZINE_MAIN),
+      expect((await selectedTab())?.getAttribute("aria-label")).toMatch(COVER),
     );
-    expect(await names()).toHaveLength(2);
-    expect(saved()).toEqual([threadOf(ZINE), threadOf(AGENT.polResearch)]);
+    expect(await names()).toHaveLength(3);
+    // The strip is in the order they were opened; the store ranks them by the last one shown.
+    expect(await names()).toEqual([
+      expect.stringMatching(ZINE_MAIN),
+      expect.stringMatching(/^Researcher/),
+      expect.stringMatching(COVER),
+    ]);
+    expect(saved()).toEqual([threadOf(ZINE), threadOf(AGENT.polResearch), CHAT.zineCover]);
   });
 
   it("labels: the name for a main chat, name and title for another, a routine's title, a child's agent", async () => {

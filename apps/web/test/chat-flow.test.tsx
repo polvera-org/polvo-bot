@@ -26,14 +26,18 @@ const screenBar = () => within(main().querySelector<HTMLElement>(".polvo-screen_
 describe("a thread on the mock", () => {
   it("opens from the chat list, at the newest message, and reading it clears the count", async () => {
     const u = user();
-    const { router } = renderApp("/", polvera);
+    const { router } = renderApp(`/chat/${threadOf(AGENT.polZine)}`, polvera);
+    // The chat list has the agent's chats, the fold below its main chat.
     const list = await screen.findByRole("complementary", { name: "Chats" });
-    await u.click(await within(list).findByRole("link", { name: /^Zine Editor/ }));
+    const row = await within(list).findByRole("link", { name: /^Zine Editor/ });
+    // Its chats are open for the agent on show: the main chat is the first of them.
+    const main = await within(list).findByRole("link", { name: /^Main chat/ });
+    await u.click(main);
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
     expect(await box()).toHaveAttribute("placeholder", "Message Zine Editor");
     // Opening the thread read it: the row no longer counts anything new.
     await waitFor(() =>
-      expect(within(list).getByRole("link", { name: "Zine Editor" })).toBeInTheDocument(),
+      expect(row.querySelector(".polvo-chat-row__unread")).toBeNull(),
     );
   });
 

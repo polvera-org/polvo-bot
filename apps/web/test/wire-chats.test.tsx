@@ -251,8 +251,9 @@ describe("a queued run says its place", () => {
 
 /** The sidebar's answer: per agent the default chat (with `otherChats`) and its newest five. */
 function sidebarApi(extra: Handler = () => undefined): Call[] {
+  // The owner wrote in each: Chat 1 most recently, then Chat 2, ...
   const others = [1, 2, 3, 4, 5].map((n) =>
-    chat({ id: id(n), isDefault: false, title: `Chat ${n}`, updatedAt: at(n) }),
+    chat({ id: id(n), isDefault: false, title: `Chat ${n}`, updatedAt: at(n), lastOwnerAt: at(n) }),
   );
   return stubApi((c) => {
     const own = extra(c);
@@ -290,7 +291,7 @@ function sidebarApi(extra: Handler = () => undefined): Call[] {
 }
 
 describe("the sidebar on the real API", () => {
-  it("each agent row opens its main chat; the fold offers the other chats and all of them", async () => {
+  it("each agent row opens its last chat; the fold offers the other chats and all of them", async () => {
     const u = user();
     sidebarApi();
     const router = mount("/");
@@ -303,8 +304,11 @@ describe("the sidebar on the real API", () => {
     expect(within(zine).getAllByTestId("fold-chat")).toHaveLength(6);
     expect(within(zine).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
 
+    // The owner's last chat is the newest one they wrote in: Chat 1, at(1), over the main chat.
     await u.click(link);
-    expect(router.state.location.pathname).toBe(`/chat/${id(100)}`);
+    expect(router.state.location.pathname).toBe(`/chat/${id(1)}`);
+    // With a modifier the browser gets the click: the row is a link to the agent's page.
+    expect(link).toHaveAttribute("href", `/agents/${A}`);
   });
 
   it("the slot meter reads the host's capacity, with no space", async () => {
