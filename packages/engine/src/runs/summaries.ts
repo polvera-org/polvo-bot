@@ -31,7 +31,7 @@ import {
 } from "./compact.js";
 import { MAX_COMPACTION_SUMMARY, priorCostOf } from "./ctx.js";
 import type { RunCtx, RunOps } from "./ctx.js";
-import { recordBody, recordItems } from "./record.js";
+import { TAIL_OLDER_ITEM_MAX, recordBody, recordItems } from "./record.js";
 import { removeRunDir } from "./run-dir.js";
 import type { SessionSummary } from "./types.js";
 
@@ -114,6 +114,7 @@ export function createSummaryOps(
     const lines = recordItems({
       ...said,
       currentRunId: null,
+      itemMax: TAIL_OLDER_ITEM_MAX,
       agentNames: await agentNamesOf(space, said.messages),
       redact: (s) => redactor.redact(s),
     });

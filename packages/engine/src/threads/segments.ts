@@ -114,6 +114,7 @@ export async function nextSegment(
     {
       reason: p.reason,
       ...(p.summary !== undefined ? { summary: p.summary } : {}),
+      ...(p.compactionCard ? { compactionCard: p.compactionCard } : {}),
       ...(p.workspaceId !== undefined ? { workspaceId: p.workspaceId } : {}),
       ...(p.pin
         ? {

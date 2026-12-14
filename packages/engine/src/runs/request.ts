@@ -8,8 +8,15 @@ import path from "node:path";
 
 import { buildHarnessEnv } from "@polvo/kernel/harness";
 import type { RunRequest, SpaceRef } from "@polvo/kernel";
-import { getAgent, lastRunCompacted, listAgentSkills } from "@polvo/db";
-import type { Agent, Session } from "@polvo/db";
+import {
+  getAgent,
+  getSegment,
+  lastRunCompacted,
+  listAgentSkills,
+  listSessionMessages,
+  listSessionRuns,
+} from "@polvo/db";
+import type { Agent, Message, Session } from "@polvo/db";
 import {
   attachmentPromptLine,
   MEMORY_INDEX_FILE,
@@ -39,6 +46,7 @@ import {
 } from "./instructions.js";
 import type { FolderSnapshot, IndexHead } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
+import { TAIL_RECENT_ITEM_MAX, boundTailTurns, recordItems, tailMaxChars } from "./record.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
 import { prepareAuthorityDir, trustedSandboxOf } from "./trusted.js";
@@ -55,6 +63,44 @@ export function createRequestOps(
   const { spaces } = r;
   const { config, workspaces, redactor } = deps;
   const { active, envProviders } = c.state;
+  /**
+   * The verbatim tail of a segment the engine's compaction opened (#554): the newest whole turns
+   * of the segment before it, then what this segment has said so far, bounded together
+   * (`boundTailTurns`) so the older turns age out as the new segment grows. Null when this segment
+   * did not start from a compaction, or there is nothing to carry.
+   */
+  async function compactionTail(
+    space: SpaceRef,
+    session: Session,
+    runId: string,
+    contextWindow: () => Promise<number | null>,
+  ): Promise<string | null> {
+    if (session.startedReason !== "compact" || !session.threadId || (session.segmentIndex ?? 0) < 1)
+      return null;
+    const prev = await getSegment(space, session.threadId, (session.segmentIndex ?? 0) - 1);
+    if (!prev) return null;
+    const names = new Map<string, string>();
+    const itemsOf = async (id: string, currentRunId: string | null) => {
+      const messages: Message[] = await listSessionMessages(space, id);
+      for (const m of messages) {
+        if (m.authorKind !== "agent" || !m.authorRef || names.has(m.authorRef)) continue;
+        const agent = await getAgent(space, m.authorRef);
+        if (agent) names.set(agent.id, agent.name);
+      }
+      return recordItems({
+        messages,
+        runs: await listSessionRuns(space, id),
+        currentRunId,
+        itemMax: TAIL_RECENT_ITEM_MAX,
+        agentNames: names,
+        redact: (t) => redactor.redact(t),
+      });
+    };
+    const lines = [...(await itemsOf(prev.id, null)), ...(await itemsOf(session.id, runId))];
+    if (lines.length === 0) return null;
+    return boundTailTurns(lines, tailMaxChars(await contextWindow())).lines.join("\n");
+  }
+
   /**
    * The run's own variables (design 8.4): its slot and port base, then each provider's result in
    * the order they were added. A provider that throws is logged and adds nothing. A helper takes
@@ -350,10 +396,19 @@ export function createRequestOps(
       !untrusted && x.harness.capabilities.resume ? a.session.conversationId : null;
     // A fresh harness conversation in a session with earlier turns: they come along as a record.
     // (A summary ask resumes the conversation, so it never gets here with a null id.)
-    const record =
+    // After the engine's compaction, the newest turns of the segment before come too, verbatim.
+    const window = async () =>
+      (await x.harness.models().catch(() => [])).find((m) => m.id === x.model)?.contextWindowTokens ??
+      null;
+    const tail =
       !untrusted && conversationId === null
-        ? await c.ops.conversationRecord(space, a.session.id, x.runId)
+        ? await compactionTail(space, a.session, x.runId, window)
         : null;
+    const record =
+      tail ??
+      (!untrusted && conversationId === null
+        ? await c.ops.conversationRecord(space, a.session.id, x.runId)
+        : null);
     const indexes = await indexesOf({
       space,
       session: a.session,
@@ -619,6 +674,7 @@ export function createRequestOps(
             now: at,
             carrySummary: conversationId === null,
             record,
+            ...(tail !== null ? { recordIsTail: true } : {}),
             ...indexes,
             // On the box grant, as the tools it says are not offered (`hiddenFromComputer`).
             ...(computer?.box ? { computer: true } : {}),

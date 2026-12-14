@@ -2,7 +2,7 @@
 // compacting before it ends; after it, the segment is summarised into a new one, then what waited
 // starts.
 import type { SpaceRef } from "@polvo/kernel";
-import { getSession } from "@polvo/db";
+import { getSession, lastContextTokens } from "@polvo/db";
 import type { Session } from "@polvo/db";
 
 import { deferred } from "../core/util.js";
@@ -32,6 +32,16 @@ export function beforeRunEnds(
   c.presence.setBusy(threadId, true);
 }
 
+/**
+ * The notice a card carries, in plain words: why the engine compacted instead of the harness, and
+ * why the note is not the harness's own. Null when neither applies.
+ */
+export function fallbackNotice(why: string | null, summaryReason: string | null): string | null {
+  const first = why ? `Compacted by Polvo instead of the harness (${why}).` : "";
+  const second = summaryReason ? `${summaryReason[0]!.toUpperCase()}${summaryReason.slice(1)}.` : "";
+  return [first, second].filter(Boolean).join(" ") || null;
+}
+
 /** A new segment seeded with a summary of `session`, same folder and pick. Under the thread lock. */
 export async function compactSegment(
   c: ThreadsCtx,
@@ -42,8 +52,11 @@ export async function compactSegment(
   /** Why the engine compacts instead of the harness (a manual `/compact`); the card carries it (C-P18). */
   fallback?: { reason: string },
 ): Promise<CommandResult | null> {
-  void fallback;
-  const { summary } = await c.runs.summarize(space, session.id);
+  // Read before the summary: the new segment's numbers compare with it (decision: the divider).
+  const tokensBefore = await lastContextTokens(space, session.id).catch(() => null); // ignore: card shows no number
+  const { summary, source, fallbackReason } = await c.runs.summarize(space, session.id, {
+    tokensBefore,
+  });
   const thread = await threadOf(space, threadId);
   // Only if the segment is still the current one (a /new may have come first).
   if (thread.currentSessionId !== session.id) return null;
@@ -52,6 +65,15 @@ export async function compactSegment(
     reason: "compact",
     summary,
     keepWork: true,
+    compactionCard: {
+      kind: "compaction",
+      path: "engine",
+      trigger: fallback ? "manual" : "auto",
+      tokensBefore,
+      tokensAfter: null,
+      summarySource: source,
+      fallbackNotice: fallbackNotice(fallback?.reason ?? null, fallbackReason),
+    },
     ...(by ? { by } : {}),
     ...(fresh.harness
       ? {
