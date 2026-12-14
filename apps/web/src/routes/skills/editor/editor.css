@@ -52,9 +52,11 @@
 .skill-editor__section-title {
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-heavy);
-  letter-spacing: var(--polvo-tracking-tight);
   color: var(--polvo-text);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .skill-editor__muted {
   margin: 0;
@@ -123,7 +125,8 @@
 .skill-editor__step {
   margin: 0;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -138,9 +141,11 @@
 .skill-editor__glance-line {
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-bold);
-  line-height: 1.3;
   color: var(--polvo-text);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 
 /* ---- what changed ---- */
