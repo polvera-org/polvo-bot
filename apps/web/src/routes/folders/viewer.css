@@ -1,0 +1,150 @@
+/* The read-only file screen: header (path, source), then the file. Tokens only; checked in light
+   and dark. Reading text stops at a comfortable line; code scrolls inside its own box. */
+
+.file-screen {
+  display: grid;
+  gap: var(--polvo-space-4);
+  align-content: start;
+  min-width: 0;
+  padding: var(--polvo-space-4) var(--polvo-space-5) var(--polvo-space-7);
+}
+
+/* ---- header ---- */
+
+.file-head {
+  display: grid;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.file-head__crumbs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--polvo-space-1);
+  min-width: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.file-head__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-head__crumb + .file-head__crumb::before {
+  content: "›";
+  color: var(--polvo-text-subtle);
+}
+.file-head__crumb[aria-current="page"] {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-semibold);
+}
+.file-head__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-1) var(--polvo-space-3);
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+.file-head__meta code {
+  font-family: var(--polvo-font-mono);
+}
+.file-head__source {
+  color: var(--polvo-text);
+  font-weight: var(--polvo-weight-medium, 500);
+}
+.file-head__stale {
+  margin: 0;
+  font-size: var(--polvo-text-xs);
+  color: var(--polvo-text-muted);
+}
+
+/* ---- the file ---- */
+
+.file-viewer {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+.file-viewer__bar {
+  display: flex;
+  justify-content: flex-start;
+}
+
+/* a document reads at a line a person can follow, not edge to edge */
+.file-viewer__doc {
+  width: 100%;
+  max-width: 46rem;
+  min-width: 0;
+  padding: var(--polvo-space-2) 0 var(--polvo-space-5);
+  font-size: var(--polvo-text-md);
+}
+
+/* code sits in a sunken box of its own; wide lines scroll inside it */
+.file-viewer__code {
+  background: var(--polvo-bg);
+  border: 1px solid var(--polvo-border);
+  border-radius: var(--polvo-radius-md);
+  overflow: hidden;
+}
+.file-viewer__code .polvo-code__copy {
+  top: var(--polvo-space-1);
+}
+
+.file-viewer__image {
+  display: grid;
+  gap: var(--polvo-space-2);
+  justify-items: start;
+  margin: 0;
+  min-width: 0;
+}
+.file-viewer__image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--polvo-border);
+  border-radius: var(--polvo-radius-md);
+  background: var(--polvo-surface);
+}
+.file-viewer__image figcaption {
+  font-size: var(--polvo-text-xs);
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text-muted);
+}
+
+.file-viewer__skeleton {
+  display: grid;
+  gap: var(--polvo-space-3);
+  max-width: 46rem;
+  padding: var(--polvo-space-2) 0;
+}
+
+.file-viewer__notice {
+  display: grid;
+  place-items: center;
+  padding: var(--polvo-space-7) var(--polvo-space-3);
+  text-align: center;
+}
+.file-viewer__notice .polvo-empty__title {
+  max-width: 32rem;
+  text-wrap: balance;
+}
+
+.file-screen__banner {
+  max-width: 46rem;
+}
+
+@media (max-width: 767px) {
+  .file-screen {
+    padding: var(--polvo-space-3) var(--polvo-space-3) var(--polvo-space-6);
+  }
+  .file-viewer__doc {
+    padding-inline: 0;
+    font-size: var(--polvo-text-sm);
+  }
+}

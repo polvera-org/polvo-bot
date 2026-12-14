@@ -1,11 +1,430 @@
-import { EmptyState } from "@polvo/ui";
-import { useLocation } from "react-router";
+import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { FileXIcon } from "@phosphor-icons/react/dist/csr/FileX";
+import { FolderSimpleDashedIcon } from "@phosphor-icons/react/dist/csr/FolderSimpleDashed";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
+import type { FolderFileContent, FolderRefDto, FolderSourceDto } from "@polvo/shared";
+import { Banner, Button, Icon, IconButton, useToast } from "@polvo/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 
-import { parseFileUrl } from "./urls";
+import { ApiError, errorMessage } from "../../api/client";
+import { useDiskFile, useDiskImage, useFolderSource, useRefreshFolder } from "../../api/folderDisk";
+import { useFolderFile, useFolderImage } from "../../api/folders";
+import { spaceKey } from "../../api/queryClient";
+import { useWorkspaces } from "../../api/settings";
+import { copyText } from "../../components/CopyLine";
+import { PageScaffold } from "../../components/PageScaffold";
+import { useOpenTabs } from "../../layout/tabs";
+import { useActiveSpaceId } from "../../state/activeSpace";
+import { fileIconOf } from "./fileKind";
+import {
+  FileViewer,
+  ImageFrame,
+  ViewerNotice,
+  ViewerSkeleton,
+  type FileViewerProps,
+} from "./FileViewer";
+import { GitMark, statusWords } from "./GitMark";
+import { fileTabId, parseFileUrl } from "./urls";
 
-/** Placeholder: route `/folders/:workspaceId/*`, one file. The viewer lands in its own step. */
+/** The `reason` the API puts in an error's details ("not_on_disk", "not_ready", "not_git"). */
+export function reasonOf(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const d = err.details;
+  return typeof d === "object" && d !== null && "reason" in d && typeof d.reason === "string"
+    ? d.reason
+    : null;
+}
+
+const shortSha = (sha: string) => sha.slice(0, 7);
+
+/* ---- header ---- */
+
+/**
+ * Where the file is: crumbs (the first may link), then a line for its source. The last crumb is
+ * the file. Shared by the folder file screen and the space's own.
+ */
+export function FileHeader({
+  crumbs,
+  meta,
+  stale,
+}: {
+  crumbs: readonly { label: string; to?: string }[];
+  meta?: ReactNode;
+  stale?: string | null;
+}) {
+  return (
+    <header className="file-head">
+      <nav aria-label="Path">
+        <ol className="file-head__crumbs">
+          {crumbs.map((c, i) => (
+            <li
+              key={`${i}:${c.label}`}
+              className="file-head__crumb"
+              aria-current={i === crumbs.length - 1 ? "page" : undefined}
+            >
+              {c.to ? (
+                <Link className="polvo-link" to={c.to}>
+                  {c.label}
+                </Link>
+              ) : (
+                c.label
+              )}
+            </li>
+          ))}
+        </ol>
+      </nav>
+      {meta ? <div className="file-head__meta">{meta}</div> : null}
+      {stale ? <p className="file-head__stale">Showing polvo's last copy: {stale}</p> : null}
+    </header>
+  );
+}
+
+/** Copy `text` (a path) to the clipboard, with a tick for a moment. */
+export function CopyPathButton({ text }: { text: string }) {
+  const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <IconButton
+      aria-label={copied ? "Copied" : "Copy path"}
+      icon={<Icon icon={copied ? CheckIcon : CopyIcon} />}
+      onClick={() =>
+        void copyText(text).then((ok) => {
+          if (ok) setCopied(true);
+          else toast({ title: "Couldn't copy. Select the text instead." });
+        })
+      }
+    />
+  );
+}
+
+/* ---- screen ---- */
+
+/** Route `/folders/:workspaceId/*`: one file of one folder, read only. */
 export function FileScreen() {
   const { pathname } = useLocation();
   const file = parseFileUrl(pathname);
-  return <EmptyState title={file?.path ?? "File"} description="This file will show here." />;
+  if (!file) {
+    return (
+      <PageScaffold title="File" back="/folders" width="wide" padded={false}>
+        <ViewerNotice
+          icon={FileXIcon}
+          title="This isn't a file polvo can open."
+          action={<Link className="polvo-link" to="/folders">Back to Folders</Link>}
+        />
+      </PageScaffold>
+    );
+  }
+  return <FolderFile key={`${file.workspaceId}:${file.path}`} id={file.workspaceId} path={file.path} />;
+}
+
+function FolderFile({ id, path }: { id: string; path: string }) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const source = useFolderSource(id);
+  const qc = useQueryClient();
+  const spaceId = useActiveSpaceId();
+  const refreshDisk = useRefreshFolder(id);
+  const onDisk = source.data?.source === "disk";
+  const refresh = () => {
+    if (onDisk) refreshDisk.mutate();
+    else {
+      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "workspaces", id, "source") });
+      void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "workspaces", id, "file", path) });
+    }
+  };
+
+  return (
+    <PageScaffold
+      title={name}
+      back="/folders"
+      width="full"
+      padded={false}
+      media={<Icon icon={fileIconOf(path)} size={20} />}
+      actions={
+        <>
+          <IconButton
+            aria-label="Refresh"
+            icon={<Icon icon={ArrowClockwiseIcon} />}
+            loading={refreshDisk.isPending}
+            onClick={refresh}
+          />
+          <CopyPathButton text={path} />
+        </>
+      }
+    >
+      <div className="file-screen">
+        <FileBody id={id} path={path} source={source} />
+      </div>
+    </PageScaffold>
+  );
+}
+
+function FileBody({
+  id,
+  path,
+  source,
+}: {
+  id: string;
+  path: string;
+  source: ReturnType<typeof useFolderSource>;
+}) {
+  const workspaces = useWorkspaces();
+  const folder = workspaces.data?.find((w) => w.id === id);
+  if (source.isPending) return <ViewerSkeleton />;
+  if (source.isError) {
+    if (source.error instanceof ApiError && source.error.status === 404) return <FolderGone />;
+    return <LoadFailed err={source.error} onRetry={() => void source.refetch()} />;
+  }
+  const crumbs = (last: string[]) => [
+    { label: folder?.name ?? "Folder", to: `/folders/${encodeURIComponent(id)}` },
+    ...last.map((label) => ({ label })),
+  ];
+  const parts = path.split("/");
+  return source.data.source === "disk" ? (
+    <DiskFile
+      id={id}
+      path={path}
+      crumbs={crumbs(parts)}
+      source={source.data}
+      branch={source.data.git?.branch ?? folder?.defaultBranch ?? null}
+    />
+  ) : (
+    <CopyFile
+      id={id}
+      path={path}
+      crumbs={crumbs(parts)}
+      reason={source.data.reason}
+      branch={folder?.defaultBranch ?? null}
+    />
+  );
+}
+
+type Crumbs = { label: string; to?: string }[];
+
+/** The folder is gone from the list (deleted), or never was. */
+function FolderGone() {
+  return (
+    <ViewerNotice
+      icon={FolderSimpleDashedIcon}
+      title="This folder isn't here any more."
+      description="It was removed from this space."
+      action={<Link className="polvo-link" to="/folders">Back to Folders</Link>}
+    />
+  );
+}
+
+/** The one failure screen: the words, and a way to try again. */
+function LoadFailed({ err, onRetry }: { err: unknown; onRetry: () => void }) {
+  return (
+    <div className="file-screen__banner">
+      <Banner
+        tone="danger"
+        icon={<Icon icon={WarningCircleIcon} />}
+        title="Couldn't open this file."
+        action={
+          <Button size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      >
+        {errorMessage(err, "Something went wrong reading the folder.")}
+      </Banner>
+    </div>
+  );
+}
+
+/** A file that is not on the branch any more: say so, offer to close its tab. */
+function FileGone({ id, path, branch }: { id: string; path: string; branch: string | null }) {
+  const tabs = useOpenTabs();
+  const navigate = useNavigate();
+  return (
+    <ViewerNotice
+      icon={FileXIcon}
+      title={`This file isn't on ${branch ?? "this branch"} any more.`}
+      description="It was moved, renamed or deleted."
+      action={
+        <Button
+          onClick={() => {
+            tabs.close(fileTabId(id, path));
+            void navigate("/folders");
+          }}
+        >
+          Close tab
+        </Button>
+      }
+    />
+  );
+}
+
+/** A folder polvo can't read yet, in the folder's own words, with the way to fix it. */
+function FolderProblem({ reason }: { reason: string }) {
+  const words =
+    reason === "not_git"
+      ? "This folder isn't a git project, so polvo can't show its files."
+      : "This folder isn't ready yet. polvo is still getting it.";
+  return (
+    <ViewerNotice
+      icon={FolderSimpleDashedIcon}
+      title={words}
+      action={<Link className="polvo-link" to="/settings/workspaces">Open Folders settings</Link>}
+    />
+  );
+}
+
+/** The result of a file read, shown the same way whichever source made it. */
+type Read<T> = {
+  data: T | undefined;
+  error: unknown;
+  isPending: boolean;
+  refetch: () => unknown;
+};
+
+function Shown({
+  id,
+  path,
+  read,
+  branch,
+  viewer,
+  head,
+  banner,
+}: {
+  id: string;
+  path: string;
+  read: Read<{ bytes: number; content: FolderFileContent }>;
+  branch: string | null;
+  viewer: Pick<FileViewerProps, "renderImage">;
+  head: ReactNode;
+  banner?: ReactNode;
+}) {
+  if (read.isPending) return <ViewerSkeleton />;
+  if (read.error) {
+    const status = read.error instanceof ApiError ? read.error.status : 0;
+    if (status === 404) return <FileGone id={id} path={path} branch={branch} />;
+    const reason = reasonOf(read.error);
+    if (reason === "not_git" || reason === "not_ready") return <FolderProblem reason={reason} />;
+    return <LoadFailed err={read.error} onRetry={() => void read.refetch()} />;
+  }
+  const d = read.data;
+  if (!d) return null;
+  return (
+    <>
+      {head}
+      {banner}
+      <FileViewer path={path} bytes={d.bytes} content={d.content} renderImage={viewer.renderImage} />
+    </>
+  );
+}
+
+function DiskImage(p: { id: string; path: string; bytes: number; mime: string }) {
+  const img = useDiskImage(p.id, p.path);
+  return <ImageFrame {...img} path={p.path} bytes={p.bytes} mime={p.mime} />;
+}
+
+function CopyImage(p: { id: string; path: string; bytes: number; mime: string }) {
+  const img = useFolderImage(p.id, p.path);
+  return <ImageFrame {...img} path={p.path} bytes={p.bytes} mime={p.mime} />;
+}
+
+function DiskFile({
+  id,
+  path,
+  crumbs,
+  source,
+  branch,
+}: {
+  id: string;
+  path: string;
+  crumbs: Crumbs;
+  source: FolderSourceDto;
+  branch: string | null;
+}) {
+  const read = useDiskFile(id, path);
+  // the folder moved off disk after the source was read: show polvo's copy instead
+  if (reasonOf(read.error) === "not_on_disk") {
+    return <CopyFile id={id} path={path} crumbs={crumbs} reason={source.reason} branch={branch} />;
+  }
+  const d = read.data;
+  return (
+    <Shown
+      id={id}
+      path={path}
+      read={read}
+      branch={branch}
+      viewer={{ renderImage: (i) => <DiskImage id={id} {...i} /> }}
+      head={
+        <FileHeader
+          crumbs={crumbs}
+          meta={
+            <>
+              <span className="file-head__source">On disk</span>
+              {d?.status ? (
+                <span>
+                  <GitMark status={d.status} /> {statusWords(d.status)}
+                </span>
+              ) : null}
+            </>
+          }
+        />
+      }
+      banner={
+        d?.fromHead ? (
+          <div className="file-screen__banner">
+            <Banner tone="warning" title="Deleted on disk. This is the last committed version." />
+          </div>
+        ) : null
+      }
+    />
+  );
+}
+
+function CopyFile({
+  id,
+  path,
+  crumbs,
+  reason,
+  branch,
+}: {
+  id: string;
+  path: string;
+  crumbs: Crumbs;
+  reason: string | null;
+  branch: string | null;
+}) {
+  const read = useFolderFile(id, path);
+  const ref: FolderRefDto | undefined = read.data?.ref;
+  return (
+    <Shown
+      id={id}
+      path={path}
+      read={read}
+      branch={ref?.branch ?? branch}
+      viewer={{ renderImage: (i) => <CopyImage id={id} {...i} /> }}
+      head={
+        <FileHeader
+          crumbs={crumbs}
+          stale={ref?.stale ?? null}
+          meta={
+            <>
+              <span className="file-head__source">polvo's copy</span>
+              {ref ? (
+                <>
+                  <span>{ref.branch}</span>
+                  <code>{shortSha(ref.sha)}</code>
+                </>
+              ) : null}
+              {reason ? <span>{reason}</span> : null}
+            </>
+          }
+        />
+      }
+    />
+  );
 }
