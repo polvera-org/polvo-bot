@@ -213,7 +213,7 @@ steps:
     artifacts: ["docs/reviews/ui-qol-pass-review-retry.review.md"]
     done_when: "Each checkbox in #542's current scope, its original description and the owner's last comment (eleven in all) is matched to a test, or listed as not covered. The cap values and RECENT_PUSH_MS are unchanged. No retry can start two fixes for one skip. pnpm check:changed passes on the head commit."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: R-11
     phase: document
@@ -225,4 +225,4 @@ steps:
     artifacts: ["docs/github.md", "changes/542-review-fix-retry.md"]
     done_when: "docs/github.md says when a skipped fix is tried again and what happens to cards of merged pull requests. The changelog entry exists and passes the check. The lane is merged into the integration branch with a merge commit."
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
