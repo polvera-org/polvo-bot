@@ -1054,48 +1054,30 @@
   }
 }
 
-/* ---- composer: one pill-edged field, round controls of one size ---- */
+/* ---- composer: one rounded card, round controls of one size ---- */
 
 .composer {
   display: grid;
   gap: var(--polvo-space-1);
 }
-/* One row while the words fit on a line: "+", the words, then the microphone and Send or Stop.
-   The slash list and the pictures, when there are any, sit above on rows of their own. */
+/* The words take the whole width; under them "+" on the left, then the microphone and Send or
+   Stop on the right. The slash list and the pictures, when there are any, sit above on rows of
+   their own. */
 .composer__field {
   --composer-control: var(--polvo-control-h-md);
-  --composer-inset: var(--polvo-space-2);
+  --composer-inset: var(--polvo-space-3);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "slash slash slash"
     "pictures pictures pictures"
-    "plus box actions";
+    "box box box"
+    "plus . actions";
   align-items: center;
   column-gap: var(--polvo-space-1);
   padding: var(--polvo-space-1);
   background-color: var(--polvo-field-bg);
   border: var(--polvo-control-border) solid var(--polvo-border-strong);
-  /* a pill: half the height of one row. A length, not the pill token, so it can ease to the
-     rounded rectangle below. */
-  border-radius: calc(
-    var(--composer-control) / 2 + var(--polvo-space-1) + var(--polvo-control-border) + 1px
-  );
-  transition: border-radius var(--polvo-duration-fast) var(--polvo-ease-standard);
-}
-/* More than one line, or pictures (Composer.tsx sets the attribute): the words take the whole
-   width and the controls move to a row under them. Same elements, other areas. */
-.composer__field[data-expanded="true"] {
-  --composer-inset: var(--polvo-space-3);
-  grid-template-areas:
-    "slash slash slash"
-    "pictures pictures pictures"
-    "box box box"
-    "plus . actions";
-  border-radius: var(--polvo-radius-xl);
-}
-/* the open slash list is a block on top: a pill cannot hold it */
-.composer__field.has-commands {
   border-radius: var(--polvo-radius-xl);
 }
 /* the edge turns ink while you write in it */

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS } from "../src/mock/player";
 import { T } from "../src/mock/types";
-import { Composer, STOP_GUARD_MS, wraps } from "../src/routes/chat/Composer";
+import { Composer, STOP_GUARD_MS } from "../src/routes/chat/Composer";
 import {
   box,
   composer,
@@ -25,7 +25,7 @@ const bar = () => within(document.querySelector<HTMLElement>(".shell-bar__contex
 /** The message box's placeholder while the agent works. */
 const WAITS = /is working\. What you send now waits its turn\./;
 
-/** The message box's edged field: `data-expanded` on it is the two-row form. */
+/** The message box's edged field. */
 const field = () => document.querySelector<HTMLElement>(".composer__field")!;
 
 /** The line under the message box: found once it is there, then read fresh each time. */
@@ -301,34 +301,21 @@ describe("the composer", () => {
     }
   });
 
-  it("takes the two-row form for more than one line, and the one-row form once emptied", async () => {
+  it("is one card at every size: the same field with a line break in it, and again once emptied", async () => {
     const u = user();
     shop();
     const input = await box();
     expect(field()).not.toHaveAttribute("data-expanded");
-    // A short line stays one row. (Whether a long line wrapped is measured, and jsdom measures
-    // nothing: `wraps` below is that rule.)
     await u.type(input, "alpha");
-    expect(field()).not.toHaveAttribute("data-expanded");
     await u.keyboard("{Shift>}{Enter}{/Shift}");
-    expect(field()).toHaveAttribute("data-expanded", "true");
+    expect(field()).not.toHaveAttribute("data-expanded");
     // The same box, still focused, with the caret where it was.
     expect(input).toHaveFocus();
     expect(input).toBe(await box());
     await u.keyboard("omega");
     expect(input).toHaveValue("alpha\nomega");
     await u.clear(input);
-    expect(field()).not.toHaveAttribute("data-expanded");
     expect(input).toHaveFocus();
-  });
-
-  it("a line has wrapped when the box measures more than a line and a half", () => {
-    // 16px text at 1.55, 10px of padding above and below.
-    expect(wraps(45, 24.8, 20)).toBe(false);
-    expect(wraps(70, 24.8, 20)).toBe(true);
-    // No stylesheet (a line height of "normal"): never a guess.
-    expect(wraps(500, Number.NaN, 20)).toBe(false);
-    expect(wraps(70, 24.8, Number.NaN)).toBe(true);
   });
 
   it("attaches a picture, shows it before sending, and sends it with the message", async () => {
@@ -345,11 +332,8 @@ describe("the composer", () => {
     await waitFor(() => expect(strip.querySelector(".is-ready")).not.toBeNull());
     // A picture alone is a message.
     expect(await sendButton()).toBeEnabled();
-    // Pictures take the two-row form; without them (and without words) it is one row again.
-    expect(field()).toHaveAttribute("data-expanded", "true");
     await u.click(within(strip).getByRole("button", { name: "Remove mug.png" }));
     expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
-    expect(field()).not.toHaveAttribute("data-expanded");
     expect(await sendButton()).toBeDisabled();
 
     fireEvent.change(input, { target: { files: [file] } });

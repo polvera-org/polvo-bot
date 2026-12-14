@@ -124,16 +124,6 @@ function settledWithin(p: Promise<void>, ms: number): Promise<void> {
 /** The time, read only when something is pressed or sent, never while drawing. */
 const clock = () => Date.now();
 
-/**
- * Whether what the box measured is more than one line of text. `line` and `padding` are the
- * box's computed line height and its top and bottom padding together; a line height that cannot
- * be read (no stylesheet, as in jsdom) never counts as wrapped.
- */
-export function wraps(scrollHeight: number, line: number, padding: number): boolean {
-  if (!Number.isFinite(line) || line <= 0) return false;
-  return scrollHeight > (Number.isFinite(padding) ? padding : 0) + line * 1.5;
-}
-
 interface Pending {
   key: string;
   name: string;
@@ -193,11 +183,8 @@ export interface ComposerProps {
  * one, which a screen reader hears, would be cut at phone width. Under the box stand only the two things that are more than
  * a sentence: the recording's controls and a held message's words.
  *
- * Two forms, one set of elements. A short line is one row: "+", the words, then the microphone
- * and Send (or Stop). Words that need a second line (or pictures) take the full width, and the
- * controls move to a row under them. The switch is `data-expanded` on the field, set from a
- * measurement, and CSS does the rest: nothing is mounted again, so focus, the caret and a
- * half-typed character stay where they are.
+ * One form: a rounded card with the words on top and a row under them, "+" on the left, the
+ * microphone and Send (or Stop) on the right. The box grows with its words.
  *
  * "/" opens the commands; the "+" button holds the same commands for people who never type one.
  * On a phone the keyboard's Enter makes a new line and the button sends; with a real keyboard
@@ -233,7 +220,6 @@ export function Composer({
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const field = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const listId = useId();
   const skillsHeadingId = useId();
@@ -477,49 +463,13 @@ export function Composer({
     return () => window.removeEventListener("beforeunload", ask);
   }, [holding]);
 
-  // Pick the form and the height for what the box holds. The question is always the same one,
-  // "does this fit on one line of the one-row form?", so it is asked in that form: asked at the
-  // wider two-row width, a line that just wrapped would fit again and the box would flip back.
-  const fit = () => {
+  // The box is as tall as its words, up to the stylesheet's maximum.
+  useLayoutEffect(() => {
     const el = box.current;
-    const frame = field.current;
-    if (!el || !frame) return;
-    let rows = text.includes("\n") || pictures.length > 0;
-    if (!rows && text !== "") {
-      delete frame.dataset.expanded;
-      el.style.height = "auto";
-      const style = getComputedStyle(el);
-      rows = wraps(
-        el.scrollHeight,
-        parseFloat(style.lineHeight),
-        parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
-      );
-    }
-    if (rows) frame.dataset.expanded = "true";
-    else delete frame.dataset.expanded;
+    if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-  };
-  const latestFit = useRef(fit);
-  useLayoutEffect(() => {
-    latestFit.current = fit;
-  });
-  useLayoutEffect(() => {
-    latestFit.current();
   }, [text, pictures.length]);
-  // A window that changes width asks again.
-  useEffect(() => {
-    const frame = field.current;
-    if (!frame || typeof ResizeObserver === "undefined") return;
-    let width = frame.clientWidth;
-    const watch = new ResizeObserver(() => {
-      if (frame.clientWidth === width) return;
-      width = frame.clientWidth;
-      latestFit.current();
-    });
-    watch.observe(frame);
-    return () => watch.disconnect();
-  }, []);
 
   const run = (command: Command, note = "") => {
     if (!commandState(command.id, commands).enabled) return;
@@ -670,7 +620,7 @@ export function Composer({
         void submit();
       }}
     >
-      <div ref={field} className={`composer__field${menuOpen ? " has-commands" : ""}`}>
+      <div className="composer__field">
         {menuOpen ? (
           <ul className="slash polvo-scroll" id={listId} role="listbox" aria-label="Commands">
             {(() => {
