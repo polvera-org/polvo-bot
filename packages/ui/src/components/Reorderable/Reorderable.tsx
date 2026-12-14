@@ -84,6 +84,14 @@ const STRINGS: ReorderableStrings = {
   cancelled: (l, p, n) => `Cancelled. ${l} is back at position ${p} of ${n}.`,
 };
 
+const SILENT: Announcements = {
+  onDragStart: () => undefined,
+  onDragMove: () => undefined,
+  onDragOver: () => undefined,
+  onDragEnd: () => undefined,
+  onDragCancel: () => undefined,
+};
+
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 
 /**
@@ -319,7 +327,8 @@ export function Reorderable({
       onDragEnd={onDragEnd}
       onDragCancel={onDragCancel}
       accessibility={{
-        announcements: {} as Announcements,
+        // dnd-kit calls every one of these on a drag: silent here, `Reorderable` speaks for itself
+        announcements: SILENT,
         screenReaderInstructions: { draggable: "" },
       }}
     >

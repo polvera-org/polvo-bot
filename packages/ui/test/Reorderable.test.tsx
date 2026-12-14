@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -155,5 +155,27 @@ describe("Reorderable", () => {
     expect(onLiftChange).toHaveBeenLastCalledWith(true);
     await user.keyboard("{Escape}");
     expect(onLiftChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("takes a pointer drag without throwing, and says when an item is held and let go", () => {
+    const onLiftChange = vi.fn();
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(
+      <Reorderable
+        items={ITEMS}
+        axis="horizontal"
+        onReorder={() => undefined}
+        onLiftChange={onLiftChange}
+        renderItem={(item) => <button type="button">{item.label}</button>}
+      />,
+    );
+    const alpha = screen.getByRole("button", { name: "Alpha" });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 60, clientY: 10 });
+    fireEvent.mouseUp(document, { clientX: 60, clientY: 10 });
+    expect(onLiftChange.mock.calls.map((c) => c[0])).toEqual([true, false]);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 });
