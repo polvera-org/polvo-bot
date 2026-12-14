@@ -405,7 +405,8 @@ a.link {
   position: relative;
   display: flex;
 }
-.strip__cell--foot {
+/* Settings is pinned last, so the last cell takes the foot */
+.strip__cell:last-child {
   margin-top: auto;
 }
 .strip__item {

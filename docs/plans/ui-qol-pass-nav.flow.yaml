@@ -28,7 +28,7 @@ steps:
       roster-routines.test.ts are removed; otherwise both stay. shell.test.tsx:176-207 asserts there
       is no Routines region.
     test: "pnpm --filter @polvo/web exec vitest run test/shell.test.tsx test/wire-chats.test.tsx test/contextual-sidebar.test.tsx"
-    status: pending
+    status: done
 
   - id: N-2
     phase: plan
@@ -64,7 +64,7 @@ steps:
       upsert. Tests cover: no row, write then read, overwrite, and two users in one space not seeing
       each other's values. The migration test passes.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/db exec vitest run test/nav-prefs.test.ts test/migrate.test.ts"
-    status: pending
+    status: done
 
   - id: N-4
     phase: implement
@@ -79,7 +79,7 @@ steps:
       section id or an over-long list is refused with a validation error. A user's PUT in one space
       does not change their prefs in another. The contract test covers each of these.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/nav-prefs.test.ts"
-    status: pending
+    status: done
 
   - id: N-5
     phase: implement
@@ -94,7 +94,7 @@ steps:
       back with a toast when the request fails. Mock mode serves both routes from memory. Tests
       cover the optimistic update and the rollback.
     test: "pnpm --filter @polvo/web exec vitest run test/nav-prefs.test.tsx"
-    status: pending
+    status: done
 
   - id: N-6
     phase: implement
@@ -114,7 +114,7 @@ steps:
       a USAGE.md like the other components. Tests cover keyboard reorder, the pinned item, and that
       a plain click still fires.
     test: "pnpm --filter @polvo/ui exec vitest run src/components/Reorderable"
-    status: pending
+    status: done
 
   - id: N-7
     phase: implement
@@ -131,7 +131,7 @@ steps:
       end; the 12-tab limit, close, middle-click, and the Alt+. Alt+, Alt+W keys still work. The
       model test covers move(from, to).
     test: "pnpm --filter @polvo/web exec vitest run test/shell-tabs-model.test.ts test/shell-tabs.test.tsx"
-    status: pending
+    status: done
 
   - id: N-8
     phase: implement
@@ -148,7 +148,7 @@ steps:
       dock can be reordered by touch. PlaceStrip's arrow-key navigation still works when nothing is
       lifted. Tests cover the merge of stored and default order and the pinned Settings.
     test: "pnpm --filter @polvo/web exec vitest run test/places-order.test.tsx test/shell.test.tsx"
-    status: pending
+    status: done
 
   - id: N-9
     phase: implement

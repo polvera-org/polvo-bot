@@ -1,0 +1,130 @@
+// The app's places in the owner's order: the pure merge of stored and default order, Settings
+// pinned last, the same order on the strip and the phone dock, a keyboard reorder that saves, and
+// the strip's arrow keys when nothing is lifted.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { orderPlaces, storedAfterMove } from "../src/layout/places";
+import { SPACE } from "../src/mock/fixtures/ids";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { mountApp, renderApp, startMockServer } from "./helpers";
+
+const ids = (list: readonly { id: string }[]) => list.map((p) => p.id);
+
+describe("orderPlaces", () => {
+  it("is the default order with nothing stored", () => {
+    expect(ids(orderPlaces([]))).toEqual([
+      "overview",
+      "chats",
+      "review",
+      "automations",
+      "pages",
+      "settings",
+    ]);
+  });
+
+  it("puts the stored places first, then the ones it does not name in their default order", () => {
+    expect(ids(orderPlaces(["pages", "chats"]))).toEqual([
+      "pages",
+      "chats",
+      "overview",
+      "review",
+      "automations",
+      "settings",
+    ]);
+  });
+
+  it("keeps Settings last even when the list names it, and ignores unknown and repeated ids", () => {
+    expect(ids(orderPlaces(["settings", "ghost", "review", "review"])).at(-1)).toBe("settings");
+    expect(ids(orderPlaces(["settings", "ghost", "review", "review"]))).toEqual([
+      "review",
+      "overview",
+      "chats",
+      "automations",
+      "pages",
+      "settings",
+    ]);
+  });
+});
+
+describe("storedAfterMove", () => {
+  it("gives the moved places the seats the shown ones held, and never stores Settings", () => {
+    const full = orderPlaces([]);
+    const dock = full.filter((p) => !p.wideOnly).map((p) => p.id);
+    // On the phone Home is off the dock: it keeps its seat when the dock is reordered.
+    expect(
+      storedAfterMove(full, dock, ["pages", "review", "chats", "automations", "settings"]),
+    ).toEqual(["overview", "pages", "review", "chats", "automations"]);
+  });
+});
+
+describe("the strip", () => {
+  const strip = async () =>
+    within(await screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 }));
+  const names = (nav: ReturnType<typeof within>) =>
+    nav.getAllByRole("link").map((a) => a.getAttribute("data-place"));
+
+  it("draws the places in the stored order with Settings last", async () => {
+    const server = startMockServer({ resume: false });
+    setActiveSpaceId(SPACE.polvera);
+    const put = await server.fetch("/api/me/nav-prefs", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-space-id": SPACE.polvera },
+      body: JSON.stringify({ sectionOrder: ["pages", "review"] }),
+    });
+    expect(put.ok).toBe(true);
+    mountApp("/office");
+    const nav = await strip();
+    await waitFor(() =>
+      expect(names(nav)).toEqual(["pages", "review", "overview", "chats", "automations", "settings"]),
+    );
+  });
+
+  it("lifts a place with Space, moves it with the arrows, saves, and Settings cannot move", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", { spaceId: SPACE.polvera, resume: false });
+    const nav = await strip();
+    await waitFor(() =>
+      expect(names(nav)).toEqual(["overview", "chats", "review", "automations", "pages", "settings"]),
+    );
+    nav.getByRole("link", { name: /^Review/ }).focus();
+    await user.keyboard(" {ArrowUp}{ArrowUp} ");
+    await waitFor(() =>
+      expect(names(nav)).toEqual(["review", "overview", "chats", "automations", "pages", "settings"]),
+    );
+    expect(nav.getByRole("link", { name: /^Review/ })).toHaveFocus();
+    // Settings ignores Space
+    nav.getByRole("link", { name: "Settings" }).focus();
+    await user.keyboard(" {ArrowUp}");
+    expect(names(nav).at(-1)).toBe("settings");
+  });
+
+  it("moves focus along the strip with the arrows while nothing is lifted", async () => {
+    const user = userEvent.setup();
+    renderApp("/review", { spaceId: SPACE.polvera, resume: false });
+    const nav = await strip();
+    nav.getByRole("link", { name: /^Review/ }).focus();
+    await user.keyboard("{ArrowDown}");
+    expect(nav.getByRole("link", { name: "Automations" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(nav.getByRole("link", { name: "Settings" })).toHaveFocus();
+  });
+});
+
+describe("the phone dock", () => {
+  it("shows the stored order without Home", async () => {
+    const user = userEvent.setup();
+    renderApp("/", { spaceId: SPACE.polvera, resume: false, viewport: "phone" });
+    const dock = within(await screen.findByRole("navigation", { name: "Main" }, { timeout: 3000 }));
+    const labels = () => dock.getAllByRole("link").map((a) => a.querySelector(".polvo-dock__label")?.textContent);
+    await waitFor(() =>
+      expect(labels()).toEqual(["Chats", "Review", "Automations", "Pages", "Settings"]),
+    );
+    dock.getByRole("link", { name: /^Pages/ }).focus();
+    await user.keyboard(" {ArrowLeft} ");
+    await waitFor(() =>
+      expect(labels()).toEqual(["Chats", "Review", "Pages", "Automations", "Settings"]),
+    );
+  });
+});
