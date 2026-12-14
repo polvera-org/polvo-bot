@@ -1,16 +1,25 @@
-// A native manual compaction (#554): the session's own harness is asked to compact its live
-// conversation (`compactRequest`, a bare `/compact` on `harness.resume`), and what it did is
-// recorded as a silent `compaction` card in the session (`recordNativeCompaction`). The session
-// and its segment stay. It is no turn: no run row, no owner message, nothing for automations. It
-// holds the folder's run lock as a run does, so a message that arrives meanwhile starts its run
-// once the compaction is recorded. Every way it can fail is reported apart, so the caller can fall
-// back to the engine's own compaction and say why.
+// Compacting a session's conversation (#554).
+//
+// The native way: the session's own harness is asked to compact its live conversation
+// (`compactRequest`, a bare `/compact` on `harness.resume`), and what it did is recorded as a
+// silent `compaction` card in the session (`recordNativeCompaction`). The session and its segment
+// stay. It is no turn: no run row, no owner message, nothing for automations. It holds the
+// folder's run lock as a run does, so a message that arrives meanwhile starts its run once the
+// compaction is recorded. Every way it can fail is reported apart, so the caller can fall back to
+// the engine's own compaction and say why.
+//
+// The engine's way (`summarize` in summaries.ts) uses the pieces here: the note's size, scaled to
+// the conversation (`summaryBudget`), the host's own account of the workspace
+// (`workspaceStateBlock`), and the ladder's second rung, a fresh run of the session's harness in an
+// empty folder (`auxiliarySummary`).
 import { randomUUID } from "node:crypto";
+import { chown, mkdir } from "node:fs/promises";
+import path from "node:path";
 
 import { clip } from "@polvo/base";
-import { compactRequest, harnessEventSchema } from "@polvo/kernel";
+import { buildSummaryPrompt, compactRequest, harnessEventSchema, summaryRequest } from "@polvo/kernel";
 import { createRunWatchdog } from "@polvo/kernel/harness";
-import type { RunRequest, SpaceRef } from "@polvo/kernel";
+import type { Harness, RunRequest, SpaceRef } from "@polvo/kernel";
 import type { FolderGuard } from "@polvo/workspaces";
 import {
   getAgent,
@@ -20,9 +29,13 @@ import {
   recordNativeCompaction,
   updateSession,
 } from "@polvo/db";
+import type { Agent, Session } from "@polvo/db";
 
 import { billingOf, createCostEstimator, isSubscription } from "../budget/index.js";
 import { raceTimeout } from "../core/util.js";
+import { selectedFolders } from "../sessions/folders-of.js";
+import { checkoutRefOf } from "../sessions/workdir.js";
+import type { Workdir } from "../sessions/workdir.js";
 import { priorCostOf } from "./ctx.js";
 import type { RunCtx, RunOps } from "./ctx.js";
 import { removeRunDir } from "./run-dir.js";
@@ -32,11 +45,268 @@ import type { NativeCompaction, NativeCompactionFailure } from "./types.js";
 /** What a harness answers to a `/compact` with nothing in its conversation to compact. */
 const NOTHING_TO_COMPACT = /nothing to compact/i;
 
+/** What the host's workspace state may take of a note, in characters. */
+export const WORKSPACE_STATE_MAX = 4_000;
+/** The transcript an auxiliary summary run is given, at most, in characters. */
+export const AUXILIARY_INPUT_MAX = 64_000;
+/** The clipped transcript, the ladder's last rung, at most, in characters. */
+export const CLIPPED_TRANSCRIPT_MAX = 16_000;
+/** Uncommitted files the state names; the rest are counted. */
+const STATE_FILES_MAX = 40;
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/**
+ * How long a note may be, for a conversation of `preTokens`: 4% of it, between 800 and 6000
+ * tokens, asked for in words at 0.65 to 0.85 of a token each.
+ */
+export function summaryBudget(preTokens: number): {
+  targetTokens: number;
+  targetWordsLow: number;
+  targetWordsHigh: number;
+} {
+  const targetTokens = clamp(Math.round(preTokens * 0.04), 800, 6_000);
+  return {
+    targetTokens,
+    targetWordsLow: Math.round(targetTokens * 0.65),
+    targetWordsHigh: Math.round(targetTokens * 0.85),
+  };
+}
+
+/** The prompt for a note of a conversation of `preTokens` (`buildSummaryPrompt`, seven sections). */
+export function summaryPromptFor(preTokens: number, hasEarlierSummary: boolean): string {
+  const { targetWordsLow, targetWordsHigh } = summaryBudget(preTokens);
+  return buildSummaryPrompt({ targetWordsLow, targetWordsHigh, hasEarlierSummary });
+}
+
+/** A conversation's tokens when its harness never said: its characters over four, at least 20k. */
+export const guessedTokens = (chars: number): number => Math.max(20_000, Math.ceil(chars / 4));
+
 const failed = (failure: NativeCompactionFailure, reason: string): NativeCompaction => ({
   ok: false,
   failure,
   reason,
 });
+
+/**
+ * The workspace's state as the host reads it, not as the model remembers it: the main folder, its
+ * branch and changes, its uncommitted files (a sensitive file is counted, never named: SAFE-5),
+ * the extra folders, and the last run that did not succeed. Redacted, at most
+ * `WORKSPACE_STATE_MAX`. Empty when there is nothing to say (a scratch folder, no failed run) or
+ * the state cannot be read.
+ */
+export async function workspaceStateBlock(
+  c: RunCtx,
+  space: SpaceRef,
+  session: Session,
+  agent: Pick<Agent, "id" | "defaultWorkspaceId">,
+): Promise<string> {
+  const { spaces } = c.r;
+  const { redactor, workspaces } = c.deps;
+  const lines: string[] = [];
+  try {
+    const folders = await selectedFolders(space, session, agent);
+    const main = folders.find((f) => f.primary);
+    if (main) {
+      const branch = main.checkout ? ` on branch ${main.checkout.branch}` : "";
+      const base = main.baseBranch ? `, targeting ${main.baseBranch}` : "";
+      lines.push(
+        `- Workspace ${main.workspace.name}${branch}${base}; changes: ${main.checkout?.changes ?? "none yet"}.`,
+      );
+      const ref = checkoutRefOf(spaces, await spaces.resolve(space), session);
+      const st = ref
+        ? await workspaces.status(ref).catch((err: unknown) => {
+            c.log.warn({ sessionId: session.id, err }, "no checkout status for a summary");
+            return null;
+          })
+        : null;
+      if (st && st.stat.files.length > 0) {
+        const shown = st.stat.files.filter((f) => !f.hidden).map((f) => f.path);
+        const hidden = st.stat.files.length - shown.length;
+        const named = shown.slice(0, STATE_FILES_MAX);
+        const more = shown.length - named.length;
+        const parts = [
+          named.join(", "),
+          more > 0 ? `and ${more} more` : "",
+          hidden > 0 ? `${hidden} sensitive ${hidden === 1 ? "file" : "files"} not named` : "",
+        ].filter(Boolean);
+        lines.push(`- Uncommitted files (${st.stat.files.length}): ${parts.join(", ")}.`);
+      } else if (st) lines.push("- No uncommitted files.");
+    }
+    for (const f of folders.filter((x) => !x.primary))
+      lines.push(
+        `- Also in ${f.workspace.name}${f.checkout ? ` on branch ${f.checkout.branch}` : ""}; changes: ${f.checkout?.changes ?? "none yet"}.`,
+      );
+    const runs = await listSessionRuns(space, session.id);
+    const bad = runs
+      .filter((x) => x.status !== "succeeded" && x.status !== "queued" && x.status !== "running")
+      .at(-1);
+    if (bad)
+      lines.push(
+        `- The last run that did not succeed: ${[bad.status.replace(/_/g, " "), bad.endReason].filter(Boolean).join(", ")}.`,
+      );
+  } catch (err) {
+    c.log.warn({ sessionId: session.id, err }, "could not read the workspace state for a summary");
+    return "";
+  }
+  if (lines.length === 0) return "";
+  const block = ["Workspace state, read by Polvo when this note was made:", ...lines].join("\n");
+  return clip(redactor.redact(block), WORKSPACE_STATE_MAX);
+}
+
+/**
+ * The ladder's second rung: a fresh, non-resumed run of the session's harness whose folder is an
+ * empty one of the run's own (`<runDir>/summary-cwd`, gone with the run folder). No tools, no
+ * network, no memory, no skills, nothing of the checkout. It is given `prompt` and `input` (the
+ * earlier note and the redacted turns) and answers with the note, or says why it did not.
+ */
+export async function auxiliarySummary(
+  c: RunCtx,
+  o: {
+    space: SpaceRef;
+    session: Session;
+    agent: Agent;
+    harness: Harness;
+    prompt: string;
+    input: string;
+  },
+): Promise<{ text: string } | { reason: string }> {
+  const { space, session, agent, harness } = o;
+  const { spaces } = c.r;
+  const { config, redactor, budget } = c.deps;
+  const log = c.log.child({ spaceId: space.id });
+  const rt = await spaces.resolve(space);
+  const runId = randomUUID();
+  const ref = `summary:${session.id}`;
+  let closeNetwork = () => {};
+  let runDir: string | null = null;
+  let exited: Promise<unknown> | null = null;
+  try {
+    const billing = billingOf(harness);
+    const plan = await budget.planRun(space, { agentId: agent.id, billing: billing.mode });
+    if (!plan.ok) return { reason: "there is no budget left for it" };
+    // Counted before its folder is made as the run user; released in `finally`.
+    await c.envGuard.enter(space.id, runId, rt.runAs);
+    const cwd = path.join(spaces.paths(rt).runDir(runId), "summary-cwd");
+    const workdir: Workdir = {
+      path: cwd,
+      checkout: null,
+      workspace: null,
+      session,
+      memoryDir: null,
+      knowledgeDir: null,
+      created: false,
+      extras: [],
+      skipped: [],
+    };
+    const built = await c.ops.buildRequest(
+      { space, rt, session: { ...session, conversationId: null }, agent },
+      {
+        runId,
+        harness,
+        workdir,
+        prompt: "",
+        attachments: [],
+        model: session.model,
+        capMicrousd: plan.capMicrousd,
+        billing,
+        mcp: null,
+        priorCostMicrousd: 0,
+        summary: true,
+      },
+    );
+    closeNetwork = built.closeNetwork;
+    runDir = built.req.runDir;
+    if (built.refused) return { reason: "a run in this space works without asking" };
+    // Empty, and the run user's: it is all the run may change.
+    await mkdir(cwd, { mode: 0o700 });
+    if (config.isolation === "users" && rt.runAs) await chown(cwd, rt.runAs.uid, rt.runAs.gid);
+    const asked = summaryRequest(built.req);
+    // No checkout, extras or memory in `workdir`: the request names none of them.
+    const req: RunRequest = {
+      ...asked,
+      prompt: `${o.prompt}\n\n${o.input}`,
+      conversationId: null,
+      // A harness that writes unasked cannot run read-only; the adapter refuses every request of
+      // a summary run, and the empty folder is all it could touch.
+      permission: harness.capabilities.unaskedWrites === true ? "edit" : "read",
+    };
+    const models = await harness.models().catch((err: unknown) => {
+      log.warn({ err, harness: harness.id }, "could not list the harness's models");
+      return [];
+    });
+    const estimator = createCostEstimator({
+      models,
+      model: session.model,
+      ...(billing.estimateFactor !== undefined ? { estimateFactor: billing.estimateFactor } : {}),
+    });
+    estimator.seed(req.prompt);
+    const handle = await harness.start(req);
+    let timedOut = false;
+    const watchdog = createRunWatchdog(
+      { timeoutMs: req.limits.timeoutMs, idleTimeoutMs: req.limits.idleTimeoutMs },
+      () => {
+        timedOut = true;
+        // The child is stopping or gone; the run ends on its own exit.
+        void handle.cancel(config.limits.killGraceMs).catch(() => undefined); // ignore: as said
+      },
+    );
+    let text: string | null = null;
+    let failure: string | null = null;
+    const consume = (async () => {
+      for await (const raw of handle.events) {
+        const parsed = harnessEventSchema.safeParse(raw);
+        if (!parsed.success) continue;
+        watchdog.touch();
+        const ev = parsed.data;
+        estimator.observe(ev);
+        if (ev.kind === "result" && ev.ok) text = ev.text;
+        if (ev.kind === "error" && ev.fatal) failure = clip(redactor.redact(ev.message), 160);
+      }
+      await handle.exit;
+      return true;
+    })();
+    exited = consume;
+    let ended: boolean;
+    try {
+      // A harness that ignores its cancel is not waited for past its limit and the grace.
+      ended = await raceTimeout(consume, req.limits.timeoutMs + 2 * config.limits.killGraceMs, false);
+    } finally {
+      watchdog.stop();
+    }
+    const snap = estimator.snapshot();
+    // A subscription bills nothing per token: there is nothing to record.
+    if (snap.costMicrousd > 0 && !isSubscription(billing))
+      await budget.record(space, {
+        kind: "assist",
+        microusd: snap.costMicrousd,
+        estimated: snap.estimated,
+        ref,
+        agentId: agent.id,
+      });
+    if (!ended) return { reason: "it did not stop when told" };
+    const answer = ((text as string | null) ?? "").trim();
+    if (answer && !timedOut) return { text: answer };
+    return { reason: timedOut ? "it timed out" : (failure ?? "it gave no summary") };
+  } catch (err) {
+    log.warn({ sessionId: session.id, ref, err }, "an auxiliary summary run failed");
+    return { reason: "the run failed" };
+  } finally {
+    closeNetwork();
+    try {
+      if (runDir)
+        await removeRunDir(runDir, rt.runAs, config.isolation === "users", {
+          ...c.ops.runDirOps(runId),
+          left: (name, code) =>
+            log.warn({ runId, name, code }, "a run folder entry could not be removed"),
+        });
+    } finally {
+      const release = () => c.envGuard.release(space.id, runId);
+      if (exited) void exited.then(release, release);
+      else release();
+    }
+  }
+}
 
 export function createCompactOps(c: RunCtx): Pick<RunOps, "compactNative"> {
   const { r, deps, envGuard } = c;

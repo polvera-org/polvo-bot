@@ -171,6 +171,12 @@ export const STATE_OF_REASON: Record<EndReason, RunState> = {
 
 export const MAX_SUMMARY = 8000;
 /**
+ * A compaction's or hand-over's note, at most, in characters (#554): sized to the conversation
+ * (`summaryBudget`), the host's workspace state included. A run report's summary stays at
+ * `MAX_SUMMARY`.
+ */
+export const MAX_COMPACTION_SUMMARY = 32_000;
+/**
  * The final answer kept whole for a caller that parses it (`RunOutcome.answer`); only a bound on
  * the stored row. The report's `summary` is its first `MAX_SUMMARY` characters.
  */

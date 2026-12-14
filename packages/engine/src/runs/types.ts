@@ -119,6 +119,21 @@ export type NativeCompaction =
   /** Nothing was compacted: the caller falls back to the engine's compaction, with `reason`. */
   | { ok: false; failure: NativeCompactionFailure; reason: string };
 
+/**
+ * Which rung of the engine's summary ladder gave the note (`EngineRuns.summarize`): the session's
+ * own conversation, a fresh run of its harness in an empty folder, or the stored turns clipped.
+ */
+export type SummarySource = "harness" | "auxiliary" | "transcript_clip";
+
+/** The engine's note of a session's conversation, and how it was had. */
+export interface SessionSummary {
+  /** Redacted, with the host's workspace state after it, at most `MAX_COMPACTION_SUMMARY`. */
+  summary: string;
+  source: SummarySource;
+  /** A plain phrase for the owner when `source` is not `harness`; null when it is. */
+  fallbackReason: string | null;
+}
+
 export interface EngineRuns extends RunService {
   start(space: SpaceRef, input: StartRunInput, internal?: InternalStart): Promise<StartedRun>;
   /** A run in exactly this session. Throws `busy` when the session has an active run. */
@@ -147,8 +162,17 @@ export interface EngineRuns extends RunService {
    * the space's run user. True when it is confirmed empty. Nothing to do without a run user.
    */
   sweepSpaceUser(space: SpaceRef): Promise<boolean>;
-  /** The hand-over note of a session's conversation, for engine-driven compaction. */
-  summarize(space: SpaceRef, sessionId: string): Promise<{ summary: string; fromHarness: boolean }>;
+  /**
+   * The hand-over note of a session's conversation, for engine-driven compaction (#554): sized to
+   * the conversation (`tokensBefore`, else guessed from its turns), then the workspace's state as
+   * the host reads it. Three rungs in order, named by `source`: the session's own conversation,
+   * a fresh run of its harness in an empty folder, the newest whole turns clipped.
+   */
+  summarize(
+    space: SpaceRef,
+    sessionId: string,
+    opts?: { tokensBefore?: number | null },
+  ): Promise<SessionSummary>;
   /**
    * The hand-over note of a session the owner leaves for another harness or model (CHAT-6),
    * redacted and bounded; null when it has nothing to hand over. With `askMs`, the session's own

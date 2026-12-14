@@ -459,10 +459,12 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(s1).toMatchObject({
       segmentIndex: 1,
       startedReason: "compact",
-      summary: NOTE,
+      // The note, then the host's own account of the folder (#554).
+      summary: expect.stringContaining(`${NOTE}\n\nWorkspace state, read by Polvo`),
       harness: "plain",
       workspaceId: ws.id,
     });
+    expect(s1!.summary).toContain("wip.md");
     // The summary run asked the old conversation, read-only, with no tools.
     const summaryCall = plain.calls.find((c) => c.req.purpose === "summary")!;
     expect(summaryCall).toMatchObject({ mode: "resume", req: { permission: "read", mcp: null } });
@@ -484,7 +486,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
       segmentIndex: 1,
       reason: "compact",
       previousSessionId: s0!.id,
-      summary: NOTE,
+      summary: s1!.summary,
     });
     // No message lost, none hidden, in the order they were sent.
     expect(await texts(ref.threadId)).toEqual(["small", "fill it", "are you still there?"]);
@@ -524,7 +526,11 @@ describe.skipIf(!reachable)("threads and segments", () => {
     if (!result.ok) throw new Error(`refused: ${result.reason}`);
     expect(result.carried).toBe(true);
     const [, s1] = await segments(ref.threadId);
-    expect(s1).toMatchObject({ startedReason: "compact", summary: NOTE, harness: "plain" });
+    expect(s1).toMatchObject({
+      startedReason: "compact",
+      summary: expect.stringContaining(`${NOTE}\n\nWorkspace state, read by Polvo`),
+      harness: "plain",
+    });
     expect(existsSync(path.join(first.req.workdir, "wip.md"))).toBe(true);
 
     plain.script(fakeScripts.reply("carried on"));
