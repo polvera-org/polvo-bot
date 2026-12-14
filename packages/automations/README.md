@@ -121,7 +121,7 @@ be switched on or run, and an automation that is on cannot be saved with errors.
 
 ## Step types
 
-Seven core types, each passing the kernel's node conformance suite.
+Ten core types, each passing the kernel's node conformance suite.
 
 | Type | Kind | Config | Output | Notes |
 | --- | --- | --- | --- | --- |
@@ -132,6 +132,13 @@ Seven core types, each passing the kernel's node conformance suite.
 | `core.branch` | action | `{ left, op, right? }` | `{ result }` | Ports `true` and `false`. `op`: `eq`, `ne`, `contains` (ignores case), `gt`, `lt` (numbers), `empty`, `not_empty`. |
 | `core.wait_approval` | action | `{ summary, timeoutHours? }` | `{ decidedAt, decidedBy? }` | `Approvals.request`, default 24 h. Denied or expired fails the step (`denied` / `expired`). |
 | `core.send_message` | action | `{ text, sessionId? }` | `{ messageId }` | Posts to the routine's own thread (`Sessions.routineThread`) unless `sessionId` is given. |
+| `core.read_agent_runs` | action | `{}` | `{ localDate, localHour, started, queued, running, succeeded, failed, cancelled, capped, timedOut, childrenStarted }` | "Agent runs today": the space's agent runs created since local midnight (the space's time zone), by state, and the children leads started since then (`readRunsSince` in `@polvo/db`). `localDate` is YYYY-MM-DD, `localHour` 0 to 23, for an hours window in a branch. |
+| `core.read_agents_working` | action | `{}` | `{ idle, runsActive, runsQueued, agents, childrenWorking, childrenStuck }` | "Agents working now": runs going and waiting for a slot with their agents' names, open children at work (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`). `idle` is no run going or queued and no child at work (`readAgentsWorking`). |
+| `core.read_waiting_on_owner` | action | `{}` | `{ count }` | "Waiting on you": open review items, pending approvals, change and pull request proposals waiting on a decision, and open pull requests the space's agents opened (drafts left out), each once (`readWaitingOnOwner`). |
+
+The three read steps are pure reads of the space's records: they cost nothing (`paid` false), are
+safe to repeat after a restart, retry twice, sit with the logic steps in the editor, and count as
+gates for the run card (below). `createCoreNodes({ reads })` takes another reader for tests.
 
 **Every run by hand** carries the trigger's own fields too (a schedule's `scheduledFor`), plus
 `by`, `note`, `text`, `firedAt` and `manual: true`, so references to the trigger keep working.
@@ -211,9 +218,9 @@ pipeline and agent runs record their own spending.
 `{ kind: "automation_run", automationId, automationRunId }`, under the key `<runId>:card`. The
 card renders live from `automation.run.changed`. It is posted once the run has done something
 worth a message (`earnsCard` in `runner/plan.ts`): a step starts that is not a gate (`isGate`: a
-`core.branch`, or a `core.call_tool` whose tool's effect is `read`; a tool that writes, or one
-the space does not know, is not a gate), a step waits, the run fails, or it ends with no step
-skipped. A run that only read tools and branched to nothing (the Work loop's "not now" hour)
+`core.branch`, a core read step, or a `core.call_tool` whose tool's effect is `read`; a tool that
+writes, or one the space does not know, is not a gate), a step waits, the run fails, or it ends
+with no step skipped. A run that only read and branched to nothing (the Work loop's "not now" hour)
 posts nothing and adds no unread; it is still in the routine's run history. A firing that was skipped posts one line of
 text instead (one line for a whole outage).
 

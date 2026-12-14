@@ -441,9 +441,10 @@ Guide: [orchestration.md](orchestration.md). Detail:
 An automation is a small graph stored as JSON: exactly one trigger, then steps. A routine is an
 automation that is switched on.
 
-- **Step types** are kernel `NodeType`s. Seven are built in (`core.schedule`, `core.manual`,
+- **Step types** are kernel `NodeType`s. Ten are built in (`core.schedule`, `core.manual`,
   `core.prompt_agent`, `core.call_tool`, `core.branch`, `core.wait_approval`,
-  `core.send_message`). A plugin adds its own, usually from a tool with `nodeFromTool`.
+  `core.send_message`, and three reads: `core.read_agent_runs`, `core.read_agents_working`,
+  `core.read_waiting_on_owner`). A plugin adds its own, usually from a tool with `nodeFromTool`.
 - **References** such as `{{find.output.items}}` pass results between steps. Nothing is evaluated
   as code.
 - **Firing** is exactly-once: one insert keyed by automation and trigger key. A missed schedule
