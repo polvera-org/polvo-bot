@@ -79,6 +79,10 @@ export type EngineSessions = SessionService &
     | "folderTree"
     | "folderFile"
     | "folderImage"
+    | "folderSource"
+    | "diskTree"
+    | "diskFile"
+    | "diskImage"
     | "sync"
     | "gitCredentialFor"
   >;
@@ -204,6 +208,10 @@ export function createSessions(d: {
     folderTree: actions.folderTree,
     folderFile: actions.folderFile,
     folderImage: actions.folderImage,
+    folderSource: actions.folderSource,
+    diskTree: actions.diskTree,
+    diskFile: actions.diskFile,
+    diskImage: actions.diskImage,
     sync: actions.sync,
     gitCredentialFor: actions.gitCredentialFor,
   };

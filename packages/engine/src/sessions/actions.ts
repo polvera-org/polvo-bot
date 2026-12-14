@@ -30,6 +30,7 @@ import {
   status,
 } from "./actions/checkout.js";
 import { checkBaseBranch, workspaceBranches } from "./actions/branches.js";
+import { diskFile, diskImage, diskTree, folderSource } from "./actions/folder-disk.js";
 import { folderFile, folderImage, folderTree } from "./actions/folder-files.js";
 import type { SessionActionsCtx } from "./actions/ctx.js";
 import { checksOf, load, onPublished, tellPublished, writeupOf } from "./actions/ctx.js";
@@ -107,6 +108,10 @@ export function createSessionActions(d: SessionActionsDeps) {
     folderTree: bind(folderTree),
     folderFile: bind(folderFile),
     folderImage: bind(folderImage),
+    folderSource: bind(folderSource),
+    diskTree: bind(diskTree),
+    diskFile: bind(diskFile),
+    diskImage: bind(diskImage),
     sync: bind(sync),
     gitCredentialFor: bind(gitCredentialFor),
     diff: bind(diff),
