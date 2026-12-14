@@ -112,6 +112,16 @@ export interface Active {
   deltaSeen: Set<string>;
   contextTokens: number | null;
   contextLimit: number | null;
+  /**
+   * What the conversation held when this resumed run began (the last report of an earlier run of
+   * the session), for a harness that compacts by itself: its first report may already be after a
+   * compaction. Absent or null: unknown, or a fresh conversation (never a drop).
+   */
+  priorContextTokens?: number | null;
+  /** A `compacted` event arrived, or a drop was taken for one: a drop is not reported twice. */
+  sawCompacted?: boolean;
+  /** `compacted` came without `postTokens`: the next `context` report is the size after it. */
+  awaitingPostContext?: boolean;
   models: HarnessModel[];
   usageRequestN?: number;
   lastUsageAt: number;

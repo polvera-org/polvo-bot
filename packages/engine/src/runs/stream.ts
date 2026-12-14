@@ -12,6 +12,22 @@ import type { Active, RunCtx, RunOps } from "./ctx.js";
 // `MAX_ANSWER` after, so this cut, before redaction, falls past anything that is kept.
 const MAX_LAST_TEXT = 2 * MAX_ANSWER;
 
+// A fall of the reported context taken for a compaction the harness did not report (#554): from
+// at least 50k tokens, to under half, and by at least 30k.
+export const DROP_MIN_BEFORE = 50_000;
+export const DROP_RATIO = 0.5;
+export const DROP_MIN_FALL = 30_000;
+
+/** True when a context report falling from `before` to `after` is taken for a compaction. */
+export function isCompactionDrop(before: number | null, after: number): boolean {
+  return (
+    before !== null &&
+    before >= DROP_MIN_BEFORE &&
+    after < before * DROP_RATIO &&
+    before - after >= DROP_MIN_FALL
+  );
+}
+
 export function createStreamOps(
   c: RunCtx,
 ): Pick<RunOps, "onEvent" | "closeMessage" | "emitUsage" | "checkpoint"> {
@@ -29,6 +45,7 @@ export function createStreamOps(
     a.estimator?.observe(ev);
     // Once the end is decided only cost still matters: the child is being stopped.
     const live = !a.ending;
+    let forceUsage = false;
     switch (ev.kind) {
       case "conversation":
         if (a.session.conversationId !== ev.id) {
@@ -117,18 +134,50 @@ export function createStreamOps(
             error: `This run reached its limit of ${a.limits.maxTurns} turns.`,
           });
         break;
-      case "context":
-        a.contextTokens = ev.usedTokens;
-        if (ev.limitTokens !== null) a.contextLimit = ev.limitTokens;
-        break;
-      case "compacted":
-        if (live)
+      case "context": {
+        // A harness that compacts without saying (Antigravity): its report falls by more than a
+        // turn could account for. Once per run, and never against a fresh conversation (its
+        // `priorContextTokens` is null and it has no report of its own yet).
+        const before = a.contextTokens ?? a.priorContextTokens ?? null;
+        if (
+          live &&
+          !a.sawCompacted &&
+          a.harness?.capabilities.compaction === "self" &&
+          a.harness.capabilities.compactionDropDetect === true &&
+          isCompactionDrop(before, ev.usedTokens)
+        ) {
+          a.sawCompacted = true;
           a.log.append({
             type: "context.compacted",
-            trigger: ev.trigger,
-            ...(ev.preTokens !== undefined ? { preTokens: ev.preTokens } : {}),
+            trigger: "auto",
+            preTokens: before!,
+            postTokens: ev.usedTokens,
           });
+        }
+        a.contextTokens = ev.usedTokens;
+        if (ev.limitTokens !== null) a.contextLimit = ev.limitTokens;
+        // The report after a `compacted` without `postTokens` is the size after it: stored now,
+        // not when the usage throttle allows.
+        if (a.awaitingPostContext) {
+          a.awaitingPostContext = false;
+          forceUsage = true;
+        }
         break;
+      }
+      case "compacted": {
+        a.sawCompacted = true;
+        if (!live) break;
+        const preTokens = ev.preTokens ?? a.contextTokens ?? a.priorContextTokens ?? undefined;
+        a.log.append({
+          type: "context.compacted",
+          trigger: ev.trigger,
+          ...(preTokens !== undefined ? { preTokens } : {}),
+          ...(ev.postTokens !== undefined ? { postTokens: ev.postTokens } : {}),
+          ...(ev.postTokensEstimated ? { postTokensEstimated: true } : {}),
+        });
+        if (ev.postTokens === undefined) a.awaitingPostContext = true;
+        break;
+      }
       case "result":
         a.resultOk = ev.ok;
         a.resultText = ev.text;
@@ -173,7 +222,7 @@ export function createStreamOps(
       // A subscription run's own tokens are not billed: only real money reaches its meter.
       a.meter.setOwn(isSubscription(a.billing) ? 0 : snap.costMicrousd, snap.estimated, snap.tier);
     }
-    emitUsage(a, false);
+    emitUsage(a, forceUsage);
   }
 
   function emitUsage(a: Active, force: boolean): void {
