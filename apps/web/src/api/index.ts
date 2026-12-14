@@ -13,7 +13,6 @@ export * from "./agents";
 export * from "./skills";
 export * from "./team";
 export * from "./automations";
-export * from "./pages";
 export * from "./plugins";
 export * from "./market";
 export * from "./settings";

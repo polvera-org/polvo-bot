@@ -1,5 +1,4 @@
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
@@ -17,7 +16,7 @@ import { house } from "./glyph";
  * where the team is drawn live) heads the strip, which a phone shows in its navigation drawer.
  */
 export type PlaceId =
-  "overview" | "chats" | "review" | "automations" | "pages" | "folders" | "settings";
+  "overview" | "chats" | "review" | "automations" | "folders" | "settings";
 
 export interface Place {
   id: PlaceId;
@@ -40,7 +39,6 @@ export const PLACES: readonly Place[] = [
   { id: "chats", label: "Chats", to: "/", icon: house(ChatCircleIcon) },
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
-  { id: "pages", label: "Pages", to: "/pages", icon: house(FileTextIcon) },
   { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
@@ -90,7 +88,6 @@ const SEGMENTS: Record<string, PlaceId> = {
   office: "overview",
   review: "review",
   automations: "automations",
-  pages: "pages",
   folders: "folders",
   settings: "settings",
   agents: "settings",
@@ -128,7 +125,6 @@ const AREAS: Record<string, CallScreenArea> = {
   office: "office",
   review: "review",
   automations: "automations",
-  pages: "pages",
   skills: "skills",
   plugins: "plugins",
   market: "market",
@@ -156,7 +152,6 @@ export const AREA_NAMES: Record<CallScreenArea, string> = {
   office: "Home",
   review: "Review",
   automations: "Automations",
-  pages: "Pages",
   skills: "Skills",
   plugins: "Plugins",
   market: "Marketplace",

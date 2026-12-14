@@ -48,10 +48,10 @@ describe("useNavPrefs", () => {
       if (i?.method === "PUT") await gate;
       return real(u, i);
     });
-    act(() => result.current.save({ sectionOrder: ["pages"] }));
-    await waitFor(() => expect(result.current.sectionOrder).toEqual(["pages"]));
+    act(() => result.current.save({ sectionOrder: ["folders"] }));
+    await waitFor(() => expect(result.current.sectionOrder).toEqual(["folders"]));
     release();
-    await waitFor(() => expect(result.current.sectionOrder).toEqual(["pages"]));
+    await waitFor(() => expect(result.current.sectionOrder).toEqual(["folders"]));
   });
 
   it("a failed save puts the lists back and says so", async () => {
@@ -70,7 +70,7 @@ describe("useNavPrefs", () => {
           )
         : real(u, i),
     );
-    act(() => result.current.save({ sectionOrder: ["pages", "review"] }));
+    act(() => result.current.save({ sectionOrder: ["folders", "review"] }));
     expect(await screen.findByText("Could not save the new order.")).toBeTruthy();
     expect(result.current.sectionOrder).toEqual(["review"]);
     act(() => result.current.save({ agentOpen: [{ agentId: AGENT.polZine, open: false }] }, { toggle: true }));

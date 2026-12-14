@@ -220,15 +220,8 @@ export function useDecideApproval() {
       decision: "approve" | "deny";
       remember?: ApprovalRemember;
     }) => decideApproval(id, decision, remember),
-    // Also on failure: a 409 means someone (or the clock) answered first, so read it again. An
-    // approved publish puts a page live, so pages are read again too.
-    onSettled: () =>
-      Promise.all([
-        invalidate("approvals"),
-        invalidate("threads"),
-        invalidate("sessions"),
-        invalidate("pages"),
-      ]),
+    // Also on failure: a 409 means someone (or the clock) answered first, so read it again.
+    onSettled: () => Promise.all([invalidate("approvals"), invalidate("threads"), invalidate("sessions")]),
   });
 }
 

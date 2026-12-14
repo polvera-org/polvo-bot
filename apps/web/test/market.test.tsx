@@ -37,10 +37,10 @@ describe("marketplace", () => {
     for (const n of ["Iza", "Ayan", "Vero", "Mila"])
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
-    expect(within(groups).getByRole("radio", { name: /Agents 11/ })).toBeChecked();
-    expect(within(groups).getByRole("radio", { name: /Skills 18/ })).toBeInTheDocument();
+    expect(within(groups).getByRole("radio", { name: /Agents 10/ })).toBeChecked();
+    expect(within(groups).getByRole("radio", { name: /Skills 17/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 7/ })).toBeInTheDocument();
-    // eleven agents: a search box earns its place; see the skills group for a long one
+    // ten agents: a search box earns its place; see the skills group for a long one
     // (the page's own: the settings sidebar beside it has one too)
     expect(within(screen.getByRole("main")).getByRole("searchbox")).toBeInTheDocument();
     // already added says so quietly, instead of offering to add again
@@ -234,12 +234,12 @@ describe("the marketplace in direction A", () => {
 
   it("opens an agent's listing with the agent itself, which smiles once it is added", async () => {
     const user = userEvent.setup();
-    renderApp("/market/core/pixel", polvera);
-    await screen.findByRole("heading", { level: 1, name: "Pixel" });
+    renderApp("/market/core/sweep", polvera);
+    await screen.findByRole("heading", { level: 1, name: "Sweep" });
     const hero = () => face(document.querySelector(".mk-hero"));
-    expect(hero()).toHaveAttribute("data-color", "ochre");
+    expect(hero()).toHaveAttribute("data-color", "oat");
     expect(hero()).toHaveAttribute("data-expression", "idle");
-    await user.click(screen.getByRole("button", { name: "Add Pixel to polvera" }));
+    await user.click(screen.getByRole("button", { name: "Add Sweep to polvera" }));
     const moment = await screen.findByRole("status", { name: "Added" });
     expect(hero()).toHaveAttribute("data-expression", "happy");
     // the big picture does the smiling: the moment is words only

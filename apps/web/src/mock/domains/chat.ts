@@ -3,7 +3,6 @@ import {
   commitInput,
   isTerminalRunState,
   messageCreateInput,
-  PAGE_NAME_RE,
   pullRequestInput,
   runImageType,
   sessionCreateInput,
@@ -28,14 +27,13 @@ import {
   type EdgeRow,
   type EventRow,
   type MessageRow,
-  type PageRow,
   type PlaybackRow,
   type RunRow,
   type SessionRow,
   type WorkspaceRow,
 } from "../types";
 import { enabledPlugins } from "./plugins";
-import { byNewest, getInSpace, items, slugify } from "./util";
+import { byNewest, getInSpace, items } from "./util";
 
 const NEW_TITLE = "New chat";
 
@@ -118,66 +116,6 @@ export function newSession(
     updatedAt: now,
   };
   return svc.db.table<SessionRow>(T.sessions).insert(row);
-}
-
-/** "Build a landing page for the spring sale" -> { name: "landing-page-for-the-spring", title: … }. */
-export function pageFromPrompt(prompt: string): { name: string; title: string } {
-  const plain = prompt
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/^(please\s+)?(build|make|create|draft|write|design|put together)\s+/i, "")
-    .replace(/^(me\s+)?(an?|the)\s+/i, "")
-    .replace(/[.!?]+$/, "");
-  const title = (plain.charAt(0).toUpperCase() + plain.slice(1)).slice(0, 60) || "New page";
-  let name = slugify(title).slice(0, 28).replace(/-+$/, "");
-  if (!PAGE_NAME_RE.test(name)) name = "new-page";
-  return { name, title };
-}
-
-/** The page a `page` run builds: a draft with one more version that is ready to preview. */
-function buildPage(svc: Svc, session: SessionRow, agent: AgentRow | undefined, prompt: string) {
-  const { name, title } = pageFromPrompt(prompt);
-  const pages = svc.db.table<PageRow>(T.pages);
-  const now = svc.now();
-  const existing = pages.find((p) => p.spaceId === session.spaceId && p.name === name);
-  const version = (existing?.deploys.reduce((n, d) => Math.max(n, d.version ?? 0), 0) ?? 0) + 1;
-  const url = `http://pages.local/${name}`;
-  const deploy: PageRow["deploys"][number] = {
-    id: svc.uuid(),
-    version,
-    status: "ready",
-    errorCode: null,
-    fileCount: 6,
-    sizeBytes: 212_480,
-    live: false,
-    previewUrl: `${url}?v=${version}`,
-    changeSummary: version === 1 ? "First draft" : "Rebuilt from the conversation",
-    sessionId: session.id,
-    createdByKind: "agent",
-    createdById: agent?.slug ?? "agent",
-    createdAt: now,
-    finishedAt: now,
-  };
-  if (existing) {
-    pages.update(existing.id, { deploys: [deploy, ...existing.deploys], updatedAt: now });
-  } else {
-    pages.insert({
-      id: svc.uuid(),
-      spaceId: session.spaceId,
-      name,
-      title,
-      status: "draft",
-      target: { kind: "local", url, private: true },
-      liveUrl: null,
-      liveVersion: null,
-      publishedAt: null,
-      workspaceId: session.workspaceId,
-      createdAt: now,
-      updatedAt: now,
-      deploys: [deploy],
-    });
-  }
-  return { name, title: existing?.title ?? title, version, previewUrl: deploy.previewUrl ?? url };
 }
 
 /** Why the router chose what it chose, in a line the owner can read. */
@@ -296,7 +234,6 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
         agentName: agent?.name ?? "The agent",
         workspaceName: workspace?.name ?? null,
         delegate,
-        page: kind === "page" ? buildPage(svc, session, agent, text) : null,
         ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
         // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
         ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),

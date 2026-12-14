@@ -14,7 +14,6 @@ import { routes as memory } from "./memory";
 import { routes as navPrefs } from "./navPrefs";
 import { routes as office } from "./office";
 import { routes as orchestration } from "./orchestration";
-import { routes as pages } from "./pages";
 import { routes as plugins } from "./plugins";
 import { routes as promptVersions } from "./promptVersions";
 import { routes as proposals } from "./proposals";
@@ -49,7 +48,6 @@ export const allRoutes: MockRoute[] = [
   ...skills,
   ...team,
   ...automations,
-  ...pages,
   ...folders,
   ...folderDisk,
   ...spaceFiles,

@@ -59,11 +59,6 @@ export const CORE_TEAM: readonly { from: string; to: string; why: string }[] = [
   },
   {
     from: "core/lead",
-    to: "core/pixel",
-    why: "The main agent hands page work to the designer.",
-  },
-  {
-    from: "core/lead",
     to: "core/noor",
     why: "The main agent asks Noor to pin down what done means.",
   },
@@ -126,12 +121,6 @@ export const READY_MADE_AGENTS: readonly {
     name: "Mila",
     job: "Looks things up, checks facts and keeps the docs true, with sources",
     avatarSeed: "scout-researcher",
-  },
-  {
-    key: "core/pixel",
-    name: "Pixel",
-    job: "Designs and builds a small website, and asks you before it goes live",
-    avatarSeed: "pixel-page-maker",
   },
   {
     key: "core/sweep",

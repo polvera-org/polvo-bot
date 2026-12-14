@@ -41,7 +41,6 @@ import { formatStamp } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
 import { useChatEnv } from "./env";
-import { PageCard } from "./PageCard";
 import {
   formatDuration,
   type ApprovalPart,
@@ -287,10 +286,6 @@ export function DiscardChanges({
   );
 }
 
-/* ---- page built ---- */
-
-// The page card reads the page's own state: see PageCard.tsx.
-
 /* ---- pictures ---- */
 
 /** A picture in the conversation. Tap to see it large. */
@@ -345,8 +340,6 @@ export function Picture({
 export function OtherCard({ part }: { part: CardPart }) {
   const { card } = part;
   switch (card.kind) {
-    case "page":
-      return <PageCard card={card} />;
     case "image":
       return <Picture url={card.url} alt={card.alt} width={card.width} height={card.height} />;
     case "link":
@@ -402,6 +395,9 @@ export function OtherCard({ part }: { part: CardPart }) {
           ))}
         </ChatCard>
       );
+    default:
+      // A kind this app no longer draws, such as a page card from before Pages were removed.
+      return null;
   }
 }
 

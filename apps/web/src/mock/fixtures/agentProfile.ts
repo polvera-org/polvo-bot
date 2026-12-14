@@ -25,7 +25,6 @@ export const TOOL_FACTS: Record<string, ToolFact> = {
   ask_web: { label: "Ask the web", does: "ask the web", asksFirst: false },
   send_email: { label: "Send email", does: "send email", asksFirst: true },
   post_slack: { label: "Post to Slack", does: "post in Slack", asksFirst: true },
-  publish_page: { label: "Publish pages", does: "publish pages", asksFirst: true },
 };
 
 /** A tool the table does not know: still shown, in plain words, and asks first to be safe. */

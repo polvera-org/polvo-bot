@@ -35,12 +35,7 @@ describe("a step in plain words", () => {
   });
 
   it("says what a command is for, never the command", () => {
-    expect(harness("Bash", "polvo-site build", { command: "cd site && polvo-site build" })).toBe(
-      "Building the site",
-    );
-    expect(harness("Bash", "polvo-site new", { command: "polvo-site new --name bakery" })).toBe(
-      "Starting the site",
-    );
+    expect(harness("Bash", "pnpm build", { command: "cd site && pnpm build" })).toBe("Building it");
     expect(harness("Bash", "pnpm test", { command: "pnpm test" })).toBe("Running the tests");
     // The program's own sentence about an unknown command beats the command.
     expect(
@@ -66,13 +61,11 @@ describe("a step in plain words", () => {
     expect(harness("TodoWrite", "")).toBe("Planning the steps");
   });
 
-  it("uses polvo's own words for polvo's tools, and a tool's title otherwise", () => {
-    expect(stepWords({ name: "page_deploy", origin: "app", summary: "Deploy page" })).toBe(
-      "Deploying the page",
-    );
+  it("uses a tool's title, else its name in words", () => {
+    // A step of the removed page tools (#620) in an old run reads by its name.
     expect(
       stepWords({ name: "mcp__polvo__page_publish", origin: "harness", summary: "page_publish" }),
-    ).toBe("Asking to put the page live");
+    ).toBe("Page publish");
     expect(stepWords({ name: "slack_post", origin: "app", summary: "Post a message" })).toBe(
       "Post a message",
     );
@@ -102,12 +95,12 @@ describe("a step in plain words", () => {
         toolCallId: "t",
         name: "Bash",
         origin: "harness",
-        summary: "Bash polvo-site build",
-        input: { command: "polvo-site build" },
+        summary: "Bash pnpm test",
+        input: { command: "pnpm test" },
       }),
     ].reduce(applyRunEvent, newRunView("r"));
-    expect(activityOf(view)?.label).toBe("Building the site");
-    expect(view.steps[0]).toMatchObject({ name: "Bash", input: { command: "polvo-site build" } });
+    expect(activityOf(view)?.label).toBe("Running the tests");
+    expect(view.steps[0]).toMatchObject({ name: "Bash", input: { command: "pnpm test" } });
   });
 });
 
@@ -167,8 +160,8 @@ describe("a step the server gave a kind", () => {
     expect(kinded("skill", "Skill")).toBe("Using a skill");
   });
 
-  it("keeps polvo's words for an app tool, and the name switch for anything else", () => {
-    expect(kinded("app", "mcp__polvo__page_deploy", {}, "page_deploy")).toBe("Deploying the page");
+  it("an app tool reads by its title, else by its name, and the name switch for anything else", () => {
+    expect(kinded("app", "mcp__polvo__work_status", {}, "work_status")).toBe("Work status");
     expect(kinded("app", "slack_post", {}, "Post a message", "app")).toBe("Post a message");
     expect(kinded("app", "slack_post", {}, "slack_post", "app")).toBe("Slack post");
     expect(kinded("other", "TodoWrite")).toBe("Planning the steps");

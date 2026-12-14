@@ -35,7 +35,7 @@ export interface ChatEnv {
    * What a question waiting in this thread is about, by approval id. The stream only says that
    * something waits; the thread knows whether it is a tool, a publish or a pull request.
    */
-  approvalKind?: (approvalId: string) => "tool" | "pull_request" | "page_publish" | undefined;
+  approvalKind?: (approvalId: string) => "tool" | "pull_request" | undefined;
 }
 
 export const ChatEnvContext = createContext<ChatEnv | null>(null);

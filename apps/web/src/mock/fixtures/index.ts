@@ -14,7 +14,6 @@ import { office } from "./office";
 import { orchestration } from "./orchestration";
 import { PROPOSALS } from "../domains/proposals";
 import { proposals } from "./proposals";
-import { pages } from "./pages";
 import { pluginStates } from "./plugins";
 import { budgets, credentials, workspaces } from "./settings";
 import { skills } from "./skills";
@@ -54,7 +53,6 @@ export function seed(): Seed {
     [T.edges]: edges(),
     [T.automations]: autos,
     [T.automationRuns]: automationRuns(),
-    [T.pages]: pages(),
     [T.threads]: [...threads(a, autos, c.sessions), ...o.threads],
     [ORCH.children]: o.children,
     [ORCH.reviews]: o.reviews,

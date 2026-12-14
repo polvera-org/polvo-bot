@@ -63,7 +63,7 @@ stopping only where its script waits for an approval.
 
 Every message starts a scripted run. A word in the message picks the script (`SCRIPT_TRIGGERS` and
 `pickScript` in `scripts.ts`). The table is read top to bottom and the first match wins, so
-"fix the page" builds a page. Words match whole, in any case.
+"explain the timeout" expires instead of explaining. Words match whole, in any case.
 
 | Say a message with…                                    | Script       | What you get                                                                 |
 | ------------------------------------------------------ | ------------ | ---------------------------------------------------------------------------- |
@@ -72,7 +72,6 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | fail, crash, break                                     | `failure`    | A step fails twice, then the run fails with a plain reason and "Try again"    |
 | restart, reboot                                        | `restart`    | The app restarts mid-command: the restart notice, the step closed, "Ended by a restart after …" |
 | compact, tidy, summarise, summarize                    | `compact`    | The program tidies its own context mid-run: a "Context tidied up" line        |
-| page, site, website, landing                           | `page`       | Builds a page (it really appears under Pages) and posts a card: preview, publish |
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
 | steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
 | tools, terminal                                        | `tools`      | Calls as ACP reports them: a kind on each, a command that arrives after its call started, an allowed command folded into its call, a diff, output and exit codes. Its first five calls come with no words between them, so they fold into one line once done |
@@ -150,7 +149,7 @@ What the fixtures show, in the space the demo opens on (polvera):
 
 | Thread                   | State                                                              |
 | ------------------------ | ------------------------------------------------------------------ |
-| Zine Editor              | idle, unread; **a long thread**: about 300 messages over six weeks, five conversations (ended by hand and by tidying up), a built page along the way. Scroll up to page through it |
+| Zine Editor              | idle, unread; **a long thread**: about 300 messages over six weeks, five conversations (ended by hand and by tidying up). Scroll up to page through it |
 | Researcher               | **mid-run** ("Working…"), with a "Context tidied up" line in it     |
 | Lesson Writer            | **waits for an approval**; two conversations with a divider, and a task handed to Researcher |
 | Reviewer                 | delegate-only: has a thread, but the chat list hides it            |
@@ -247,11 +246,6 @@ POST   /automations/:id/duplicate    GET /automations/:id/update-preview
 POST   /automations/:id/update       POST /automations/:id/run GET /automations/:id/runs
 GET    /automation-runs/:id          POST /automation-runs/:id/cancel
 POST   /automation-runs/:id/retry    POST /automation-runs/:id/steps/:nodeId/decision
-
-GET    /pages
-GET    /pages/:name                  DELETE /pages/:name
-POST   /pages/:name/deploys/:version/publish
-POST   /pages/:name/unpublish
 
 GET    /plugins                      PATCH /plugins/:id
 GET    /plugins/github/overview      GET /plugins/github/limits

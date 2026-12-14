@@ -35,6 +35,7 @@ import {
   suggestName,
 } from "../src/routes/automations/editor/model/steps";
 import {
+  asksFirst,
   autoLabel,
   isAutoLabel,
   referenceNamer,
@@ -273,24 +274,11 @@ describe("words", () => {
     expect(later.main.map((o) => o.label)).toContain("Scout's answer");
   });
 
-  it("names a published page's address", () => {
-    const g = morning();
-    const publish = addStep(
-      g,
-      { after: "tell", port: "out" },
-      option("preset.publish_page"),
-      catalog,
-      agents,
-    );
-    const { main } = referenceOptions(
-      publish.graph,
-      "x",
-      new Set(["when", "ask", "tell", publish.id]),
-      catalog,
-      agents,
-    );
-    expect(main.map((o) => o.label)).toContain("The page's address");
-    expect(publish.graph.nodes.find((n) => n.id === publish.id)?.label).toBe("Publish a page");
+  it("says a step asks first only when its tool needs approval", () => {
+    const call = (tool: string) => ({ type: "core.call_tool", config: { tool, input: {} } });
+    expect(asksFirst(call("slack_post"), catalog)).toBe(true);
+    expect(asksFirst(call("research_read"), catalog)).toBe(false);
+    expect(asksFirst(call("page_publish"), catalog)).toBe(false);
   });
 
   it("keeps a name the owner gave, and follows the agent otherwise", () => {
