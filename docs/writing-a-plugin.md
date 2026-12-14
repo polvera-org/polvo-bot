@@ -37,7 +37,7 @@ manifest: {
   apiVersion: 1,                // required: the kernel contract it was written against
   icon: "github-logo",          // a Phosphor icon name for the plugins page
   summary: "…", description: "…",
-  provides: ["tool_provider", "automation_node", "bundled_content", "ui"],
+  provides: ["tool_provider", "automation_node", "ui"],
   defaultEnabled: false,
   uses: {
     services: ["runs", "approvals", "audit", "budget", "redact", "bundled-agents",
@@ -58,7 +58,7 @@ manifest: {
 - **`provides`** lists exactly the kinds of thing `enable` registers. The conformance suite checks
   it both ways.
 - **Names.** Tool names start with `<id>_` (`github_comment`) and node types with `<id>.`
-  (`github.review`). The kernel enforces this at registration.
+  (`github.comment`). The kernel enforces this at registration.
 - **Settings are data.** `settings.fields` is drawn by the app. A `secret` field is stored as an
   encrypted credential and never appears in `ctx.config`.
 
@@ -277,38 +277,38 @@ GitHub nodes in `packages/plugins/github/src/nodes.ts`:
 | Type | Kind | What it does |
 | --- | --- | --- |
 | `github.pull_request` | trigger | Polls one repository; fires once per new head commit with key `<repo>#<n>@<sha>` |
-| `github.review` | action | Starts the review run; waits on it; ports `reviewed`, `skipped` |
-| `github.escalate` | action | Comment, label, approval; waits on it; ports `approved`, `denied` |
-| `github.fix` | action | The fix flow; ports `fixed`, `not_fixed` |
-| `github.sync` | action | Brings a pull request up to date with its base (GitHub update or a checked merge commit); ports `synced`, `not_synced` |
 | `github.comment`, `github.label`, `github.list_prs` | action | Made from the tools with `nodeFromTool` |
+
+Until 0.5.4 the plugin also had `github.review`, `github.escalate`, `github.fix` and `github.sync`,
+written for its ready-made automations; they went with them (#623). A step written for one
+bundled flow ties the plugin to that flow; prefer general steps an owner can combine.
 
 Rules that matter:
 
 - **Config, output and ports are Zod schemas and data.** The editor draws its form from `config`.
   The GitHub schemas live in `packages/shared/src/github.ts` so the web app shares them. Hard
   ceilings go in the schema (`GITHUB_MAX_CAPS`), so a custom automation cannot raise them.
-- **Waiting holds no worker.** `github.review` returns
+- **Waiting holds no worker.** A step that starts an agent run returns
   `{ status: "waiting", wait: { kind: "run", ref: runId } }` and the runner calls `resume` when
-  the run ends, including after a restart.
+  the run ends, including after a restart (`core.prompt_agent` in `packages/automations/src/nodes`).
+  A waiting step whose type is gone after an upgrade ends its run in words.
 - **Policy.** `policy` sets retries, backoff, a timeout and what a failure does to the rest of the
-  graph. `github.review` has no retries and 45 minutes; `github.escalate` retries twice.
-- **Put the safety rules inside the node,** not in the bundled graph. The GitHub nodes check
-  pause, caps, forks, the loop guard and the pinned head themselves, so an automation a user
-  builds from them is as safe as the ready-made one.
+  graph.
+- **Put the safety rules inside the node,** not in a bundled graph. The GitHub trigger checks
+  pause, forks, the label filter and the loop guard itself, so any automation built on it keeps
+  them.
 - **Overlap.** A trigger fires with `overlap: "skip"` (the default: one run at a time) or
   `"allow"` (each key runs, even while another run waits). The pull-request trigger uses
-  `"allow"`, because a review waiting on an approval must not hold back the next pull request.
+  `"allow"`, because a run waiting on an approval must not hold back the next pull request.
 
 ### Bundled automations with per-instance params
 
-A plugin's `bundle` (`packages/plugins/github/src/bundle.ts`) is data: agents, skills and
-automation graphs. A config value that is exactly `{ "$param": "<name>" }` is a slot:
+A plugin's `bundle` is data: agents, skills and automation graphs. A config value that is exactly
+`{ "$param": "<name>" }` is a slot:
 
 ```ts
-{ id: "review", type: "github.review",
-  config: { repo: "{{trigger.repo}}", agentId: KEYS.reviewer,
-            harness: { $param: "harness" }, reviewsPerDay: { $param: "reviewsPerDay" } } }
+{ id: "post", type: "github.comment",
+  config: { repo: { $param: "repo" }, prNumber: "{{trigger.prNumber}}", text: { $param: "text" } } }
 ```
 
 An **instance** is one installed copy of a bundled automation, with its slots filled
@@ -322,10 +322,9 @@ An **instance** is one installed copy of a bundled automation, with its slots fi
 | `resetInstance(space, id, { params? })` | Drops the owner's edits and re-renders from the source |
 | `setEnabled(space, id, on)` | Switches it on or off. Nothing is ever deleted this way |
 
-The GitHub screen is a view over these. One repository is one instance, keyed by its full name.
-The switches call `installInstance`, `updateInstanceParams` and `setEnabled`
-(`applySwitches` in `apps/api/src/modules/github/github.routes.ts`), and **Reset…** calls `resetInstance`. Once
-the owner edits an instance, it shows as custom and the switches step aside.
+No plugin in this repository ships one today: the GitHub plugin's per-repository instances went
+in 0.5.4 (#623). A plugin that drops a bundled automation also removes the copies installed from
+it on upgrade, as tenant migration `0050_retire_github_automations` does.
 
 Instances and bundle installs always land switched off. No agent tool creates or enables an
 automation, so an agent cannot manufacture the owner's consent to post on GitHub.
@@ -367,17 +366,15 @@ pages): the model then sees it wrapped as data.
 a tool marked `read` can be called by an agent's voice call without any approval. A tool that
 changes anything is `write` or `outward`.
 
-**Nodes and approvals.** `github.review`, `github.fix` and `github.escalate` post without a
-per-post approval: switching the repository's automation on is the owner's consent, and each of
-those nodes can only make one narrow, host-built post. Anything broader goes through an
-`outward` tool with `confirm`. If you add a node that acts outward without asking, keep it that
-narrow, and write down why.
+**Nodes and approvals.** A step made from an `outward` tool asks the owner each time, as the tool
+does. If you add a node that acts outward without asking, keep it to one narrow, host-built post,
+and write down why the owner's switching the automation on is consent enough.
 
 ## 8. Bundled agents a plugin uses: `BundledAgents`
 
 A plugin can ship its own bundled agents in `bundle.ts` (as `packages/plugins/research` ships
 `research/editor`), or reuse agents from the core catalog (`@polvo/bundles`, plugin id `"bundles"`),
-as GitHub does for Vero (`core/wren`) and Ayan (`core/bram`). When a node or tool needs a bundled
+as GitHub does for Vero (`core/wren`). When a node or tool needs a bundled
 agent's id in a space, it asks the `BundledAgents` service:
 
 ```ts
@@ -408,10 +405,11 @@ host's untrusted path instead of building your own. The GitHub review (`startRev
    - the run gets read tools only (edit tools too for `mode: "edit"`), no shell, no app tools, no
      skills, no memory and no resume. The engine refuses the run if the harness lacks
      `capabilities.untrusted`.
-3. For a fix: `ManagedWorkspaces.commitFix`, then `Sandbox.exec` for the checks, then
-   `ManagedWorkspaces.publishFix` (refuses a local branch that is not `agent/*`, pushes it as
-   `polvo/<slug>`; refuses CI files, hook files,
-   `package.json` script changes, sensitive paths, or a head that moved), then `discardFix`.
+3. For an edit run (`mode: "edit"`): `ManagedWorkspaces.commitFix`, then `Sandbox.exec` for the
+   checks, then `ManagedWorkspaces.publishFix` (refuses a local branch that is not `agent/*`,
+   pushes it as `polvo/<slug>`; refuses CI files, hook files, `package.json` script changes,
+   sensitive paths, or a head that moved), then `discardFix`. No plugin calls these since the
+   GitHub fix step went in 0.5.4 (#623); they stay as the host's untrusted edit path.
 
 The rules and their limits are in [Security notes](security.md).
 

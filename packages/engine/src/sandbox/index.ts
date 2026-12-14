@@ -229,7 +229,7 @@ export function createSandbox(d: SandboxDeps): SandboxService {
         ok: false,
         kind: "not_configured",
         reason:
-          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), set it up as deploy/workspace/README.md#sandboxed-checks-github-auto-fix says and restart polvo-api.",
+          "This install has no sandbox users: POLVO_UNTRUSTED_POOL is not set. Add a uid range for sandboxed checks (for example 62001-62004), set it up as deploy/workspace/README.md#sandboxed-checks says and restart polvo-api.",
       };
     return { ok: true };
   };

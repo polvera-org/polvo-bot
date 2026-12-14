@@ -69,7 +69,7 @@ export const WIPE_SCRIPT = [
 /**
  * Node 26 ships no corepack, so pnpm is installed once by a privileged step, where a slot can run
  * it and never write it: the image runs `npm install -g` with the version from package.json's
- * packageManager (deploy/workspace/README.md#sandboxed-checks-github-auto-fix). By default a
+ * packageManager (deploy/workspace/README.md#sandboxed-checks). By default a
  * slot downloads no pnpm (sandboxEnv); a repo can change that default, and the wall is the slot uid
  * and the egress filter, not this binary. This file only stands last on the PATH so that a host
  * without pnpm fails with a sentence instead of `pnpm: not found`.
