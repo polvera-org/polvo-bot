@@ -237,6 +237,13 @@ export {
 } from "./components/ChatRow/index.js";
 export { Dock, DockItem, type DockProps, type DockItemProps } from "./components/Dock/index.js";
 export {
+  Reorderable,
+  moveAmong,
+  type ReorderableProps,
+  type ReorderableItem,
+  type ReorderableItemState,
+} from "./components/Reorderable/index.js";
+export {
   CountBadge,
   type CountBadgeProps,
   type CountBadgeTone,
