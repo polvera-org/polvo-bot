@@ -149,8 +149,6 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "eval_defect_links",
         "eval_results",
         "messages",
-        "page_deployments",
-        "pages",
         "permission_rules",
         "plugin_state",
         "pr_proposals",
@@ -333,6 +331,44 @@ describe("space 0024: change proposals of kind agent_hire", () => {
       expect(all("SELECT id, proposal_id AS p FROM agent_prompt_versions")).toEqual([
         { id: "v1", p: null },
       ]);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * Space 0025 (tenant 0049 on Postgres) drops the page tables (#620): Pages are gone, and their rows
+ * go with them. A live page (the two tables reference each other) must not stop the upgrade.
+ */
+describe("space 0025: pages dropped", () => {
+  it("drops pages and page_deployments with their rows and leaves no broken reference", () => {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-mig-pages-"));
+    try {
+      const folder = join(dir, "upto-0024");
+      mkdirSync(folder);
+      const files = readdirSync(SQLITE_SPACE_MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f));
+      for (const f of files.filter((f) => f < "0025"))
+        copyFileSync(join(SQLITE_SPACE_MIGRATIONS, f), join(folder, f));
+      const db = new DatabaseSync(join(dir, "space.db"));
+      db.exec("PRAGMA foreign_keys = ON");
+      db.function("regexp", { deterministic: true }, regexp);
+      migrateSqlite(db, folder);
+      expect(schemaVersion(db)).toBe(25);
+      db.exec(`
+        INSERT INTO pages (id, name, title) VALUES ('pg1', 'landing', 'Landing');
+        INSERT INTO page_deployments (id, page_id, version, checksum, size_bytes, file_count)
+          VALUES ('d1', 'pg1', 1, 'c', 1, 1);
+        UPDATE pages SET status = 'live', live_deployment_id = 'd1' WHERE id = 'pg1';
+      `);
+
+      expect(migrateSqlite(db, SQLITE_SPACE_MIGRATIONS)).toBe(files.length - 25);
+      const all = (q: string) => db.prepare(q).all();
+      expect(
+        all(`SELECT name FROM sqlite_master WHERE name LIKE 'page%' ORDER BY name`),
+      ).toEqual([]);
+      expect(all("PRAGMA foreign_key_check")).toEqual([]);
       db.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

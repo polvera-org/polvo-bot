@@ -58,8 +58,6 @@ export const SETTINGS_TABLES = {
       automation_runs: "run history",
       automation_node_runs: "run history",
       audit_log: "audit history",
-      pages: "published pages (content, not settings)",
-      page_deployments: "published pages (content, not settings)",
       pr_proposals: "work history",
       eval_results: "work history",
       eval_defect_links: "work history",

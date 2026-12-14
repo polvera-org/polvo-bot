@@ -25,7 +25,6 @@ import * as approvals from "./repos/approvals.js";
 import * as automations from "./repos/automations.js";
 import * as spend from "./repos/spend.js";
 import * as channels from "./repos/channels.js";
-import * as pages from "./repos/pages.js";
 import * as audit from "./repos/audit.js";
 import * as permissionRules from "./repos/permission-rules.js";
 import * as orchestration from "./repos/orchestration.js";
@@ -410,23 +409,6 @@ export type { SpendRow } from "./repos/spend.js";
 export const { getChannelBinding, bindChannel, setChannelPlace, claimInbound } = spaceFns(channels);
 export type { ChannelBinding } from "./repos/channels.js";
 
-export const {
-  createPage,
-  getPage,
-  getPageByName,
-  listPages,
-  updatePage,
-  deletePage,
-  createDeployment,
-  getDeployment,
-  getDeploymentByVersion,
-  getDeploymentByPreviewToken,
-  listDeployments,
-  setPageLive,
-  unpublishPage,
-} = spaceFns(pages);
-export type { Page, PageDeployment, DeploymentCreate } from "./repos/pages.js";
-
 export const { writeAudit, listAudit } = spaceFns(audit);
 export type { AuditInput, AuditRow } from "./repos/audit.js";
 
@@ -495,7 +477,6 @@ export type { RunEgress, RunEgressCount, SpaceEgressRow } from "./repos/egress.j
 export * from "./usecases/api.js";
 export * from "./usecases/engine.js";
 export * from "./usecases/automations.js";
-export * from "./usecases/pages.js";
 export * from "./usecases/github.js";
 export * from "./usecases/research.js";
 export {
