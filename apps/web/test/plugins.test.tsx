@@ -82,6 +82,15 @@ describe("installed cards", () => {
     const { server } = renderApp("/plugins", polvera);
     await screen.findByRole("region", { name: "Installed" });
 
+    // Every request body the page sends, so the switch's can be read: it must be { enabled } only.
+    const sent: { method: string; url: string; body: unknown }[] = [];
+    const mock = server.fetch.bind(server);
+    vi.spyOn(server, "fetch").mockImplementation((url, init) => {
+      const body = typeof init?.body === "string" ? init.body : undefined;
+      if (body) sent.push({ method: init.method ?? "GET", url, body: JSON.parse(body) as unknown });
+      return mock(url, init);
+    });
+
     // Claude Code is on, and agents here think with it: the card's switch asks first.
     await user.click(within(cardOf("Claude Code")!).getByRole("switch", { name: "Claude Code" }));
     const ask = await screen.findByRole("dialog", { name: "Switch off Claude Code?" });
@@ -92,8 +101,10 @@ describe("installed cards", () => {
         "pluginStates",
       ).get(`${SPACE.polvera}:claude`)!;
     expect(row().enabled).toBe(false);
-    // Off is the one thing that changed.
-    expect(row().config).toEqual({});
+    // The switch sent only `enabled`: never the config (which is kept) nor a key.
+    expect(sent.filter((r) => r.url === "/api/plugins/claude" && r.method === "PATCH").at(-1)?.body).toEqual({
+      enabled: false,
+    });
 
     // Save a setting on its page, then come back and switch it off and on again.
     await user.click(within(cardOf("Claude Code")!).getByRole("link", { name: "Configure Claude Code" }));
@@ -120,6 +131,31 @@ describe("installed cards", () => {
     await user.click(await screen.findByRole("switch", { name: "Claude Code" }));
     await waitFor(() => expect(row().enabled).toBe(true));
     expect(row().config).toMatchObject({ binaryPath: "/opt/claude/bin/claude" });
+  });
+
+  it("holds every switch while one is saving, so no answer is lost", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins", polvera);
+    await screen.findByRole("region", { name: "Installed" });
+    // Let the patch out only when the test says so.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const mock = server.fetch.bind(server);
+    vi.spyOn(server, "fetch").mockImplementation(async (url, init) => {
+      if (init?.method === "PATCH") await held;
+      return mock(url, init);
+    });
+
+    await user.click(within(cardOf("GitHub")!).getByRole("switch", { name: "GitHub" }));
+    // GitHub is saving: every other card's switch waits too, so a second click cannot drop
+    // the first one's answer (its toast or Undo).
+    await waitFor(() =>
+      expect(within(cardOf("Voice calls")!).getByRole("switch", { name: "Voice calls" })).toBeDisabled(),
+    );
+    release();
+    await waitFor(() =>
+      expect(within(cardOf("Voice calls")!).getByRole("switch", { name: "Voice calls" })).toBeEnabled(),
+    );
   });
 
   it("switching off something agents rely on asks first, and keeps the settings when confirmed", async () => {

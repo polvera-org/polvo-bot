@@ -127,7 +127,7 @@ export function PluginsPage() {
                       key={p.id}
                       plugin={p}
                       switching={switching}
-                      busy={switching.switchingId === p.id}
+                      busy={switching.switching}
                     />
                   ))}
                 </div>

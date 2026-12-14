@@ -104,7 +104,11 @@ export function usePluginSwitch(all: Plugin[], update: ReturnType<typeof useUpda
     apply,
     confirmOff,
     closeConfirm: () => setConfirmOff(null),
-    /** The plugin whose switch is waiting on the server, if any. */
-    switchingId: update.isPending ? (update.variables?.id ?? null) : null,
+    /**
+     * True while a switch is waiting on the server. Every switch is held, not only the one
+     * clicked: the cards share one mutation, and a second mutate while the first is in flight
+     * drops the first call's callbacks (its toast or Undo). One at a time keeps each answer.
+     */
+    switching: update.isPending,
   };
 }
