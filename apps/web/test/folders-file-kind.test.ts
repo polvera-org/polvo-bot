@@ -55,6 +55,15 @@ describe("languageOf", () => {
 });
 
 describe("fileIconOf", () => {
+  it("one table for the tab, the tree and the header: the extensions the tab used to know", () => {
+    const text = fileIconOf("a.md");
+    const code = fileIconOf("a.ts");
+    const image = fileIconOf("a.png");
+    for (const p of ["a.adoc", "a.csv", "a.txt", "a.rst"]) expect(fileIconOf(p), p).toBe(text);
+    for (const p of ["a.lua", "a.vue", "a.svelte", "a.graphql", "a.svg", "a.jsonc", "a.hpp", "a.cc", "a.zsh"])
+      expect(fileIconOf(p), p).toBe(code);
+    for (const p of ["a.avif", "a.bmp", "a.ico", "a.jpeg", "a.webp"]) expect(fileIconOf(p), p).toBe(image);
+  });
   it("picks one icon per family", () => {
     const text = fileIconOf("a.md");
     const code = fileIconOf("a.ts");

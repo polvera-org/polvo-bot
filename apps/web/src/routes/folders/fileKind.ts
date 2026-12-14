@@ -55,6 +55,14 @@ const BY_EXT: Record<string, FileLanguage> = {
   cpp: "cpp",
   cs: "csharp",
   php: "php",
+  jsonc: "json",
+  cc: "cpp",
+  hpp: "cpp",
+  lua: "lua",
+  vue: "xml",
+  svelte: "xml",
+  graphql: "graphql",
+  gql: "graphql",
 };
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
@@ -75,7 +83,7 @@ export function languageOf(path: string): FileLanguage | null {
 export const isMarkdownPath = (path: string) => languageOf(path) === "markdown";
 
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif"]);
-const TEXT = new Set(["md", "mdx", "markdown", "txt", "rst", "csv", "log"]);
+const TEXT = new Set(["md", "mdx", "markdown", "txt", "rst", "adoc", "csv", "log"]);
 
 /** A file's icon by its name, for the tab and the header: text, code, picture, or plain file. */
 export function fileIconOf(path: string): PhosphorIcon {

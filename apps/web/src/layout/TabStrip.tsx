@@ -1,8 +1,4 @@
-import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
-import { FileCodeIcon } from "@phosphor-icons/react/dist/csr/FileCode";
-import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { HandPalmIcon } from "@phosphor-icons/react/dist/csr/HandPalm";
-import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import {
   AgentAvatar,
@@ -18,60 +14,9 @@ import { useEffect, useRef } from "react";
 
 import { RoutineMark } from "../components/RoutineMark";
 import { SpaceRootMedia } from "../routes/folders/SpaceRootLabel";
+import { fileIconOf } from "../routes/folders/fileKind";
 import { parseSpaceTabId } from "../routes/folders/spaceUrls";
 import { useOpenChats, type OpenChat } from "./useTabThreads";
-
-const TEXT = new Set(["md", "mdx", "markdown", "txt", "rst", "adoc"]);
-const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg"]);
-const CODE = new Set([
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "json",
-  "jsonc",
-  "yaml",
-  "yml",
-  "toml",
-  "css",
-  "scss",
-  "html",
-  "xml",
-  "py",
-  "rb",
-  "go",
-  "rs",
-  "java",
-  "kt",
-  "swift",
-  "c",
-  "h",
-  "cc",
-  "cpp",
-  "hpp",
-  "cs",
-  "php",
-  "sh",
-  "bash",
-  "zsh",
-  "sql",
-  "lua",
-  "vue",
-  "svelte",
-  "graphql",
-  "csv",
-]);
-
-/** A file's icon by its name: text, code, image, or a plain file. */
-function fileIconOf(name: string) {
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  if (TEXT.has(ext)) return FileTextIcon;
-  if (CODE.has(ext)) return FileCodeIcon;
-  if (IMAGE.has(ext)) return ImageIcon;
-  return FileIcon;
-}
 
 /** A tab's 24px face: the agent's, a routine's bolt, a file's icon (a space file: its root's avatar or glyph), nothing while the chat is read. */
 export function TabMedia({ chat }: { chat: OpenChat }) {
