@@ -107,6 +107,11 @@ export const threadSchema = z.object({
   updatedAt: isoDate,
   // Many chats per agent (orchestration). Each has a default, so the web mock and rows built
   // before them still compile; the type below marks them optional.
+  /**
+   * When the owner last wrote in the chat; null if never. Ranks an agent's other chats, and is the
+   * time the sidebar shows for one (the creation time stands in when null).
+   */
+  lastOwnerAt: isoDate.nullable().default(null),
   /** The agent's first chat. It never ends and is not archived by hand. */
   isDefault: z.boolean().default(true),
   origin: z.enum(THREAD_ORIGINS).default("owner"),
@@ -135,6 +140,7 @@ type ThreadDtoAdded =
   | "archived"
   | "child"
   | "otherChats"
+  | "lastOwnerAt"
   | "canDelete";
 /**
  * `title`: the agent's name for a default chat; for any other chat its own title, or "New chat"

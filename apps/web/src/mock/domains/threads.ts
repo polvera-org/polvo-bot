@@ -371,11 +371,26 @@ function agentDto(ctx: MockContext, row: ThreadRowX, agent: AgentRow): ThreadDto
   };
 }
 
+/** When the owner last wrote in a chat, as the API's `lastOwnerAt`; null if never. */
+function lastOwnerAt(ctx: MockContext, threadId: string): string | null {
+  const sessions = new Set(
+    ctx.db
+      .table<SessionRow>(T.sessions)
+      .where((s) => s.threadId === threadId)
+      .map((s) => s.id),
+  );
+  let at: string | null = null;
+  for (const m of ctx.db.table<MessageRow>(T.messages).where((m) => m.status === "sent"))
+    if (sessions.has(m.sessionId) && m.createdAt > (at ?? "")) at = m.createdAt;
+  return at;
+}
+
 /** The fields of many chats per agent: where the chat came from, its child, its siblings. */
 function manyChats(ctx: MockContext, row: ThreadRowX) {
   const isDefault = isDefaultChat(row);
   return {
     isDefault,
+    lastOwnerAt: lastOwnerAt(ctx, row.id),
     origin: row.origin ?? "owner",
     parentThreadId: row.parentThreadId ?? null,
     archived: row.archived === true,

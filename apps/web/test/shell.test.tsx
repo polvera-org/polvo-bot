@@ -194,7 +194,9 @@ describe("shell: the chat list", () => {
     const working = within(agents).getByRole("link", {
       name: "Researcher, working",
     }).parentElement!;
-    expect(working).toHaveTextContent("Working…");
+    // the second line is the chat count; "working" lives in the typing dots and the face
+    expect(working.querySelector(".polvo-chat-row__preview")).toHaveTextContent(/^\d+ chats?$/);
+    expect(working.querySelector(".polvo-chat-row__time")).toBeNull();
     expect(working.querySelector('[data-state="working"]')).not.toBeNull();
     // The face of an agent that waits for you says so too.
     const asking = within(agents).getByRole("link", {

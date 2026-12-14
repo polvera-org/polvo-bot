@@ -521,28 +521,40 @@ a.link {
     transition: none;
   }
 }
+/* Under the agent's row only (not the caret column), so its right edge is the row's. The gap
+   keeps two lit rows from touching. */
 .roster-agent__more {
-  grid-column: 1 / -1;
+  grid-column: 1;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding-bottom: var(--polvo-space-2);
+  align-items: stretch;
+  gap: var(--polvo-space-1);
+  padding: var(--polvo-space-1) 0 var(--polvo-space-2) var(--polvo-space-4);
 }
 .roster-agent__chats {
-  align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--polvo-space-1);
   margin: 0;
-  padding: 0 0 0 var(--polvo-space-4);
+  padding: 0;
   list-style: none;
 }
-.roster-chat__mark {
-  color: var(--polvo-text-subtle);
+.roster-chat__dot {
+  width: var(--polvo-space-1);
+  height: var(--polvo-space-1);
+  border-radius: var(--polvo-radius-full);
+  background-color: var(--polvo-text-subtle);
+  scale: 1.5; /* 6px, from the 4px token */
+}
+.roster-chat__dot--busy,
+.roster-chat__dot--new {
+  background-color: var(--polvo-sky-text);
+}
+.roster-chat__dot--asking {
+  background-color: var(--polvo-warning);
 }
 .roster-agent__all {
-  margin-left: var(--polvo-space-4);
+  justify-content: flex-start;
 }
 
 /* ---- run slots: one quiet line at the top of the list, "Home" a link to the office ---- */

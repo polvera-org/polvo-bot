@@ -34,6 +34,11 @@ export interface ChatRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "title
   onClick?: (event: MouseEvent<HTMLElement>) => void;
   /** Full sentence for screen readers: "Researcher, working, 2 unread". Defaults to the name. */
   actionLabel?: string;
+  /**
+   * One thin line in the type of a small ghost button: the `avatar` (a small mark, centred in a
+   * 16px slot), the name and, right-aligned, the short `time`. No preview or count. For a chat nested under an agent.
+   */
+  compact?: boolean;
 }
 
 /**
@@ -56,6 +61,7 @@ export const ChatRow = forwardRef<HTMLLIElement, ChatRowProps>(function ChatRow(
     href,
     onClick,
     actionLabel,
+    compact = false,
     className,
     ...rest
   },
@@ -78,6 +84,7 @@ export const ChatRow = forwardRef<HTMLLIElement, ChatRowProps>(function ChatRow(
       className={cx(
         "polvo-chat-row",
         `polvo-chat-row--${tone}`,
+        compact && "polvo-chat-row--compact",
         selected && "polvo-chat-row--selected",
         unseen && "polvo-chat-row--unseen",
         className,
@@ -89,6 +96,14 @@ export const ChatRow = forwardRef<HTMLLIElement, ChatRowProps>(function ChatRow(
         <button {...actionProps} type="button" />
       )}
       <span className="polvo-chat-row__avatar">{avatar}</span>
+      {compact ? (
+        <>
+          <span id={nameId} className="polvo-chat-row__name">
+            {name}
+          </span>
+          {time != null ? <span className="polvo-chat-row__time">{time}</span> : null}
+        </>
+      ) : (
       <span className="polvo-chat-row__text">
         <span className="polvo-chat-row__top">
           <span id={nameId} className="polvo-chat-row__name">
@@ -112,6 +127,7 @@ export const ChatRow = forwardRef<HTMLLIElement, ChatRowProps>(function ChatRow(
           )}
         </span>
       </span>
+      )}
     </li>
   );
 });

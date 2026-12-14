@@ -1,14 +1,12 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
-import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { ListBulletsIcon } from "@phosphor-icons/react/dist/csr/ListBullets";
 import { Button, ChatRow, Icon, IconButton } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useNavigate } from "react-router";
 
 import type { Thread } from "../api";
-import { chatTime } from "../lib/dates";
-import { markdownToPlain } from "../lib/plainText";
+import { chatAgo } from "../lib/dates";
 
-/** One chat in the fold: a small mark instead of a face, the chat's name, its last line. */
+/** One chat in the fold: a dot that carries its state, the chat's name, the short age of the owner's last message. */
 function FoldRow({
   thread,
   name,
@@ -21,29 +19,17 @@ function FoldRow({
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
-  const busy = thread.state === "working" || thread.state === "compacting";
   const asking = thread.state === "waiting_approval";
+  const busy = thread.state === "working" || thread.state === "compacting";
   const unread = thread.unreadCount;
-  const preview = asking
-    ? "Needs your OK"
-    : busy
-      ? "Working…"
-      : thread.lastMessage
-        ? markdownToPlain(thread.lastMessage.text)
-        : "Nothing said yet";
   return (
     <ChatRow
       className="roster-chat"
       data-testid="fold-chat"
       name={name}
-      avatar={<Icon icon={ChatCircleIcon} size={18} className="roster-chat__mark" />}
-      preview={preview}
-      {...(thread.lastMessage?.from === "owner" && !asking && !busy ? { previewPrefix: "You: " } : {})}
-      tone={asking ? "warning" : busy ? "accent" : "default"}
-      typing={busy}
-      attention={asking}
-      unread={unread}
-      time={thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
+      avatar={<span className={`roster-chat__dot roster-chat__dot--${asking ? "asking" : busy ? "busy" : unread > 0 ? "new" : "rest"}`} aria-hidden="true" />}
+      compact
+      time={chatAgo(thread.lastOwnerAt ?? thread.createdAt)}
       selected={selected}
       href={href}
       onClick={onClick}

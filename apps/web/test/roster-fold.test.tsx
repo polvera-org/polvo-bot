@@ -55,6 +55,35 @@ describe("the per-agent chats dropdown", () => {
     expect(router.state.location.pathname).toBe(`/chats/${AGENT.polLesson}`);
   });
 
+  it("chat rows are one line: title and a short age, no preview", async () => {
+    start();
+    mountApp(`/chat/${threadOf(AGENT.polLesson)}`);
+    const lesson = await agentBody(/^Lesson/);
+    const rows = await within(lesson).findAllByTestId("fold-chat");
+    for (const row of rows) {
+      expect(row).toHaveClass("polvo-chat-row--compact");
+      expect(row.querySelector(".polvo-chat-row__preview")).toBeNull();
+      // title, then one short age on the same line ("Now", "5m", "2h", "3d", or a date)
+      const name = row.querySelector(".polvo-chat-row__name")!;
+      const time = row.querySelector(".polvo-chat-row__time")!;
+      expect(time.textContent).toMatch(/^.{1,12}$/);
+      expect(name.nextElementSibling).toBe(time);
+    }
+  });
+
+  it("the agent row's second line is its chat count, with no preview or time", async () => {
+    const { seed } = start(Object.values(AGENT).map((agentId) => ({ agentId, open: true })));
+    await seed();
+    mountApp("/");
+    const zine = await agentBody(/^Zine Editor/);
+    const row = within(zine).getAllByRole("listitem")[0]!;
+    await waitFor(() => expect(row.querySelector(".polvo-chat-row__preview")).toHaveTextContent(/^\d+ chats?$/));
+    expect(row.querySelector(".polvo-chat-row__time")).toBeNull();
+    const total = (await within(zine).findAllByTestId("fold-chat")).length;
+    expect(total).toBe(6);
+    expect(row.querySelector(".polvo-chat-row__preview")).toHaveTextContent("8 chats");
+  });
+
   it("a saved closed state wins over the default, and the caret saves the toggle", async () => {
     const user = userEvent.setup();
     const { seed } = start([{ agentId: AGENT.polLesson, open: false }]);

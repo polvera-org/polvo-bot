@@ -139,6 +139,7 @@ function ThreadRow({
   selected,
   paused = false,
   others = [],
+  chats,
 }: {
   thread: Thread;
   agent: Agent | undefined;
@@ -147,11 +148,22 @@ function ThreadRow({
   paused?: boolean;
   /** The agent's other chats in the list: their state shows on its row. */
   others?: readonly Thread[];
+  /** All the agent's chats, the main one included. When given, the row's second line is this
+   *  count and nothing else (no last message, no time); its busy and unread marks stay. */
+  chats?: number;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
-  const { spoken, ...status } = agentRowStatus(thread, others, agent, paused);
+  const { spoken, ...full } = agentRowStatus(thread, others, agent, paused);
+  const status =
+    chats === undefined
+      ? full
+      : {
+          preview: chats === 1 ? "1 chat" : `${chats} chats`,
+          ...(full.typing ? { typing: true } : {}),
+          ...(full.attention ? { attention: true } : {}),
+        };
   const unread = thread.unreadCount;
   const label = [thread.title, spoken, unread > 0 ? `${unread} new` : null]
     .filter(Boolean)
@@ -173,7 +185,7 @@ function ThreadRow({
           <RoutineMark />
         )
       }
-      time={thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
+      time={chats === undefined && thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
       unread={unread}
       selected={selected}
       href={href}
@@ -209,6 +221,8 @@ function AgentGroup({
   onToggle: (open: boolean) => void;
 }) {
   const foldable = !main.agentDeleted && main.agentId != null;
+  // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
+  const chats = foldable ? Math.max(main.otherChats ?? 0, others.length) + 1 : undefined;
   const foldId = `roster-chats-${main.id}`;
   return (
     <div
@@ -222,6 +236,7 @@ function AgentGroup({
           selected={main.id === selectedId || agentSelected}
           paused={paused}
           others={others}
+          {...(chats !== undefined ? { chats } : {})}
         />
       </ul>
       {foldable ? (
