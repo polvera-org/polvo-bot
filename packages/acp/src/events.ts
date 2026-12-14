@@ -485,19 +485,25 @@ export function flushCompaction(state: EventState, req: RunRequest): HarnessEven
   return state.compacting?.done ? [closeCompaction(state, req)] : [];
 }
 
-function usageEvents({ update, state, profile, req }: MapInput): HarnessEvent[] {
+/** The older shape's counts fill an open compaction where `_meta` named none. */
+function takeLegacyCounts(c: Compacting, legacy: Omit<Compacted, "kind">): void {
+  if (!c.preFromMeta && count(legacy.preTokens) !== null) takeCounts(c, { preTokens: legacy.preTokens });
+  if (!c.postFromMeta && count(legacy.postTokens) !== null)
+    takeCounts(c, { postTokens: legacy.postTokens, postTokensEstimated: legacy.postTokensEstimated });
+}
+
+/**
+ * What a `usage_update` says about compaction, and its `context`: the counts of an open compaction
+ * (the older `_meta` shape and `used`), its close once done, or a compaction told in the update
+ * itself (older shape, crabagent without the capability), never reported twice.
+ */
+function usageCompactionEvents({ update, state, profile, req }: MapInput): HarnessEvent[] {
   const out: HarnessEvent[] = [];
   const used = count(update.used);
   const self = profile.capabilities.compaction === "self";
-  // The older shape: a compaction told in the `usage_update` itself (crabagent without the
-  // capability). Inside a `compaction_update` it only fills the counts; never reported twice.
   const legacy = self ? (profile.compaction?.(update) ?? null) : null;
   const c = self ? state.compacting : null;
-  if (c && legacy) {
-    if (!c.preFromMeta && count(legacy.preTokens) !== null) takeCounts(c, { preTokens: legacy.preTokens });
-    if (!c.postFromMeta && count(legacy.postTokens) !== null)
-      takeCounts(c, { postTokens: legacy.postTokens, postTokensEstimated: legacy.postTokensEstimated });
-  }
+  if (c && legacy) takeLegacyCounts(c, legacy);
   if (used !== null) {
     const size = count(update.size);
     out.push({ kind: "context", usedTokens: used, limitTokens: size ? size : null });
@@ -513,6 +519,12 @@ function usageEvents({ update, state, profile, req }: MapInput): HarnessEvent[] 
     out.unshift({ kind: "compacted", ...legacy });
     state.legacyReported = true;
   }
+  return out;
+}
+
+function usageEvents(i: MapInput): HarnessEvent[] {
+  const { update, profile, req } = i;
+  const out = usageCompactionEvents(i);
   const request = profile.requestUsage?.(update) ?? null;
   const input = count(request?.inputTokens);
   const output = count(request?.outputTokens);
