@@ -68,7 +68,7 @@ describe.skipIf(!reachable)("/compact: native first, the engine as the fallback"
     const off = t.kernel.events.on("session.changed", (e) => void changed.push(e.sessionId));
     const result = await compact(threadId);
     await new Promise((r) => setTimeout(r, 20));
-    off.dispose();
+    void off.dispose();
     // The chat hears of the card at once.
     expect(changed).toContain(sessionId);
     expect(result).toMatchObject({ ok: true });
