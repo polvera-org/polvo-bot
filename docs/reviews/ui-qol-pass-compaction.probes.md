@@ -243,9 +243,45 @@ with both counts) was not reached, and is covered by the unit tests only.
 Turns: 4 model requests that reached a model (`say hi`, `say ok`, the `/compact` summary, `say done`);
 the OpenRouter attempt was refused with a 401 before any.
 
+### Crabagent run 2: the success path (completed, both counts)
+
+2026-12-14, same binary (re-downloaded, SHA-256 matches `SHA256SUMS`, `crabagent 0.4.2`), same launch,
+SubQ `subq-savant-1.4` directly (OpenRouter skipped: its key was refused in run 1). Prompts: three
+long answers ("Write ~900 words explaining TCP congestion control", "... Raft consensus", "... B-tree
+splits"), `/compact`, `say done`.
+
+```text
+== 3 long prompts       usage_update used 4193, 5368, 6825 (size 128000); each prompt -> end_turn
+== /compact
+compaction_update  {compactionId: cmp_cc47..., status: "in_progress", _meta.sandcrab: {reason: "manual"}}
+usage_update       {used: 6825, size: 128000, _meta.sandcrab.usage: {in 3089, out 883, cacheRead 4096}}   <- the summary request
+usage_update       {used: 4160, size: 128000}                                                            <- no _meta
+compaction_update  {compactionId: cmp_cc47..., status: "completed",
+                    _meta.sandcrab: {reason: "manual", method: "summary", tokensBefore: 6825, tokensAfter: 4160}}
+   prompt -> {stopReason: end_turn}
+== say done             usage_update used 3741; end_turn (the session goes on)
+```
+
+Polvo's `mapUpdate` for `/compact` (purpose `compact`):
+
+```text
+context {used 6825, limit 128000}                 (the summary request's meter: no usage event)
+context {used 4160, limit 128000}
+compacted {trigger: "manual", preTokens: 6825, postTokens: 4160, postTokensEstimated: true}
+```
+
+Verdict: matches §5.7 on every point. `compact` was advertised; `in_progress`, then the `usage_update`
+with no `_meta` and `used` equal to `tokensAfter`, then `completed` with all four keys; polvo emitted
+exactly one `compacted` with both counts and no request-usage event from either mid-compaction
+`usage_update`; the prompt ended `end_turn` and the next prompt ran. As in run 1, the summary
+request's own tokens (3089 in, 883 out) are not counted as usage in a compact run. Model requests: 5
+(three long answers, the summary, `say done`). The usage of the three long prompts does not equal the
+sum of their `usage_update`s' `used`: `used` is the context size, not a running total.
+
 ## Turns spent
 
 - Codex: 4 prompts that reached the model (2 `/compact`, 2 `say hi`).
 - Antigravity: first attempt 3 prompts, all refused by the quota before any model turn; re-run 4
   prompts that reached the model (2 `/compact`, `say hi`, `say ok`).
 - Crabagent: 4 model requests on SubQ (`say hi`, `say ok`, the `/compact` summary, `say done`); the OpenRouter attempt was refused (401) before any.
+- Crabagent run 2: 5 model requests on SubQ (3 long answers, the `/compact` summary, `say done`).
