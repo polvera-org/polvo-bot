@@ -166,7 +166,7 @@ steps:
       does a rejected or failed proposal leave an agent, thread or edge. Then the three boxes of
       #177 against tests. pnpm check:changed passes on the head commit.
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   - id: H-9
     phase: document
@@ -178,4 +178,4 @@ steps:
     artifacts: ["docs/orchestration.md", "changes/177-hire-proposals.md"]
     done_when: "docs/orchestration.md describes hire proposals, the cap and what an approved agent starts with. The changelog entry exists and passes the check. A new issue 'Orchestrator suggests a Market agent instead of a new hire' is opened, linked from #177. The lane is merged into the integration branch with a merge commit."
     test: "node scripts/changelog.mjs check"
-    status: pending
+    status: done
