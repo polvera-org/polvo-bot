@@ -86,8 +86,8 @@ describe("installed cards", () => {
     const sent: { method: string; url: string; body: unknown }[] = [];
     const mock = server.fetch.bind(server);
     vi.spyOn(server, "fetch").mockImplementation((url, init) => {
-      const body = typeof init?.body === "string" ? init.body : undefined;
-      if (body) sent.push({ method: init.method ?? "GET", url, body: JSON.parse(body) as unknown });
+      if (init && typeof init.body === "string")
+        sent.push({ method: init.method ?? "GET", url, body: JSON.parse(init.body) as unknown });
       return mock(url, init);
     });
 
