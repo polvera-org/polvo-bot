@@ -148,3 +148,10 @@
     font-size: var(--polvo-text-sm);
   }
 }
+.file-head__crumb--clip {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}

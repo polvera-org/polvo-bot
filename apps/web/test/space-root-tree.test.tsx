@@ -1,6 +1,6 @@
 // The space's own root: first row, roots by name with avatars, lazy folders, arrival selection.
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,11 +64,12 @@ const names = () =>
   rows().map((r) => within(r).getByText(/./, { selector: ".polvo-tree__label" }).textContent);
 
 describe("space root tree", () => {
-  it("its first row is Polvo, open, then shared knowledge, agents by name, a former agent", async () => {
+  it("its first row is the space's name, open, then shared knowledge, agents by name, a former agent", async () => {
     mount();
     await screen.findByText("Shared knowledge");
+    await screen.findByText("polvera");
     const list = names();
-    expect(list[0]).toBe("Polvo");
+    expect(list[0]).toBe("polvera");
     expect(list[1]).toBe("Shared knowledge");
     const agents = list.slice(2, -1);
     expect(agents.length).toBeGreaterThan(0);
@@ -77,13 +78,20 @@ describe("space root tree", () => {
     expect(rows()[0]).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("draws an avatar for each agent and Polvo, none for shared", async () => {
+  it("the root is named for the space, never Polvo, and follows a switch", async () => {
+    mount();
+    expect(await screen.findByText("polvera")).toBeInTheDocument();
+    expect(screen.queryByText("Polvo")).toBeNull();
+    act(() => setActiveSpaceId(SPACE.cobu));
+    expect(await screen.findByText("COBU")).toBeInTheDocument();
+    expect(screen.queryByText("polvera")).toBeNull();
+  });
+
+  it("draws an avatar for each agent, a glyph for the space and shared", async () => {
     mount();
     await screen.findByText("Shared knowledge");
-    const [polvo, shared, firstAgent] = rows();
-    expect(
-      polvo!.querySelector(".polvo-tree__icon [data-seed], .polvo-tree__icon span"),
-    ).not.toBeNull();
+    const [space, shared, firstAgent] = rows();
+    expect(space!.querySelector(".polvo-tree__icon svg")).not.toBeNull();
     expect(firstAgent!.querySelector(".polvo-tree__icon span")).not.toBeNull();
     expect(shared!.querySelector(".polvo-tree__icon svg")).not.toBeNull();
   });
@@ -138,7 +146,7 @@ describe("space root tree", () => {
   it("bad stored JSON means nothing open", async () => {
     window.localStorage.setItem(`polvo.spaceRoot.v1.${SPACE.polvera}`, "{nope");
     mount();
-    expect(await screen.findByText("Polvo")).toBeInTheDocument();
+    expect(await screen.findByText("polvera")).toBeInTheDocument();
     expect(rows()).toHaveLength(1);
     expect(rows()[0]).toHaveAttribute("aria-expanded", "false");
   });

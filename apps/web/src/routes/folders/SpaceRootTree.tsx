@@ -1,8 +1,9 @@
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
+import { PlanetIcon } from "@phosphor-icons/react/dist/csr/Planet";
 import type { FolderEntryDto, SpaceFilesRoot, SpaceFilesTreeDto } from "@polvo/shared";
-import { AgentAvatar, Icon, TreeView, type TreeItem } from "@polvo/ui";
+import { Icon, TreeView, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -10,6 +11,7 @@ import { useLocation, useNavigate } from "react-router";
 import { SPACE_FILES_STALE_MS, getSpaceTree, useSpaceRoots } from "../../api/spaceFiles";
 import { spaceKey } from "../../api/queryClient";
 import { useActiveSpaceId } from "../../state/activeSpace";
+import { useActiveSpace } from "../../state/useActiveSpace";
 import { SpaceRootMedia, rootWords } from "./SpaceRootLabel";
 import { parseSpaceFileUrl, spaceFileUrl } from "./spaceUrls";
 
@@ -20,7 +22,7 @@ const ROOT_ID = "~root";
 const OPEN_CAP = 500;
 const storageKey = (spaceId: string) => `polvo.spaceRoot.v1.${spaceId}`;
 
-/** The open rows, from localStorage. Absent: first visit, Polvo open. Bad JSON: none open. */
+/** The open rows, from localStorage. Absent: first visit, the space row open. Bad JSON: none open. */
 function loadOpen(spaceId: string | null): Set<string> {
   if (!spaceId) return new Set([ROOT_ID]);
   try {
@@ -54,25 +56,27 @@ const fileIcon = (name: string) => (
 );
 
 interface BuildInput {
+  /** The active space's name: the label of the first row. */
+  spaceName: string;
   open: Set<string>;
   arrived: string | null;
   roots: { isPending: boolean; isError: boolean; list: SpaceFilesRoot[] };
   treeOf: Map<string, UseQueryResult<SpaceFilesTreeDto>>;
 }
 
-/** The visible rows, flattened: Polvo, then the roots, then whatever is open below them. */
-function buildItems({ open, arrived, roots, treeOf }: BuildInput): TreeItem[] {
+/** The visible rows, flattened: the space, then the roots, then whatever is open below them. */
+function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): TreeItem[] {
   const rootOpen = open.has(ROOT_ID);
   const out: TreeItem[] = [
     {
       id: ROOT_ID,
-      label: "Polvo",
+      label: spaceName,
       depth: 0,
       kind: "branch",
       expanded: rootOpen,
-      icon: <AgentAvatar seed="polvo" size="xs" animated={false} />,
+      icon: <Icon icon={PlanetIcon} className="space-root__glyph" />,
       detail: "This space",
-      title: "Polvo, this space",
+      title: `${spaceName}, this space`,
     },
   ];
   if (!rootOpen) return out;
@@ -163,6 +167,7 @@ function buildItems({ open, arrived, roots, treeOf }: BuildInput): TreeItem[] {
  */
 export function SpaceRootTree() {
   const spaceId = useActiveSpaceId();
+  const spaceName = useActiveSpace().space?.name || "This space";
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const arrived = parseSpaceFileUrl(pathname);
@@ -222,6 +227,7 @@ export function SpaceRootTree() {
   const items = useMemo(
     () =>
       buildItems({
+        spaceName,
         open,
         arrived,
         roots: { isPending: roots.isPending, isError: roots.isError, list: rootList },
@@ -229,7 +235,7 @@ export function SpaceRootTree() {
       }),
     // treeOf is rebuilt every render from `trees`
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, arrived, roots.isPending, roots.isError, rootList, trees],
+    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, trees],
   );
 
   const onToggle = (id: string) =>

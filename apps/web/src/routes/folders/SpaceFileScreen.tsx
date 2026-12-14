@@ -11,6 +11,7 @@ import { spaceKey } from "../../api/queryClient";
 import { useSpaceFile, useSpaceRoots } from "../../api/spaceFiles";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useActiveSpaceId } from "../../state/activeSpace";
+import { useActiveSpace } from "../../state/useActiveSpace";
 import { fileIconOf } from "./fileKind";
 import { CopyPathButton, FileHeader } from "./FileScreen";
 import { FileViewer, ViewerNotice, ViewerSkeleton } from "./FileViewer";
@@ -56,6 +57,7 @@ function SpaceFile({ path }: { path: string }) {
   const roots = useSpaceRoots();
   const qc = useQueryClient();
   const spaceId = useActiveSpaceId();
+  const spaceName = useActiveSpace().space?.name || "This space";
   const refresh = () =>
     void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "spaceFiles") });
 
@@ -107,7 +109,7 @@ function SpaceFile({ path }: { path: string }) {
       <>
         <FileHeader
           crumbs={[
-            { label: "Polvo" },
+            { label: spaceName, truncate: true },
             { label: read.data.root.label },
             ...parts.map((p) => ({ label: p })),
           ]}

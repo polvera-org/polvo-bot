@@ -52,7 +52,7 @@ export function FileHeader({
   meta,
   stale,
 }: {
-  crumbs: readonly { label: string; to?: string }[];
+  crumbs: readonly { label: string; to?: string; truncate?: boolean }[];
   meta?: ReactNode;
   stale?: string | null;
 }) {
@@ -63,7 +63,8 @@ export function FileHeader({
           {crumbs.map((c, i) => (
             <li
               key={`${i}:${c.label}`}
-              className="file-head__crumb"
+              className={c.truncate ? "file-head__crumb file-head__crumb--clip" : "file-head__crumb"}
+              title={c.truncate ? c.label : undefined}
               aria-current={i === crumbs.length - 1 ? "page" : undefined}
             >
               {c.to ? (

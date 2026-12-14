@@ -45,10 +45,10 @@ async function agentRoot() {
 const crumbs = () => screen.getByRole("navigation", { name: "Path" }).textContent ?? "";
 
 describe("space file screen", () => {
-  it("a shared file: Polvo, the root's name, the path; the handle is not text", async () => {
+  it("a shared file: the space's name, the root's name, the path; the handle is not text", async () => {
     open("shared/notes/glossary.md");
     expect(await screen.findByRole("heading", { name: "Glossary" })).toBeTruthy();
-    expect(crumbs()).toBe("PolvoShared knowledgenotesglossary.md");
+    expect(crumbs()).toBe("polveraShared knowledgenotesglossary.md");
     expect(document.body.textContent).not.toContain("shared/");
   });
 
