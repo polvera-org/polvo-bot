@@ -191,7 +191,7 @@ async function readFileSafe(
     }
     if (!isInside(real, w.root) || real === w.root) throw new WorkspaceError("confinement", "the path leaves the folder");
     if (hasGitSegment(path.relative(w.root, real))) throw new WorkspaceError("confinement", "invalid path");
-    const buf = Buffer.alloc(cap + 1);
+    const buf = Buffer.alloc(Math.min(cap, fst.size) + 1);
     let n = 0;
     while (n < buf.length) {
       const { bytesRead } = await fh.read(buf, n, buf.length - n, n);
