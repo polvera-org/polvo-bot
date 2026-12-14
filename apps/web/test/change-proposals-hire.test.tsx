@@ -78,7 +78,7 @@ describe("a hire proposal in the review queue", () => {
     const { u, entry, mine, server } = await open();
     await within(entry).findByRole("button", { name: "Approve" });
     const table = server.db.table<Row>("change_proposals");
-    table.update(mine().id, { payload: { ...mine().payload, name: "Other" } } as Partial<Row>);
+    table.update(mine().id, { payload: { ...mine().payload, name: "Other" } });
     await u.click(within(entry).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText(/The draft changed while you were reading it/)).toBeVisible();
     expect(mine().state).toBe("open");
@@ -106,7 +106,7 @@ describe("a hire proposal in the review queue", () => {
     const table = first.server.db.table<Row>("change_proposals");
     const row = table.all().find((r) => r.kind === "agent_hire")!;
     const evil = '<img src=x onerror="alert(1)"> [click](javascript:alert(1)) **bold**';
-    table.update(row.id, { payload: { ...row.payload, instructions: evil } } as Partial<Row>);
+    table.update(row.id, { payload: { ...row.payload, instructions: evil } });
     first.unmount();
     mountApp("/review");
     await u.click(await screen.findByRole("button", { name: /^Changes/ }));

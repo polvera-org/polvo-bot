@@ -98,7 +98,7 @@ export const routes = [
       baseHash: hireHash(payload),
       currentHash: hireHash(payload),
       updatedAt: new Date(ctx.now()).toISOString(),
-    } as Partial<Row>);
+    });
     return strip(one(ctx));
   }),
   route("POST", "/change-proposals/:id/decision", (ctx) => {
@@ -148,13 +148,13 @@ export const routes = [
         createdById: OWNER.id,
         createdAt: now,
         updatedAt: now,
-      } as AgentRow);
+      });
       ctx.db.table<Row>(CHANGE_PROPOSALS).update(row.id, {
         state: "approved",
         targetId: agent.id,
         agentName: agent.name,
         decidedAt: new Date(now).toISOString(),
-      } as Partial<Row>);
+      });
       return { proposal: strip(one(ctx)) };
     }
     if (input.decision === "approve" && row.redacted)
