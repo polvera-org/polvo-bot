@@ -903,7 +903,7 @@ In the shell or in `.env` beside `compose.yaml` (not in `polvo.env`):
 | `POLVO_INSTALL_ID` | empty | The install's id (32 hex, written by `install.sh`): the value of the label `org.polvera.polvo.install` on every container and the network. Volumes get it from `install.sh`. Empty when you run compose by hand. |
 
 Fixed in `compose.yaml`, whatever `polvo.env` says: `POLVO_DATA_DIR`, `POLVO_WEB_DIST`,
-`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_PAGES_PORT=4430`, `POLVO_VOICE_PORT=4440`, `POLVO_ISOLATION=users` (the
+`POLVO_HOST=0.0.0.0`, `POLVO_PORT=4420`, `POLVO_VOICE_PORT=4440`, `POLVO_ISOLATION=users` (the
 internal value without Sandcrab; with `compose.sandcrab.yaml`, `sandcrab` from `.env`).
 `POLVO_WORKSPACE` is set only by the entrypoint. `POLVO_ISOLATION=none`, the explicit unsafe option
 (design 14, amendment 2), exists only for the by-hand host path with `POLVO_UNSAFE_NO_ISOLATION=1`;
