@@ -524,8 +524,11 @@ function usageCompactionEvents({ update, state, profile, req }: MapInput): Harne
 
 function usageEvents(i: MapInput): HarnessEvent[] {
   const { update, profile, req } = i;
+  // A usage_update inside an open compaction (between its in_progress and the size after) is the
+  // new context size, not a model request: billing it would charge `used` as input per compaction.
+  const compacting = i.state.compacting !== null;
   const out = usageCompactionEvents(i);
-  const request = profile.requestUsage?.(update) ?? null;
+  const request = compacting ? null : (profile.requestUsage?.(update) ?? null);
   const input = count(request?.inputTokens);
   const output = count(request?.outputTokens);
   if (input !== null && output !== null)

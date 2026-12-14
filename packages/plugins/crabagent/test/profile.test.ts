@@ -575,6 +575,28 @@ describe("context", () => {
     ]);
   });
 
+  it("the frozen wire order bills no request for the mid-compaction usage_update (§5.7)", async () => {
+    const cu = (status: string, sandcrab: Record<string, unknown>) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_1", status, _meta: { sandcrab } },
+    });
+    const req = request({
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 140_000, size: 200_000 } },
+        cu("in_progress", { reason: "auto" }),
+        { update: { sessionUpdate: "usage_update", used: 21_000, size: 200_000 } },
+        cu("completed", { reason: "auto", method: "summary", tokensBefore: 150_000, tokensAfter: 21_000 }),
+        { update: { sessionUpdate: "usage_update", used: 25_000, size: 200_000 } },
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "usage" && e.mode === "delta")).toEqual([
+      { kind: "usage", inputTokens: 140_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 25_000, outputTokens: 0, mode: "delta" },
+    ]);
+    expect(events.filter((e) => e.kind === "context").map((e) => (e as { usedTokens: number }).usedTokens)).toEqual([140_000, 21_000, 25_000]);
+  });
+
   it("nothing to compact is a failed update and no error; another failure is a non-fatal error", async () => {
     expect(crabagentNothingToCompact({ _meta: { sandcrab: { reason: "manual", nothingToCompact: true } } })).toBe(true);
     expect(crabagentNothingToCompact({ _meta: { sandcrab: { reason: "manual" } } })).toBe(false);
