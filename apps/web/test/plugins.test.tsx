@@ -32,38 +32,141 @@ async function automations(server: ReturnType<typeof renderApp>["server"], space
   return ((await res.json()) as { items: { name: string; enabled: boolean }[] }).items;
 }
 
+/** The installed section's cards, in the order shown. */
+const cards = () =>
+  [...document.querySelectorAll<HTMLElement>(".plugins-installed .plugin-card")];
+const cardOf = (name: string) =>
+  cards().find((c) => c.querySelector(".plugin-card__name")?.textContent === name);
+
 describe("plugins list", () => {
-  it("shows what is on and off, with an honest mark, and no version numbers", async () => {
+  it("shows every installed plugin as a card, with an honest mark, and no version numbers", async () => {
     renderApp("/plugins", polvera);
-    const on = await screen.findByRole("region", { name: /Switched on/ });
+    const installed = await screen.findByRole("region", { name: "Installed" });
     // Research is on but has no key: it comes first and says why.
-    const rows = within(on).getAllByRole("link");
-    expect(rows[0]).toHaveTextContent("Research");
-    expect(rows[0]).toHaveTextContent("Needs attention");
-    expect(rows[0]).toHaveTextContent(/web search key/);
-    expect(rows[1]).toHaveTextContent("Claude Code");
-    expect(rows[1]).toHaveTextContent("Working");
-    const off = screen.getByRole("region", { name: /Switched off/ });
-    expect(within(off).getByRole("link", { name: /Cursor/ })).toHaveTextContent("Off");
-    expect(within(off).getByRole("link", { name: /Slack/ })).toHaveTextContent("Off");
+    const listed = within(installed)
+      .getAllByRole("article")
+      .map((a) => a.querySelector(".plugin-card__name")?.textContent);
+    expect(listed[0]).toBe("Research");
+    expect(listed).toEqual(expect.arrayContaining(["Claude Code", "Cursor", "Slack"]));
+    const research = cardOf("Research")!;
+    expect(research).toHaveTextContent("Needs attention");
+    expect(research).toHaveTextContent(/web search key/);
+    expect(cardOf("Claude Code")).toHaveTextContent("Working");
+    expect(cardOf("Cursor")).toHaveTextContent("Off");
+    expect(cardOf("Slack")).toHaveTextContent("Off");
     expect(screen.getByText(/needs attention/i, { selector: "[role=alert], div, p" })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/\b1\.0\.0\b/);
     // On the page: the settings sidebar beside it has a Marketplace row of its own.
     expect(within(screen.getByRole("main")).getByRole("link", { name: /Marketplace/ })).toBeInTheDocument();
   });
 
-  it("opens a plugin from its row", async () => {
+  it("opens a plugin from its gear", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/plugins", polvera);
-    await user.click(await screen.findByRole("link", { name: /Claude Code/ }));
+    await user.click(await screen.findByRole("link", { name: "Configure Claude Code" }));
     expect(router.state.location.pathname).toBe("/plugins/claude");
   });
 
   it("marks a lost Slack connection in COBU", async () => {
     renderApp("/plugins", cobu);
-    const row = await screen.findByRole("link", { name: /Slack/ });
-    expect(row).toHaveTextContent("Needs attention");
-    expect(row).toHaveTextContent(/lost its connection/);
+    await screen.findByRole("region", { name: "Installed" });
+    const slack = cardOf("Slack")!;
+    expect(slack).toHaveTextContent("Needs attention");
+    expect(slack).toHaveTextContent(/lost its connection/);
+  });
+});
+
+describe("installed cards", () => {
+  it("the switch patches only `enabled`, and a plugin keeps its settings when switched off and on", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins", polvera);
+    await screen.findByRole("region", { name: "Installed" });
+
+    // Every request body the page sends, so the switch's can be read: it must be { enabled } only.
+    const sent: { method: string; url: string; body: unknown }[] = [];
+    const mock = server.fetch.bind(server);
+    vi.spyOn(server, "fetch").mockImplementation((url, init) => {
+      if (init && typeof init.body === "string")
+        sent.push({ method: init.method ?? "GET", url, body: JSON.parse(init.body) as unknown });
+      return mock(url, init);
+    });
+
+    // Claude Code is on, and agents here think with it: the card's switch asks first.
+    await user.click(within(cardOf("Claude Code")!).getByRole("switch", { name: "Claude Code" }));
+    const ask = await screen.findByRole("dialog", { name: "Switch off Claude Code?" });
+    await user.click(within(ask).getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(cardOf("Claude Code")).toHaveTextContent("Off"));
+    const row = () =>
+      server.db.table<{ id: string; enabled: boolean; config: Record<string, unknown> }>(
+        "pluginStates",
+      ).get(`${SPACE.polvera}:claude`)!;
+    expect(row().enabled).toBe(false);
+    // The switch sent only `enabled`: never the config (which is kept) nor a key.
+    expect(sent.filter((r) => r.url === "/api/plugins/claude" && r.method === "PATCH").at(-1)?.body).toEqual({
+      enabled: false,
+    });
+
+    // Save a setting on its page, then come back and switch it off and on again.
+    await user.click(within(cardOf("Claude Code")!).getByRole("link", { name: "Configure Claude Code" }));
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
+    const box = await screen.findByLabelText(/Where Claude Code is installed/, {
+      selector: "input",
+    });
+    await user.clear(box);
+    await user.type(box, "/opt/claude/bin/claude");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await screen.findByRole("button", { name: /Advanced/ });
+    const saved = (await plugins(server, SPACE.polvera)).find((p) => p.id === "claude")! as unknown as {
+      state: { config: Record<string, unknown> };
+    };
+    expect(JSON.stringify(saved.state.config)).toContain("/opt/claude/bin/claude");
+
+    // On again (the card says Off now), then off and on once more: the settings stay.
+    await user.click(await screen.findByRole("switch", { name: "Claude Code" }));
+    await waitFor(() => expect(row().enabled).toBe(true));
+    await user.click(screen.getByRole("switch", { name: "Claude Code" }));
+    await user.click(await screen.findByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(row().enabled).toBe(false));
+    expect(row().config).toMatchObject({ binaryPath: "/opt/claude/bin/claude" });
+    await user.click(await screen.findByRole("switch", { name: "Claude Code" }));
+    await waitFor(() => expect(row().enabled).toBe(true));
+    expect(row().config).toMatchObject({ binaryPath: "/opt/claude/bin/claude" });
+  });
+
+  it("holds every switch while one is saving, so no answer is lost", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins", polvera);
+    await screen.findByRole("region", { name: "Installed" });
+    // Let the patch out only when the test says so.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const mock = server.fetch.bind(server);
+    vi.spyOn(server, "fetch").mockImplementation(async (url, init) => {
+      if (init?.method === "PATCH") await held;
+      return mock(url, init);
+    });
+
+    await user.click(within(cardOf("GitHub")!).getByRole("switch", { name: "GitHub" }));
+    // GitHub is saving: every other card's switch waits too, so a second click cannot drop
+    // the first one's answer (its toast or Undo).
+    await waitFor(() =>
+      expect(within(cardOf("Voice calls")!).getByRole("switch", { name: "Voice calls" })).toBeDisabled(),
+    );
+    release();
+    await waitFor(() =>
+      expect(within(cardOf("Voice calls")!).getByRole("switch", { name: "Voice calls" })).toBeEnabled(),
+    );
+  });
+
+  it("switching off something agents rely on asks first, and keeps the settings when confirmed", async () => {
+    const user = userEvent.setup();
+    renderApp("/plugins", polvera);
+    await screen.findByRole("region", { name: "Installed" });
+    await user.click(within(cardOf("Research")!).getByRole("switch", { name: "Research" }));
+    const dialog = await screen.findByRole("dialog", { name: "Switch off Research?" });
+    expect(dialog).toHaveTextContent("Morning research digest");
+    await user.click(within(dialog).getByRole("button", { name: "Switch off" }));
+    await waitFor(() => expect(cardOf("Research")).toHaveTextContent("Off"));
   });
 });
 
@@ -462,22 +565,26 @@ describe("switching", () => {
 describe("plugins in direction A", () => {
   const faces = (el: ParentNode) => el.querySelectorAll(".polvo-agent-avatar, .polvo-character");
 
-  it("lists only the plugins the app has, each as an icon on its row, with no face", async () => {
+  it("shows only the plugins the app has, each as a card with an icon, a mark, a gear and a switch, and no face", async () => {
     const { server } = renderApp("/plugins", polvera);
-    await screen.findByRole("region", { name: /Switched on/ });
+    await screen.findByRole("region", { name: "Installed" });
     const have = (
       (await (
         await server.fetch("/api/plugins", { headers: { "x-space-id": SPACE.polvera } })
       ).json()) as { items: { id: string; name: string }[] }
     ).items;
-    const rows = [...document.querySelectorAll<HTMLAnchorElement>("a[href^='/plugins/']")];
-    expect(rows.map((a) => a.getAttribute("href")).sort()).toEqual(
-      have.map((p) => `/plugins/${p.id}`).sort(),
-    );
-    for (const row of rows) {
-      expect(row.querySelector(".polvo-nav-row__icon svg")).not.toBeNull();
-      // the state is said in words next to the name
-      expect(row.querySelector(".polvo-nav-row__label .polvo-badge")).not.toBeNull();
+    expect(cards().map((c) => c.querySelector("article")?.id ?? c.id)).toHaveLength(have.length);
+    for (const p of have) {
+      const card = cardOf(p.name);
+      expect(card, p.name).toBeDefined();
+      expect(card!.querySelector(".plugin-card__icon svg")).not.toBeNull();
+      // the state is said in words, beside the name
+      expect(card!.querySelector(".plugin-card__line .polvo-badge")).not.toBeNull();
+      expect(within(card!).getByRole("link", { name: `Configure ${p.name}` })).toHaveAttribute(
+        "href",
+        `/plugins/${p.id}`,
+      );
+      expect(within(card!).getByRole("switch", { name: p.name })).toBeInTheDocument();
     }
     // the screen itself (the app's own bar and roster aside) draws no character
     const page = document.querySelector(".plugins-page") as HTMLElement;
@@ -734,14 +841,14 @@ describe("Log in with your Claude account (the mock plays the workspace containe
 describe("Codex and Antigravity: a sign-in the server keeps (the mock plays the workspace container)", () => {
   it("both are on the list, switched off until the owner switches them on", async () => {
     renderApp("/plugins", polvera);
-    const off = await screen.findByRole("region", { name: /Switched off/ });
+    await screen.findByRole("region", { name: "Installed" });
     for (const name of ["Codex", "Antigravity", "Cursor", "pi"]) {
-      const row = within(off).getByRole("link", { name: new RegExp(name) });
-      expect(row).toHaveTextContent("Off");
-      expect(row.querySelector(".polvo-nav-row__icon svg")).not.toBeNull();
+      const card = cardOf(name)!;
+      expect(card).toHaveTextContent("Off");
+      expect(card.querySelector(".plugin-card__icon svg")).not.toBeNull();
+      expect(within(card).getByRole("switch", { name })).not.toBeChecked();
     }
-    const on = screen.getByRole("region", { name: /Switched on/ });
-    expect(within(on).getByRole("link", { name: /Claude Code/ })).toBeInTheDocument();
+    expect(within(cardOf("Claude Code")!).getByRole("switch", { name: "Claude Code" })).toBeChecked();
   });
 
   it("Codex: shows the link and a one-time code to copy, takes nothing back, then says signed in and signs out", async () => {
@@ -838,8 +945,10 @@ describe("Codex and Antigravity: a sign-in the server keeps (the mock plays the 
 describe("crabagent", () => {
   it("is on the list, switched off, and its page says a key is always pay per use", async () => {
     renderApp("/plugins", polvera);
-    const off = await screen.findByRole("region", { name: /Switched off/ });
-    expect(within(off).getByRole("link", { name: /crabagent/ })).toHaveTextContent("Off");
+    await screen.findByRole("region", { name: "Installed" });
+    const card = cardOf("crabagent")!;
+    expect(card).toHaveTextContent("Off");
+    expect(within(card).getByRole("switch", { name: "crabagent" })).not.toBeChecked();
 
     mountApp("/plugins/crabagent");
     await screen.findByRole("heading", { level: 1, name: /crabagent/ });

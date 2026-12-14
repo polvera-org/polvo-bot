@@ -130,6 +130,35 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
     expect(plugin(await web.updatePlugin("research", { secrets: { openrouterKey: "" } })).state.secretsSet).toEqual([]);
   });
 
+  it("switching a plugin off and on again keeps its settings and saved keys", async () => {
+    // What the card's switch sends: `{ enabled }` and nothing else.
+    await web.updatePlugin("research", { enabled: true });
+    const secret = "sk-or-test-KEPT-ACROSS-SWITCH-456";
+    await m.c.patch<unknown>("/api/plugins/research", {
+      config: { thoroughness: "deep" },
+      secrets: { openrouterKey: secret },
+    });
+    const saved = await byId("research");
+    expect(saved.state.config).toMatchObject({ thoroughness: "deep" });
+    expect(saved.state.secretsSet).toEqual(["openrouterKey"]);
+
+    expect(plugin(await web.updatePlugin("research", { enabled: false })).state.enabled).toBe(false);
+    const off = await byId("research");
+    // Off is the one thing that changed: the settings and the key are still there.
+    expect(off.state.config).toMatchObject({ thoroughness: "deep" });
+    expect(off.state.secretsSet).toEqual(["openrouterKey"]);
+
+    expect(plugin(await web.updatePlugin("research", { enabled: true })).state.enabled).toBe(true);
+    const back = await byId("research");
+    expect(back.state.config).toMatchObject({ thoroughness: "deep" });
+    expect(back.state.secretsSet).toEqual(["openrouterKey"]);
+    // What the key was saved for is still the plugin's, never the value.
+    expect(JSON.stringify(back)).not.toContain(secret);
+    // Leave it as it shipped.
+    await m.c.patch<unknown>("/api/plugins/research", { secrets: { openrouterKey: "" } });
+    await web.updatePlugin("research", { enabled: false });
+  });
+
   it("switching Research on brings its entries into the marketplace, with the routine installed switched off", async () => {
     const on = plugin(await web.updatePlugin("research", { enabled: true }));
     expect(on.contributes.tools.length).toBeGreaterThan(0);
