@@ -6,7 +6,7 @@ import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:
 import os from "node:os";
 import path from "node:path";
 
-import { createWorkspace, setWorkspaceArchived } from "@polvo/db";
+import { addMember, createWorkspace, setWorkspaceArchived, setWorkspaceStatus } from "@polvo/db";
 import {
   folderDiskFileSchema,
   folderDiskTreeSchema,
@@ -37,6 +37,7 @@ describe.skipIf(!reachable)("folder disk", () => {
   let source: string;
   let origin: string;
   let id: string;
+  let userId: string;
   const call = (url: string, o: { space?: string; cookie?: string } = {}) =>
     w.call("GET", url, { cookie: "cookie" in o ? o.cookie! : cookie, space: o.space ?? space });
   const q = (p: string) => encodeURIComponent(p);
@@ -53,6 +54,7 @@ describe.skipIf(!reachable)("folder disk", () => {
     const s = await w.setup();
     cookie = s.cookie;
     space = s.spaceId;
+    userId = s.userId;
     source = w.gitRepo();
     origin = `${source}-origin.git`;
     mkdirSync(path.join(source, "docs"), { recursive: true });
@@ -255,5 +257,49 @@ describe.skipIf(!reachable)("folder disk", () => {
       expect(r.body).not.toContain(repo);
     }
     expect((await call(`/api/workspaces/${moving.id}/disk/raw?path=a.png`)).statusCode).toBe(409);
+  });
+
+  it("a member cannot add a folder from this computer; the owner can", async () => {
+    const dir = path.join(os.tmpdir(), `member-dir-${Date.now()}`);
+    mkdirSync(dir, { recursive: true });
+    await addMember({ spaceId: space, userId, role: "member" });
+    try {
+      const r = await w.call("POST", "/api/workspaces", {
+        cookie,
+        space,
+        body: { name: "Member path", source: { kind: "path", path: dir } },
+      });
+      expect(r.statusCode).toBe(403);
+      const listed = (await w.call("GET", "/api/workspaces", { cookie, space })).json() as { items: { name: string }[] };
+      expect(listed.items.map((x) => x.name)).not.toContain("Member path");
+    } finally {
+      await addMember({ spaceId: space, userId, role: "owner" });
+    }
+    const ok = await w.call("POST", "/api/workspaces", {
+      cookie,
+      space,
+      body: { name: "Owner path", source: { kind: "path", path: dir } },
+    });
+    expect(ok.statusCode).toBe(201);
+  });
+
+  it("a folder that is not ready is never read from disk", async () => {
+    const dir = path.join(os.tmpdir(), `plain-dir-${Date.now()}`);
+    mkdirSync(path.join(dir, "private"), { recursive: true });
+    writeFileSync(path.join(dir, "private", "notes.txt"), "plain notes\n");
+    const row = await createWorkspace(await w.spaceRef(space), {
+      name: "Not ready",
+      sourceKind: "path",
+      sourcePath: dir,
+      baseBranch: "main",
+    });
+    await setWorkspaceStatus(await w.spaceRef(space), row.id, "error");
+    for (const k of ["tree?path=private", "file?path=private/notes.txt", "raw?path=private/notes.txt"]) {
+      const r = await call(`/api/workspaces/${row.id}/disk/${k}`);
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toMatchObject({ error: { details: { reason: "not_on_disk" } } });
+      expect(r.body).not.toContain("plain notes");
+    }
+    expect(folderSourceSchema.parse((await call(`/api/workspaces/${row.id}/source`)).json()).source).toBe("copy");
   });
 });

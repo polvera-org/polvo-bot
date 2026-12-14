@@ -12,6 +12,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
 import { useGithubRepos } from "../api/github";
+import { useActiveSpace } from "../state/useActiveSpace";
 import { errorMessage, useCreateWorkspace, type Workspace } from "../api";
 import "../routes/settings/settings.css";
 import { AdvancedDisclosure } from "./Disclosure";
@@ -54,7 +55,10 @@ export function AddFolderSheet({
 }) {
   const create = useCreateWorkspace();
   const { toast } = useToast();
-  const [mode, setMode] = useState<Mode>("empty");
+  // Folders on this computer are the owner's to add; a member can only copy from GitHub.
+  const canUsePath = useActiveSpace().space?.role !== "member";
+  const [pickedMode, setMode] = useState<Mode>("empty");
+  const mode: Mode = canUsePath ? pickedMode : "github";
   const [repo, setRepo] = useState("");
   const repos = useGithubRepos(open && mode === "github");
   const [name, setName] = useState("");
@@ -138,11 +142,15 @@ export function AddFolderSheet({
                 aria-label="Where does the work live?"
                 value={mode}
                 onValueChange={(v) => setMode(v === "folder" || v === "github" ? v : "empty")}
-                options={[
-                  { value: "empty", label: "A new empty folder" },
-                  { value: "folder", label: "A folder I have" },
-                  { value: "github", label: "From GitHub" },
-                ]}
+                options={
+                  canUsePath
+                    ? [
+                        { value: "empty", label: "A new empty folder" },
+                        { value: "folder", label: "A folder I have" },
+                        { value: "github", label: "From GitHub" },
+                      ]
+                    : [{ value: "github", label: "From GitHub" }]
+                }
               />
             </FormField>
             {mode === "github" ? (

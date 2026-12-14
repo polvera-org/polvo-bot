@@ -8,12 +8,14 @@ import { describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../src/api/queryClient";
 import { AddFolderSheet } from "../src/components/AddFolderSheet";
 import { SPACE } from "../src/mock/fixtures/ids";
+import { T, type SpaceRow } from "../src/mock/types";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { startMockServer } from "./helpers";
 import { MemoryRouter } from "react-router";
 
-function open(onAdded = vi.fn()) {
+function open(onAdded = vi.fn(), role: "owner" | "member" = "owner") {
   const server = startMockServer();
+  server.db.table<SpaceRow>(T.spaces).update(SPACE.polvera, { role });
   setActiveSpaceId(SPACE.polvera);
   const onClose = vi.fn();
   const client = createQueryClient();
@@ -76,5 +78,18 @@ describe("AddFolderSheet", () => {
       "href",
       "/settings/github",
     );
+  });
+
+  it("offers a member only GitHub, and the mock declines a path for them", async () => {
+    const { server } = open(vi.fn(), "member");
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "A folder I have" })).toBeNull());
+    expect(screen.queryByRole("radio", { name: "A new empty folder" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "From GitHub" })).toBeChecked();
+    const res = await server.fetch("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ name: "x", source: { kind: "path", path: "~/x" } }),
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+    });
+    expect(res.status).toBe(403);
   });
 });

@@ -102,6 +102,7 @@ type Reach = { ok: true; root: string } | { ok: false; reason: string };
 
 async function reach(c: SessionActionsCtx, w: Workspace, o: FolderDiskOpts): Promise<Reach> {
   if (w.sourceKind !== "path") return { ok: false, reason: COPY_CLONE };
+  if (w.status !== "ready") return { ok: false, reason: COPY_UNREACHABLE };
   const p = o.sourcePath ?? w.sourcePath;
   if (!p) return { ok: false, reason: COPY_UNREACHABLE };
   try {
