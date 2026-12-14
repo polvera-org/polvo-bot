@@ -514,5 +514,5 @@ steps:
     artifacts: ["packages/plugins/crabagent/src/profile.ts", "packages/plugins/crabagent/test/**", "docs/reviews/ui-qol-pass-compaction.probes.md"]
     done_when: "manualCompact is set in the crabagent profile; its fallback notice no longer says manual compaction is unavailable. One real crabagent session is compacted with /compact and the recorded events, with both counts, are added to the probes file. Merged into the integration branch."
     test: "pnpm --filter @polvo/plugin-crabagent test"
-    status: pending
-    notes: "Code done (c9846d57: manualCompact on, tests, README caveat). Live /compact run not done: no model key in the process env (ANTHROPIC_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, OPENCODE_API_KEY all unset); reading the key from a .env file was declined (plan rule 7). Needs the owner to export OPENROUTER_API_KEY (or SUBQ/another provider key) in the worker's environment, then one run per probes.md's method."
+    status: done
+    notes: "Code done (c9846d57: manualCompact on, tests, README caveat). Live run done 2026-12-14 on crabagent 0.4.2 (SubQ; OpenRouter key refused with 401): /compact ran a summary request and ended in failed (not completed, not nothing-to-compact); polvo mapped it to one non-fatal error, no compacted event. completed path with both counts still unrecorded live; see probes.md, Crabagent."

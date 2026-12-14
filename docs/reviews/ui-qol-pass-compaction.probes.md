@@ -162,8 +162,90 @@ profile is back on `compaction: "engine"`, `manualCompact: false`, `compactionDr
 Seen on the way: a quota refusal arrives as ordinary agent text with `stopReason: "end_turn"`, so
 polvo would show it as the agent's reply. Not changed here.
 
+## Crabagent: compaction attempted, failed (a real summary request, then `failed`)
+
+2026-12-14, darwin arm64. Binary: `sandcrab-0.4.2-aarch64-apple-darwin.tar.gz` from the v0.4.2 release;
+its SHA-256 (`510e296a...27c02`) matches the release's `SHA256SUMS` (the pin in `pin.ts` covers only
+the Linux archives); `crabagent --version` printed `crabagent 0.4.2`. Started the way the plugin does
+on a dev Mac, `crabagent acp --host-sandbox`, with the profile's environment (`CRABAGENT_PROVIDER`,
+`_MODEL`, `_SESSIONS_DIR`, `_ACP_MODE=ask`, `_ALLOWED_ROOTS`, `SANDCRAB_AGENT_HOST_OWNED=skills`), an
+empty temp cwd, an empty temp HOME, no MCP server, every permission request answered `cancelled`.
+`initialize` sent `clientCapabilities.session.compaction: {}`.
+
+Provider: OpenRouter first (`anthropic/claude-haiku-5.5`, the cheapest listed): the very first prompt
+came back `401 authentication_error` ("did not accept the key from $OPENROUTER_API_KEY"), before any
+model turn. Re-run on SubQ (`openai-compatible` client, `https://api.subq.ai/v1`, model
+`subq-savant-1.4`, key in `OPENAI_API_KEY`, as the profile does for `subq`). The key never appeared in
+the trace; `Authorization` is not in the ACP stream.
+
+`initialize` answered `agentCapabilities._meta.sandcrab = {compactionUpdates: true, hostOwned: ["isolation","skills"]}`.
+
+Raw trace (text chunks and thought chunks shortened, ids shortened):
+
+```text
+== say hi
+available_commands_update  [{name: "compact", description: "Compact the conversation to free context window"}]
+agent_message_chunk x10    "Hi! ..."
+usage_update               {used: 2806, size: 128000, _meta.sandcrab.usage: {in 2793, out 13}}
+   prompt -> {stopReason: end_turn}
+== say ok
+agent_thought_chunk x10, agent_message_chunk "ok"
+usage_update               {used: 2824, size: 128000, _meta.sandcrab.usage: {in 2811, out 13}}
+== /compact
+compaction_update          {compactionId: cmp_5f75..., status: "in_progress", _meta.sandcrab: {reason: "manual"}}
+usage_update               {used: 2824, size: 128000, _meta.sandcrab.usage: {in 3294, out 451}}   <- the summary request
+compaction_update          {compactionId: cmp_5f75..., status: "failed", _meta.sandcrab: {reason: "manual"},
+                            error: "compaction failed, the conversation is unchanged: the summarised conversation
+                            exceeds the limit; the remaining conversation does not fit"}
+agent_message_chunk        "compaction failed, the conversation is unchanged: ..."
+   prompt -> {stopReason: end_turn}
+== say done                (the session goes on)
+agent_message_chunk "done"
+usage_update               {used: 2822, size: 128000, _meta.sandcrab.usage: {in 2819, out 3}}
+   prompt -> {stopReason: end_turn}
+```
+
+Polvo's `mapUpdate` (built `@polvo/acp`, the real `crabagentProfile`, one run state per prompt,
+`purpose: "compact"` for `/compact`, `flushCompaction` at the turn end):
+
+```text
+== say hi      context {used 2806, limit 128000}; usage {in 2793, out 13, delta}
+== say ok      context {used 2824, limit 128000}; usage {in 2811, out 13, delta}
+== /compact    context {used 2824, limit 128000}          (the summary request's usage_update: meter only, no usage event)
+               error {fatal: false, "crabagent could not compact the conversation (failed: compaction failed,
+                      the conversation is unchanged: ... the remaining conversation does not fit). It goes on as it was."}
+== say done    context {used 2822, limit 128000}; usage {in 2819, out 3, delta}
+```
+
+Case observed: **the compaction failed**, which is neither a completed compaction nor
+nothing-to-compact. The engine did not judge a two-turn conversation too short: it asked the model for
+a summary (the one request with 3294 input and 451 output tokens), then refused the result and dropped
+nothing. So this run records no `completed`, no `tokensBefore`/`tokensAfter`, and no `compacted`
+event; those two counts are still untested live.
+
+Against the contract (§5.7):
+
+- `compact` is in `available_commands_update` after `session/new`: yes.
+- `in_progress` first, one terminal update with the same id, `_meta.sandcrab.reason`: yes.
+- `/compact` answered `end_turn`, and the session goes on: yes.
+- Failed path: `failed` with `error`, then one `agent_message_chunk`: yes. `nothingToCompact` absent: correct, it was not that case.
+- Polvo: no `compacted` event; one non-fatal `error` notice ("It goes on as it was"); no request-usage event from the mid-compaction `usage_update`: yes.
+- Not as the contract words it: "a failed compaction sends no `usage_update`". One arrived, but it is the
+  summary request's own ordinary meter (`used` unchanged at 2824, usage in `_meta.sandcrab.usage`), not a
+  compaction report, and polvo treats it right (meter only). The summary request's 3294 + 451 tokens are
+  therefore not counted as usage in a compact run. Not changed here.
+- Seen, for Sandcrab: a 2.8K-token conversation in a 128K window fails with "the summarised conversation
+  exceeds the limit" instead of reporting nothing to compact. Not a polvo mismatch; not investigated further.
+
+The completed path (`usage_update` without `_meta`, then `completed` with all four keys, one `compacted`
+with both counts) was not reached, and is covered by the unit tests only.
+
+Turns: 4 model requests that reached a model (`say hi`, `say ok`, the `/compact` summary, `say done`);
+the OpenRouter attempt was refused with a 401 before any.
+
 ## Turns spent
 
 - Codex: 4 prompts that reached the model (2 `/compact`, 2 `say hi`).
 - Antigravity: first attempt 3 prompts, all refused by the quota before any model turn; re-run 4
   prompts that reached the model (2 `/compact`, `say hi`, `say ok`).
+- Crabagent: 4 model requests on SubQ (`say hi`, `say ok`, the `/compact` summary, `say done`); the OpenRouter attempt was refused (401) before any.
