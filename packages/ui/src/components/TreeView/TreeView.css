@@ -2,13 +2,108 @@
   .polvo-tree {
     margin: 0;
     padding: 0;
-    list-style: none;
     font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
     color: var(--polvo-text);
   }
   .polvo-tree__empty {
     margin: 0;
     padding: var(--polvo-space-2);
     color: var(--polvo-text-muted);
+  }
+  .polvo-tree__row {
+    display: flex;
+    align-items: center;
+    gap: var(--polvo-space-2);
+    min-height: 32px;
+    padding-block: var(--polvo-space-1);
+    padding-inline-end: var(--polvo-space-3);
+    /* indent = depth * 12px */
+    padding-inline-start: calc(var(--polvo-space-2) + var(--polvo-tree-depth, 0) * 12px);
+    color: var(--polvo-text);
+    background-color: transparent;
+    cursor: pointer;
+    user-select: none;
+  }
+  /* channels as in NavRow: selected = fill, hover/active = overlay on top, so they compose */
+  .polvo-tree__row--selected {
+    background-color: var(--polvo-selected-bg);
+  }
+  .polvo-tree__row:hover {
+    background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+  }
+  .polvo-tree__row:active {
+    background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
+  }
+  .polvo-tree__row:focus-visible {
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: -2px;
+  }
+  .polvo-tree__row--disabled {
+    color: var(--polvo-text-subtle);
+    cursor: not-allowed;
+  }
+  .polvo-tree__row--disabled:hover,
+  .polvo-tree__row--disabled:active {
+    background-image: none;
+  }
+
+  .polvo-tree__caret {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--polvo-text-subtle);
+    transition: transform 120ms ease;
+  }
+  .polvo-tree__caret > svg {
+    width: 12px;
+    height: 12px;
+  }
+  .polvo-tree__caret--open {
+    transform: rotate(90deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-tree__caret {
+      transition: none;
+    }
+  }
+  .polvo-tree__icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    color: inherit;
+  }
+  .polvo-tree__icon > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .polvo-tree__label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: var(--polvo-leading-tight);
+  }
+  .polvo-tree__detail {
+    flex: none;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--polvo-text-muted);
+    font-variant-numeric: var(--polvo-numeric);
+  }
+  .polvo-tree__row--disabled .polvo-tree__detail {
+    color: var(--polvo-text-subtle);
+  }
+  .polvo-tree__trailing {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
   }
 }
