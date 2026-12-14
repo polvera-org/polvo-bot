@@ -24,6 +24,10 @@ const READ_MAX_BYTES = 16 * 1024 * 1024;
 
 const STATUS_TTL_MS = 3000;
 const STATUS_CACHE_MAX = 64;
+/** A refresh is honoured at most this often per folder; sooner, the last status answers. */
+const REFRESH_MIN_MS = 1000;
+/** `git status` runs at once, across all folders. */
+const STATUS_CONCURRENCY = 3;
 
 export type FolderGitStatusDto = DiskGitStatus | "ignored";
 export type FolderGitSummaryDto = DiskGitSummary;
@@ -116,17 +120,50 @@ async function reach(c: SessionActionsCtx, w: Workspace, o: FolderDiskOpts): Pro
 /** git status of the folder, cached for 3 s per folder. A git that cannot run reads as no git. */
 async function gitOf(c: SessionActionsCtx, w: Workspace, root: string, refresh: boolean): Promise<Cached> {
   const hit = statusCache.get(w.id);
-  if (!refresh && hit && hit.root === root && Date.now() - hit.at < STATUS_TTL_MS) return hit;
-  let git: DiskGitResult | null = null;
-  try {
-    git = await c.workspaces.gitStatus({ root });
-  } catch {
-    // ignore: a git that cannot run reads as no git; its message may name the folder's path.
-    git = null;
+  if (hit && hit.root === root) {
+    const age = Date.now() - hit.at;
+    if (age < (refresh ? REFRESH_MIN_MS : STATUS_TTL_MS)) return hit;
   }
-  const fresh = { at: Date.now(), root, git };
-  remember(w.id, fresh);
-  return fresh;
+  // One status per folder at a time: callers that arrive meanwhile share it.
+  const key = `${w.id}\0${root}`;
+  const running = inflight.get(key);
+  if (running) return running;
+  const p = (async (): Promise<Cached> => {
+    await slot();
+    let git: DiskGitResult | null = null;
+    try {
+      git = await c.workspaces.gitStatus({ root });
+    } catch {
+      // ignore: a git that cannot run reads as no git; its message may name the folder's path.
+      git = null;
+    } finally {
+      release();
+    }
+    const fresh = { at: Date.now(), root, git };
+    remember(w.id, fresh);
+    return fresh;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+const inflight = new Map<string, Promise<Cached>>();
+let active = 0;
+const waiting: Array<() => void> = [];
+
+/** Waits for one of the global status slots. */
+function slot(): Promise<void> {
+  if (active < STATUS_CONCURRENCY) {
+    active++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => waiting.push(resolve));
+}
+
+function release(): void {
+  const next = waiting.shift();
+  if (next) next();
+  else active--;
 }
 
 /** Whether the folder is the owner's disk or polvo's copy, and its git state when on disk. */
@@ -212,12 +249,18 @@ export async function diskTree(
         .catch(() => new Set<string>() /* ignore: no ignore marks beats a failed listing */)
     : new Set<string>();
 
-  const entries: FolderDiskEntryDto[] = listing.entries.map((e) => {
-    let changesInside = 0;
-    if (e.kind === "folder") {
-      const under = `${e.path}/`;
-      for (const p of byPath.keys()) if (p.startsWith(under)) changesInside++;
+  // One pass over the changed paths: how many sit under each folder of this level.
+  const inside = new Map<string, number>();
+  if (byPath.size > 0)
+    for (const p of byPath.keys()) {
+      if (!p.startsWith(prefix)) continue;
+      const rest = p.slice(prefix.length);
+      const cut = rest.indexOf("/");
+      if (cut > 0) inside.set(rest.slice(0, cut), (inside.get(rest.slice(0, cut)) ?? 0) + 1);
     }
+
+  const entries: FolderDiskEntryDto[] = listing.entries.map((e) => {
+    const changesInside = e.kind === "folder" ? (inside.get(e.name) ?? 0) : 0;
     const own = byPath.get(e.path) ?? null;
     return {
       name: e.name,

@@ -151,7 +151,29 @@ describe.skipIf(!reachable)("folder disk", () => {
     expect(first.git!.untracked).toBe(0);
     put(src, { "late.txt": "x" });
     expect((await t.engine.sessions.folderSource(t.space, ws.id, at(ws))).git!.untracked).toBe(0);
+    // Right after a status a refresh is not run again; a little later it is.
+    expect((await t.engine.sessions.folderSource(t.space, ws.id, { ...at(ws), refresh: true })).git!.untracked).toBe(0);
+    await new Promise((r) => setTimeout(r, 1100));
     expect((await t.engine.sessions.folderSource(t.space, ws.id, { ...at(ws), refresh: true })).git!.untracked).toBe(1);
+  });
+
+  it("many refreshes at once share one status", async () => {
+    const ws = await t.workspace();
+    const all = await Promise.all(
+      Array.from({ length: 20 }, () => t.engine.sessions.folderSource(t.space, ws.id, { ...at(ws), refresh: true })),
+    );
+    expect(new Set(all.map((s) => s.checkedAt)).size).toBe(1);
+  });
+
+  it("changesInside counts every change below each folder of the level", async () => {
+    const ws = await t.workspace();
+    const src = ws.sourcePath!;
+    put(src, { "a/x.txt": "1", "a/b/y.txt": "2", "a/b/c/z.txt": "3", "d/w.txt": "4", "top.txt": "5" });
+    const root = await t.engine.sessions.diskTree(t.space, ws.id, "", { ...at(ws), refresh: true });
+    const by = Object.fromEntries(root.entries.map((e) => [e.name, e.changesInside]));
+    expect(by).toMatchObject({ a: 3, d: 1, "top.txt": 0 });
+    const a = await t.engine.sessions.diskTree(t.space, ws.id, "a", at(ws));
+    expect(Object.fromEntries(a.entries.map((e) => [e.name, e.changesInside]))).toMatchObject({ b: 2, "x.txt": 0 });
   });
 
   it("another space gets not_found on every call", async () => {
