@@ -136,7 +136,7 @@ steps:
       reject, edit and send back. Light and dark at 1280 and 390. Tests: edit then save calls the
       route; approve after an edit sends the new hash; reject removes the card.
     test: "pnpm --filter @polvo/web exec vitest run test/change-proposals-hire.test.tsx && pnpm web:screenshot /review --widths 1280,390"
-    status: pending
+    status: done
 
   - id: H-7
     phase: implement
