@@ -32,6 +32,7 @@ import { accountRoutes } from "./modules/account/account.routes.js";
 import { agentMemoryRoutes } from "./modules/agents/agent-memory.routes.js";
 import { agentProfileRoutes } from "./modules/agents/agent-profile.routes.js";
 import { agentRoutes } from "./modules/agents/agents.routes.js";
+import { spaceFilesRoutes } from "./modules/agents/space-files.routes.js";
 import { automationRoutes } from "./modules/automations/automations.routes.js";
 import { callsRoutes } from "./modules/calls/calls.routes.js";
 import type { CallReaperTimings } from "./modules/calls/live-calls.js";
@@ -204,6 +205,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   agentRoutes(z, ctx);
   agentProfileRoutes(z, ctx);
   agentMemoryRoutes(z, ctx);
+  spaceFilesRoutes(z, ctx);
   skillRoutes(z, ctx);
   teamRoutes(z, ctx);
   officeRoutes(z, ctx);
