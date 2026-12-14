@@ -15,10 +15,12 @@
 
   .polvo-table__header-cell {
     padding: var(--polvo-space-2) var(--polvo-space-3);
-    font-size: var(--polvo-text-xs);
-    font-weight: var(--polvo-weight-medium);
-    text-transform: none;
-    color: var(--polvo-text-muted);
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
+    letter-spacing: var(--polvo-tracking-label);
+    text-transform: uppercase;
+    color: var(--polvo-text-subtle);
     text-align: left;
     white-space: nowrap;
     background: transparent;

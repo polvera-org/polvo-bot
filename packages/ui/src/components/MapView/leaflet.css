@@ -13,7 +13,7 @@
     border-radius: inherit;
   }
   .polvo-map .leaflet-container:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
 
@@ -50,8 +50,8 @@
   }
   /* focusable while movable: arrow keys nudge it */
   .polvo-map .polvo-map__marker:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
     border-radius: var(--polvo-radius-sm);
   }
 
@@ -82,7 +82,7 @@
   .polvo-map .leaflet-bar a:focus-visible {
     position: relative;
     z-index: 1;
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   .polvo-map .leaflet-bar a.leaflet-disabled,
@@ -104,8 +104,8 @@
     color: var(--polvo-map-attribution-link);
   }
   .polvo-map .leaflet-control-attribution a:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
     border-radius: var(--polvo-radius-sm);
   }
 

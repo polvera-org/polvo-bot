@@ -33,7 +33,7 @@
     position: absolute;
     inset: 0;
     background-color: var(--polvo-field-bg);
-    border: 1.5px solid var(--polvo-border-strong);
+    border: var(--polvo-control-border) solid var(--polvo-border-strong);
     border-radius: var(--polvo-radius-sm);
     pointer-events: none;
     transition:
@@ -99,8 +99,8 @@
     opacity: 1;
   }
   .polvo-checkbox__input:focus-visible + .polvo-checkbox__box {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 
   .polvo-checkbox--invalid .polvo-checkbox__box {
@@ -124,7 +124,7 @@
   }
 
   .polvo-checkbox--disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
   }
 
   /* touch: the invisible native input grows to a 44px hit target around the 20px box */

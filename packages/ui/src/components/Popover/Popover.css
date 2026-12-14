@@ -21,8 +21,8 @@
     animation: polvo-popover-in var(--polvo-duration-base) var(--polvo-ease-out);
   }
   .polvo-popover:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-popover[data-placement^="top"] {
     animation-name: polvo-popover-in-up;

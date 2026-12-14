@@ -306,7 +306,10 @@
 .call-card__title {
   margin: 0;
   font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-semibold);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
   overflow-wrap: anywhere;
 }
 .call-card__body {
@@ -355,8 +358,8 @@
   min-height: 6rem;
 }
 .call-transcript__scroll:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .call-transcript__empty {
   margin: 0;
@@ -380,7 +383,8 @@
 }
 .call-line__who {
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);

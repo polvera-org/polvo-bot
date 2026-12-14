@@ -19,8 +19,8 @@
   margin: 0;
   padding: 0 var(--polvo-space-4);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -75,16 +75,18 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .agent-tile:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
 .agent-tile__name {
   max-width: 100%;
   margin-top: var(--polvo-space-1);
   font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .agent-tile__job {
   max-width: 100%;
@@ -104,7 +106,8 @@
 .agent-tile__state,
 .agent-hero__state {
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
 }
@@ -136,10 +139,12 @@
   margin: 0;
   max-width: 26rem;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-bold);
-  line-height: 1.3;
   color: var(--polvo-text);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .agent-hero__actions {
   display: flex;
@@ -201,7 +206,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .agent-person:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
 
@@ -243,7 +248,7 @@
 /* Close to its limit: it will stop and ask, so the bar turns to "your turn". */
 .agent-spend__fill--near {
   background-color: var(--polvo-lime);
-  box-shadow: inset 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: inset 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 .agent-spend__warn {
   margin: 0;

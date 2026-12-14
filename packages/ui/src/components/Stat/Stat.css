@@ -13,7 +13,7 @@
     color: var(--polvo-text);
     background-color: transparent;
     border: none;
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
     transition:
       background-image var(--polvo-duration-fast) var(--polvo-ease-standard),
       background-color var(--polvo-duration-fast) var(--polvo-ease-standard);
@@ -29,7 +29,8 @@
   }
   .polvo-stat__label {
     font-family: var(--polvo-font-mono);
-    font-size: var(--polvo-text-xs);
+    font-size: var(--polvo-text-label);
+    font-weight: var(--polvo-label-weight);
     letter-spacing: var(--polvo-tracking-label);
     text-transform: uppercase;
     color: var(--polvo-text-subtle);
@@ -41,9 +42,10 @@
     max-width: 100%;
     overflow-wrap: anywhere;
     font-size: var(--polvo-stat-value-size, var(--polvo-text-xl));
-    font-weight: var(--polvo-weight-heavy);
-    line-height: var(--polvo-leading-tight);
-    letter-spacing: var(--polvo-tracking-tight);
+    font-family: var(--polvo-font-heading);
+    font-weight: var(--polvo-heading-weight);
+    line-height: var(--polvo-heading-leading-sm);
+    letter-spacing: var(--polvo-heading-tracking-sm);
     color: var(--_tone);
   }
   /* the value's color wins over a Money child's own in/out color */
@@ -70,7 +72,7 @@
     background-color: var(--polvo-selected-bg);
   }
   .polvo-stat--interactive:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 }

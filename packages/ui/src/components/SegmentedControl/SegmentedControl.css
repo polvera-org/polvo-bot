@@ -7,7 +7,7 @@
     height: var(--_h);
     padding: 3px;
     background: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-pill);
+    border-radius: var(--polvo-radius-button);
   }
   .polvo-segmented--md {
     --_h: var(--polvo-control-h-sm);
@@ -30,7 +30,7 @@
     color: var(--polvo-text-muted);
     background-color: transparent;
     border: none;
-    border-radius: var(--polvo-radius-pill);
+    border-radius: var(--polvo-radius-sm);
     cursor: pointer;
     transition:
       color var(--polvo-duration-fast) var(--polvo-ease-standard),
@@ -53,11 +53,11 @@
     color: inherit;
   }
   .polvo-segmented__option:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-segmented__option:disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 

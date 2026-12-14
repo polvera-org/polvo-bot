@@ -5,7 +5,7 @@
     min-height: var(--polvo-control-h-md);
     padding: calc(var(--polvo-space-2) + 1px) calc(var(--polvo-space-3) + 2px);
     font: inherit;
-    font-size: var(--polvo-text-sm);
+    font-size: var(--polvo-text-md);
     line-height: var(--polvo-leading-normal);
     color: var(--polvo-text);
     background: var(--polvo-field-bg);
@@ -27,10 +27,11 @@
   /* focus declared after hover at equal specificity: focus border always wins */
   .polvo-textarea:focus {
     border-color: var(--polvo-accent);
-    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-textarea:disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 
@@ -60,7 +61,7 @@
     border-color: var(--polvo-danger);
   }
   .polvo-textarea.polvo-textarea--invalid:focus {
-    box-shadow: 0 0 0 3px var(--polvo-danger-subtle);
+    outline-color: var(--polvo-danger);
   }
 
   @media (max-width: 767px) {

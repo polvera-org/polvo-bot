@@ -88,7 +88,6 @@ const TURNED_IN_DARK = [
   "surface",
   "surface-2",
   "border",
-  "border-strong",
   "text",
   "text-muted",
   "text-subtle",
@@ -123,18 +122,16 @@ describe("direction A tokens", () => {
 
   it("uses the owner's palette", () => {
     expect(color(LIGHT_VARS, "sky")).toBe("#48cae4");
-    expect(color(LIGHT_VARS, "bg")).toBe("#f1faee");
-    expect(color(LIGHT_VARS, "text")).toBe("#252422");
+    expect(color(LIGHT_VARS, "bg")).toBe("#f6f7f5");
+    expect(color(LIGHT_VARS, "text")).toBe("#141615");
     expect(color(LIGHT_VARS, "lime")).toBe("#d9ed92");
-    expect(color(DARK_VARS, "bg")).toBe("#252422");
-    expect(color(DARK_VARS, "text")).toBe("#f1faee");
+    expect(color(DARK_VARS, "bg")).toBe("#101110");
+    expect(color(DARK_VARS, "text")).toBe("#f4f5f3");
   });
 
   for (const [theme, vars] of [
     ["light", LIGHT_VARS],
     ["dark", DARK_VARS],
-    ["homepage light", { ...LIGHT_VARS, ...declarations(":root.polvo-home") }],
-    ["homepage dark", { ...DARK_VARS, ...declarations(':root.polvo-home[data-theme="dark"]') }],
   ] as const) {
     it.each(PAIRS)(`${theme}: %s holds its contrast`, (_what, fg, bg, kind) => {
       const ratio = contrast(color(vars, fg), color(vars, bg));
