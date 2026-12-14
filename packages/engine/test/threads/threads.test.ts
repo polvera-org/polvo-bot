@@ -11,6 +11,7 @@ import {
   createAutomation,
   getSession,
   getThread,
+  listSessionMessages,
   listThreadSegments,
   pageThread,
   spaceSpendSince,
@@ -69,7 +70,11 @@ describe.skipIf(!reachable)("threads and segments", () => {
   const segments = (id: string) => listThreadSegments(t.space, id);
   const texts = async (id: string, includeCleared = false) =>
     (await pageThread(t.space, id, { includeCleared })).items
-      .filter((i) => i.kind === "message")
+      // A compaction card is a silent system message the transcript shows as a divider (#554).
+      .filter(
+        (i) =>
+          i.kind === "message" && (i.message.card as { kind?: unknown } | null)?.kind !== "compaction",
+      )
       .map((i) => (i.kind === "message" ? i.message.text : ""));
   const typesOf = (events: RunEvent[]) => events.map((e) => e.type).filter((x) => x !== "usage");
 
@@ -459,9 +464,21 @@ describe.skipIf(!reachable)("threads and segments", () => {
     expect(s1).toMatchObject({
       segmentIndex: 1,
       startedReason: "compact",
-      summary: NOTE,
+      // The note, then the host's own account of the folder (#554).
+      summary: expect.stringContaining(`${NOTE}\n\nWorkspace state, read by Polvo`),
       harness: "plain",
       workspaceId: ws.id,
+    });
+    expect(s1!.summary).toContain("wip.md");
+    // The card says the engine compacted, automatically, and why: never silent (#498).
+    const card = (await listSessionMessages(t.space, s1!.id)).find(
+      (m) => (m.card as { kind?: unknown } | null)?.kind === "compaction",
+    );
+    expect(card?.card).toMatchObject({
+      path: "engine",
+      trigger: "auto",
+      summarySource: "harness",
+      fallbackNotice: "Compacted by Polvo instead of the harness (Plain does not support native compaction).",
     });
     // The summary run asked the old conversation, read-only, with no tools.
     const summaryCall = plain.calls.find((c) => c.req.purpose === "summary")!;
@@ -484,7 +501,7 @@ describe.skipIf(!reachable)("threads and segments", () => {
       segmentIndex: 1,
       reason: "compact",
       previousSessionId: s0!.id,
-      summary: NOTE,
+      summary: s1!.summary,
     });
     // No message lost, none hidden, in the order they were sent.
     expect(await texts(ref.threadId)).toEqual(["small", "fill it", "are you still there?"]);
@@ -524,7 +541,11 @@ describe.skipIf(!reachable)("threads and segments", () => {
     if (!result.ok) throw new Error(`refused: ${result.reason}`);
     expect(result.carried).toBe(true);
     const [, s1] = await segments(ref.threadId);
-    expect(s1).toMatchObject({ startedReason: "compact", summary: NOTE, harness: "plain" });
+    expect(s1).toMatchObject({
+      startedReason: "compact",
+      summary: expect.stringContaining(`${NOTE}\n\nWorkspace state, read by Polvo`),
+      harness: "plain",
+    });
     expect(existsSync(path.join(first.req.workdir, "wip.md"))).toBe(true);
 
     plain.script(fakeScripts.reply("carried on"));

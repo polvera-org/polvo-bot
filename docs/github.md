@@ -722,6 +722,32 @@ after you resume it. You do not need to push a new commit. A review held back by
 says so on the pull request, once a day ([Daily limits](#daily-limits)), and the Review page counts it:
 "N pull requests wait on today's review limit for their repo".
 
+**Fixes that pass by themselves.** A fix of a review's findings (or a base sync) skipped because
+the branch was busy is tried again on the next poll after the wait ends: Polvo asks GitHub again
+whether an agent pushed in the last 10 minutes or a run is still going, never trusting the
+reason it stored, and starts the fix once the branch is free. The pull request's "Waiting"
+comment is edited to say the wait is over. A fix skipped because the day's fixes were used is
+tried again on the first poll after the next midnight (in the space's time zone), and the
+comment on the pull request says so. Each skip is retried once, and only for the commit it was
+skipped on: a new commit has its own review and fix. A retry that finds the branch busy again is
+skipped again and waits for the next window. The retry starts the fix as a `ci_resumed` run, so
+an automation that does not list the `ci_resumed` event (the default Auto review lists it) does
+not retry; add the event to its trigger. Answers you give are checked the same way when they are
+confirmed: nothing stored from an earlier wait holds them back.
+
+**Merged and closed pull requests.** A pull request that GitHub shows as merged or closed leaves
+the Review page at the next poll of its repository, whatever its loop was waiting on; its runs
+stay in Recent activity. Rows left open by an earlier version (a pull request seen again after
+the poll closed it, or one recorded under another letter case of the repository name) are
+closed once, on each repository's first poll after the upgrade; that poll reads the list of
+open pull requests in full instead of asking GitHub whether it changed. A repository no
+automation watches is not swept.
+
+**Needs your decision.** When a review stops on a finding only a person can decide and nothing
+asks you about it, the pull request has an entry titled "Needs your decision" on the Review page,
+with the finding, **Try again** and **Dismiss**, and it counts in your waiting badge. Decide it on
+the pull request, then press **Try again** so Polvo reviews and fixes from there.
+
 ## It is all automations
 
 The switches are a friendly view of three ready-made automations the plugin brings:

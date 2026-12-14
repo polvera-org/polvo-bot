@@ -18,7 +18,7 @@ export interface WorkspaceBranches {
 }
 
 /** A git folder that is ready, or the refusal the client reads (not_found, not_git, not_ready). */
-async function gitFolder(space: SpaceRef, workspaceId: string): Promise<Workspace> {
+export async function gitFolder(space: SpaceRef, workspaceId: string): Promise<Workspace> {
   const workspace = await getWorkspace(space, workspaceId);
   if (!workspace || workspace.archivedAt)
     throw new EngineError("not_found", "That workspace does not exist.");

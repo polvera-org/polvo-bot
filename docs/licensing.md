@@ -154,8 +154,8 @@ licence, or that it is removed.
 
 ## The Polvo character
 
-The octopus is drawn by code in `packages/ui` (`PolvoCharacter`), which is under the AGPL like the
-rest. [docs/assets/polvo.svg](assets/polvo.svg) is one frame of it.
+The character engine in `packages/character` draws the silhouettes in the
+[README animation](assets/polvo.svg). Both are under the AGPL.
 
 ## 3D assets
 

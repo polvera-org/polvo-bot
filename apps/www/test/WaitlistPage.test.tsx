@@ -1,8 +1,9 @@
 // The waitlist page: the steps a visitor walks, what each one saves, and the thanks at the end.
+import { SILHOUETTE_COLORS, SILHOUETTE_SHAPES, silhouetteColor } from "@polvo/ui";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { LEGAL, WAITLIST } from "../src/content";
+import { HERO, LEGAL, PRICING, WAITLIST } from "../src/content";
 import { WaitlistPage } from "../src/page/WaitlistPage";
 import { FormsError, type SaveStep, type StepPayload } from "../src/waitlist/client";
 import { FORM } from "../src/waitlist/form";
@@ -47,33 +48,47 @@ function joinWith(email: string) {
 }
 
 describe("waitlist page", () => {
-  it("draws Ori and the team in the silhouette style, and the gallery only with ?characters", () => {
+  it("draws Polvo in the silhouette style, and the gallery only with ?characters", () => {
     const { save } = server();
     const { unmount } = render(<WaitlistPage save={save} />);
-    const team = screen.getByRole("img", { name: WAITLIST.team });
-    for (const mate of team.querySelectorAll(".wl-intro__mate")) {
-      expect(mate.querySelector("svg.polvo-silhouette")).not.toBeNull();
-    }
+    const polvo = screen.getByRole("img", { name: WAITLIST.polvo });
+    expect(polvo.querySelector("svg.polvo-silhouette")).not.toBeNull();
     expect(screen.queryByRole("heading", { name: WAITLIST.gallery.heading })).toBeNull();
     unmount();
     window.history.pushState({}, "", "/waitlist?characters");
     try {
       render(<WaitlistPage save={save} />);
-      expect(screen.getByRole("heading", { level: 2, name: WAITLIST.gallery.heading })).toBeInTheDocument();
-      expect(document.querySelectorAll(".wl-gallery__matrix .polvo-agent-avatar")).toHaveLength(16 * 12);
+      expect(
+        screen.getByRole("heading", { level: 2, name: WAITLIST.gallery.heading }),
+      ).toBeInTheDocument();
+      expect(
+        document.querySelector('#shape-brain .polvo-agent-character svg[data-shape="brain"]'),
+      ).toBeInTheDocument();
+      const cells = document.querySelectorAll(".wl-gallery__matrix svg");
+      expect(
+        Array.from(cells, (svg) => [
+          svg.getAttribute("data-shape"),
+          svg.querySelector('[data-part="shape"]')?.getAttribute("style"),
+        ]),
+      ).toEqual(
+        SILHOUETTE_SHAPES.flatMap((shape) =>
+          SILHOUETTE_COLORS.map((color) => [shape, `fill:${silhouetteColor(color)}`]),
+        ),
+      );
     } finally {
       window.history.pushState({}, "", "/");
     }
   });
 
-  it("opens with Polvo, the team, two lines and the first question", () => {
+  it("carries the homepage headline into the first question", () => {
     const { save } = server();
     render(<WaitlistPage save={save} />);
-    expect(screen.getByRole("heading", { level: 1, name: WAITLIST.heading })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: HERO.heading.join(" ") }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("img", { name: WAITLIST.polvo })).toBeInTheDocument();
-    const team = screen.getByRole("img", { name: WAITLIST.team });
-    expect(team.querySelectorAll(".wl-intro__mate")).toHaveLength(4);
-    for (const line of WAITLIST.pitch) expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.getByText(WAITLIST.pitch)).toBeVisible();
+    expect(screen.queryByText(WAITLIST.plan)).toBeNull();
     const email = screen.getByLabelText(label("email"));
     expect(email).toHaveAttribute("type", "email");
     expect(email).toHaveAttribute("autocomplete", "email");
@@ -93,6 +108,21 @@ describe("waitlist page", () => {
     );
   });
 
+  it("shows the founding offer for pricing visitors and keeps their referral", async () => {
+    window.history.pushState({}, "", "/waitlist?from=pricing");
+    try {
+      const { save, calls } = server();
+      render(<WaitlistPage save={save} />);
+      expect(screen.getByRole("link", { name: WAITLIST.plan })).toHaveTextContent(PRICING.price);
+      expect(screen.getByText(PRICING.notice)).toBeVisible();
+      joinWith("you@example.com");
+      await atStep(2);
+      expect(calls[0]?.payload.hidden.cta_section).toBe("pricing");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("holds step 1 until the email is real, and saves nothing before that", async () => {
     const { save } = server();
     render(<WaitlistPage save={save} />);
@@ -103,7 +133,11 @@ describe("waitlist page", () => {
   });
 
   it("walks all six steps, saving each to the same submission", async () => {
-    window.history.replaceState(null, "", "/waitlist?utm_source=hn&utm_medium=social&ref=friend&from=hero");
+    window.history.replaceState(
+      null,
+      "",
+      "/waitlist?utm_source=hn&utm_medium=social&ref=friend&from=hero",
+    );
     const { save, calls } = server();
     render(<WaitlistPage save={save} random={() => 0.5} />);
 
@@ -156,7 +190,7 @@ describe("waitlist page", () => {
 
     fireEvent.click(screen.getByLabelText(/I accept the/));
     fireEvent.click(screen.getByRole("button", { name: WAITLIST.finish }));
-    expect(await screen.findByText(WAITLIST.doneHeading)).toBeInTheDocument();
+    expect(await screen.findByText(WAITLIST.doneHeading)).toHaveFocus();
     expect(screen.getByText(WAITLIST.doneText("you@example.com"))).toBeInTheDocument();
     expect(calls[5]).toMatchObject({
       token: "tok-1",
@@ -219,9 +253,10 @@ describe("waitlist page", () => {
     expect(screen.getByLabelText(label("email"))).toHaveValue("you@example.com");
     fireEvent.click(screen.getByRole("button", { name: WAITLIST.continue }));
     await atStep(2);
-    expect(
-      screen.getByRole("button", { name: option("role", "agency") }),
-    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: option("role", "agency") })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     expect(calls.at(-1)).toMatchObject({ token: "tok-1", payload: { step: 1 } });
   });
 

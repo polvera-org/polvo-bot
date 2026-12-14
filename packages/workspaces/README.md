@@ -141,6 +141,68 @@ the harness user): after a host commit its entries carry no stat data and `read-
 every such file changed. Like `read-tree -u`, the refresh may run a clean filter the agent
 configured in its own `.git/config`, as the harness user only.
 
+### Folder trees (`tree.ts`)
+
+Read-only, for the Folders tab: a folder's files at one commit of its host-owned mirror, read with
+git plumbing only. No path of the owner's folder or of a checkout is opened.
+
+| Function | What it does |
+| --- | --- |
+| `listTree({ mirrorPath, rev, path, max? })` | Entries of directory `path` (`""` is the root) at `rev` (a full sha or a branch name): `{ sha, path, entries, total, truncated }`. Each entry is `{ name, path, kind: "folder" \| "file" \| "link" \| "submodule", bytes, sensitive }`; `bytes` is for files and links only; `sensitive` is `isHidden(path)`. Folders first, then by name in code-point order; at most `max` (default 500, `TREE_LIST_MAX_ENTRIES`), `total` counts all. Throws `notfound`, or `refused` with message `not_a_folder`. |
+| `readBlob({ mirrorPath, rev, path, maxBytes, sniffBytes? })` | One file at `rev`: `{ kind, bytes, sha, data? }`. `kind`: `link`, `submodule`, `hidden` (sensitive path) and `too_large` (over `maxBytes`) are answered from the tree listing and the blob is never read. Otherwise `data` holds the bytes and `kind` is `binary` when a NUL is in the first `sniffBytes` (default 8 KiB), else `text`; the caller sniffs an image from a `binary`. Throws `notfound`, or `refused` with message `not_a_file`. |
+
+Safety notes:
+
+- `rev` is a 40 or 64 hex sha or a branch name that passes `isBranchName` (never option-like); it
+  is resolved once to a commit sha (`refs/heads/<branch>` for a name), and every later read uses
+  that sha. Anything else is `confinement`.
+- A path is parsed by one function in `tree.ts`: at most 4096 characters, no NUL, backslash,
+  leading `/` or `-`, and no empty, `.` or `..` segment (so no trailing `/` either), else
+  `confinement`. Dot-names are tracked repository content and are allowed. The path only ever
+  reaches git as `<sha>:<path>`.
+- The mirror goes through `mirrorOf` (a real directory inside the data directory, never a link)
+  and git through `hostGit` (hardened env). Symlinks and submodules are tree entries that are
+  never followed or read, and a path that passes through one is `notfound`.
+- Size is known from the listing before any read; a blob is read by the object id the listing
+  gave, with git's output capped at size + 1. Sensitive paths are listed and never read.
+
+### Folders on disk (`disk-tree.ts`, `disk-git.ts`)
+
+Read-only, for the Folders tab: the owner's own folder as it is on disk, with its git state. Nothing
+is written there and nothing is fetched. `root` is always what `diskRoot` returned.
+
+| Function | What it does |
+| --- | --- |
+| `diskRoot(sourcePath)` | `realpath` of an existing, readable directory that is not `/` (a link to a real directory resolves). Else `notfound` or `confinement`. |
+| `listDisk({ root, path, max? })` | Entries of directory `path` (`""` is the root): `{ path, entries, total, truncated }`, entry `{ name, path, kind: "folder" \| "file" \| "link" \| "other", bytes, sensitive }`. Folders first, then code-point order, at most `max` (default 500, `DISK_LIST_MAX_ENTRIES`). `.git` is never listed. Throws `notfound`, `refused` (`not_a_folder`, `link`, `other_device`). |
+| `readDisk({ root, path, maxBytes, sniffBytes? })` | One file: `{ kind, bytes, data? }`. `link`, `other` (FIFO, socket, device), `hidden` (sensitive, `.env*` included) and `too_large` are answered without reading (a file that grows is cut at `maxBytes + 1`). Else `binary` (a NUL in the first 8 KiB) or `text`. Throws `notfound`, `refused` (`not_a_file`, `changed`, `link`, `other_device`). |
+| `openDiskImage({ root, path, maxBytes })` | As `readDisk`, answering `{ kind: "image", mime, bytes, data }` by magic bytes (PNG, JPEG, GIF, WebP; never SVG), else `not_image` or the kinds above. |
+| `gitStatus({ root })` | `{ summary, byPath, partial }` or null (not a repository): `summary` is `{ branch (null: detached), head (null: no commit), upstream, ahead, behind (null without upstream), changed, untracked, conflicted, partial }`; `byPath` maps a changed path to `modified`, `added`, `deleted`, `untracked` or `conflicted` (a rename counts as `modified` at its new path). Ahead/behind are as of the owner's last fetch. |
+| `checkIgnored({ root, paths })` | The subset of `paths` the folder's ignore rules ignore (tracked files are not). |
+| `headBlob({ root, path, maxBytes })` | A file as `HEAD` has it (a deleted file's last version): `{ kind: "text" \| "binary" \| "too_large" \| "hidden" \| "submodule", bytes, data? }`, or null (no commit, no such blob, not a repository). |
+
+Safety notes:
+
+- A path is parsed by one function (`parseDiskPath`, the rules of `tree.ts`) and walked segment by
+  segment with `lstat`: a link segment is refused, so is a segment on another device (no crossing
+  mounts), and `.git` is refused at any depth. A link at the end is listed as `link`, never followed.
+- A file is opened `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`; the handle's `fstat` must be a regular file
+  with the `lstat`'s dev and ino (a swap between check and open is `refused("changed")`), the real
+  path must still be inside the root, and at most cap + 1 bytes are read. The open's `O_NOFOLLOW`
+  covers the last segment only; a directory swapped for a link after the walk is caught by the
+  containment check, not by the open (a residual window an owner-run attacker would need to win).
+- Sensitive paths (`isHidden`) are listed and never opened; FIFOs, sockets and devices are listed as
+  `other` and never opened.
+- git runs through `hostGit` only (hardened env: no config, hooks, fsmonitor, pager or prompt), with
+  `<root>/.git` as git dir and `<root>` as work tree, so it never finds a repository upward, plus
+  `--no-optional-locks` (status does not refresh the index), `core.untrackedCache=false` and
+  `safe.directory=<root>`. A `.git` that is a file or a link (a linked worktree) answers null.
+- The argv is fixed and no path is ever an argv element: `check-ignore -z --stdin` and `cat-file
+  --batch-check` / `--batch` read names from stdin. `status` is capped at 8 MiB and 10 s
+  (`partial: true`, the statuses so far are kept).
+- Residual, git's own behaviour: a clean filter the owner put in that repository's `.git/config` may
+  run during `status`. A symlink in `HEAD` reads as its target text.
+
 ### Memory (6.4) and attachments (6.7)
 
 | Function | What it does |

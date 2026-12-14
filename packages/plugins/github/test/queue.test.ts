@@ -5,7 +5,7 @@
 // show as "answered, not started" and fire again once the cap resets.
 import { randomUUID } from "node:crypto";
 
-import { getGhPr, getGhRun, insertGhRun, listGhQuestions, saveGhChecks, saveGhIdentity, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
+import { getGhPr, getGhRepo, getGhRun, insertGhRun, listGhQuestions, listOpenGhPrsAll, saveGhChecks, saveGhIdentity, seeGhPr, setGhPrCi, takeGhQuota, updateGhQuestion, type GhNewRun, type GhRun } from "@polvo/db/github";
 import type { ManagedWorkspaceService, NodeResult, NodeRunContext, NodeType, TriggerContext } from "@polvo/kernel";
 import { createMemoryLogger } from "@polvo/kernel/testing";
 import {
@@ -15,10 +15,11 @@ import {
   type GithubPullRequestPayload,
   type GithubPullRequestTriggerConfig,
 } from "@polvo/shared";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createControl } from "../src/control.js";
 import { questionMarker } from "../src/markdown.js";
+import { answerInApp } from "../src/questions.js";
 import { buildNodes } from "../src/nodes.js";
 import { githubQueue } from "../src/queue.js";
 import { sayReady } from "../src/ready.js";
@@ -441,6 +442,135 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     expect((await queue()).filter((i) => i.kind === "answered")).toEqual([]);
   });
 
+  // ── #542: the two symptoms (R-1 of ui-qol-pass-review-retry) ────────────────────────────────
+  // Causes: docs/reviews/ui-qol-pass-review-retry.causes.md.
+
+  /** The head commit `h` as an agent pushed it with the token's account, a minute ago (#456). */
+  const byAgent = (h: string) => {
+    const c = w.gh.state.repos[REPO]!.commits.find((x) => x.sha === h)!;
+    Object.assign(c, { authorId: BOT.id, committerId: BOT.id, message: "Fix by an agent", committedAt: new Date(w.clock.now.getTime() - 60_000).toISOString() });
+  };
+  /** PR #1 as `gh_prs` has it, in the shape the poll and a review record it with. */
+  const seenRow = async (fullName = REPO) => {
+    const r = (await getGhPr(w.space, REPO, 1))!;
+    return { fullName, number: r.number, headSha: r.headSha, headRef: r.headRef, baseRef: r.baseRef, fromFork: r.fromFork, draft: r.draft, title: r.title, url: r.url, authorLogin: r.authorLogin, labels: r.labels };
+  };
+  const merge = () => w.gh.pull(REPO, { number: 1, sha: prHead(), state: "closed", merged: true });
+
+  /**
+   * A review (or "Try again") that read PR #1 as open, and, before it recorded it as seen, the poll
+   * read the list with the PR closed (`how`) and closed the row: the race of #545. The review then
+   * writes the row open again. Three more polls follow, as the list does not change any more.
+   */
+  async function raced(how: { merged: boolean }) {
+    await setup({ own: false });
+    const t = trigger();
+    await t.poll();
+    const real = globalThis.fetch;
+    let racing = false;
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const res = await real(input, init);
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (!racing && (init?.method ?? "GET") === "GET" && url.pathname === `/repos/${REPO}/pulls/1`) {
+        racing = true;
+        w.gh.pull(REPO, { number: 1, sha: prHead(), state: "closed", merged: how.merged });
+        later(60_000);
+        await t.poll();
+        expect(await all()).toEqual([]); // the poll closed it
+      }
+      return res;
+    });
+    try {
+      await review(sha("a"), v2([minor()]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(racing).toBe(true);
+    expect((await getGhPr(w.space, REPO, 1))?.closedAt).toBeNull(); // the review wrote it open again
+    expect((await getGhRepo(w.space, REPO))?.etag).toBeNull(); // and forgot the list's ETag
+    for (let i = 0; i < 3; i++) {
+      later(5 * 60_000);
+      await t.poll();
+    }
+    expect((await getGhPr(w.space, REPO, 1))?.closedAt).not.toBeNull();
+    expect(await all()).toEqual([]);
+    expect((await getGhRepo(w.space, REPO))?.lastPollOutcome).toBe("not_modified"); // read in full once, then 304 again
+  }
+
+  it("#545: a merged PR recorded as seen again after the poll closed it closes again on the next poll", () => raced({ merged: true }));
+
+  it("#545: a PR closed without merging, recorded as seen again after the poll closed it, closes again too", () => raced({ merged: false }));
+
+  it("#545: a PR recorded under another letter case of its repo is the same row, and the poll closes it", async () => {
+    await setup({ own: false });
+    const t = trigger();
+    await t.poll();
+    await review(sha("a"), v2([minor()]));
+    // A review asked for "ACME/app" (a tool, the owner) records the PR under that name (review.ts
+    // `seenOf(req.repo, pull)`); `gh_prs` is keyed case-sensitively, `listGhRuns` reads either case.
+    await seeGhPr(w.space, await seenRow(REPO.toUpperCase()), w.clock.now);
+    expect((await listOpenGhPrsAll(w.space)).filter((p) => p.number === 1)).toHaveLength(1); // not a second row
+    merge();
+    later(60_000);
+    await t.poll();
+    expect(await all()).toEqual([]);
+  });
+
+  it("#541 (not reproduced): an answer given in Polvo hours after the push window fires on the next tick and starts the fix", async () => {
+    await setup({ own: false });
+    checks();
+    byAgent(sha("a"));
+    const t = trigger();
+    await t.poll();
+    const first = await review(sha("a"), v2([minor(), ask()]));
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    later(3 * 60 * 60_000);
+    const [q] = await questions();
+    expect(await answerInApp(w.scope, q!.id, { choice: "Postgres" })).toMatchObject({ ok: true });
+    await t.poll();
+    later(4 * 60_000);
+    await t.poll();
+    expect(t.answered()).toHaveLength(1);
+    const p = t.answered()[0]!.payload;
+    expect(await fixAll(ctx({ reviewId: p.reviewId, findings: "answered", headSha: p.headSha, questionIds: p.questionIds }, p))).toMatchObject({ output: { state: "fixed" } });
+  });
+
+  it("#541: answered questions on a branch free again for hours do not show the busy reason stored at the skip", async () => {
+    await setup({ own: false });
+    checks();
+    byAgent(sha("a"));
+    const first = await review(sha("a"), v2([minor(), ask()]));
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    later(3 * 60 * 60_000);
+    const [q] = await questions();
+    await answerInApp(w.scope, q!.id, { choice: "Postgres" });
+    // The card is anchored on the review's findings fix (`newestFix`, queue.ts ~212-216), not on a
+    // fix of these answers, and repeats that row's stored reason.
+    const card = (await queue()).find((i) => i.kind === "answered");
+    expect(card?.message ?? "").not.toContain("in the last 10 minutes");
+    expect(card).toMatchObject({ kind: "answered", message: "The answers start on the next check." });
+    // The loop card does not show the busy skip as a stop either.
+    expect((await all()).find((i) => i.kind === "loop")?.loop?.lastStop ?? null).toBeNull();
+  });
+
+  it("#542: a busy skip newer than the answer, and a fix of answers skipped as busy, still show their reason on the answered card", async () => {
+    await setup({ own: false });
+    checks();
+    byAgent(sha("a"));
+    const t = trigger();
+    await t.poll();
+    const first = await review(sha("a"), v2([minor(), ask()]));
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    later(3 * 60 * 60_000);
+    const [q] = await questions();
+    await answerInApp(w.scope, q!.id, { choice: "Postgres" });
+    // The branch is busy again, and a fix of the findings is skipped after the answer: that reason holds.
+    byAgent(sha("a"));
+    later(1000);
+    expect(await fixAll(ctx({ reviewId: first.id }))).toMatchObject({ output: { state: "skipped", reason: "stale_head" } });
+    expect((await queue()).find((i) => i.kind === "answered")?.message).toContain("in the last 10 minutes");
+  });
+
   // ── Dismissed by the owner (#153) ──────────────────────────────────────────────────────────
 
   /** The owner dismisses the entry whose id is a run's, through the control the API route calls. */
@@ -594,5 +724,39 @@ describe.skipIf(!available)("the Review page's GitHub entries (github-autofix §
     await dismiss(refused.id);
     expect(await all()).toEqual([]);
     expect((await questions())[0]).toMatchObject({ state: "answered" });
+  });
+
+  // ── A finding that needs a person (#542) ───────────────────────────────────────────────────
+
+  /** The standard rubric asks no thread: a needs-a-person finding stops the review as `escalated`. */
+  const v1 = (findings: unknown[]) => v2(findings).replace('"version":2', '"version":1');
+  const stoppedOnPerson = () => {
+    const { question: _q, options: _o, recommended: _r, ...v1Finding } = ask();
+    return review(sha("a"), v1([v1Finding]), { rubric: "standard" });
+  };
+
+  it("#542: a review that stopped on a finding for a person is its own entry, not the loop's \"nothing to do\"", async () => {
+    await setup({ own: false });
+    const stop = await stoppedOnPerson();
+    expect(stop).toMatchObject({ state: "escalated", reason: "needs_human" });
+    const [entry, ...rest] = await all();
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({ kind: "needs_person", id: stop.id, message: expect.stringContaining("1 finding needs a person"), findings: ["Where sessions live"] });
+  });
+
+  it("#542: the needs-a-person entry goes with a fix after it, and a dismiss leaves no loop in its place", async () => {
+    await setup({ own: false });
+    const stop = await stoppedOnPerson();
+    expect((await all()).map((i) => i.kind)).toEqual(["needs_person"]);
+    expect(await dismiss(stop.id)).toBe(true);
+    expect(await all()).toEqual([]);
+    expect(await getGhRun(w.space, stop.id)).toMatchObject({ state: "escalated", dismissedAt: w.clock.now });
+  });
+
+  it("#542: a fix run after the stop takes the needs-a-person entry off", async () => {
+    await setup({ own: false });
+    await stoppedOnPerson();
+    await row(1, { kind: "fix", state: "running" });
+    expect((await all()).map((i) => i.kind)).not.toContain("needs_person");
   });
 });

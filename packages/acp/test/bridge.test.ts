@@ -192,6 +192,7 @@ describe("answerPermission", () => {
 
   const refusing: [string, Partial<RunRequest>][] = [
     ["a summary run", { purpose: "summary" }],
+    ["a compact run", { purpose: "compact" }],
     // The engine's guarded ask on an agent that cannot run read-only.
     ["a summary run with edit permission", { purpose: "summary", permission: "edit", autonomy: true }],
     ["an untrusted run", { profile: "untrusted" }],
@@ -634,6 +635,7 @@ describe("unasked", () => {
     const user = { runAs: { uid: 1500, gid: 1500 } };
     expect(unasked(req(user), o, TEST_PROFILE)).toBe(true);
     expect(unasked(req({ ...user, purpose: "summary" }), o, TEST_PROFILE)).toBe(false);
+    expect(unasked(req({ ...user, purpose: "compact" }), o, TEST_PROFILE)).toBe(false);
     expect(unasked(req({ ...user, permission: "read" }), o, TEST_PROFILE)).toBe(false);
     expect(unasked(req({ runAs: { uid: 0, gid: 0 } }), o, TEST_PROFILE)).toBe(false);
     expect(unasked(req(user), testOptions(), TEST_PROFILE)).toBe(false);
@@ -1144,6 +1146,14 @@ describe("a file change's target, resolved", () => {
     expect(unaskedCallProblem(profile, req(at), view(`${CL}/settings.json`))).toMatch(new RegExp(`touched \\${CL}/`));
     expect(unaskedCallProblem(profile, req(at), view("docs/cfg/settings.json"))).toMatch(/which can start programs/);
     expect(unaskedCallProblem(profile, req(at), view("nope/../lnk/hooks/x.sh"))).toMatch(/which can start programs/);
+  });
+
+  it("a guarded summary or compact run is stopped for any reported change, even with edit permission", () => {
+    const profile: AcpProfile = { ...TEST_PROFILE, unaskedWrites: { readOnly: "read-only" } };
+    const view = { toolCallId: "u1", kind: "edit", title: "Write", locations: [{ path: "notes/a.md" }] };
+    for (const purpose of ["summary", "compact"] as const)
+      expect(unaskedCallProblem(profile, req({ ...at, permission: "edit", purpose }), view)).toBe("it changed something in a read-only run");
+    expect(unaskedCallProblem(profile, req({ ...at, permission: "edit" }), view)).toBeNull();
   });
 
   it("an agent that writes without asking is stopped for a reported write through a link", () => {

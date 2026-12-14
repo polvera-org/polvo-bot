@@ -1,5 +1,6 @@
 import type {
   AgentDto,
+  CompactionNumbers,
   AutomationDto,
   AutomationRunDto,
   CredentialDto,
@@ -61,6 +62,8 @@ export type ThreadRow = {
     at: string;
     segmentIndex: number;
     reason: ThreadDividerReason;
+    /** `compact`: the counts and the fallback's note, as the real API says them. Absent: a legacy divider. */
+    compaction?: CompactionNumbers;
     /** `handover`: what the chat continues on, as the real API says it. */
     handover?: { harness: string | null; model: string | null; workspaceName: string | null };
   }[];

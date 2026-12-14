@@ -40,7 +40,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .call-bar__link:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
 .call-bar__avatar {
@@ -64,7 +64,8 @@
   display: flex;
   gap: var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   line-height: 1.4;
   text-transform: uppercase;
@@ -93,7 +94,7 @@
   line-height: 1.6;
   color: var(--polvo-on-lime);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 /* sky words: the agent put something on screen (the conversation, not a decision) */
 .call-bar__fresh {

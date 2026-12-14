@@ -27,6 +27,9 @@ import { createRangeOps } from "./ranges.js";
 import { createRemoteOps } from "./remotes.js";
 import { createSnapshotOps } from "./snapshot.js";
 import { createSyncOps } from "./sync.js";
+import { createDiskGitOps } from "./disk-git.js";
+import { createDiskOps } from "./disk-tree.js";
+import { createTreeOps } from "./tree.js";
 import type { WorkspacesOptions } from "./types.js";
 
 export type {
@@ -141,6 +144,15 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     // -- folder guards: a run that must change nothing (guard.ts) --
 
     ...createGuardOps(core, snap),
+
+    // -- folder trees: read a mirror's files at a commit (tree.ts) --
+
+    ...createTreeOps(core),
+
+    // -- the owner's folder on disk: files and git status, read-only (disk-tree.ts, disk-git.ts) --
+
+    ...createDiskOps(core),
+    ...createDiskGitOps(core),
 
     // -- agent memory (6.4) --
 

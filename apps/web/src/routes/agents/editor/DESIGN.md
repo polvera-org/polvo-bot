@@ -26,6 +26,8 @@ agent starts on a random seed, so naming it never changes how it looks.
 
 ## Order of the page (one column)
 
+0. **Engine** and **Model**, first, no heading: the two picker rows side by side (stacked on a phone). Model
+   shows once an engine is chosen and lists that engine's models. Both default to "Let polvo choose".
 1. Hero: the agent, its look (strip, Randomize, seed, Reset), name, job.
 2. **Its style**: three groups of chips (tone, how thorough, check-ins), one choice per group, each with a
    one-line meaning. A chosen chip writes one sentence into a delimited `<!-- polvo:style -->` block in the
@@ -44,7 +46,7 @@ agent starts on a random seed, so naming it never changes how it looks.
    then an Undo toast. Mine is never replaced silently.
 5. **Skills**: attached ones as rows; a sheet to switch more on; _Write a new skill_ keeps the draft and,
    when the owner comes back, attaches whatever skill appeared meanwhile.
-6. **Advanced** (closed): folder it works in; program and model ("Let polvo choose"); spending limits
+6. **Advanced** (closed): folder it works in; spending limits
    (per run, per week; empty = the space's limit); tools; keys & logins; shown in chats; Can lead; the main agent
    (edit only): the main agent shows a _Main agent_ mark; any other saved agent with direct chat has _Make main agent_,
    behind a confirm that says what changes (routines and channels ask it, Can lead turns on, it gets the main agent's
@@ -59,8 +61,8 @@ agent starts on a random seed, so naming it never changes how it looks.
 
 ## Edit mode
 
-Same screen. Opens scrolled to _What it should know_ (what people most often change); `?focus=name|instructions|skills|advanced`
-overrides it. Footer shows _Review N changes_ which opens a sheet of before/after (instructions as a line diff).
+Same screen. Opens at the top with nothing focused; `?focus=name|instructions|skills|advanced`
+scrolls to that section (and focuses the instructions) on purpose. Footer shows _Review N changes_ which opens a sheet of before/after (instructions as a line diff).
 Marketplace agents show "From the marketplace", the version and whether the owner has edited it.
 
 ## Drafts and guards

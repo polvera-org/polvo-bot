@@ -12,21 +12,21 @@
   }
   .polvo-field__hint {
     color: var(--polvo-text-muted);
-    font-size: var(--polvo-text-xs);
+    font-size: var(--polvo-text-sm);
   }
   .polvo-field__error {
     color: var(--polvo-danger);
-    font-size: var(--polvo-text-xs);
+    font-size: var(--polvo-text-sm);
   }
 
   /* Shared field look (Input, Textarea, Select and DatePicker triggers):
-     border-strong at rest, darker on hover, accent border + soft accent ring on focus. */
+     border-strong at rest, darker on hover, ink border + 2px ink outline on focus. */
   .polvo-input {
     width: 100%;
     height: var(--polvo-control-h-md);
     padding: 0 calc(var(--polvo-space-3) + 2px);
     font: inherit;
-    font-size: var(--polvo-text-sm);
+    font-size: var(--polvo-text-md);
     color: var(--polvo-text);
     background: var(--polvo-field-bg);
     border: 1px solid var(--polvo-border-strong);
@@ -46,10 +46,11 @@
   /* focus declared after hover at equal specificity: focus border always wins */
   .polvo-input:focus {
     border-color: var(--polvo-accent);
-    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-input:disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 
@@ -74,7 +75,7 @@
     border-color: var(--polvo-danger);
   }
   .polvo-input.polvo-input--invalid:focus {
-    box-shadow: 0 0 0 3px var(--polvo-danger-subtle);
+    outline-color: var(--polvo-danger);
   }
 
   .polvo-input-wrap {

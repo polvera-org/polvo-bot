@@ -3,6 +3,13 @@
 The Polvo landing page (Vite + React 19). Depends on `@polvo/ui` and serves on port `4400` in
 development (`pnpm dev:stack` starts it alongside the app unless port 4400 is already taken).
 
+## Look
+
+The page has no palette of its own: it reads the same `@polvo/ui` tokens as the app (neutral paper,
+Inter and Inter Tight, DM Mono labels, 9px buttons, 12px cards, 1px edges). Its design reference is
+[docs/landing-design-system.html](../../docs/landing-design-system.html), which the app follows too;
+the app drops the page's frame shadow. `styles/home.css` holds only the page's layout.
+
 ## Layout
 
 Everything is under `src/`. `main.tsx` mounts `App.tsx`, which sets up the providers and lists the
@@ -15,10 +22,10 @@ page's sections in order.
 | `content.ts` | Every word on the page, in one place, so wording can be reviewed together                                                                                     |
 | `cast.ts`    | The bundled agent cast shown on the page (checked against `packages/bundles/content/agents` by `test/cast.test.ts`)                                           |
 | `page/`      | The page itself: `TopBar.tsx`, `Hero.tsx`, `Footer.tsx`, the other sections in `sections.tsx`, the parts sections share in `parts.tsx`, and `ThemeToggle.tsx` |
-| `demo/`      | The simulated app in the hero: `AppDemo.tsx`, its frame in `shell.tsx`, `TeamChart.tsx` with `team-model.ts`, and what each step shows in `view.ts`           |
+| `demo/`      | The simulated app below the board: `AppDemo.tsx`, its frame in `shell.tsx`, `TeamChart.tsx` with `team-model.ts`, and what each step shows in `view.ts`           |
 | `scenes/`    | The app drawn elsewhere on the page: `PhoneDemo.tsx` with `phone-view.ts`, and the still screens in `stills.tsx`                                              |
 | `screen/`    | What every drawn screen shares: `parts.tsx`, `Beats.tsx`, `types.ts`                                                                                          |
-| `diagrams/`  | `OrgDiagram.tsx`, `LoopDiagram.tsx`, `org-view.ts`                                                                                                            |
+| `diagrams/`  | `WorkBoard.tsx` shows the release board and its approval step                                                                                                            |
 | `market/`    | `Market.tsx`, the list of connections                                                                                                                         |
 | `lib/`       | Helpers with no page in them: the script engine (`script.ts`), `hooks.ts`, `theme.ts`, `icons.tsx`, `geometry.ts`                                             |
 | `styles/`    | The page's styles, one file per concern, `@polvo/ui` tokens only. `index.css` imports them in cascade order                                                   |

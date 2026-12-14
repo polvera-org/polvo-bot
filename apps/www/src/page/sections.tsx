@@ -1,73 +1,51 @@
-/*
- * The sections of the landing page, top to bottom; the first fold is Hero.tsx. They alternate on
- * purpose, so no two in a row read the same way: type with a living Polvo, the app playing, a
- * diagram, still screens, a diagram, a phone, a printed list, and so on. Every word is in
- * content.ts.
- */
+/* Homepage sections. Copy lives in content.ts. */
 import { FAQ } from "@polvo/ui";
 
 import { CAST_SEEDS } from "../cast";
 import { Character } from "../Character";
 import {
   BILL,
-  CLOSING,
   CONNECTIONS,
   FAQ_SECTION,
-  LIMITS,
   LOOP,
-  OK,
-  OPEN_APP,
+  MEMORY,
   PHONE,
+  PRICING,
   ROUTINES,
-  START,
-  TEAM,
+  REPOSITORY,
+  SUBSCRIPTIONS,
   YOURS,
 } from "../content";
-import { LoopDiagram } from "../diagrams/LoopDiagram";
-import { OrgDiagram } from "../diagrams/OrgDiagram";
+import { AppDemo } from "../demo/AppDemo";
+import { Icon } from "../lib/icons";
 import { Market } from "../market/Market";
 import { PhoneDemo } from "../scenes/PhoneDemo";
-import {
-  ApprovalMock,
-  BudgetMock,
-  InboxMock,
-  OnboardMock,
-  PausedMock,
-  ReceiptMock,
-  RoutineMock,
-} from "../scenes/stills";
+import { BudgetMock, PausedMock, ReceiptMock, RoutineMock } from "../scenes/stills";
+import { waitlistHref } from "../waitlist/capture";
 
-import { Head, JoinWaitlist, OpenApp, Reveal, Says } from "./parts";
+import { Head, LinkButton } from "./parts";
 
-export function Team() {
+export function Subscriptions() {
+  const copy = SUBSCRIPTIONS;
   return (
-    <section id="team" className="block" aria-labelledby="team-heading">
+    <section id="subscriptions" className="block" aria-labelledby="subscriptions-heading">
       <div className="wrap">
-        <Head
-          id="team-heading"
-          eyebrow={TEAM.eyebrow}
-          heading={TEAM.heading}
-          body={TEAM.body}
-          center
-        />
-        <Reveal>
-          <OrgDiagram />
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-export function Ok() {
-  return (
-    <section id="ok" className="block" aria-labelledby="ok-heading">
-      <div className="wrap">
-        <Says state={OK.state} label={OK.stateLabel} says={OK.says} />
-        <Head id="ok-heading" eyebrow={OK.eyebrow} heading={OK.heading} body={OK.body} />
-        <Reveal className="mocks">
-          <ApprovalMock />
-          <InboxMock />
-        </Reveal>
+        <header className="plans-intro">
+          <h2 id="subscriptions-heading">{copy.heading}</h2>
+          <p>
+            <strong>{copy.lead}</strong> {copy.body}
+          </p>
+        </header>
+        <ul className="providers">
+          {copy.providers.map(({ id, name, access }) => (
+            <li key={id}>
+              <span aria-hidden="true" className="provider-mark" data-provider={id} />
+              <h3>{name}</h3>
+              <p>{access}</p>
+            </li>
+          ))}
+        </ul>
+        <p className="small plans-note">{copy.note}</p>
       </div>
     </section>
   );
@@ -84,10 +62,25 @@ export function Loop() {
           lede={LOOP.lede}
           center
         />
-        <Reveal>
-          <LoopDiagram />
-        </Reveal>
-        <p className="mock-cap mock-cap--center">{LOOP.caption}</p>
+        <div className="workspace-demo">
+          <AppDemo />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function Memory() {
+  return (
+    <section id="memory" className="block" aria-labelledby="memory-heading">
+      <div className="wrap split split--mock">
+        <Head
+          id="memory-heading"
+          eyebrow={MEMORY.eyebrow}
+          heading={MEMORY.heading}
+          body={MEMORY.body}
+        />
+        <Character className="memory-brain" seed="brain" size={280} label="Brain" alive />
       </div>
     </section>
   );
@@ -103,9 +96,7 @@ export function Phone() {
           heading={PHONE.heading}
           body={PHONE.body}
         />
-        <Reveal>
-          <PhoneDemo />
-        </Reveal>
+        <PhoneDemo />
       </div>
     </section>
   );
@@ -121,9 +112,7 @@ export function Connections() {
           heading={CONNECTIONS.heading}
           lede={CONNECTIONS.lede}
         />
-        <Reveal>
-          <Market />
-        </Reveal>
+        <Market />
       </div>
     </section>
   );
@@ -133,13 +122,12 @@ export function Bill() {
   return (
     <section id="bill" className="block" aria-labelledby="bill-heading">
       <div className="wrap">
-        <Says state={BILL.state} label={BILL.stateLabel} says={BILL.says} />
         <Head id="bill-heading" eyebrow={BILL.eyebrow} heading={BILL.heading} body={BILL.body} />
-        <Reveal className="mocks">
+        <div className="mocks">
           <ReceiptMock />
           <BudgetMock />
           <PausedMock />
-        </Reveal>
+        </div>
       </div>
     </section>
   );
@@ -149,22 +137,27 @@ export function Yours() {
   return (
     <section id="yours" className="block" aria-labelledby="yours-heading">
       <div className="wrap split">
-        <Head
-          id="yours-heading"
-          eyebrow={YOURS.eyebrow}
-          heading={YOURS.heading}
-          lede={YOURS.lede}
-        />
-        <Reveal>
-          <ul className="points">
-            {YOURS.points.map((point) => (
-              <li key={point.title}>
-                <h3>{point.title}</h3>
-                <p>{point.text}</p>
-              </li>
-            ))}
-          </ul>
-        </Reveal>
+        <div>
+          <Head
+            id="yours-heading"
+            eyebrow={YOURS.eyebrow}
+            heading={YOURS.heading}
+            lede={YOURS.lede}
+          />
+          <a className="source-link" href={REPOSITORY.href}>
+            <Icon name="github" weight="regular" size={20} />
+            {REPOSITORY.label}
+            <Icon name="open" size={15} />
+          </a>
+        </div>
+        <ul className="points">
+          {YOURS.points.map((point) => (
+            <li key={point.title}>
+              <h3>{point.title}</h3>
+              <p>{point.text}</p>
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );
@@ -175,7 +168,6 @@ export function Routines() {
     <section id="routines" className="block" aria-labelledby="routines-heading">
       <div className="wrap split split--mock">
         <div>
-          <Says state={ROUTINES.state} label={ROUTINES.stateLabel} says={ROUTINES.says} />
           <Head
             id="routines-heading"
             eyebrow={ROUTINES.eyebrow}
@@ -183,72 +175,7 @@ export function Routines() {
             body={ROUTINES.body}
           />
         </div>
-        <Reveal>
-          <RoutineMock />
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-export function Start() {
-  return (
-    <section id="start" className="block" aria-labelledby="start-heading">
-      <div className="wrap split split--mock">
-        <div>
-          <Head
-            id="start-heading"
-            eyebrow={START.eyebrow}
-            heading={START.heading}
-            lede={START.lede}
-          />
-          <ol className="steps">
-            {START.steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-          <div className="row">
-            <OpenApp />
-            <p className="small">{OPEN_APP.note}</p>
-          </div>
-        </div>
-        <Reveal>
-          <OnboardMock />
-        </Reveal>
-      </div>
-    </section>
-  );
-}
-
-export function Limits() {
-  return (
-    <section id="limits" className="block" aria-labelledby="limits-heading">
-      <div className="wrap">
-        <div className="aside-head">
-          <Character
-            seed={CAST_SEEDS.polvo}
-            size={120}
-            expression="failed"
-            label="Polvo, couldn't finish"
-          />
-          <header className="block-head">
-            <p className="eyebrow">{LIMITS.eyebrow}</p>
-            <h2 id="limits-heading">{LIMITS.heading}</h2>
-            <p className="lede">
-              <span className="quote">“{LIMITS.says}”</span> {LIMITS.lede}
-            </p>
-          </header>
-        </div>
-        <Reveal>
-          <ul className="points points--wide">
-            {LIMITS.items.map((item) => (
-              <li key={item.title}>
-                <h3>{item.title}</h3>
-                <p>{item.text}</p>
-              </li>
-            ))}
-          </ul>
-        </Reveal>
+        <RoutineMock />
       </div>
     </section>
   );
@@ -265,19 +192,35 @@ export function Questions() {
   );
 }
 
-export function Closing() {
+export function Pricing() {
+  const copy = PRICING;
   return (
-    <section className="block closing" aria-labelledby="closing-heading">
-      <div className="wrap closing__in">
-        <Character seed={CAST_SEEDS.polvo} size={168} expression="happy" label="Polvo, happy" />
-        <div className="closing__copy">
-          <p className="quote">“{CLOSING.says}”</p>
-          <h2 id="closing-heading">{CLOSING.heading}</h2>
-          <p className="lede">{CLOSING.text}</p>
-          <div className="row">
-            <JoinWaitlist section="closing" />
+    <section id="pricing" className="block" aria-labelledby="pricing-heading">
+      <div className="wrap pricing">
+        <h2 id="pricing-heading">{copy.heading}</h2>
+        <article className="plan plan--hosted">
+          <p className="eyebrow">{copy.limit}</p>
+          <h3>{copy.hosted}</h3>
+          <div className="plan-price">
+            <p>
+              <strong>{copy.price}</strong> {copy.period}
+            </p>
+            <Character seed={CAST_SEEDS.polvo} size={104} expression="idle" label="Polvo" alive />
           </div>
-        </div>
+          <p>{copy.terms}</p>
+          <LinkButton href={waitlistHref("pricing")} look="primary">
+            {copy.reserve}
+          </LinkButton>
+          <p className="plan-notice">{copy.notice}</p>
+        </article>
+        <article className="plan pricing-alternative">
+          <h3>{copy.selfHosted}</h3>
+          <p>{copy.description}</p>
+          <LinkButton href={copy.guideHref}>
+            {copy.guide}
+            <Icon name="open" size={16} />
+          </LinkButton>
+        </article>
       </div>
     </section>
   );

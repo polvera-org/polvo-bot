@@ -58,7 +58,8 @@
 .set-preview__caption {
   margin: 0;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -91,9 +92,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--polvo-space-2);
-  font-weight: var(--polvo-weight-semibold);
-  line-height: var(--polvo-leading-tight);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .set-row__line {
   font-size: var(--polvo-text-sm);
@@ -149,10 +152,11 @@
 /* The number is printed on the page, heavy, the way the landing prints a figure. */
 .set-spend__amount {
   font-size: var(--polvo-text-2xl);
-  font-weight: var(--polvo-weight-heavy);
-  letter-spacing: var(--polvo-tracking-tight);
-  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .set-spend__of {
   color: var(--polvo-text-muted);
@@ -174,7 +178,7 @@
 }
 .set-bar__fill--warn {
   background-color: var(--polvo-lime);
-  box-shadow: inset 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: inset 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 .set-bar__fill--over {
   background-color: var(--polvo-flame);
@@ -187,8 +191,11 @@
   padding: var(--polvo-space-3) var(--polvo-space-4);
 }
 .set-who__name {
-  font-weight: var(--polvo-weight-semibold);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .set-who__amount {
   font-variant-numeric: tabular-nums;
@@ -216,9 +223,11 @@
   gap: var(--polvo-space-2);
   margin: 0;
   font-size: var(--polvo-text-md);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: 1.3;
   color: var(--polvo-danger);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 /* the flame fill under ink, as a small round mark before the words */
 .set-danger__mark {
@@ -241,7 +250,8 @@
 .set-danger__label {
   margin: 0;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);
@@ -312,8 +322,11 @@
   gap: var(--polvo-space-2);
 }
 .set-program__name {
-  font-weight: var(--polvo-weight-bold);
   color: var(--polvo-text);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .set-program__lines {
   display: grid;

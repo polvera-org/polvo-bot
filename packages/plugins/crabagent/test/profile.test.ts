@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { SKILLS_INDEX_HEAD, type AcpProfile } from "@polvo/acp";
 import { asComputerRun, fakeAcpRecord, fakeAcpRequest, fakeAcpScript, FAKE_ACP_TURNS } from "@polvo/acp/testing";
-import type { HarnessEvent, RunRequest, RunSkill } from "@polvo/kernel";
+import { compactRequest, type HarnessEvent, type RunRequest, type RunSkill } from "@polvo/kernel";
 import { bindLauncher, bindRunLauncher, buildHarnessEnv } from "@polvo/kernel/harness";
 import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/testing";
 
@@ -39,6 +39,8 @@ import {
   crabagentAppTool,
   crabagentClassifyError,
   crabagentCompaction,
+  crabagentCompactionCounts,
+  crabagentNothingToCompact,
   crabagentCost,
   crabagentUsage,
   crabagentRequestUsage,
@@ -519,11 +521,135 @@ describe("context", () => {
     const { events } = await run(req);
     expect(events.filter((e) => e.kind === "context" || e.kind === "compacted")).toEqual([
       { kind: "context", usedTokens: 110_000, limitTokens: 128_000 },
-      { kind: "compacted", trigger: "auto", preTokens: 110_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 110_000, postTokens: 30_000, postTokensEstimated: true },
       { kind: "context", usedTokens: 30_000, limitTokens: 128_000 },
     ]);
     expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { reason: "manual" } } } })).toEqual({ trigger: "manual" });
     expect(crabagentCompaction({ _meta: { sandcrab: { runCostUsd: 1 } } })).toBeNull();
+    // A bad count is no count.
+    expect(crabagentCompaction({ _meta: { sandcrab: { compaction: { tokensBefore: -1, tokensAfter: Number.NaN } } } })).toEqual({ trigger: "auto" });
+  });
+
+  it("a compaction_update carries both counts in _meta.sandcrab; the profile reads them, once per compaction", async () => {
+    expect(crabagentCompactionCounts({ _meta: { sandcrab: { tokensBefore: 110_000.4, tokensAfter: 30_000 } } })).toEqual({
+      preTokens: 110_000,
+      postTokens: 30_000,
+      postTokensEstimated: true,
+    });
+    expect(crabagentCompactionCounts({ _meta: { sandcrab: { tokensBefore: 5 } } })).toEqual({ preTokens: 5 });
+    expect(crabagentCompactionCounts({ status: "completed" })).toBeNull();
+    const cu = (status: string, extra: Record<string, unknown> = {}) => ({ update: { sessionUpdate: "compaction_update", status, ...extra } });
+    const req = request({
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 90_000, size: 128_000 } },
+        cu("in_progress"),
+        cu("completed", { _meta: { sandcrab: { tokensBefore: 110_000, tokensAfter: 30_000 } } }),
+        { update: { sessionUpdate: "usage_update", used: 31_000, size: 128_000 } },
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "auto", preTokens: 110_000, postTokens: 30_000, postTokensEstimated: true },
+    ]);
+  });
+
+  it("the frozen wire order (sandcrab host-mode §5.7): in_progress, usage_update with no _meta, completed", async () => {
+    const cu = (status: string, sandcrab: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_4f1c0e9a2b3d4c5e8f7a6b5c4d3e2f10", status, _meta: { sandcrab }, ...extra },
+    });
+    const req = request({
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 140_000, size: 200_000 } },
+        cu("in_progress", { reason: "auto" }),
+        { update: { sessionUpdate: "usage_update", used: 21_000, size: 200_000 } },
+        cu("completed", { reason: "auto", method: "summary", tokensBefore: 150_000, tokensAfter: 21_000 }),
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "context" || e.kind === "compacted")).toEqual([
+      { kind: "context", usedTokens: 140_000, limitTokens: 200_000 },
+      { kind: "context", usedTokens: 21_000, limitTokens: 200_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 21_000, postTokensEstimated: true },
+    ]);
+  });
+
+  it("the frozen wire order bills no request for the mid-compaction usage_update (§5.7)", async () => {
+    const cu = (status: string, sandcrab: Record<string, unknown>) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_1", status, _meta: { sandcrab } },
+    });
+    const req = request({
+      turn: [
+        { update: { sessionUpdate: "usage_update", used: 140_000, size: 200_000 } },
+        cu("in_progress", { reason: "auto" }),
+        { update: { sessionUpdate: "usage_update", used: 21_000, size: 200_000 } },
+        cu("completed", { reason: "auto", method: "summary", tokensBefore: 150_000, tokensAfter: 21_000 }),
+        { update: { sessionUpdate: "usage_update", used: 25_000, size: 200_000 } },
+        { stop: "end_turn" },
+      ],
+    });
+    const { events } = await run(req);
+    expect(events.filter((e) => e.kind === "usage" && e.mode === "delta")).toEqual([
+      { kind: "usage", inputTokens: 140_000, outputTokens: 0, mode: "delta" },
+      { kind: "usage", inputTokens: 25_000, outputTokens: 0, mode: "delta" },
+    ]);
+    expect(events.filter((e) => e.kind === "context").map((e) => (e as { usedTokens: number }).usedTokens)).toEqual([140_000, 21_000, 25_000]);
+  });
+
+  it("nothing to compact is a failed update and no error; another failure is a non-fatal error", async () => {
+    expect(crabagentNothingToCompact({ _meta: { sandcrab: { reason: "manual", nothingToCompact: true } } })).toBe(true);
+    expect(crabagentNothingToCompact({ _meta: { sandcrab: { reason: "manual" } } })).toBe(false);
+    const cu = (status: string, sandcrab: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_0", status, _meta: { sandcrab }, ...extra },
+    });
+    const nothing = request({
+      turn: [
+        cu("in_progress", { reason: "manual" }),
+        cu("failed", { reason: "manual", nothingToCompact: true }, { error: "nothing to compact: the conversation is too short to summarise" }),
+        { stop: "end_turn" },
+      ],
+    });
+    const a = await run(nothing);
+    expect(a.events.filter((e) => e.kind === "error" || e.kind === "compacted")).toEqual([]);
+    const failed = request({
+      turn: [cu("in_progress", { reason: "auto" }), cu("failed", { reason: "auto" }, { error: "compaction failed, the conversation is unchanged: x" }), { stop: "end_turn" }],
+    });
+    const b = await run(failed);
+    expect(b.events.filter((e) => e.kind === "error")).toEqual([expect.objectContaining({ kind: "error", fatal: false })]);
+  });
+
+  it("manual compaction is on for every provider (Sandcrab 0.4.2 runs a bare /compact)", () => {
+    for (const p of ["anthropic", "openrouter", "openai"] as const) {
+      expect(capabilitiesOf(p).manualCompact).toBe(true);
+      expect(capabilitiesOf(p).compaction).toBe("self");
+    }
+  });
+
+  it("a compact run resumes the session with a bare /compact and records crabagent's counts as manual", async () => {
+    const cu = (status: string, sandcrab: Record<string, unknown>) => ({
+      update: { sessionUpdate: "compaction_update", compactionId: "cmp_2", status, _meta: { sandcrab } },
+    });
+    const base = request({
+      request: { conversationId: "sess-earlier", skills: [SKILL], stateDir: temp() },
+      turn: [
+        cu("in_progress", { reason: "manual" }),
+        { update: { sessionUpdate: "usage_update", used: 2_100, size: 200_000 } },
+        cu("completed", { reason: "manual", method: "summary", tokensBefore: 9_400, tokensAfter: 2_100 }),
+        { stop: "end_turn" },
+      ],
+    });
+    const req = compactRequest(base);
+    const { events } = await run(req);
+    expect(sent(req, "session/resume")[0]).toMatchObject({ sessionId: "sess-earlier" });
+    expect(sent(req, "session/prompt")[0]!.prompt).toEqual([{ type: "text", text: "/compact" }]);
+    expect(events.filter((e) => e.kind === "compacted")).toEqual([
+      { kind: "compacted", trigger: "manual", preTokens: 9_400, postTokens: 2_100, postTokensEstimated: true },
+    ]);
+    expect(events.filter((e) => e.kind === "error")).toEqual([]);
+    // Known (#553 review): a compact run gets no skills index, so its appended prompt is not the
+    // chat's and the prompt cache misses once. Documented, not fixed.
+    expect(JSON.stringify(sent(req, "session/resume")[0]!.systemPrompt ?? null)).not.toContain(SKILLS_INDEX_HEAD);
   });
 });
 

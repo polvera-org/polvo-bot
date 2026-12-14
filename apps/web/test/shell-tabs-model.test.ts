@@ -6,10 +6,12 @@ import {
   closeTab,
   MAX_TABS,
   migrateOld,
+  moveTab,
   openTab,
   parseTabs,
   prune,
   readTabs,
+  reorderTabs,
   type Tab,
 } from "../src/layout/tabs";
 
@@ -101,6 +103,32 @@ describe("the open chats, as data", () => {
       { id: "a", at: 5 },
       { id: "b", at: 0 },
     ]);
+  });
+});
+
+describe("the order of the open chats", () => {
+  it("moveTab(from, to) moves one tab and keeps the rest in order", () => {
+    const tabs = set("a", "b", "c", "d");
+    expect(ids(moveTab(tabs, 0, 2))).toEqual(["b", "c", "a", "d"]);
+    expect(ids(moveTab(tabs, 3, 1))).toEqual(["a", "d", "b", "c"]);
+    expect(moveTab(tabs, 1, 1)).toBe(tabs);
+    expect(ids(moveTab(tabs, 0, 99))).toEqual(["b", "c", "d", "a"]);
+    expect(moveTab([], 0, 1)).toEqual([]);
+  });
+
+  it("reorderTabs takes the order of the ids shown and leaves hidden tabs in their places", () => {
+    const tabs = set("a", "b", "c", "d");
+    expect(ids(reorderTabs(tabs, ["d", "c", "b", "a"]))).toEqual(["d", "c", "b", "a"]);
+    // "b" is hidden: it keeps index 1 while the shown ones swap around it.
+    expect(ids(reorderTabs(tabs, ["c", "a", "d"]))).toEqual(["c", "b", "a", "d"]);
+    expect(reorderTabs(tabs, ["a", "b", "c", "d"])).toBe(tabs);
+    expect(ids(reorderTabs(tabs, ["b", "zzz", "a"]))).toEqual(["b", "a", "c", "d"]);
+  });
+
+  it("a tab opened after a reorder goes to the end, and the stored shape is unchanged", () => {
+    const moved = reorderTabs(set("a", "b", "c"), ["c", "b", "a"]);
+    expect(ids(openTab(moved, "n", 50))).toEqual(["c", "b", "a", "n"]);
+    expect(parseTabs(JSON.stringify({ v: 1, tabs: moved }))).toEqual(moved);
   });
 });
 

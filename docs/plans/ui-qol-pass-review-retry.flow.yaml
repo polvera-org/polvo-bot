@@ -1,0 +1,228 @@
+# ministack execution flow: ui-qol-pass, lane 5 (#542). Branch fix/qol-review-retry-542.
+# Read the ticket and all four of its comments first; the last comment (stale cards) is in scope.
+# Plan: ui-qol-pass.plan.mdx, "Lane 5". Fields: ui-qol-pass.flow.yaml.
+# All paths are under packages/plugins/github/ unless they start with another package.
+# Scope fence from the ticket: no change to the cap values or to RECENT_PUSH_MS.
+
+slug: ui-qol-pass-review-retry
+name: "Review loop: a skipped fix is tried again, and stale cards leave the queue (#542)"
+summary: >-
+  A findings fix skipped for a busy branch or the daily cap is retried on the next poll tick after
+  the window or the cap ends. An answer posted later rechecks the branch then, not from a stored
+  reason. The busy comment and the card show the current state. A card whose pull request is merged
+  or closed leaves the queue, a finding that needs a person is shown as a decision, and old cards
+  are swept once.
+created: "2026-12-13"
+phases: [implement, verify, document]
+
+steps:
+  - id: R-1
+    phase: implement
+    agent: ayan
+    tier: opus
+    size: M
+    title: "Reproduce both symptoms in failing tests and name the causes"
+    depends_on: []
+    artifacts: ["packages/plugins/github/test/queue.test.ts", "packages/plugins/github/test/trigger.test.ts", "docs/reviews/ui-qol-pass-review-retry.causes.md"]
+    done_when: >-
+      Failing tests, marked as expected to fail until fixed, for: (a) a pull request that is merged
+      after a fix was skipped with "1 finding needs a person" still gives a card in githubQueue (the
+      #545 case; try the paths the scout listed: the repository's poll paused or erroring, a
+      deferred pull request, fixPrOpen reading a stale row, a card from another source such as
+      approvals or work); (b) an answer confirmed after the push window does not start a fix
+      (the #541 case: follow answers() at trigger.ts ~544-575, dueAnswers at questions.ts ~274 and
+      deferAnswers ~380). The causes file names the cause of each with file and line, or says which
+      could not be reproduced and what was tried. If a cause differs from what steps R-4, R-6 or
+      R-7 assume, this step rewrites their titles and done_when in this file and says so.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/queue.test.ts test/trigger.test.ts"
+    status: done
+
+  - id: R-2
+    phase: implement
+    agent: ayan
+    tier: opus
+    size: M
+    title: "Retry a skipped findings fix from the poll loop"
+    depends_on: ["R-1"]
+    artifacts: ["packages/plugins/github/src/trigger.ts", "packages/plugins/github/src/fix.ts", "packages/plugins/github/src/store.ts"]
+    done_when: >-
+      A table FIX_RETRIES next to REVIEW_RETRIES (trigger.ts ~209): a fix skipped as stale_head for
+      a busy reason is due once busyReason() returns nothing; a fix skipped as daily_cap (fix.ts
+      ~271, ~324, ~342) is due after the cap's next reset. A pass in pollOnce, like retryDue (~230),
+      finds each open pull request whose newest fix on its current head is such a skip and fires the
+      fix again, with a firing key that makes one retry per skip (and per day for the cap), so two
+      ticks never start two fixes. Every retry asks busyReason() afresh; the stored reason is never
+      trusted. A head that changed since the skip is left to the normal new-head path. Time comes
+      only from s.deps.now(). sync.ts's skips (~266, ~318) get the same treatment if the ticket's
+      "fix or sync" applies; say which in the report.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/trigger.test.ts test/fix.test.ts"
+    status: done
+
+  - id: R-3
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Tests for both retry triggers, with the injected clock"
+    depends_on: ["R-2"]
+    artifacts: ["packages/plugins/github/test/busy.test.ts", "packages/plugins/github/test/daily-cap.test.ts", "packages/plugins/github/test/trigger.test.ts"]
+    done_when: >-
+      Through pollOnce, not by calling fix() directly: an agent pushes at T, the fix is skipped, the
+      clock passes the push window, one tick starts the fix with no new head, a second tick starts
+      nothing. The cap: the fix is skipped as daily_cap, the clock passes the reset, one tick starts
+      it. A fix skipped while a run is active starts on the tick after the run ends. A retry that
+      finds the branch busy again is skipped again and retried later.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/busy.test.ts test/daily-cap.test.ts test/trigger.test.ts"
+    status: done
+
+  - id: R-4
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Guard tests: an answer after the busy window fires and fixes"
+    depends_on: ["R-2"]
+    artifacts: ["packages/plugins/github/test/questions.test.ts", "packages/plugins/github/src/questions.ts"]
+    notes: "R-1 did not reproduce #541's answer path (docs/reviews/ui-qol-pass-review-retry.causes.md, (b)): answers do fire. This step pins that down; no source change is expected. Copy the setup of the passing test '#541 (not reproduced)' in test/queue.test.ts (byAgent, answerInApp, trigger().poll, fixAll)."
+    done_when: >-
+      In test/questions.test.ts, through pollOnce (the file's own `poll`) and the fix node, never by
+      calling dueAnswers directly, with the injected clock (w.clock.now): (1) the review's findings
+      fix is skipped as busy because the head commit is the token's account's, one minute old
+      (set authorId, committerId and committedAt on the fake commit, as busy.test.ts `pushedBy`
+      does); three hours later the owner answers in Polvo (answerInApp); the next tick after the
+      debounce fires `answered` once, and the fix of the answers ends `fixed`. (2) The same, but
+      the answer is given on GitHub (reply and resolve the thread) after a second agent head: the
+      firing carries the new head and the fix ends `fixed`. (3) A fix of answers that is itself
+      skipped as busy (answer given inside the 10 minutes) fires again on a tick after the window
+      ends and is not fired twice. If any of the three fails, fix the cause in src/questions.ts
+      and say so in the report; otherwise no source change.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/questions.test.ts"
+    status: done
+
+  - id: R-5
+    phase: implement
+    agent: ayan
+    tier: savant
+    size: S
+    title: "The daily-cap text tells the truth"
+    depends_on: ["R-2"]
+    artifacts: ["packages/plugins/github/src/daily-cap.ts", "packages/plugins/github/test/daily-cap.test.ts"]
+    done_when: "The text for kind \"fix\" (daily-cap.ts ~58, 'A new commit after midnight…') says the fix is tried again by itself after the cap resets, with the reset time, and no longer says a new commit is needed. The test's assertions match."
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/daily-cap.test.ts"
+    status: done
+
+  - id: R-6
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "The busy comment and the card show the current state"
+    depends_on: ["R-2"]
+    artifacts: ["packages/plugins/github/src/busy.ts", "packages/plugins/github/src/fix.ts", "packages/plugins/github/src/queue.ts", "packages/plugins/github/test/busy.test.ts", "packages/plugins/github/test/queue.test.ts"]
+    notes: "Cause from R-1 (docs/reviews/ui-qol-pass-review-retry.causes.md, (b)): queue.ts prItems (~212-216) anchors 'Answered, not started' on the PR's newest fix of any scope, so once an answer is recorded the card repeats a findings fix's stored busy message, hours old, though the answers were never refused. R-7 also edits test/queue.test.ts (other tests): keep edits local to the tests named here."
+    done_when: >-
+      (1) When a retry starts, or a tick finds the branch free, the busy comment (sayBusy, busy.ts
+      ~63-76) is edited once to say the wait is over. (2) In queue.ts, the `answered` card's
+      `message` and `reason` are not copied from a busy skip (`stale_head` whose message starts
+      "Waiting:") that is older than the newest answer (`answeredAt`): for such a row the card says
+      the answers start on the next check, with no busy text; a row skipped for a reason that has
+      not passed (daily_cap before its reset, a busy skip newer than the answer) still shows its
+      reason. No GitHub call at read time. (3) The loop card's last stop does not show a busy
+      `stale_head` skip as a stop. (4) The `it.fails` mark is removed from the queue.test.ts test
+      "#541: answered questions on a branch free again for hours do not show the busy reason
+      stored at the skip", and it passes. Tests for the comment edit in busy.test.ts.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/busy.test.ts test/queue.test.ts"
+    status: done
+
+  - id: R-7
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "A merged or closed pull request's row closes and stays closed"
+    depends_on: ["R-1"]
+    artifacts: ["packages/db/src/repos/github.ts", "packages/db/src/usecases/github.ts", "packages/plugins/github/src/review.ts", "packages/plugins/github/src/control.ts", "packages/plugins/github/test/queue.test.ts"]
+    notes: "Causes from R-1 (docs/reviews/ui-qol-pass-review-retry.causes.md, (a)). githubQueue is right to read open gh_prs rows only; the bug is rows that never close. A closed row already takes every card off (githubQueue lists open rows only) and keeps gh_runs as history, which is decision 13; no dismissGhRun is needed. R-6 also edits test/queue.test.ts: touch only the tests named here."
+    done_when: >-
+      (1) Reopen: seeGhPr (packages/db/src/repos/github.ts ~136-170) reports whether it reopened a
+      closed row (prev.closedAt set), and its callers that read the pull first, startReview
+      (src/review.ts ~311) and prepareRerun (src/control.ts ~309), then clear the repository's
+      stored ETag (upsertGhRepo(space, repo, { etag: null })), so the next poll reads the list in
+      full and closes the row again if GitHub has it closed. recordGhPoll's own seeGhPr calls are
+      unchanged. (2) Letter case: getGhPr, seeGhPr, listOpenGhPrs and closeGhPrsExcept match
+      full_name case-insensitively (lower(full_name) = lower(...), as listGhRuns does at ~371);
+      seeGhPr updates the existing row whatever its case instead of inserting a second one. No
+      schema change. (3) The `it.fails` marks are removed from the two queue.test.ts tests
+      "#545: a merged PR recorded as seen again after the poll closed it stays In progress" and
+      "#545: a PR recorded under another letter case of its repo is never closed by the poll",
+      and both pass; a third test covers the reopen case for a PR closed without merging.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/queue.test.ts test/trigger.test.ts"
+    status: done
+
+  - id: R-8
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "A finding that needs a person is a decision the owner can act on"
+    depends_on: ["R-7"]
+    artifacts: ["packages/plugins/github/src/queue.ts", "packages/plugins/github/src/loop.ts", "packages/engine/src/queue/github.ts", "apps/web/src/routes/review/**", "apps/web/src/mock/**", "apps/web/test/**"]
+    notes: "Start only after the theme lane has merged into the integration branch and the integration branch is merged into this lane: theme batch B9 edits routes/review."
+    done_when: >-
+      An open pull request whose loop stopped with a finding that needs a person gives a card of
+      its own kind (added to GITHUB_QUEUE_KINDS, queue/github.ts ~15), not the loop card with
+      "Polvo is still working on this pull request. Nothing to do yet." (~259). The card states the
+      finding and offers the actions the queue already has for a held pull request (open it, start
+      the fix again, dismiss). It is counted among things waiting for the owner. Mock mode has one.
+      Checked in light and dark at 1280 and 390. Tests on the API side and for the card.
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/queue.test.ts && pnpm --filter @polvo/web test"
+    status: done
+
+  - id: R-9
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "The one-off sweep of old cards"
+    depends_on: ["R-7"]
+    artifacts: ["packages/plugins/github/src/sweep.ts", "packages/plugins/github/src/trigger.ts", "packages/plugins/github/test/sweep.test.ts"]
+    notes: "Old rows left open by the two causes R-1 found (a reopened row behind a 304, a row under another letter case) close only on a full list read, which a stored ETag prevents. After R-7, closeGhPrsExcept closes rows of any letter case."
+    done_when: >-
+      sweep.ts exports the check and the marker. On each repository's first poll after the upgrade,
+      refresh (src/trigger.ts ~112-134) reads the open list without the stored ETag (one full read,
+      the same call the poll makes anyway), so recordGhPoll closes every stored open row of that
+      repository, any letter case, that GitHub no longer lists. The marker is kept per repository
+      in the plugin's own data (s.ctx.data, the kernel's PluginData: get/set, key
+      "sweep-542:<repo lowercased>"), set only after recordGhPoll has committed, so a restart in
+      between sweeps again. A 304 or an error leaves it unset. Not a database migration, no
+      GitHub call beyond the poll's list read. Rows of a repository no automation polls are not
+      touched: say so in the report and open an issue for it. Tests in sweep.test.ts through
+      pollOnce and the fake GitHub: an old merged row closes, an old closed-not-merged row closes,
+      a row under another letter case closes, a still-open PR is untouched, and the second poll
+      sends the ETag again (If-None-Match set, w.gh.state.requests).
+    test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/plugin-github exec vitest run test/sweep.test.ts"
+    status: done
+
+  - id: R-10
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: M
+    title: "Review against every box in the ticket and the owner's comment; lane check"
+    depends_on: ["R-3", "R-4", "R-5", "R-6", "R-8", "R-9"]
+    artifacts: ["docs/reviews/ui-qol-pass-review-retry.review.md"]
+    done_when: "Each checkbox in #542's current scope, its original description and the owner's last comment (eleven in all) is matched to a test, or listed as not covered. The cap values and RECENT_PUSH_MS are unchanged. No retry can start two fixes for one skip. pnpm check:changed passes on the head commit."
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
+    status: done
+
+  - id: R-11
+    phase: document
+    agent: mila
+    tier: savant
+    size: S
+    title: "Docs, changelog entry, merge into the integration branch"
+    depends_on: ["R-10"]
+    artifacts: ["docs/github.md", "changes/542-review-fix-retry.md"]
+    done_when: "docs/github.md says when a skipped fix is tried again and what happens to cards of merged pull requests. The changelog entry exists and passes the check. The lane is merged into the integration branch with a merge commit."
+    test: "node scripts/changelog.mjs check"
+    status: done

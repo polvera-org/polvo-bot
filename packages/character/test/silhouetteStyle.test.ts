@@ -71,13 +71,25 @@ describe("the silhouette style's looks", () => {
     });
   });
 
-  it("uses every shape but Polvo's octopus, and every colour, across seeds", () => {
+  it("keeps the rose brain upright with its eyes left of center", () => {
+    const brain = silhouetteSpecForSeed("Brain");
+    expect(brain).toMatchObject({ shape: "brain", color: "rose", tilt: 0 });
+    expect(SILHOUETTE_SHAPE_TABLE[brain.shape].face).toEqual({
+      x: 41.5,
+      y: 45,
+      gap: 9,
+      k: 1,
+      safe: [6, 4],
+    });
+  });
+
+  it("uses every non-exclusive shape and every colour across hashed seeds", () => {
     /* hashed seeds only: "" and otto-lead are Polvo's octopus by preset */
     const specs = SEEDS.filter((s) => s !== "" && s !== "otto-lead").map((s) =>
       silhouetteSpecForSeed(s),
     );
     expect(new Set(specs.map((s) => s.shape))).toEqual(
-      new Set(SILHOUETTE_SHAPES.filter((shape) => shape !== "octopus")),
+      new Set(SILHOUETTE_SHAPES.filter((shape) => shape !== "octopus" && shape !== "brain")),
     );
     expect(new Set(specs.map((s) => s.color))).toEqual(new Set(SILHOUETTE_COLORS));
     for (const s of specs) {

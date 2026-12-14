@@ -45,7 +45,7 @@
     cursor: pointer;
   }
   .polvo-chat-row__action:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   .polvo-chat-row > :not(.polvo-chat-row__action) {
@@ -91,9 +91,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-family: var(--polvo-font-heading);
     font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-bold);
-    line-height: var(--polvo-leading-tight);
+    font-weight: var(--polvo-heading-weight);
+    letter-spacing: var(--polvo-heading-tracking-sm);
+    line-height: var(--polvo-heading-leading-sm);
   }
   .polvo-chat-row__meta,
   .polvo-chat-row__time {
@@ -143,5 +145,39 @@
   }
   .polvo-chat-row--danger .polvo-chat-row__preview {
     color: var(--polvo-danger);
+  }
+
+  /* compact: the look of a small ghost button (type, height, radius, icon, inset), one line */
+  .polvo-chat-row--compact {
+    gap: var(--polvo-space-2);
+    min-height: var(--polvo-control-h-sm);
+    padding: 0 calc(var(--polvo-control-pad-x-sm) + var(--polvo-control-border));
+    border-radius: var(--polvo-radius-button);
+  }
+  /* the slot is as wide as a Button's 16px icon, so mark and title line up with one */
+  .polvo-chat-row--compact .polvo-chat-row__avatar {
+    width: 1.15em;
+    height: 1.15em;
+    font-size: var(--polvo-text-sm);
+    margin-inline: -2px;
+  }
+  .polvo-chat-row--compact .polvo-chat-row__name {
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
+    font-weight: var(--polvo-weight-medium);
+    letter-spacing: normal;
+    line-height: 1;
+    color: var(--polvo-text-muted);
+  }
+  .polvo-chat-row--compact .polvo-chat-row__time {
+    margin-left: auto;
+    padding-left: var(--polvo-space-2);
+    font-size: var(--polvo-text-xs);
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .polvo-chat-row--compact.polvo-chat-row--selected .polvo-chat-row__name,
+  .polvo-chat-row--compact.polvo-chat-row--unseen .polvo-chat-row__name {
+    color: var(--polvo-text);
   }
 }

@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/assets/polvo.svg" width="480" alt="Polvo, a small blue octopus, handing work to three helper agents"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/polvo.svg#still">
+    <img src="docs/assets/polvo.svg" width="480" alt="Polvo hands work to Mila the rabbit, Pixel the star and Pena the speech bubble">
+  </picture>
+</p>
 
 <h1 align="center">Polvo</h1>
 

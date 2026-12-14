@@ -52,6 +52,7 @@ import {
   type EditorForm,
   type FormErrors,
 } from "./form";
+import { EngineSection } from "./EngineSection";
 import { Hero } from "./Hero";
 import { InstructionsSection } from "./InstructionsSection";
 import { SkillsSection } from "./SkillsSection";
@@ -192,9 +193,12 @@ export function EditorForm({ agent }: { agent?: Agent }) {
     });
   }, [skills.data, skills.isFetching, toast]);
 
-  // Where to start: a new agent at its name; an existing one where people most often change it.
+  // Where to start: at the top, nothing focused, so the page never opens scrolled down or with
+  // the keyboard up. A new agent starts at its name (not on a phone); `?focus=` goes to a
+  // section on purpose, for links that mean it ("Edit instructions", "Add skills").
   useEffect(() => {
-    const where: Focus = focus ?? (editing ? "instructions" : "name");
+    const where: Focus | null = focus ?? (editing ? null : "name");
+    if (where === null) return;
     if (where === "name") {
       if (!phone) nameRef.current?.focus();
       return;
@@ -441,6 +445,8 @@ export function EditorForm({ agent }: { agent?: Agent }) {
             </span>
           </div>
         ) : null}
+
+        <EngineSection form={form} onChange={patch} />
 
         <Hero
           form={form}

@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { HarnessEvent } from "@polvo/kernel";
 import { removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
-import { closeOpenTools, createEventState, mapUpdate, modeOf, usageOfPrompt } from "../src/events.js";
+import { closeOpenTools, createEventState, flushCompaction, mapUpdate, modeOf, usageOfPrompt } from "../src/events.js";
 import type { AcpProfile } from "../src/index.js";
 import { TEST_PROFILE } from "./support.js";
 
@@ -124,6 +124,177 @@ describe("mapUpdate", () => {
     expect(self.map({ ...update, compacted: false })).toEqual([{ kind: "context", usedTokens: 100, limitTokens: 1000 }]);
     const engine = mapper({ ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "engine" }, compaction });
     expect(engine.map(update)).toEqual([{ kind: "context", usedTokens: 100, limitTokens: 1000 }]);
+  });
+
+  describe("compaction_update", () => {
+    const SELF: AcpProfile = { ...TEST_PROFILE, capabilities: { ...TEST_PROFILE.capabilities, compaction: "self" } };
+    const usage = (used: number, extra: Record<string, unknown> = {}) => ({ sessionUpdate: "usage_update", used, size: 200_000, ...extra });
+    const cu = (status: string, extra: Record<string, unknown> = {}) => ({ sessionUpdate: "compaction_update", status, ...extra });
+    const ctx = (used: number) => ({ kind: "context", usedTokens: used, limitTokens: 200_000 });
+    const compactedOf = (events: HarnessEvent[]) => events.filter((e) => e.kind === "compacted");
+    function mapperFor(profile: AcpProfile, r = req) {
+      const state = createEventState();
+      return { state, map: (update: Record<string, unknown>) => mapUpdate({ update, state, profile, req: r }) };
+    }
+    // crabagent's standard shape (decision 8): `_meta.sandcrab.{reason,method,tokensBefore,tokensAfter}`.
+    const sandcrabCounts = (u: Record<string, unknown>) => {
+      const m = (u._meta as { sandcrab?: { tokensBefore?: number; tokensAfter?: number } } | undefined)?.sandcrab;
+      return m ? { preTokens: m.tokensBefore, postTokens: m.tokensAfter, postTokensEstimated: true } : null;
+    };
+    // crabagent's older shape: `_meta.sandcrab.compaction` on a usage_update.
+    const legacyCompaction = (u: Record<string, unknown>) => {
+      const c = (u._meta as { sandcrab?: { compaction?: { tokensBefore: number } } } | undefined)?.sandcrab?.compaction;
+      return c ? { trigger: "auto" as const, preTokens: c.tokensBefore } : null;
+    };
+    const legacyMeta = (before: number) => ({ _meta: { sandcrab: { compaction: { reason: "auto", tokensBefore: before } } } });
+
+    it("in_progress → usage_update → completed: one compacted at completed, pre from the last context", () => {
+      const { map } = mapperFor(SELF);
+      expect(map(usage(150_000))).toEqual([ctx(150_000)]);
+      expect(map(cu("in_progress"))).toEqual([]);
+      expect(map(usage(12_000))).toEqual([ctx(12_000)]);
+      expect(map(cu("completed"))).toEqual([{ kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 12_000 }]);
+      expect(map(usage(12_500))).toEqual([ctx(12_500)]);
+    });
+
+    it("in_progress → completed → usage_update: compacted first at the usage_update that follows", () => {
+      const { map } = mapperFor({ ...SELF, compactionPostEstimated: true });
+      map(usage(150_000));
+      expect(map(cu("in_progress"))).toEqual([]);
+      expect(map(cu("completed"))).toEqual([]);
+      expect(map(chunk("Compacted."))).toHaveLength(1);
+      expect(map(usage(9_000))).toEqual([
+        { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 9_000, postTokensEstimated: true },
+        ctx(9_000),
+      ]);
+      expect(compactedOf(map(usage(9_100)))).toEqual([]);
+    });
+
+    it("a compact run is manual; in_progress alone emits nothing", () => {
+      const compactReq = { ...req, purpose: "compact" as const };
+      const { map } = mapperFor(SELF, compactReq);
+      map(usage(80_000));
+      expect(map(cu("in_progress"))).toEqual([]);
+      expect(map(cu("completed"))).toEqual([]);
+      expect(map(usage(4_000))[0]).toEqual({ kind: "compacted", trigger: "manual", preTokens: 80_000, postTokens: 4_000 });
+    });
+
+    it("failed and cancelled are a non-fatal error, and the compaction is dropped", () => {
+      for (const status of ["failed", "cancelled"]) {
+        const { map, state } = mapperFor(SELF);
+        map(usage(150_000));
+        map(cu("in_progress"));
+        const out = map(cu(status));
+        expect(out).toHaveLength(1);
+        expect(out[0]).toMatchObject({ kind: "error", fatal: false });
+        expect((out[0] as { message: string }).message).toContain(status);
+        expect(state.compacting).toBeNull();
+        expect(compactedOf(map(usage(150_100)))).toEqual([]);
+      }
+    });
+
+    it("failed carries the agent's error; nothing to compact is no error when the profile says so", () => {
+      const a = mapperFor(SELF);
+      a.map(cu("in_progress"));
+      const out = a.map(cu("failed", { error: "budget spent" }));
+      expect((out[0] as { message: string }).message).toContain("failed: budget spent");
+
+      const nothing = (u: Record<string, unknown>) =>
+        (u._meta as { sandcrab?: { nothingToCompact?: boolean } } | undefined)?.sandcrab?.nothingToCompact === true;
+      const b = mapperFor({ ...SELF, compactionNothingToCompact: nothing });
+      b.map(usage(3_000));
+      b.map(cu("in_progress", { _meta: { sandcrab: { reason: "manual" } } }));
+      expect(b.map(cu("failed", { error: "nothing to compact", _meta: { sandcrab: { reason: "manual", nothingToCompact: true } } }))).toEqual([]);
+      expect(b.state.compacting).toBeNull();
+      // A real failure is still an error with the same profile.
+      b.map(cu("in_progress"));
+      expect(b.map(cu("failed", { _meta: { sandcrab: { reason: "manual" } } }))[0]).toMatchObject({ kind: "error", fatal: false });
+    });
+
+    it("a failed after a completed whose size after never came still reports the completed one", () => {
+      const { map } = mapperFor(SELF);
+      map(usage(100_000));
+      map(cu("in_progress"));
+      map(cu("completed"));
+      const out = map(cu("failed"));
+      expect(out[0]).toEqual({ kind: "compacted", trigger: "auto", preTokens: 100_000 });
+      expect(out[1]).toMatchObject({ kind: "error", fatal: false });
+    });
+
+    it("the profile's _meta counts win, and emit at completed with no usage_update", () => {
+      const { map } = mapperFor({ ...SELF, compactionCounts: sandcrabCounts });
+      map(usage(140_000));
+      const meta = { _meta: { sandcrab: { reason: "overflow", method: "summary", tokensBefore: 150_000, tokensAfter: 11_000 } } };
+      expect(map(cu("in_progress", meta))).toEqual([]);
+      expect(map(usage(11_200))).toEqual([ctx(11_200)]);
+      expect(map(cu("completed", meta))).toEqual([
+        { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 11_000, postTokensEstimated: true },
+      ]);
+    });
+
+    it("a completed whose size after never comes is reported without it: before the next tool call, or by flushCompaction", () => {
+      const a = mapperFor(SELF);
+      a.map(usage(100_000));
+      a.map(cu("in_progress"));
+      a.map(cu("completed"));
+      const out = a.map({ sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute" });
+      expect(out[0]).toEqual({ kind: "compacted", trigger: "auto", preTokens: 100_000 });
+      expect(out[1]).toEqual({ kind: "turn", n: 1 });
+
+      const b = mapperFor(SELF);
+      b.map(cu("completed"));
+      expect(flushCompaction(b.state, req)).toEqual([{ kind: "compacted", trigger: "auto" }]);
+      expect(flushCompaction(b.state, req)).toEqual([]);
+      // Nothing open, nothing done: nothing to flush.
+      b.map(cu("in_progress"));
+      expect(flushCompaction(b.state, req)).toEqual([]);
+    });
+
+    it("ignored without compaction self", () => {
+      const { map, state } = mapperFor(TEST_PROFILE);
+      map(usage(100_000));
+      expect(map(cu("in_progress"))).toEqual([]);
+      expect(map(cu("completed"))).toEqual([]);
+      expect(map(cu("failed"))).toEqual([]);
+      expect(map(usage(5_000))).toEqual([ctx(5_000)]);
+      expect(state.compacting).toBeNull();
+    });
+
+    it("legacy only: the usage_update the profile reads still reports, once per compaction", () => {
+      const { map } = mapperFor({ ...SELF, compaction: legacyCompaction });
+      expect(map(usage(10_000, legacyMeta(150_000)))).toEqual([
+        { kind: "compacted", trigger: "auto", preTokens: 150_000 },
+        ctx(10_000),
+      ]);
+      expect(map(usage(10_500))).toEqual([ctx(10_500)]);
+      expect(compactedOf(map(usage(9_000, legacyMeta(140_000))))).toHaveLength(1);
+    });
+
+    it("both present: in_progress → usage_update with the legacy meta → completed is one compacted", () => {
+      const { map } = mapperFor({ ...SELF, compaction: legacyCompaction, compactionCounts: sandcrabCounts });
+      map(usage(120_000));
+      map(cu("in_progress"));
+      expect(map(usage(10_000, legacyMeta(150_000)))).toEqual([ctx(10_000)]);
+      // The agent's own count before wins over the last context polvo saw.
+      expect(map(cu("completed"))).toEqual([{ kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 10_000 }]);
+      // The agent speaks compaction_update: a later legacy-shaped update is never a second report.
+      expect(compactedOf(map(usage(10_100, legacyMeta(150_000))))).toEqual([]);
+    });
+
+    it("both present: completed with _meta first, then the legacy usage_update, is one compacted", () => {
+      const { map } = mapperFor({ ...SELF, compaction: legacyCompaction, compactionCounts: sandcrabCounts });
+      map(cu("in_progress"));
+      const meta = { _meta: { sandcrab: { reason: "auto", method: "summary", tokensBefore: 150_000, tokensAfter: 9_500 } } };
+      expect(compactedOf(map(cu("completed", meta)))).toHaveLength(1);
+      expect(map(usage(9_800, legacyMeta(150_000)))).toEqual([ctx(9_800)]);
+    });
+
+    it("both present: a legacy report then a completed with no in_progress is still one compacted", () => {
+      const { map } = mapperFor({ ...SELF, compaction: legacyCompaction });
+      expect(compactedOf(map(usage(10_000, legacyMeta(150_000))))).toHaveLength(1);
+      expect(map(cu("completed"))).toEqual([]);
+      expect(compactedOf(map(usage(10_200)))).toEqual([]);
+    });
   });
 
   it("ignores plans, commands, session info, unknown kinds and garbage", () => {

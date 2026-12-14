@@ -2,7 +2,7 @@
 // harness events. The records below follow those shapes field for field.
 import { describe, expect, it } from "vitest";
 
-import type { HarnessEvent } from "@polvo/kernel";
+import { harnessEventSchema, type HarnessEvent } from "@polvo/kernel";
 
 import { createPiStreamState, mapPiEvent, type PiStreamState } from "../src/stream.js";
 
@@ -538,7 +538,42 @@ describe("mapPiEvent: compaction", () => {
         willRetry: false,
       },
     ]);
-    expect(out).toEqual([{ kind: "compacted", trigger: "auto", preTokens: 150_000 }]);
+    expect(out).toEqual([
+      { kind: "compacted", trigger: "auto", preTokens: 150_000, postTokens: 32_000, postTokensEstimated: true },
+      { kind: "context", usedTokens: 32_000, limitTokens: null },
+    ]);
+  });
+
+  it("the result's usage is a delta: input counts the cache, which is also named apart", () => {
+    const out = feed([
+      {
+        type: "compaction_end",
+        reason: "manual",
+        result: {
+          tokensBefore: 9_000,
+          estimatedTokensAfter: 700,
+          usage: { input: 8_000, output: 400, cacheRead: 1_000, cacheWrite: 200 },
+        },
+        aborted: false,
+      },
+    ]);
+    expect(out.map((e) => e.kind)).toEqual(["compacted", "context", "usage"]);
+    expect(out[2]).toEqual({
+      kind: "usage",
+      inputTokens: 9_200,
+      outputTokens: 400,
+      cacheReadTokens: 1_000,
+      cacheWriteTokens: 200,
+      mode: "delta",
+    });
+    for (const e of out) expect(harnessEventSchema.safeParse(e).success).toBe(true);
+  });
+
+  it("no context event without a size after, and no usage without tokens", () => {
+    const out = feed([
+      { type: "compaction_end", reason: "manual", result: { tokensBefore: 5, usage: { input: 0, output: 0 } }, aborted: false },
+    ]);
+    expect(out).toEqual([{ kind: "compacted", trigger: "manual", preTokens: 5 }]);
   });
 
   it("overflow recovery is auto too; a manual one is manual", () => {

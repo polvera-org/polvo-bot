@@ -111,6 +111,7 @@ that says what to do next; the codes are listed in
 | `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
 | `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, before its pull request | `{ result, sha, dirty, detail, tail }` |
 | `work_status` | optional `dailyChildCap` (0 to 50, default 8), `awaitingOwnerCap` (0 to 100, default 6), `fromHour` (0 to 23, default 6), `toHour` (1 to 24, default 22), `requireGoals` (default false), `requireLead` (default false) | Reads, space-wide: runs active and waiting for a slot (the caller's own run left out), children working (`queued`, `running`, `waiting`) and stuck (`failed`, `conflicts`, `stopped`), children started since local midnight, and what waits on the owner (open review items, pending approvals, pull request proposals waiting on an approval, and open pull requests the space's agents opened, drafts left out: a `pr_open` child, a chat's pull request the work watcher still reads (a folder the chat still has, read within a day; merged or closed from any record is final), a published proposal, or a pull request the GitHub plugin's poll tracks whose author is the plugin's own account and whose branch Polvo named (`agent/` or `polvo/`), in a repository the plugin still polls (not paused, last poll not an error and less than a day old); each counted once, an approval card that opens a proposal's pull request together with that proposal, from what Polvo already stored, with no call to GitHub). Hours are the space's time zone, `fromHour` inclusive, `toHour` exclusive; a `toHour` below `fromHour` runs past midnight. Changes nothing | `{ go, why, localDate, localHour, idle, runsActive, runsQueued, childrenWorking, childrenStuck, childrenStartedToday, childrenLeftToday, awaitingOwner, goals, goalCount, lead }`. `go` is idle, in hours, children left today and less than `awaitingOwnerCap` waiting; `why` is the first of those that fails, in that order. With `requireGoals`, goals come first: unless `work-loop.md` in shared memory has goals (`goals` is `set`), `go` is false and `why` says what to do. `goals` and `goalCount` are always reported. With `requireLead`, the lead comes before the goals: the agent to wake (an automation's: its run's first `core.prompt_agent` step's agent, the space's main agent now when the step holds `"main"`; an agent's: itself) must exist and have Can lead on, or `go` is false and `why` says which. A step that holds `"main"` in a space with no main agent is `missing`, and `why` says the space has no main agent (not that the agent is gone) and where to make one. `lead` is `can_lead`, `cannot_lead`, `missing`, or `unchecked` without `requireLead` |
+| `propose_hire` | `name`, `job`, `instructions`, `harness`, `model`, `skills`, `perRunLimitUsd`, `weeklyLimitUsd`, `gap`, optional `title`, `supersedesId` | Drafts a new agent for the owner's review queue; nothing is created until they approve, and the agent starts with autonomy off, no lead rights, logins or folders. Leads only, from their own chat; at most 3 open hire proposals per space. Answer a sent-back proposal with `supersedesId` | The proposal |
 
 `work_status` is also a kernel tool (registered under `core` by `workStatusHost(deps)`, which reads the goals through the injected `readNote`, on the
 automation and agent surfaces), so an automation's `core.call_tool` can branch on `go` before it
@@ -137,6 +138,37 @@ changing files at the same moment makes it retry once, then refuse (`lead_change
 always makes a merge commit, so the history shows each child. If the owner wrote to the child
 during the merge, its work is merged but the child stays open with its copy, and the lead is told
 to merge it again when it reports.
+
+## Hiring an agent
+
+A lead can propose a new agent for its team with `propose_hire` (#177): when the owner asks for
+one, or when work needs a kind of agent the team lacks and no current delegate can do it. The
+proposal is a change proposal of kind `agent_hire`
+(`apps/api/src/change-proposals/handlers/agent-hire.ts`) and shows in the review queue as a card: the gap it fills first, then the draft (name, description,
+system prompt, harness and model, skills, limits).
+
+- **Who may propose.** Only a lead (an agent with lead rights), from its own top-level chat
+  (depth 0), never in an untrusted run. A child, a hired agent or any agent without lead rights is
+  refused.
+- **The cap.** At most 3 open hire proposals per space (`AGENT_HIRE_MAX_OPEN`), counted apart from
+  the other kinds. A revision (`supersedesId`) replaces the proposal it revises and counts once.
+- **What the draft may hold.** Only the fields above, checked when proposed and again when
+  approved: no secrets in the name, description, system prompt or gap; a name no agent has; a
+  harness switched on in the space and one of its models (or none, for the router); skills of
+  this space; limits no higher than the space's per-run limit and its weekly limits. Any other
+  field, such as autonomy, lead rights, credentials or folders, is refused.
+- **The owner decides.** Approve, reject, send back with a note (the lead is woken and answers
+  with a revision), or edit the name, description and system prompt in the card
+  (`PATCH /api/change-proposals/:id`, owner only). An approval must carry `reviewedHash`, the hash
+  of the draft the owner read (the detail's `currentHash`); a draft that changed since, by an edit
+  or otherwise, is refused as `stale`, and one without the hash is refused.
+- **What an approved agent starts with.** The agent is created, its skills set and a delegation
+  line added from the proposing lead, in one transaction, then its chat opens. It starts with
+  autonomy off, without lead rights, credentials or folders, whatever the draft said: the owner
+  adds those in the agent's settings. The audit row of the approval names the owner and the hash.
+- **Reject or fail.** A rejected proposal, or an approval that fails (for example a name taken in
+  the meantime), leaves no agent, chat or delegation line; the proposal row stays as history, and
+  a failed approval leaves it open.
 
 ## Reports
 

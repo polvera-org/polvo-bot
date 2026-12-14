@@ -1,0 +1,148 @@
+// The space's own files: hooks and fetchers against the mock (`mock/domains/spaceFiles.ts`).
+import { QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { ApiError } from "../src/api/client";
+import { createQueryClient } from "../src/api/queryClient";
+import {
+  getSpaceFile,
+  getSpaceRoots,
+  getSpaceTree,
+  useSpaceFile,
+  useSpaceRoots,
+  useSpaceTree,
+} from "../src/api/spaceFiles";
+import { type MockServer } from "../src/mock";
+import { SPACE } from "../src/mock/fixtures/ids";
+import { setActiveSpaceId } from "../src/state/activeSpace";
+import { startMockServer } from "./helpers";
+
+let server: MockServer;
+beforeEach(() => {
+  server = startMockServer();
+  setActiveSpaceId(SPACE.polvera);
+});
+afterEach(() => {
+  server.dispose();
+  setActiveSpaceId(null);
+});
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={createQueryClient()}>{children}</QueryClientProvider>
+);
+
+const refusal = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(ApiError);
+    return e as ApiError;
+  }
+  throw new Error("expected a refusal");
+};
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+describe("roots", () => {
+  it("lists shared first, agents by name with their names, a former agent last", async () => {
+    const { roots } = await getSpaceRoots();
+    expect(roots[0]).toMatchObject({ handle: "shared", kind: "shared", label: "Shared knowledge" });
+    const agents = roots.filter((r) => r.kind === "agent");
+    expect(agents.map((r) => r.label)).toEqual([...agents.map((r) => r.label)].sort());
+    expect(agents.length).toBeGreaterThan(0);
+    for (const a of agents) expect(a.avatarSeed).toBeTruthy();
+    expect(roots.at(-1)).toMatchObject({ kind: "former", label: "Former agent" });
+    expect(roots.at(-1)?.handle).toMatch(/^former-[0-9a-f]{12}$/);
+  });
+
+  it("another space has no former agent", async () => {
+    setActiveSpaceId(SPACE.mavu);
+    const { roots } = await getSpaceRoots();
+    expect(roots.some((r) => r.kind === "former")).toBe(false);
+  });
+
+  it("the hook answers", async () => {
+    const { result } = renderHook(() => useSpaceRoots(), { wrapper });
+    await waitFor(() => expect(result.current.data?.roots[0]?.handle).toBe("shared"));
+  });
+});
+
+describe("tree and file", () => {
+  it("shared holds INDEX.md and a notes folder, folders first", async () => {
+    const tree = await getSpaceTree("shared");
+    expect(tree.root.handle).toBe("shared");
+    expect(tree.entries.map((e) => [e.name, e.kind])).toEqual([
+      ["notes", "folder"],
+      ["INDEX.md", "file"],
+    ]);
+    const notes = await getSpaceTree("shared/notes");
+    expect(notes.entries.map((e) => e.path)).toContain("shared/notes/house-style.md");
+  });
+
+  it("an agent has MEMORY.md with a list and a table", async () => {
+    const { roots } = await getSpaceRoots();
+    const agent = roots.find((r) => r.kind === "agent")!;
+    const file = await getSpaceFile(`${agent.handle}/MEMORY.md`);
+    expect(file.content.kind).toBe("text");
+    const body = file.content.kind === "text" ? file.content.text : "";
+    expect(body).toContain("- Prefers");
+    expect(body).toContain("| Topic | Where |");
+  });
+
+  it("the former agent has a folder and the binary-looking file says binary", async () => {
+    const { roots } = await getSpaceRoots();
+    const former = roots.find((r) => r.kind === "former")!;
+    expect((await getSpaceTree(former.handle)).entries[0]?.name).toBe("MEMORY.md");
+    expect((await getSpaceFile("shared/notes/scan.pdf")).content).toEqual({ kind: "binary" });
+  });
+
+  it("the hook is lazy until enabled", async () => {
+    const { result, rerender } = renderHook(({ on }) => useSpaceTree("shared", on), {
+      wrapper,
+      initialProps: { on: false },
+    });
+    expect(result.current.fetchStatus).toBe("idle");
+    rerender({ on: true });
+    await waitFor(() => expect(result.current.data?.entries.length).toBe(2));
+  });
+
+  it("the file hook reads one file", async () => {
+    const { result } = renderHook(() => useSpaceFile("shared/INDEX.md"), { wrapper });
+    await waitFor(() => expect(result.current.data?.bytes).toBeGreaterThan(0));
+  });
+});
+
+describe("refusals", () => {
+  it.each(["shared/../x", "../shared", "shared/.hidden", ".git", "/shared"])(
+    "%s is a 400",
+    async (path) => {
+      expect((await refusal(getSpaceTree(path))).status).toBe(400);
+    },
+  );
+  it("an unknown handle is a 404", async () => {
+    expect((await refusal(getSpaceTree("nobody"))).status).toBe(404);
+  });
+  it("another space's agent is a 404", async () => {
+    expect((await refusal(getSpaceTree("builder"))).status).toBe(404);
+  });
+  it("a missing file is a 404, a folder as a file a 409, a file as a folder a 409", async () => {
+    expect((await refusal(getSpaceFile("shared/nope.md"))).status).toBe(404);
+    expect((await refusal(getSpaceFile("shared/notes"))).status).toBe(409);
+    expect((await refusal(getSpaceTree("shared/INDEX.md"))).status).toBe(409);
+  });
+});
+
+describe("no ids", () => {
+  it("no body holds a uuid", async () => {
+    const { roots } = await getSpaceRoots();
+    const bodies: unknown[] = [roots];
+    for (const r of roots) {
+      const tree = await getSpaceTree(r.handle);
+      bodies.push(tree);
+      for (const e of tree.entries) if (e.kind === "file") bodies.push(await getSpaceFile(e.path));
+    }
+    expect(JSON.stringify(bodies)).not.toMatch(UUID);
+  });
+});

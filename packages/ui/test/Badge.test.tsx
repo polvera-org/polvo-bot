@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it } from "vitest";
@@ -27,5 +31,16 @@ describe("Badge", () => {
     expect(ref.current).toHaveClass("polvo-badge--danger", "mine");
     expect(ref.current).toHaveAttribute("data-x", "1");
     expect(ref.current).toHaveAttribute("title", "failed");
+  });
+
+  it("a dot badge is a status: sentence-case sans, not the uppercase mono of a label badge", () => {
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../src/components/Badge/Badge.css"),
+      "utf8",
+    );
+    const rule = /\.polvo-badge--dot\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("text-transform: none");
+    expect(rule).toContain("font-family: var(--polvo-font-sans)");
+    expect(rule).toMatch(/letter-spacing:\s*var\(--polvo-body-tracking\)/);
   });
 });

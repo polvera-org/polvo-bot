@@ -128,31 +128,36 @@ export function createSecretRedactor(opts: SecretRedactorOptions = {}): SecretRe
     if (typeof value === "string") return redact(value);
     if (value === null || typeof value !== "object") return value;
     if (seen.has(value)) return "[circular]";
+    // The current path only: a value seen twice but not inside itself is not a cycle.
     seen.add(value);
-    if (value instanceof Error) {
-      // Whole enough to debug from (code, stack, details, cause), and every part redacted.
-      const out: Record<string, unknown> = { name: value.name, message: redact(value.message) };
-      const code = (value as { code?: unknown }).code;
-      if (typeof code === "string" || typeof code === "number") out.code = code;
-      if (value.stack) out.stack = redact(value.stack);
-      const details = (value as { details?: unknown }).details;
-      if (details !== undefined) out.details = walk(details, seen);
-      if (value.cause !== undefined) out.cause = walk(value.cause, seen);
+    try {
+      if (value instanceof Error) {
+        // Whole enough to debug from (code, stack, details, cause), and every part redacted.
+        const out: Record<string, unknown> = { name: value.name, message: redact(value.message) };
+        const code = (value as { code?: unknown }).code;
+        if (typeof code === "string" || typeof code === "number") out.code = code;
+        if (value.stack) out.stack = redact(value.stack);
+        const details = (value as { details?: unknown }).details;
+        if (details !== undefined) out.details = walk(details, seen);
+        if (value.cause !== undefined) out.cause = walk(value.cause, seen);
+        return out;
+      }
+      if (Array.isArray(value)) return value.map((v) => walk(v, seen));
+      const toJSON = (value as { toJSON?: unknown }).toJSON;
+      if (typeof toJSON === "function") {
+        // Dates, buffers and the like: their JSON form, redacted.
+        return walk((toJSON as () => unknown).call(value), seen);
+      }
+      // Plain objects and class instances alike: own enumerable fields.
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value)) {
+        out[redact(k)] =
+          isSensitiveKey(k) && typeof v === "string" && v !== "" ? REDACTED : walk(v, seen);
+      }
       return out;
+    } finally {
+      seen.delete(value);
     }
-    if (Array.isArray(value)) return value.map((v) => walk(v, seen));
-    const toJSON = (value as { toJSON?: unknown }).toJSON;
-    if (typeof toJSON === "function") {
-      // Dates, buffers and the like: their JSON form, redacted.
-      return walk((toJSON as () => unknown).call(value), seen);
-    }
-    // Plain objects and class instances alike: own enumerable fields.
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[redact(k)] =
-        isSensitiveKey(k) && typeof v === "string" && v !== "" ? REDACTED : walk(v, seen);
-    }
-    return out;
   };
 
   if (opts.hostEnv) setSource("host-env", envSecrets(opts.hostEnv));

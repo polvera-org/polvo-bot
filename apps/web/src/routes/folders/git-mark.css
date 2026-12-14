@@ -1,0 +1,56 @@
+/* Git status marks on the folder tree. Tokens only. Every mark carries a letter, a count or words,
+   never colour alone. Contrast was checked on the page, the surface and the selected row with the
+   hover overlay on top, light and dark: lime-text and muted hold 4.5:1 on all of them; the
+   conflict mark is a filled box (danger under danger-contrast) so it does not depend on the row. */
+
+.git-mark {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 1.25em;
+  height: 1.25em;
+  padding: 0 0.2em;
+  border: var(--polvo-control-border, 1px) solid currentColor;
+  border-radius: var(--polvo-radius-sm);
+  font-family: var(--polvo-font-mono);
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--polvo-lime-text);
+  flex: none;
+}
+.git-mark--conflicted {
+  background-color: var(--polvo-danger);
+  border-color: var(--polvo-danger);
+  color: var(--polvo-danger-contrast);
+}
+
+.ahead-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  font-family: var(--polvo-font-mono);
+  font-size: 0.6875rem;
+  color: var(--polvo-text-muted);
+}
+.ahead-behind__n {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+/* Unpushed work waits on the owner. */
+.ahead-behind__n--ahead {
+  color: var(--polvo-lime-text);
+}
+
+.changes-count {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--polvo-font-mono);
+  font-size: 0.6875rem;
+  color: var(--polvo-text-muted);
+}
+.changes-count__visual {
+  display: inline-flex;
+  align-items: center;
+}

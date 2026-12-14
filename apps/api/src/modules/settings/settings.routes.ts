@@ -278,6 +278,8 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/workspaces", { schema: { body: workspaceCreateInput, response: { 201: workspaceSchema } } }, async (req, reply) => {
     const space = spaceOf(req);
     const b = req.body;
+    // A folder on this computer is the owner's to add: it makes the app read that path.
+    if (b.source.kind === "path") await requireSpaceOwner(req, "Only the space's owner can add a folder from this computer.");
     const hostEnv = ctx.deps.config.hostEnv;
     const sourcePath = b.source.kind === "path" ? expandHome(b.source.path, hostEnv) : null;
     if (b.source.kind === "path" && sourcePath) {

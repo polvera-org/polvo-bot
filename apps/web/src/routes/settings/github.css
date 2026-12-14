@@ -37,8 +37,10 @@
   color: var(--polvo-text-subtle);
 }
 .gh-step__title {
-  font-weight: var(--polvo-weight-semibold);
-  line-height: var(--polvo-leading-tight);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .gh-step__body {
   font-size: var(--polvo-text-sm);

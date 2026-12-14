@@ -13,6 +13,7 @@ import { callRoutes } from "./routes/call";
 import { chatRoutes } from "./routes/chat";
 import { marketRoutes } from "./routes/market";
 import { officeRoutes } from "./routes/office";
+import { foldersRoutes } from "./routes/folders";
 import { pagesRoutes } from "./routes/pages";
 import { pluginsRoutes } from "./routes/plugins";
 import { reviewRoutes } from "./routes/review";
@@ -60,6 +61,7 @@ export const appRoutes: RouteObject[] = [
                   ...automationsRoutes,
                   ...automationEditorRoutes,
                   ...pagesRoutes,
+                  ...foldersRoutes,
                   ...reviewRoutes,
                   ...pluginsRoutes,
                   ...marketRoutes,

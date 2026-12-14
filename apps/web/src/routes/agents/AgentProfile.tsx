@@ -162,7 +162,7 @@ export function AgentProfile() {
           <div className="agent-profile">
             <section className="agent-hero" aria-label={`About ${ag.name}`}>
               {/* The agent itself, alive on the page: its face and glyph are its state. */}
-              <AgentAvatar seed={agentSeed(ag)} size="2xl" animated state={presence.avatar} />
+              <AgentAvatar seed={agentSeed(ag)} size="2xl" alive state={presence.avatar} />
               <p className="agent-hero__presence" data-state={presence.avatar}>
                 <StatusPill
                   tone={PRESENCE_TONE[presence.avatar]}

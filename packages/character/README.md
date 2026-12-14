@@ -14,8 +14,9 @@ Seeds are normalised first (`normalizeSeed`: accents dropped, lowercase, runs of
 letters and digits one dash), so "Polvo" and "polvo" are one character; `@polvo/shared`'s
 `normalizeAvatarSeed` is the same function for what the API saves. The seed `polvo` (and an empty
 one) is Polvo itself, the lagoon octopus of the app icon, and so is Ori, the main agent the
-bundles ship (`otto-lead`); a hashed seed never draws the octopus. A new agent saved without a
-seed gets `polvo` when it is the space's first, else a random one; renaming never changes it.
+bundles ship (`otto-lead`). Hashed seeds never draw the octopus or the brain. A new agent saved
+without a seed gets `polvo` when it is the space's first, else a random one. Renaming never
+changes it.
 
 It depends on no workspace package. React is a peer dependency, as in `@polvo/ui`. Its main
 consumer is `@polvo/ui`, which wraps it in `PolvoCharacter`, `PolvoIcon`, `PolvoWordmark` and
@@ -78,10 +79,10 @@ The `polvo` style:
 
 The `silhouette` style:
 
-- Sixteen shapes (`SILHOUETTE_SHAPES`): ghost, egg, mug, cloud, bunny, sprout, speech bubble,
-  octopus, cat, bear, mushroom, acorn, star, drop, cactus, heart. Each is a few loops of points
-  drawn as rounded polygons after a small seeded wobble, so outlines look a little hand-drawn and
-  differ per agent. Each has a face spot and a face-safe zone the eyes never leave
+- Seventeen shapes (`SILHOUETTE_SHAPES`): ghost, egg, mug, cloud, bunny, sprout, speech bubble,
+  octopus, cat, bear, mushroom, acorn, star, drop, cactus, heart, brain. Each is a few loops of
+  points drawn as rounded polygons after a small seeded wobble, so outlines look hand-drawn
+  and differ per agent. Each has a face spot and a face-safe zone the eyes never leave
   (`src/silhouette/shapes.ts`).
 - Twelve muted colours (`SILHOUETTE_COLORS`), drawn through the `--polvo-char-sil-*` tokens, the
   same in both themes. The face is always ink: two upright pills, no mouth at rest.
@@ -89,8 +90,9 @@ The `silhouette` style:
   from the normalised seed. A few seeds are fixed (`SILHOUETTE_PRESETS`): `polvo` and Ori (by
   name and by its saved `otto-lead`) the lagoon octopus, Mila a sage bunny, Vero a slate cat,
   Pixel an ochre star, Pena a mauve speech bubble, Iza a clay acorn, Ayan a moss mug, Noor a lilac
-  ghost, Sweep an oat cloud (each by name and by the seed older builds saved). A stored look is
-  read field by field like `polvo`'s, but the app never reads one for `silhouette`: the seed decides.
+  ghost, Sweep an oat cloud (each by name and by the seed older builds saved). The seed `brain`
+  draws a rose brain. A stored look is read field by field like `polvo`'s, but the app never reads
+  one for `silhouette`. The seed decides.
 - The mapping is part of the product: changing the generator (the shape or colour lists, their
   order, the hash, `HASHED_SHAPES`) redraws every saved agent, since a row saves only the seed.
   `SILHOUETTE_LOOK_VERSION` versions a stored look's data, not the seed's mapping; to change the

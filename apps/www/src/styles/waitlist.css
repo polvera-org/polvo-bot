@@ -3,51 +3,92 @@
 /* ------------------------------------------------------------------ */
 /* The fold: the intro beside the form, stacked and short on a phone   */
 /* ------------------------------------------------------------------ */
+.waitlist {
+  display: flex;
+  flex-direction: column;
+}
+.waitlist .top__tools {
+  grid-column: -2;
+  margin-left: auto;
+}
 .wl-page {
-  padding-block: clamp(16px, 4vw, 56px) clamp(48px, 8vw, 96px);
+  flex: 1;
+  padding-block: clamp(76px, 14svh, 164px) 80px;
 }
 .wl-page__in {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  gap: clamp(28px, 5vw, 72px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(32px, 5vw, 72px);
   align-items: start;
 }
 .wl-intro {
   display: grid;
-  gap: 10px;
-  padding-top: 8px;
+  gap: 22px;
+  padding-top: 24px;
 }
-.wl-intro__cast {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
+.wl-intro h1 {
+  font-size: clamp(34px, 4.55vw, 58px);
+  line-height: 1.06;
 }
-.wl-intro__team {
-  display: flex;
-  gap: 6px;
-}
-.wl-intro__heading {
-  font-size: clamp(30px, 4.6vw, 48px);
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-  font-weight: 800;
+.wl-intro .hero__addition {
+  display: block;
+  width: fit-content;
 }
 .wl-intro__pitch {
-  max-width: 44ch;
-  font-size: clamp(16px, 1.6vw, 19px);
-  line-height: 1.45;
+  max-width: 43ch;
+  font-size: clamp(16px, 1.5vw, 19px);
+  line-height: 1.55;
   color: var(--polvo-text-muted);
 }
-.wl-intro__pitch--lead {
-  color: var(--polvo-text);
-  font-weight: 500;
+.wl-plan {
+  display: grid;
+  gap: 6px;
+  padding-top: 20px;
+  border-top: 1px solid var(--polvo-border);
+  color: var(--polvo-text-muted);
+  font-size: 15px;
 }
-/* the form is an object you act on, so it has an edge; flat, no shadow */
+.wl-plan a {
+  justify-self: start;
+  font-weight: 600;
+  color: var(--polvo-text);
+  text-underline-offset: 4px;
+}
 .wl-panel {
-  padding: clamp(18px, 3vw, 32px);
-  border: 1px solid var(--polvo-border-strong);
-  border-radius: var(--polvo-radius-xl);
-  background: var(--polvo-bg);
+  position: relative;
+  padding: clamp(24px, 3vw, 40px);
+  border: 1px solid var(--polvo-border);
+  border-radius: 14px;
+  background: var(--polvo-surface);
+}
+.wl-panel .wl-panel__polvo {
+  position: absolute;
+  top: -46px;
+  right: 26px;
+}
+.wl__hint {
+  color: var(--polvo-text-muted);
+  font-size: 14px;
+}
+.wl .polvo-button {
+  font: 600 14px var(--polvo-font-sans);
+  border-radius: var(--polvo-radius-button);
+}
+.wl__actions .polvo-button:only-child {
+  width: 100%;
+}
+.wl :is(input, textarea) {
+  font-size: 16px;
+}
+.wl__title,
+.wl-done h2 {
+  scroll-margin-top: 116px;
+}
+.waitlist .foot {
+  padding-block: 24px;
+}
+.waitlist .foot__in p {
+  max-width: 88ch;
 }
 
 /* ------------------------------------------------------------------ */
@@ -72,7 +113,7 @@
 }
 .wl__bar {
   flex: 1;
-  height: 4px;
+  height: 3px;
   border-radius: 999px;
   background: var(--polvo-surface-2);
   overflow: hidden;
@@ -115,13 +156,14 @@
   gap: 8px;
 }
 .wl__choice {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 8px 14px 8px 12px;
   border: 1px solid var(--polvo-border-strong);
-  border-radius: var(--polvo-radius-control);
+  border-radius: var(--polvo-radius-button);
   background: transparent;
   color: var(--polvo-text);
   font: inherit;
@@ -157,7 +199,7 @@
 /* picked beats hover: same specificity, later in the file, plus the attribute */
 .wl__choice[aria-pressed="true"],
 .wl__choice[aria-pressed="true"]:hover {
-  background: var(--polvo-selected-bg);
+  background: var(--polvo-surface-2);
   border-color: var(--polvo-text);
 }
 .wl__choice[aria-pressed="true"] .wl__mark {
@@ -199,7 +241,8 @@
 /* ------------------------------------------------------------------ */
 .wl-done {
   display: grid;
-  gap: 12px;
+  gap: 20px;
+  overflow-wrap: anywhere;
   justify-items: start;
 }
 
@@ -272,33 +315,39 @@
 /* Phones: the intro shrinks to a line so the first question is seen   */
 /* ------------------------------------------------------------------ */
 @media (max-width: 799px) {
+  .wl-page {
+    padding-block: 36px 48px;
+  }
   .wl-page__in {
+    max-width: 540px;
     grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
+    gap: 48px;
   }
   .wl-intro {
-    gap: 6px;
+    padding: 0;
+    gap: 14px;
+  }
+  .wl-intro h1 {
+    font-size: clamp(29px, 9vw, 50px);
+  }
+  .wl-intro__pitch {
+    font-size: 15px;
+  }
+  .wl-intro:has(.wl-plan) .wl-intro__pitch {
+    display: none;
+  }
+  .wl-plan {
     padding-top: 0;
-  }
-  .wl-intro__polvo {
-    width: 64px;
-    height: 64px;
-  }
-  /* the team stays, smaller, on Polvo's row: no extra height, fits at 320px */
-  .wl-intro__cast {
-    gap: 8px;
-  }
-  .wl-intro__mate {
-    width: 32px;
-    height: 32px;
-  }
-  .wl-intro .eyebrow {
-    display: none;
-  }
-  .wl-intro__pitch:not(.wl-intro__pitch--lead) {
-    display: none;
+    border: 0;
+    font-size: 14px;
   }
   .wl-panel {
-    padding: 18px 16px;
+    padding: 24px 18px;
+  }
+  .wl-panel .wl-panel__polvo {
+    width: 60px;
+    height: 60px;
+    top: -38px;
+    right: 16px;
   }
 }

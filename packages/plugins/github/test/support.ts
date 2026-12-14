@@ -162,6 +162,8 @@ export async function world(db: TestDb, o: { token?: string | null; gitRoot?: st
   const emitted: World["emitted"] = [];
   const jobs: World["jobs"] = [];
   const quoted: string[] = [];
+  /** What the plugin keeps in `ctx.data`, by key. */
+  const kept = new Map<string, unknown>();
   const env = githubEnv({ POLVO_GITHUB_API_BASE: gh.url, POLVO_GITHUB_GIT_BASE: `${gh.url}/git` });
   const jobRegistrar: JobRegistrar = {
     poller: (): Disposable => ({ dispose: () => undefined }),
@@ -172,6 +174,15 @@ export async function world(db: TestDb, o: { token?: string | null; gitRoot?: st
     pluginId: "github",
     config,
     secrets,
+    data: {
+      get: (key: string) => kept.get(key),
+      set: (key: string, value: unknown) => {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) return Promise.reject(new Error(`invalid data key ${JSON.stringify(key)}`)); // the kernel's own rule
+        if (value === undefined) kept.delete(key);
+        else kept.set(key, value);
+        return Promise.resolve();
+      },
+    },
     services: fakes.services,
     events: {
       emit: (key: string, payload: unknown) => void emitted.push({ key, payload }),

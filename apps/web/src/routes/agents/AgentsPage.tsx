@@ -107,13 +107,13 @@ function Tile({
   const word = presence.line === "Ready" ? null : presence.line;
   return (
     <Link to={`/agents/${agent.id}`} className="agent-tile" data-state={presence.avatar}>
-      {/* The octopus is printed on the page and wears its state; the word says it too. Only
-          the ones with something to report move, so the eye goes to them. */}
+      {/* The octopus is printed on the page and wears its state; the word says it too. Each
+          one follows the pointer; they share one listener. */}
       <AgentAvatar
         seed={agentSeed(agent)}
         size={84}
         state={presence.avatar}
-        animated={presence.avatar !== "idle" && presence.avatar !== "sleeping"}
+        alive
       />
       <span className="agent-tile__name">{agent.name}</span>
       {word ? (

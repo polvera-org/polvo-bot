@@ -4,6 +4,8 @@ import { Link, useNavigate } from "react-router";
 
 import { useAgents, useThreads, type Thread } from "../../api";
 import { useAgentStatus } from "../../api/agentProfile";
+import { useNavPrefs } from "../../api/navPrefs";
+import { orderRows } from "../../layout/roster-order";
 import { faceOfThread } from "../../layout/status";
 import { agentSeed } from "../../lib/agents";
 import { useMessageAgent } from "../../lib/messageAgent";
@@ -49,6 +51,24 @@ export function teamOf<T extends Pick<Thread, "kind" | "agentId" | "state" | "is
   return [...byAgent.values()].sort((a, b) => ORDER[a.thread.state] - ORDER[b.thread.state]);
 }
 
+export type HomeEntry<T, A> = { agent: A; thread?: T };
+
+/**
+ * Faces in the owner's sidebar order (the same `orderRows` rule the sidebar uses). With nothing
+ * stored: today's order, those who need you first, then agents with no chat yet.
+ */
+export function homeEntries<T, A extends { id: string }>(
+  team: { thread: T; agent: A }[],
+  newcomers: A[],
+  stored: readonly string[],
+): HomeEntry<T, A>[] {
+  return orderRows<HomeEntry<T, A>>(
+    [...team, ...newcomers.map((agent) => ({ agent }))],
+    (e) => e.agent.id,
+    stored,
+  );
+}
+
 /**
  * Route `/`. On a phone this route *is* the chat list (the shell shows the list and hides this).
  * On wider screens the list sits beside it and this is the quiet side: your team, standing by,
@@ -69,6 +89,8 @@ export function Home() {
   const newcomers = loaded
     ? agents.filter((a) => a.directChat && !team.some((m) => m.agent.id === a.id))
     : [];
+  const { agentOrder } = useNavPrefs();
+  const entries = homeEntries(team, newcomers, agentOrder);
   const chat = useMessageAgent();
   const waiting = team.filter((m) => m.thread.state === "waiting_approval").length;
 
@@ -103,7 +125,26 @@ export function Home() {
         </Button>
       ) : (
         <ul className="home__team" role="list">
-          {team.map(({ thread, agent }) => {
+          {entries.map(({ thread, agent }) => {
+            if (!thread) {
+              return (
+                <li key={agent.id}>
+                  <Link
+                    className="home__agent"
+                    to={`/agents/${agent.id}`}
+                    onClick={chat.onLinkClick(agent.id)}
+                  >
+                    <AgentAvatar
+                      seed={agentSeed(agent)}
+                      size="xl"
+                      state={paused.has(agent.id) ? "sleeping" : "idle"}
+                    />
+                    <span className="home__name">{agent.name}</span>
+                    <span className="home__job">{paused.has(agent.id) ? "Paused" : agent.job}</span>
+                  </Link>
+                </li>
+              );
+            }
             const state = STATE_WORDS[thread.state];
             const isPaused = paused.has(agent.id);
             return (
@@ -127,23 +168,6 @@ export function Home() {
               </li>
             );
           })}
-          {newcomers.map((agent) => (
-            <li key={agent.id}>
-              <Link
-                className="home__agent"
-                to={`/agents/${agent.id}`}
-                onClick={chat.onLinkClick(agent.id)}
-              >
-                <AgentAvatar
-                  seed={agentSeed(agent)}
-                  size="xl"
-                  state={paused.has(agent.id) ? "sleeping" : "idle"}
-                />
-                <span className="home__name">{agent.name}</span>
-                <span className="home__job">{paused.has(agent.id) ? "Paused" : agent.job}</span>
-              </Link>
-            </li>
-          ))}
         </ul>
       )}
     </section>

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { errorMessage } from "@polvo/base";
+import { isAuxiliaryPurpose } from "@polvo/kernel";
 import type {
   Harness,
   HarnessBilling,
@@ -67,6 +68,8 @@ export const CLAUDE_CAPABILITIES: HarnessCapabilities = {
   toolCallHoldMs: CLAUDE_TOOL_CALL_HOLD_MS,
   contextUsage: true,
   compaction: "self",
+  // A bare `/compact` over the CLI or ACP (`compactRequest`).
+  manualCompact: true,
   // Profile "untrusted" (design §6.1): `buildClaudeArgs` gives file tools only, no skills, no MCP,
   // no shell, no web, `dontAsk`/`acceptEdits` with no prompts, and refuses to resume.
   untrusted: true,
@@ -289,6 +292,8 @@ export const CLAUDE_ATTACHMENTS_LINE =
  * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
  */
 export function promptWithAttachments(req: RunRequest, nonce?: string): string {
+  // A compact run is the bare slash command: no frame, no skill rewrite, no attachments.
+  if (req.purpose === "compact") return req.prompt;
   let message = withSkillNamespace(req);
   if (req.attachments.length > 0) {
     const list = req.attachments.map((a) => `- ${a.path} (${a.mime})`).join("\n");
@@ -344,7 +349,7 @@ export function createClaudeHarness(o: ClaudeHarnessOptions = {}): Harness {
     conversationId: string,
     auth: ClaudeAuth,
   ): Promise<PreparedRun> {
-    const summary = req.purpose === "summary";
+    const summary = isAuxiliaryPurpose(req.purpose);
     const mode = req.conversationId ? "resume" : "start";
     const computer = computerRun(req);
     const bin = computer

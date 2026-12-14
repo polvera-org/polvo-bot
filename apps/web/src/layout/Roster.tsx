@@ -8,14 +8,15 @@ import {
   ChatRow,
   EmptyState,
   Icon,
+  Reorderable,
   SkeletonList,
   type ChatRowProps,
 } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
 import {
+  holdThreadsPoll,
   useAgents,
-  useAutomations,
   useReview,
   useThread,
   useThreads,
@@ -23,12 +24,15 @@ import {
   type Thread,
 } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
+import { useNavPrefs } from "../api/navPrefs";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
 import { useMessageAgent } from "../lib/messageAgent";
 import { markdownToPlain } from "../lib/plainText";
+import { AgentChatsFold, FoldCaret } from "./AgentChatsFold";
 import { subjectOf } from "./places";
+import { orderRows } from "./roster-order";
 import { SlotMeter } from "./SlotMeter";
 import { faceOfThread } from "./status";
 
@@ -135,7 +139,7 @@ function ThreadRow({
   selected,
   paused = false,
   others = [],
-  chats = 0,
+  chats,
 }: {
   thread: Thread;
   agent: Agent | undefined;
@@ -144,13 +148,22 @@ function ThreadRow({
   paused?: boolean;
   /** The agent's other chats in the list: their state shows on its row. */
   others?: readonly Thread[];
-  /** How many other chats the agent has: a quiet word in the row's meta line, by the time. */
+  /** All the agent's chats, the main one included. When given, the row's second line is this
+   *  count and nothing else (no last message, no time); its busy and unread marks stay. */
   chats?: number;
 }) {
   const to = `/chat/${thread.id}`;
   const href = useHref(to);
   const onClick = useLinkClickHandler<HTMLElement>(to);
-  const { spoken, ...status } = agentRowStatus(thread, others, agent, paused);
+  const { spoken, ...full } = agentRowStatus(thread, others, agent, paused);
+  const status =
+    chats === undefined
+      ? full
+      : {
+          preview: chats === 1 ? "1 chat" : `${chats} chats`,
+          ...(full.typing ? { typing: true } : {}),
+          ...(full.attention ? { attention: true } : {}),
+        };
   const unread = thread.unreadCount;
   const label = [thread.title, spoken, unread > 0 ? `${unread} new` : null]
     .filter(Boolean)
@@ -172,12 +185,7 @@ function ThreadRow({
           <RoutineMark />
         )
       }
-      time={thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
-      meta={
-        chats > 0 ? (
-          <span data-testid="agent-chat-count">{chats === 1 ? "1 chat" : `${chats} chats`}</span>
-        ) : undefined
-      }
+      time={chats === undefined && thread.lastMessage ? chatTime(thread.lastMessage.at) : undefined}
       unread={unread}
       selected={selected}
       href={href}
@@ -188,8 +196,9 @@ function ThreadRow({
 }
 
 /**
- * One agent in the list: its row opens its default chat. Its other chats open as tabs in the top
- * bar; here a small badge counts them, and the row itself says when one is busy or needs you.
+ * One agent in the list: its row opens its default chat; the caret beside it opens its chats
+ * (main chat first, the latest other ones, "See all chats"). Closed, the row still says when one
+ * of them is busy or needs you.
  */
 function AgentGroup({
   main,
@@ -198,6 +207,8 @@ function AgentGroup({
   paused,
   selectedId,
   agentSelected,
+  open,
+  onToggle,
 }: {
   main: Thread;
   others: Thread[];
@@ -205,11 +216,19 @@ function AgentGroup({
   paused: boolean;
   selectedId: string | undefined;
   agentSelected: boolean;
+  /** The agent's chats are showing. */
+  open: boolean;
+  onToggle: (open: boolean) => void;
 }) {
+  const foldable = !main.agentDeleted && main.agentId != null;
   // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
-  const count = main.agentDeleted ? 0 : Math.max(main.otherChats ?? 0, others.length);
+  const chats = foldable ? Math.max(main.otherChats ?? 0, others.length) + 1 : undefined;
+  const foldId = `roster-chats-${main.id}`;
   return (
-    <li className="roster-agent" data-testid="roster-agent">
+    <div
+      className={`roster-agent__body${foldable ? " roster-agent__body--foldable" : ""}`}
+      data-testid="roster-agent"
+    >
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -217,10 +236,27 @@ function AgentGroup({
           selected={main.id === selectedId || agentSelected}
           paused={paused}
           others={others}
-          chats={count}
+          {...(chats !== undefined ? { chats } : {})}
         />
       </ul>
-    </li>
+      {foldable ? (
+        <FoldCaret
+          agentName={main.title}
+          open={open}
+          controls={foldId}
+          onToggle={() => onToggle(!open)}
+        />
+      ) : null}
+      {foldable && open ? (
+        <AgentChatsFold
+          id={foldId}
+          agentId={main.agentId ?? ""}
+          main={main}
+          others={others}
+          selectedId={selectedId}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -241,7 +277,7 @@ function NewAgentRow({
   const href = useHref(`/agents/${agent.id}`);
   const { onLinkClick } = useMessageAgent();
   return (
-    <li className="roster-agent" data-testid="roster-agent">
+    <div className="roster-agent__body" data-testid="roster-agent">
       <ul className="roster-agent__rows" role="list">
         <ChatRow
           name={agent.name}
@@ -256,7 +292,7 @@ function NewAgentRow({
           actionLabel={paused ? `${agent.name}, paused` : agent.name}
         />
       </ul>
-    </li>
+    </div>
   );
 }
 
@@ -293,21 +329,6 @@ function NeedsYou() {
 }
 
 /**
- * The routines the list shows: those switched on. One that is switched off does not run, so it
- * has nothing to report; it stays on the Automations page. Until the automations are known,
- * every routine shows, so the list does not empty and fill again while it loads.
- */
-export function routinesOn(
-  threads: readonly Thread[],
-  automations: readonly { id: string; enabled: boolean }[] | undefined,
-): Thread[] {
-  const off = new Set((automations ?? []).filter((a) => !a.enabled).map((a) => a.id));
-  return threads.filter(
-    (t) => t.kind === "routine" && !(t.automationId !== null && off.has(t.automationId)),
-  );
-}
-
-/**
  * The agent whose chat is open, so its row stays lit on any of its chats. The list carries only
  * the newest few per agent; an older one is read on its own.
  */
@@ -319,7 +340,7 @@ function useOpenAgentId(threads: readonly Thread[] | undefined, threadId: string
 }
 
 /**
- * The chat list: one row per agent you can talk to, then the routines that report back. It is the
+ * The chat list: one row per agent you can talk to. It is the
  * app's home and, on wide screens, always in view, so you see who is working while you do
  * something else. An agent's row opens its default chat; its other chats open as tabs in the top bar.
  */
@@ -327,11 +348,19 @@ export function Roster() {
   const threads = useThreads();
   const agents = useAgents();
   const statuses = useAgentStatus();
-  const automations = useAutomations();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
   const openAgentId = useOpenAgentId(threads.data, subject.threadId);
+  const { agentOrder, agentOpen, save } = useNavPrefs();
+  // Open by default for the agent whose chat is on show; a saved choice wins, on any device.
+  const isOpen = (agentId: string, active: boolean) =>
+    agentOpen.find((o) => o.agentId === agentId)?.open ?? active;
+  const toggle = (agentId: string, open: boolean) =>
+    save(
+      { agentOpen: [...agentOpen.filter((o) => o.agentId !== agentId), { agentId, open }] },
+      { toggle: true },
+    );
 
   if (threads.isPending) return <SkeletonList label="Loading chats" rows={5} />;
   if (threads.isError) {
@@ -362,12 +391,8 @@ export function Roster() {
   // Agents with no main chat yet: listed after the others, in the agents' order.
   const withChat = new Set(people.map((t) => t.agentId));
   const newcomers = (agents.data ?? []).filter((a) => a.directChat !== false && !withChat.has(a.id));
-  const routines = routinesOn(threads.data, automations.data);
-  const isSelected = (t: Thread) =>
-    t.id === subject.threadId ||
-    (t.automationId !== null && t.automationId === subject.automationId);
 
-  if (people.length === 0 && newcomers.length === 0 && routines.length === 0) {
+  if (people.length === 0 && newcomers.length === 0) {
     return (
       <EmptyState
         // Polvo itself, standing by: the list is empty, not broken.
@@ -383,45 +408,52 @@ export function Roster() {
     );
   }
 
+  type Row = { id: string; label: string; main?: Thread; agent?: Agent };
+  const rows = orderRows<Row>(
+    [
+      ...people.map((t) => ({ id: t.agentId ?? t.id, label: t.title, main: t })),
+      ...newcomers.map((a) => ({ id: a.id, label: a.name, agent: a })),
+    ],
+    (r) => r.id,
+    agentOrder,
+  );
+
   return (
     <>
       <SlotMeter />
       <NeedsYou />
-      {people.length > 0 || newcomers.length > 0 ? (
-        <ChatList aria-label="Agents">
-          {people.map((t) => {
-            const agentId = t.agentId ?? "";
+      <ChatList aria-label="Agents">
+        {/* Drag a row, or Space then the arrows on its link. The poll waits while one is held. */}
+        <Reorderable
+          axis="vertical"
+          itemAs="li"
+          itemClassName="roster-agent"
+          items={rows.map((r) => ({ id: r.id, label: r.label }))}
+          onReorder={(ids) => save({ agentOrder: ids })}
+          onLiftChange={holdThreadsPoll}
+          renderItem={({ id }) => {
+            const row = rows.find((r) => r.id === id)!;
+            if (!row.main) {
+              const a = row.agent!;
+              return <NewAgentRow agent={a} paused={paused.has(a.id)} selected={a.id === subject.agentId} />;
+            }
+            const agentId = row.main.agentId ?? "";
+            const active = agentId !== "" && (agentId === subject.agentId || agentId === openAgentId);
             return (
               <AgentGroup
-                key={t.id}
-                main={t}
+                main={row.main}
                 others={othersOf.get(agentId) ?? []}
                 agent={byId.get(agentId)}
                 paused={agentId !== "" && paused.has(agentId)}
                 selectedId={subject.threadId}
-                agentSelected={
-                  agentId !== "" && (agentId === subject.agentId || agentId === openAgentId)
-                }
+                agentSelected={active}
+                open={isOpen(agentId, active)}
+                onToggle={(open) => toggle(agentId, open)}
               />
             );
-          })}
-          {newcomers.map((a) => (
-            <NewAgentRow
-              key={a.id}
-              agent={a}
-              paused={paused.has(a.id)}
-              selected={a.id === subject.agentId}
-            />
-          ))}
-        </ChatList>
-      ) : null}
-      {routines.length > 0 ? (
-        <ChatList title="Routines">
-          {routines.map((t) => (
-            <ThreadRow key={t.id} thread={t} agent={undefined} selected={isSelected(t)} />
-          ))}
-        </ChatList>
-      ) : null}
+          }}
+        />
+      </ChatList>
     </>
   );
 }

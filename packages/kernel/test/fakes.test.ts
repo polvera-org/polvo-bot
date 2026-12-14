@@ -10,6 +10,7 @@ import {
   Runs,
   Sessions,
   definePlugin,
+  harnessEventSchema,
   type Harness,
   type HarnessEvent,
   type RunRequest,
@@ -185,9 +186,20 @@ describe("fake harness", () => {
     const compacted = (await collectRun(await fake.start(request()))).events;
     expect(compacted.slice(1, 4)).toEqual([
       { kind: "context", usedTokens: 96_000, limitTokens: 100_000 },
-      { kind: "compacted", trigger: "auto", preTokens: 96_000 },
+      { kind: "compacted", trigger: "auto", preTokens: 96_000, postTokens: 20_000 },
       { kind: "context", usedTokens: 20_000, limitTokens: 100_000 },
     ]);
+
+    fake.script(fakeScripts.compaction({ limitTokens: 100_000, trigger: "manual", postTokensEstimated: true }));
+    const manual = (await collectRun(await fake.start(request()))).events;
+    expect(manual[2]).toEqual({
+      kind: "compacted",
+      trigger: "manual",
+      preTokens: 96_000,
+      postTokens: 20_000,
+      postTokensEstimated: true,
+    });
+    for (const e of manual) expect(harnessEventSchema.parse(e)).toEqual(e);
 
     fake.script(fakeScripts.contextNearlyFull());
     const full = (await collectRun(await fake.start(request()))).events;

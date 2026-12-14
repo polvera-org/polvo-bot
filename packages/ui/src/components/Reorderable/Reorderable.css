@@ -1,0 +1,22 @@
+@layer polvo.components {
+  .polvo-reorderable__item {
+    position: relative;
+    min-width: 0;
+  }
+  .polvo-reorderable__item--dragging {
+    z-index: 1;
+    cursor: grabbing;
+    user-select: none;
+  }
+  .polvo-reorderable__item--lifted {
+    z-index: 1;
+    border-radius: var(--polvo-radius-control);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-reorderable__item {
+      transition: none !important;
+    }
+  }
+}

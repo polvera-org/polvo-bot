@@ -238,18 +238,12 @@ some (keep them, discard them, or cancel). Drafts are kept per thread on this de
 
 ## The message box
 
-One edged field (`Composer.tsx`, the styles in `chat.css`), in two forms made of the same elements:
+One edged field (`Composer.tsx`, the styles in `chat.css`), one form at every size: a rounded
+rectangle (the `xl` radius, never a pill). The words take the whole width of the field; under them
+a row with "+" on the left, and the microphone and one last button (Send, or Stop) on the right.
+Pictures and the open slash list sit above the words. Nothing switches: the same elements are
+mounted whatever the box holds, so focus, the caret and a half-typed character stay.
 
-- **One row** while the words fit on a line: a pill. "+" on the left, the words, and on the right
-  the microphone and one last button: Send, or Stop.
-- **Two rows** once the words need a second line, hold a line break, or pictures are attached: the
-  words take the whole width of the field and the controls move to a row under them, "+" on the
-  left, microphone and Send (or Stop) on the right. The pill relaxes to a rounded rectangle.
-- **How it switches.** `data-expanded` on `.composer__field` moves the grid areas; nothing is
-  mounted again, so focus, the caret and a half-typed character stay. A wrapped line is measured
-  in the one-row form every time (`wraps`): asked at the wider width, a line that just wrapped
-  would fit again and the field would flip back and forth. It is asked again when the words
-  change and when the field changes width.
 - **Height.** The box grows with the words up to 40% of the window's height, then scrolls by
   wheel, touch and keys. No scrollbar is drawn, at any height.
 - **Controls.** "+", the microphone and the last button are the kit's `IconButton` at one size

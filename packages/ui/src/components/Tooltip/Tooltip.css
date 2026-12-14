@@ -1,0 +1,18 @@
+@layer polvo.components {
+  /* Portaled to <body>, positioned by JS like the Popover; never takes the pointer. */
+  .polvo-tooltip {
+    position: fixed;
+    z-index: var(--polvo-z-toast);
+    box-sizing: border-box;
+    max-width: min(18rem, calc(100vw - 2 * var(--polvo-space-2)));
+    padding: var(--polvo-space-2) var(--polvo-space-3);
+    font-family: var(--polvo-font-sans);
+    font-size: var(--polvo-text-sm);
+    line-height: 1.4;
+    color: var(--polvo-text);
+    background: var(--polvo-raised);
+    border-radius: var(--polvo-radius-floating);
+    box-shadow: var(--polvo-elevation-2);
+    pointer-events: none;
+  }
+}

@@ -86,11 +86,30 @@ const SENSITIVE_NAME_RES = [
 /** Folders whose every file is a secret. */
 const SENSITIVE_DIRS = new Set([".ssh", ".gnupg", ".aws"]);
 
+/** Code points some file systems ignore when comparing names (HFS+ ignorables, BOM, bidi marks). */
+const IGNORABLE_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+
+/**
+ * One name as the file systems we run on compare it: Unicode-normalised (NFC, so NFD from macOS
+ * matches), lower case, ignorable code points dropped, trailing dots and spaces dropped. Every
+ * name-based deny goes through this, so no spelling of a denied name gets past it.
+ */
+export function foldName(name: string): string {
+  const folded = String(name).normalize("NFC").replace(IGNORABLE_RE, "").toLowerCase();
+  return folded.replace(/[. ]+$/, "") || folded;
+}
+
+/** Whether one path segment names `.git` in any spelling the file system folds to it. */
+export const isGitName = (name: string): boolean => foldName(name) === ".git";
+
+/** Whether any segment of a `/`-separated path names `.git`. */
+export const hasGitSegment = (p: string): boolean => String(p).replaceAll("\\", "/").split("/").some(isGitName);
+
 /** True for a file whose content is never shown in a diff or committed (SAFE-5). Path only. */
 export function isSensitivePath(p: string): boolean {
-  const parts = String(p).replaceAll("\\", "/").split("/").filter(Boolean);
+  const parts = String(p).replaceAll("\\", "/").split("/").filter(Boolean).map(foldName);
   const name = parts.at(-1) ?? "";
-  if (parts.slice(0, -1).some((d) => SENSITIVE_DIRS.has(d.toLowerCase()))) return true;
+  if (parts.slice(0, -1).some((d) => SENSITIVE_DIRS.has(d))) return true;
   return SENSITIVE_NAME_RES.some((re) => re.test(name));
 }
 

@@ -1,0 +1,364 @@
+# ministack execution flow: phone-nav. Plan: phone-nav.plan.mdx.
+#
+# Fields as in folders-tab.flow.yaml:
+#   artifacts: the step's files, EXCLUSIVE among steps that can run at the same time (one shared
+#              checkout). A file listed by two steps passes along a depends_on chain only.
+#   screens:   what to shoot and read (mock mode, light + dark, 1280 + 390)
+#   commit:    the commit message (one logical change)
+#
+# Every worker: read AGENTS.md and the plan's "Rules every step follows" and "How the work is cut".
+# Commit only own paths: `git add <paths>` then `git commit -m "<msg>" -- <paths>`. Never -A, stash,
+# reset, amend, rebase, push. No attribution lines. Screenshots need
+# `pnpm --filter @polvo/shared --filter @polvo/ui build` first.
+
+slug: phone-nav
+name: "Phone navigation: a drawer instead of the dock, and back that always goes up"
+summary: >-
+  The phone loses its bottom dock. Every phone screen gets a hamburger that opens a modal drawer
+  holding the desktop's place strip and the section's sidebar side by side (all places, Folders
+  and Home included, in the owner's order). Every back control becomes a deterministic "up" to the
+  screen's declared parent: pop when the parent is the entry behind, replace otherwise, never a
+  push. This removes the lead chat <-> helper chat loop at its cause (history replay on one end,
+  push on the other).
+created: "2026-12-14"
+phases: [plan, implement, verify, document]
+
+steps:
+  - id: P-0
+    phase: plan
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Open the issue, put it on the board In progress"
+    depends_on: []
+    artifacts: []
+    done_when: >-
+      `gh issue list --search "phone navigation"` finds none, then an issue exists in the
+      repository's public terms: problem (phone dock full, Folders and Home unreachable, back
+      replays history so a lead chat and a helper chat can trap the owner in a loop), where
+      (apps/web/src/lib/back.ts, apps/web/src/layout/Shell.tsx, MainDock.tsx,
+      apps/web/src/routes/chat/ThreadScreen.tsx), wanted (drawer + up), "Done when" from the plan's
+      Acceptance. Label enhancement (and bug for the loop), added to project 1 with Status
+      "In progress", Area web. Number written back into the plan header by P-12.
+    test: "none (gh only)"
+    commit: "none"
+    status: pending
+
+  - id: P-1
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Up semantics: nav ledger, useGoBack pops or replaces, never pushes; loop test red then green"
+    depends_on: []
+    artifacts:
+      - "apps/web/src/lib/navLedger.ts"
+      - "apps/web/src/lib/back.ts"
+      - "apps/web/src/layout/Shell.tsx"
+      - "apps/web/test/nav-up.test.tsx"
+      - "apps/web/test/phone-nav-loop.test.tsx"
+    done_when: >-
+      FIRST write apps/web/test/phone-nav-loop.test.tsx exactly as the plan's "Loop repro" spec and
+      run it on unchanged code: it fails (Back on the lead lands on the helper). Paste the failing
+      output in the report. THEN: navLedger.ts exports recordNav(key, path, type: "PUSH"|"REPLACE"|
+      "POP"), entryBehind(key) → path | null, and a reset for tests; PUSH links to the previous
+      key, REPLACE inherits the replaced entry's link, POP of an unknown key = first entry.
+      `useRecordNav()` (in navLedger.ts) reads useLocation + useNavigationType and records; Shell.tsx
+      Frame calls it (one line, nothing else in Shell). back.ts useGoBack(parent) keeps its name
+      and signature: if entryBehind(current) equals parent (pathname compare, search/hash
+      ignored) → navigate(-1); else navigate(parent, { replace: true }). The noHistory state mark
+      goes. Doc comment states the rule ("up, never a push"). nav-up.test.tsx covers: pop when the
+      parent is behind; replace when it is not (previous entry kept, e.g. Review → helper → up →
+      browser back = Review); first entry of a visit; after a POP; search params ignored. The loop
+      test's desktop case (parent-link) may need P-2; the phone case is green here (the lead's up
+      replaces with "/" instead of popping to the helper). Report which cases are green.
+      shell.test.tsx "shell: back" and agent-editor.test.tsx stay green.
+    test: "pnpm --filter @polvo/web exec vitest run test/nav-up.test.tsx test/shell.test.tsx test/agent-editor.test.tsx"
+    commit: "fix(web): back goes up to the parent screen, never replays history"
+    status: pending
+
+  - id: P-2
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Thread parents: one pure parentOfThread; the helper's chevron is up"
+    depends_on: ["P-1"]
+    artifacts:
+      - "apps/web/src/routes/chat/parent.ts"
+      - "apps/web/src/routes/chat/ThreadScreen.tsx"
+      - "apps/web/test/child-chat-header.test.tsx"
+      - "apps/web/test/thread-parent.test.ts"
+      - "apps/web/test/phone-nav-loop.test.tsx"
+    done_when: >-
+      parent.ts exports parentOfThread(thread: Pick<Thread, "kind"|"isDefault"|"agentId"|
+      "parentThreadId"|"automationId"|"origin">, parentFound: boolean) per the plan's "Up rules"
+      table (main chat → "/", named chat → "/chats/:agentId", child → "/chat/:parentThreadId",
+      child with parent gone → "/chats/:agentId" else "/", routine → "/automations/:automationId"
+      else "/automations"). ThreadScreen passes back={parentOfThread(...)} on every branch (loading
+      and error keep "/"); the child's ParentBack and the desktop ParentLink call
+      useGoBack(parent) instead of a push (toParent at :726 removed); a child's chat still shows
+      exactly one up control on a phone, named "Back to <lead chat>". thread-parent.test.ts is a
+      table test of every row, plus: walking parentOfThread from any mock thread reaches a root in
+      ≤ 3 hops. child-chat-header.test.tsx updated (same assertions, plus: with the lead behind in
+      history, the chevron pops). phone-nav-loop.test.tsx all cases green (takes the file over
+      from P-1; only fix selectors if the mock names differ, never weaken the assertions).
+    test: "pnpm --filter @polvo/web exec vitest run test/thread-parent.test.ts test/child-chat-header.test.tsx test/phone-nav-loop.test.tsx test/chat-flow.test.tsx"
+    commit: "fix(web): a helper's chat goes up to its lead, ending the back loop"
+    status: pending
+
+  - id: P-3
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "@polvo/ui Drawer: modal, start side, focus trap, scrim, swipe, reduced motion"
+    depends_on: []
+    artifacts:
+      - "packages/ui/src/components/Drawer/Drawer.tsx"
+      - "packages/ui/src/components/Drawer/Drawer.css"
+      - "packages/ui/src/components/Drawer/index.ts"
+      - "packages/ui/src/components/Drawer/USAGE.md"
+      - "packages/ui/src/index.ts"
+      - "packages/ui/src/styles.css"
+      - "packages/ui/test/index.test.ts"
+      - "packages/ui/test/drawer.test.tsx"
+    done_when: >-
+      Drawer props: open, onClose, label (aria-label), id?, children, initialFocusRef?,
+      returnFocusRef?, className?. Portal; panel role="dialog" aria-modal="true"; width
+      min(360px, 100vw - 48px); full height incl. safe areas (env(safe-area-inset-*)); slides from
+      the start edge with transform 200ms, none under prefers-reduced-motion; scrim uses the same
+      token as the Sheet backdrop; app root siblings get `inert` while open. Focus: initialFocusRef
+      or first focusable on open; Tab/Shift+Tab wrap; focus back to the opener on close. Escape
+      closes only when focus is inside the panel. Scrim click closes. Pointer swipe toward start
+      > 64px or > 0.5 px/ms closes; vertical drags scroll (touch-action: pan-y). Tokens only.
+      Sheet.tsx untouched (copy the trap; a shared helper is a follow-up). Exported from index.ts,
+      CSS @imported in styles.css, listed in index.test.ts. drawer.test.tsx: roles and names,
+      initial focus, Tab wrap both ways, Escape inside closes, Escape with focus in a portaled
+      sibling does not, scrim closes, swipe closes (pointer events), focus returns, inert set and
+      cleared.
+    test: "pnpm --filter @polvo/ui exec vitest run test/drawer.test.tsx test/index.test.ts"
+    commit: "feat(ui): Drawer, a modal side panel for navigation"
+    status: pending
+
+  - id: P-4
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Shell on a phone: NavDrawer with strip + section sidebar, MenuButton, no dock"
+    depends_on: ["P-1", "P-3"]
+    artifacts:
+      - "apps/web/src/layout/navDrawer.ts"
+      - "apps/web/src/layout/NavDrawer.tsx"
+      - "apps/web/src/layout/Shell.tsx"
+      - "apps/web/src/layout/MainDock.tsx"
+      - "apps/web/src/layout/places.ts"
+      - "apps/web/src/layout/layout.css"
+      - "apps/web/test/phone-drawer.test.tsx"
+      - "apps/web/test/shell.test.tsx"
+      - "apps/web/test/places-order.test.tsx"
+    done_when: >-
+      Takes Shell.tsx over from P-1. navDrawer.ts: NavDrawerContext ({ open(): void; id: string }
+      | null), no app imports. NavDrawer.tsx: MenuButton (kit IconButton, Phosphor List,
+      aria-label "Open navigation" plus ", N chats waiting for you" when useWaitingElsewhere().count
+      > 0, CountBadge like BackButton's, aria-expanded, aria-controls, aria-haspopup="dialog") and
+      NavDrawer (kit Drawer, label "Navigation", PlaceStrip variant="drawer" beside
+      sidebarOf(pathname)?.Body ?? <Roster/> in a polvo-scroll column). Frame: drawerAt state like
+      jumpAt (open = drawerAt === pathname); provides the context on a phone only; MenuButton in
+      roster__bar on a phone; MainDock no longer rendered. MainDock.tsx: MainDock and the phone
+      branch of useOrderedPlaces removed; PlaceStrip gains variant "drawer" (no data-tip tooltips,
+      onNavigate closes the drawer even on the current place) and keeps one tab stop + arrows +
+      Reorderable. places.ts: wideOnly and DOCK_PLACES removed; isRoot = any place's `to`; doc
+      comments say "strip" not "dock". layout.css: phone dock rules and `dock` grid rows removed
+      (incl. call-top variants); nothing else at 768+. Tests: phone-drawer.test.tsx per the plan's
+      "Shell" spec; shell.test.tsx dock cases (:120-171) rewritten to the drawer (Folders reachable
+      from the drawer; root list includes /office and /folders); places-order.test.tsx "the phone
+      dock" becomes "the drawer strip" (all places, stored order, Settings last).
+    test: "pnpm --filter @polvo/web exec vitest run test/phone-drawer.test.tsx test/shell.test.tsx test/places-order.test.tsx test/contextual-sidebar.test.tsx test/shell-tabs.test.tsx"
+    screens: "/, /settings, /folders at 390 light and dark: no dock; hamburger in the bar. Drawer open via agent-browser on / and /folders"
+    commit: "feat(web): phone navigation drawer replaces the dock"
+    status: pending
+
+  - id: P-5
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Phone bar: hamburger on every screen, up arrow on deep ones, badge moves to the hamburger"
+    depends_on: ["P-4"]
+    artifacts:
+      - "apps/web/src/components/PageScaffold.tsx"
+      - "apps/web/src/components/BackButton.tsx"
+      - "apps/web/test/phone-bar.test.tsx"
+    done_when: >-
+      PageScaffold on a phone (NavDrawerContext non-null): leading = MenuButton, then BackButton
+      when `back` is set and the path is not a root (isRoot), then the screen's own `leading`; off
+      the phone unchanged. BackButton shows the waiting count only where no MenuButton is on screen
+      (tablet focus screens), so a phone shows it once, on the hamburger. phone-bar.test.tsx: a root
+      (/review) has ☰ and no Back; a deep screen (/settings/general) has ☰ then Back, in that DOM
+      order; a thread shows ☰ and Back; a helper's chat shows ☰ and one "Back to …"; the waiting
+      count is on ☰ and not on Back at phone, on Back at tablet focus; every bar control ≥ 44px
+      (class check: polvo-icon-button--md or larger). Screenshot the thread at 390: if the title has
+      under ~120px, report it for open question 7 (do not move Call without the owner).
+    test: "pnpm --filter @polvo/web exec vitest run test/phone-bar.test.tsx test/shell.test.tsx test/child-chat-header.test.tsx"
+    screens: "/review, /settings/general, /chat/<CHAT.leadSprint>, /chat/<CHILD_CHAT.running> at 390 and 1280, light and dark"
+    commit: "feat(web): phone bar has the menu on every screen and up on deep ones"
+    status: pending
+
+  - id: P-6
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "Roots that were not roots: Folders and Home on a phone"
+    depends_on: ["P-4"]
+    artifacts:
+      - "apps/web/src/routes/folders/FoldersHome.tsx"
+      - "apps/web/src/routes/folders/FoldersSidebar.tsx"
+      - "apps/web/src/routes/office/OfficePage.tsx"
+      - "apps/web/test/folders-sidebar.test.tsx"
+      - "apps/web/test/office.test.tsx"
+    done_when: >-
+      FoldersHome on a phone: FoldersPane full width with MenuButton in its bar (from
+      NavDrawer.tsx), no useGoBack("/settings"); FoldersPane's onBack prop replaced by an optional
+      `menu` slot. OfficePage: no back (it is a root). Tests: /folders and /office on a phone have
+      "Open navigation" and no "Back"; wide unchanged.
+    test: "pnpm --filter @polvo/web exec vitest run test/folders-sidebar.test.tsx test/office.test.tsx"
+    screens: "/folders and /office at 390 and 1280, light and dark"
+    commit: "feat(web): Folders and Home are roots on a phone"
+    status: pending
+
+  - id: P-7
+    phase: implement
+    agent: ayan
+    tier: sonnet
+    size: S
+    title: "A file goes up to its folder on a phone"
+    depends_on: ["P-1"]
+    artifacts:
+      - "apps/web/src/routes/folders/FileScreen.tsx"
+      - "apps/web/src/routes/folders/SpaceFileScreen.tsx"
+      - "apps/web/test/folders-viewer.test.tsx"
+      - "apps/web/test/space-file-screen.test.tsx"
+    done_when: >-
+      On a phone FileScreen's back is `/folders/:workspaceId` and SpaceFileScreen's is
+      `/folders/space`; wide screens keep "/folders" (the sidebar's root, so no arrow beside the
+      sidebar). Tests: phone Up from /folders/B/README.md lands on /folders/B with that folder
+      open; wide has no Back; space file likewise.
+    test: "pnpm --filter @polvo/web exec vitest run test/folders-viewer.test.tsx test/space-file-screen.test.tsx"
+    commit: "fix(web): a file's back goes up to its folder on a phone"
+    status: pending
+
+  - id: P-8
+    phase: verify
+    agent: ayan
+    tier: sonnet
+    size: M
+    title: "Screenshot sweep at 390 and 1280 and the agent-browser walk, incl. the loop repro"
+    depends_on: ["P-2", "P-5", "P-6", "P-7"]
+    artifacts: []
+    done_when: >-
+      `pnpm web:screenshot <plan's screenshot routes> --widths 1280,390`; every PNG read. Then
+      agent-browser at 390x844, light and dark (theme via localStorage polvo.theme), the plan's
+      Acceptance item 3 in full, including the loop repro list → lead → helper row → "Back to …" →
+      Back until "/", never revisiting the helper; snapshot of the drawer on Chats, Folders and
+      Settings; `agent-browser errors` and `console` clean; `agent-browser close`. Report
+      "I looked at: …" (routes, widths, themes, errors) and anything off as a list for P-12.
+    test: "none (screens)"
+    commit: "none"
+    status: pending
+
+  - id: P-9
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: S
+    title: "Integrated check"
+    depends_on: ["P-8"]
+    artifacts: []
+    done_when: >-
+      `POLVO_TEST_DB=sqlite pnpm check:changed --base "$(node scripts/default-branch.mjs)"` run on
+      the integrated branch; output read; every failure listed by area and sent back to the owning
+      step; rerun once after fixes. Hand the owner the mock dev URL (Vite in mock mode, as
+      web:screenshot runs it) for P-10.
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base \"$(node scripts/default-branch.mjs)\""
+    commit: "none"
+    status: pending
+
+  - id: P-10
+    phase: verify
+    agent: owner
+    tier: human
+    title: "Owner live test on a phone (human gate)"
+    depends_on: ["P-9"]
+    artifacts: []
+    done_when: >-
+      The owner used the new phone navigation on a real phone (or 390 in a browser) against the
+      mock or a real install, tried the old loop, and either approved or listed changes. Listed
+      changes become new steps owned by the step whose files they touch; P-9 runs again before
+      reviews. Open owner questions in the plan answered or left for later.
+    test: "none (human)"
+    commit: "none"
+    status: pending
+
+  - id: P-11
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: M
+    title: "UI, accessibility and code review"
+    depends_on: ["P-10"]
+    artifacts: ["docs/reviews/phone-nav.review.md"]
+    done_when: >-
+      Review of every changed file against AGENTS.md (where code goes, @polvo/ui only, tokens only,
+      Phosphor only, light and dark, hover vs current) and the plan: up rules table (each row
+      checked in code), never a push in useGoBack, ledger correctness on PUSH/REPLACE/POP, the
+      drawer's a11y list (dialog, modal, inert, focus in/out, Escape ownership with a Sheet open,
+      44px, reduced motion), wide screens unchanged except back semantics, owner's P-10 notes.
+      Test evidence from P-9's run output. Verdict pass / findings with file:line and fix.
+    test: "none (review)"
+    commit: "docs(reviews): phone navigation review"
+    status: pending
+
+  - id: P-12
+    phase: document
+    agent: mila
+    tier: sonnet
+    size: S
+    title: "Fix batch hand-off, docs, changelog, follow-up issues"
+    depends_on: ["P-11"]
+    artifacts:
+      - "apps/web/src/layout/DESIGN.md"
+      - "apps/web/README.md"
+      - "docs/patterns.md"
+      - "changes/<issue>-phone-navigation.md"
+      - "docs/plans/phone-nav.plan.mdx"
+    done_when: >-
+      Review findings routed to their owning steps (re-opened) and fixed before this closes.
+      Docs: layout/DESIGN.md (strip in the drawer on a phone, no dock), apps/web/README.md layout
+      row (no "dock"), docs/patterns.md sidebar recipe (the phone shows a place's sidebar in the
+      drawer; back is up), and a short "Back is up" rule beside it with the pop/replace table.
+      docs/design/ux.md untouched (history). Changelog file per changes/README.md. Issues
+      (enhancement, Backlog, Area web) for: remove kit Dock/DockItem, shared focus-trap helper for
+      Sheet and Drawer, edge-swipe open, unanswered owner questions. Plan header gets the issue
+      number.
+    test: "node scripts/changelog.mjs check"
+    commit: "docs(web): phone navigation drawer and up rule"
+    status: pending
+
+  - id: P-13
+    phase: verify
+    agent: vero
+    tier: sonnet
+    size: S
+    title: "Rerun after the fix batch"
+    depends_on: ["P-12"]
+    artifacts: []
+    done_when: >-
+      One rerun of P-9's command on the final commit, output read, green; review findings each
+      marked fixed with the commit. Owner gets the summary and the dev URL; push and pull request
+      stay with the owner.
+    test: "POLVO_TEST_DB=sqlite pnpm check:changed --base \"$(node scripts/default-branch.mjs)\""
+    commit: "none"
+    status: pending

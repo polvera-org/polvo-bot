@@ -19,7 +19,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: var(--polvo-space-1);
 }
 .shell-bar__gap {
   flex: 1 1 0;
@@ -57,8 +57,40 @@
   border-radius: 50%;
   color: var(--polvo-on-lime);
   background-color: var(--polvo-lime);
-  box-shadow: 0 0 0 1.5px var(--polvo-lime-line);
+  box-shadow: 0 0 0 var(--polvo-control-border) var(--polvo-lime-line);
 }
 .tab-mark--failed {
   color: var(--polvo-danger);
+}
+
+/* Each tab sits in the wrapper Reorderable draws; the wrapper takes the tab's place in the strip. */
+.shell-tabs__item {
+  --shell-tab-min: 112px;
+  display: flex;
+  flex: 1 1 220px;
+  align-items: flex-end;
+  min-width: var(--shell-tab-min);
+  max-width: 220px;
+}
+/* A file's tab keeps room for a whole name (media, ~14 characters, the cross): the strip scrolls
+   before a name is cut to a few letters. A chat's tab stays at its own width. */
+.shell-tabs__item:has(> .shell-tab--file) {
+  --shell-tab-min: 176px;
+}
+.shell-tabs__item > .polvo-window-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+/* Inside a file tab the name keeps its width and the detail after it (the folder) gives way first. */
+.shell-tab--file .polvo-window-tab__label {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.shell-tab--file .polvo-window-tab__text {
+  flex-shrink: 1;
+}
+/* The strip scrolls sideways, which clips anything drawn outside it: a held tab's ring goes inside. */
+.shell-tabs__item.polvo-reorderable__item--lifted {
+  outline-offset: calc(var(--polvo-focus-width) * -1);
 }

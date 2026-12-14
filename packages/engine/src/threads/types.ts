@@ -296,6 +296,8 @@ export interface NextSegment {
     pickedBy: Session["pickedBy"];
     pickReason: string | null;
   };
+  /** Compaction: the card the divider is read from (`SegmentStart.compactionCard`). */
+  compactionCard?: Record<string, unknown>;
   /** Compaction: carry the folder whatever its state. Nothing is ever lost to a compaction. */
   keepWork?: boolean;
   /**

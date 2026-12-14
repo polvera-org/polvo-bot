@@ -26,6 +26,28 @@
   /* Pulling past either end bounces this scroll only, never the page behind it. */
   overscroll-behavior-y: contain;
 }
+/* The column (messages and the composer's footer share it) steps up with the window: the kit's
+   reading width (720px) up to 1279px, then wider so a big screen is not a thin strip. */
+@media (min-width: 1280px) {
+  .thread-screen {
+    --_column: 820px;
+  }
+}
+@media (min-width: 1600px) {
+  .thread-screen {
+    --_column: 960px;
+  }
+}
+@media (min-width: 1920px) {
+  .thread-screen {
+    --_column: 1100px;
+  }
+}
+/* The column grows, a line of prose does not: past about 90 characters it is hard to follow.
+   Code, tables and cards keep the whole column. */
+.bubble--agent .bubble__text .polvo-md > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 90ch;
+}
 /* The conversation is as tall as what it holds, from the top: a short or just-cleared chat leaves
    no empty band above its first row. (The kit's flush column is a grid at least the view's
    height; held to that, a phone's browser can also keep the size of a tall scroll after a
@@ -171,10 +193,11 @@
 .thread-hello__title {
   max-width: 100%;
   margin: var(--polvo-space-3) 0 0;
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-leading-tight);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
   overflow-wrap: anywhere;
 }
 .thread-hello__text {
@@ -317,7 +340,8 @@
   line-height: 20px;
   padding: 1px var(--polvo-space-3);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);
@@ -354,7 +378,8 @@
   min-height: 32px;
   padding: 0 var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-align: center;
   text-transform: uppercase;
@@ -372,6 +397,17 @@
   font-family: var(--polvo-font-mono);
   font-size: var(--polvo-text-xs);
   color: var(--polvo-text-muted);
+}
+/* A fallback's note: calm and flat, a line of text, not an alert. */
+.chat-divider__notice {
+  max-width: 46ch;
+  margin: 0;
+  padding: var(--polvo-space-1) var(--polvo-space-3);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+  text-align: center;
+  background-color: var(--polvo-surface-2);
+  border-radius: var(--polvo-radius-md);
 }
 /* While it is being summed up the label breathes, like the working dots. */
 .chat-divider[data-kind="compacting"] .chat-divider__label {
@@ -483,7 +519,8 @@
 .bubble__from {
   margin: 0 0 2px;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -593,8 +630,8 @@
   cursor: zoom-in;
 }
 .chat-picture:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .chat-picture > img {
   display: block;
@@ -827,8 +864,8 @@
   text-decoration-thickness: 2px;
 }
 .chat-link:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .chat-link > .polvo-glyph {
   flex: none;
@@ -890,8 +927,8 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .handoff:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .handoff__text {
   display: grid;
@@ -953,8 +990,8 @@
   gap: 6px;
   margin: 0;
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-medium);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);
@@ -1004,9 +1041,11 @@
 .page-thumb__title {
   max-width: 100%;
   overflow: hidden;
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-heavy);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
   color: var(--polvo-text);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1037,48 +1076,30 @@
   }
 }
 
-/* ---- composer: one pill-edged field, round controls of one size ---- */
+/* ---- composer: one rounded card, round controls of one size ---- */
 
 .composer {
   display: grid;
   gap: var(--polvo-space-1);
 }
-/* One row while the words fit on a line: "+", the words, then the microphone and Send or Stop.
-   The slash list and the pictures, when there are any, sit above on rows of their own. */
+/* The words take the whole width; under them "+" on the left, then the microphone and Send or
+   Stop on the right. The slash list and the pictures, when there are any, sit above on rows of
+   their own. */
 .composer__field {
   --composer-control: var(--polvo-control-h-md);
-  --composer-inset: var(--polvo-space-2);
+  --composer-inset: var(--polvo-space-3);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "slash slash slash"
     "pictures pictures pictures"
-    "plus box actions";
+    "box box box"
+    "plus . actions";
   align-items: center;
   column-gap: var(--polvo-space-1);
   padding: var(--polvo-space-1);
   background-color: var(--polvo-field-bg);
   border: var(--polvo-control-border) solid var(--polvo-border-strong);
-  /* a pill: half the height of one row. A length, not the pill token, so it can ease to the
-     rounded rectangle below. */
-  border-radius: calc(
-    var(--composer-control) / 2 + var(--polvo-space-1) + var(--polvo-control-border) + 1px
-  );
-  transition: border-radius var(--polvo-duration-fast) var(--polvo-ease-standard);
-}
-/* More than one line, or pictures (Composer.tsx sets the attribute): the words take the whole
-   width and the controls move to a row under them. Same elements, other areas. */
-.composer__field[data-expanded="true"] {
-  --composer-inset: var(--polvo-space-3);
-  grid-template-areas:
-    "slash slash slash"
-    "pictures pictures pictures"
-    "box box box"
-    "plus . actions";
-  border-radius: var(--polvo-radius-xl);
-}
-/* the open slash list is a block on top: a pill cannot hold it */
-.composer__field.has-commands {
   border-radius: var(--polvo-radius-xl);
 }
 /* the edge turns ink while you write in it */
@@ -1460,9 +1481,12 @@
 }
 .slash__group {
   padding: var(--polvo-space-2) var(--polvo-space-3) var(--polvo-space-1);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-semibold);
-  color: var(--polvo-text-muted);
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
+  letter-spacing: var(--polvo-tracking-label);
+  text-transform: uppercase;
+  color: var(--polvo-text-subtle);
 }
 .slash__item--skill {
   grid-template-columns: minmax(0, 1fr);
@@ -1673,12 +1697,11 @@
 }
 .home__title {
   margin: 0;
-  font-family: var(--polvo-font-display);
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-2xl);
-  font-weight: var(--polvo-display-weight);
-  font-stretch: var(--polvo-display-stretch);
-  line-height: 1.05;
-  letter-spacing: var(--polvo-display-tracking);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .home__text {
   min-height: 1lh;
@@ -1718,13 +1741,14 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .home__agent:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
-  outline-offset: 2px;
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
 }
 .home__name {
   margin-top: var(--polvo-space-2);
-  font-weight: var(--polvo-weight-heavy);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .home__job {
   display: -webkit-box;
@@ -1769,8 +1793,8 @@
   gap: var(--polvo-space-3);
   margin: 0 0 var(--polvo-space-2);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--polvo-text-muted);

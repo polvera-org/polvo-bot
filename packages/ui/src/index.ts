@@ -128,6 +128,7 @@ export {
   type PopoverRole,
   type PopoverTriggerProps,
 } from "./components/Popover/index.js";
+export { Tooltip, type TooltipProps, type TooltipTriggerProps } from "./components/Tooltip/index.js";
 export {
   Dialog,
   ConfirmDialog,
@@ -218,6 +219,7 @@ export { FilePicker, type FilePickerProps } from "./components/FilePicker/index.
 // App grammar (docs/design/ux.md): the pieces every screen of the chat app is built from.
 export { Screen, type ScreenProps, type ScreenWidth } from "./components/Screen/index.js";
 export { Sheet, type SheetProps, type SheetSize } from "./components/Sheet/index.js";
+export { Drawer, type DrawerProps } from "./components/Drawer/index.js";
 export { Fab, type FabProps } from "./components/Fab/index.js";
 export { RowGroup, type RowGroupProps } from "./components/RowGroup/index.js";
 export { NavRow, type NavRowProps, type NavRowTone } from "./components/NavRow/index.js";
@@ -236,6 +238,13 @@ export {
   type ChatListProps,
 } from "./components/ChatRow/index.js";
 export { Dock, DockItem, type DockProps, type DockItemProps } from "./components/Dock/index.js";
+export {
+  Reorderable,
+  moveAmong,
+  type ReorderableProps,
+  type ReorderableItem,
+  type ReorderableItemState,
+} from "./components/Reorderable/index.js";
 export {
   CountBadge,
   type CountBadgeProps,
@@ -262,3 +271,9 @@ export {
   type DiffLine,
   type DiffProps,
 } from "./components/Diff/index.js";
+export {
+  TreeView,
+  type TreeItem,
+  type TreeViewProps,
+} from "./components/TreeView/index.js";
+export { CodeView, type CodeViewProps } from "./components/CodeView/index.js";

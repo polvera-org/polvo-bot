@@ -12,7 +12,8 @@
 /* "5 of 6 running · 2 waiting": the label mono, quiet, as the sidebar says it. */
 .office-page__line {
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);

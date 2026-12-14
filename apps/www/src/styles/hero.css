@@ -1,56 +1,370 @@
-/* The first fold (page/Hero.tsx): Polvo, the sentence, the name. */
-
-/* ------------------------------------------------------------------ */
-/* The first fold: Polvo, one sentence, and the app at work under it   */
-/* ------------------------------------------------------------------ */
-/* kept short on purpose: the top half of the app has to fit in the first fold under it */
 .hero {
-  padding-block: clamp(8px, 2vw, 20px) clamp(56px, 9vw, 104px);
+  padding-block: clamp(44px, min(6vw, 8svh), 88px) clamp(56px, 7vw, 96px);
 }
 .hero__in {
   display: grid;
-  gap: 10px;
+  gap: 18px;
   justify-items: center;
   text-align: center;
 }
-.hero__polvo {
-  width: clamp(132px, 20vw, 172px);
-  height: clamp(132px, 20vw, 172px);
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
+.polvo-home .hero h1 {
+  font-size: clamp(30px, 9.6vw, 48px);
+  line-height: 1.04;
+  letter-spacing: -0.035em;
 }
-.hero__hello {
-  font-size: clamp(44px, 8vw, 80px);
-  line-height: 1;
-  letter-spacing: -0.04em;
-  font-weight: 800;
+.hero__deletion {
+  color: var(--polvo-flame);
 }
-.hero__hello .w {
-  opacity: 0.14;
-  transform: translateY(6px);
+.hero__addition {
+  color: var(--polvo-lime);
 }
-.hero__hello .w.is-on {
-  opacity: 1;
-  transform: none;
+/* Darken the brand fills for large text on light paper. */
+.polvo-home[data-theme="light"] .hero__deletion {
+  color: color-mix(in srgb, var(--polvo-flame) 85%, var(--polvo-danger));
 }
-/* the name, underlined in sky: the line is the accent, the word stays ink */
-.hero__hello .u {
-  text-decoration-line: underline;
-  text-decoration-color: var(--polvo-sky);
-  text-decoration-thickness: 0.1em;
-  text-underline-offset: 0.12em;
-  text-decoration-skip-ink: none;
+.polvo-home[data-theme="light"] .hero__addition {
+  color: color-mix(in srgb, var(--polvo-lime-line) 35%, var(--polvo-lime-text));
+}
+.hero__word,
+.hero__addition {
+  display: inline-block;
+}
+.product-heading [aria-hidden] {
+  margin-right: 0.12em;
+  font: 400 0.5em var(--polvo-font-mono);
+  vertical-align: 0.32em;
+}
+@media (min-width: 600px) {
+  .polvo-home .hero h1 {
+    font-size: clamp(48px, 5.35vw, 64px);
+  }
 }
 .pitch {
-  max-width: 46ch;
-  font-size: clamp(18px, 2vw, 21px);
-  line-height: 1.4;
-  font-weight: 500;
+  max-width: 61ch;
+  font-size: clamp(17px, 1.6vw, 20px);
+  line-height: 1.5;
+  color: var(--polvo-text-muted);
+  text-wrap: balance;
 }
 .hero__in .row {
-  margin-top: 6px;
+  margin-top: 10px;
+  gap: 8px;
 }
 .hero__demo {
-  margin-top: clamp(20px, 3vw, 28px);
+  margin-top: clamp(44px, min(4.5vw, 7svh), 72px);
+}
+.workspace-demo {
+  font-family: var(--polvo-font-sans);
+  letter-spacing: normal;
+}
+@media (max-width: 480px) {
+  .hero__in a.polvo-button {
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+}
+.demo .beats li {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.demo .beats li.is-on {
+  color: var(--polvo-text);
+  background: transparent;
+  border-color: var(--polvo-sky);
+}
+@media (max-width: 600px) {
+  .demo .beats {
+    display: none;
+  }
+}
+
+.board {
+  /* Moving tickets must never become the browser's scroll anchor. */
+  overflow-anchor: none;
+  scroll-margin-top: 130px;
+  background: var(--polvo-surface);
+  border: 1px solid var(--polvo-border);
+  border-radius: 14px;
+  box-shadow: 0 15px 48px -22px color-mix(in srgb, var(--polvo-ink) 25%, transparent);
+}
+.dispatch {
+  display: flex;
+  align-items: center;
+  padding: 18px 24px;
+  gap: 18px;
+  min-height: 86px;
+}
+.dispatch p {
+  font-size: 15px;
+  font-weight: 500;
+}
+.dispatch-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.supervisor {
+  margin-top: -50px;
+  cursor: pointer;
+  flex: none;
+}
+.lanes {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: 28px repeat(5, 108px);
+  gap: 9px 12px;
+  padding: 12px 18px 18px;
+  background: color-mix(in srgb, var(--polvo-bg) 80%, var(--polvo-surface));
+  border-top: 1px solid var(--polvo-border);
+  border-radius: 0 0 14px 14px;
+}
+.lane {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  padding-inline: 4px;
+}
+.lane span,
+.ticket .mono,
+.ticket-status {
+  color: var(--polvo-text-subtle);
+}
+.lane span {
+  font: 13px var(--polvo-font-mono);
+}
+.lane::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--polvo-border-strong);
+}
+.lane:nth-child(2)::before {
+  background: var(--polvo-sky);
+  border: none;
+}
+.lane:nth-child(3)::before {
+  border: 2px solid var(--polvo-sky-text);
+}
+.lane:nth-child(4)::before {
+  background: var(--polvo-lime);
+  border: 1px solid var(--polvo-lime-line);
+}
+.lane {
+  grid-row: 1;
+}
+.lanes > [data-lane="0"] {
+  grid-column: 1;
+}
+.lanes > [data-lane="1"] {
+  grid-column: 2;
+}
+.lanes > [data-lane="2"] {
+  grid-column: 3;
+}
+.lanes > [data-lane="3"] {
+  grid-column: 4;
+}
+.ticket {
+  grid-row: calc(2 + var(--row));
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--polvo-surface);
+  border: 1px solid var(--polvo-border);
+  border-radius: 9px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.ticket strong {
+  font-weight: 550;
+}
+.ticket-owner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  margin-top: auto;
+}
+.ticket-assignee {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ticket-assignee :is(.you-dot, .unassigned-dot) {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.ticket[data-lane="0"] .ticket-assignee {
+  color: var(--polvo-text-muted);
+}
+.unassigned-dot {
+  border: 1px dashed var(--polvo-border-strong);
+}
+.ticket-status {
+  margin-left: auto;
+}
+.ticket:is([data-lane="1"], [data-lane="2"]) {
+  background: color-mix(in srgb, var(--polvo-sky) 6%, var(--polvo-surface));
+  border-inline-start: 3px solid var(--polvo-sky);
+}
+.ticket:is([data-lane="1"], [data-lane="2"]) .ticket-status {
+  color: var(--polvo-sky-text);
+  font-weight: 550;
+}
+.ticket[data-current] {
+  z-index: 1;
+  border-color: var(--polvo-lime-line);
+  background: color-mix(in srgb, var(--polvo-lime) 14%, var(--polvo-surface));
+}
+.ticket[data-approved] .ticket-status {
+  color: var(--polvo-diff-add);
+  font-weight: 600;
+}
+@media (max-width: 1030px) {
+  .lanes {
+    gap: 8px;
+    padding: 10px;
+  }
+  .ticket {
+    padding: 8px;
+    font-size: 13px;
+  }
+  .ticket-owner {
+    font-size: 11px;
+  }
+}
+/* Pair the two five-slot queues on phones. The two active lanes below
+   never hold more than two issues each. */
+@media (max-width: 850px) {
+  .lanes {
+    --slot: 98px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: 28px repeat(5, var(--slot)) 28px repeat(2, var(--slot));
+  }
+  .lanes > [data-lane="1"] {
+    grid-column: 1;
+  }
+  .lanes > :is([data-lane="2"], [data-lane="3"]) {
+    grid-column: 2;
+  }
+  .lane:is([data-lane="1"], [data-lane="2"]) {
+    grid-row: 7;
+  }
+  .ticket:is([data-lane="1"], [data-lane="2"]) {
+    grid-row: calc(8 + var(--row));
+  }
+}
+@media (max-width: 490px) {
+  .lanes {
+    --slot: 102px;
+    padding: 7px;
+    gap: 6px;
+  }
+  .ticket-assignee {
+    gap: 3px;
+  }
+  .ticket-status {
+    font-size: 10px;
+    text-align: right;
+    max-width: 8ch;
+  }
+  .ticket .mono {
+    font-size: 11px;
+  }
+  .ticket-owner {
+    font-size: 11px;
+    gap: 2px;
+  }
+  .ticket {
+    padding: 6px;
+  }
+}
+@media (max-width: 700px) {
+  .dispatch {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+    padding: 14px;
+  }
+  .dispatch .supervisor {
+    margin-top: -48px;
+    width: 72px;
+    height: 72px;
+  }
+  .dispatch-copy {
+    grid-column: span 2;
+    min-height: 70px;
+  }
+  .dispatch p {
+    font-size: 14px;
+  }
+  .dispatch-tools {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .lane {
+    font-size: 12px;
+    gap: 5px;
+    padding: 0;
+  }
+}
+@media (min-width: 701px) and (max-width: 850px) {
+  .dispatch {
+    min-height: 114px;
+    padding: 12px;
+    gap: 10px;
+  }
+}
+@media (max-width: 370px) {
+  .ticket {
+    font-size: 12px;
+  }
+  .dispatch {
+    padding: 10px;
+  }
+  .dispatch-tools .polvo-button {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .dispatch-tools {
+    gap: 0;
+  }
+  .dispatch .supervisor {
+    width: 46px;
+    height: 46px;
+    margin-top: -30px;
+  }
+}
+
+.page .creator-quote {
+  margin: clamp(48px, 6vw, 84px) auto 0;
+  max-width: 48rem;
+  text-align: center;
+}
+.creator-quote blockquote {
+  margin: 0;
+  font-size: clamp(20px, 2.1vw, 28px);
+  letter-spacing: -0.03em;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.creator-quote figcaption {
+  margin-top: 18px;
+  color: var(--polvo-text-muted);
+  font-size: 14px;
+}
+.creator-quote strong {
+  font-weight: 600;
+  color: var(--polvo-text);
 }

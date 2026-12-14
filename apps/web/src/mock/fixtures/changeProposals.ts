@@ -2,6 +2,7 @@ import type { ChangeProposalDetail } from "@polvo/shared";
 import type { Scoped } from "../types";
 import { fid } from "../ids";
 import { AGENT, AUTOMATION, SKILL, SPACE } from "./ids";
+import { hireHash } from "../hireHash";
 
 const step = (id: string, type: string, label: string, config: Record<string, string>, y: number) => ({
   id,
@@ -51,9 +52,50 @@ const REVIEW_AFTER = {
   body: "# Code review\n\n1. Does it do what it says?\n2. Is it tested? Ask for the test result.\n3. Could it leak or break a secret?\n4. Would a newcomer follow it?\n",
 };
 
+const HIRE = {
+  name: "Docs Writer",
+  job: "Keeps the guides and release notes current",
+  instructions:
+    "You write and update the project's guides and release notes.\n\nRead the merged changes first. Write for users, not developers. Keep each guide under one screen.",
+  harness: "claude",
+  model: null,
+  skills: [SKILL.mavuNotes],
+  perRunLimitUsd: 2,
+  weeklyLimitUsd: 10,
+  gap: "Guides and release notes fall behind: the builder and the reviewer are busy with code, and nobody owns the writing.",
+};
+
 export function changeProposals(): Scoped<ChangeProposalDetail>[] {
   const time = new Date().toISOString();
   return [
+    {
+      spaceId: SPACE.mavu,
+      id: fid(14, 177),
+      title: "Hire a Docs Writer",
+      reason: "Release notes and guides pile up behind code work. A writer keeps them current.",
+      kind: "agent_hire",
+      state: "open",
+      proposerAgentId: AGENT.mavuBuilder,
+      targetId: null,
+      proposerRunId: null,
+      sourceThreadId: null,
+      supersedesId: null,
+      baseHash: hireHash(HIRE),
+      beforeSnapshot: null,
+      currentHash: hireHash(HIRE),
+      current: null,
+      drifted: false,
+      targetMissing: false,
+      redacted: false,
+      payload: HIRE,
+      summaryLines: ['New agent: "Docs Writer"', "Gap: nobody keeps the guides current"],
+      createdAt: time,
+      updatedAt: time,
+      decidedAt: null,
+      decidedBy: null,
+      decisionNote: null,
+      appliedVersion: null,
+    },
     {
       spaceId: SPACE.mavu,
       id: fid(14, 523),

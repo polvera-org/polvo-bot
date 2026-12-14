@@ -51,11 +51,11 @@
     font-size: var(--polvo-text-xs);
     line-height: 1.65;
     background-color: var(--polvo-surface-2);
-    border-radius: var(--polvo-radius-md);
+    border-radius: var(--polvo-radius-control);
   }
   .polvo-diff__box:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-diff__lines {
     display: grid;

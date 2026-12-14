@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
@@ -56,6 +56,15 @@ describe("a child's chat header", () => {
     expect(back.compareDocumentPosition(face) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await u.click(back);
     expect(router.state.location.pathname).toBe(`/chat/${CHAT.leadSprint}`);
+  });
+
+  it("on a phone with the lead behind in history, the chevron pops to it", async () => {
+    const u = user();
+    const { router } = renderApp(`/chat/${CHAT.leadSprint}`, { ...polvera, viewport: "phone" });
+    await act(() => router.navigate(`/chat/${CHILD_CHAT.queued}`));
+    await u.click(await screen.findByTestId("parent-back", {}, { timeout: 3000 }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${CHAT.leadSprint}`));
+    expect(router.state.historyAction).toBe("POP");
   });
 
   it("names the lead's chat by its title, the lead's main chat by the lead's name", () => {

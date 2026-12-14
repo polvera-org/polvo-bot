@@ -253,6 +253,17 @@ export const THREADS_REFRESH_MS = 4000;
 /** Every thread of the space, newest activity first. */
 export const useThreads = () => useSpaceQuery(["threads"], listThreads);
 
+/** Lists being held by the owner (a row lifted to reorder it). While any is, the poll waits. */
+let heldLists = 0;
+
+/**
+ * A reorderable list tells the poll to wait while one of its rows is lifted, so nothing refetches
+ * under the owner's hand. Call with `true` on lift and `false` on drop; calls must pair.
+ */
+export function holdThreadsPoll(held: boolean): void {
+  heldLists = Math.max(0, heldLists + (held ? 1 : -1));
+}
+
 /**
  * Keeps the thread list fresh while the app is open and visible. Mounted once, by the shell;
  * every `useThreads()` on screen then updates together.
@@ -262,6 +273,7 @@ export function useKeepThreadsFresh(): void {
   const qc = useQueryClient();
   useInterval(
     useCallback(() => {
+      if (heldLists > 0) return;
       void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "threads"), exact: true });
     }, [qc, spaceId]),
     spaceId !== null ? THREADS_REFRESH_MS : null,

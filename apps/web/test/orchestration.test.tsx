@@ -18,15 +18,20 @@ function api(server: ReturnType<typeof renderApp>["server"], path: string, init:
 }
 
 describe("the chat list: chats grouped per agent", () => {
-  it("has no folded list; the agent's row shows the count of its other open chats", async () => {
+  it("has a closed fold per agent and no count on the row; opening it lists the chats", async () => {
+    const u = user();
     renderApp("/", polvera);
     const list = await roster();
     const link = await within(list).findByRole("link", { name: /^Zine Editor/ });
     expect(within(list).queryByRole("button", { name: /other chats/ })).toBeNull();
+    expect(within(list).queryByTestId("agent-chat-count")).toBeNull();
     expect(within(list).queryByRole("link", { name: /Cover ideas for issue 3/ })).toBeNull();
     const group = link.closest<HTMLElement>("[data-testid=roster-agent]")!;
-    // Six open chats besides the main one (and one archived).
-    expect(within(group).getByTestId("agent-chat-count")).toHaveTextContent("6 chats");
+    // Seven open chats besides the main one (and one archived): the fold shows the main chat and
+    // the five newest, then the link to all of them.
+    await u.click(within(group).getByRole("button", { name: "Zine Editor: show chats" }));
+    expect(within(group).getAllByTestId("fold-chat")).toHaveLength(6);
+    expect(within(group).getByRole("button", { name: "See all chats" })).toBeInTheDocument();
   });
 
   it("the agent's row opens its main chat", async () => {
@@ -37,10 +42,10 @@ describe("the chat list: chats grouped per agent", () => {
     expect(router.state.location.pathname).toBe(`/chat/${threadOf(AGENT.polZine)}`);
   });
 
-  it("shows how many run slots are in use, and how many runs wait", async () => {
+  it("shows how many runs are going, and how many wait", async () => {
     renderApp("/", polvera);
     const meter = await screen.findByTestId("slot-meter");
-    expect(meter).toHaveTextContent("Home · 5 out of 6 running · 2 waiting");
+    expect(meter).toHaveTextContent("5 running · 2 waiting");
   });
 });
 
@@ -50,7 +55,7 @@ describe("one agent's chats", () => {
     const { router } = renderApp(`/chats/${AGENT.polZine}`, polvera);
     await screen.findByRole("heading", { level: 1, name: "Chats with Zine Editor" });
     const rows = await screen.findAllByTestId("agent-chat");
-    expect(rows).toHaveLength(7);
+    expect(rows).toHaveLength(8);
     expect(rows[0]).toHaveTextContent("(main chat)");
     // The main chat has no options: it can be neither renamed nor archived.
     expect(within(rows[0]!).queryByRole("button", { name: /options/ })).toBeNull();
@@ -349,10 +354,11 @@ describe("settings for leads", () => {
 
 it("requires explicit approval when the proposal target changed", async () => {
   const { server } = renderApp("/review", { spaceId: SPACE.mavu });
-  const rows = server.db.table<{ id: string; drifted: boolean; state: string }>(
+  const rows = server.db.table<{ id: string; kind: string; drifted: boolean; state: string }>(
     "change_proposals",
   );
-  const proposal = rows.all()[0]!;
+  // A hire has no target to drift: take the first proposal that has one.
+  const proposal = rows.all().find((r) => r.kind !== "agent_hire")!;
   rows.update(proposal.id, { drifted: true });
   const u = user();
   await u.click(await screen.findByRole("button", { name: /^Changes/ }));

@@ -52,6 +52,7 @@ import type { App } from "../../src/app.js";
 import { createChangeProposals } from "../../src/change-proposals/index.js";
 import type { ChangeProposalService } from "../../src/change-proposals/index.js";
 import { registered } from "../../src/change-proposals/types.js";
+import { agentHireHandler } from "../../src/change-proposals/handlers/agent-hire.js";
 import { agentPromptHandler } from "../../src/change-proposals/handlers/agent-prompt.js";
 import { automationHandler } from "../../src/change-proposals/handlers/automation.js";
 import { skillHandler } from "../../src/change-proposals/handlers/skill.js";
@@ -325,6 +326,9 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     ),
     registered(
       skillHandler({ redactor, propose: (...args) => changeProposals.propose(...args) }),
+    ),
+    registered(
+      agentHireHandler({ engine, kernel, log, redactor, propose: (...args) => changeProposals.propose(...args) }),
     ),
   ]);
   engine.extend(changeProposals.extension);

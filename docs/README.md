@@ -30,6 +30,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, reach a plugin from an API route, an automation step, a bundled agent or skill, an MCP tool |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
 | [Security notes](security.md) | The two isolation modes, Work without asking and own sign-ins, the agent's computer, the threat model for agents on untrusted pull requests, enforced versus advisory controls, the model proxy, agent memory, voice calls, known limits |
+| [Landing design system](landing-design-system.html) | Open locally in a browser for the standalone landing page and waitlist reference, live specimens and app recommendations |
 | [Design system](design-system.md) | Direction A in short: tokens, the four colours, no nested cards, icons, the character engine |
 | [Testing an install in VMs](testing-installs.md) | Throwaway QEMU VMs for live tests of the server install: the lab script, the test matrix, what to check, a public HTTPS test, the gotchas |
 | [Releasing](releasing.md) | Publishing a version: the version bump, the tag, the one approval, the release, upgrade notes, the live test, and the rules (tags never move, a partial publish uses the version up) |
@@ -103,5 +104,5 @@ are not maintained, and where they disagree with the docs above or with the code
 
 ## Assets
 
-`assets/polvo.svg` is the mascot used in the project README. It is one frame of the character
-engine in `packages/ui`.
+`assets/polvo.svg` animates Polvo and three helpers in the project README. Their silhouettes
+come from the character engine in `packages/character`.

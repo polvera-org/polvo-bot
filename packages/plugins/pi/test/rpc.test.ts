@@ -193,6 +193,73 @@ function reply(s: ReturnType<typeof setup>, text = "Hello.") {
 
 const kinds = (events: HarnessEvent[]) => events.map((e) => e.kind);
 
+describe("pi RPC driver: a compact run", () => {
+  const compactReq = { purpose: "compact" as const, prompt: "/compact", permission: "read" as const, mcp: null };
+  const result = {
+    summary: "s",
+    tokensBefore: 9_112,
+    estimatedTokensAfter: 620,
+    usage: { input: 8_000, output: 300, cacheRead: 0, cacheWrite: 0 },
+  };
+  async function openCompact(s: ReturnType<typeof setup>, model?: unknown) {
+    const gs = await s.pi.next("get_state");
+    s.pi.send(ok(gs.id, "get_state", { sessionFile: join(s.sessionsDir, "2026-12-07_abc.jsonl"), sessionId: "abc", ...(model ? { model } : {}) }));
+    return s.pi.next("compact");
+  }
+
+  it("sends compact, never prompt; the answer reports compacted, context, usage and a result, no stats", async () => {
+    const s = setup({}, compactReq);
+    const cmd = await openCompact(s, { contextWindow: 200_000 });
+    s.pi.send(ok(cmd.id, "compact", result));
+    await s.done;
+    expect(s.pi.written.map((c) => c.type)).toEqual(["get_state", "compact"]);
+    expect(kinds(s.events)).toEqual(["conversation", "compacted", "context", "usage", "result"]);
+    expect(s.events[1]).toEqual({ kind: "compacted", trigger: "manual", preTokens: 9_112, postTokens: 620, postTokensEstimated: true });
+    expect(s.events[2]).toEqual({ kind: "context", usedTokens: 620, limitTokens: 200_000 });
+    expect(s.events.at(-1)).toEqual({ kind: "result", ok: true, text: "", stopReason: "compacted", numTurns: 0 });
+  });
+
+  it("the event first, then the answer: compacted once", async () => {
+    const s = setup({}, compactReq);
+    const cmd = await openCompact(s);
+    s.pi.send({ type: "compaction_start", reason: "manual" });
+    s.pi.send({ type: "compaction_end", reason: "manual", result, aborted: false, willRetry: false });
+    s.pi.send(ok(cmd.id, "compact", result));
+    await s.done;
+    expect(s.events.filter((e) => e.kind === "compacted")).toHaveLength(1);
+    expect(s.events.filter((e) => e.kind === "context")).toHaveLength(1);
+    expect(s.events.filter((e) => e.kind === "usage")).toHaveLength(1);
+    expect(s.events.at(-1)).toMatchObject({ kind: "result", ok: true, stopReason: "compacted" });
+  });
+
+  it("the answer first, then the event: compacted once", async () => {
+    const s = setup({}, compactReq);
+    const cmd = await openCompact(s);
+    s.pi.send(ok(cmd.id, "compact", result));
+    s.pi.send({ type: "compaction_end", reason: "manual", result, aborted: false, willRetry: false });
+    await s.done;
+    expect(s.events.filter((e) => e.kind === "compacted")).toHaveLength(1);
+  });
+
+  it("a refused compact is a failed result with pi's reason, and still no prompt", async () => {
+    const s = setup({}, compactReq);
+    const cmd = await openCompact(s);
+    s.pi.send({ id: cmd.id, type: "response", command: "compact", success: false, error: "Nothing to compact" });
+    await s.done;
+    expect(s.events.at(-1)).toEqual({ kind: "result", ok: false, text: "Nothing to compact", stopReason: "error", numTurns: 0 });
+    expect(s.events.some((e) => e.kind === "compacted")).toBe(false);
+    expect(s.pi.written.some((c) => c.type === "prompt")).toBe(false);
+  });
+
+  it("an answer without a size after still reports compacted", async () => {
+    const s = setup({}, compactReq);
+    const cmd = await openCompact(s);
+    s.pi.send(ok(cmd.id, "compact", { tokensBefore: 40 }));
+    await s.done;
+    expect(kinds(s.events)).toEqual(["conversation", "compacted", "result"]);
+  });
+});
+
 describe("pi RPC driver: one prompt", () => {
   it("get_state, the conversation id, the prompt, the reply, the context, then the result", async () => {
     const s = setup();

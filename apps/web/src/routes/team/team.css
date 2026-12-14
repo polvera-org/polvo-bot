@@ -155,7 +155,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .team-member:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
 /* Selected (its sheet is open) is a fill; hover stays an overlay on top, so both read. */
@@ -164,7 +164,7 @@
   background-color: var(--polvo-selected-bg);
 }
 .team-member[data-target] {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
 .team-member .polvo-agent-avatar {
@@ -192,14 +192,15 @@
   overflow: hidden;
   font-size: 15.5px;
   line-height: 1.25;
-  font-weight: var(--polvo-weight-heavy);
   overflow-wrap: anywhere;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .team-member[data-lead] .team-member__name {
   font-size: 20px;
-  letter-spacing: var(--polvo-tracking-tight);
 }
 /* The word under a name takes the colour of its state (the kit's StatusPill): sky words for work
    in motion, the lime pill when it is your turn, flame words when it failed. Centred under the
@@ -301,8 +302,10 @@
 .team-sheet__sentence {
   margin: 0;
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .team-sheet__muted {
   margin: 0;
@@ -355,7 +358,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .team-choice:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: -2px;
 }
 /* Chosen is a fill; hover stays an overlay on top of it, so a hovered chosen row reads as chosen. */
@@ -376,7 +379,10 @@
   min-width: 0;
 }
 .team-choice__name {
-  font-weight: var(--polvo-weight-semibold);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .team-choice__line {
   color: var(--polvo-text-muted);
@@ -406,7 +412,10 @@
   min-width: 0;
 }
 .team-suggest-row__name {
-  font-weight: var(--polvo-weight-semibold);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .team-suggest-row__why {
   color: var(--polvo-text-muted);

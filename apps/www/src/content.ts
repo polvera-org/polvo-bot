@@ -2,52 +2,36 @@
  * Every word on the landing page lives here, so it can be reviewed in one place.
  *
  * Rules: say only what the app does. No testimonials, logos of customers, user counts,
- * benchmarks or prices. The section headings are in Polvo's voice; everything a person has to
+ * benchmarks or unconfirmed prices. The section headings are in Polvo's voice; everything a person has to
  * rely on (approvals, limits, "yours") is in plain third person. Words inside a mock are the
  * app's own words wherever the app has them. Anything that does not exist yet is marked "Soon".
  */
-import type { PolvoExpression } from "@polvo/ui";
-
 import type { IconName } from "./lib/icons";
-
-/**
- * Where "Open the app" goes: the root of the polvo web app on this machine, which decides between
- * first-run setup, sign-in and the chats. `VITE_APP_URL` at build time; the dev port otherwise.
- * The only link on this page that leaves it.
- */
-export const APP_URL = appUrl(import.meta.env.VITE_APP_URL);
-
-export function appUrl(configured: unknown): string {
-  const base =
-    typeof configured === "string" && configured.trim() !== ""
-      ? configured.trim()
-      : "http://localhost:4410";
-  return `${base.replace(/\/+$/, "")}/`;
-}
 
 /** The product's home on the web. The app itself runs on the owner's machine, not there. */
 export const DOMAIN = "polvo.work";
 
-export const OPEN_APP = {
-  label: "Open the app",
-  note: "Opens the copy of polvo running on this computer.",
+export const REPOSITORY = {
+  href: "https://github.com/polvera-org/polvo-bot",
+  label: "View polvo on GitHub",
 } as const;
 
+// Enable the section and both navigation links together once the FAQ is ready.
+export const SHOW_FAQ = false;
+
 export const NAV_LINKS = [
-  { label: "Team", href: "#team" },
-  { label: "Your OK", href: "#ok" },
-  { label: "The loop", href: "#loop" },
-  { label: "Phone", href: "#phone" },
-  { label: "Connections", href: "#connections" },
-  { label: "Yours", href: "#yours" },
+  { label: "Product", href: "#board" },
+  { label: "Subscriptions", href: "#subscriptions" },
+  { label: "How it works", href: "#loop" },
+  { label: "Pricing", href: "#pricing" },
+  ...(SHOW_FAQ ? [{ label: "FAQ", href: "#faq" }] : []),
 ] as const;
 
 export const HERO = {
-  eyebrow: "Runs on your own computer",
-  greeting: "Hi, I'm Polvo!",
-  pitch: "One chat with your main agent, a small team of AI agents behind it, all running on your own computer.",
-  secondary: { label: "See how it works", href: "#team" },
-  polvo: "Polvo, saying hello",
+  heading: ["From", "backlog", "to", "tested", "pull", "requests."],
+  pitch:
+    "Polvo churns through your backlog, coordinating coding agents in isolated sandboxes. They build, review and test each change, then send you a pull request with test results for approval.",
+  secondary: { label: "See how it works", href: "#loop" },
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -67,7 +51,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
   /* these two are watched in the overview: who got what, and who hands on */
   { id: "handoff", seconds: 2.4 },
   { id: "scout", seconds: 2.6 },
-  { id: "ask", seconds: 2.4 },
+  { id: "ask", seconds: 4 },
   { id: "tap", seconds: 0.7 },
   { id: "allowed", seconds: 1.6 },
   { id: "result", seconds: 6 },
@@ -75,7 +59,7 @@ export const DEMO_STEPS: readonly { id: DemoStepId; seconds: number }[] = [
 
 export const DEMO = {
   caption:
-    "The app, playing one job from the first message to the result: you ask, Ori hands parts to Mila and Pixel, you approve publishing the page, and the answer comes back with what it took. A drawing of the real screens with a made-up job. You can click around it: each agent's chat, the overview and the other places open. Soon, not in the app yet: the usage rings on the strip, files handed over in a reply, and the Preview and Code switch on a diagram.",
+    "In this demo, Ori coordinates a release and asks before publishing. Usage rings, file handoffs and the diagram code view are not in the app yet.",
   beats: [
     { label: "You ask", from: "typing" },
     { label: "Ori plans", from: "plan" },
@@ -86,7 +70,7 @@ export const DEMO = {
   chats: "Chats",
   lead: "Ori",
   leadIdle: "Your main agent",
-  you: "What do the three pottery studios near us charge for a beginner class? Make it a page I can keep open.",
+  you: "Turn the webhook fix in ENG-128 into a private release notes page.",
   composer: "Message Ori",
   thinking: "Thinking…",
   writing: "Writing…",
@@ -94,38 +78,37 @@ export const DEMO = {
   needs: "Needs your OK",
   waitingScout: "Waiting for Mila",
   waitingPixel: "Waiting for Pixel",
-  plan: "On it. Mila looks up the prices and Pixel builds the page. I'll come back when it's ready, or if I need you.",
+  plan: "Mila will check the test results and Pixel will build the page. I’ll ask before publishing.",
   scout: {
     name: "Mila",
     idle: "Looks things up, with sources.",
     title: "Ori asked Mila",
-    task: "Look up the beginner class price at three studios",
+    task: "Check the test report for ENG-128",
     workingLine: "Working on it…",
-    done: "Three prices found, each with its source.",
+    done: "All 18 tests passed, including the retry case.",
   },
   pixel: {
     name: "Pixel",
     idle: "Builds a small website.",
     title: "Ori asked Pixel",
-    task: "Build a one-page price comparison",
+    task: "Build the release notes page",
     workingLine: "Working on it…",
-    done: "Page built and published: class-prices, version 1.",
+    done: "Published version 1 of the release notes.",
     stopped: "Stopped. Nothing was published.",
   },
   /* Pixel's helper: Pixel asks Pena for the words at the top of the page */
   quill: {
     name: "Pena",
     idle: "Writes in your voice.",
-    task: "Write two lines for the top of the page",
-    done: "Two lines for the page, written.",
+    task: "Summarize the webhook fix in two lines",
+    done: "Wrote the summary for ENG-128.",
   },
   others: [{ who: "juno", name: "Iza", preview: "Plans the next steps.", time: "Mon" }],
-  leadDone: "Answered: the page is live.",
+  leadDone: "The release notes are live.",
   approval: {
     status: "Needs your OK",
     action: "Publish page",
-    summary:
-      "Version 1 of class-prices goes live at 127.0.0.1:4430/studio/class-prices, visible only to you.",
+    summary: "Publish the release notes for ENG-128, visible only to you.",
     allow: "Allow",
     deny: "Not now",
     yes: "You said yes",
@@ -135,13 +118,13 @@ export const DEMO = {
   },
   denied: "OK. The page stays a draft that only you can open. Tell me when you want it live.",
   answer:
-    "Done. The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
+    "Your private release notes are live. They cover the retry fix and link to all 18 passing tests.",
   receipt: "Worked 4 min · 9 steps",
   cost: "about $0.31",
   time: "14:06",
   /* what the line under the app says: playing, or stopped because you took over */
-  hint: "Click an agent or a place to look around. The job stops where it needs you.",
-  taken: "Stopped where the job needs you. Answer it, or look around.",
+  hint: "Select an agent to read their chat, or open Overview to see who’s working.",
+  taken: "The job is waiting for your approval. You can still explore the workspace.",
   answered: "You answered. Look around, or hand the job back.",
   replay: "Play the job again",
   back: "Back to the finished job",
@@ -172,7 +155,7 @@ export const PLACES_LABEL = "Places";
 /** What the lime dot on Chats counts, for screen readers (the app's words). */
 export const PLACES_WAITING = "waiting for you";
 
-/** A chat with one agent of the team, as it stands. Each is short and about the same studio. */
+/** A chat with one agent of the team, as it stands. Each is short and about the same release. */
 export interface Talk {
   /** The line under the name while the agent has nothing going on. */
   sub: string;
@@ -198,19 +181,19 @@ export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>>
     sub: "Looks things up, with sources.",
     composer: "Message Mila",
     lines: [
-      { from: "you", text: "Which of the three studios is closest to us?" },
+      { from: "you", text: "Which test caught the duplicate webhook?" },
       {
         from: "agent",
-        text: "Clay Room, 1.2 km by road. Mud & Fire is 3.4 km and Kiln Street is 5 km. Distances are from the map, read today.",
+        text: "The timeout test. It simulates a lost response after the receiver processes the first delivery.",
       },
-      { from: "you", text: "Does Clay Room list a price for a second class?" },
+      { from: "you", text: "What happens on retry now?" },
       {
         from: "agent",
-        text: "No. Its site lists the beginner class at $45 and nothing after it. I did not guess one.",
+        text: "The retry uses the same event ID. The receiver recognizes it and skips the duplicate.",
       },
     ],
     files: [
-      { name: "class-prices.csv", size: "1 KB" },
+      { name: "test-results.csv", size: "1 KB" },
       { name: "sources.md", size: "2 KB" },
     ],
   },
@@ -218,10 +201,10 @@ export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>>
     sub: "Builds a small website.",
     composer: "Message Pixel",
     lines: [
-      { from: "you", text: "Make the opening hours page easier to read on a phone." },
+      { from: "you", text: "Make the API reference easier to read on a phone." },
       {
         from: "agent",
-        text: "Done as a draft: opening-hours, version 3. One column, larger type, today's hours first. It is not live. Publishing waits for your OK.",
+        text: "I put each code sample below its endpoint and wrapped long URLs. Version 3 is ready to preview.",
       },
     ],
   },
@@ -229,42 +212,42 @@ export const TALKS: Readonly<Record<"scout" | "pixel" | "quill" | "juno", Talk>>
     sub: "Writes in your voice.",
     composer: "Message Pena",
     lines: [
-      { from: "you", text: "Two lines for the door: we are closed on Monday for a kiln repair." },
+      { from: "you", text: "Write a release note for the webhook fix." },
       {
         from: "agent",
-        text: "Closed Monday: the kiln is being repaired. Back on Tuesday at 10:00, classes as planned.",
+        text: "Webhook retries now reuse the original event ID so receivers can filter duplicate deliveries.",
       },
       { from: "you", text: "Shorter." },
-      { from: "agent", text: "Closed Monday for a kiln repair. Open again Tuesday at 10:00." },
+      { from: "agent", text: "Retries now keep the same webhook event ID." },
     ],
   },
   juno: {
     sub: "Plans the next steps.",
     composer: "Message Iza",
     lines: [
-      { from: "you", text: "Plan the autumn classes. We start on September 1." },
+      { from: "you", text: "Plan the rollout for ENG-128." },
       {
         from: "agent",
-        text: "Three steps before the first class. The clay supplier needs a week, so that order cannot slip.",
+        text: "I’ll start with a staging replay and check for duplicates before the production rollout.",
       },
     ],
     diagram: {
       label:
-        "Set prices by Friday, then open booking on the 18th, then order clay by the 25th, then the first class on September 1.",
+        "Replay events in staging, check for duplicates, deploy to production and monitor retries.",
       steps: [
-        ["Set prices", "by Friday"],
-        ["Open booking", "on the 18th"],
-        ["Order clay", "by the 25th"],
-        ["First class", "September 1"],
+        ["Replay", "in staging"],
+        ["Check", "duplicates"],
+        ["Deploy", "to production"],
+        ["Monitor", "retries"],
       ],
       code: [
         "flowchart LR",
-        "  A[Set prices by Friday] --> B[Open booking on the 18th]",
-        "  B --> C[Order clay by the 25th]",
-        "  C --> D([First class, September 1])",
+        "  A[Replay in staging] --> B[Check duplicates]",
+        "  B --> C[Deploy to production]",
+        "  C --> D([Monitor retries])",
       ].join("\n"),
     },
-    files: [{ name: "autumn-plan.md", size: "3 KB" }],
+    files: [{ name: "rollout-plan.md", size: "3 KB" }],
   },
 };
 
@@ -298,7 +281,7 @@ export const OVERVIEW = {
   waiting: "Waiting for you",
   nothing: "Nothing waits on you.",
   team: "Your team",
-  ask: "Ori asks: version 1 of class-prices, visible only to you.",
+  ask: "Ori wants to publish private release notes for ENG-128.",
   forLead: "For Ori:",
   words: { needs: "Needs you", working: "Working" },
 } as const;
@@ -307,7 +290,7 @@ export const OVERVIEW = {
 /* Overview: the team, as a chart and as a list                        */
 /* ------------------------------------------------------------------ */
 
-export type FolderId = "studio-site" | "class-plans";
+export type FolderId = "docs-site" | "rollouts";
 export type ReachId = "memory" | "skills" | "connections";
 type OfficeWho = "polvo" | "scout" | "pixel" | "quill" | "juno";
 
@@ -330,8 +313,8 @@ export interface OfficeReach {
 }
 
 /**
- * The team of this page's made-up studio: who can ask whom (the chart), which folder each works
- * in, and what the team can reach. The lines are this studio's own: the catalog suggests only the
+ * The team of this page's example workspace: who can ask whom (the chart), which folder each works
+ * in, and what the team can reach. The lines are this workspace's own: the catalog suggests only the
  * main agent's lines, and Pixel asking Pena for page copy is one the owner drew.
  */
 export const OFFICE = {
@@ -343,9 +326,9 @@ export const OFFICE = {
   members: [
     { who: "polvo", role: "Lead", folder: null },
     { who: "scout", role: "Research", folder: null },
-    { who: "pixel", role: "Pages", folder: "studio-site" },
-    { who: "juno", role: "Planning", folder: "class-plans" },
-    { who: "quill", role: "Writing", folder: "studio-site" },
+    { who: "pixel", role: "Pages", folder: "docs-site" },
+    { who: "juno", role: "Planning", folder: "rollouts" },
+    { who: "quill", role: "Writing", folder: "docs-site" },
   ] satisfies OfficeMember[],
   /* who can ask whom, top down */
   edges: [
@@ -355,8 +338,8 @@ export const OFFICE = {
     ["pixel", "quill"],
   ] satisfies [OfficeWho, OfficeWho][],
   folders: [
-    { id: "studio-site", name: "studio-site", uses: ["pixel", "quill", "polvo"] },
-    { id: "class-plans", name: "class-plans", uses: ["juno"] },
+    { id: "docs-site", name: "docs-site", uses: ["pixel", "quill", "polvo"] },
+    { id: "rollouts", name: "rollouts", uses: ["juno"] },
   ] satisfies OfficeFolder[],
   reach: [
     {
@@ -436,8 +419,8 @@ export const PLACE_NOTES = {
     rest: "Not live",
     restNote: "Only you can see these.",
     rows: [
-      { name: "class-prices", line: "Version 1 · built by Pixel" },
-      { name: "opening-hours", line: "Version 3 · built by Pixel", draft: true },
+      { name: "release-notes", line: "Version 1 · built by Pixel" },
+      { name: "api-reference", line: "Version 3 · built by Pixel", draft: true },
     ],
   },
   settings: {
@@ -452,166 +435,102 @@ export const PLACE_NOTES = {
 } as const;
 
 /* ------------------------------------------------------------------ */
-/* Team: the org picture                                               */
+/* Subscriptions                                                      */
 /* ------------------------------------------------------------------ */
 
-export type OrgStepId = "rest" | "ask" | "handoff" | "work" | "report" | "answer" | "hold";
-
-export const ORG_STEPS: readonly { id: OrgStepId; seconds: number }[] = [
-  { id: "rest", seconds: 1.4 },
-  { id: "ask", seconds: 1.2 },
-  { id: "handoff", seconds: 1.3 },
-  { id: "work", seconds: 2.6 },
-  { id: "report", seconds: 1.3 },
-  { id: "answer", seconds: 1.2 },
-  { id: "hold", seconds: 2.2 },
-];
-
-export const TEAM = {
-  eyebrow: "The team",
-  heading: "You talk to Ori. Ori hands the work to its team.",
-  body: [
-    "Behind Ori is a small team, and each agent does one kind of work. Ori works out who should do what, hands each part over, and brings the results back to you.",
-    "Every hand-off is printed in the chat: who was asked, what for, and what came back. You choose who is on the team, and you can chat with any of them directly.",
+export const SUBSCRIPTIONS = {
+  heading: "Bring your own subscriptions.",
+  lead: "Use the AI plans you already pay for.",
+  body: "Pick a tool for each agent. Let Codex write the fix and Claude review the diff.",
+  providers: [
+    { id: "claude", name: "Claude", access: "Claude Code" },
+    { id: "codex", name: "Codex", access: "ChatGPT account" },
+    { id: "cursor", name: "Cursor", access: "Cursor CLI" },
+    { id: "pi", name: "Pi", access: "Provider API key" },
+    { id: "sandcrab", name: "Sandcrab", access: "Provider API key" },
   ],
+  note: "Sandcrab is our open-source Rust harness. It runs tools in a temporary sandbox. Your provider’s rates and usage limits apply.",
+} as const;
+
+export const LOOP = {
+  eyebrow: "Inside the workspace",
+  heading: "Follow every handoff in one chat.",
+  lede: "See how Ori turns the fix for ENG-128 into release notes and asks before publishing.",
+} as const;
+
+export const MEMORY = {
+  eyebrow: "Agent memory",
+  heading: "Your agents learn how you work.",
+  body: [
+    "Each agent keeps its own notes. Start a new conversation and it remembers how you like to work, what you decided and why.",
+    "A dedicated agent, Brain, maintains your shared knowledge base. It checks facts and records what changed so the next agent knows why a fix works.",
+  ],
+} as const;
+
+export const CREATOR_QUOTE = {
+  text: "“I had to leave the desk early for a family dinner and came back to 18 pull requests from polvo for me to review.”",
+  name: "Nicolas Leão",
+  role: "Polvo’s creator",
+} as const;
+
+export const BOARD = {
+  heading: "Release board",
+  demo: "Interactive demo",
+  columns: ["Backlog", "In progress", "Code review", "Your approval"],
+  owners: { builders: ["Ayan", "Pixel"], reviewer: "Vero" },
+  unassigned: "Unassigned",
   you: "You",
-  lead: "Ori",
-  beats: [
-    { label: "You ask", from: "ask" },
-    { label: "Ori hands off", from: "handoff" },
-    { label: "They work", from: "work" },
-    { label: "Results come back", from: "report" },
-    { label: "Ori answers", from: "answer" },
+  status: ["", "Writing tests", "Checking diff"],
+  next: "Advance board",
+  approve: "Approve",
+  empty: "Caught up",
+  approved: "Approved",
+  opening: "Ori has five issues lined up for the team.",
+  refill: "Ori queued five more issues.",
+  drained: "The backlog is clear. Vero is reviewing two diffs.",
+  assigned: (id: number, owner: string) => `Ori assigned ENG-${id} to ${owner}.`,
+  reviewing: (id: number) => `Ori asked Vero to review ENG-${id}.`,
+  ready: (id: number) => `ENG-${id} is ready for approval.`,
+  passed: (count: number) => `${count} tests passed`,
+  // Each pair is a job and the number of passing tests in its review.
+  tasks: [
+    ["Cache workspace settings", 12],
+    ["Add keyboard shortcuts", 9],
+    ["Retry failed uploads", 14],
+    ["Fix sidebar focus order", 8],
+    ["Index dashboard queries", 21],
+    ["Add invoice filters", 16],
+    ["Fix duplicate webhook delivery", 18],
+    ["Show sync progress", 7],
+    ["Validate invite links", 13],
+    ["Add CSV export for invoices", 15],
+    ["Expire unused sessions", 10],
+    ["Fix mobile navigation", 8],
+    ["Batch email reminders", 19],
+    ["Add a billing history tab", 11],
+    ["Handle API rate limits", 17],
+    ["Label chart axes", 6],
+    ["Deduplicate imports", 22],
+    ["Restore draft replies", 9],
+    ["Cache search results", 14],
+    ["Fix date picker spacing", 5],
+    ["Paginate audit logs", 16],
+    ["Add a compact list view", 12],
+    ["Skip empty exports", 10],
+    ["Show offline status", 8],
   ],
-  /* Names are the bundled team's own. `role` is their job in one word, printed under the name. */
-  agents: [
-    { id: "scout", name: "Mila", role: "Research" },
-    { id: "pixel", name: "Pixel", role: "Pages" },
-    { id: "quill", name: "Pena", role: "Writing" },
-    { id: "juno", name: "Iza", role: "Planning" },
-  ],
-  caption:
-    "You at the top, Ori under you, four agents under Ori. Work travels down the lines and results come back up.",
 } as const;
-
-/* ------------------------------------------------------------------ */
-/* Your OK                                                             */
-/* ------------------------------------------------------------------ */
-
-export const OK = {
-  eyebrow: "Your OK",
-  state: "needs" as PolvoExpression,
-  stateLabel: "Needs you",
-  says: "This one is your call.",
-  heading: "Nothing goes out without your OK.",
-  body: [
-    "Publishing a page, opening a pull request, posting to Slack, running a command you haven't allowed yet: the work waits for you.",
-    "The card says exactly what will happen, with the facts under it. There is no mascot on it, on purpose. If you don't answer in time, the answer is no.",
-  ],
-} as const;
-
-/* ------------------------------------------------------------------ */
-/* The loop                                                            */
-/* ------------------------------------------------------------------ */
-
-export type LoopIcon = "research" | "plan" | "build" | "review" | "learn";
-
-export interface LoopStage {
-  id: string;
-  label: string;
-  text: string;
-  /** A gate is a place where nothing moves until the owner says yes. */
-  gate: boolean;
-  icon?: LoopIcon;
-  /** What Polvo shows while the loop is at this stage. */
-  state: PolvoExpression;
-}
-
-export const LOOP: {
-  eyebrow: string;
-  heading: string;
-  lede: string;
-  gateWaiting: string;
-  caption: string;
-  stages: readonly LoopStage[];
-} = {
-  eyebrow: "How a job runs",
-  heading: "Every job runs the same loop.",
-  lede: "Five steps, and two places where nothing moves until you say yes.",
-  gateWaiting: "Waiting for you",
-  caption:
-    "A loop of five steps: research, planning, building, reviewing, learning. You confirm twice: after planning and after reviewing.",
-  stages: [
-    {
-      id: "research",
-      label: "Research",
-      text: "Mila looks things up and says where each fact came from.",
-      gate: false,
-      icon: "research",
-      state: "working",
-    },
-    {
-      id: "planning",
-      label: "Planning",
-      text: "Iza breaks the goal into small steps and says what comes first.",
-      gate: false,
-      icon: "plan",
-      state: "thinking",
-    },
-    {
-      id: "confirm-plan",
-      label: "You confirm",
-      text: "You read the plan and say yes, or change it.",
-      gate: true,
-      state: "needs",
-    },
-    {
-      id: "building",
-      label: "Building",
-      text: "The right agent does the work: Pixel a page, Pena the words, Ayan the code.",
-      gate: false,
-      icon: "build",
-      state: "working",
-    },
-    {
-      id: "reviewing",
-      label: "Reviewing",
-      text: "Vero checks a change and says plainly what is wrong.",
-      gate: false,
-      icon: "review",
-      state: "thinking",
-    },
-    {
-      id: "confirm-result",
-      label: "You confirm",
-      text: "Publishing, sending and pull requests wait for your OK.",
-      gate: true,
-      state: "needs",
-    },
-    {
-      id: "learning",
-      label: "Learning",
-      text: "Agents keep notes on what they learned and reread them next time.",
-      gate: false,
-      icon: "learn",
-      state: "happy",
-    },
-  ],
-};
 
 /* ------------------------------------------------------------------ */
 /* Receipts and limits                                                 */
 /* ------------------------------------------------------------------ */
 
 export const BILL = {
-  eyebrow: "The bill",
-  state: "done" as PolvoExpression,
-  stateLabel: "Done",
-  says: "Done. Here's what it took.",
-  heading: "Done comes with a receipt. At your limit, the work stops.",
+  eyebrow: "Budgets and receipts",
+  heading: "Set limits. See what each job cost.",
   body: [
-    "Every answer, Ori's or a teammate's, ends with one line: how long the work took and how many steps. Open it to see each step and what the job cost. A cost that is an estimate says so.",
-    "You set the limits: everything together per month, a single job, and one per agent if you want it. At a limit the agent pauses and asks in its chat. Nothing is lost.",
+    "Set a monthly budget or cap spending per job or agent. At the limit, work pauses for your approval.",
+    "Each reply includes a receipt with the steps, time and cost. Estimates are marked.",
   ],
 } as const;
 
@@ -632,34 +551,33 @@ export const PHONE_STEPS: readonly { id: PhoneStepId; seconds: number }[] = [
 
 export const PHONE = {
   eyebrow: "Anywhere",
-  heading: "Your polvo, in your pocket.",
+  heading: "Review work on the go.",
   body: [
-    "polvo is a web app you can add to your phone's home screen. It opens your own polvo: the phone reaches the computer it runs on, over your home network or your own private tunnel.",
-    "There is no app store in between. Ask for something on the bus, and answer an approval from wherever your phone can reach home.",
+    "Add the web app to your phone’s home screen to read a reply or approve a request.",
+    "Connect to your installation over your home network or a private tunnel.",
   ],
   mock: {
     title: "Pena",
     idle: "Writes in your voice.",
     working: "Writing…",
     needs: "Needs your OK",
-    you: "Tell the studio channel the new class prices page is up.",
+    you: "Tell the releases channel about the webhook fix.",
     draft: "Here's the post. It goes out when you say so.",
     approval: {
       status: "Needs your OK",
-      action: "Post to #studio on Slack",
-      message: "The new class prices page is up. Three studios compared, sources included.",
-      facts: [["Where", "#studio"]],
+      action: "Post to #releases on Slack",
+      message: "ENG-128 fixes duplicate webhook deliveries on retry. All 18 tests passed.",
+      facts: [["Where", "#releases"]],
       allow: "Allow",
       deny: "Not now",
       yes: "You said yes",
       yesNote: "Done as asked.",
     },
-    posted: "Posted to #studio.",
+    posted: "Posted to #releases.",
     composer: "Message Pena",
     time: "9:41",
   },
-  caption:
-    "The same app on a phone: you ask Pena to post to Slack, read the exact message on the approval card, and allow it.",
+  caption: "Check the exact Slack message before Pena posts it.",
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -681,8 +599,8 @@ export type SkillIcon =
  */
 export const CONNECTIONS = {
   eyebrow: "Connections",
-  heading: "Add what the work needs: apps, agents and skills.",
-  lede: "They are in the app today, under Plugins and Marketplace, unless one says Soon. An app is switched on per space, with your own keys. Anything that sends something outside asks you first.",
+  heading: "Connect the tools you use.",
+  lede: "Choose apps, agents and skills for each space. Use your own keys. Upcoming integrations are marked Soon.",
   soon: "Soon",
   kindLabel: "Kind",
   kinds: [
@@ -897,13 +815,9 @@ export const CONNECTIONS = {
 
 export const ROUTINES = {
   eyebrow: "Automations",
-  state: "talking" as PolvoExpression,
-  stateLabel: "Reporting",
-  says: "Every weekday at eight. No need to ask.",
-  heading: "Some work starts by itself.",
+  heading: "Put recurring work on a schedule.",
   body: [
-    "An automation runs on a schedule, or when you press Run. It reports in your chats like any other work, and it can stop and wait for your OK.",
-    "A few come ready-made. Each one is a switch: on or off.",
+    "Run a task once or set a schedule. Results and approval requests arrive in the same chat.",
   ],
 } as const;
 
@@ -911,66 +825,23 @@ export const ROUTINES = {
 export const MOCK = {
   tag: "The screens on this page are drawn from the app's real components, in the new look. The jobs are made up.",
   lead: "Ori",
-  approval: {
-    status: "Needs your OK",
-    title: "Needs your OK: Publish page",
-    summary:
-      "Version 1 of class-prices goes live at 127.0.0.1:4430/studio/class-prices, visible only to you.",
-    facts: [
-      ["Page", "class-prices"],
-      ["Address", "127.0.0.1:4430/studio/class-prices"],
-      ["Version", "1"],
-      ["Size", "48 KB"],
-      ["Who can see it", "Only you, signed in to polvo, on your network."],
-    ],
-    allow: "Allow",
-    deny: "Not now",
-    note: "Waits for you until 14:30. After that the answer is no.",
-    caption:
-      "The approval card for publishing a page. Plain on purpose: what goes live, where, who can see it. The button that lets it happen is ink, not sky.",
-  },
-  inbox: {
-    title: "Chats",
-    rows: [
-      { who: "polvo", name: "Ori", preview: "Needs your OK", time: "14:02", kind: "needs" },
-      { who: "pixel", name: "Pixel", preview: "Working…", time: "14:02", kind: "working" },
-      {
-        who: "scout",
-        name: "Mila",
-        preview: "Three prices found, each with its source.",
-        time: "13:58",
-        kind: "done",
-      },
-      {
-        who: "quill",
-        name: "Pena",
-        preview: "Couldn't finish. Open to see why.",
-        time: "Tue",
-        kind: "failed",
-      },
-    ],
-    caption:
-      "The chat list shows who needs you. Lime marks the one waiting for your OK. Everything else can wait.",
-  },
   receipt: {
     title: "Pixel",
     sub: "Helping Ori",
-    answer:
-      "The page is live: three studios, three prices, each with its source. The cheapest beginner class is $45.",
+    answer: "I published the private release notes for ENG-128 with a link to the test report.",
     line: "Worked 3 min · 7 steps",
     time: "14:06",
     steps: [
-      "Using its skill: Build a page",
-      "Looking at what a page can be built from",
-      "Starting the site",
-      "Writing Home.tsx",
-      "Building the site",
-      "Deploying the page",
-      "Asking to put the page live",
+      "Loading the page template",
+      "Reading the test report",
+      "Adding the release summary",
+      "Linking the test results",
+      "Building the page",
+      "Requesting approval to publish",
+      "Publishing the private page",
     ],
     facts: "Took 3 min · 12 rounds · about $0.31",
-    caption:
-      "The foot of an answer, opened: each step in plain words, then time, rounds and cost. “About” marks an estimate.",
+    caption: "Open a receipt under any reply. “About” marks an estimate.",
   },
   routine: {
     title: "Automations",
@@ -1000,12 +871,11 @@ export const MOCK = {
       who: "polvo",
       stamp: "Today, 08:00",
       status: "Done",
-      said: "Three things for today: answer the kiln supplier, price the autumn classes, and one page is waiting for your OK.",
+      said: "ENG-128 passed all 18 tests. Your release notes are ready for approval. Mila is tracing the slow dashboard queries.",
       note: "On schedule · took 38s",
       link: "See what it did",
     },
-    caption:
-      "Three ready-made automations, one switched on, and this morning's run as it appears in the chat.",
+    caption: "The weekday summary arrives in your chat at 08:00.",
   },
   budget: {
     title: "Budget",
@@ -1031,31 +901,27 @@ export const MOCK = {
     paused: {
       sub: "Paused",
       title: "Paused at the spending limit",
-      body: "This task reached the most you allow one task to spend, so it stopped.",
+      body: "This job paused at your $2.00 limit.",
       note: "Nothing is lost. Continue picks up where it stopped, with a fresh allowance.",
       go: "Continue",
       change: "Change the limit",
-      caption: "A job that reached its limit, waiting in the chat. Nothing runs until you say so.",
+      caption: "Review the job before you resume it or raise the limit.",
     },
-    caption:
-      "Settings, Budget: this month's spend against your limit, who spent it, and the three limits.",
-  },
-  onboard: {
-    hello: "Hi, I'm Polvo!",
-    line: "Your own team of AI agents, running on this computer.",
-    go: "Let's start",
-    time: "About a minute",
-    caption: "The first screen of setup.",
+    caption: "Track spending by agent and set limits for the whole space.",
   },
 } as const;
 
 export const YOURS = {
   eyebrow: "Yours",
-  heading: "It runs on your computer, with the AI you already use.",
-  lede: "polvo is an app you run yourself. No account on someone else's server. Self-host today; managed hosting is coming.",
+  heading: "Your infrastructure. Your AI accounts.",
+  lede: "polvo is open source under the GNU AGPLv3. Inspect the code, run it on your own server and adapt it to your workflow.",
   points: [
     {
-      title: "Your computer",
+      title: "Run isolation",
+      text: "Server installs run agents under separate Linux users. On supported servers, Sandcrab can give each run its own sandbox and remove it when the run ends.",
+    },
+    {
+      title: "Your installation",
       text: "The app, your chats and your account live on the machine you run it on.",
     },
     {
@@ -1063,7 +929,7 @@ export const YOURS = {
       text: "Agents work through a program you already have, like Claude Code or Cursor, signed in as you. polvo only looks for it; it never installs one.",
     },
     {
-      title: "No surprises about where words go",
+      title: "Where your prompts go",
       text: "What you ask an agent is sent to that program's AI service, the same as when you use the program yourself.",
     },
     {
@@ -1073,51 +939,9 @@ export const YOURS = {
   ],
 } as const;
 
-export const START = {
-  eyebrow: "Set up",
-  heading: "About a minute to set up.",
-  lede: "Setup is a short conversation, not a form to study.",
-  steps: [
-    "Say who you are. Your account stays on this computer.",
-    "Meet your main agent: give it a name, a face, and a way of talking.",
-    "Pick who is on its team.",
-    "Name your first space.",
-    "polvo checks which AI programs are on this computer.",
-  ],
-} as const;
-
-export const LIMITS = {
-  eyebrow: "Limits",
-  heading: "What it can't do yet.",
-  lede: "Better you read it here than find out later.",
-  says: "Couldn't do these. Not yet.",
-  items: [
-    {
-      title: "One owner.",
-      text: "One person per install. There are no shared accounts for a team of people.",
-    },
-    {
-      title: "Published pages are private.",
-      text: "A page an agent publishes is visible only to you, signed in, on your network.",
-    },
-    {
-      title: "Google Workspace isn't connected.",
-      text: "Slack is the first connection. Google Workspace comes next.",
-    },
-    {
-      title: "Getting started takes a terminal.",
-      text: "The AI program the agents work through has to be installed and signed in on your computer first.",
-    },
-    {
-      title: "Agents get things wrong.",
-      text: "That is why work shows its steps, and why publishing and sending wait for you.",
-    },
-  ],
-} as const;
-
 export const FAQ_SECTION = {
   eyebrow: "Questions",
-  heading: "Short answers.",
+  heading: "Frequently asked questions.",
   items: [
     {
       question: "Is polvo a chatbot?",
@@ -1152,14 +976,24 @@ export const FAQ_SECTION = {
   ],
 } as const;
 
-export const CLOSING = {
-  says: "Ready when you are.",
-  heading: "Give Ori a job.",
-  text: "Join the waitlist. We will write when your spot opens.",
+export const PRICING = {
+  heading: "Pricing",
+  limit: "Limited to the first 300 people",
+  hosted: "Founding plan, hosted.",
+  price: "$29",
+  period: "/month",
+  terms:
+    "We host Polvo for you and lock in your rate for as long as you subscribe. Bring your own API key and pay your AI provider directly for model usage.",
+  reserve: "Reserve my spot",
+  notice: "No card today. We’ll email you before anything is charged.",
+  selfHosted: "Self-hosted.",
+  description:
+    "Free and open source (AGPL-3.0). Run Polvo on your server and sign in to the AI tools you already pay for.",
+  guide: "Read the install guide",
+  guideHref: `${REPOSITORY.href}/blob/HEAD/docs/install.md`,
 } as const;
 
 export const FOOTER = {
-  line: "polvo, by polvera.",
   privacy: "This page sends one anonymous visit count: no cookies, nothing that identifies you.",
 } as const;
 
@@ -1178,7 +1012,9 @@ export const CONTROLS = {
 
 export const LEGAL = {
   /** Link words for each legal page, by path. */
-  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<Record<string, string>>,
+  pages: { "/terms": "Terms of Use", "/privacy": "Privacy Policy" } as Readonly<
+    Record<string, string>
+  >,
   home: "polvo. Back to the home page.",
   links: "Terms and privacy",
 } as const;
@@ -1194,14 +1030,13 @@ export const JOIN = {
 
 export const WAITLIST = {
   title: "Join the polvo waitlist",
-  eyebrow: "Waitlist",
-  heading: "Get your own small team of AI agents.",
-  pitch: [
-    "One chat with your main agent, and a team behind it that asks before anything goes out.",
-    "A minute of questions, so we invite the right people first.",
-  ],
-  polvo: "Ori, Polvo's main agent",
-  team: "Ori and the team: Mila, Pixel, Pena and Iza",
+  pitch:
+    "Polvo assigns issues to coding agents in isolated sandboxes. They write the code, test it and review each other’s changes. You approve the diff.",
+  polvo: "Polvo",
+  plan: `Hosted founding plan · ${PRICING.price}${PRICING.period}`,
+  planDetails: `${PRICING.limit}. Bring your own API key and pay your provider for model usage.`,
+  fairPrice: "What would you pay per month for hosting alone, with model usage billed separately?",
+  optionalSteps: "You can skip the next four steps.",
   progress: (step: number, total: number) => `${step} of ${total}`,
   continue: "Continue",
   next: "Next",
@@ -1210,18 +1045,18 @@ export const WAITLIST = {
   optional: "optional",
   finish: "Join the waitlist",
   emailInvalid: "Enter an email address, like you@example.com.",
-  termsRequired: "Tick this to join. The Terms and the Privacy policy say what we keep and why.",
+  termsRequired: "Accept the Terms of Use and Privacy Policy to join.",
   failed: "That didn't save. Check your connection and try again.",
   alreadyJoined: "You're already on the waitlist. We'll be in touch.",
   tooMany: "Too many tries from here. Wait a minute and try again.",
   refused: "We could not save this. Try again later.",
-  expired: "That took a while, so the form started over. Your answers are still here: press Continue.",
+  expired:
+    "That took a while, so the form started over. Your answers are still here: press Continue.",
   /** Link words for the pages a question points at, by path. */
   pages: LEGAL.pages,
-  doneSays: "You're on the list.",
-  doneHeading: "Thanks. We'll write when your spot opens.",
-  doneText: (email: string) => `One email to ${email}, nothing else unless you asked for it.`,
-  home: "Back to the home page",
+  doneHeading: "You’re on the waitlist.",
+  doneText: (email: string) => `We’ll send your invite to ${email} when a spot opens.`,
+  home: "Back to Polvo",
   /** `/waitlist?characters`: every shape and colour of the character style, for review. */
   gallery: {
     heading: "Every character",
@@ -1233,5 +1068,5 @@ export const WAITLIST = {
   },
   /** Names everything capture.ts sends without asking, as well as the answers. */
   privacy:
-    "What you type here goes to the polvo forms server, and only there. With it go a few things the page notes without asking: the page that sent you here, any campaign tags in the link, which button brought you, and your browser's language.",
+    "Only Polvo’s forms server receives your answers. We save each step along with the page that sent you here, campaign tags, which button brought you here and your browser's language.",
 } as const;

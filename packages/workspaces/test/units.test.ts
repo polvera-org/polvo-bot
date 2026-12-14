@@ -27,6 +27,9 @@ import {
   buildGitEnv,
   ciConfigPaths,
   classifyRemoteUrl,
+  foldName,
+  hasGitSegment,
+  isGitName,
   isSensitivePath,
   makeSlug,
   parseGithubRemote,
@@ -129,6 +132,27 @@ describe("pure helpers", () => {
       expect(isSensitivePath(p)).toBe(true);
     }
     expect(isSensitivePath("src/env.ts")).toBe(false);
+    // the same names in other spellings: case, Unicode form, trailing dot or space, ignorables
+    for (const p of [
+      ".ENV",
+      "a/.Env.local",
+      "k/SERVER.PEM",
+      "k/server.pem.",
+      "k/server.pem ",
+      "k/ser\u0301ver.key",
+      ".SSH/id",
+      ".ssh./id",
+      ".AWS/credentials.ts",
+      "ID_RSA",
+    ]) {
+      expect(isSensitivePath(p), p).toBe(true);
+    }
+    expect(isSensitivePath(".gitignore")).toBe(false);
+    expect(isSensitivePath(".github/x.yml")).toBe(false);
+    expect(foldName("Caf\u0065\u0301. ")).toBe(foldName("Caf\u00e9"));
+    expect(isGitName(".GIT ")).toBe(true);
+    expect(isGitName("git")).toBe(false);
+    expect(hasGitSegment("a/.Git/b")).toBe(true);
     expect(
       ciConfigPaths([".github/workflows/x.yml", "src/a.ts", ".gitlab-ci.yml", "Jenkinsfile"]),
     ).toEqual([".github/workflows/x.yml", ".gitlab-ci.yml", "Jenkinsfile"]);

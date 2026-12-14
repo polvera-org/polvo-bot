@@ -74,3 +74,26 @@ export async function sayBusy(s: Scope, log: { warn: (o: object, msg: string) =>
     log.warn({ err, ...at }, "github: could not say the branch is busy");
   }
 }
+
+/** What the waiting comment says once the branch is free again (#542): the wait is over, not still on. */
+export const FREE_TEXT = "The wait is over: nothing else is working on this branch now.\n\n[auto-fix] is trying again.";
+
+/**
+ * The branch is free (`busyReason` said null) and a fix or sync starts, or is fired to: the waiting
+ * comment, if the bot left one, is edited once to say the wait is over, so it never says "Waiting"
+ * about a branch that is free. No comment, or one that says so already, is left alone. A failure
+ * is only logged.
+ */
+export async function sayFree(s: Scope, log: { warn: (o: object, msg: string) => void }, pr: { repo: string; prNumber: number }): Promise<void> {
+  const body = `${FREE_TEXT}\n\n${BUSY_MARKER}`;
+  try {
+    const bot = await botIdOrNull(s);
+    if (bot === null) return;
+    const said = await withApi(s, (api) => api.comments(pr.repo, pr.prNumber));
+    const mine = said.find((k) => (k.body ?? "").includes(BUSY_MARKER) && k.user?.id === bot);
+    if (!mine || mine.body === body) return;
+    await withApi(s, (api) => api.editComment(pr.repo, mine.id, body));
+  } catch (err) {
+    log.warn({ err, repo: pr.repo, pr: pr.prNumber }, "github: could not say the branch is free");
+  }
+}

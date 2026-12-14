@@ -80,11 +80,12 @@ export const POLVO_SEED = "polvo";
  * bundles ship (Ori, saved as `otto-lead`): the main bot is Polvo's octopus, as on the landing
  * page and the app icon. The rest of the bundled team is pinned by its names and by the seeds
  * older builds saved for it (`packages/bundles/content/agents`), so each is the same drawing
- * whichever seed its row holds. Every other seed is hashed, and never draws the octopus.
+ * whichever seed its row holds. Hashed seeds never draw the octopus or the brain.
  */
 export const SILHOUETTE_PRESETS: Readonly<
   Record<string, Pick<SilhouetteSpec, "shape" | "color"> & { tilt?: number }>
 > = {
+  brain: { shape: "brain", color: "rose", tilt: 0 },
   polvo: { shape: "octopus", color: "lagoon", tilt: 0 },
   ori: { shape: "octopus", color: "lagoon", tilt: 0 },
   "otto-lead": { shape: "octopus", color: "lagoon", tilt: 0 },
@@ -106,8 +107,8 @@ export const SILHOUETTE_PRESETS: Readonly<
   "sweep-operator": { shape: "cloud", color: "oat" },
 };
 
-/** The shapes a hashed seed draws from: every one but the octopus, which is Polvo's alone. */
-const HASHED_SHAPES = SILHOUETTE_SHAPES.filter((s) => s !== "octopus");
+/** Keep the original pool in order. Adding preset-only shapes here would redraw saved agents. */
+const HASHED_SHAPES = SILHOUETTE_SHAPES.filter((s) => s !== "octopus" && s !== "brain");
 
 /* the ranges the seeded generator draws from; a stored look is held to them */
 const RANGES = { tilt: [-4, 4], wobble: [0, 1], eyes: [0.92, 1.08] } as const;

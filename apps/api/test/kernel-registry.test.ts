@@ -76,8 +76,8 @@ describe("plugin registry (H-06)", () => {
 
   it("crabagent: Sandcrab's pinned static build, its binary named by POLVO_CRABAGENT_BIN; no sign-in", () => {
     const crab = harnessRecipes().find((r) => r.id === "crabagent")!;
-    expect(crab).toMatchObject({ plugin: "crabagent", name: "crabagent", version: "0.4.1", bin: "crabagent" });
-    expect(crab.versionMatches("crabagent 0.4.1\n")).toBe(true);
+    expect(crab).toMatchObject({ plugin: "crabagent", name: "crabagent", version: "0.4.2", bin: "crabagent" });
+    expect(crab.versionMatches("crabagent 0.4.2\n")).toBe(true);
     expect(harnessBinVar(crab.id)).toBe("POLVO_CRABAGENT_BIN");
     expect(harnessLoginRecipes({ node: "/usr/bin/node" }).map((l) => l.recipe.id)).not.toContain("crabagent");
   });

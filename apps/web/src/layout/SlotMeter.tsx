@@ -1,3 +1,6 @@
+import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
+import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
+import { Icon, Tooltip } from "@polvo/ui";
 import { NavLink } from "react-router";
 
 import { useCapacity, type CapacityDto } from "../api";
@@ -9,40 +12,58 @@ export function slotWords(c: CapacityDto): string {
   return c.queued > 0 ? `${running} · ${c.queued} waiting` : running;
 }
 
-/** "3 out of 6 running · 2 waiting": the sidebar's line, after "Home". */
+/** The sidebar's line: "3 running · 2 waiting". Running is left out at 0 only if something waits. */
 export function meterWords(c: CapacityDto): string {
-  const running = `${Math.min(c.running, c.max)} out of ${c.max} running`;
+  const running = `${Math.min(c.running, c.max)} running`;
   return c.queued > 0 ? `${running} · ${c.queued} waiting` : running;
 }
 
+/** What the info button says when every slot is taken. */
+export function limitHint(max: number): string {
+  return `This instance runs at most ${max} agent runs at a time. New runs wait for a free slot.`;
+}
+
 /**
- * How busy the machine is, in words only, at the top of the chat list:
- * "HOME · 3 OUT OF 6 RUNNING · 2 WAITING". On a phone, Home is a link to the office
- * (`/office`), where the team is drawn live; wider screens reach it from the strip of places, so
- * here it is a plain word. Says nothing until the numbers are in.
+ * How many runs are going, in words only, at the top of the chat list: "3 RUNNING · 2 WAITING".
+ * Says nothing while none run or wait (or until the numbers are in). At the limit the words turn
+ * to the warning colour and an info button explains that new runs wait for a slot. On a phone the
+ * office, which the dock leaves out, is one house icon at the end of the line.
  */
 export function SlotMeter() {
   const c = useCapacity().data;
   const phone = useIsPhone();
-  if (!c) return null;
-  const words = meterWords(c);
+  const busy = !!c && (c.running > 0 || c.queued > 0);
+  if (!busy && !phone) return null;
+  const full = !!c && c.running >= c.max;
+  const words = c ? meterWords(c) : "";
   return (
-    <p
-      className={`slot-meter${c.running >= c.max ? " slot-meter--full" : ""}`}
-      data-testid="slot-meter"
-      title="Runs at once on this machine. More wait their turn."
-    >
+    <p className={`slot-meter${full ? " slot-meter--full" : ""}`} data-testid="slot-meter">
+      {busy ? (
+        <span className="slot-meter__words" role="status" aria-label={`Run slots: ${words}`}>
+          {words}
+        </span>
+      ) : null}
+      {c && busy && full ? (
+        <Tooltip
+          placement="bottom-start"
+          content={limitHint(c.max)}
+          trigger={(props) => (
+            <button
+              {...props}
+              type="button"
+              className="slot-meter__info"
+              aria-label="About the run limit"
+            >
+              <Icon icon={InfoIcon} size={14} />
+            </button>
+          )}
+        />
+      ) : null}
       {phone ? (
-        <NavLink className="polvo-link slot-meter__link" to="/office">
-          Home
+        <NavLink className="slot-meter__office" to="/office" aria-label="Home">
+          <Icon icon={HouseIcon} size={16} />
         </NavLink>
-      ) : (
-        <span>Home</span>
-      )}
-      <span aria-hidden="true"> · </span>
-      <span className="slot-meter__words" role="status" aria-label={`Run slots: ${words}`}>
-        {words}
-      </span>
+      ) : null}
     </p>
   );
 }

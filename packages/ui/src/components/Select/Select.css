@@ -20,7 +20,7 @@
     height: var(--polvo-control-h-md);
     padding: 0 var(--polvo-space-3);
     font: inherit;
-    font-size: var(--polvo-text-sm);
+    font-size: var(--polvo-text-md);
     text-align: left;
     color: var(--polvo-text);
     background: var(--polvo-field-bg);
@@ -39,10 +39,11 @@
   .polvo-select__trigger:focus-visible,
   .polvo-select__trigger[aria-expanded="true"] {
     border-color: var(--polvo-accent);
-    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-select__trigger:disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 
@@ -218,7 +219,7 @@
     background-image: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
   }
   .polvo-select__option[aria-disabled="true"] {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 

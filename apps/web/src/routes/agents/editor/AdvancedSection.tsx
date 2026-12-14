@@ -1,6 +1,6 @@
 import { CurrencyDollarIcon } from "@phosphor-icons/react/dist/csr/CurrencyDollar";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
-import { Button, Icon, Input, RowGroup, Select, Switch, FormField } from "@polvo/ui";
+import { Button, Icon, Input, RowGroup, Switch } from "@polvo/ui";
 import { CREDENTIAL_PROXY_SPECS, matchCredentialProxyProvider } from "@polvo/shared";
 
 import {
@@ -18,8 +18,6 @@ import { FolderPicker } from "./FolderPicker";
 import { MainAgentRow } from "./MainAgentRow";
 import { AUTONOMY_GUARANTEE, autonomyBlock } from "./form";
 import type { EditorForm, FormErrors } from "./form";
-
-const AUTO = "Let polvo choose";
 
 /**
  * Where a key may go, and for an inference key the names its runs get from polvo's proxy (#330):
@@ -46,7 +44,7 @@ function keyLine(c: Credential, harness: string): string {
 
 /**
  * Advanced, closed unless asked for. Every row has a default that works and one line of help.
- * Anything about the harness the agent runs on, models, tools or logins lives only here.
+ * The engine and model are first on the page, not here. Tools and logins live only here.
  */
 export function AdvancedSection({
   form,
@@ -73,8 +71,7 @@ export function AdvancedSection({
   const budget = useBudget().data;
   const options = useAgentEditorOptions().data;
   const tools = options?.tools ?? [];
-  // Harnesses as this machine has them (switched on, installed, signed in), from the editor's
-  // options; the space's harness list is the fallback while those load.
+  // Harnesses as this machine has them; the space's list is the fallback while those load.
   const programs =
     options?.programs && options.programs.length > 0
       ? options.programs.filter((p) => p.enabled || p.id === form.harness)
@@ -114,58 +111,6 @@ export function AdvancedSection({
               Add a folder
             </Button>
           </div>
-        </RowGroup>
-
-        <RowGroup title="What it thinks with">
-          <FormField
-            label="Harness"
-            description={
-              harness && !harness.ready && harness.reason
-                ? harness.reason
-                : "The harness the agent runs on (Claude Code, Cursor). Leave it and polvo picks the right one for each job."
-            }
-          >
-            {(ids) => (
-              <Select
-                aria-label="Harness"
-                aria-describedby={ids.describedBy}
-                value={form.harness}
-                onChange={(v) => {
-                  // A harness that cannot work without asking takes the setting off with it;
-                  // the row below says why, and "What changed" lists it.
-                  const next = options?.programs.find((p) => p.id === v);
-                  onChange({
-                    harness: v,
-                    model: "",
-                    ...(form.autonomy && v && next?.autonomy !== true ? { autonomy: false } : {}),
-                  });
-                }}
-                options={[
-                  { value: "", label: AUTO },
-                  ...programs.map((h) => ({
-                    value: h.id,
-                    label: h.ready ? h.name : `${h.name} (not ready)`,
-                  })),
-                ]}
-              />
-            )}
-          </FormField>
-          {harness ? (
-            <FormField label="Model" description="Leave it and polvo picks one that fits the job.">
-              {(ids) => (
-                <Select
-                  aria-label="Model"
-                  aria-describedby={ids.describedBy}
-                  value={form.model}
-                  onChange={(v) => onChange({ model: v })}
-                  options={[
-                    { value: "", label: AUTO },
-                    ...harness.models.map((m) => ({ value: m.id, label: m.name })),
-                  ]}
-                />
-              )}
-            </FormField>
-          ) : null}
         </RowGroup>
 
         <RowGroup title="Spending" note="When a limit is reached the agent stops and asks you.">

@@ -70,7 +70,10 @@ export const CODEX_CAPABILITIES: HarnessCapabilities = {
   hardBudget: false,
   toolCallHoldMs: CODEX_TOOL_CALL_HOLD_MS,
   contextUsage: true,
-  compaction: "engine",
+  // Codex compacts itself and says so in a `compaction_update` (adapter 2.12.0); a bare `/compact`
+  // from the host runs the same compaction.
+  compaction: "self",
+  manualCompact: true,
   // Codex asks through the ACP bridge (`RunPermissions`), never the MCP `permission` tool.
   permissionPrompt: false,
   hostPrompts: true,
@@ -361,6 +364,8 @@ export function codexProfile(o: CodexProfileOptions): AcpProfile {
     // (`shell_environment_policy`): a granted OpenAI key is not offered to Codex runs (#394).
     reservedEnv: [...CODEX_RESERVED_ENV],
     capabilities: { ...CODEX_CAPABILITIES },
+    // The `usage_update` around a `compaction_update` comes from Codex's `recompute_token_usage()`: an estimate.
+    compactionPostEstimated: true,
     models: CODEX_MODELS,
     probeBin: CODEX_ADAPTER_BIN,
     launch: (i) => launch(o, i),

@@ -54,6 +54,7 @@ GET /api/market private space -
 GET /api/market/:id private space -
 GET /api/market/extras private space -
 GET /api/me private no-space -
+GET /api/me/nav-prefs private space -
 GET /api/model-catalog/openrouter private space -
 GET /api/office private space -
 GET /api/pages private space -
@@ -90,6 +91,9 @@ GET /api/sessions/:id/work/diff private space -
 GET /api/setup public no-space -
 GET /api/skills private space -
 GET /api/skills/:id private space -
+GET /api/space-files/file private space -
+GET /api/space-files/roots private space -
+GET /api/space-files/tree private space -
 GET /api/space/egress private space -
 GET /api/space/settings private space -
 GET /api/spaces private no-space -
@@ -106,10 +110,18 @@ GET /api/threads/:id/workspace private space -
 GET /api/work-loop/goals private space -
 GET /api/workspaces private space -
 GET /api/workspaces/:id/branches private space -
+GET /api/workspaces/:id/disk/file private space -
+GET /api/workspaces/:id/disk/raw private space -
+GET /api/workspaces/:id/disk/tree private space -
+GET /api/workspaces/:id/file private space -
+GET /api/workspaces/:id/raw private space -
+GET /api/workspaces/:id/source private space -
+GET /api/workspaces/:id/tree private space -
 GET /health public no-space -
 PATCH /api/agents/:id private space -
 PATCH /api/automations/:id private space -
 PATCH /api/budget private space -
+PATCH /api/change-proposals/:id private space -
 PATCH /api/credentials/:id private space -
 PATCH /api/plugins/:id private space -
 PATCH /api/plugins/github/repos/:owner/:repo private space -
@@ -211,4 +223,5 @@ POST /api/threads/:id/reset private space -
 POST /api/workspaces private space -
 POST /api/workspaces/:id/check private space -
 PUT /api/calls/:id/screen private space -
+PUT /api/me/nav-prefs private space -
 PUT /api/team/edges private space -

@@ -12,10 +12,11 @@
 }
 .form-section__title {
   margin: 0;
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-lg);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-leading-tight);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
   color: var(--polvo-text);
 }
 .form-section__note {
@@ -27,8 +28,8 @@
 /* quiet: the small mono label a `RowGroup` has, for groups of facts that are not rows */
 .form-section--quiet > .form-section__head > .form-section__title {
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);

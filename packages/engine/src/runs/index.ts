@@ -53,3 +53,4 @@ export { createRunMemory, recordRunMemory } from "./memory.js";
 export type { EngineMemory, RunMemoryView, SharedNote } from "./memory.js";
 export { pickHarness } from "./routing.js";
 export type { Pick as HarnessPick } from "./routing.js";
+export { pathAllowed as spaceFilesPathAllowed } from "./space-files.js";

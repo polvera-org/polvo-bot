@@ -10,11 +10,12 @@ import {
   SILHOUETTE_SHAPES,
   SILHOUETTE_SHAPE_TABLE,
   SILHOUETTE_STYLE_ID,
-  silhouetteLookOf,
   silhouetteSpecForSeed,
+  silhouetteSvgMarkup,
   type SilhouetteColor,
   type SilhouetteShapeId,
 } from "@polvo/ui";
+import { useEffect } from "react";
 
 import { WAITLIST } from "../content";
 
@@ -42,16 +43,43 @@ const NAMES =
     " ",
   );
 
-/** A look of one shape in one colour, as a stored look. */
-function lookOf(shape: SilhouetteShapeId, color: SilhouetteColor): Record<string, unknown> {
-  const spec = { ...silhouetteSpecForSeed(shape), shape, color, tilt: 0 };
-  return silhouetteLookOf(spec) as unknown as Record<string, unknown>;
+/** AgentAvatar always uses the seed. The sheet needs explicit shapes and colours. */
+function ShapePreview({
+  shape,
+  color,
+  size,
+}: {
+  shape: SilhouetteShapeId;
+  color?: SilhouetteColor;
+  size?: number;
+}) {
+  const seed = silhouetteSpecForSeed(shape);
+  if (size === 72 && seed.shape === shape && !color) {
+    return (
+      <div className="polvo-agent-avatar" style={{ width: size, height: size }}>
+        <AgentCharacter seed={shape} characterStyle={CHARACTER_STYLE} size={size} alive />
+      </div>
+    );
+  }
+  const spec = { ...seed, shape, color: color ?? seed.color, tilt: 0 };
+  return (
+    <div
+      className="polvo-agent-avatar"
+      style={{ width: size, height: size }}
+      dangerouslySetInnerHTML={{ __html: silhouetteSvgMarkup(spec, size ?? 40) }}
+    />
+  );
 }
-
-const colourOf = (i: number): SilhouetteColor => SILHOUETTE_COLORS[i % SILHOUETTE_COLORS.length]!;
 
 export function CharacterGallery() {
   const g = WAITLIST.gallery;
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (id.startsWith("shape-")) {
+      document.getElementById(id)?.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }, []);
+
   return (
     <section className="wrap wl-gallery" aria-labelledby="wl-gallery-heading">
       <h2 id="wl-gallery-heading">{g.heading}</h2>
@@ -69,20 +97,10 @@ export function CharacterGallery() {
 
       <h3>{g.shapes}</h3>
       <ul className="wl-gallery__shapes">
-        {SILHOUETTE_SHAPES.map((shape, i) => (
-          <li key={shape}>
-            <AgentAvatar
-              seed={shape}
-              characterStyle={CHARACTER_STYLE}
-              characterLook={lookOf(shape, colourOf(i))}
-              size={72}
-            />
-            <AgentAvatar
-              seed={shape}
-              characterStyle={CHARACTER_STYLE}
-              characterLook={lookOf(shape, colourOf(i))}
-              size="sm"
-            />
+        {SILHOUETTE_SHAPES.map((shape) => (
+          <li id={`shape-${shape}`} key={shape}>
+            <ShapePreview shape={shape} size={72} />
+            <ShapePreview shape={shape} size={24} />
             <span>{SILHOUETTE_SHAPE_TABLE[shape].name}</span>
           </li>
         ))}
@@ -92,13 +110,7 @@ export function CharacterGallery() {
       <div className="wl-gallery__matrix">
         {SILHOUETTE_SHAPES.flatMap((shape) =>
           SILHOUETTE_COLORS.map((color) => (
-            <AgentAvatar
-              key={`${shape}-${color}`}
-              seed={shape}
-              characterStyle={CHARACTER_STYLE}
-              characterLook={lookOf(shape, color)}
-              size="lg"
-            />
+            <ShapePreview key={`${shape}-${color}`} shape={shape} color={color} />
           )),
         )}
       </div>

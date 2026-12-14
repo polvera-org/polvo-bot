@@ -51,7 +51,7 @@ The state never changes the body colour. Say it in words next to the avatar too 
 
 ### Looks
 
-`silhouetteSpecForSeed(seed)` is the drawing for a seed: one of sixteen shapes (the octopus is Polvo's alone), one of twelve muted colours, a small tilt, a wobble and the eye size. A few seeds are fixed in `SILHOUETTE_PRESETS`, matched by name and by the seed older builds saved:
+`silhouetteSpecForSeed(seed)` is the drawing for a seed: one of seventeen shapes (the octopus is Polvo's alone), one of twelve muted colours, a small tilt, a wobble and the eye size. A few seeds are fixed in `SILHOUETTE_PRESETS`, matched by name and by the seed older builds saved:
 
 | Seeds                              | Look            |
 | ---------------------------------- | --------------- |
@@ -64,6 +64,7 @@ The state never changes the body colour. Say it in words next to the avatar too 
 | `ayan`, `bram-builder`             | moss mug        |
 | `noor`, `noor-clarifier`           | lilac ghost     |
 | `sweep`, `sweep-operator`          | oat cloud       |
+| `brain`                            | rose brain      |
 
 ## Examples
 
