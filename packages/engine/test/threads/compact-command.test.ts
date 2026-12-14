@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
-import { listSessionMessages, listThreadSegments } from "@polvo/db";
+import { listSessionMessages, listSessionRuns, listThreadSegments } from "@polvo/db";
 
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -102,5 +102,50 @@ describe.skipIf(!reachable)("/compact: native first, the engine as the fallback"
     expect(segments).toHaveLength(2);
     expect(segments[1]).toMatchObject({ startedReason: "compact", summary: NOTE });
     expect(plain.calls.some((c) => c.req.prompt === "/compact")).toBe(false);
+  });
+  it("a message sent during /compact starts once it is done, after the card", async () => {
+    const { threadId, sessionId } = await warm(native, "Native queued");
+    native.script([
+      { sleepMs: 500 },
+      { emit: { kind: "compacted", trigger: "manual", preTokens: 80_000, postTokens: 9_000 } },
+      ...fakeScripts.reply("Compacted."),
+    ]);
+    const compacting = compact(threadId);
+    while (!t.engine.threads.isCompacting(threadId)) await new Promise((r) => setTimeout(r, 10));
+    native.script(fakeScripts.reply("after"));
+    const sent = await t.engine.threads.send(t.space, threadId, { text: "meanwhile", origin: owner(t.ownerId) });
+    expect(sent.kind).toBe("queued");
+    expect(await compacting).toMatchObject({ ok: true });
+    let runs = await listSessionRuns(t.space, sessionId);
+    for (let i = 0; i < 100 && runs.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      runs = await listSessionRuns(t.space, sessionId);
+    }
+    expect(runs).toHaveLength(2);
+    await t.done(runs[1]!.id);
+    const messages = await listSessionMessages(t.space, sessionId);
+    const card = messages.findIndex((m) => (m.card as { kind?: unknown } | null)?.kind === "compaction");
+    const queued = messages.findIndex((m) => m.text === "meanwhile");
+    expect(card).toBeGreaterThanOrEqual(0);
+    expect(queued).toBeGreaterThan(card);
+  });
+
+  it("the engine fallback: a message sent meanwhile starts in the new segment", async () => {
+    const { threadId } = await warm(plain, "Plain queued");
+    plain.script([{ sleepMs: 500 }, ...fakeScripts.summary(NOTE)]);
+    const compacting = compact(threadId);
+    while (!t.engine.threads.isCompacting(threadId)) await new Promise((r) => setTimeout(r, 10));
+    plain.script(fakeScripts.reply("after"));
+    const sent = await t.engine.threads.send(t.space, threadId, { text: "meanwhile", origin: owner(t.ownerId) });
+    expect(sent.kind).toBe("queued");
+    expect(await compacting).toMatchObject({ ok: true });
+    const segments = await listThreadSegments(t.space, threadId);
+    expect(segments).toHaveLength(2);
+    let runs = await listSessionRuns(t.space, segments[1]!.id);
+    for (let i = 0; i < 100 && runs.length < 1; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      runs = await listSessionRuns(t.space, segments[1]!.id);
+    }
+    expect(runs).toHaveLength(1);
   });
 });

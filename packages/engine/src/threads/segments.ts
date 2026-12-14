@@ -216,6 +216,13 @@ export async function compactNow(
     c.presence.setBusy(thread.id, false);
     pending.resolve();
     await c.presence.refresh(space, thread.id);
+    // A message sent meanwhile waited in line (#554): it starts now, below the card or in the
+    // new segment. Still under the thread's mutex, as `startNext` wants.
+    try {
+      await c.ops.startNext(space, thread.id, (m) => c.state.liveQueued.has(m.id));
+    } catch (err) {
+      c.log.error({ threadId: thread.id, err }, "could not start a message queued during /compact");
+    }
   }
 }
 
