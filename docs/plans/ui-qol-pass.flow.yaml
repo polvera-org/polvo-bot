@@ -90,7 +90,7 @@ steps:
     artifacts: ["docs/plans/ui-qol-pass-compaction.flow.yaml"]
     notes: "Its web steps (C-P22 to C-P24) wait for lane-theme. Its last two steps wait for the owner to publish the sandcrab release."
     done_when: "The lane's last step is done and the lane branch is merged into the integration branch."
-    status: pending
+    status: done
 
   - id: lane-review-retry
     phase: implement
@@ -129,7 +129,7 @@ steps:
       The check passes on the integration branch's head commit, with its output kept in the report.
       Screenshots exist for every route in the plan's theme table at 1280 and 390, light and dark,
       with no console or page errors. node scripts/changelog.mjs check passes.
-    status: pending
+    status: done
 
   - id: owner-pr
     phase: verify
