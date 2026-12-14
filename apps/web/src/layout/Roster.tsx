@@ -8,12 +8,14 @@ import {
   ChatRow,
   EmptyState,
   Icon,
+  Reorderable,
   SkeletonList,
   type ChatRowProps,
 } from "@polvo/ui";
 import { useHref, useLinkClickHandler, useLocation, useNavigate } from "react-router";
 
 import {
+  holdThreadsPoll,
   useAgents,
   useReview,
   useThread,
@@ -22,12 +24,14 @@ import {
   type Thread,
 } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
+import { useNavPrefs } from "../api/navPrefs";
 import { RoutineMark } from "../components/RoutineMark";
 import { agentSeed } from "../lib/agents";
 import { chatTime } from "../lib/dates";
 import { useMessageAgent } from "../lib/messageAgent";
 import { markdownToPlain } from "../lib/plainText";
 import { subjectOf } from "./places";
+import { orderRows } from "./roster-order";
 import { SlotMeter } from "./SlotMeter";
 import { faceOfThread } from "./status";
 
@@ -208,7 +212,7 @@ function AgentGroup({
   // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
   const count = main.agentDeleted ? 0 : Math.max(main.otherChats ?? 0, others.length);
   return (
-    <li className="roster-agent" data-testid="roster-agent">
+    <div className="roster-agent__body" data-testid="roster-agent">
       <ul className="roster-agent__rows" role="list">
         <ThreadRow
           thread={main}
@@ -219,7 +223,7 @@ function AgentGroup({
           chats={count}
         />
       </ul>
-    </li>
+    </div>
   );
 }
 
@@ -240,7 +244,7 @@ function NewAgentRow({
   const href = useHref(`/agents/${agent.id}`);
   const { onLinkClick } = useMessageAgent();
   return (
-    <li className="roster-agent" data-testid="roster-agent">
+    <div className="roster-agent__body" data-testid="roster-agent">
       <ul className="roster-agent__rows" role="list">
         <ChatRow
           name={agent.name}
@@ -255,7 +259,7 @@ function NewAgentRow({
           actionLabel={paused ? `${agent.name}, paused` : agent.name}
         />
       </ul>
-    </li>
+    </div>
   );
 }
 
@@ -315,6 +319,7 @@ export function Roster() {
   const { pathname } = useLocation();
   const subject = subjectOf(pathname);
   const openAgentId = useOpenAgentId(threads.data, subject.threadId);
+  const { agentOrder, save } = useNavPrefs();
 
   if (threads.isPending) return <SkeletonList label="Loading chats" rows={5} />;
   if (threads.isError) {
@@ -362,18 +367,39 @@ export function Roster() {
     );
   }
 
+  type Row = { id: string; label: string; main?: Thread; agent?: Agent };
+  const rows = orderRows<Row>(
+    [
+      ...people.map((t) => ({ id: t.agentId ?? t.id, label: t.title, main: t })),
+      ...newcomers.map((a) => ({ id: a.id, label: a.name, agent: a })),
+    ],
+    (r) => r.id,
+    agentOrder,
+  );
+
   return (
     <>
       <SlotMeter />
       <NeedsYou />
-      {people.length > 0 || newcomers.length > 0 ? (
-        <ChatList aria-label="Agents">
-          {people.map((t) => {
-            const agentId = t.agentId ?? "";
+      <ChatList aria-label="Agents">
+        {/* Drag a row, or Space then the arrows on its link. The poll waits while one is held. */}
+        <Reorderable
+          axis="vertical"
+          itemAs="li"
+          itemClassName="roster-agent"
+          items={rows.map((r) => ({ id: r.id, label: r.label }))}
+          onReorder={(ids) => save({ agentOrder: ids })}
+          onLiftChange={holdThreadsPoll}
+          renderItem={({ id }) => {
+            const row = rows.find((r) => r.id === id)!;
+            if (!row.main) {
+              const a = row.agent!;
+              return <NewAgentRow agent={a} paused={paused.has(a.id)} selected={a.id === subject.agentId} />;
+            }
+            const agentId = row.main.agentId ?? "";
             return (
               <AgentGroup
-                key={t.id}
-                main={t}
+                main={row.main}
                 others={othersOf.get(agentId) ?? []}
                 agent={byId.get(agentId)}
                 paused={agentId !== "" && paused.has(agentId)}
@@ -383,17 +409,9 @@ export function Roster() {
                 }
               />
             );
-          })}
-          {newcomers.map((a) => (
-            <NewAgentRow
-              key={a.id}
-              agent={a}
-              paused={paused.has(a.id)}
-              selected={a.id === subject.agentId}
-            />
-          ))}
-        </ChatList>
-      ) : null}
+          }}
+        />
+      </ChatList>
     </>
   );
 }

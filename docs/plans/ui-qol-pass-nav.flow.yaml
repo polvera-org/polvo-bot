@@ -165,7 +165,7 @@ steps:
       today. The 4-second poll does not move a row while it is lifted. The ordering is a pure
       function in roster-order.ts with tests for each of these cases.
     test: "pnpm --filter @polvo/web exec vitest run test/roster-order.test.ts test/shell.test.tsx"
-    status: pending
+    status: done
 
   - id: N-10
     phase: implement
@@ -183,7 +183,7 @@ steps:
       newer agent message but an older owner message ranks below one with a newer owner message; a
       sixth chat is left out; an archived chat is left out.
     test: "POLVO_TEST_DB=sqlite pnpm --filter @polvo/db exec vitest run test/threads.test.ts && POLVO_TEST_DB=sqlite pnpm --filter @polvo/api exec vitest run test/contract/chat.test.ts"
-    status: pending
+    status: done
 
   - id: N-11
     phase: implement
