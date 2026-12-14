@@ -67,8 +67,13 @@ export const clearGhIdentity = async (db: Db): Promise<void> => {
 
 // ── repos ───────────────────────────────────────────────────────────────────
 
+/** One repository, matched in any letter case like `getGhPr`; an exact match wins. */
 export const getGhRepo = (db: Db, fullName: string): Promise<GhRepo | null> =>
-  REPO.one(db, sql`SELECT * FROM gh_repos WHERE full_name = ${fullName}`);
+  REPO.one(
+    db,
+    sql`SELECT * FROM gh_repos WHERE lower(full_name) = ${fullName.toLowerCase()}
+      ORDER BY CASE WHEN full_name = ${fullName} THEN 0 ELSE 1 END LIMIT 1`,
+  );
 
 export const listGhRepos = (db: Db): Promise<GhRepo[]> =>
   REPO.all(db, sql`SELECT * FROM gh_repos ORDER BY full_name`);
@@ -312,7 +317,7 @@ export const setGhPrRerun = async (
   sha: string | null,
 ): Promise<void> => {
   await db.run(sql`UPDATE gh_prs SET rerun_sha = ${sha}
-    WHERE full_name = ${fullName} AND number = ${number}`);
+    WHERE lower(full_name) = ${fullName.toLowerCase()} AND number = ${number}`);
 };
 
 // ── runs (the ledger) ───────────────────────────────────────────────────────
