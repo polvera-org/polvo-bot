@@ -76,6 +76,9 @@ export type EngineSessions = SessionService &
     | "freshness"
     | "workspaceBranches"
     | "checkBaseBranch"
+    | "folderTree"
+    | "folderFile"
+    | "folderImage"
     | "sync"
     | "gitCredentialFor"
   >;
@@ -198,6 +201,9 @@ export function createSessions(d: {
     freshness: actions.freshness,
     workspaceBranches: actions.workspaceBranches,
     checkBaseBranch: actions.checkBaseBranch,
+    folderTree: actions.folderTree,
+    folderFile: actions.folderFile,
+    folderImage: actions.folderImage,
     sync: actions.sync,
     gitCredentialFor: actions.gitCredentialFor,
   };

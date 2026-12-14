@@ -30,6 +30,7 @@ import {
   status,
 } from "./actions/checkout.js";
 import { checkBaseBranch, workspaceBranches } from "./actions/branches.js";
+import { folderFile, folderImage, folderTree } from "./actions/folder-files.js";
 import type { SessionActionsCtx } from "./actions/ctx.js";
 import { checksOf, load, onPublished, tellPublished, writeupOf } from "./actions/ctx.js";
 import { freshness, gitCredentialFor, prepareWorkspace, sync } from "./actions/folders.js";
@@ -103,6 +104,9 @@ export function createSessionActions(d: SessionActionsDeps) {
     freshness: bind(freshness),
     workspaceBranches: bind(workspaceBranches),
     checkBaseBranch: bind(checkBaseBranch),
+    folderTree: bind(folderTree),
+    folderFile: bind(folderFile),
+    folderImage: bind(folderImage),
     sync: bind(sync),
     gitCredentialFor: bind(gitCredentialFor),
     diff: bind(diff),
