@@ -33,6 +33,7 @@ describe("@polvo/ui public API", () => {
       "Popover",
       "Tooltip",
       "Dialog",
+      "Drawer",
       "ToastProvider",
       "useToast",
       "DatePicker",

@@ -219,6 +219,7 @@ export { FilePicker, type FilePickerProps } from "./components/FilePicker/index.
 // App grammar (docs/design/ux.md): the pieces every screen of the chat app is built from.
 export { Screen, type ScreenProps, type ScreenWidth } from "./components/Screen/index.js";
 export { Sheet, type SheetProps, type SheetSize } from "./components/Sheet/index.js";
+export { Drawer, type DrawerProps } from "./components/Drawer/index.js";
 export { Fab, type FabProps } from "./components/Fab/index.js";
 export { RowGroup, type RowGroupProps } from "./components/RowGroup/index.js";
 export { NavRow, type NavRowProps, type NavRowTone } from "./components/NavRow/index.js";

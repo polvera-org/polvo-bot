@@ -1,0 +1,61 @@
+@layer polvo.components {
+  .polvo-drawer {
+    position: fixed;
+    inset: 0;
+    z-index: var(--polvo-z-modal);
+  }
+  .polvo-drawer__scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--polvo-overlay-scrim);
+    animation: polvo-drawer-fade var(--polvo-duration-base) var(--polvo-ease-out);
+  }
+  .polvo-drawer__panel {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    display: flex;
+    width: min(360px, calc(100vw - 48px));
+    max-width: 100%;
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+    padding-inline-start: env(safe-area-inset-left);
+    overflow: hidden;
+    font-family: var(--polvo-font-sans);
+    color: var(--polvo-text);
+    background: var(--polvo-raised);
+    border-inline-end: 1px solid var(--polvo-border);
+    /* vertical drags scroll the content; horizontal ones are the close swipe */
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+    animation: polvo-drawer-in 200ms var(--polvo-ease-out);
+  }
+  .polvo-drawer__panel:focus-visible {
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: calc(var(--polvo-focus-width) * -1);
+  }
+  [dir="rtl"] .polvo-drawer__panel {
+    animation-name: polvo-drawer-in-rtl;
+  }
+
+  @keyframes polvo-drawer-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes polvo-drawer-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes polvo-drawer-in-rtl {
+    from {
+      transform: translateX(100%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .polvo-drawer__panel,
+    .polvo-drawer__scrim {
+      animation: none;
+    }
+  }
+}
