@@ -69,7 +69,10 @@
 .aed-strip__name {
   flex: 1 1 16rem;
   min-width: 0;
-  font-weight: var(--polvo-weight-bold);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .aed-strip__tools {
   display: flex;
@@ -200,7 +203,8 @@
   border-radius: var(--polvo-radius-pill);
   background: var(--polvo-bg);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);
@@ -279,7 +283,7 @@
   background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
 }
 .aed-step__main:focus-visible {
-  outline: 2px solid var(--polvo-focus-ring);
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
   outline-offset: 2px;
 }
 .aed-step__text {
@@ -291,7 +295,8 @@
 }
 .aed-step__kicker {
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);
@@ -300,10 +305,12 @@
   display: none;
 }
 .aed-step__title {
-  font-weight: var(--polvo-weight-bold);
-  line-height: var(--polvo-leading-tight);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading-sm);
+  letter-spacing: var(--polvo-heading-tracking-sm);
 }
 .aed-step__summary {
   font-size: var(--polvo-text-sm);
@@ -432,8 +439,8 @@
 .aed-list__path > .aed-label {
   padding-left: var(--aed-inset);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-muted);
@@ -508,8 +515,8 @@
 .aed-insert__group h4 {
   margin: 0 0 var(--polvo-space-1);
   font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  font-weight: var(--polvo-weight-regular);
+  font-size: var(--polvo-text-label);
+  font-weight: var(--polvo-label-weight);
   letter-spacing: var(--polvo-tracking-label);
   text-transform: uppercase;
   color: var(--polvo-text-subtle);
@@ -672,9 +679,10 @@
 .aed-sentence__lead {
   margin: var(--polvo-space-2) 0 0;
   font-size: var(--polvo-text-xl);
-  font-weight: var(--polvo-weight-heavy);
-  line-height: var(--polvo-leading-tight);
-  letter-spacing: var(--polvo-tracking-tight);
+  font-family: var(--polvo-font-heading);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
 }
 .aed-sentence p {
   margin: 0;
