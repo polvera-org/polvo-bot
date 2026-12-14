@@ -70,7 +70,11 @@ describe.skipIf(!reachable)("threads and segments", () => {
   const segments = (id: string) => listThreadSegments(t.space, id);
   const texts = async (id: string, includeCleared = false) =>
     (await pageThread(t.space, id, { includeCleared })).items
-      .filter((i) => i.kind === "message")
+      // A compaction card is a silent system message the transcript shows as a divider (#554).
+      .filter(
+        (i) =>
+          i.kind === "message" && (i.message.card as { kind?: unknown } | null)?.kind !== "compaction",
+      )
       .map((i) => (i.kind === "message" ? i.message.text : ""));
   const typesOf = (events: RunEvent[]) => events.map((e) => e.type).filter((x) => x !== "usage");
 
