@@ -39,10 +39,16 @@ describe("the divider's numbers", () => {
     expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 0 }))).toBeNull();
   });
 
-  it("reads a Codex compaction as it was probed: before from the run before, the high estimate after", () => {
-    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe(
-      "17,610 → ~21,199 tokens",
-    );
+  it("hides an after that is not smaller than the before (Codex's estimate runs high)", () => {
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe("17,610 tokens before");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199 }))).toBe("17,610 tokens before");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17610 }))).toBe("17,610 tokens before");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17610, tokensAfterEstimated: true }))).toBe("17,610 tokens before");
+  });
+
+  it("keeps a smaller after, estimated or not", () => {
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17609 }))).toBe("17,610 → 17,609 tokens");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 9000, tokensAfterEstimated: true }))).toBe("17,610 → ~9,000 tokens");
   });
 });
 
