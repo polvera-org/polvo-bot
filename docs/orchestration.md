@@ -139,6 +139,37 @@ always makes a merge commit, so the history shows each child. If the owner wrote
 during the merge, its work is merged but the child stays open with its copy, and the lead is told
 to merge it again when it reports.
 
+## Hiring an agent
+
+A lead can propose a new agent for its team with `propose_hire` (#177): when the owner asks for
+one, or when work needs a kind of agent the team lacks and no current delegate can do it. The
+proposal is a change proposal of kind `agent_hire`
+(`apps/api/src/change-proposals/handlers/agent-hire.ts`) and shows in the review queue as a card: the gap it fills first, then the draft (name, description,
+system prompt, harness and model, skills, limits).
+
+- **Who may propose.** Only a lead (an agent with lead rights), from its own top-level chat
+  (depth 0), never in an untrusted run. A child, a hired agent or any agent without lead rights is
+  refused.
+- **The cap.** At most 3 open hire proposals per space (`AGENT_HIRE_MAX_OPEN`), counted apart from
+  the other kinds. A revision (`supersedesId`) replaces the proposal it revises and counts once.
+- **What the draft may hold.** Only the fields above, checked when proposed and again when
+  approved: no secrets in the name, description, system prompt or gap; a name no agent has; a
+  harness switched on in the space and one of its models (or none, for the router); skills of
+  this space; limits no higher than the space's per-run limit and its weekly limits. Any other
+  field, such as autonomy, lead rights, credentials or folders, is refused.
+- **The owner decides.** Approve, reject, send back with a note (the lead is woken and answers
+  with a revision), or edit the name, description and system prompt in the card
+  (`PATCH /api/change-proposals/:id`, owner only). An approval must carry `reviewedHash`, the hash
+  of the draft the owner read (the detail's `currentHash`); a draft that changed since, by an edit
+  or otherwise, is refused as `stale`, and one without the hash is refused.
+- **What an approved agent starts with.** The agent is created, its skills set and a delegation
+  line added from the proposing lead, in one transaction, then its chat opens. It starts with
+  autonomy off, without lead rights, credentials or folders, whatever the draft said: the owner
+  adds those in the agent's settings. The audit row of the approval names the owner and the hash.
+- **Reject or fail.** A rejected proposal, or an approval that fails (for example a name taken in
+  the meantime), leaves no agent, chat or delegation line; the proposal row stays as history, and
+  a failed approval leaves it open.
+
 ## Reports
 
 A child **reports** when its chat goes idle: its run ended and no waiting message started after
