@@ -12,7 +12,7 @@ import {
 import { isRoot, placeOf, subjectOf } from "../src/layout/places";
 import { readViewport } from "../src/lib/viewport";
 import { setActiveSpaceId } from "../src/state/activeSpace";
-import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { AGENT, SPACE, WORKSPACE, threadOf } from "../src/mock/fixtures/ids";
 import { mountApp, renderApp, startMockServer, stubViewport } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
@@ -153,6 +153,21 @@ describe("shell: the strip of places", () => {
     // One of them is a question, so it is in the "needs you" colour.
     expect(count).toHaveClass("polvo-count-badge--warning");
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  });
+
+  it("on a phone, Folders is not on the dock, so its list and its files carry a back arrow", async () => {
+    const user = userEvent.setup();
+    renderApp("/folders", { ...polvera, viewport: "phone" });
+    const back = await screen.findByRole("button", { name: "Back" });
+    expect(screen.getByRole("heading", { name: "Folders" })).toBeInTheDocument();
+    // Back from a fresh visit goes to Settings, where the Folders row lives.
+    await user.click(back);
+    expect(await h1()).toHaveTextContent("Settings");
+  });
+
+  it("on a phone, a folder's file screen has a back arrow to the Folders list", async () => {
+    renderApp(`/folders/${WORKSPACE.polBook}/README.md`, { ...polvera, viewport: "phone" });
+    expect(await screen.findByRole("button", { name: "Back" })).toBeInTheDocument();
   });
 
   it("does not count the chat that is open", async () => {

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { useWorkspaces } from "../../api/settings";
 import { AddFolderSheet, FOLDER_SENTENCE } from "../../components/AddFolderSheet";
+import { useGoBack } from "../../lib/back";
 import { useIsPhone } from "../../lib/viewport";
 import { FoldersPane } from "./FoldersSidebar";
 
@@ -16,10 +17,12 @@ export function FoldersHome() {
   const phone = useIsPhone();
   const workspaces = useWorkspaces();
   const [adding, setAdding] = useState(false);
+  // Folders is not on the phone dock: it is opened from Settings, and back leads there.
+  const goBack = useGoBack("/settings");
   if (phone) {
     return (
       <div className="folders-home folders-home--phone">
-        <FoldersPane />
+        <FoldersPane onBack={goBack} />
       </div>
     );
   }

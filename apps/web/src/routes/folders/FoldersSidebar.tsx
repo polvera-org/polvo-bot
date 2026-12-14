@@ -6,6 +6,7 @@ import { useLocation } from "react-router";
 
 import { useWorkspaces } from "../../api/settings";
 import { AddFolderSheet, FOLDER_SENTENCE } from "../../components/AddFolderSheet";
+import { BackButton } from "../../components/BackButton";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { FolderTree } from "./FolderTree";
 import { SpaceRootTree } from "./SpaceRootTree";
@@ -28,9 +29,9 @@ function folderOnly(pathname: string): string | null {
 /**
  * Where the Folders place's navigation lives: a band ("Folders", Refresh, Add a folder), then the
  * space's own files, then the owner's folders. The sidebar on tablet and desktop; on a phone
- * `FoldersHome` draws it full width.
+ * `FoldersHome` draws it full width, with `onBack` for the arrow (Folders is not on the dock).
  */
-export function FoldersPane() {
+export function FoldersPane({ onBack }: { onBack?: () => void } = {}) {
   const spaceId = useActiveSpaceId();
   const { pathname } = useLocation();
   const workspaces = useWorkspaces();
@@ -60,6 +61,7 @@ export function FoldersPane() {
   return (
     <div className="folders-side">
       <header className="folders-side__bar">
+        {onBack ? <BackButton onClick={onBack} /> : null}
         <h2 className="folders-side__title polvo-label">Folders</h2>
         <div className="folders-side__actions">
           {hasFolders ? (
