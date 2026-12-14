@@ -489,7 +489,7 @@ steps:
     artifacts: ["docs/reviews/ui-qol-pass-compaction.review.md"]
     done_when: "Every acceptance box in #555 and #498 is matched to a test or a screenshot, or listed as not covered. Screenshots of the three mock chats in light and dark at 1280 and 390. pnpm check:changed passes on the head commit. The lane is merged into the integration branch; crabagent's manual compaction follows in C-P25 and C-P26."
     test: "POLVO_TEST_DB=sqlite pnpm check:changed --base feat/ui-changes-and-owner-qol-pass"
-    status: pending
+    status: done
 
   # ── After the sandcrab release ──────────────────────────────────────────────────────────────
   - id: C-P25
