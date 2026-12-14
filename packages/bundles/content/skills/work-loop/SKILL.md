@@ -1,6 +1,6 @@
 ---
 key: core/work-loop
-version: 9
+version: 10
 name: Run the work loop
 summary: Keeps the GitHub board moving: picks the next issues, starts one child each, and briefs the owner.
 pitch: Your main agent reads the board, starts the next few issues as parallel work, readies a few a day, and tells you each morning where things stand.
@@ -17,10 +17,10 @@ The board, its fields and the `gh` commands are in `references/board.md`. The mo
 
 ## 1. Read
 
-No `work_status`, `children` or `spawn` among your tools: Can lead is off for you. Say so once, in one line ("Can lead is off for me: switch it on in my settings to run the work loop."), and stop; do not repeat it each round.
+No `children` or `spawn` among your tools: Can lead is off for you. Say so once, in one line ("Can lead is off for me: switch it on in my settings to run the work loop."), and stop; do not repeat it each round.
 
-1. Settings: `work-loop.md` in the shared memory folder (the board, the folders in scope, the owner's goals with a done-when each, their preferences). No goals in it (see No goals below): start nothing and spec nothing, write nothing, and answer in one line: "No goals yet: say 'set goals' when you want to plan them." The routine skips you while there are none, so this is rare.
-2. The ledger: `work-loop/<YYYY-MM-DD>.md` in the shared memory folder, today's and yesterday's (the date is `localDate` from `work_status`).
+1. Settings: `work-loop.md` in the shared memory folder (the board, the folders in scope, the owner's goals with a done-when each, their preferences). No goals in it (see No goals below): start nothing and spec nothing, write nothing, and answer in one line: "No goals yet: say 'set goals' when you want to plan them." Read it every round: the routine does not read it for you.
+2. The ledger: `work-loop/<YYYY-MM-DD>.md` in the shared memory folder, today's and yesterday's (the date is the one the routine's prompt gives).
 3. Your memory, then the board (`references/board.md`). No board line in the settings: find the repository's linked board as that file says.
 4. `gh` fails or is refused: quote the exact refusal, say what the owner must set up, and stop. Never guess the board's state.
 
@@ -70,9 +70,9 @@ As many specs a day as the settings say (`Specs per day`, default 3), counted fr
 
 ## 6. Claim, then spawn
 
-Just before the first claim, call `work_status` again with the inputs the routine named. `go` false, or the call fails: start nothing.
+The routine woke you only inside its limits, and its prompt states them: the hours, the children a day, what may wait on the owner. Keep to them. Just before the first claim, call `children` again: a child at work that was not there when you called it in Tend first means someone else started work, so start nothing. The call fails: start nothing.
 
-Then call `children`. When today's ledger holds a `limit` refusal, read the live count written with it. While `children` still shows at least that many open children whose state is not `pr_open` or `done`, every place is held: claim nothing this round, write one ledger line, and let the brief say "no free slot: N children wait on you".
+When today's ledger holds a `limit` refusal, read the live count written with it. While `children` still shows at least that many open children whose state is not `pr_open` or `done`, every place is held: claim nothing this round, write one ledger line, and let the brief say "no free slot: N children wait on you".
 
 For each pick, in this order:
 
@@ -84,7 +84,7 @@ For each pick, in this order:
 
 ## 7. Ledger
 
-Append to today's ledger: the time, what `work_status` said, each issue claimed and started (number, child title, agent), each spec started, each nudge, each attempt counted, each claim returned, what you skipped and why. Add the ledger folder to the shared `INDEX.md` once.
+Append to today's ledger: the time, the counts the routine's prompt gave, each issue claimed and started (number, child title, agent), each spec started, each nudge, each attempt counted, each claim returned, what you skipped and why. Add the ledger folder to the shared `INDEX.md` once.
 
 ## 8. Reply
 
@@ -98,7 +98,7 @@ The goals in `work-loop.md` are the owner's sprint, most important first, each w
 
 ## No goals
 
-The goals are the list under a goals label: a line that is only `Goals`, `Short-term goals` or another one-word `... goals`, as a heading, a bullet or a bold line. Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals. There are no goals when `work-loop.md` is missing from the shared memory folder, when no such list has an item, or when every item still holds one of the template's placeholders (`<goal>`, `<what GitHub shows, ...>`, `<e.g. ...>`); a goal that still holds one is left out. Other angle brackets (a link, `Result<T>`, `p95 < 200ms`) are part of a real goal. `work_status` reads the note the same way and says so in its `goals` field; when in doubt it counts the goals.
+The goals are the list under a goals label: a line that is only `Goals`, `Short-term goals` or another one-word `... goals`, as a heading, a bullet or a bold line. Each item at the list's top level is a goal, numbered or bulleted; sub-steps under a goal are not goals. There are no goals when `work-loop.md` is missing from the shared memory folder, when no such list has an item, or when every item still holds one of the template's placeholders (`<goal>`, `<what GitHub shows, ...>`, `<e.g. ...>`); a goal that still holds one is left out. Other angle brackets (a link, `Result<T>`, `p95 < 200ms`) are part of a real goal. When in doubt, count the goals: a false "none" quietly stops the owner's loop.
 
 Without goals the loop builds nothing and specs nothing, whoever asks for a round. When the owner asks you to run the board anyway, say goals come first and offer to set them now (`references/replan.md`, First goals). Never write goals the owner has not agreed to.
 
