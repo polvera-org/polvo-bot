@@ -52,7 +52,11 @@ describe("a child's grants", () => {
     ).toEqual({ tools: ["page_deploy", "search_web"], credentials: [] });
     // Only the helper's own: a caller cannot hand a helper a page tool it does not list.
     expect(
-      intersectGrants({ tools: ["page_deploy"], credentials: [] }, { tools: [], credentials: [] }, keeps).tools,
+      intersectGrants(
+        { tools: ["page_deploy"], credentials: [] },
+        { tools: [], credentials: [] },
+        keeps,
+      ).tools,
     ).toEqual([]);
   });
 
@@ -84,6 +88,8 @@ describe("a child's grants", () => {
     } as unknown as Registry;
     const own = ownGrants({ allowedTools: [] }, [], registry);
     expect(own.tools).toEqual(["search_web"]);
-    expect(intersectGrants({ tools: ["search_web", "read"], credentials: [] }, own).tools).toEqual(["search_web"]);
+    expect(intersectGrants({ tools: ["search_web", "read"], credentials: [] }, own).tools).toEqual([
+      "search_web",
+    ]);
   });
 });

@@ -5,7 +5,6 @@ import { useId, useState } from "react";
 
 import { useRunEgress } from "../../api";
 import { connectsWords, hostPort, networkSummary, refusalWords } from "../../lib/work";
-import { useChatEnv } from "./env";
 import {
   activityOf,
   costLine,
@@ -109,17 +108,16 @@ function AboutRun({ notes }: { notes: readonly RunNote[] }) {
  * run said what it may do: the "About this run" mark, in the same place while the run goes and after.
  *
  * For a screen reader the running run has one live line, unseen: what it does now ("Thinking…",
- * "Needs your OK", "Waiting for" a helper, its place in the queue). It is there for the whole
+ * "Needs your OK", its place in the queue). It is there for the whole
  * run, so each change is read once; it holds words only, never a running time.
  */
 export function TurnFoot({ run }: { run: RunView }) {
-  const env = useChatEnv();
   const [open, setOpen] = useState(false);
   const id = useId();
   const running = isRunning(run);
   const done = running ? null : workLine(run);
   const at = running ? null : (run.finishedAt ?? run.startedAt);
-  const now = running ? activityOf(run, (agentId) => env.lookOf(agentId).name) : null;
+  const now = running ? activityOf(run) : null;
   const queued = run.status === "queued" ? now?.label : undefined;
   const live = running ? (
     <span className="chat-sr" role="status" aria-live="polite">

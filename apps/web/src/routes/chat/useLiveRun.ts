@@ -48,7 +48,6 @@ export const RE_READ_AFTER_END_MS = 1500;
 const TOUCHES_THREAD: ReadonlySet<RunEvent["type"]> = new Set([
   "approval.requested",
   "approval.resolved",
-  "delegation.started",
   "report",
 ]);
 

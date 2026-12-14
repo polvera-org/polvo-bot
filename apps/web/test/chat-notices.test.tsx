@@ -1,4 +1,4 @@
-import type { RunEvent, RunEventBody } from "@polvo/shared";
+import type { NoticeCode, RunEvent, RunEventBody } from "@polvo/shared";
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -42,12 +42,13 @@ describe("where a notice goes", () => {
       "harness_note",
       "restart",
       "commits_folded",
-      "delegation_refused",
-      "delegation_stopped",
-      "delegation_interrupted",
       "test_db_unavailable",
     ] as const)
       expect(noticePlace(code, "Something the owner should read.")).toBe("message");
+    // A code an older version stored, which this one no longer has (the removed `delegate` tool's,
+    // #666): its sentence is still a line in the turn.
+    for (const code of ["delegation_refused", "delegation_stopped", "delegation_interrupted"])
+      expect(noticePlace(code as NoticeCode, "Wren was stopped because Ori's run ended.")).toBe("message");
     // Where it works: the opening line is not news, a folder that was left out is.
     expect(noticePlace("workspace", "Working in book on branch polvo/session-12.")).toBe("about");
     expect(noticePlace("workspace", "The folder api was left out: it is in use.")).toBe("message");
@@ -64,10 +65,11 @@ describe("where a notice goes", () => {
     expect(run.about.map((n) => n.message)).toEqual([COMPUTER, SIGN_IN]);
   });
 
-  it("keeps a warning, a refusal and a harness's complaint in the turn", () => {
+  it("keeps a warning, a stored refusal and a harness's complaint in the turn", () => {
     const run = reduce([
       ev(1, { type: "notice", code: "budget_warning", message: "Close to the limit" }),
-      ev(2, { type: "notice", code: "delegation_refused", message: "Scout may not ask Bram." }),
+      // Stored before the `delegate` tool was removed (#666).
+      ev(2, { type: "notice", code: "delegation_refused" as NoticeCode, message: "Scout may not ask Bram." }),
       ev(3, { type: "notice", code: "harness_note", message: "Codex is not signed in." }),
     ]);
     expect(run.parts.map((p) => (p.kind === "notice" ? p.message : p.kind))).toEqual([

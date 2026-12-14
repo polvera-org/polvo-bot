@@ -701,7 +701,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const profile = routine
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
-  const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
+  const doing = live ? activityOf(live) : null;
   // The expression and the words beside it say the same thing, always.
   const face: AgentAvatarState = gone
     ? "idle"
