@@ -1,4 +1,9 @@
-import { FOLDER_LIST_MAX, FOLDER_TEXT_MAX_BYTES, type FolderEntryDto, type FolderFileContent } from "@polvo/shared";
+import {
+  FOLDER_LIST_MAX,
+  FOLDER_TEXT_MAX_BYTES,
+  type FolderEntryDto,
+  type FolderFileContent,
+} from "@polvo/shared";
 
 import { SPACE } from "./ids";
 
@@ -63,7 +68,11 @@ export type SpaceTreeAnswer =
   | { ok: false; reason: "not_found" | "not_a_folder" };
 
 /** One folder of a root's files: folders first, then each by name. `sub` "" is the root. */
-export function spaceTree(files: Record<string, Node>, handle: string, sub: string): SpaceTreeAnswer {
+export function spaceTree(
+  files: Record<string, Node>,
+  handle: string,
+  sub: string,
+): SpaceTreeAnswer {
   if (sub !== "" && files[sub]) return { ok: false, reason: "not_a_folder" };
   const prefix = sub === "" ? "" : `${sub}/`;
   const found = new Map<string, FolderEntryDto>();
@@ -107,7 +116,11 @@ export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAn
   }
   if (node.binary) return { ok: true, bytes: node.bytes, content: { kind: "binary" } };
   if (node.bytes > FOLDER_TEXT_MAX_BYTES) {
-    return { ok: true, bytes: node.bytes, content: { kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES } };
+    return {
+      ok: true,
+      bytes: node.bytes,
+      content: { kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES },
+    };
   }
   return { ok: true, bytes: node.bytes, content: { kind: "text", text: node.text ?? "" } };
 }

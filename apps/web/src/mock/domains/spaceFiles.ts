@@ -7,7 +7,13 @@ import {
   type SpaceFilesTreeDto,
 } from "@polvo/shared";
 
-import { FORMER_HANDLE, FORMER_SPACES, rootFiles, spaceFile, spaceTree } from "../fixtures/spaceFiles";
+import {
+  FORMER_HANDLE,
+  FORMER_SPACES,
+  rootFiles,
+  spaceFile,
+  spaceTree,
+} from "../fixtures/spaceFiles";
 import { HttpError, route, type MockContext } from "../http";
 import { T, type AgentRow } from "../types";
 import { inSpace } from "./util";
@@ -29,14 +35,12 @@ const SHARED: SpaceFilesRoot = {
 function roots(ctx: MockContext): SpaceFilesRoot[] {
   const agents = inSpace<AgentRow>(ctx, T.agents)
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map(
-      (a): SpaceFilesRoot => ({
-        handle: a.slug,
-        kind: "agent",
-        label: a.name,
-        avatarSeed: avatarSeedOf(a),
-      }),
-    );
+    .map((a): SpaceFilesRoot => ({
+      handle: a.slug,
+      kind: "agent",
+      label: a.name,
+      avatarSeed: avatarSeedOf(a),
+    }));
   const former: SpaceFilesRoot[] = FORMER_SPACES.has(ctx.space())
     ? [{ handle: FORMER_HANDLE, kind: "former", label: "Former agent", avatarSeed: null }]
     : [];
