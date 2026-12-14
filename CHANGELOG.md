@@ -1,5 +1,89 @@
 # Changelog
 
+## 0.5.3 (2026-12-14)
+
+Polvo gets a Folders tab that shows your folders and your agents' memory, live from disk with
+git status, and opens files as tabs. On a phone, a menu drawer replaces the bottom bar and Back
+always goes up a level. The app takes the landing page's look, tabs, sections and agents can be
+reordered by dragging, and the lead can propose hiring a new agent. Chats compact with each
+program's own compaction where it has one, and server installs move to Sandcrab 0.4.2.
+
+Upgrading from 0.5.2 works from Settings › Updates or with `sudo polvo upgrade` once this release
+is published. The new tables (saved navigation order, hire proposals) start empty, so tabs,
+sections and agents keep their default order until you drag them. Adding a folder from a path on
+the server is now for the space's owner only. The same paths update a server on a 0.5.3
+pre-release forward to the final release.
+
+### Agents
+
+- **The lead can propose hiring a new agent, and you decide in the review queue.** When you ask
+  for an agent, or work needs one the team lacks, the lead drafts it: the gap it fills, a name,
+  description, system prompt, harness and model, skills and limits. Approve it, reject it, edit the
+  name, description or prompt, or send it back with a note. An approved agent joins the lead's team
+  with autonomy off and no credentials or folders; a rejected one leaves nothing behind. A space
+  holds at most 3 open hire proposals (#177).
+- **A new Folders tab shows your folders and their files.** The tree lists the space's folders, with
+  your space's own folder pinned first: shared knowledge and each agent's memory, under the agent's
+  name. Folders on this machine are read live from disk, with marks for changes not yet committed
+  and commits not yet pushed; other folders show their last commit and say so. Open a file and it
+  becomes a tab: Markdown is rendered, code is highlighted. Adding a folder from the sidebar uses
+  the same sheet as Settings, and adding one from a path on this machine is now for the owner only.
+
+### Chat
+
+- **A compacted chat shows how much room it freed.** The line where a conversation was compacted now
+  reads like "136,307 → 28,400 tokens": the whole conversation before and after, counted the same
+  way, with "~" where the program only estimated the after. Where a count was not reported, the line
+  says nothing about it. When Polvo had to sum up a chat itself because the program could not
+  compact its own, a short note under the line says so (#498).
+- **`/compact` lets the program compact its own conversation.** On Claude Code, Codex and pi,
+  `/compact` now asks the program to compact in place: the agent keeps its conversation, with the
+  program's own summary, instead of starting over from a short note by Polvo. Where a program cannot
+  (Cursor, or when its own compaction fails), Polvo's summary is longer and organised, sized to the
+  chat, ends with the folder's current state and brings the last few turns along word for word. A
+  message sent while `/compact` runs now starts as soon as it is done (#553, #554).
+- **The chats sidebar's status line shows only how many runs are going.** "Home · 0 out of 4
+  running" is gone: with no run going the line is hidden, otherwise it reads "2 running". When every
+  slot is taken the line turns orange and an info button explains that this instance runs at most
+  that many agent runs at a time and new runs wait for a free slot.
+
+### Look
+
+- **Follow an issue from backlog to approval on the homepage.** Watch agents hand off a code change,
+  try the interactive review and explore the chat demo (#578).
+- **Give an agent a rose brain avatar.** Set its avatar seed to `brain` in the agent editor (#610).
+- **Drag chat tabs, app sections and sidebar agents into the order you like.** Tabs keep their order
+  in this browser; section and agent order follow you to every device, per space. Settings always
+  stays last. Each sidebar agent also has a dropdown with its main chat and the five chats you wrote
+  in last, and the chats tab now lists agents only, not routines.
+- **On a phone, a menu replaces the bottom bar.** The menu button opens a drawer with the same strip
+  and sidebar as on a computer, so every section is one tap away, Folders included. Back always goes
+  up to the screen above (a chat to its agent's chats, a helper's chat to its lead, a file to its
+  folder) and can no longer loop between a chat and a helper's chat. Call moved into the chat's ⋯
+  menu on a phone.
+- **polvo now looks like the landing page.** The paper is neutral grey and near-black instead of
+  green-tinted, titles are Inter Tight and words are Inter, buttons and fields have 9px corners
+  instead of pills, cards are 12px, every edge is 1px and labels are small uppercase mono. Light and
+  dark both changed; colours keep their jobs (sky for Polvo, lime for your turn, flame for
+  failures).
+- **Agents look alive and chats use more room.** The new-chat screen, the agents list and an agent's
+  page show characters whose eyes follow the pointer (still when reduced motion is on). The message
+  composer is a card at every size instead of a pill, and messages use a wider column on large
+  screens. Editing an agent opens at the top, with Engine and Model first.
+
+### Fixes
+
+- **A fix the review loop skipped is tried again by itself, and old cards leave the Review page.**
+  A findings fix held back for a busy branch or the daily limit now starts on the next poll after
+  the wait or the day ends, with no new commit, and the waiting comment says when the wait is over.
+  A merged or closed pull request no longer stays "In progress", pull requests that were stuck are
+  cleaned up once, and a finding only a person can decide is a "Needs your decision" entry (#542,
+  #541, #459).
+- **Agent diagnostics no longer show a repeated value as "[circular]".** A timestamp or object that
+  appeared twice in a diagnostics result came back as "[circular]", so the cursor from
+  `diagnostics_runs` could not fetch the next page. Only a value that contains itself is marked now
+  (#614).
+
 ## 0.5.2 (2026-12-13)
 
 Agents can read Polvo's diagnostics when you allow it, and agent profiles show a scorecard for
