@@ -8,7 +8,7 @@
     height: var(--polvo-control-h-md);
     padding: 0 var(--polvo-space-3);
     font: inherit;
-    font-size: var(--polvo-text-sm);
+    font-size: var(--polvo-text-md);
     font-variant-numeric: var(--polvo-numeric);
     text-align: left;
     color: var(--polvo-text);
@@ -25,14 +25,15 @@
   .polvo-datepicker__trigger:hover:not(:disabled) {
     border-color: var(--polvo-text-subtle);
   }
-  /* focus and expanded share the ring; declared after hover so it wins */
+  /* focus and expanded share the edge; declared after hover so it wins */
   .polvo-datepicker__trigger:focus-visible,
   .polvo-datepicker__trigger[aria-expanded="true"] {
     border-color: var(--polvo-accent);
-    box-shadow: 0 0 0 3px var(--polvo-accent-subtle);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-datepicker__trigger:disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
   .polvo-datepicker__trigger--ghost {
@@ -113,11 +114,11 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-datepicker__quick-pick:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-datepicker__quick-pick:disabled {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 
@@ -164,8 +165,8 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-datepicker__nav:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 
   .polvo-datepicker__weekdays {
@@ -201,7 +202,7 @@
     aspect-ratio: 1;
     padding: 0;
     font: inherit;
-    font-size: var(--polvo-text-sm);
+    font-size: var(--polvo-text-md);
     font-variant-numeric: var(--polvo-numeric);
     color: var(--polvo-text);
     background: transparent;
@@ -216,7 +217,7 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-datepicker__day:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   .polvo-datepicker__day[aria-current="date"] {

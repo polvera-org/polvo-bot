@@ -10,13 +10,11 @@
     padding: 0;
     font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-semibold);
     color: var(--polvo-on-solid);
     background-color: var(--polvo-solid);
-    border: none;
-    border-radius: var(--polvo-radius-full);
-    /* flat: a ring of paper lifts it off whatever scrolls under it, no shadow */
-    box-shadow: 0 0 0 3px var(--polvo-bg);
+    border: var(--polvo-control-border) solid transparent;
+    border-radius: var(--polvo-radius-button);
     cursor: pointer;
     transition:
       transform var(--polvo-duration-fast) var(--polvo-ease-out),
@@ -39,15 +37,14 @@
   }
   .polvo-fab:active:not(:disabled) {
     background-color: var(--polvo-solid-active);
-    transform: scale(0.96);
+    transform: scale(var(--polvo-press-scale));
   }
   .polvo-fab:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 3px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-fab:disabled {
-    color: var(--polvo-text-muted);
-    background-color: var(--polvo-surface-2);
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
   @keyframes polvo-fab-in {

@@ -32,17 +32,18 @@
     gap: var(--polvo-space-3);
     padding-bottom: 0;
     font-size: var(--polvo-text-md);
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-semibold);
   }
   .polvo-card__header + .polvo-card__body {
     padding-top: var(--polvo-space-3);
   }
   .polvo-card__title {
     margin: 0;
+    font-family: var(--polvo-font-heading);
     font-size: var(--polvo-text-lg);
-    font-weight: var(--polvo-weight-heavy);
-    line-height: var(--polvo-leading-tight);
-    letter-spacing: var(--polvo-tracking-tight);
+    font-weight: var(--polvo-heading-weight);
+    line-height: var(--polvo-heading-leading-sm);
+    letter-spacing: var(--polvo-heading-tracking-sm);
   }
   .polvo-card__footer {
     border-top: 1px solid var(--polvo-border);
@@ -64,7 +65,7 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-card--interactive:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 }

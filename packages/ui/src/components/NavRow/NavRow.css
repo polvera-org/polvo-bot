@@ -30,7 +30,7 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-nav-row--interactive:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   .polvo-nav-row:disabled {

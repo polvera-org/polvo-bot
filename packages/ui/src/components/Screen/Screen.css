@@ -67,10 +67,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-family: var(--polvo-font-heading);
     font-size: var(--polvo-text-lg);
-    font-weight: var(--polvo-weight-heavy);
-    line-height: var(--polvo-leading-tight);
-    letter-spacing: var(--polvo-tracking-tight);
+    font-weight: var(--polvo-heading-weight);
+    line-height: var(--polvo-heading-leading-sm);
+    letter-spacing: var(--polvo-heading-tracking-sm);
   }
   .polvo-screen__subtitle {
     overflow: hidden;
@@ -94,7 +95,7 @@
     cursor: pointer;
   }
   .polvo-screen__heading-action:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
     outline-offset: -2px;
   }
   .polvo-screen__heading--interactive > :not(.polvo-screen__heading-action) {

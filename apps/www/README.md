@@ -3,6 +3,13 @@
 The Polvo landing page (Vite + React 19). Depends on `@polvo/ui` and serves on port `4400` in
 development (`pnpm dev:stack` starts it alongside the app unless port 4400 is already taken).
 
+## Look
+
+The page has no palette of its own: it reads the same `@polvo/ui` tokens as the app (neutral paper,
+Inter and Inter Tight, DM Mono labels, 9px buttons, 12px cards, 1px edges). Its design reference is
+[docs/landing-design-system.html](../../docs/landing-design-system.html), which the app follows too;
+the app drops the page's frame shadow. `styles/home.css` holds only the page's layout.
+
 ## Layout
 
 Everything is under `src/`. `main.tsx` mounts `App.tsx`, which sets up the providers and lists the

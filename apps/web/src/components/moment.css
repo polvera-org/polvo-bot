@@ -33,10 +33,11 @@
 }
 .moment__title {
   margin: 0;
+  font-family: var(--polvo-font-heading);
   font-size: var(--polvo-text-2xl);
-  font-weight: var(--polvo-display-weight);
-  line-height: var(--polvo-display-leading);
-  letter-spacing: var(--polvo-display-tracking);
+  font-weight: var(--polvo-heading-weight);
+  line-height: var(--polvo-heading-leading);
+  letter-spacing: var(--polvo-heading-tracking);
   color: var(--polvo-text);
   overflow-wrap: anywhere;
 }

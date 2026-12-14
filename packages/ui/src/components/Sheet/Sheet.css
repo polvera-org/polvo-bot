@@ -30,8 +30,8 @@
     animation: polvo-sheet-in var(--polvo-duration-base) var(--polvo-ease-emphasized);
   }
   .polvo-sheet__panel:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   .polvo-sheet__panel--sm {
     max-width: 26rem;
@@ -92,7 +92,7 @@
     color: var(--polvo-text-muted);
     background: transparent;
     border: none;
-    border-radius: var(--polvo-radius-full);
+    border-radius: var(--polvo-radius-button);
     cursor: pointer;
   }
   .polvo-sheet__header--bare > .polvo-sheet__close {
@@ -116,8 +116,8 @@
     background-image: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
   }
   .polvo-sheet__close:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 1px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
 
   .polvo-sheet__body {

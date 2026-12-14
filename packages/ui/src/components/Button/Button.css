@@ -1,25 +1,30 @@
 @layer polvo.components {
-  /* One family of pills, three voices (direction A):
+  /* One family of 9px buttons, three voices (direction A):
        sky      conversation: send, start, open Polvo
        primary  consent: solid ink. The button that lets something happen
-       default  everything else: an edged ghost that fills with the sunken tone under the pointer
-     Hover and pressed are fills of their own (--_bg-hover, --_bg-active), never a tint laid over
-     the rest fill: an ink tint on an ink button would not show. */
+       default  everything else: an edged outline that darkens under the pointer
+     Filled buttons hover and press to fills of their own (--_bg-hover, --_bg-active): an ink tint
+     on an ink button would not show. Outline and ghost lay the theme's hover and active overlays
+     over their rest fill (--_ov-hover, --_ov-active), so a selected toggle stays selected under
+     the pointer. No shadow. */
   .polvo-button {
     --_bg: transparent;
     --_fg: var(--polvo-text);
     --_border: var(--polvo-border-strong);
-    --_bg-hover: var(--polvo-surface-2);
-    --_bg-active: var(--polvo-border);
+    --_bg-hover: var(--_bg);
+    --_bg-active: var(--_bg);
+    --_ov-hover: linear-gradient(var(--polvo-hover-overlay), var(--polvo-hover-overlay));
+    --_ov-active: linear-gradient(var(--polvo-active-overlay), var(--polvo-active-overlay));
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: var(--polvo-space-2);
     height: var(--polvo-control-h-md);
-    padding: 0 18px;
+    padding: 0 var(--polvo-control-pad-x);
     font: inherit;
+    font-family: var(--polvo-font-sans);
     font-size: var(--polvo-text-control);
-    font-weight: var(--polvo-weight-bold);
+    font-weight: var(--polvo-weight-semibold);
     line-height: 1;
     white-space: nowrap;
     text-decoration: none;
@@ -39,19 +44,21 @@
   /* :active is declared after :hover at equal specificity, so it wins. */
   .polvo-button:hover:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--_bg-hover);
+    background-image: var(--_ov-hover);
   }
   .polvo-button:active:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--_bg-active);
-    transform: scale(0.98);
+    background-image: var(--_ov-active);
+    transform: scale(var(--polvo-press-scale));
   }
   .polvo-button:focus-visible {
-    outline: 2px solid var(--polvo-focus-ring);
-    outline-offset: 2px;
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: var(--polvo-focus-offset);
   }
   /* disabled dims only; the variant colors stay, so it never reads as a different button */
   .polvo-button:disabled,
   .polvo-button[aria-disabled="true"] {
-    opacity: 0.45;
+    opacity: var(--polvo-disabled-opacity);
     cursor: not-allowed;
   }
 
@@ -61,6 +68,8 @@
     --_border: transparent;
     --_bg-hover: var(--polvo-solid-hover);
     --_bg-active: var(--polvo-solid-active);
+    --_ov-hover: none;
+    --_ov-active: none;
   }
   .polvo-button--sky {
     --_bg: var(--polvo-sky);
@@ -68,6 +77,8 @@
     --_border: transparent;
     --_bg-hover: var(--polvo-sky-hover);
     --_bg-active: var(--polvo-sky-active);
+    --_ov-hover: none;
+    --_ov-active: none;
   }
   .polvo-button--ghost {
     --_border: transparent;
@@ -79,6 +90,8 @@
     --_border: var(--polvo-danger);
     --_bg-hover: var(--polvo-danger-subtle);
     --_bg-active: var(--polvo-danger-subtle);
+    --_ov-hover: none;
+    --_ov-active: none;
   }
   .polvo-button--danger.polvo-button--solid {
     --_bg: var(--polvo-flame);
@@ -86,16 +99,18 @@
     --_border: transparent;
     --_bg-hover: var(--polvo-flame-hover);
     --_bg-active: var(--polvo-flame-active);
+    --_ov-hover: none;
+    --_ov-active: none;
   }
 
   .polvo-button--sm {
     height: var(--polvo-control-h-sm);
-    padding: 0 14px;
+    padding: 0 var(--polvo-control-pad-x-sm);
     font-size: var(--polvo-text-sm);
   }
   .polvo-button--lg {
     height: var(--polvo-control-h-lg);
-    padding: 0 22px;
+    padding: 0 var(--polvo-control-pad-x-lg);
     font-size: var(--polvo-text-md);
   }
 
