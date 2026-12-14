@@ -65,22 +65,24 @@
 
 /* Each tab sits in the wrapper Reorderable draws; the wrapper takes the tab's place in the strip. */
 .shell-tabs__item {
+  --shell-tab-min: 112px;
   display: flex;
   flex: 1 1 220px;
   align-items: flex-end;
-  min-width: 176px;
+  min-width: var(--shell-tab-min);
   max-width: 220px;
+}
+/* A file's tab keeps room for a whole name (media, ~14 characters, the cross): the strip scrolls
+   before a name is cut to a few letters. A chat's tab stays at its own width. */
+.shell-tabs__item:has(> .shell-tab--file) {
+  --shell-tab-min: 176px;
 }
 .shell-tabs__item > .polvo-window-tab {
   flex: 1 1 auto;
   min-width: 0;
   max-width: none;
 }
-/* A tab keeps room for a whole name (media, ~14 characters, the mark or cross): the strip scrolls
-   before a name is cut to a few letters. The detail after it (a file's folder) gives way first. */
-.shell-tab--file[data-closable] {
-  min-width: 0;
-}
+/* Inside a file tab the name keeps its width and the detail after it (the folder) gives way first. */
 .shell-tab--file .polvo-window-tab__label {
   flex-shrink: 0;
   max-width: 100%;
