@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { teamOf } from "../src/routes/chat/Home";
+import { homeEntries, teamOf } from "../src/routes/chat/Home";
 
 const agents = [
   { id: "a", directChat: true },
@@ -29,5 +29,26 @@ describe("the home screen's team", () => {
   it("leaves out routines' chats and agents without a direct chat", () => {
     const team = teamOf([{ ...chat("r", "a", "idle"), kind: "routine" as const }, chat("h", "hidden", "idle")], agents);
     expect(team).toEqual([]);
+  });
+});
+
+describe("the home screen's order", () => {
+  const team = [
+    { thread: "t-a", agent: { id: "a" } },
+    { thread: "t-b", agent: { id: "b" } },
+  ];
+  const newcomers = [{ id: "n" }];
+  const ids = (s: readonly string[]) => homeEntries(team, newcomers, s).map((e) => e.agent.id);
+
+  it("is today's order with nothing stored", () => {
+    expect(ids([])).toEqual(["a", "b", "n"]);
+  });
+
+  it("follows the sidebar order, newcomers included", () => {
+    expect(ids(["n", "b", "a"])).toEqual(["n", "b", "a"]);
+  });
+
+  it("puts agents the stored list does not name last, and ignores unknown ids", () => {
+    expect(ids(["ghost", "b"])).toEqual(["b", "a", "n"]);
   });
 });
