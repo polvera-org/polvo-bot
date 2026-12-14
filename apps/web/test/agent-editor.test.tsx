@@ -1,6 +1,6 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { setHelperAvailable } from "../src/mock/domains/agentHelp";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
@@ -68,18 +68,19 @@ describe("agent editor: new agent", () => {
     expect(await screen.findByText(/already have an agent with that name/)).toBeInTheDocument();
   });
 
-  it("keeps Advanced closed, and shows the harness and tools only inside it", async () => {
+  it("keeps Advanced closed, with the engine up top and tools only inside it", async () => {
     const user = userEvent.setup();
     renderApp("/agents/new", polvera);
     await screen.findByRole("textbox", { name: "Name" });
     expect(screen.queryByText("What it thinks with")).toBeNull();
     expect(screen.queryByText("Read files")).toBeNull();
-    await user.click(screen.getByRole("button", { name: /Advanced/ }));
-    expect(await screen.findByText("What it thinks with")).toBeInTheDocument();
+    // The engine is first on the page, outside Advanced, and not twice.
     expect(screen.getAllByText("Let polvo choose").length).toBeGreaterThan(0);
-    // The owner's word for Claude Code or Cursor is "harness", not "program".
-    expect(screen.getByText("Harness")).toBeInTheDocument();
+    expect(screen.getAllByRole("combobox", { name: "Engine" })).toHaveLength(1);
     expect(screen.queryByText("Program")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    expect(screen.queryByText("What it thinks with")).toBeNull();
+    expect(screen.getAllByRole("combobox", { name: "Engine" })).toHaveLength(1);
     expect(await screen.findByText("Read files")).toBeInTheDocument();
     // Keys reach it through polvo's tools and proxy; it never holds one (#330, #393).
     expect(screen.getByText(/It never sees the secret itself/)).toBeInTheDocument();
@@ -388,7 +389,35 @@ describe("agent editor: editing", () => {
     ).toBeInTheDocument();
   });
 
-  it("opens on the instructions, shows what changed, saves", async () => {
+  it("opens at the top with Engine and Model before Instructions, and nothing focused", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
+    const text = await instructions();
+    const engine = await screen.findByRole("combobox", { name: "Engine" });
+    const before = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(engine, text)).toBe(true);
+    expect(document.body).toHaveFocus();
+    expect(scrolled).not.toHaveBeenCalled();
+    // Picking an engine brings its models, still before the instructions.
+    const user = userEvent.setup();
+    await user.click(engine);
+    await user.click((await screen.findAllByRole("option"))[1]!);
+    const model = await screen.findByRole("combobox", { name: "Model" });
+    expect(before(engine, model)).toBe(true);
+    expect(before(model, text)).toBe(true);
+  });
+
+  it("an edit link with ?focus=instructions still goes to the instructions", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    renderApp(`/agents/${AGENT.polZine}/edit?focus=instructions`, polvera);
+    await instructions();
+    expect(scrolled).toHaveBeenCalled();
+  });
+
+  it("opens at the top, shows what changed, saves", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp(`/agents/${AGENT.polZine}/edit`, polvera);
     expect(
@@ -641,7 +670,7 @@ describe("agent editor: work without asking", () => {
     mountApp(`/agents/${AGENT.polZine}/edit`);
     await screen.findByRole("heading", { level: 1, name: "Edit Zine Editor" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
-    await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("combobox", { name: "Engine" }));
     await user.click(await screen.findByRole("option", { name: new RegExp(`^${name}`) }));
     const toggle = await screen.findByRole("switch", { name: /Work without asking/ });
     expect(toggle).toBeEnabled();
@@ -687,13 +716,13 @@ describe("agent editor: keys it may use (#393)", () => {
     mountApp(`/agents/${AGENT.mavuBuilder}/edit`);
     await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
-    await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("combobox", { name: "Engine" }));
     await user.click(await screen.findByRole("option", { name: /^Codex/ }));
     const keys = await screen.findByRole("region", { name: /Keys & logins it may use/ });
     expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(
       "Only for api.openai.com. Codex runs don't get OPENAI_* yet.",
     );
-    await user.click(screen.getByRole("combobox", { name: "Harness" }));
+    await user.click(screen.getByRole("combobox", { name: "Engine" }));
     await user.click(await screen.findByRole("option", { name: "Let polvo choose" }));
     expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(
       "Only for api.openai.com. Its runs get OPENAI_BASE_URL and OPENAI_API_KEY: a token, never the key. Codex runs don't get them yet, nor crabagent runs on their own sandbox or on this provider.",
@@ -723,7 +752,7 @@ describe("agent editor: keys it may use (#393)", () => {
     mountApp(`/agents/${AGENT.mavuBuilder}/edit`);
     await screen.findByRole("heading", { level: 1, name: "Edit Builder" });
     await user.click(screen.getByRole("button", { name: /Advanced/ }));
-    await user.click(await screen.findByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("combobox", { name: "Engine" }));
     await user.click(await screen.findByRole("option", { name: new RegExp(`^${id}`) }));
     const keys = await screen.findByRole("region", { name: /Keys & logins it may use/ });
     expect(within(keys).getByRole("switch", { name: /^OpenAI/ })).toHaveAccessibleDescription(line);

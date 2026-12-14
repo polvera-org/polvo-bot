@@ -99,6 +99,14 @@
   width: 100%;
 }
 
+/* engine and model: side by side, stacked on a phone */
+.agent-editor__engine {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--polvo-space-4);
+  width: 100%;
+}
+
 /* ---- inside the sections (the section itself is components/Section) ---- */
 
 .agent-editor__muted {
