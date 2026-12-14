@@ -611,6 +611,61 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(dividersOf(page)[0]).toMatchObject({ compaction: { tokensBefore: 90_000, tokensAfter: 20_000 } });
   });
 
+  /**
+   * Codex as probed (C-P11): the adapter's `usage_update` comes between `in_progress` and
+   * `completed`, so the harness reports only the size after (estimated, and high: 21,199 for a chat
+   * that held 17,610), never the size before. The before is the engine's: the run before.
+   */
+  const codexCompaction = (trigger: "auto" | "manual", after: number): Parameters<Stack["fake"]["script"]>[0] => [
+    { emit: { kind: "context", usedTokens: after, limitTokens: 475_000 } },
+    { emit: { kind: "compacted", trigger, postTokens: after, postTokensEstimated: true } },
+  ];
+
+  it("a Codex-shaped /compact: one divider, before from the run before, after estimated", async () => {
+    const { threadId } = await sizedChat("Codex compactor", 17_610);
+    const caps = stack.fake.capabilities;
+    const was = caps.manualCompact;
+    caps.manualCompact = true;
+    try {
+      stack.fake.script([...codexCompaction("manual", 21_199), ...fakeScripts.reply("").slice(-1)]);
+      const done = threadSchema.parse(await web.resetThread(threadId, "compact"));
+      // Native: the conversation stays where it is.
+      expect(done.segment.index).toBe(0);
+      await say(threadId, "Go on", [
+        ...fakeScripts.reply("Fine.").slice(0, -1),
+        { emit: { kind: "context", usedTokens: 17_504, limitTokens: 475_000 } },
+        ...fakeScripts.reply("Fine.").slice(-1),
+      ]);
+      const page = parsePage(await web.getThreadTranscript(threadId));
+      expect(dividersOf(page)).toHaveLength(1);
+      const divider = dividersOf(page)[0]!;
+      expect(divider).toMatchObject({
+        reason: "compact",
+        compaction: { tokensBefore: 17_610, tokensAfter: 21_199, tokensAfterEstimated: true, path: "native", trigger: "manual" },
+      });
+      if (divider.kind !== "divider") throw new Error("no divider");
+      // A clean native compaction says nothing more.
+      expect(divider.compaction?.fallbackNotice).toBeUndefined();
+    } finally {
+      caps.manualCompact = was;
+    }
+  });
+
+  it("a Codex-shaped automatic compaction at a run's start: the before is the run before, not the size after", async () => {
+    const { threadId } = await sizedChat("Codex self-compactor", 17_610);
+    const { events } = await say(threadId, "More", [...codexCompaction("auto", 21_199), ...fakeScripts.reply("Fine.")]);
+    const compacted = events.filter((e) => e.type === "context.compacted");
+    expect(compacted).toHaveLength(1);
+    expect(compacted[0]).toMatchObject({ trigger: "auto", preTokens: 17_610, postTokens: 21_199, postTokensEstimated: true });
+  });
+
+  it("a count of 0 is no count: the divider leaves it out", async () => {
+    const { threadId, sessionId, space } = await sizedChat("Zero counter", 0);
+    await recordNativeCompaction(space, sessionId, { kind: "compaction", path: "native", trigger: "manual", tokensBefore: 0, tokensAfter: 0 });
+    const page = parsePage(await web.getThreadTranscript(threadId));
+    expect(dividersOf(page)[0]).toMatchObject({ compaction: { tokensBefore: null, tokensAfter: null } });
+  });
+
   it("an engine fallback card is the one divider of its segment, with the notice", async () => {
     const { threadId, sessionId, space } = await sizedChat("Fallback compactor", 50_000);
     const seg = await startSegment(space, threadId, {
