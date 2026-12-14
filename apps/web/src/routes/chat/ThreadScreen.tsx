@@ -216,7 +216,7 @@ export function ThreadScreen() {
  * would be.
  */
 function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () => void }) {
-  const { tail, history, hasOlder, loadingOlder, olderFailed, loadOlder } =
+  const { tail, history, behind, hasOlder, loadingOlder, olderFailed, loadOlder } =
     useThreadHistory(threadId);
   const agents = useAgents().data ?? [];
   const skills = useSkills().data;
@@ -238,7 +238,11 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const navigate = useNavigate();
   const phone = useIsPhone();
   const { toast } = useToast();
-  const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh);
+  const heldRuns = history?.runs;
+  const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh, {
+    at: tail.dataUpdatedAt,
+    statusOf: (runId) => heldRuns?.[runId]?.status,
+  });
 
   // The microphone: whether this space writes out recordings (the Voice calls plugin), read when
   // the chat opens and again when a recording is refused.
@@ -509,7 +513,8 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       </PageScaffold>
     );
   }
-  if (tail.isError || !thread || !data || !history) {
+  // A page that failed after one was read leaves the chat on screen, saying it may be behind.
+  if (tail.isLoadingError || !thread || !data || !history) {
     return (
       <PageScaffold title="Chat" back="/" backOn="phone" bar={phone}>
         <Banner
@@ -1085,11 +1090,13 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
               ))}
             </div>
           ) : null}
-          {lost ? (
+          {lost || behind ? (
             <div className="chat">
               <Banner
                 tone="warning"
-                title="Lost the connection."
+                // Lost: the run's stream gave up. Behind: the chat's newest messages could not be
+                // read (it is asked for again with every reading of the chat list).
+                title={lost ? "Lost the connection." : "Couldn't load the newest messages."}
                 action={
                   <Button size="sm" onClick={() => void refresh().catch(() => undefined)}>
                     Reload

@@ -17,8 +17,12 @@ export function useWork(threadId: string, sessionId: string) {
   const sessions = useSessions().data;
   const lookOf = useAgentLook();
   const { refetch } = detail;
-  const refresh = useCallback(async () => void (await refetch()), [refetch]);
-  const { live, running, lost } = useLiveRun(detail.data?.activeRun, refresh);
+  const refresh = useCallback(async () => void (await refetch({ throwOnError: true })), [refetch]);
+  const heldRuns = detail.data?.runs;
+  const { live, running, lost } = useLiveRun(detail.data?.activeRun, refresh, {
+    at: detail.dataUpdatedAt,
+    statusOf: (runId) => heldRuns?.find((r) => r.id === runId)?.status,
+  });
 
   const rows = useMemo(
     () => (detail.data ? buildTimeline({ history: historyOfSession(detail.data), live }) : []),
