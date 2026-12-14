@@ -1,3 +1,4 @@
+import type { SpaceFilesRoot } from "@polvo/shared";
 import type { AgentAvatarState } from "@polvo/ui";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -13,6 +14,7 @@ import {
   type Workspace,
 } from "../api";
 import { useAgentStatus } from "../api/agentProfile";
+import { useSpaceRoots } from "../api/spaceFiles";
 import { agentSeed } from "../lib/agents";
 import { useIsPhone } from "../lib/viewport";
 import {
@@ -22,6 +24,13 @@ import {
   parseFileTabId,
   parseFileUrl,
 } from "../routes/folders/urls";
+import {
+  isSpaceTabId,
+  parseSpaceFileUrl,
+  parseSpaceTabId,
+  spaceFileUrl,
+  spaceTabId,
+} from "../routes/folders/spaceUrls";
 import { subjectOf } from "./places";
 import { rowStatus } from "./Roster";
 import { faceOfThread } from "./status";
@@ -33,19 +42,25 @@ export function useActiveChatId(): string | null {
 }
 
 /**
- * The tab on screen in this window: a chat from `/chat/:id` (and anything under it), or a file
- * from `/folders/:id/<path>`. Its tab id, or null.
+ * The tab on screen in this window: a chat from `/chat/:id` (and anything under it), a file from
+ * `/folders/:id/<path>`, or a space file from `/folders/space/<handle>/<path>`. Its tab id, or null.
  */
 export function useActiveTabId(): string | null {
   const { pathname } = useLocation();
   const threadId = subjectOf(pathname).threadId;
   if (threadId) return threadId;
+  const space = parseSpaceFileUrl(pathname);
+  if (space) return spaceTabId(space);
+  // `/folders/space` is not a folder: a bare root has no tab
+  if (/^\/folders\/space(\/|$)/.test(pathname)) return null;
   const file = parseFileUrl(pathname);
   return file ? fileTabId(file.workspaceId, file.path) : null;
 }
 
-/** Where a tab lives: a chat's URL, or a file's. */
+/** Where a tab lives: a chat's URL, a file's, or a space file's. */
 function urlOfTab(id: string): string {
+  const space = parseSpaceTabId(id);
+  if (space) return spaceFileUrl(space);
   const file = parseFileTabId(id);
   return file ? fileUrl(file.workspaceId, file.path) : `/chat/${id}`;
 }
@@ -53,8 +68,8 @@ function urlOfTab(id: string): string {
 /**
  * What the app knows about each open chat: the thread list first (refreshed every 4 s, it carries
  * every main chat and each agent's newest chats), then each chat it does not carry read on its
- * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`. A file tab id is
- * never asked for: it is not a thread.
+ * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`. A file or space
+ * file tab id is never asked for: it is not a thread.
  */
 export function useTabThreads(ids: readonly string[]): {
   threads: Map<string, Thread>;
@@ -63,7 +78,9 @@ export function useTabThreads(ids: readonly string[]): {
   const all = useThreads();
   const threads = new Map<string, Thread>();
   for (const t of all.data ?? []) threads.set(t.id, t);
-  const missing = all.isPending ? [] : ids.filter((id) => !isFileTabId(id) && !threads.has(id));
+  const missing = all.isPending
+    ? []
+    : ids.filter((id) => !isFileTabId(id) && !isSpaceTabId(id) && !threads.has(id));
   const fetched = useThreadsById(missing);
   const gone = new Set<string>();
   missing.forEach((id, i) => {
@@ -80,9 +97,11 @@ export interface OpenChat {
   /** When its tab was last on screen (ms); 0 when not known. */
   at: number;
   thread: Thread | undefined;
-  kind: "agent" | "routine" | "deleted" | "loading" | "file";
+  kind: "agent" | "routine" | "deleted" | "loading" | "file" | "space";
   /** The file, for a file tab. */
   file: { workspaceId: string; path: string } | null;
+  /** The root a space file tab belongs to (agent, shared knowledge, former agent); null until known. */
+  spaceRoot: SpaceFilesRoot | null;
   /** The agent whose chat it is, for an agent's chat. */
   agentId: string | null;
   seed: string;
@@ -116,8 +135,42 @@ export function describeFileTab(
     thread: undefined,
     kind: "file",
     file: ref,
+    spaceRoot: null,
     agentId: null,
     seed: "",
+    face: "idle",
+    label,
+    detail,
+    status: null,
+    unread: 0,
+    title: detail ? `${label} · ${detail}` : label,
+    spoken: detail ? `${label}, in ${detail}` : label,
+  };
+}
+
+/**
+ * A space file's tab: its name and, after it, whose file it is: the agent's name, "Shared
+ * knowledge" or "Former agent". The root's handle is never shown; until the roots are read there is
+ * only the name.
+ */
+export function describeSpaceTab(
+  id: string,
+  roots: readonly SpaceFilesRoot[] | undefined,
+  at = 0,
+): OpenChat {
+  const path = parseSpaceTabId(id) ?? id;
+  const root = roots?.find((r) => r.handle === path.split("/")[0]) ?? null;
+  const label = path.split("/").pop() || path;
+  const detail = root?.label ?? null;
+  return {
+    id,
+    at,
+    thread: undefined,
+    kind: "space",
+    file: null,
+    spaceRoot: root,
+    agentId: null,
+    seed: root?.avatarSeed ?? "",
     face: "idle",
     label,
     detail,
@@ -143,6 +196,7 @@ export function describeTab(
       thread,
       kind: "loading",
       file: null,
+      spaceRoot: null,
       agentId: null,
       seed: "",
       face: "idle",
@@ -165,6 +219,7 @@ export function describeTab(
     thread,
     kind,
     file: null,
+    spaceRoot: null,
     agentId: kind === "agent" ? thread.agentId : null,
     seed:
       kind === "agent" && agent
@@ -194,6 +249,7 @@ export function useOpenChats() {
   const { threads, gone } = useTabThreads(store.tabs.map((t) => t.id));
   const agents = useAgents().data;
   const workspaces = useWorkspaces().data;
+  const spaceRoots = useSpaceRoots().data?.roots;
   const paused = new Set(
     (useAgentStatus().data ?? []).filter((s) => s.paused).map((s) => s.agentId),
   );
@@ -201,6 +257,7 @@ export function useOpenChats() {
     .filter((t) => !gone.has(t.id) && !(threads.get(t.id)?.archived === true && t.id !== active))
     .map((t) => {
       if (isFileTabId(t.id)) return describeFileTab(t.id, workspaces, t.at);
+      if (isSpaceTabId(t.id)) return describeSpaceTab(t.id, spaceRoots, t.at);
       const thread = threads.get(t.id);
       const agent = agents?.find((a) => a.id === thread?.agentId);
       const isPaused = thread?.agentId ? paused.has(thread.agentId) : false;
@@ -230,7 +287,7 @@ export function useOpenChats() {
     store.close(id);
     if (next) void navigate(urlOfTab(next), { replace: true });
     else {
-      void navigate(parseFileTabId(id) ? "/folders" : "/", { replace: true });
+      void navigate(parseFileTabId(id) || isSpaceTabId(id) ? "/folders" : "/", { replace: true });
       focusNewChat();
     }
   };
@@ -257,9 +314,10 @@ export function useOpenChats() {
  * Keeps the invariants of the open set (docs/plans/chat-shell.design.md, section 4). Mounted once,
  * by the shell, on every width: the phone has no strip but still keeps the set.
  *
- * - Arrive: the chat or file on screen has a tab (a file only in a folder that is listed).
+ * - Arrive: the chat or file on screen has a tab (a file only in a folder that is listed, a space
+ *   file only under a root that exists).
  * - Prune: a chat that answers 404 loses its tab, and an archived one once it is off screen; a file
- *   tab goes when its folder is no longer listed.
+ *   tab goes when its folder is no longer listed, a space file tab when its root is gone.
  */
 export function useKeepTabs(): void {
   const { spaceId, tabs, remoteRev, open, prune } = useOpenTabs();
@@ -267,9 +325,16 @@ export function useKeepTabs(): void {
   const { threads, gone } = useTabThreads(tabs.map((t) => t.id));
   const workspaces = useWorkspaces().data;
   const listed = workspaces ? new Set(workspaces.map((w) => w.id)) : null;
+  const roots = useSpaceRoots().data?.roots;
+  const rootHandles = roots ? new Set(roots.map((r) => r.handle)) : null;
+  const rootOf = (id: string) => parseSpaceTabId(id)?.split("/")[0] ?? null;
   const activeFile = active ? parseFileTabId(active) : null;
-  // A file opens a tab once its folder is known to exist; until the list is read it waits.
-  const canOpen = !activeFile || (listed?.has(activeFile.workspaceId) ?? false);
+  const activeRoot = active ? rootOf(active) : null;
+  // A file opens a tab once its folder is known to exist, a space file once its root is; until
+  // the list is read it waits.
+  const canOpen =
+    (!activeFile || (listed?.has(activeFile.workspaceId) ?? false)) &&
+    (activeRoot === null || (rootHandles?.has(activeRoot) ?? false));
   /** Chats known to be gone, per space: arriving at one again does not bring its tab back. */
   const goneSeen = useRef(new Set<string>());
   /** The arrival last counted, so another window's change only adds a missing tab back. */
@@ -296,6 +361,8 @@ export function useKeepTabs(): void {
     .filter((t) => {
       const file = parseFileTabId(t.id);
       if (file) return listed !== null && !listed.has(file.workspaceId);
+      const root = rootOf(t.id);
+      if (root !== null) return rootHandles !== null && !rootHandles.has(root);
       return gone.has(t.id) || (t.id !== active && threads.get(t.id)?.archived === true);
     })
     .map((t) => t.id)
