@@ -270,7 +270,7 @@ describe.skipIf(!reachable)("folder disk", () => {
         body: { name: "Member path", source: { kind: "path", path: dir } },
       });
       expect(r.statusCode).toBe(403);
-      const listed = (await w.call("GET", "/api/workspaces", { cookie, space })).json() as { items: { name: string }[] };
+      const listed = (await w.call("GET", "/api/workspaces", { cookie, space })).json<{ items: { name: string }[] }>();
       expect(listed.items.map((x) => x.name)).not.toContain("Member path");
     } finally {
       await addMember({ spaceId: space, userId, role: "owner" });
