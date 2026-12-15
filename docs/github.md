@@ -283,9 +283,11 @@ The upgrade to 0.5.4 cleans up after them, in every space:
 
 ## What an agent can do with git
 
-Two cases. With the [agent's computer](#the-agents-computer-real-git-and-gh) on, a computer run
-uses real git and gh. Every other run (computer off, an agent that asks before acting, Cursor, a
-member's message) uses the proposal tools below.
+One way. The agent works on its own branch and opens its pull request itself: `git push` and `gh pr
+create` on its computer (the [agent's computer](#the-agents-computer-real-git-and-gh)), with the
+token lent per command. There are no pull request tools for Polvo to run any more (#650): without a
+computer an agent cannot push, and says in its report that its work is ready for a pull request.
+You merge on GitHub.
 
 ### The agent's computer: real git and gh
 
@@ -319,9 +321,9 @@ tool.
 An agent can step around both. If the default branch must not move without you, turn on branch
 protection on GitHub. You merge.
 
-A computer run is not offered `git_status`, the four proposal tools, `github_list_prs`,
-`github_comment` or `github_label`. Its commits are taken into the chat's branch at the end of the
-run (and before a merge or check reads the branch), not undone into unsaved changes.
+A computer run is not offered `git_status`, `github_list_prs`, `github_comment` or
+`github_label`. Its commits are taken into the chat's branch at the end of the run (and before a
+merge or check reads the branch), not undone into unsaved changes.
 
 **The status line and the Changes sheet.** Under the message box, one line says the folder's
 state: the branch (a menu of the folders the agent may work in; picking another starts a new
@@ -335,62 +337,12 @@ about once a minute (`GET /api/threads/:id/work`). A pull request counts as the 
 commit is in the chat's history and the bot account opened it. Flags: "Pushed outside polvo/" and
 "History was rewritten".
 
-### Without the computer: proposal tools
-
-An agent in a chat has no git credentials and cannot push. It can do five things, through tools
-that Polvo itself runs, so the token stays in Polvo:
-
-| Tool | What it does |
-| --- | --- |
-| `git_status` | Branch, base, how far ahead or behind, unsaved files, and this chat's pull request proposal |
-| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent, unless the folder opens pull requests without asking (below) |
-| `update_pull_request` | Changes a proposal's title, body or draft, or re-reads the branch (`refresh`). On an open pull request the change waits for you |
-| `withdraw_pull_request` | Takes back a proposal that is not approved yet |
-| `list_pull_requests` | This chat's proposals and where each stands |
-
-A proposal appears on the lead chat, and **you** approve it there; only then does Polvo push and
-open the pull request. The exception is a folder with **Open pull requests without asking** on
-(Settings › Folders): there a run that works without asking has its proposal approved by Polvo at
-once, and the pull request opens before the tool answers. You review it on GitHub or in the review
-queue. See [orchestration.md](orchestration.md#pull-request-proposals). The agent chooses no branch name and no base: Polvo makes the name
-(`polvo/<slug>`) and picks the base. An agent cannot push, force-push, delete, merge, close or
-approve. A child does not get `propose_pull_request`: its lead proposes for it. A run on untrusted
-content gets none of these tools. How proposals, stacks and approvals work:
-[orchestration.md](orchestration.md#pull-request-proposals).
-
-**View changes.** Each proposal has a View changes button that shows the diff you are about to send,
-from the commit it forks at to the commit you approve. Secrets are masked and the size is capped.
-
 ### The watcher
 
-Polvo reads every pull request it opened about once a minute (the same 60 seconds as the rest of
-this page), a batch of 20 per space at a time:
-
-- **Merged or closed.** The proposal moves to `merged` or `closed`.
-- **A lower pull request merged.** The pull requests stacked on it are retargeted: Polvo changes
-  their base on GitHub to the next base down (`PATCH /pulls/:n`) and tells the lead chat. Each
-  change is written to the audit log (`proposal.pr_base`), also when GitHub refuses it. It moves no
-  code, and the card named it before you approved.
-- **Squash or rebase merge.** The upper pull request still holds the lower one's original commits,
-  so it is marked "needs sync" and goes back to you. Use **Fetch and sync** in its chat, then
-  approve the update. Polvo never rewrites it.
-- **A lower one closed without merging.** The ones on it become `blocked`.
-- **GitHub refuses the read** (401, 403 or 404). The proposal says so and Polvo tries again within
-  the hour. Polvo never force-pushes.
-
-Polvo pushes a proposal's branch with the folder's push credential. If GitHub refuses the push
-because of the `workflow` scope, the failed proposal says to Fetch and sync the chat and retry; see
-the token notes in [section 2](#2-connect-a-bot-account).
-
-If GitHub refuses a first push as not a fast-forward (the branch there has commits the chat does
-not, say a review fix landed on it), Polvo asks GitHub whether the commit is already in a merged
-pull request of that branch, merged into the proposal's base or the folder's base. If it is, the
-proposal ends `merged` with the note "Already landed in #N", and nothing waits on you. If not, it
-fails and names a fresh `polvo/*` branch: Retry pushes the same commit there and opens the pull
-request from it. An update of an open pull request refused the same way stays open and says to
-Fetch and sync first. Polvo never forces a push.
-
-Not yet tried against real GitHub end to end: the tests run against a stand-in.
+What is left of the watcher is the Work watcher above: it reads a chat folder's pull request from
+GitHub about once a minute (`packages/engine/src/work/watcher.ts`) and keeps `session_work` as it
+finds it. The proposal watcher, which followed the pull requests Polvo opened for a proposal
+(merged, closed, retargeted after a merge), went with the proposals area (#650).
 
 ## The safety rules in plain words
 

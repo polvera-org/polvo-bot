@@ -18,7 +18,7 @@ import type { KernelEvents } from "@polvo/kernel";
 
 import { EngineError } from "../../src/index.js";
 import type { MergeChildOutput } from "../../src/index.js";
-import { MERGED_INTO_LEAD_REFUSAL } from "../../src/orchestration/refusals.js";
+import { MERGED_INTO_LEAD_REFUSAL } from "../../src/sessions/actions/merged-child.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { owner, until } from "../support/engine.js";

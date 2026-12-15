@@ -16,7 +16,7 @@ import type { CheckoutRef, CheckoutStatus, Workspaces } from "@polvo/workspaces"
 
 import type { ApprovalView } from "../../approvals/index.js";
 import { EngineError } from "../../core/errors.js";
-import { refuseOnMergedChild } from "../../orchestration/refusals.js";
+import { refuseOnMergedChild } from "./merged-child.js";
 import { asEngineError, plainReason } from "../errors.js";
 import { effectiveBase } from "../folders-of.js";
 import { publishBranch, remoteNameCandidates } from "../publish.js";
