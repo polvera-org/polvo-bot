@@ -352,10 +352,9 @@ is the branch of the one below it, so each shows only its own diff, and GitHub l
   Production protection keeps merges yours: `gh pr merge`, `pulls/<n>/merge-async` (how a whole
   stack is merged) and the GraphQL `enqueuePullRequest` are all refused while it is on.
 - CI: `scripts/ci-scope.mjs` checks a pull request whose base is an `agent/` or `polvo/` branch
-  against that base. For this repository's own CI the job filter in `.github/workflows/ci.yml` must
-  also let such a base through (an owner edit; agents do not change workflows). Without it, the
-  upper pull requests of a stack run no checks until they are retargeted and pushed again, and the
-  merge queue's run is their first full check.
+  against that base, and the job filters in `.github/workflows/ci.yml` let such a base through. A
+  stack whose branches do not have that filter yet runs no checks until the version branch is
+  merged into them.
 
 An agent can step around both. If the default branch must not move without you, turn on branch
 protection on GitHub. You merge.

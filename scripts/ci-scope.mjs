@@ -547,9 +547,8 @@ export function isStackedPr({ baseRef }) {
  * Whether a pull request is checked: one into a version branch or main (but the release pull
  * request, isReleasePr), polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes), or a
  * pull request stacked on one of polvo's branches (isStackedPr), checked against that base so it
- * sees only its own layer. ci.yml's `if:` can only test that the base starts with "v"
- * (expressions have no regex); this is the exact rule. Until ci.yml's `if:` also lets bases
- * starting with `agent/` and `polvo/` through, a stacked pull request's jobs are skipped there.
+ * sees only its own layer. ci.yml's `if:` can only test what the base starts with ("v", `agent/`
+ * or `polvo/`; expressions have no regex); this is the exact rule.
  */
 export function prChecked(input) {
   const { baseRef, headRef } = input;

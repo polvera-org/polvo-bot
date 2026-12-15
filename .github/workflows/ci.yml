@@ -25,12 +25,13 @@
 #   release PR. There is no dev branch.
 # - PRs: into a version branch or main, and polvo's stacked fix PRs (head `polvo/fix-*`, base the PR
 #   it fixes), so a fix the review loop could not land still gets an outside signal (github-loop
-#   soak, gap 6). Not the release PR: this repository's own default branch (the current version
-#   branch) into main, whose head commit already carries that branch's push run. Only that exact
-#   head is skipped: a fork's branch of the same name, another version branch or any other head
-#   into main is checked. Any other PR triggers the workflow but every job is skipped (here a base
-#   starting with "v" passes the `if:`; ci-scope.mjs prChecked then skips one that is not exactly
-#   `vX.Y.Z`, and holds the same release-PR rule, isReleasePr).
+#   soak, gap 6), and PRs stacked on an `agent/*` or `polvo/*` branch (#678). Not the release PR:
+#   this repository's own default branch (the current version branch) into main, whose head commit
+#   already carries that branch's push run. Only that exact head is skipped: a fork's branch of the
+#   same name, another version branch or any other head into main is checked. Any other PR triggers
+#   the workflow but every job is skipped (here a base starting with "v" passes the `if:`;
+#   ci-scope.mjs prChecked then skips one that is not exactly `vX.Y.Z`, and holds the same
+#   release-PR rule, isReleasePr).
 # - Nothing here names a secret or asks for an identity token: a PR's run holds a read-only token for
 #   this repo and nothing else. No pull_request_target, workflow_run or issue_comment.
 # - Every action is pinned by full commit SHA (Dependabot proposes updates monthly).
@@ -38,8 +39,8 @@ name: CI
 
 on:
   pull_request:
-    # Any base: `scope` and `ci ok` narrow it to version branches, main and polvo's fix branches
-    # (header).
+    # Any base: `scope` and `ci ok` narrow it to version branches, main, polvo's fix branches
+    # and PRs stacked on agent/ or polvo/ branches (header).
     # No `edited`: a retargeted PR keeps the scope of its old base until the next push, or a close
     # and reopen. A skipped run on every title edit would post a `skipped` "ci ok" (which counts as
     # passing) over a red one (ci-speed.design.md, section 6).
@@ -86,14 +87,15 @@ env:
 jobs:
   scope:
     name: scope
-    # PRs (including drafts) into a version branch or main, or polvo's stacked fix PRs.
+    # PRs (including drafts) into a version branch or main, polvo's stacked fix PRs, or PRs stacked on
+    # an agent/ or polvo/ branch.
     # Expressions have no regex and compare without case, so the exact rules live in ci-scope.mjs
     # (prChecked): a base that is not exactly vX.Y.Z, and the release PR (this repository's
     # default branch → main, whose head commit already passed the merge queue),
     # get mode "skip", and `ci ok` still reports.
     if: >-
       github.event_name != 'pull_request' ||
-      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-'))
+      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-') || startsWith(github.base_ref, 'agent/') || startsWith(github.base_ref, 'polvo/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -597,14 +599,15 @@ jobs:
   # The one status: green only when scope succeeded and every job above succeeded or was skipped
   # because the scope did not ask for it. Runs whatever happened above (always()), except where
   # scope itself is not meant to run (drafts, the release PR from this repository's default branch
-  # into main, PRs into another base that are not polvo's fix PRs).
+  # into main, PRs into another base that are neither polvo's fix PRs nor stacked
+  # on an agent/ or polvo/ branch).
   ci-ok:
     name: ci ok
     needs: [scope, static, test, isolation, image, scripts, scripts-macos, audit]
     if: >-
       always() &&
       (github.event_name != 'pull_request' ||
-      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-')))
+      (startsWith(github.base_ref, 'v') || github.base_ref == 'main' || startsWith(github.head_ref, 'polvo/fix-') || startsWith(github.base_ref, 'agent/') || startsWith(github.base_ref, 'polvo/')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
