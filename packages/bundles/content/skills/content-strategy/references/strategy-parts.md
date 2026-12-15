@@ -43,6 +43,8 @@ Start from one source of truth: a long piece, a talk, a launch note. List the sm
 - is shorter on screen than when spoken;
 - keeps the qualifiers that keep a claim true.
 
+A chain that works for one source: a carousel, then a short vertical video, then a landscape video, then a voice note or direct message to the people closest to it. Every link says the same thing as the source.
+
 ## Calendar
 
 - The next two to four weeks in detail: date, piece, pillar, channel, who makes it, status.

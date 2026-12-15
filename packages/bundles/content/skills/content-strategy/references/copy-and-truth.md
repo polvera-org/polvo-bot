@@ -13,7 +13,7 @@ Read this before writing a strategy's examples, a brief's "Must say", or any cop
 ## Truth
 
 - Verify every public figure, date, name and quote against a primary source.
-- Mark an illustrative example as an example. Never present a made-up case as a real one.
+- Mark an illustrative example as an example: tag it `EXAMPLE` in the piece's language (`EXEMPLO` in pt-BR). Never present a made-up case as a real one.
 - Shortening must never widen a claim: if the long version says "in our tests", the short one does too.
 - Keep the fact table outside the copy, so the copy can be pasted as it is.
 

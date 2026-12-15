@@ -211,7 +211,10 @@ describe("skills", () => {
     expect(s.body).toMatch(/Do not name an agent/);
     expect(s.body).toMatch(/Always a kill list/);
     const text = [s.body, ...(s.files ?? []).map((f) => f.content)].join("\n");
-    expect(text).not.toMatch(/carousel|reel|instagram|youtube|tiktok/i);
+    // Formats by their shape, never one platform's name or a production pipeline to assume.
+    expect(text).not.toMatch(/\breels?\b|instagram|youtube|tiktok|linkedin/i);
+    expect(text).toMatch(/Never assume a production pipeline/);
+    expect(text).toMatch(/As of \d{4}-\d{2}\. Re-verify each limit/);
   });
 
   it("a catch-up points to places in the app, never to a file path (the main agent never sends the owner to one)", () => {

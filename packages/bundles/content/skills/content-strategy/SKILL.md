@@ -70,7 +70,7 @@ Format:      <length, size or other limits, checked against the channel's curren
 Done when:   <how the owner approves it, e.g. a draft or a mockup reviewed before anything is published>
 ```
 
-Check a channel's format limits in its own current documentation before you write them into a brief; they change. `references/copy-and-truth.md` has the copy and fact rules every brief and piece follows.
+Check a channel's format limits in its own current documentation before you write them into a brief; they change. `references/platform-formats.md` has dated starting points for the common formats, to re-verify before use. `references/copy-and-truth.md` has the copy and fact rules every brief and piece follows.
 
 ## When unsure
 
