@@ -1,6 +1,9 @@
 // Writes the web mock's automation fixtures (the editor catalog, the bundled automations and the
 // validation goldens: generate.mjs) from the real packages' dist/.
 // Usage (from the repo root):
+//   pnpm web:fixtures            builds those packages, then writes the three files
+//   pnpm web:fixtures --check    the same, but only lists the files that differ (exit 1)
+// or by hand, after building them:
 //   pnpm turbo run build --filter=@polvo/kernel --filter=@polvo/automations \
 //     --filter=@polvo/bundles --filter=@polvo/plugin-research --filter=@polvo/plugin-slack
 //   node apps/web/test/automations-gen/catalog.mjs "$PWD"           writes the three files
@@ -12,10 +15,12 @@ import path from "node:path";
 
 import { fixtureFiles } from "./generate.mjs";
 
-const [root, flag] = process.argv.slice(2);
-if (!root || (flag && flag !== "--check")) {
+const [rootArg, flag] = process.argv.slice(2);
+if (!rootArg || (flag && flag !== "--check")) {
   throw new Error("usage: node catalog.mjs <repo-root> [--check]");
 }
+// Absolute, so the dist imports below are paths and not package names (`pnpm web:fixtures` passes ".").
+const root = path.resolve(rootArg);
 const dist = (p) => import(path.join(root, "packages", p));
 const pkgs = {
   kernel: await dist("kernel/dist/index.js"),

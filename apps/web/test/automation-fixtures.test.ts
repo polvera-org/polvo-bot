@@ -10,7 +10,7 @@ import { fixtureFiles, type FixturePackages } from "./automations-gen/generate.m
 /**
  * The mock's automation fixtures are generated (automations-gen/catalog.mjs): the generator, run
  * here in memory on the packages' source, must write exactly what is committed. On a failure,
- * build the packages and run the generator (catalog.mjs, its first lines say how).
+ * run `pnpm web:fixtures` (it builds the packages, then writes the files: catalog.mjs).
  *
  * The packages are not dependencies of the web app (scripts/cross-reads.mjs and turbo.json declare
  * this read): their source is loaded by path at run time, so the app's typecheck stays its own.
@@ -62,9 +62,7 @@ describe("automation fixtures match their generator", () => {
     expect(Object.keys(files)).toHaveLength(3);
     for (const [rel, text] of Object.entries(files)) {
       const committed = readFileSync(resolve(ROOT, rel), "utf8");
-      expect(committed, `${rel} differs from the generator: run automations-gen/catalog.mjs`).toBe(
-        text,
-      );
+      expect(committed, `${rel} differs from the generator: run pnpm web:fixtures`).toBe(text);
     }
   });
 });
