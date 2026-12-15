@@ -691,7 +691,7 @@ tables, from hand-written migrations per backend (`packages/db/drizzle/` for Pos
 | Agents | `agents` (`can_lead`; `character_style`, `character_look` and `voice_id` for its look and voice), `skills`, `agent_skills`, `agent_credentials`, `agent_workspaces` (extra folders), `delegation_edges` |
 | Secrets and plugins | `credentials` (ciphertext only), `plugin_state` |
 | Conversation | `threads`, `sessions`, `session_workspaces` (extra checkouts), `session_work`, `messages`, `runs`, `run_events`, `run_egress` |
-| Orchestration | `children` (one row per child: lead chat, child chat, kind, state, grants, report, checks, merge result), `review_items` (the owner's review queue: reasons, files, lines, the measured tips, state), `pr_proposals` (pull request proposals from chats) |
+| Orchestration | `children` (one row per child: lead chat, child chat, kind, state, grants, report, checks, merge result), `review_items` (the owner's review queue: reasons, files, lines, the measured tips, state) |
 | Safety | `approvals`, `audit_log`, `spend`, `permission_rules` |
 | Automations | `automations` (an instance has `source_instance` and `source_params`), `automation_runs`, `automation_node_runs` |
 | Channels | `channel_bindings`, `channel_inbound` |

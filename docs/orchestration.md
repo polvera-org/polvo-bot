@@ -532,7 +532,9 @@ One way for an agent's work to reach GitHub (#650): the agent works on its own b
 copy, and opens the pull request itself with `git push` and `gh pr create` on its computer
 ([github.md](github.md#the-agents-computer-real-git-and-gh)). There is no proposal to approve in
 the app and no tool for Polvo to run: the owner reviews and merges the pull request on GitHub. The
-engine's and the API's proposals code is gone, and the proposal tables drop in #651.
+engine's and the API's proposals code is gone, and the proposal tables were dropped (tenant
+migration 0051). A proposal still open at the upgrade is dropped; a pull request it
+already opened on GitHub stays open, and the owner reviews and merges it there.
 
 A lead still merges its stacked children into its own branch (`merge_child`), and sends its branch
 out as one pull request. An independent child is refused (`independent`): it pushes its own branch
@@ -655,7 +657,7 @@ a deleted agent are never listed as an asker.
 | Trial merges, merges into a copy, conflicts, the lease | `packages/workspaces/src/merge.ts`, `locks.ts` ([README](../packages/workspaces/README.md#merges-between-chats-orchestration-design-7)) |
 | The one review queue | `packages/engine/src/queue/` |
 | Computer runs: the decision, broker, egress log, adopt, Work watcher | `packages/engine/src/runs/computer.ts`, `src/computer/`, `src/sessions/adopt.ts`, `src/work/` |
-| Tables `children`, `review_items` (and `pr_proposals`, until it drops in #651) | `packages/db/drizzle/tenant/` (migrations), `src/repos/orchestration.ts`, `src/repos/review.ts` |
+| Tables `children`, `review_items` | `packages/db/drizzle/tenant/` (migrations), `src/repos/orchestration.ts`, `src/repos/review.ts` |
 | Routes | `apps/api/src/modules/`: `children/children.routes.ts`, `review/review.routes.ts`, `threads/threads.routes.ts`, `office/office.routes.ts` |
 | The office page, the sidebar line | `apps/web/src/routes/office/`, `apps/web/src/layout/SlotMeter.tsx` |
 

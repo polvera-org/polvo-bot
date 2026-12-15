@@ -170,47 +170,6 @@ export type ReviewKind = (typeof REVIEW_KINDS)[number];
 export const REVIEW_STATES = ["open", "approved", "rejected", "sent_back", "done"] as const;
 export type ReviewState = (typeof REVIEW_STATES)[number];
 
-/**
- * A pull request proposal's life: `proposed` → `approved` → `publishing` → `open` → `merged` or
- * `closed`. Side exits: `failed` (the push or the open failed; retryable), `rejected` (owner),
- * `withdrawn` (whoever proposed it), `blocked` (a stacked one whose lower half will not land).
- */
-export const PROPOSAL_STATES = [
-  "proposed",
-  "approved",
-  "publishing",
-  "open",
-  "merged",
-  "closed",
-  "failed",
-  "rejected",
-  "withdrawn",
-  "blocked",
-] as const;
-export type ProposalState = (typeof PROPOSAL_STATES)[number];
-/** At most one row in these states per chat and folder (`pr_proposals_live_uq`). */
-export const LIVE_PROPOSAL_STATES = [
-  "proposed",
-  "approved",
-  "publishing",
-  "open",
-  "blocked",
-  "failed",
-] as const satisfies readonly ProposalState[];
-/** Wait on the owner. (An `open` row with commits not pushed yet waits too; the repo counts it.) */
-export const WAITING_PROPOSAL_STATES = [
-  "proposed",
-  "failed",
-  "blocked",
-] as const satisfies readonly ProposalState[];
-
-/** `folder`: into the folder's base branch. `stack`: into the parent proposal's remote branch. */
-export const PROPOSAL_BASE_KINDS = ["folder", "stack"] as const;
-export type ProposalBaseKind = (typeof PROPOSAL_BASE_KINDS)[number];
-
-export const PROPOSERS = ["agent", "owner"] as const;
-export type Proposer = (typeof PROPOSERS)[number];
-
 /** A chat folder's pull request on GitHub (`session_work.pr_state`). Draft is its own column. */
 export const WORK_PR_STATES = ["open", "merged", "closed"] as const;
 export type WorkPrState = (typeof WORK_PR_STATES)[number];
