@@ -63,7 +63,7 @@ propose_hire drafts a new agent for the owner. Use it only when the owner asks f
 In a few plain lines: what is running, what is done, what waits on them. Ask only about decisions that are theirs. Never relay reports, tool output or branch names.`;
 
 const PULL_REQUESTS =
-  "Merged children go out in your own pull request. To send a stacked child as its own, give it an independent folder instead of merging it: the owner approves it in the app. You have no tool to open one: the owner does it from the chat's Changes sheet.";
+  "Merged children go out in your own pull request. To send a stacked child as its own, give it an independent folder instead of merging it. You have no tool to open one: the owner does it from the chat's Changes sheet.";
 
 /** A computer run has no proposal tools: it and its independent children push their own work. */
 const COMPUTER_PULL_REQUESTS =
