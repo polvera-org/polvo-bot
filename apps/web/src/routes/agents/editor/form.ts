@@ -1,4 +1,6 @@
 import {
+  COMPACT_AT_PCT_MAX,
+  COMPACT_AT_PCT_MIN,
   normalizeAvatarSeed,
   randomAvatarSeed,
   type AgentCreateInput,
@@ -45,6 +47,8 @@ export interface EditorForm {
   autonomy: boolean;
   /** ElevenLabs voice id for calls; "" = the Voice calls plugin's default voice. */
   voiceId: string;
+  /** Compaction target in whole percent, as typed; "" = the model's default (#644). */
+  compactAt: string;
 }
 
 /** What a new agent may use unless the owner says otherwise: look and search, nothing that writes. */
@@ -71,6 +75,7 @@ export const blankForm = (): EditorForm => ({
   // On by default (owner's decision, 2026-11-23); the API keeps it off where it cannot be on.
   autonomy: true,
   voiceId: "",
+  compactAt: "",
 });
 
 const usd = (n: number | null | undefined) => (n == null ? "" : String(n));
@@ -96,6 +101,7 @@ export const formFromAgent = (a: Agent): EditorForm => ({
   canReadDiagnostics: a.canReadDiagnostics ?? false,
   autonomy: a.autonomy ?? false,
   voiceId: a.voiceId ?? "",
+  compactAt: a.compactAtPct == null ? "" : String(a.compactAtPct),
 });
 
 /**
@@ -138,7 +144,8 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     a.canLead === b.canLead &&
     a.canReadDiagnostics === b.canReadDiagnostics &&
     a.autonomy === b.autonomy &&
-    a.voiceId === b.voiceId
+    a.voiceId === b.voiceId &&
+    a.compactAt.trim() === b.compactAt.trim()
   );
 }
 
@@ -166,6 +173,52 @@ export function autonomyBlock(
   return null;
 }
 
+/**
+ * "40", "40%" → 40; "" → null (the model's default); anything but a whole percent from 1 to 100 →
+ * undefined (not one we accept). The API refuses the same.
+ */
+export function parseCompactAt(text: string): number | null | undefined {
+  const t = text.trim().replace(/\s*%$/, "");
+  if (t === "") return null;
+  if (!/^\d{1,3}$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= COMPACT_AT_PCT_MIN && n <= COMPACT_AT_PCT_MAX ? n : undefined;
+}
+
+/** A program's models as the editor options carry them: a harness that takes a target says each model's. */
+interface TargetModel {
+  id: string;
+  name: string;
+  contextWindowTokens?: number;
+  compactAtPct?: number;
+}
+
+/** Whether the harness takes a compaction target: its models carry one (crabagent). */
+export const takesCompactTarget = (program: { models: TargetModel[] } | undefined): boolean =>
+  program?.models.some((m) => m.compactAtPct !== undefined) ?? false;
+
+/**
+ * What an empty "Compact at" stands for, in words: the chosen model's own target (and its window
+ * when the harness says it), or, with no model chosen, the one target all of them share.
+ */
+export function inheritedCompactAt(
+  program: { models: TargetModel[] } | undefined,
+  modelId: string,
+): string {
+  const models = program?.models ?? [];
+  const m = models.find((x) => x.id === modelId && x.compactAtPct !== undefined);
+  if (m) {
+    const window = m.contextWindowTokens
+      ? ` of its ${m.contextWindowTokens.toLocaleString("en-US")}-token window`
+      : "";
+    return `Empty: ${m.name}'s default, ${m.compactAtPct} %${window}.`;
+  }
+  const shared = [...new Set(models.flatMap((x) => (x.compactAtPct !== undefined ? [x.compactAtPct] : [])))];
+  return shared.length === 1
+    ? `Empty: the model's default, ${shared[0]} %.`
+    : "Empty: the default of the model it runs on.";
+}
+
 /** "12", "12.5", "$12" → number; "" → null; anything else → undefined (not a number we accept). */
 export function parseUsd(text: string): number | null | undefined {
   const t = text.trim().replace(/^\$/, "");
@@ -181,6 +234,7 @@ export interface FormErrors {
   monthlyLimit?: string;
   instructions?: string;
   seed?: string;
+  compactAt?: string;
 }
 
 /**
@@ -208,6 +262,8 @@ export function validate(f: EditorForm, takenNames: string[], savedName?: string
     e.monthlyLimit = "Use a number of dollars, like 20 or 12.50.";
   if (f.instructions.length > 50_000)
     e.instructions = "That is too long. Trim it below 50,000 letters.";
+  if (parseCompactAt(f.compactAt) === undefined)
+    e.compactAt = "Use a whole number from 1 to 100, or leave it empty for the model's default.";
   return e;
 }
 
@@ -236,6 +292,7 @@ function fields(f: EditorForm) {
     perRunLimitUsd: parseUsd(f.perRunLimit) ?? null,
     weeklyLimitUsd: weeklyOf(parseUsd(f.monthlyLimit) ?? null),
     voiceId: f.voiceId || null,
+    compactAtPct: parseCompactAt(f.compactAt) ?? null,
   };
 }
 
@@ -323,6 +380,11 @@ const money = (t: string) =>
 
 const onOff = (on: boolean) => (on ? "On" : "Off");
 
+const compactText = (t: string) => {
+  const n = parseCompactAt(t);
+  return n == null ? "The model's default" : `${n} % of the context window`;
+};
+
 /** What differs between the saved agent and the form, in words, for the "What changed" sheet. */
 export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[] {
   const out: Change[] = [];
@@ -384,6 +446,7 @@ export function changeList(base: EditorForm, f: EditorForm, l: Lookups): Change[
     onOff(base.canReadDiagnostics),
     onOff(f.canReadDiagnostics),
   );
+  add("compactAt", "Compacts at", compactText(base.compactAt), compactText(f.compactAt));
   if (base.voiceId !== f.voiceId) {
     const voice = (id: string) => (id ? (l.voice?.(id) ?? id) : "Default voice");
     add("voice", "Voice", voice(base.voiceId), voice(f.voiceId));
