@@ -134,19 +134,27 @@ describe("a computer run's context", () => {
 });
 
 describe("the lead guide", () => {
-  it("a lead sets up its own pull request, and no lead is offered a proposal tool", () => {
-    expect(leadGuide()).toContain("You set up your own pull request");
-    expect(leadGuide()).not.toContain("propose_pull_request");
+  it("no lead is offered a proposal tool", () => {
+    for (const computer of [false, true]) {
+      expect(leadGuide({ computer })).not.toContain("propose_pull_request");
+      expect(leadGuide({ computer })).not.toContain("{{");
+    }
     expect(leadGuide({ computer: false })).toBe(leadGuide());
-    expect(leadGuide()).not.toContain("{{");
   });
 
-  it("a lead is told children push their own pull requests, on any run", () => {
-    for (const g of [leadGuide(), leadGuide({ computer: true })]) {
-      expect(g).toContain(
-        "An independent child pushes its own branch and opens its own pull request.",
-      );
-      expect(g).not.toContain("{{");
-    }
+  // The guide follows the lead's run, like its instructions (#650): never "push" beside "do not push".
+  it("a computer lead pushes and opens its pull request, as its instructions allow", () => {
+    const text = [runInstructions({ ...base, computer: true }), leadGuide({ computer: true })].join("\n\n");
+    expect(text).toContain("You set up your own pull request: push your branch and open it with git and gh.");
+    expect(text).toContain("An independent child pushes its own branch and opens its own pull request");
+    expect(text).not.toContain("Do not push");
+  });
+
+  it("a lead without a computer does not push, as its instructions say", () => {
+    const text = [runInstructions(base), leadGuide()].join("\n\n");
+    expect(text).toContain("Leave your changes uncommitted");
+    expect(text).toContain("Do not push or open a pull request: your work stays on your branch");
+    expect(text).not.toContain("You set up your own pull request");
+    expect(text).not.toContain("git and gh");
   });
 });

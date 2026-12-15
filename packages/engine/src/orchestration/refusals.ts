@@ -130,7 +130,7 @@ export const sentences = {
   leadMovedSync: (folder: string, title: string) =>
     `Your chat is in another folder now. Switch back to ${folder} to sync ${title}, or drop it with stop_child.`,
   independent:
-    "An independent child is not merged into your branch: it pushes its own branch and opens its own pull request, and the owner merges that on GitHub.",
+    "An independent child is not merged into your branch: it goes out as its own pull request, never through yours.",
   takeInterrupted: (title: string) =>
     `A restart interrupted taking the conflicts of ${title} into your folder. Some files may hold its changes or conflict markers. Check them, fix or undo them, then call merge_child again.`,
   syncInterrupted: (title: string) =>
