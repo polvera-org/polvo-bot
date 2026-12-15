@@ -108,6 +108,7 @@ GET /api/workspaces/:id/file private space -
 GET /api/workspaces/:id/raw private space -
 GET /api/workspaces/:id/source private space -
 GET /api/workspaces/:id/tree private space -
+GET /api/workspaces/browse private space -
 GET /health public no-space -
 PATCH /api/agents/:id private space -
 PATCH /api/automations/:id private space -

@@ -102,3 +102,42 @@ export const workspaceCheckSchema = z.object({
   fix: z.string().nullable(),
 });
 export type WorkspaceCheckDto = z.infer<typeof workspaceCheckSchema>;
+
+/** Most folders one `GET /workspaces/browse` answer lists; `truncated` says when there were more. */
+export const FOLDER_BROWSE_MAX = 1000;
+
+/**
+ * `GET /workspaces/browse`: the folder picker of "A folder I have" (#626). `path` is absolute or
+ * starts with `~`; unset is the home folder of the computer running polvo. `showHidden` "1" or
+ * "true" lists dot-folders too. The space owner's alone, like adding a folder from this computer.
+ */
+export const folderBrowseQuery = z.object({
+  path: z.string().max(4096).optional(),
+  showHidden: z.enum(["0", "1", "false", "true"]).optional(),
+});
+export type FolderBrowseQuery = z.input<typeof folderBrowseQuery>;
+
+export const folderBrowseEntrySchema = z.object({
+  name: z.string(),
+  /** Absolute path, for the next browse or for the folder to add. */
+  path: z.string(),
+});
+export type FolderBrowseEntryDto = z.infer<typeof folderBrowseEntrySchema>;
+
+/**
+ * One folder's sub-folders, sorted by name. Folders only: files are never listed, and neither are
+ * sensitive folders (`.ssh`, `.gnupg`, `.aws`, ...), whatever `showHidden` says; asking for one is
+ * refused (403).
+ */
+export const folderBrowseSchema = z.object({
+  /** The folder listed, links resolved. */
+  path: z.string(),
+  /** The folder above it; null at the top of the disk. */
+  parent: z.string().nullable(),
+  /** The home folder of the computer running polvo, where browsing starts. */
+  home: z.string(),
+  folders: z.array(folderBrowseEntrySchema),
+  /** More than FOLDER_BROWSE_MAX folders: the first ones by name are listed. */
+  truncated: z.boolean(),
+});
+export type FolderBrowseDto = z.infer<typeof folderBrowseSchema>;

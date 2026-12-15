@@ -35,6 +35,7 @@ export {
   foldName,
   hasGitSegment,
   isGitName,
+  isSensitiveDir,
   isSensitivePath,
   makeSlug,
   PACKAGE_DEPENDENCY_KEYS,
