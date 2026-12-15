@@ -26,8 +26,27 @@ export const KIND_ONE: Record<MarketKind, string> = {
 /** The group needs 10 or more entries before a search box earns its place. */
 export const SEARCH_FROM = 10;
 
-/** `/market/core/juno`: the id is a bundle key with a slash, so the listing path uses a splat. */
-export const listingPath = (id: string): string => `/market/${id}`;
+/** The marketplace's section on the Plugins page: its anchor, and where a link to it scrolls. */
+export const CATALOG_ID = "marketplace";
+
+/** Which group of the shelf `?show=` opens: the owner's words in the address, not the API's. */
+export const SHOW_OF: Record<MarketKind, string> = {
+  agent: "agents",
+  skill: "skills",
+  automation: "routines",
+};
+
+/**
+ * The marketplace lives on the Plugins page, under Installed: a link to it opens one group of
+ * the shelf (`?show=`) and the page scrolls down to it.
+ */
+export const catalogPath = (kind: MarketKind = "agent"): string => `/plugins?show=${SHOW_OF[kind]}`;
+
+/**
+ * `/plugins/catalog/core/juno`: the id is a bundle key with a slash, so the listing path uses a
+ * splat. Old `/market` and `/market/*` links redirect here (`index.tsx`).
+ */
+export const listingPath = (id: string): string => `/plugins/catalog/${id}`;
 
 /** The id out of the splat (which may arrive percent-encoded). */
 export function idFromSplat(splat: string | undefined): string {

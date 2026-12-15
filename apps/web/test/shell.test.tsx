@@ -37,7 +37,8 @@ describe("places", () => {
     expect(placeOf("/pages/home")).toBeNull();
     for (const p of ["/settings", "/settings/budgets", "/agents", "/agents/a/edit", "/skills"])
       expect(placeOf(p)).toBe("settings");
-    for (const p of ["/team", "/plugins/x", "/market"]) expect(placeOf(p)).toBe("settings");
+    for (const p of ["/team", "/plugins/x", "/plugins/catalog/core/juno"])
+      expect(placeOf(p)).toBe("settings");
     expect(placeOf("/nope")).toBeNull();
   });
 

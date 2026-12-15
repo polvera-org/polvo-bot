@@ -1,14 +1,15 @@
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
-import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
-import { Badge, Banner, Icon, RowGroup, Switch } from "@polvo/ui";
-import { Link } from "react-router";
+import { Badge, Banner, Icon, Switch } from "@polvo/ui";
+import { useEffect, useRef } from "react";
+import { Link, useSearchParams } from "react-router";
 
-import { usePlugins, useUpdatePlugin, type Plugin } from "../../api";
-import { LinkRow } from "../../components/LinkRow";
+import { useMarket, usePlugins, useUpdatePlugin, type Plugin } from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { Section } from "../../components/Section";
+import { Catalog } from "../market/Catalog";
+import { CATALOG_ID } from "../market/lib";
 import { SwitchOffDialog } from "./Dialogs";
 import { markOf, PluginIcon, plural } from "./model";
 import { usePluginSwitch } from "./useSwitch";
@@ -71,19 +72,31 @@ function PluginCard({
   );
 }
 
-/** Route `/plugins`: the installed plugins as cards, each with a way in and a switch. */
+/**
+ * Route `/plugins`: the installed plugins as cards, each with a way in and a switch, then the
+ * marketplace of ready-made agents, skills and routines. A link that opens a group of the shelf
+ * (`?show=agents`) scrolls down to it once both have loaded, so nothing moves it after.
+ */
 export function PluginsPage() {
   const plugins = usePlugins();
   const update = useUpdatePlugin();
   const list = plugins.data ?? [];
   const switching = usePluginSwitch(list, update);
   const confirm = switching.confirmOff;
+  const market = useMarket();
+  const [params] = useSearchParams();
+  const toCatalog = useRef(params.has("show"));
+  useEffect(() => {
+    if (!toCatalog.current || !plugins.isSuccess || !market.isSuccess) return;
+    toCatalog.current = false;
+    document.getElementById(CATALOG_ID)?.scrollIntoView?.({ block: "start" });
+  }, [plugins.isSuccess, market.isSuccess]);
 
   return (
     <PageScaffold
       title="Plugins"
       back="/settings"
-      description="Add-ons that give your agents new abilities. They come with the app: all you do here is switch them on or off for this space."
+      description="Add-ons that give your agents new abilities, and ready-made agents, skills and routines to add. They all come with the app."
     >
       <QueryView
         query={plugins}
@@ -132,20 +145,12 @@ export function PluginsPage() {
                   ))}
                 </div>
               </Section>
-
-              <RowGroup note="Plugins give agents new abilities. Ready-made agents, skills and routines live in the marketplace.">
-                <LinkRow
-                  to="/market"
-                  className="plugin-row"
-                  icon={<Icon icon={StorefrontIcon} size={28} weight="regular" />}
-                  label="Marketplace"
-                  description="Ready-made agents, skills and routines to add"
-                />
-              </RowGroup>
             </div>
           );
         }}
       </QueryView>
+
+      <Catalog />
 
       {confirm ? (
         <SwitchOffDialog

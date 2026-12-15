@@ -56,8 +56,9 @@ describe("plugins list", () => {
     expect(cardOf("Slack")).toHaveTextContent("Off");
     expect(screen.getByText(/needs attention/i, { selector: "[role=alert], div, p" })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/\b1\.0\.0\b/);
-    // On the page: the settings sidebar beside it has a Marketplace row of its own.
-    expect(within(screen.getByRole("main")).getByRole("link", { name: /Marketplace/ })).toBeInTheDocument();
+    // The marketplace is on the page itself, under the cards (#624): no link away to it.
+    expect(await screen.findByRole("region", { name: "Marketplace" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).queryByRole("link", { name: /^Marketplace/ })).toBeNull();
   });
 
   it("opens a plugin from its gear", async () => {

@@ -107,7 +107,7 @@ describe("agents list", () => {
     const { router } = renderApp("/agents", polvera);
     await screen.findByRole("heading", { name: "Your agents" });
     expect(screen.getByRole("link", { name: /Add a ready-made agent/ }).getAttribute("href")).toBe(
-      "/market",
+      "/plugins?show=agents",
     );
     await userEvent.click(screen.getAllByRole("button", { name: /New agent/ })[0]!);
     await waitFor(() => expect(router.state.location.pathname).toBe("/agents/new"));

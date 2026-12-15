@@ -9,6 +9,7 @@ import { useAgents, useSkills, type Skill } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { catalogPath } from "../market/lib";
 import { matchesSkill, originOf, SEARCH_FROM, usersOf } from "./lib";
 import { SkillRow } from "./SkillRow";
 import "./skills.css";
@@ -46,7 +47,7 @@ export function SkillsPage() {
                   </Button>
                   <Button
                     leadingIcon={<Icon icon={StorefrontIcon} />}
-                    onClick={() => void navigate("/market")}
+                    onClick={() => void navigate(catalogPath("skill"))}
                   >
                     Browse ready-made ones
                   </Button>
@@ -126,7 +127,7 @@ function SkillList({
 
       <RowGroup>
         <LinkRow
-          to="/market"
+          to={catalogPath("skill")}
           icon={<Icon icon={StorefrontIcon} />}
           label="Looking for a ready-made one?"
           description="The marketplace has skills you can add in a tap."

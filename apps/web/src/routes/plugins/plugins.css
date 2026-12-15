@@ -11,42 +11,6 @@
   padding-bottom: var(--polvo-space-6);
   min-width: 0;
 }
-/* Row groups sit in the text column, as on every other screen of the app (no bleed). */
-.plugins-page__quiet {
-  margin: 0;
-  color: var(--polvo-text-muted);
-  font-size: var(--polvo-text-md);
-}
-/* the icon: 28px in a 40px column, printed on the row */
-.plugin-row.polvo-nav-row {
-  min-height: 72px;
-  padding-block: var(--polvo-space-3);
-}
-.plugin-row .polvo-nav-row__icon {
-  min-width: 40px;
-  min-height: 40px;
-}
-.plugin-row .polvo-nav-row__icon > svg {
-  width: 28px;
-  height: 28px;
-}
-/* switched off: the icon goes quiet, the name stays readable, the mark says "Off" */
-.plugin-row:has([data-mark="off"]) .polvo-nav-row__icon {
-  color: var(--polvo-text-muted);
-}
-/* the name, with the state in words right next to it */
-.plugin-row__name {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px var(--polvo-space-3);
-}
-.plugin-row .polvo-nav-row__description {
-  line-height: var(--polvo-leading-normal);
-}
-.plugin-row__reason {
-  color: var(--polvo-text);
-}
 
 /* ---- installed plugins as cards: icon, name, mark, a gear and a switch ---- */
 
