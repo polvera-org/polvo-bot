@@ -16,11 +16,11 @@ import {
   setChildState,
   storeChildReport,
 } from "@polvo/db";
-import type { Child, Message } from "@polvo/db";
+import type { Child, ChildKind, Message } from "@polvo/db";
 
 import { reportMessage, reportText } from "./prompts.js";
 import type { ReportEntry } from "./prompts.js";
-import { BUSY, changedNothing, isScratch, stateAfter, stateOf } from "./service.js";
+import { BUSY, changedNothing, stateAfter, stateOf } from "./service.js";
 import type { Ctx, Reports } from "./service.js";
 
 /** The longest report summary a `child_note` card entry carries. */
@@ -151,7 +151,7 @@ export function createReports(ctx: Ctx): Reports {
       agentName,
       state: stateOf(row),
       report: row.report ?? "",
-      repository: !isScratch(row),
+      kind: row.kind as ChildKind,
     }));
     const card = {
       kind: "child_note",

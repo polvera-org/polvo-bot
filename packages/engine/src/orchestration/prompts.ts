@@ -87,8 +87,8 @@ export interface ReportEntry {
   agentName: string;
   state: ChildState;
   report: string;
-  /** The child works in a repository (`RunCapabilities.repository`): a scratch child does not. */
-  repository: boolean;
+  /** Which tools the wake-up names for this child (`nextSteps`). */
+  kind: ChildKind;
 }
 
 /** A fresh delimiter nonce for one delivery: 24 hex characters a child cannot guess. */
@@ -133,14 +133,25 @@ export function reportMessage(entries: ReportEntry[], nonce = reportNonce()): st
 }
 
 /**
- * The tools the wake-up names (#650): merge_child and sync_child only for a child in a repository,
- * since a scratch child's run refuses both.
+ * The tools the wake-up names (#650): merge_child and sync_child only for a stacked child (an
+ * independent or scratch child's run refuses both), and run_checks with child only for an
+ * independent one. A tool that fits some of the batch says which child it is for.
  */
 function nextSteps(entries: ReportEntry[]): string {
-  const inRepo = entries.filter((e) => e.repository).length;
-  if (inRepo === 0) return "What you can do: message_child, stop_child.";
-  const only = inRepo < entries.length ? ", for a child with a branch" : "";
-  return `What you can do: merge_child${only} (then run_checks once, after the last merge), sync_child${only}, message_child, stop_child.`;
+  const kinds = new Set(entries.map((e) => e.kind));
+  const mixed = kinds.size > 1;
+  const steps: string[] = [];
+  if (kinds.has("stacked")) {
+    const only = mixed ? ", for a stacked child" : "";
+    steps.push(
+      `merge_child${only} (then run_checks once, after the last merge)`,
+      `sync_child${only}`,
+    );
+  }
+  if (kinds.has("independent"))
+    steps.push(`run_checks with child${mixed ? ", for an independent child" : ""}`);
+  steps.push("message_child", "stop_child");
+  return `What you can do: ${steps.join(", ")}.`;
 }
 
 /** What a child's last run left for the lead (design 11.5). */
