@@ -299,27 +299,45 @@ function SpaceFile({ path }: { path: string }) {
     </>
   ) : (
     <>
+      {/* a phone's bar keeps room for the name: Edit is its icon, Refresh moves to the menu */}
       {file?.editable ? (
-        <Button
-          size="sm"
-          leadingIcon={<Icon icon={PencilSimpleIcon} />}
-          onClick={() => startEdit(file)}
-        >
-          Edit
-        </Button>
+        phone ? (
+          <IconButton
+            aria-label="Edit"
+            icon={<Icon icon={PencilSimpleIcon} />}
+            onClick={() => startEdit(file)}
+          />
+        ) : (
+          <Button
+            size="sm"
+            leadingIcon={<Icon icon={PencilSimpleIcon} />}
+            onClick={() => startEdit(file)}
+          >
+            Edit
+          </Button>
+        )
       ) : null}
-      <IconButton aria-label="Refresh" icon={<Icon icon={ArrowClockwiseIcon} />} onClick={refresh} />
+      {phone ? null : (
+        <IconButton aria-label="Refresh" icon={<Icon icon={ArrowClockwiseIcon} />} onClick={refresh} />
+      )}
       <CopyPathButton text={rest} />
-      {file ? (
+      {file || phone ? (
         <Menu
           aria-label="File actions"
           trigger={(p) => (
             <IconButton {...p} icon={<Icon icon={DotsThreeIcon} />} aria-label="More actions" />
           )}
         >
-          <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={() => setDeleting(true)}>
-            Delete file…
-          </MenuItem>
+          {phone ? (
+            <MenuItem icon={<Icon icon={ArrowClockwiseIcon} />} onSelect={refresh}>
+              Refresh
+            </MenuItem>
+          ) : null}
+          {file ? (
+            <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={() => setDeleting(true)}>
+              Delete file…
+            </MenuItem>
+          ) : null}
         </Menu>
       ) : null}
     </>
