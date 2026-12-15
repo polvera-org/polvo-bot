@@ -219,6 +219,13 @@ describe.skipIf(!reachable)("space files root", () => {
     expect(existsSync(path.join(t.memoryDir({ slug: liveSlug }), ".env"))).toBe(true);
   });
 
+  it("a delete answers the path as given, even when it looks like a secret", async () => {
+    // A name the redactor would mask: the answer still names what went.
+    put(t.knowledgeDir(), `${SECRET}.md`, "x");
+    expect(await t.engine.spaceFiles.remove(t.space, `shared/${SECRET}.md`)).toEqual({ path: `shared/${SECRET}.md`, kind: "file" });
+    expect(existsSync(path.join(t.knowledgeDir(), `${SECRET}.md`))).toBe(false);
+  });
+
   it("refuses to delete a folder holding a dotfile or a link, and leaves it whole", async () => {
     put(t.knowledgeDir(), "kept/a.md", "a");
     put(t.knowledgeDir(), "kept/.secret", "s");

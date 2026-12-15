@@ -310,7 +310,8 @@ export function createSpaceFiles(d: {
         throw asEngineError(err, redactor);
       }
       if (!r.ok) throw refusal(r.reason);
-      return { path: redactor.redact(p), kind: r.kind };
+      // `p` passed pathAllowed and names what went: answered as given, never masked.
+      return { path: p, kind: r.kind };
     },
   };
   return api;
