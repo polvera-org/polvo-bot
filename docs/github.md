@@ -319,9 +319,9 @@ tool.
 An agent can step around both. If the default branch must not move without you, turn on branch
 protection on GitHub. You merge.
 
-A computer run is not offered `git_status`, the four proposal tools, `github_list_prs`,
-`github_comment` or `github_label`. Its commits are taken into the chat's branch at the end of the
-run (and before a merge or check reads the branch), not undone into unsaved changes.
+A computer run is not offered `github_list_prs`, `github_comment` or `github_label`. Its commits
+are taken into the chat's branch at the end of the run (and before a merge or check reads the
+branch), not undone into unsaved changes.
 
 **The status line and the Changes sheet.** Under the message box, one line says the folder's
 state: the branch (a menu of the folders the agent may work in; picking another starts a new
@@ -335,28 +335,20 @@ about once a minute (`GET /api/threads/:id/work`). A pull request counts as the 
 commit is in the chat's history and the bot account opened it. Flags: "Pushed outside polvo/" and
 "History was rewritten".
 
-### Without the computer: proposal tools
+### Without the computer: no pull request tool
 
-An agent in a chat has no git credentials and cannot push. It can do five things, through tools
-that Polvo itself runs, so the token stays in Polvo:
+An agent in a chat has no git credentials and cannot push, and no agent run is offered a pull
+request tool any more (#647). What an agent without a computer does with its work: it leaves it
+uncommitted in the chat's copy, and you open the pull request from the **Changes** sheet (or keep
+the changes). Its guide says so, and a child says in its report that the work is ready for one:
+its lead merges it, or sets up the pull request you approve.
 
-| Tool | What it does |
-| --- | --- |
-| `git_status` | Branch, base, how far ahead or behind, unsaved files, and this chat's pull request proposal |
-| `propose_pull_request` | Proposes the chat's branch as a pull request: `title`, `body`, `draft?`, `stack?` (`auto` or `none`), and `child?` for a lead proposing for a stacked child. Unsaved work is committed first. Nothing is sent, unless the folder opens pull requests without asking (below) |
-| `update_pull_request` | Changes a proposal's title, body or draft, or re-reads the branch (`refresh`). On an open pull request the change waits for you |
-| `withdraw_pull_request` | Takes back a proposal that is not approved yet |
-| `list_pull_requests` | This chat's proposals and where each stands |
-
-A proposal appears on the lead chat, and **you** approve it there; only then does Polvo push and
-open the pull request. The exception is a folder with **Open pull requests without asking** on
-(Settings › Folders): there a run that works without asking has its proposal approved by Polvo at
-once, and the pull request opens before the tool answers. You review it on GitHub or in the review
-queue. See [orchestration.md](orchestration.md#pull-request-proposals). The agent chooses no branch name and no base: Polvo makes the name
-(`polvo/<slug>`) and picks the base. An agent cannot push, force-push, delete, merge, close or
-approve. A child does not get `propose_pull_request`: its lead proposes for it. A run on untrusted
-content gets none of these tools. How proposals, stacks and approvals work:
-[orchestration.md](orchestration.md#pull-request-proposals).
+The owner-facing path is unchanged: **Open a pull request…** in the Changes sheet makes a
+proposal, and **you** approve it; only then does Polvo push and open the pull request. The
+exception is a folder with **Open pull requests without asking** on (Settings › Folders): there it
+opens at once. You review it on GitHub or in the review queue. See
+[orchestration.md](orchestration.md#pull-request-proposals). Polvo makes the branch name
+(`polvo/<slug>`) and picks the base.
 
 **View changes.** Each proposal has a View changes button that shows the diff you are about to send,
 from the commit it forks at to the commit you approve. Secrets are masked and the size is capped.

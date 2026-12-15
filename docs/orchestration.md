@@ -543,13 +543,14 @@ of it.
 
 **Who proposes.**
 
-- A lead or a root chat's agent, with the tool `propose_pull_request`
-  ([the tools](github.md#what-an-agent-can-do-with-git)).
 - The owner, with "Open a pull request…" in a chat's Changes sheet (the status line under the
   message box opens it) or the `/pr` command, or "Open pull request" on a helper row. The chat
   never suggests one by itself.
-- A child does not propose for itself: its lead does, or the owner presses the button in the
-  child's chat. Either way the proposal lands on the lead.
+- No agent has a proposal tool any more (#647): an agent without a computer leaves its work
+  uncommitted for the owner, and an agent on a computer pushes its branch and opens the pull
+  request itself with git and gh.
+- A child does not propose for itself: its lead sets it up (merging it, or `requestChildPr`), or
+  the owner presses the button in the child's chat. Either way the proposal lands on the lead.
 - **Keep changes makes no proposal.** It only saves the work in the chat. Keep and Discard are in
   the Changes sheet too (and `/commit`, `/discard`): no card asks about them after a turn. The
   status line says how many files are uncommitted.
@@ -598,10 +599,9 @@ The reasons are in [security.md](security.md#pull-request-proposals).
 the folder; off by default). Only the space's owner can switch it, and each change is audited as
 `workspace.open_prs_unasked`. With it on:
 
-- `propose_pull_request` from a run that works without asking is approved by the host at once
-  and published before the tool answers. The answer has the pull request's link, or the error.
-  "Works without asking" is the run's own gate (the agent's "Work without asking", or its plugin's
-  Approvals set to Auto, and every check of
+- A proposal from a run that works without asking is approved by the host at once
+  and published before the answer. "Works without asking" is the run's own gate (the agent's
+  "Work without asking", or its plugin's Approvals set to Auto, and every check of
   [security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)). A run that asks
   still waits for you, as above.
 - The approval is the same one yours is: the pinned commit and text, the range measured again
@@ -770,7 +770,7 @@ Pull request proposals:
 
 - **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
   second button. To send a stacked child as its own pull request, press "Open a pull request…" in
-  the Changes sheet of the child's chat, or have the lead call `propose_pull_request` for it.
+  the Changes sheet of the child's chat.
 - **A change of base sends an approved child back.** When a lower pull request merges and an
   approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
   even when its range got smaller.

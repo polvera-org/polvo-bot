@@ -1,8 +1,9 @@
 // The `proposals` extension (pr-proposals design 2.3, 2.6): the one place a pull request
 // proposals service is made. It is built from the engine's public parts and the session actions'
 // functions (`engine.internals`), and gives the core what it needs through the extension point:
-// the agent's tools and guide, and `pullRequests` for the owner's "Open a pull request" card.
-// `createOrchestration` calls it and registers the extension, with the lead chats' lock shared.
+// its guide, and `pullRequests` for the owner's "Open a pull request" card. It offers the agents
+// no tool: an agent's own path is its computer (#647). `createOrchestration` calls it and
+// registers the extension.
 import type { Engine } from "../compose/index.js";
 import { isEngineError } from "../core/errors.js";
 import type { EngineExtension, PullRequestProposals } from "../extension/index.js";
@@ -10,8 +11,7 @@ import { refuseOnMergedChild } from "../orchestration/refusals.js";
 import type { PrBinding } from "../sessions/index.js";
 import { createProposals } from "./service.js";
 import type { Proposals } from "./service.js";
-import { proposalTools, proposalsGuideFor } from "./tools.js";
-import type { ProposalToolsOptions } from "./tools.js";
+import { proposalsGuideFor } from "./tools.js";
 
 export interface ProposalExtension {
   proposals: Proposals;
@@ -20,10 +20,7 @@ export interface ProposalExtension {
   dispose(): void;
 }
 
-export function createProposalExtension(
-  engine: Engine,
-  o: ProposalToolsOptions = {},
-): ProposalExtension {
+export function createProposalExtension(engine: Engine): ProposalExtension {
   const { deps, actions } = engine.internals;
   // Proposals read and commit the chat's copy with the session actions.
   const proposals = createProposals({
@@ -75,7 +72,6 @@ export function createProposalExtension(
     proposals,
     extension: {
       name: "proposals",
-      hostTools: proposalTools(engine, { ...o, proposals }),
       guide: proposalsGuideFor,
       pullRequests,
     },

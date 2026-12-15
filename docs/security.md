@@ -1443,13 +1443,12 @@ stays here until someone checks it, then moves out with the date and the result.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
-  seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
-  calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
-  the lower one merges, and the proposal limits.
+  seen end to end: a real push and pull request from an approval, the 60-second watcher moving a
+  stacked pull request's base after the lower one merges, and the proposal limits.
 - **Open pull requests without asking.** Tested with the fake GitHub and with a run's scope marked
   as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
-  real Claude Code run that works without asking calling `propose_pull_request` in a folder with
-  the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
+  real run that works without asking opening a proposal in a folder with the switch on, the pull
+  request opening on GitHub, and the chat's note and audit rows after it.
 
 - **Voice calls against the real ElevenLabs.** The owner's real calls (2026-11-27 and 28) connected
   and were answered, so the conversation id matched and ElevenLabs reached the voice listener with
@@ -1568,7 +1567,7 @@ only, an extra folder, no proposals) always asks. Unasked approvals and publishe
 `system` with `unasked: true` and who they were for, and the chat says what went out.
 
 **What bounds the number.** No rate cap was added. Today: one live proposal per chat and folder
-(`propose_pull_request` refuses a second with `exists`), 10 live per lead chat and 50 per space,
+(the service refuses a second with `exists`), 10 live per lead chat and 50 per space,
 counted with `open` ones, so at most that many open at once; and a run's own turn, time and
 spending limits. A pull request that merges or closes frees its slot, so over time a looping agent
 in a folder with this on could open one pull request after another, each after its previous one
