@@ -238,11 +238,14 @@ export function createRequestOps(
         return { files: null, more: 0, partial: false, dailyLogs: null };
       }
     };
-    /** The daily log's last lines, redacted; empty when there are none or the read failed. */
+    /**
+     * The daily log's last lines, redacted: each file's text whole, before it is split into lines
+     * and a line is cut, so a key's body lines and a token across the cut are masked too. Empty
+     * when there are none or the read failed.
+     */
     const logTail = async (dir: string) => {
       try {
-        const got = await workspaces.readMemoryLog({ dir, runAs: p.runAs });
-        return got.map((l) => ({ date: l.date, text: redactor.redact(l.text) }));
+        return await workspaces.readMemoryLog({ dir, runAs: p.runAs, mask: (text) => redactor.redact(text) });
       } catch (err) {
         warn(err, "could not read the agent's daily log; the run starts without it");
         return [];

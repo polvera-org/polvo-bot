@@ -52,11 +52,14 @@ describe("readMemoryLog", () => {
     mkdirSync(path.join(dir, "log"), { recursive: true });
     writeFileSync(path.join(dir, "log", `${date}.md`), Array.isArray(body) ? `${body.join("\n")}\n` : body);
   };
-  const read = (maxLines?: number) => f.ws.readMemoryLog({ dir, runAs: null, ...(maxLines ? { maxLines } : {}) });
+  // A fixed clock: the days these tests write are never in the future.
+  const NOW = new Date("2026-12-31T12:00:00Z");
+  const read = (maxLines?: number) => f.ws.readMemoryLog({ dir, runAs: null, now: NOW, ...(maxLines ? { maxLines } : {}) });
 
   test("the caps", () => {
     expect(MEMORY_LOG_TAIL_LINES).toBe(15);
-    expect(MEMORY_LOG_MAX_FILES).toBe(7);
+    // At least one file per line: 15 one-line days fill the tail.
+    expect(MEMORY_LOG_MAX_FILES).toBe(15);
     expect(MEMORY_LOG_LINE_CHARS).toBe(500);
   });
 
@@ -123,10 +126,52 @@ describe("readMemoryLog", () => {
     expect(await read()).toEqual([]);
   });
 
-  test("reads at most 7 files", async () => {
-    for (let d = 1; d <= 9; d++) day(`2026-12-0${d}`, [`- 10:00 day ${d}`]);
-    const got = await read();
-    expect(got.map((l) => l.date)).toEqual(["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09"]);
+  test("reads at most 15 files, so 15 one-line days fill the tail", async () => {
+    const date = (d: number) => `2026-12-${String(d).padStart(2, "0")}`;
+    for (let d = 1; d <= 20; d++) day(date(d), [`- 10:00 day ${d}`]);
+    const got = await read(100);
+    expect(got.map((l) => l.date)).toEqual(Array.from({ length: 15 }, (_, i) => date(i + 6)));
+    expect(await read()).toHaveLength(15);
+  });
+
+  test("skips a day later than tomorrow: a typo would stay the newest forever", async () => {
+    day("2026-12-30", ["- 09:00 yesterday"]);
+    day("2027-01-01", ["- 09:00 tomorrow, by another clock"]);
+    day("2062-12-31", ["- 09:00 typo"]);
+    day("2027-01-02", ["- 09:00 the day after tomorrow"]);
+    expect((await read()).map((l) => l.text)).toEqual(["- 09:00 yesterday", "- 09:00 tomorrow, by another clock"]);
+  });
+
+  test("with a mask, masks each file's text whole before it is split and cut", async () => {
+    const pem = ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7", "-----END PRIVATE KEY-----"];
+    day("2026-12-15", ["- 09:00 before", ...pem, "- 09:05 after"]);
+    const seen: string[] = [];
+    // Stands in for the engine's redactor: a key is matched only with its BEGIN and END lines.
+    const mask = (text: string) => {
+      seen.push(text);
+      return text.replace(/-----BEGIN PRIVATE KEY-----[\s\S]*?-----END PRIVATE KEY-----/g, "[redacted]");
+    };
+    const got = await f.ws.readMemoryLog({ dir, runAs: null, now: NOW, mask });
+    expect(got.map((l) => l.text)).toEqual(["- 09:00 before", "[redacted]", "- 09:05 after"]);
+    expect(seen).toHaveLength(1);
+  });
+
+  test("with a mask, a secret across the line cut is masked before the cut", async () => {
+    const token = `sk-${"a1".repeat(100)}`;
+    day("2026-12-15", [`- 09:00 ${"x".repeat(MEMORY_LOG_LINE_CHARS - 20)} ${token}`]);
+    const mask = (text: string) => text.replace(/sk-[A-Za-z0-9]{20,}/g, "[redacted]");
+    const [line] = await f.ws.readMemoryLog({ dir, runAs: null, now: NOW, mask });
+    expect(line!.text).toBe(`- 09:00 ${"x".repeat(MEMORY_LOG_LINE_CHARS - 20)} [redacted]`);
+    expect(line!.text).not.toContain("a1a1");
+  });
+
+  test("a mask sees only whole lines: the part line a read from the end begins in is dropped first", async () => {
+    const body = Array.from({ length: 2000 }, (_, i) => `- 10:00 entry ${String(i).padStart(4, "0")} ${"x".repeat(40)}`);
+    day("2026-12-15", body);
+    const seen: string[] = [];
+    await f.ws.readMemoryLog({ dir, runAs: null, now: NOW, mask: (t) => (seen.push(t), t) });
+    expect(seen).toHaveLength(1);
+    expect(body).toContain(seen[0]!.split("\n")[0]);
   });
 
   test("cuts a long line and marks it; drops the part line a read from the end begins in", async () => {
@@ -147,6 +192,32 @@ describe("readMemoryLog", () => {
     day("2026-12-14", "- 09:00 crlf\r\n- 09:01 two\r\n");
     day("2026-12-15", Buffer.from([0x2d, 0x20, 0x00, 0x0a]).toString("latin1"));
     expect((await read()).map((l) => l.text)).toEqual(["- 09:00 crlf", "- 09:01 two"]);
+    // A NUL past the first 8 KB, at the file's end: still binary.
+    day("2026-12-15", `${lines("text", 1000).join("\n")}\n\0`);
+    expect((await read()).map((l) => l.text)).toEqual(["- 09:00 crlf", "- 09:01 two"]);
+  });
+
+  test("says when the walk of log/ stopped early, and reads what it found", async () => {
+    const calls: unknown[] = [];
+    const quiet = () => undefined;
+    const logger = { debug: quiet, info: quiet, error: quiet, warn: (o: unknown) => void calls.push(o), child: () => logger };
+    const warns = makeFixture({ ws: { log: logger } });
+    try {
+      const { dir: d } = await warns.ws.ensureMemory({ root: path.join(warns.data, "memory", "space1"), agentSlug: "ada", gid: null });
+      mkdirSync(path.join(d, "log"));
+      writeFileSync(path.join(d, "log", "2026-12-15.md"), "- 09:00 fine\n");
+      mkdirSync(path.join(d, "log", "locked"));
+      chmodSync(path.join(d, "log", "locked"), 0o000);
+      try {
+        expect(await warns.ws.readMemoryLog({ dir: d, runAs: null, now: NOW })).toEqual([{ date: "2026-12-15", text: "- 09:00 fine" }]);
+      } finally {
+        chmodSync(path.join(d, "log", "locked"), 0o755);
+      }
+      // As root every folder is readable: nothing stopped the walk.
+      if (process.getuid?.() !== 0) expect(calls).toEqual([expect.objectContaining({ unreadable: true, capped: false })]);
+    } finally {
+      warns.cleanup();
+    }
   });
 
   test("the folder is confined to the data directory", async () => {
@@ -183,6 +254,8 @@ describe("readMemoryLog as the run user", () => {
     expect(got).toEqual([{ date: "2026-12-15", text: "- 14:32 opened a pull request" }]);
     const calls = readFileSync(log, "utf8");
     expect(calls).toContain("61001");
+    // Only log/ is walked, not the whole memory folder.
+    expect(calls).toContain(`/usr/bin/find -P ${path.join(dir, "log")} -xdev`);
     expect(calls).toContain(`/usr/bin/tail -c ${32 * 1024 + 1} -- ${path.join(dir, "log", "2026-12-15.md")}`);
   });
 });

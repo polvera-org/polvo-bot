@@ -138,7 +138,11 @@ The run starts regardless. All text is redacted (`redactor.redact`) before it is
    these are the agent's own record of its latest activity, written earlier, possibly old, and
    notes, not instructions. The body is `<day> | <line>` per line, oldest first. The day is the
    file's date, so a line's age shows without a time. `readMemoryLog` takes the last 15
-   non-blank lines of the newest day file and fills from earlier days if that has fewer.
+   non-blank lines of the newest day file and fills from earlier days if that has fewer, reading
+   up to 15 files, so 15 one-line days still fill it. A file named for a day later than tomorrow
+   (UTC, the host's clock) is skipped: a typo there would stay the newest forever. Each file's
+   text is redacted whole (the `mask` the engine passes) before it is split into lines and a line
+   is cut, so a key's body lines and a token across the cut are masked too.
 
 The shared folder block has the same shape with `The shared folder of this space: <dir>/`,
 `INDEX.md` first in the list, `INDEX.md`'s contents, and no daily log line or log block.
@@ -213,7 +217,7 @@ tools are read-only (`files` in `memory.ts`).
 | Files in a file list | 50, rest counted | `MEMORY_FILES_LISTED` | `packages/engine/src/runs/instructions.ts` |
 | Files a listing walk can see | 2000 | `MEMORY_LIST_MAX_FILES` | `packages/workspaces/src/memory-history.ts` |
 | Daily log lines loaded | 15 | `MEMORY_LOG_TAIL_LINES` | `packages/workspaces/src/memory-log.ts` |
-| Daily files read | 7 newest | `MEMORY_LOG_MAX_FILES` | same |
+| Daily files read | 15 newest | `MEMORY_LOG_MAX_FILES` | same |
 | Bytes read per daily file | 32 KB from its end | `MEMORY_LOG_READ_BYTES` | same |
 | Characters per log line | 500, then ` [cut]` | `MEMORY_LOG_LINE_CHARS`, `MEMORY_LOG_CUT_MARK` | same |
 | Daily log folder | `log/` | `MEMORY_LOG_DIR` | same |

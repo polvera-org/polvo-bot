@@ -708,12 +708,12 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(listed.map((l) => l.replace(/ \(.*$/, ""))).toEqual(expect.arrayContaining(["- MEMORY.md", "- notes.md", "- log/notes.md"]));
     expect(listed).toHaveLength(3);
     expect(block).toContain("Daily logs in log/: 60 files, 2026-10-17 to 2026-12-15.");
-    // Short days: the newest day's two lines, then one from each day before it, 7 files at most.
+    // Short days: the newest day's two lines, then one from each day before it, up to 15 lines.
     const log = /<(memory-log-[0-9a-f]{16})>\n([\s\S]*?)\n<\/\1>/.exec(block)!;
     expect(block.indexOf(log[0])).toBeGreaterThan(block.indexOf("</memory-index-"));
     const lines = log[2]!.split("\n");
-    expect(lines).toHaveLength(8);
-    expect(lines[0]).toBe("2026-12-09 | - 09:00 worked on 2026-12-09");
+    expect(lines).toHaveLength(15);
+    expect(lines[0]).toBe("2026-12-02 | - 09:00 worked on 2026-12-02");
     expect(lines.at(-2)).toBe("2026-12-15 | - 14:32 Opened PR #480");
     expect(lines.at(-1)).toMatch(/^2026-12-15 \| - 14:40 the key was /);
     expect(req.context).not.toContain(SECRET);
@@ -721,6 +721,31 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     const { req: second } = await say(resuming, ref.threadId, "again", fakeScripts.reply("hi again"));
     expect(second.context).not.toContain("memory-log");
     expect(second.context).not.toContain("Daily logs");
+  });
+
+  it("redacts the daily log whole: a key's body lines and a secret across the line cut never come back (#679)", async () => {
+    const agent = await t.agent({ name: "Log keys" });
+    // Obviously fake key material, made here: base64 of a plain sentence, numbered.
+    const body = Array.from(
+      { length: 3 },
+      (_, n) => `${Buffer.from(`not a real key, log line ${n} `.padEnd(45, "x")).toString("base64")}${String(n).padStart(4, "0")}`,
+    );
+    const armor = (end: boolean) => `-----${end ? "END" : "BEGIN"} TEST PRIVATE KEY-----`;
+    keep(agent, {
+      "MEMORY.md": "# Memory\n",
+      "log/2026-12-14.md": ["- 09:00 set up the server", armor(false), ...body, armor(true), "- 09:05 done", ""].join("\n"),
+      // The secret starts before the 500-character cut and ends after it.
+      "log/2026-12-15.md": `- 10:00 ${"y".repeat(480)} ${SECRET}\n`,
+    });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(resuming, ref.threadId, "hello", fakeScripts.reply("hi"));
+    const log = /<(memory-log-[0-9a-f]{16})>\n([\s\S]*?)\n<\/\1>/.exec(req.context!)![2]!;
+    expect(log).toContain("2026-12-14 | - 09:00 set up the server");
+    expect(log).toContain("2026-12-14 | - 09:05 done");
+    for (const b of body) expect(req.context).not.toContain(b.slice(0, 16));
+    expect(req.context).not.toContain("END TEST PRIVATE KEY");
+    expect(req.context).not.toContain(SECRET.slice(0, 8));
+    expect(log).toMatch(/^2026-12-15 \| - 10:00 y+ /m);
   });
 
   it("says the rest is not counted when the listing stopped early", async () => {
