@@ -18,16 +18,12 @@ import {
   useToast,
 } from "@polvo/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { ApiError, errorMessage, reasonOf } from "../../api/client";
 import { spaceKey } from "../../api/queryClient";
-import {
-  useSaveSpaceFile,
-  useSpaceFile,
-  useSpaceRoots,
-} from "../../api/spaceFiles";
+import { useSaveSpaceFile, useSpaceFile, useSpaceRoots } from "../../api/spaceFiles";
 import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useIsPhone } from "../../lib/viewport";
@@ -82,84 +78,72 @@ interface Edit {
 /** A 409 on save that is not "the file changed": the file is no longer editable, or a folder. */
 const NOT_A_CONFLICT = new Set(["not_editable", "not_a_file"]);
 
-function SpaceFile({ path }: { path: string }) {
-  // Up: on a phone the space's folder list (no sidebar beside the file); wide, the sidebar's root.
-  const phone = useIsPhone();
-  const up = phone ? "/folders/space" : "/folders";
-  const handle = path.split("/")[0] ?? "";
-  // the folder-relative path: what Copy path puts on the clipboard, never the handle
-  const rest = path.slice(handle.length + 1);
-  const parts = rest.split("/");
-  const name = parts[parts.length - 1] ?? rest;
-  const read = useSpaceFile(path);
-  const roots = useSpaceRoots();
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const { toast } = useToast();
-  const spaceId = useActiveSpaceId();
-  const spaceName = useActiveSpace().space?.name || "This space";
-  const refresh = () =>
-    void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "spaceFiles") });
+const isConflict = (err: unknown) => {
+  const r = reasonOf(err);
+  return err instanceof ApiError && err.status === 409 && !(r && NOT_A_CONFLICT.has(r));
+};
 
+/**
+ * Editing one space file: the draft, Save (with the version the edit started from), a refused
+ * save as a conflict, Cmd/Ctrl+S, focus on open, and the browser's own prompt on a tab close
+ * while the text is unsaved.
+ */
+function useSpaceFileEdit(path: string, name: string) {
   const save = useSaveSpaceFile();
+  const { toast } = useToast();
   const [edit, setEdit] = useState<Edit | null>(null);
   const [conflict, setConflict] = useState(false);
-  const [asking, setAsking] = useState<"cancel" | "reload" | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
 
+  const editing = edit !== null;
   const dirty = edit !== null && edit.draft !== edit.base;
-  const canSave = edit !== null && dirty && !save.isPending && !conflict;
+  const canSave = dirty && !save.isPending && !conflict;
 
-  const label = read.data?.root.label ?? roots.data?.roots.find((r) => r.handle === handle)?.label;
-
-  const startEdit = (file: SpaceFilesFileDto) => {
+  const start = (file: SpaceFilesFileDto) => {
     if (!file.editable || file.version === null || file.content.kind !== "text") return;
     save.reset();
     setConflict(false);
     setEdit({ base: file.content.text, version: file.version, draft: file.content.text });
   };
-  const stopEdit = () => {
+  const stop = () => {
     save.reset();
     setConflict(false);
-    setAsking(null);
     setEdit(null);
   };
+  const setDraft = (draft: string) => setEdit((e) => (e ? { ...e, draft } : e));
 
-  const doSave = () => {
+  const submit = () => {
     if (!edit || !canSave) return;
     save.mutate(
       { path, text: edit.draft, version: edit.version },
       {
         onSuccess: () => {
-          stopEdit();
+          stop();
           toast({ title: `${name} saved`, variant: "success" });
         },
         onError: (err) => {
-          const r = reasonOf(err);
-          if (err instanceof ApiError && err.status === 409 && !(r && NOT_A_CONFLICT.has(r))) {
-            setConflict(true);
-          }
+          if (isConflict(err)) setConflict(true);
         },
       },
     );
   };
 
   // the editor takes the focus when it opens
-  const editing = edit !== null;
   useEffect(() => {
     if (editing) box.current?.focus();
   }, [editing]);
 
   // Cmd/Ctrl+S saves anywhere on the screen while editing (never the browser's own Save page)
-  const saveRef = useRef(doSave);
-  saveRef.current = doSave;
+  const submitRef = useRef(submit);
+  useEffect(() => {
+    submitRef.current = submit;
+  });
   useEffect(() => {
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        saveRef.current();
+        submitRef.current();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -178,149 +162,175 @@ function SpaceFile({ path }: { path: string }) {
     return () => window.removeEventListener("beforeunload", ask);
   }, [dirty]);
 
-  const cancel = () => (dirty ? setAsking("cancel") : stopEdit());
-  const reload = () => {
-    stopEdit();
-    void read.refetch();
-  };
+  return { box, ed: { edit, dirty, canSave, conflict, save, start, stop, setDraft, submit } };
+}
 
-  let body;
-  if (read.isPending) body = <ViewerSkeleton />;
-  else if (read.isError) {
-    const gone = read.error instanceof ApiError && read.error.status === 404;
-    const knownRoot = roots.data?.roots.some((r) => r.handle === handle) ?? false;
-    if (gone && !knownRoot) {
-      body = (
-        <ViewerNotice
-          icon={FolderSimpleDashedIcon}
-          title="This folder isn't here any more."
-          description="It was removed from this space."
-          action={backToFolders}
-        />
-      );
-    } else if (gone) {
-      body = (
-        <ViewerNotice
-          icon={FileXIcon}
-          title="This file isn't here any more."
-          description="It was moved, renamed or deleted."
-          action={backToFolders}
-        />
-      );
-    } else {
-      body = (
-        <div className="file-screen__banner">
-          <Banner
-            tone="danger"
-            icon={<Icon icon={WarningCircleIcon} />}
-            title="Couldn't open this file."
-            action={
-              <Button size="sm" onClick={() => void read.refetch()}>
-                Try again
-              </Button>
-            }
-          >
-            {errorMessage(read.error, "Something went wrong reading this file.")}
-          </Banner>
-        </div>
-      );
-    }
-  } else {
-    const file = read.data;
-    // a text file whose shown text had values hidden: readable, never saved over
-    const masked = file.content.kind === "text" && !file.editable;
-    const meta = edit ? (
-      <span>Editing. {phone ? "" : "Cmd+S or Ctrl+S saves."}</span>
-    ) : masked ? (
+type SpaceFileEdit = ReturnType<typeof useSpaceFileEdit>["ed"];
+
+/** The file could not be read: its folder or the file is gone, or the read failed. */
+function ReadFailure({
+  error,
+  knownRoot,
+  retry,
+}: {
+  error: unknown;
+  knownRoot: boolean;
+  retry: () => void;
+}) {
+  const gone = error instanceof ApiError && error.status === 404;
+  if (gone && !knownRoot) {
+    return (
+      <ViewerNotice
+        icon={FolderSimpleDashedIcon}
+        title="This folder isn't here any more."
+        description="It was removed from this space."
+        action={backToFolders}
+      />
+    );
+  }
+  if (gone) {
+    return (
+      <ViewerNotice
+        icon={FileXIcon}
+        title="This file isn't here any more."
+        description="It was moved, renamed or deleted."
+        action={backToFolders}
+      />
+    );
+  }
+  return (
+    <div className="file-screen__banner">
+      <Banner
+        tone="danger"
+        icon={<Icon icon={WarningCircleIcon} />}
+        title="Couldn't open this file."
+        action={
+          <Button size="sm" onClick={retry}>
+            Try again
+          </Button>
+        }
+      >
+        {errorMessage(error, "Something went wrong reading this file.")}
+      </Banner>
+    </div>
+  );
+}
+
+/** The line under the path: editing, why editing is off, or read only. Nothing when editable. */
+function metaOf(file: SpaceFilesFileDto, editing: boolean, phone: boolean) {
+  if (editing) return <span>{phone ? "Editing." : "Editing. Cmd+S or Ctrl+S saves."}</span>;
+  // a text file whose shown text had values hidden: readable, never saved over
+  if (file.content.kind === "text" && !file.editable) {
+    return (
       <span className="space-edit__note">
         Editing is off: some values in this file are hidden here, and saving would write the marks
         over them.
       </span>
-    ) : file.editable ? null : (
-      <span>Read only</span>
     );
-    body = (
+  }
+  return file.editable ? null : <span>Read only</span>;
+}
+
+/** The plain text editor, under a conflict or a failed save when there is one. */
+function EditPane({
+  ed,
+  box,
+  name,
+  onReload,
+}: {
+  ed: SpaceFileEdit;
+  box: RefObject<HTMLTextAreaElement | null>;
+  name: string;
+  onReload: () => void;
+}) {
+  return (
+    <div className="space-edit">
+      {ed.conflict ? (
+        <Banner
+          tone="warning"
+          title="This file changed since you opened it."
+          action={
+            <Button size="sm" onClick={onReload}>
+              Reload
+            </Button>
+          }
+        >
+          Your edit was not saved, so nothing was overwritten. Copy your text below if you want to
+          keep it, then reload to see the file as it is now.
+        </Banner>
+      ) : ed.save.isError ? (
+        <Banner tone="danger" title={`Couldn't save ${name}.`}>
+          {errorMessage(ed.save.error, "Something went wrong. Try again.")}
+        </Banner>
+      ) : null}
+      <Textarea
+        ref={box}
+        aria-label={`Text of ${name}`}
+        className="space-edit__text polvo-scroll"
+        value={ed.edit?.draft ?? ""}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onChange={(e) => ed.setDraft(e.target.value)}
+      />
+    </div>
+  );
+}
+
+/**
+ * The bar's actions. Reading: Edit (an editable file), Refresh, Copy path and a menu with Delete;
+ * a phone's bar keeps room for the name, so Edit is its icon and Refresh moves to the menu.
+ * Editing: Cancel and Save.
+ */
+function BarActions({
+  ed,
+  file,
+  phone,
+  copy,
+  onCancel,
+  onRefresh,
+  onDelete,
+}: {
+  ed: SpaceFileEdit;
+  file: SpaceFilesFileDto | undefined;
+  phone: boolean;
+  copy: string;
+  onCancel: () => void;
+  onRefresh: () => void;
+  onDelete: () => void;
+}) {
+  if (ed.edit) {
+    return (
       <>
-        <FileHeader
-          crumbs={[
-            { label: spaceName, truncate: true },
-            { label: file.root.label },
-            ...parts.map((p) => ({ label: p })),
-          ]}
-          meta={meta}
-        />
-        {edit ? (
-          <div className="space-edit">
-            {conflict ? (
-              <Banner
-                tone="warning"
-                title="This file changed since you opened it."
-                action={
-                  <Button size="sm" onClick={() => setAsking("reload")}>
-                    Reload
-                  </Button>
-                }
-              >
-                Your edit was not saved, so nothing was overwritten. Copy your text below if you want
-                to keep it, then reload to see the file as it is now.
-              </Banner>
-            ) : save.isError ? (
-              <Banner tone="danger" title={`Couldn't save ${name}.`}>
-                {errorMessage(save.error, "Something went wrong. Try again.")}
-              </Banner>
-            ) : null}
-            <Textarea
-              ref={box}
-              aria-label={`Text of ${name}`}
-              className="space-edit__text polvo-scroll"
-              value={edit.draft}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
-            />
-          </div>
-        ) : (
-          <FileViewer path={rest} bytes={file.bytes} content={file.content} />
-        )}
+        <Button variant="ghost" size="sm" onClick={onCancel} disabled={ed.save.isPending}>
+          Cancel
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={ed.submit}
+          disabled={!ed.canSave}
+          loading={ed.save.isPending}
+        >
+          Save
+        </Button>
       </>
     );
   }
-
-  const file = read.data;
-  const actions = edit ? (
-    <>
-      <Button variant="ghost" size="sm" onClick={cancel} disabled={save.isPending}>
-        Cancel
-      </Button>
-      <Button variant="primary" size="sm" onClick={doSave} disabled={!canSave} loading={save.isPending}>
-        Save
-      </Button>
-    </>
+  const editIcon = <Icon icon={PencilSimpleIcon} />;
+  const edit = !file?.editable ? null : phone ? (
+    <IconButton aria-label="Edit" icon={editIcon} onClick={() => ed.start(file)} />
   ) : (
+    <Button size="sm" leadingIcon={editIcon} onClick={() => ed.start(file)}>
+      Edit
+    </Button>
+  );
+  const refresh = <Icon icon={ArrowClockwiseIcon} />;
+  return (
     <>
-      {/* a phone's bar keeps room for the name: Edit is its icon, Refresh moves to the menu */}
-      {file?.editable ? (
-        phone ? (
-          <IconButton
-            aria-label="Edit"
-            icon={<Icon icon={PencilSimpleIcon} />}
-            onClick={() => startEdit(file)}
-          />
-        ) : (
-          <Button
-            size="sm"
-            leadingIcon={<Icon icon={PencilSimpleIcon} />}
-            onClick={() => startEdit(file)}
-          >
-            Edit
-          </Button>
-        )
-      ) : null}
-      {phone ? null : (
-        <IconButton aria-label="Refresh" icon={<Icon icon={ArrowClockwiseIcon} />} onClick={refresh} />
-      )}
-      <CopyPathButton text={rest} />
+      {edit}
+      {phone ? null : <IconButton aria-label="Refresh" icon={refresh} onClick={onRefresh} />}
+      <CopyPathButton text={copy} />
       {file || phone ? (
         <Menu
           aria-label="File actions"
@@ -329,12 +339,12 @@ function SpaceFile({ path }: { path: string }) {
           )}
         >
           {phone ? (
-            <MenuItem icon={<Icon icon={ArrowClockwiseIcon} />} onSelect={refresh}>
+            <MenuItem icon={refresh} onSelect={onRefresh}>
               Refresh
             </MenuItem>
           ) : null}
           {file ? (
-            <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={() => setDeleting(true)}>
+            <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={onDelete}>
               Delete file…
             </MenuItem>
           ) : null}
@@ -342,6 +352,100 @@ function SpaceFile({ path }: { path: string }) {
       ) : null}
     </>
   );
+}
+
+/** "Discard your changes?" on Cancel, "Reload and lose your edit?" on a conflict's Reload. */
+function DiscardDialog({
+  asking,
+  name,
+  onStay,
+  onDiscard,
+}: {
+  asking: "cancel" | "reload" | null;
+  name: string;
+  onStay: () => void;
+  onDiscard: () => void;
+}) {
+  const reload = asking === "reload";
+  return (
+    <ConfirmDialog
+      open={asking !== null}
+      onClose={onStay}
+      title={reload ? "Reload and lose your edit?" : "Discard your changes?"}
+      description={
+        reload
+          ? "The file will show as it is now. The text you typed will be gone."
+          : `What you changed in ${name} will be lost.`
+      }
+      confirmLabel={reload ? "Discard and reload" : "Discard changes"}
+      cancelLabel="Keep editing"
+      onConfirm={onDiscard}
+    />
+  );
+}
+
+function SpaceFile({ path }: { path: string }) {
+  // Up: on a phone the space's folder list (no sidebar beside the file); wide, the sidebar's root.
+  const phone = useIsPhone();
+  const up = phone ? "/folders/space" : "/folders";
+  const handle = path.split("/")[0] ?? "";
+  // the folder-relative path: what Copy path puts on the clipboard, never the handle
+  const rest = path.slice(handle.length + 1);
+  const parts = rest.split("/");
+  const name = parts[parts.length - 1] ?? rest;
+  const read = useSpaceFile(path);
+  const roots = useSpaceRoots();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const spaceId = useActiveSpaceId();
+  const spaceName = useActiveSpace().space?.name || "This space";
+  const refresh = () => void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "spaceFiles") });
+
+  const { ed, box } = useSpaceFileEdit(path, name);
+  const [asking, setAsking] = useState<"cancel" | "reload" | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const label = read.data?.root.label ?? roots.data?.roots.find((r) => r.handle === handle)?.label;
+  const discard = () => {
+    setAsking(null);
+    ed.stop();
+  };
+  const reload = () => {
+    discard();
+    void read.refetch();
+  };
+
+  let body;
+  if (read.isPending) body = <ViewerSkeleton />;
+  else if (read.isError) {
+    body = (
+      <ReadFailure
+        error={read.error}
+        knownRoot={roots.data?.roots.some((r) => r.handle === handle) ?? false}
+        retry={() => void read.refetch()}
+      />
+    );
+  } else {
+    const file = read.data;
+    body = (
+      <>
+        <FileHeader
+          crumbs={[
+            { label: spaceName, truncate: true },
+            { label: file.root.label },
+            ...parts.map((p) => ({ label: p })),
+          ]}
+          meta={metaOf(file, ed.edit !== null, phone)}
+        />
+        {ed.edit ? (
+          <EditPane ed={ed} box={box} name={name} onReload={() => setAsking("reload")} />
+        ) : (
+          <FileViewer path={rest} bytes={file.bytes} content={file.content} />
+        )}
+      </>
+    );
+  }
 
   return (
     <PageScaffold
@@ -351,22 +455,25 @@ function SpaceFile({ path }: { path: string }) {
       width="full"
       padded={false}
       media={<Icon icon={fileIconOf(name)} size={20} />}
-      actions={actions}
+      actions={
+        <BarActions
+          ed={ed}
+          file={read.data}
+          phone={phone}
+          copy={rest}
+          onCancel={() => (ed.dirty ? setAsking("cancel") : ed.stop())}
+          onRefresh={refresh}
+          onDelete={() => setDeleting(true)}
+        />
+      }
     >
-      <div className={edit ? "file-screen file-screen--editing" : "file-screen"}>{body}</div>
-      <LeaveGuard dirty={dirty} description={`Your changes to ${name} will be lost.`} />
-      <ConfirmDialog
-        open={asking !== null}
-        onClose={() => setAsking(null)}
-        title={asking === "reload" ? "Reload and lose your edit?" : "Discard your changes?"}
-        description={
-          asking === "reload"
-            ? "The file will show as it is now. The text you typed will be gone."
-            : `What you changed in ${name} will be lost.`
-        }
-        confirmLabel={asking === "reload" ? "Discard and reload" : "Discard changes"}
-        cancelLabel="Keep editing"
-        onConfirm={asking === "reload" ? reload : stopEdit}
+      <div className="file-screen">{body}</div>
+      <LeaveGuard dirty={ed.dirty} description={`Your changes to ${name} will be lost.`} />
+      <DiscardDialog
+        asking={asking}
+        name={name}
+        onStay={() => setAsking(null)}
+        onDiscard={asking === "reload" ? reload : discard}
       />
       <DeleteSpacePathDialog
         target={deleting ? { path, kind: "file" } : null}
