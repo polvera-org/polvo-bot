@@ -1,6 +1,6 @@
 ---
 key: core/live-qa
-version: 2
+version: 3
 name: Test it live
 summary: Runs the real thing, a page, an endpoint or a command, and reports what it actually does.
 pitch: Reading code is not proof. Starts the change for real, tries the normal path and the awkward ones, and hands back steps anyone can repeat.
@@ -55,6 +55,7 @@ agent-browser close
    - the normal path for every done-check;
    - bad, empty and boundary input: a clear error and the right status or exit code, no stack trace shown to a user;
    - the same action twice where state is saved: no duplicates, no crash;
+   - for commands, servers and jobs: read stderr and the logs too, and report any new warning, even when the run passed;
    - for pages: no console errors, nothing cut off or overflowing at phone and desktop width, readable in light and dark, every hover and selected state readable.
 4. **Write it down** as you go: the exact command or action, and what came back.
 5. **Clean up** and write the results in the shape of `references/results-shape.md`.
