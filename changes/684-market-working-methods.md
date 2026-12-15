@@ -12,7 +12,7 @@ update. `update-the-docs` now also keeps the space's shared knowledge true, with
 links, index and dates, and `comms-craft` and `house-voice` gain pt-BR references. A skill made
 through the API can now carry its own `references/`, `scripts/` and `assets/`: create and update
 take `files`, every answer lists their paths and sizes, and a run writes them beside the skill's
-SKILL.md, so a skill no longer needs its files kept in the shared folder. `break-down-a-request` checks a plan
-with a bundled script before handing it back, `skill-craft`'s audit warns on front matter no
-loader reads and counts tokens, and the review, testing, design, research and writing skills gain
-sharper checklists.
+SKILL.md, so a skill no longer needs its files kept in the shared folder. `break-down-a-request`
+checks a plan with a bundled script before handing it back, `skill-craft`'s audit warns on front
+matter no loader reads and counts tokens, and the review, testing, design, research and writing
+skills gain sharper checklists.
