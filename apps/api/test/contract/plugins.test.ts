@@ -2,7 +2,7 @@
 // Cursor on stand-in binaries, a PATH with no real CLI, no Slack token so nothing leaves the
 // machine), driven by the web app's own client (`apps/web/src/api/plugins.ts`), every answer
 // parsed with the shared schemas.
-import { harnessDtoSchema, marketEntrySchema, pluginActionResultSchema, pluginDtoSchema } from "@polvo/shared";
+import { agentEditorOptions, harnessDtoSchema, marketEntrySchema, pluginActionResultSchema, pluginDtoSchema } from "@polvo/shared";
 import type { PluginDto, PluginPatchInput } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -218,6 +218,12 @@ describe.skipIf(!reachable)("plugins contract (web client against the composed s
         expect(subq.state.secretsSet).toEqual(expect.arrayContaining(["apiKey", "apiKey_subq"]));
         const next = z.array(harnessDtoSchema).parse(await web.listHarnesses());
         expect(next.find((h) => h.id === pluginId)?.models.map((model) => model.id)).toEqual(["subq-savant-1.4"]);
+        // The editor sees SubQ Savant's true window and the model's compaction target (#644).
+        await web.updatePlugin(pluginId, { config: { ...config, provider: "subq", apiKeyProvider: "openrouter", compactAt: 55 } });
+        const options = agentEditorOptions.parse((await m.c.get<unknown>("/api/agent-editor/options")).json);
+        expect(options.programs.find((p) => p.id === pluginId)?.models).toEqual([
+          { id: "subq-savant-1.4", name: "SubQ Savant 1.4", contextWindowTokens: 4_000_000, compactAtPct: 55 },
+        ]);
       }
       await web.updatePlugin(pluginId, { enabled: false });
     }
