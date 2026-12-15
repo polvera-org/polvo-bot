@@ -38,7 +38,7 @@ describe("marketplace", () => {
       expect(within(first).getByText(n)).toBeInTheDocument();
     const groups = screen.getByRole("radiogroup", { name: "What to look at" });
     expect(within(groups).getByRole("radio", { name: /Agents 10/ })).toBeChecked();
-    expect(within(groups).getByRole("radio", { name: /Skills 17/ })).toBeInTheDocument();
+    expect(within(groups).getByRole("radio", { name: /Skills 21/ })).toBeInTheDocument();
     expect(within(groups).getByRole("radio", { name: /Routines 7/ })).toBeInTheDocument();
     // ten agents: a search box earns its place; see the skills group for a long one
     // (the page's own: the settings sidebar beside it has one too)
@@ -299,7 +299,7 @@ describe("a listing", () => {
     await call(server, "POST", "/market/core%2Fjuno/install");
     const promise = await screen.findByRole("region", { name: "What adding it does" });
     expect(await within(promise).findByText("You already have it")).toBeInTheDocument();
-    expect(promise).toHaveTextContent("This agent, and 3 skills, one of which you already have.");
+    expect(promise).toHaveTextContent("This agent, and 4 skills, one of which you already have.");
     await user.click(screen.getByRole("button", { name: "Add Mila to polvera" }));
     await screen.findByRole("status", { name: "Added" });
   });
@@ -367,9 +367,9 @@ describe("a listing", () => {
       screen.getByText(/You changed your copy, so taking the new one would replace your changes/),
     ).toBeInTheDocument();
     expect(screen.getByText("You changed it")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Look at version 4" }));
+    await user.click(screen.getByRole("button", { name: "Look at version 5" }));
     const sheet = await screen.findByRole("dialog", {
-      name: "Take version 4 of Write in the house voice?",
+      name: "Take version 5 of Write in the house voice?",
     });
     expect(within(sheet).getByText("You changed your copy")).toBeInTheDocument();
     const copy = within(sheet).getByRole("checkbox", { name: "Keep my version as a copy" });
