@@ -102,6 +102,8 @@ function refusal(reason: MemoryFilesChangeRefusal): EngineError {
       return new EngineError("invalid", "That file is too large to edit here.", { reason });
     case "binary":
       return new EngineError("invalid", "That file is not text, so it cannot be edited here.", { reason });
+    case "encoding":
+      return new EngineError("invalid", "That file is not plain UTF-8 text, so saving it here could change it.", { reason });
     case "is_root":
       return new EngineError("invalid", "A root folder cannot be changed or deleted.", { reason });
     case "not_a_file":
@@ -265,7 +267,7 @@ export function createSpaceFiles(d: {
         throw asEngineError(err, redactor);
       }
       if (!now.ok) throw refusal(now.reason);
-      if (now.truncated || now.version === null) throw refusal("too_large");
+      if (now.version === null) throw refusal(now.readOnly ?? "too_large");
       if (redactor.redact(now.text) !== now.text)
         throw new EngineError("invalid", "That file holds a hidden value, so it cannot be edited here.", {
           reason: "redacted",

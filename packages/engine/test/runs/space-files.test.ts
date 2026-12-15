@@ -152,6 +152,17 @@ describe.skipIf(!reachable)("space files root", () => {
     expect(readFileSync(path.join(t.memoryDir({ slug: liveSlug }), "notes/edit.md"), "utf8")).toBe("second\n");
   });
 
+  it("a file that is not valid UTF-8 is not editable, and a save over it is refused", async () => {
+    const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+    put(t.knowledgeDir(), "latin1.md", bytes);
+    const f = await t.engine.spaceFiles.file(t.space, "shared/latin1.md");
+    expect(f).toMatchObject({ content: { kind: "text" }, editable: false, version: null });
+    const v = createHash("sha256").update(bytes).digest("hex");
+    const err = await t.engine.spaceFiles.write(t.space, "shared/latin1.md", "café\n", v).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "invalid", detail: { reason: "encoding" } });
+    expect(readFileSync(path.join(t.knowledgeDir(), "latin1.md"))).toEqual(bytes);
+  });
+
   it("a save from a stale version is a conflict, and nothing is overwritten", async () => {
     put(t.knowledgeDir(), "race.md", "mine\n");
     const f = await t.engine.spaceFiles.file(t.space, "shared/race.md");

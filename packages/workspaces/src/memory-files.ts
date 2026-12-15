@@ -99,6 +99,8 @@ export type MemoryFilesChangeRefusal =
   | "conflict"
   /** A save of more than MEMORY_WRITE_MAX_BYTES, or over a file larger than a read shows. */
   | "too_large"
+  /** A save over a file that is not valid UTF-8: its text as read is not its bytes. */
+  | "encoding"
   /** A save or delete of a root itself. */
   | "is_root"
   /** A folder delete where something under it is not shown: a dot-name, a sensitive path, a link, a FIFO or device. */
@@ -123,12 +125,27 @@ export type MemoryFilesListing =
   | { ok: true; path: string; entries: MemoryFilesEntry[]; total: number; truncated: boolean }
   | Refused;
 
+/**
+ * Why a file read whole may not be saved over: `too_large` (a read shows it cut), `encoding` (not
+ * valid UTF-8, so its text is not its bytes and a save would change bytes the owner never saw).
+ */
+export type MemoryFileReadOnly = "too_large" | "encoding";
+
 export type MemoryFileHead =
   /**
    * `text`: the file's first bytes, at most MEMORY_FILE_MAX_BYTES; `truncated`: it goes on.
-   * `version`: sha256 hex of the bytes read when that is the whole file, else null.
+   * `version`: sha256 hex of the bytes read when a save may replace them (the whole file, its text
+   * exactly its bytes), else null, and `readOnly` says why.
    */
-  | { ok: true; path: string; text: string; truncated: boolean; bytes: number; version: string | null }
+  | {
+      ok: true;
+      path: string;
+      text: string;
+      truncated: boolean;
+      bytes: number;
+      version: string | null;
+      readOnly: MemoryFileReadOnly | null;
+    }
   | Refused;
 
 /** A save: the file's new size and version (sha256 hex of the bytes written). */
@@ -410,6 +427,15 @@ async function removeDirect(target: string, kind: "file" | "folder"): Promise<bo
 
 const isBinary = (buf: Buffer) => buf.subarray(0, BINARY_SNIFF_BYTES).includes(0);
 
+/**
+ * Why a whole file's bytes may not be replaced by an edit of its text, or null: not valid UTF-8
+ * (decoding swaps a bad byte for U+FFFD, so the text shown is not what is on disk).
+ */
+function readOnlyOf(buf: Buffer): Exclude<MemoryFileReadOnly, "too_large"> | null {
+  if (!Buffer.from(buf.toString("utf8"), "utf8").equals(buf)) return "encoding";
+  return null;
+}
+
 /** `buf` as text, cut back to a whole UTF-8 character when it was cut at a byte bound. */
 function textOf(buf: Buffer, cut: boolean): string {
   let end = buf.length;
@@ -529,6 +555,8 @@ async function writeFileIn(
   if (!now) return refused("unreadable", label);
   if (now.length > MEMORY_FILE_MAX_BYTES) return refused("too_large", label);
   if (isBinary(now)) return refused("binary", label);
+  const blocked = readOnlyOf(now);
+  if (blocked) return refused(blocked, label);
   if (sha256Hex(now) !== String(expectedVersion)) return refused("conflict", label);
   // ignore: gone since the read; the rename below then makes nothing either way
   const st = await lstat(file).catch(() => null);
@@ -713,13 +741,15 @@ export function createMemoryFiles(core: WsCore) {
       if (isBinary(buf)) return refused("binary", label);
       const truncated = buf.length > MEMORY_FILE_MAX_BYTES;
       const head = truncated ? buf.subarray(0, MEMORY_FILE_MAX_BYTES) : buf;
+      const readOnly = truncated ? "too_large" : readOnlyOf(buf);
       return {
         ok: true,
         path: label,
         text: textOf(head, truncated),
         truncated,
         bytes: Math.max(r.at.bytes, buf.length),
-        version: truncated ? null : sha256Hex(buf),
+        version: readOnly ? null : sha256Hex(buf),
+        readOnly,
       };
     },
 

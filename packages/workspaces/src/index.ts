@@ -104,6 +104,7 @@ export {
 export type {
   MemoryFileDelete,
   MemoryFileHead,
+  MemoryFileReadOnly,
   MemoryFileWrite,
   MemoryFilesChangeRefusal,
   MemoryFilesEntry,

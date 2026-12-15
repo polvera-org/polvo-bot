@@ -97,6 +97,7 @@ describe("memory files, as the host", () => {
       truncated: false,
       bytes: 40,
       version: createHash("sha256").update("Porto in May.\nThe train leaves at 9:10.\n").digest("hex"),
+      readOnly: null,
     });
     expect(await f.ws.readMemoryFile(o, "shared/INDEX.md")).toMatchObject({ ok: true, text: expect.stringContaining("# Shared") });
   });
@@ -337,6 +338,16 @@ describe("memory files, saves and deletes as the host", () => {
     expect(await f.ws.writeMemoryFile(o, "memory/big.md", "small", hash(big))).toMatchObject({ ok: false, reason: "too_large" });
   });
 
+  test("a file that is not valid UTF-8 has no version, and a save over it is refused", async () => {
+    // Latin-1 é: decoding swaps it for U+FFFD, so the text shown is not the bytes on disk.
+    const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+    const file = path.join(dir, "latin1.md");
+    writeFileSync(file, bytes);
+    expect(await f.ws.readMemoryFile(o, "memory/latin1.md")).toMatchObject({ ok: true, version: null, readOnly: "encoding" });
+    expect(await f.ws.writeMemoryFile(o, "memory/latin1.md", "café\n", hash(bytes))).toMatchObject({ ok: false, reason: "encoding" });
+    expect(readFileSync(file)).toEqual(bytes);
+  });
+
   test("deletes a file, and a folder with everything in it", async () => {
     mkdirSync(path.join(shared, "old", "deep"), { recursive: true });
     writeFileSync(path.join(shared, "old", "deep", "a.md"), "a");
@@ -466,6 +477,10 @@ describe("memory files, as the run user", () => {
       expect(await f.ws.readMemoryFile(o, p), p).toMatchObject({ ok: false, reason: "not_allowed" });
     expect(await f.ws.readMemoryFile(o, "memory/bram/secret-plan.md")).toMatchObject({ ok: false, reason: "not_found" });
     expect(await f.ws.readMemoryFile(o, "memory/image.png")).toMatchObject({ ok: false, reason: "binary" });
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+    writeFileSync(path.join(f.data, "memory", "space1", "ada", "latin1.md"), latin1);
+    expect(await f.ws.readMemoryFile(o, "memory/latin1.md")).toMatchObject({ ok: true, version: null, readOnly: "encoding" });
+    expect(await f.ws.writeMemoryFile(o, "memory/latin1.md", "café\n", hash(latin1))).toMatchObject({ ok: false, reason: "encoding" });
   });
 
   // GNU grep matches --exclude-dir=.* against every suffix of a path it is given: a root under a
