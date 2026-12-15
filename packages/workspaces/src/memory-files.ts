@@ -371,23 +371,34 @@ async function headDirect(file: string, bound: number): Promise<Buffer | null> {
   }
 }
 
+/** A save's new file beside the one it replaces: this prefix, then 12 letters or digits. */
+const EDIT_TEMP_PREFIX = ".polvo-edit-";
+/** A save's new file by name: EDIT_TEMP_PREFIX and 12 letters or digits, as mktemp fills them. */
+const EDIT_TEMP_RE = /^\.polvo-edit-[A-Za-z0-9]{12}$/;
+
 /**
- * `bytes` over `file` as the run user: `tee` into a new dot-named file beside it, `chmod` to
- * `mode`, `mv -T` over it (never into a folder swapped in since). False when a step failed; the new
- * file is removed then.
+ * `bytes` over `file` as the run user: `mktemp` makes a new dot-named file beside it (exclusively,
+ * mode 0600, so nobody else can read it while it fills), `tee` fills it, `chmod` gives it `mode`,
+ * `mv -T` puts it over the file (never into a folder swapped in since). False when a step failed;
+ * the new file is removed then.
  */
 async function replaceAs(core: WsCore, file: string, bytes: Buffer, mode: number, runAs: RunAs): Promise<boolean> {
   const asUser = (bin: string, args: string[], input?: Buffer) =>
     util(bin, args, { runAs, launcher: core.launcher, ...(input ? { input } : {}) });
-  const tmp = path.join(path.dirname(file), `.polvo-edit-${randomBytes(6).toString("hex")}`);
+  const template = path.join(path.dirname(file), `${EDIT_TEMP_PREFIX}XXXXXXXXXXXX`);
+  let tmp: string | null = null;
   try {
+    const made = (await asUser("/bin/mktemp", ["--", template])).stdout.replace(/\n$/, "");
+    // The name mktemp chose: the template's folder and prefix, then its own letters.
+    if (path.dirname(made) !== path.dirname(file) || !EDIT_TEMP_RE.test(path.basename(made))) return false;
+    tmp = made;
     await asUser("/usr/bin/tee", ["--", tmp], bytes);
     await asUser("/bin/chmod", [mode.toString(8), "--", tmp]);
     await asUser("/bin/mv", ["-f", "-T", "--", tmp, file]);
     return true;
   } catch (err) {
     // ignore: best effort; a dot-named file left behind is never listed
-    await asUser("/bin/rm", ["-f", "--", tmp]).catch(() => undefined);
+    if (tmp) await asUser("/bin/rm", ["-f", "--", tmp]).catch(() => undefined);
     if (err instanceof WorkspaceError) return false;
     throw err;
   }
@@ -395,16 +406,18 @@ async function replaceAs(core: WsCore, file: string, bytes: Buffer, mode: number
 
 /**
  * `bytes` over `file` as the host (development, no run user): a new file made exclusively beside
- * it, renamed over it. `file` must still be its own real path (no link on the way).
+ * it (mode 0600 while it fills, then `mode`, whatever the umask), renamed over it. `file` must
+ * still be its own real path (no link on the way).
  */
 async function replaceDirect(file: string, bytes: Buffer, mode: number): Promise<boolean> {
   // ignore: a path that went away is not written
   if ((await realpath(file).catch(() => null)) !== file) return false;
-  const tmp = path.join(path.dirname(file), `.polvo-edit-${randomBytes(6).toString("hex")}`);
+  const tmp = path.join(path.dirname(file), `${EDIT_TEMP_PREFIX}${randomBytes(9).toString("base64url").replace(/[-_]/g, "0")}`);
   try {
-    const fh = await open(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode);
+    const fh = await open(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, 0o600);
     try {
       await fh.writeFile(bytes);
+      await fh.chmod(mode);
     } finally {
       await fh.close();
     }

@@ -319,13 +319,14 @@ describe("memory files, saves and deletes as the host", () => {
 
   test("saves over a text file at its version, keeps its mode, answers the new version", async () => {
     const file = path.join(dir, "notes", "trip.md");
-    chmodSync(file, 0o640);
+    // Wider than a usual umask (022) lets a new file be: kept all the same.
+    chmodSync(file, 0o666);
     const read = await f.ws.readMemoryFile(o, "memory/notes/trip.md");
     if (!read.ok || !read.version) throw new Error("not read");
     const r = await f.ws.writeMemoryFile(o, "memory/notes/trip.md", "Porto in June. ✓\n", read.version);
     expect(r).toEqual({ ok: true, path: "memory/notes/trip.md", bytes: 19, version: hash("Porto in June. ✓\n") });
     expect(readFileSync(file, "utf8")).toBe("Porto in June. ✓\n");
-    expect(statSync(file).mode & 0o777).toBe(0o640);
+    expect(statSync(file).mode & 0o777).toBe(0o666);
     // No temp file left beside it.
     expect(readdirSync(path.join(dir, "notes")).filter((n) => n.startsWith(".polvo-"))).toEqual([]);
   });
@@ -502,10 +503,14 @@ describe("memory files, as the run user", () => {
   });
 
   test.skipIf(process.platform !== "linux")("saves and deletes through the launcher as that user", async () => {
+    const index = path.join(f.data, "memory", "space1", "_shared", "INDEX.md");
+    chmodSync(index, 0o604);
     const read = await f.ws.readMemoryFile(o, "shared/INDEX.md");
     if (!read.ok || !read.version) throw new Error("not read");
     expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "# Shared, edited\n", read.version)).toMatchObject({ ok: true });
-    expect(readFileSync(path.join(f.data, "memory", "space1", "_shared", "INDEX.md"), "utf8")).toBe("# Shared, edited\n");
+    expect(readFileSync(index, "utf8")).toBe("# Shared, edited\n");
+    expect(statSync(index).mode & 0o777).toBe(0o604);
+    expect(readdirSync(path.dirname(index)).filter((n) => n.startsWith(".polvo-"))).toEqual([]);
     expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "again", read.version)).toMatchObject({ ok: false, reason: "conflict" });
     // notes/ holds .draft.md: refused, found by the run user's find.
     expect(await f.ws.deleteMemoryPath(o, "memory/notes")).toMatchObject({ ok: false, reason: "has_hidden" });
@@ -516,8 +521,12 @@ describe("memory files, as the run user", () => {
     expect(await f.ws.deleteMemoryPath(o, "memory/clean")).toMatchObject({ ok: true, kind: "folder" });
     expect(existsSync(clean)).toBe(false);
     const calls = readFileSync(log, "utf8");
-    expect(calls).toContain("/usr/bin/tee --");
-    expect(calls).toMatch(/\/bin\/mv -f -T -- \S+\.polvo-edit-/);
+    // The new file is made 0600 by mktemp, filled, then given the old mode, then moved over.
+    const steps = ["/bin/mktemp -- ", "/usr/bin/tee -- ", "/bin/chmod 604 -- ", "/bin/mv -f -T -- "].map((c) => calls.indexOf(c));
+    expect(steps.every((at) => at >= 0)).toBe(true);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(calls).toMatch(/\/bin\/mktemp -- \S+\/\.polvo-edit-XXXXXXXXXXXX/);
+    expect(calls).toMatch(/\/bin\/mv -f -T -- \S+\/\.polvo-edit-[A-Za-z0-9]{12} /);
     expect(calls).toContain("/bin/rm -rf --one-file-system --");
     expect(calls).toMatch(/\/usr\/bin\/find -P \S+\/notes -xdev -mindepth 1 \( -name \.\* -o/);
   });
