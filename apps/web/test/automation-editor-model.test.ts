@@ -5,6 +5,8 @@ import { bundledAutomations } from "../src/mock/fixtures/automations-bundled";
 import { fullEditorCatalog as catalog } from "../src/mock/fixtures/automations-catalog";
 import {
   addConnection,
+  CARD_H,
+  CARD_W,
   canMove,
   layout,
   moveStep,
@@ -240,9 +242,25 @@ describe("growing the flow", () => {
     const s = structure(g);
     expect(s.loose).toEqual([]);
     const laid = layout(g);
-    const spots = laid.nodes.map((n) => `${n.position.x},${n.position.y}`);
-    expect(new Set(spots).size).toBe(spots.length);
+    expect(layoutFaults(laid)).toEqual([]);
     expect(laid.nodes.find((n) => n.id === "when")!.position.y).toBe(0);
+  });
+
+  it("lays a branch's two paths side by side, the yes path on the left", () => {
+    let g = morning();
+    g = addStep(g, { edgeId: g.edges[1]!.id }, option("core.branch"), catalog, agents).graph;
+    g = addStep(
+      g,
+      { after: "check", port: "false" },
+      option("core.send_message"),
+      catalog,
+      agents,
+    ).graph;
+    const laid = layout(g);
+    const at = (id: string) => laid.nodes.find((n) => n.id === id)!.position;
+    expect(at("tell").y).toBe(at("tell_2").y);
+    expect(at("tell").x).toBeLessThan(at("tell_2").x);
+    expect(layoutFaults(laid)).toEqual([]);
   });
 
   it("refuses a connection that would make a loop", () => {
@@ -251,6 +269,40 @@ describe("growing the flow", () => {
     expect(addConnection(g, "tell", "out", "when")).toBe(g);
   });
 });
+
+/**
+ * What is wrong with a laid-out graph, in words (empty when tidy): two cards overlap, a connection
+ * does not lead down to a later row, or a branch's two paths start on one row but the "yes" one is
+ * not left of the "otherwise" one (a path that leads straight into a join starts lower).
+ */
+function layoutFaults(g: Graph): string[] {
+  const at = new Map(g.nodes.map((n) => [n.id, n.position]));
+  const faults: string[] = [];
+  g.nodes.forEach((a, i) =>
+    g.nodes.slice(i + 1).forEach((b) => {
+      const overlap =
+        Math.abs(a.position.x - b.position.x) < CARD_W &&
+        Math.abs(a.position.y - b.position.y) < CARD_H;
+      if (overlap) faults.push(`${a.id} overlaps ${b.id}`);
+    }),
+  );
+  for (const e of g.edges) {
+    const from = at.get(e.source);
+    const to = at.get(e.target);
+    if (from && to && to.y < from.y + CARD_H) faults.push(`${e.source} > ${e.target} goes up`);
+  }
+  for (const n of g.nodes.filter((x) => x.type === "core.branch")) {
+    const arm = (port: string) => {
+      const e = g.edges.find((x) => x.source === n.id && x.sourcePort === port);
+      return e && at.get(e.target);
+    };
+    const yes = arm("true");
+    const no = arm("false");
+    if (yes && no && yes.y === no.y && yes.x + CARD_W > no.x)
+      faults.push(`${n.id}: its paths are not side by side`);
+  }
+  return faults;
+}
 
 describe("words", () => {
   it("names steps and results the owner's way", () => {
@@ -391,5 +443,12 @@ describe("the ready-made automations", () => {
       expect(s.blocks.map((x) => x.kind)).toEqual(shape.kinds);
       const laid = layout(g);
       expect(laid.nodes.map((n) => n.position.y)).toEqual(shape.ys);
+      expect(layoutFaults(laid)).toEqual([]);
     });
+
+  it("includes a flow with a branch, so the checks above cover one", () => {
+    expect(
+      bundledAutomations.some((b) => b.graph.nodes.some((n) => n.type === "core.branch")),
+    ).toBe(true);
+  });
 });
