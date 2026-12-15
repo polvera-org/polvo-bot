@@ -165,6 +165,13 @@ describe("save and delete", () => {
     expect([e.status, e.details]).toEqual([400, { reason: "line_endings" }]);
   });
 
+  it("new text with a NUL is refused, as the API does", async () => {
+    const before = await getSpaceFile("shared/notes/glossary.md");
+    const e = await refusal(saveSpaceFile({ path: before.path, text: "a\u0000b", version: before.version! }));
+    expect(e.status).toBe(400);
+    expect((await getSpaceFile(before.path)).content).toEqual(before.content);
+  });
+
   it("a binary file, a folder and a root refuse a save as the API does", async () => {
     const v = "0".repeat(64);
     const binary = await refusal(

@@ -599,6 +599,8 @@ async function writeFileIn(
   const label = `${p.root.name}/${rel}`;
   const bytes = Buffer.from(String(text), "utf8");
   if (bytes.length > MEMORY_WRITE_MAX_BYTES) return refused("too_large", label);
+  // A NUL makes a file binary: it would never be read or edited again.
+  if (bytes.includes(0)) return refused("binary", label);
   const r = await resolveIn(core, o, p.root, rel, label);
   if ("ok" in r) return r;
   if (r.at === "root" || r.at.type !== "f") return refused("not_a_file", label);

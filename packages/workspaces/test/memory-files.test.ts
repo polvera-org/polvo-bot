@@ -397,6 +397,13 @@ describe("memory files, saves and deletes as the host", () => {
     expect(await f.ws.writeMemoryFile(o, "memory/big.md", "small", hash(big))).toMatchObject({ ok: false, reason: "too_large" });
   });
 
+  test("new text with a NUL is refused as binary, and nothing is written", async () => {
+    const file = path.join(shared, "INDEX.md");
+    const before = readFileSync(file);
+    expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "a\u0000b", hash(before))).toMatchObject({ ok: false, reason: "binary" });
+    expect(readFileSync(file)).toEqual(before);
+  });
+
   test("a file that is not valid UTF-8 has no version, and a save over it is refused", async () => {
     // Latin-1 é: decoding swaps it for U+FFFD, so the text shown is not the bytes on disk.
     const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);

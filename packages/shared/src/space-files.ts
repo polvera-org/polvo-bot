@@ -66,7 +66,8 @@ export const SPACE_FILES_WRITE_MAX_BYTES = 256 * 1024;
 /** `PUT /api/space-files/file`: replace a text file's contents. Answers the new SpaceFilesFileDto. */
 export const spaceFilesWriteBody = z.object({
   path: z.string().min(1).max(FOLDER_PATH_MAX),
-  text: z.string(),
+  /** Never a NUL: a file holding one is binary, and is not saved over. */
+  text: z.string().refine((t) => !t.includes("\u0000"), { message: "Text with a NUL character cannot be saved." }),
   /** The `version` the edit started from. */
   version: z.string().regex(/^[0-9a-f]{64}$/),
 });

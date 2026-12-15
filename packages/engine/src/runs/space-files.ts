@@ -276,6 +276,7 @@ export function createSpaceFiles(d: {
       const { input, handle } = await resolveRoot(space, p);
       if (p === handle) throw refusal("is_root");
       if (typeof text !== "string" || typeof version !== "string") throw invalid();
+      if (text.includes("\u0000")) throw refusal("binary");
       // The file as it is now must be editable: whole, text, and nothing in it redacted.
       let now;
       try {

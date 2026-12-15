@@ -7,6 +7,7 @@ import {
   spaceFilesRootSchema,
   spaceFilesRootsSchema,
   spaceFilesTreeSchema,
+  spaceFilesWriteBody,
 } from "../src/index.js";
 
 const root = { handle: "shared", kind: "shared", label: "Shared knowledge", avatarSeed: null };
@@ -51,6 +52,12 @@ describe("space files contract", () => {
       expect(spaceFilesFileSchema.parse({ ...file, readOnlyReason: reason }).readOnlyReason).toBe(reason);
     expect(spaceFilesFileSchema.parse(file)).not.toHaveProperty("readOnlyReason");
     expect(spaceFilesFileSchema.safeParse({ ...file, readOnlyReason: "other" }).success).toBe(false);
+  });
+
+  it("a save's text never holds a NUL", () => {
+    const body = { path: "shared/a.md", text: "plain", version: "a".repeat(64) };
+    expect(spaceFilesWriteBody.safeParse(body).success).toBe(true);
+    expect(spaceFilesWriteBody.safeParse({ ...body, text: "a\u0000b" }).success).toBe(false);
   });
 
   it("refuses a bad handle kind", () => {

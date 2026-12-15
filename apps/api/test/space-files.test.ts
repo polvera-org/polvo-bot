@@ -204,6 +204,8 @@ describe.skipIf(!reachable)("space files routes", () => {
       expect((await send("PUT", "/api/space-files/file", { path: p, text: "x", version: v })).statusCode, p).toBe(400);
     }
     expect((await send("PUT", "/api/space-files/file", { path: "shared/edit.md", text: "x", version: "nope" })).statusCode).toBe(400);
+    expect((await send("PUT", "/api/space-files/file", { path: "shared/edit.md", text: "a\u0000b", version: v })).statusCode).toBe(400);
+    expect(readFileSync(path.join(memoryRoot, "_shared", "edit.md"), "utf8")).not.toContain("\u0000");
     expect(readFileSync(path.join(memoryRoot, slug, ".env"), "utf8")).toBe("TOKEN=abc");
   });
 

@@ -169,6 +169,13 @@ describe.skipIf(!reachable)("space files root", () => {
     expect(readFileSync(path.join(t.knowledgeDir(), "latin1.md"))).toEqual(bytes);
   });
 
+  it("new text with a NUL is refused as binary", async () => {
+    put(t.knowledgeDir(), "nul.md", "plain\n");
+    const err = await t.engine.spaceFiles.write(t.space, "shared/nul.md", "a\u0000b", sha("plain\n")).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "invalid", detail: { reason: "binary" } });
+    expect(readFileSync(path.join(t.knowledgeDir(), "nul.md"), "utf8")).toBe("plain\n");
+  });
+
   it("a file with CRLF line endings is not editable, and a save over it is refused", async () => {
     put(t.knowledgeDir(), "windows.md", "one\r\ntwo\r\n");
     const f = await t.engine.spaceFiles.file(t.space, "shared/windows.md");
