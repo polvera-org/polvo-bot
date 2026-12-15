@@ -12,8 +12,8 @@
     "hash": "70a695f068eb28fe68d2254382b15b6c74924cad1b24eec4ee3d4b462fc5a388"
   },
   "core/comms-craft": {
-    "version": 1,
-    "hash": "348874940400507a2ba5d72621763f0c0cb500fc9188a70cc01135936b83ab87"
+    "version": 2,
+    "hash": "43a131df4b776d18badcae60858afe6d8fb7458aa24a16bb26d1d59a957bbc9f"
   },
   "core/define-done": {
     "version": 2,
