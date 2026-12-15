@@ -119,7 +119,13 @@ describe("TreeView", () => {
 
   it("shows emptyText when items is empty", () => {
     render(
-      <TreeView aria-label="Files" items={[]} onToggle={vi.fn()} onActivate={vi.fn()} emptyText="Nothing here" />,
+      <TreeView
+        aria-label="Files"
+        items={[]}
+        onToggle={vi.fn()}
+        onActivate={vi.fn()}
+        emptyText="Nothing here"
+      />,
     );
     expect(screen.getByText("Nothing here")).toBeInTheDocument();
     expect(screen.queryByRole("tree")).toBeNull();
@@ -139,7 +145,13 @@ describe("TreeView", () => {
             <Menu
               aria-label="docs actions"
               trigger={(p) => (
-                <IconButton {...p} tabIndex={-1} size="sm" icon={<b>…</b>} aria-label="More for docs" />
+                <IconButton
+                  {...p}
+                  tabIndex={-1}
+                  size="sm"
+                  icon={<b>…</b>}
+                  aria-label="More for docs"
+                />
               )}
             >
               <MenuItem danger onSelect={onDelete}>
@@ -153,9 +165,17 @@ describe("TreeView", () => {
       return { onDelete, ...setup(list) };
     }
 
+    it("names the row by its own words, not its menu button", () => {
+      withMenu();
+      expect(screen.getByRole("treeitem", { name: "docs" })).toBeInTheDocument();
+    });
+
     it("keeps one tab stop: the action button is out of the tab order", () => {
       withMenu();
-      expect(screen.getByRole("button", { name: "More for docs" })).toHaveAttribute("tabindex", "-1");
+      expect(screen.getByRole("button", { name: "More for docs" })).toHaveAttribute(
+        "tabindex",
+        "-1",
+      );
       expect(screen.getAllByRole("treeitem").filter((r) => r.tabIndex === 0)).toHaveLength(1);
     });
 

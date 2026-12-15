@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cx } from "../../internal/cx.js";
 import { CaretRightIcon } from "../../internal/icons.js";
@@ -50,6 +50,7 @@ export function TreeView({
   className,
   "aria-label": ariaLabel,
 }: TreeViewProps) {
+  const uid = useId();
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const [focusId, setFocusId] = useState<string | null>(null);
 
@@ -145,6 +146,19 @@ export function TreeView({
       {items.map((it, index) => {
         const branch = it.kind === "branch";
         const title = it.title ?? (typeof it.label === "string" ? it.label : undefined);
+        // with actions, the row is named by its own words, not also by its menu button's label
+        const labelId = `${uid}-${index}-label`;
+        const detailId = `${uid}-${index}-detail`;
+        const named =
+          it.actions != null
+            ? [
+                labelId,
+                it.detail != null ? detailId : null,
+                it.trailing != null ? `${uid}-${index}-trailing` : null,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : undefined;
         return (
           <div
             key={it.id}
@@ -154,6 +168,7 @@ export function TreeView({
             }}
             role="treeitem"
             aria-level={it.depth + 1}
+            aria-labelledby={named}
             aria-expanded={branch ? Boolean(it.expanded) : undefined}
             aria-selected={Boolean(it.selected)}
             aria-disabled={it.disabled ? true : undefined}
@@ -190,11 +205,19 @@ export function TreeView({
                 {it.icon}
               </span>
             ) : null}
-            <span className="polvo-tree__label" title={title}>
+            <span id={labelId} className="polvo-tree__label" title={title}>
               {it.label}
             </span>
-            {it.detail != null ? <span className="polvo-tree__detail">{it.detail}</span> : null}
-            {it.trailing != null ? <span className="polvo-tree__trailing">{it.trailing}</span> : null}
+            {it.detail != null ? (
+              <span id={detailId} className="polvo-tree__detail">
+                {it.detail}
+              </span>
+            ) : null}
+            {it.trailing != null ? (
+              <span id={`${uid}-${index}-trailing`} className="polvo-tree__trailing">
+                {it.trailing}
+              </span>
+            ) : null}
             {it.actions != null ? (
               <span
                 className="polvo-tree__actions"
