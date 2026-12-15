@@ -8,7 +8,11 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { AGENT, SPACE } from "../src/mock/fixtures/ids";
 import { T, type AgentRow } from "../src/mock/types";
 import { draftKey } from "../src/routes/agents/editor/draftStore";
-import { formFromAgent, inheritedCompactAt, parseCompactAt } from "../src/routes/agents/editor/form";
+import {
+  formFromAgent,
+  inheritedCompactAt,
+  parseCompactAt,
+} from "../src/routes/agents/editor/form";
 import { mountApp, renderApp, warmMarkdownEditor } from "./helpers";
 
 beforeAll(warmMarkdownEditor);
@@ -28,7 +32,9 @@ async function setup(compactAtPct: number | null, harness = "crabagent") {
   });
   expect(on.status).toBe(200);
   const model = harness === "crabagent" ? "subq-savant-1.4" : null;
-  const saved = server.db.table<AgentRow>(T.agents).update(AGENT.mavuBuilder, { harness, model, compactAtPct })!;
+  const saved = server.db
+    .table<AgentRow>(T.agents)
+    .update(AGENT.mavuBuilder, { harness, model, compactAtPct })!;
   cleanup();
   const requests = vi.spyOn(server, "fetch");
   return { server, saved, requests, user: userEvent.setup() };
@@ -37,7 +43,10 @@ async function setup(compactAtPct: number | null, harness = "crabagent") {
 const patches = (requests: { mock: { calls: [unknown, RequestInit?][] } }) =>
   requests.mock.calls
     .filter(([, init]) => init?.method === "PATCH")
-    .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    .map(
+      ([, init]) =>
+        JSON.parse(typeof init?.body === "string" ? init.body : "null") as Record<string, unknown>,
+    );
 
 const field = () => screen.findByRole("textbox", { name: label });
 
@@ -47,7 +56,8 @@ it("reads a whole percent from 1 to 100, or empty for the model's default", () =
   expect(parseCompactAt("40%")).toBe(40);
   expect(parseCompactAt("1")).toBe(1);
   expect(parseCompactAt("100")).toBe(100);
-  for (const bad of ["0", "101", "40.5", "-1", "forty"]) expect(parseCompactAt(bad), bad).toBeUndefined();
+  for (const bad of ["0", "101", "40.5", "-1", "forty"])
+    expect(parseCompactAt(bad), bad).toBeUndefined();
 });
 
 it("says what an empty field stands for: the model's own target, or the one all share", () => {
@@ -57,12 +67,17 @@ it("says what an empty field stands for: the model's own target, or the one all 
       { id: "b", name: "B", compactAtPct: 40 },
     ],
   };
-  expect(inheritedCompactAt(program, "a")).toBe("Empty: A's default, 40 % of its 4,000,000-token window.");
+  expect(inheritedCompactAt(program, "a")).toBe(
+    "Empty: A's default, 40 % of its 4,000,000-token window.",
+  );
   expect(inheritedCompactAt(program, "b")).toBe("Empty: B's default, 40 %.");
   expect(inheritedCompactAt(program, "")).toBe("Empty: the model's default, 40 %.");
-  expect(inheritedCompactAt({ models: [...program.models, { id: "c", name: "C", compactAtPct: 60 }] }, "")).toBe(
-    "Empty: the default of the model it runs on.",
-  );
+  expect(
+    inheritedCompactAt(
+      { models: [...program.models, { id: "c", name: "C", compactAtPct: 60 }] },
+      "",
+    ),
+  ).toBe("Empty: the default of the model it runs on.");
 });
 
 it("shows the model's default, and saves the agent's own target", async () => {
@@ -87,7 +102,9 @@ it("clears a saved target back to the model's default", async () => {
   expect(screen.queryByRole("button", { name: "Use the model's default" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Review 1 change" }));
   const sheet = await screen.findByRole("heading", { name: "Compacts at" });
-  expect(sheet.closest("li") ?? sheet.parentElement!).toHaveTextContent(/25 % of the context window.*The model's default/);
+  expect(sheet.closest("li") ?? sheet.parentElement!).toHaveTextContent(
+    /25 % of the context window.*The model's default/,
+  );
   await user.click(screen.getByRole("button", { name: "Back to editing" }));
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(router.state.location.pathname).toBe(agentPath));
@@ -101,7 +118,9 @@ it.each(["0", "101", "40.5"])("refuses %s and sends nothing", async (typed) => {
   await user.type(await field(), typed);
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   expect(
-    await screen.findByText("Use a whole number from 1 to 100, or leave it empty for the model's default."),
+    await screen.findByText(
+      "Use a whole number from 1 to 100, or leave it empty for the model's default.",
+    ),
   ).toBeInTheDocument();
   expect(patches(requests)).toEqual([]);
 });
@@ -118,7 +137,9 @@ it("stays, with why it is not used, while one is saved on a harness that takes n
   mountApp(editPath);
   expect(await field()).toHaveValue("30");
   const group = screen.getByRole("region", { name: /Long conversations/ });
-  expect(within(group).getByText(/compacts on its own and takes no target, so this is not used/)).toBeInTheDocument();
+  expect(
+    within(group).getByText(/compacts on its own and takes no target, so this is not used/),
+  ).toBeInTheDocument();
 });
 
 it("keeps the saved target when a draft from before the field is restored and saved", async () => {

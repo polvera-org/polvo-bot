@@ -124,6 +124,9 @@ const savedSeed = (f: Pick<EditorForm, "seed">): string | null => {
 const sameList = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 
+/** Fields typed as text, the same whatever spaces surround them. */
+const TYPED = ["perRunLimit", "monthlyLimit", "compactAt"] as const;
+
 export function sameForm(a: EditorForm, b: EditorForm): boolean {
   return (
     a.name.trim() === b.name.trim() &&
@@ -136,16 +139,14 @@ export function sameForm(a: EditorForm, b: EditorForm): boolean {
     a.extraWorkspaceIds.join("\n") === b.extraWorkspaceIds.join("\n") &&
     a.harness === b.harness &&
     (a.harness === "" || a.model === b.model) &&
-    a.perRunLimit.trim() === b.perRunLimit.trim() &&
-    a.monthlyLimit.trim() === b.monthlyLimit.trim() &&
+    TYPED.every((k) => a[k].trim() === b[k].trim()) &&
     sameList(a.tools, b.tools) &&
     sameList(a.credentialIds, b.credentialIds) &&
     a.directChat === b.directChat &&
     a.canLead === b.canLead &&
     a.canReadDiagnostics === b.canReadDiagnostics &&
     a.autonomy === b.autonomy &&
-    a.voiceId === b.voiceId &&
-    a.compactAt.trim() === b.compactAt.trim()
+    a.voiceId === b.voiceId
   );
 }
 
@@ -213,7 +214,9 @@ export function inheritedCompactAt(
       : "";
     return `Empty: ${m.name}'s default, ${m.compactAtPct} %${window}.`;
   }
-  const shared = [...new Set(models.flatMap((x) => (x.compactAtPct !== undefined ? [x.compactAtPct] : [])))];
+  const shared = [
+    ...new Set(models.flatMap((x) => (x.compactAtPct !== undefined ? [x.compactAtPct] : []))),
+  ];
   return shared.length === 1
     ? `Empty: the model's default, ${shared[0]} %.`
     : "Empty: the default of the model it runs on.";

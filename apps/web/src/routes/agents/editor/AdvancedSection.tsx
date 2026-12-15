@@ -44,6 +44,57 @@ function keyLine(c: Credential, harness: string): string {
 }
 
 /**
+ * Long conversations (#644): the agent's own compaction target. Shown for a harness that takes one
+ * (its models carry a target), or while one is saved, so it can be cleared; the hint says what an
+ * empty field stands for.
+ */
+function CompactAtRow({
+  program,
+  harnessName,
+  form,
+  errors,
+  onChange,
+}: {
+  program: Parameters<typeof takesCompactTarget>[0];
+  harnessName: string | undefined;
+  form: EditorForm;
+  errors: FormErrors;
+  onChange: (patch: Partial<EditorForm>) => void;
+}) {
+  const takesTarget = takesCompactTarget(program);
+  if (!takesTarget && form.compactAt.trim() === "") return null;
+  return (
+    <RowGroup
+      title="Long conversations"
+      note={
+        takesTarget
+          ? `When a conversation fills this share of the model's context window, ${harnessName ?? "the harness"} compacts it: the older part becomes a summary so the work can go on. Lower keeps each request smaller; 100 waits until it no longer fits.`
+          : `${harnessName ?? "The harness polvo picks"} compacts on its own and takes no target, so this is not used. Clear it, or pick an engine that takes one, like crabagent.`
+      }
+    >
+      <div className="agent-editor__compact">
+        <Input
+          label="Compact at (% of the context window)"
+          hint={inheritedCompactAt(program, form.model)}
+          inputMode="numeric"
+          leadingIcon={<Icon icon={PercentIcon} />}
+          value={form.compactAt}
+          error={errors.compactAt}
+          onChange={(e) => onChange({ compactAt: e.target.value })}
+        />
+      </div>
+      {form.compactAt.trim() !== "" ? (
+        <div className="agent-editor__aside">
+          <Button variant="ghost" size="sm" onClick={() => onChange({ compactAt: "" })}>
+            Use the model's default
+          </Button>
+        </div>
+      ) : null}
+    </RowGroup>
+  );
+}
+
+/**
  * Advanced, closed unless asked for. Every row has a default that works and one line of help.
  * The engine and model are first on the page, not here. Tools and logins live only here.
  */
@@ -82,9 +133,6 @@ export function AdvancedSection({
   const autonomyBlocked = autonomyBlock(program, options?.autonomy);
   const toggle = (list: string[], id: string, on: boolean) =>
     on ? [...list, id] : list.filter((x) => x !== id);
-  // Shown for a harness that takes a compaction target, or while one is saved, so it can be cleared.
-  const takesTarget = takesCompactTarget(program);
-  const showTarget = takesTarget || form.compactAt.trim() !== "";
   const spaceLimit = (n: number | null | undefined) =>
     n == null ? "Leave empty for no limit." : `Leave empty to use the space's limit ($${n}).`;
 
@@ -140,35 +188,13 @@ export function AdvancedSection({
           </div>
         </RowGroup>
 
-        {showTarget ? (
-          <RowGroup
-            title="Long conversations"
-            note={
-              takesTarget
-                ? `When a conversation fills this share of the model's context window, ${harness?.name ?? "the harness"} compacts it: the older part becomes a summary so the work can go on. Lower keeps each request smaller; 100 waits until it no longer fits.`
-                : `${harness?.name ?? "The harness polvo picks"} compacts on its own and takes no target, so this is not used. Clear it, or pick an engine that takes one, like crabagent.`
-            }
-          >
-            <div className="agent-editor__compact">
-              <Input
-                label="Compact at (% of the context window)"
-                hint={inheritedCompactAt(program, form.model)}
-                inputMode="numeric"
-                leadingIcon={<Icon icon={PercentIcon} />}
-                value={form.compactAt}
-                error={errors.compactAt}
-                onChange={(e) => onChange({ compactAt: e.target.value })}
-              />
-            </div>
-            {form.compactAt.trim() !== "" ? (
-              <div className="agent-editor__aside">
-                <Button variant="ghost" size="sm" onClick={() => onChange({ compactAt: "" })}>
-                  Use the model's default
-                </Button>
-              </div>
-            ) : null}
-          </RowGroup>
-        ) : null}
+        <CompactAtRow
+          program={program}
+          harnessName={harness?.name}
+          form={form}
+          errors={errors}
+          onChange={onChange}
+        />
 
         <RowGroup
           title="What it may use"
