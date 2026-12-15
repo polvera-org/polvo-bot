@@ -316,7 +316,8 @@ export function proxiedKeysBlock(keys: readonly ProxiedKey[]): string {
 /**
  * A run's context (`RunRequest.context`): the time, the agent's memory and the space's shared
  * folder when the request carries them, and when the harness conversation starts fresh, the
- * carried summary or hand-over note and the record of earlier turns.
+ * carried summary or hand-over note and the record of earlier turns. What it carries, and when, is
+ * written up in docs/conversation-context.md: change that page with this function.
  */
 export function runContext(p: {
   /** `startedReason` "new" with a summary: a switch's hand-over note, carried as data. */

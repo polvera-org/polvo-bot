@@ -17,6 +17,7 @@ Rules:
 - Write to the agent, in plain short sentences. Say what the thing is for; leave the how to it.
 - This comment is not sent. Everything after it is, as written.
 - Untrusted review runs and summary runs do not get this file: they have no memory and no tools.
+- How the prompt is assembled, and what to update when memory changes: docs/conversation-context.md.
 - The 500 below is MEMORY_INDEX_MAX_LINES in packages/workspaces/src/memory-index.ts. A test
   fails if the two differ. The daily log's folder, log/, is MEMORY_LOG_DIR in
   packages/workspaces/src/memory-log.ts; "the latest lines" are MEMORY_LOG_TAIL_LINES there.

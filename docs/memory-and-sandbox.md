@@ -2,6 +2,9 @@
 
 ## Where memory lives
 
+How memory reaches an agent's prompt, and what to update when you change it, is in
+[conversation-context.md](conversation-context.md).
+
 Each agent has a memory folder that persists across conversations. The agents of a space also
 share one folder. Both live outside any checkout, under the data folder:
 
