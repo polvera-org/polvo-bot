@@ -321,9 +321,9 @@ tool.
 An agent can step around both. If the default branch must not move without you, turn on branch
 protection on GitHub. You merge.
 
-A computer run is not offered `git_status`, `github_list_prs`, `github_comment` or
-`github_label`. Its commits are taken into the chat's branch at the end of the run (and before a
-merge or check reads the branch), not undone into unsaved changes.
+A computer run is not offered `github_list_prs`, `github_comment` or `github_label`. Its commits
+are taken into the chat's branch at the end of the run (and before a merge or check reads the
+branch), not undone into unsaved changes.
 
 **The status line and the Changes sheet.** Under the message box, one line says the folder's
 state: the branch (a menu of the folders the agent may work in; picking another starts a new

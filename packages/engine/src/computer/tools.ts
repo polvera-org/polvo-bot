@@ -5,7 +5,6 @@ import type { RunComputer } from "@polvo/kernel";
 
 /** Hidden from a computer run (design 7): the GitHub plugin's chat tools. */
 export const COMPUTER_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
-  "git_status",
   "github_list_prs",
   "github_comment",
   "github_label",
