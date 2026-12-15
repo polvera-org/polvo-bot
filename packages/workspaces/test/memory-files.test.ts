@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import {
   MEMORY_FILE_MAX_BYTES,
+  MEMORY_FILES_MAX_ENTRIES,
   MEMORY_LIST_MAX_ENTRIES,
   MEMORY_SEARCH_LINE_CHARS,
   MEMORY_SEARCH_MAX_HITS,
@@ -339,7 +340,7 @@ describe("memory files, saves and deletes as the host", () => {
   test("deletes a file, and a folder with everything in it", async () => {
     mkdirSync(path.join(shared, "old", "deep"), { recursive: true });
     writeFileSync(path.join(shared, "old", "deep", "a.md"), "a");
-    writeFileSync(path.join(shared, "old", ".hidden"), "h");
+    writeFileSync(path.join(shared, "old", "b.md"), "b");
     writeFileSync(path.join(shared, "gone.md"), "g");
     expect(await f.ws.deleteMemoryPath(o, "shared/gone.md")).toEqual({ ok: true, path: "shared/gone.md", kind: "file" });
     expect(existsSync(path.join(shared, "gone.md"))).toBe(false);
@@ -348,11 +349,36 @@ describe("memory files, saves and deletes as the host", () => {
     expect(await f.ws.deleteMemoryPath(o, "shared/old")).toMatchObject({ ok: false, reason: "not_found" });
   });
 
-  test("a folder with a link in it goes without following the link", async () => {
-    mkdirSync(path.join(dir, "linky"));
-    symlinkSync(host, path.join(dir, "linky", "out.md"));
-    expect(await f.ws.deleteMemoryPath(o, "memory/linky")).toMatchObject({ ok: true, kind: "folder" });
+  test("a folder holding what the owner is not shown is not deleted: dot-names, secrets, links, FIFOs", async () => {
+    const make: Record<string, (at: string) => void> = {
+      dotfile: (at) => writeFileSync(path.join(at, ".env"), "TOKEN=x\n"),
+      "dot folder": (at) => {
+        mkdirSync(path.join(at, "deep", ".git"), { recursive: true });
+        writeFileSync(path.join(at, "deep", ".git", "config"), "[core]\n");
+      },
+      secret: (at) => writeFileSync(path.join(at, "deploy.pem"), "-----BEGIN KEY-----\n"),
+      link: (at) => symlinkSync(host, path.join(at, "out.md")),
+      fifo: (at) => void spawnSync("mkfifo", [path.join(at, "pipe")]),
+    };
+    for (const [name, put] of Object.entries(make)) {
+      const at = path.join(dir, `hold-${name.replace(" ", "-")}`);
+      mkdirSync(at);
+      writeFileSync(path.join(at, "plain.md"), "plain\n");
+      put(at);
+      const r = await f.ws.deleteMemoryPath(o, `memory/hold-${name.replace(" ", "-")}`);
+      expect(r, name).toMatchObject({ ok: false, reason: "has_hidden" });
+      expect(existsSync(path.join(at, "plain.md")), name).toBe(true);
+    }
     expect(readFileSync(host, "utf8")).toBe("a host file about Porto\n");
+  });
+
+  test("a folder in a root with more entries than a walk visits is not deleted", async () => {
+    const many = path.join(f.data, "memory", "space1", "many");
+    mkdirSync(path.join(many, "box"), { recursive: true });
+    for (let i = 0; i <= MEMORY_FILES_MAX_ENTRIES; i++) writeFileSync(path.join(many, "box", `${i}.md`), "");
+    const big: MemoryFilesInput = { roots: [{ name: "memory", dir: many }], runAs: null };
+    expect(await f.ws.deleteMemoryPath(big, "memory/box")).toMatchObject({ ok: false, reason: "too_many" });
+    expect(existsSync(path.join(many, "box", "0.md"))).toBe(true);
   });
 
   test("never deletes a root, a link, a dot-name, a secret or another agent's file", async () => {
@@ -420,11 +446,19 @@ describe("memory files, as the run user", () => {
     expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "# Shared, edited\n", read.version)).toMatchObject({ ok: true });
     expect(readFileSync(path.join(f.data, "memory", "space1", "_shared", "INDEX.md"), "utf8")).toBe("# Shared, edited\n");
     expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "again", read.version)).toMatchObject({ ok: false, reason: "conflict" });
-    expect(await f.ws.deleteMemoryPath(o, "memory/notes")).toMatchObject({ ok: true, kind: "folder" });
+    // notes/ holds .draft.md: refused, found by the run user's find.
+    expect(await f.ws.deleteMemoryPath(o, "memory/notes")).toMatchObject({ ok: false, reason: "has_hidden" });
+    expect(existsSync(path.join(f.data, "memory", "space1", "ada", "notes", "trip.md"))).toBe(true);
+    const clean = path.join(f.data, "memory", "space1", "ada", "clean");
+    mkdirSync(path.join(clean, "sub"), { recursive: true });
+    writeFileSync(path.join(clean, "sub", "a.md"), "a\n");
+    expect(await f.ws.deleteMemoryPath(o, "memory/clean")).toMatchObject({ ok: true, kind: "folder" });
+    expect(existsSync(clean)).toBe(false);
     const calls = readFileSync(log, "utf8");
     expect(calls).toContain("/usr/bin/tee --");
     expect(calls).toMatch(/\/bin\/mv -f -T -- \S+\.polvo-edit-/);
     expect(calls).toContain("/bin/rm -rf --one-file-system --");
+    expect(calls).toMatch(/\/usr\/bin\/find -P \S+\/notes -xdev -mindepth 1 \( -name \.\* -o/);
   });
 
   test.skipIf(process.platform !== "linux")("the same refusals: links, dotfiles, secrets, binary, other agents", async () => {

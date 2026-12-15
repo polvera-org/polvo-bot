@@ -24,7 +24,8 @@
 //     still hash to the version the edit started from (sha256 hex), through a new file in the same
 //     folder renamed over it, keeping its mode; at most MEMORY_WRITE_MAX_BYTES. A delete removes a
 //     file, or a folder and everything in it, never a root, a link or anything on another file
-//     system. Both go as the run user, so they can touch only what that user could itself.
+//     system, and never a folder holding anything the owner is not shown (a dot-name, a sensitive
+//     path, a link, a FIFO or device) or in a walk a bound stopped. Both go as the run user, so they can touch only what that user could itself.
 //
 // Refusals are answers (`{ ok: false, reason }`), not errors: the caller words them.
 import { constants as fsc } from "node:fs";
@@ -100,6 +101,10 @@ export type MemoryFilesChangeRefusal =
   | "too_large"
   /** A save or delete of a root itself. */
   | "is_root"
+  /** A folder delete where something under it is not shown: a dot-name, a sensitive path, a link, a FIFO or device. */
+  | "has_hidden"
+  /** A folder delete in a root with more entries than one walk visits. */
+  | "too_many"
   /** The run user could not write or remove it, or the command failed or timed out. */
   | "unwritable";
 
@@ -482,22 +487,151 @@ async function answerHits(
   return { hits, more: hidden || i < ok.length };
 }
 
-export function createMemoryFiles(core: WsCore) {
-  /** The root and walk a parsed path is in, or a refusal; also the root's real directory. */
-  async function resolve(
-    o: MemoryFilesInput,
-    root: MemoryFilesRoot,
-    rel: string,
-    given: string,
-  ): Promise<{ dir: string; seen: Seen[]; partial: boolean; at: Seen | "root" } | Refused> {
-    const dir = await rootDir(core, root);
-    if (!dir) return refused("not_found", given);
-    const { seen, partial } = await walk(core, dir, o.runAs);
-    const at = lookup(seen, rel);
-    if (!at) return refused("not_found", given);
-    if (at !== "root" && (at.type === "l" || at.type === "o")) return refused("not_allowed", given);
-    return { dir, seen, partial, at };
+/** The root and walk a parsed path is in, or a refusal; also the root's real directory. */
+async function resolveIn(
+  core: WsCore,
+  o: MemoryFilesInput,
+  root: MemoryFilesRoot,
+  rel: string,
+  given: string,
+): Promise<{ dir: string; seen: Seen[]; partial: boolean; at: Seen | "root" } | Refused> {
+  const dir = await rootDir(core, root);
+  if (!dir) return refused("not_found", given);
+  const { seen, partial } = await walk(core, dir, o.runAs);
+  const at = lookup(seen, rel);
+  if (!at) return refused("not_found", given);
+  if (at !== "root" && (at.type === "l" || at.type === "o")) return refused("not_allowed", given);
+  return { dir, seen, partial, at };
+}
+
+/** writeMemoryFile: see there. */
+async function writeFileIn(
+  core: WsCore,
+  o: MemoryFilesInput,
+  rawPath: string,
+  text: string,
+  expectedVersion: string,
+): Promise<MemoryFileWrite> {
+  const p = parsePath(core, o.roots, rawPath);
+  if ("ok" in p) return p;
+  if (!p.root) return refused("not_a_file", String(rawPath ?? "").trim());
+  if (!p.names.length) return refused("is_root", p.root.name);
+  const rel = p.names.join("/");
+  const label = `${p.root.name}/${rel}`;
+  const bytes = Buffer.from(String(text), "utf8");
+  if (bytes.length > MEMORY_WRITE_MAX_BYTES) return refused("too_large", label);
+  const r = await resolveIn(core, o, p.root, rel, label);
+  if ("ok" in r) return r;
+  if (r.at === "root" || r.at.type !== "f") return refused("not_a_file", label);
+  const file = path.join(r.dir, rel);
+  const bound = MEMORY_FILE_MAX_BYTES + 1;
+  const now = o.runAs ? await headAs(core, file, bound, o.runAs) : await headDirect(file, bound);
+  if (!now) return refused("unreadable", label);
+  if (now.length > MEMORY_FILE_MAX_BYTES) return refused("too_large", label);
+  if (isBinary(now)) return refused("binary", label);
+  if (sha256Hex(now) !== String(expectedVersion)) return refused("conflict", label);
+  // ignore: gone since the read; the rename below then makes nothing either way
+  const st = await lstat(file).catch(() => null);
+  if (!st?.isFile()) return refused("not_found", label);
+  const mode = st.mode & 0o777;
+  const done = o.runAs ? await replaceAs(core, file, bytes, mode, o.runAs) : await replaceDirect(file, bytes, mode);
+  if (!done) return refused("unwritable", label);
+  return { ok: true, path: label, bytes: bytes.length, version: sha256Hex(bytes) };
+}
+
+/** deleteMemoryPath: see there. */
+async function deletePathIn(core: WsCore, o: MemoryFilesInput, rawPath: string): Promise<MemoryFileDelete> {
+  const p = parsePath(core, o.roots, rawPath);
+  if ("ok" in p) return p;
+  if (!p.root || !p.names.length) return refused("is_root", p.root?.name ?? String(rawPath ?? "").trim());
+  const rel = p.names.join("/");
+  const label = `${p.root.name}/${rel}`;
+  const r = await resolveIn(core, o, p.root, rel, label);
+  if ("ok" in r) return r;
+  if (r.at === "root") return refused("is_root", label);
+  const kind = r.at.type === "d" ? "folder" : "file";
+  const target = path.join(r.dir, rel);
+  if (kind === "folder") {
+    const hidden = await holdsHidden(core, r, rel, target, o.runAs);
+    if (hidden) return refused(hidden, label);
   }
+  const done = o.runAs ? await removeAs(core, target, kind, o.runAs) : await removeDirect(target, kind);
+  if (done === "gone") return refused("not_found", label);
+  if (done === "link") return refused("not_allowed", label);
+  if (!done) return refused("unwritable", label);
+  return { ok: true, path: label, kind };
+}
+
+/**
+ * Why the folder `target` (`rel` in the root's walk) must not be deleted whole, or null: the walk
+ * stopped early (`too_many`), or something under it is not shown to the owner (`has_hidden`): a
+ * link, a FIFO or device, a sensitive path, or a dot-name, which the walk skips, so a second look
+ * finds those (as the run user, `find -P -xdev`, links never followed).
+ */
+async function holdsHidden(
+  core: WsCore,
+  r: { seen: Seen[]; partial: boolean },
+  rel: string,
+  target: string,
+  runAs: RunAs | null,
+): Promise<"has_hidden" | "too_many" | null> {
+  if (r.partial) return "too_many";
+  const prefix = `${rel}/`;
+  const under = r.seen.filter((s) => s.rel.startsWith(prefix));
+  if (under.some((s) => s.type === "l" || s.type === "o" || !shown(core, s.rel))) return "has_hidden";
+  const unseen = runAs ? await unseenAs(core, target, runAs) : await unseenDirect(target);
+  return unseen ? "has_hidden" : null;
+}
+
+/** Whether `dir` holds a dot-name, or anything but a regular file or folder, at any depth; as the run user. A failed look is a yes. */
+async function unseenAs(core: WsCore, dir: string, runAs: RunAs): Promise<boolean> {
+  const res = await exec(
+    "/usr/bin/find",
+    ["-P", dir, "-xdev", "-mindepth", "1", "(", "-name", ".*", "-o", "!", "(", "-type", "f", "-o", "-type", "d", ")", ")", "-print", "-quit"],
+    {
+      cwd: "/",
+      env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
+      runAs,
+      launcher: core.launcher,
+      timeoutMs: MEMORY_FILES_TIMEOUT_MS,
+      maxOutputBytes: 64 * 1024,
+    },
+  );
+  return res.code !== 0 || res.stdout.length > 0;
+}
+
+/** The same look by the host with `lstat` (development): never follows a link, one file system, bounded. */
+async function unseenDirect(dir: string): Promise<boolean> {
+  const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
+  const dev = (await lstat(dir)).dev;
+  const queue = [dir];
+  let count = 0;
+  while (queue.length) {
+    const at = queue.shift()!;
+    let names: string[];
+    try {
+      names = await readdir(at);
+    } catch {
+      // ignore: a folder that cannot be read may hold anything, so it counts as hidden
+      return true;
+    }
+    for (const name of names) {
+      if (name.startsWith(".") || ++count > MEMORY_FILES_MAX_ENTRIES || Date.now() > deadline) return true;
+      // ignore: gone since the readdir
+      const st = await lstat(path.join(at, name)).catch(() => null);
+      if (!st) continue;
+      if (st.isDirectory()) {
+        if (st.dev !== dev) return true;
+        queue.push(path.join(at, name));
+      } else if (!st.isFile()) return true;
+    }
+  }
+  return false;
+}
+
+export function createMemoryFiles(core: WsCore) {
+  const resolve = (o: MemoryFilesInput, root: MemoryFilesRoot, rel: string, given: string) =>
+    resolveIn(core, o, root, rel, given);
 
   /** Where a search looks, with its walk: one folder of one root, or every root; or a refusal. */
   async function placesOf(
@@ -594,53 +728,15 @@ export function createMemoryFiles(core: WsCore) {
      * `expectedVersion`: a new file in the same folder, with the old one's mode, renamed over it.
      * Never makes a file, never writes a root, a folder, a link, a binary or too large file.
      */
-    async writeMemoryFile(o: MemoryFilesInput, rawPath: string, text: string, expectedVersion: string): Promise<MemoryFileWrite> {
-      const p = parsePath(core, o.roots, rawPath);
-      if ("ok" in p) return p;
-      const given = String(rawPath ?? "").trim();
-      if (!p.root) return refused("not_a_file", given);
-      if (!p.names.length) return refused("is_root", p.root.name);
-      const rel = p.names.join("/");
-      const label = `${p.root.name}/${rel}`;
-      const bytes = Buffer.from(String(text), "utf8");
-      if (bytes.length > MEMORY_WRITE_MAX_BYTES) return refused("too_large", label);
-      const r = await resolve(o, p.root, rel, label);
-      if ("ok" in r) return r;
-      if (r.at === "root" || r.at.type !== "f") return refused("not_a_file", label);
-      const file = path.join(r.dir, rel);
-      const bound = MEMORY_FILE_MAX_BYTES + 1;
-      const now = o.runAs ? await headAs(core, file, bound, o.runAs) : await headDirect(file, bound);
-      if (!now) return refused("unreadable", label);
-      if (now.length > MEMORY_FILE_MAX_BYTES) return refused("too_large", label);
-      if (isBinary(now)) return refused("binary", label);
-      if (sha256Hex(now) !== String(expectedVersion)) return refused("conflict", label);
-      // ignore: gone since the read; the rename below then makes nothing either way
-      const st = await lstat(file).catch(() => null);
-      if (!st?.isFile()) return refused("not_found", label);
-      const mode = st.mode & 0o777;
-      const done = o.runAs ? await replaceAs(core, file, bytes, mode, o.runAs) : await replaceDirect(file, bytes, mode);
-      if (!done) return refused("unwritable", label);
-      return { ok: true, path: label, bytes: bytes.length, version: sha256Hex(bytes) };
-    },
+    writeMemoryFile: (o: MemoryFilesInput, rawPath: string, text: string, expectedVersion: string): Promise<MemoryFileWrite> =>
+      writeFileIn(core, o, rawPath, text, expectedVersion),
 
-    /** Removes a file, or a folder and everything in it, the walk saw inside a root; never the root. */
-    async deleteMemoryPath(o: MemoryFilesInput, rawPath: string): Promise<MemoryFileDelete> {
-      const p = parsePath(core, o.roots, rawPath);
-      if ("ok" in p) return p;
-      if (!p.root || !p.names.length) return refused("is_root", p.root?.name ?? String(rawPath ?? "").trim());
-      const rel = p.names.join("/");
-      const label = `${p.root.name}/${rel}`;
-      const r = await resolve(o, p.root, rel, label);
-      if ("ok" in r) return r;
-      if (r.at === "root") return refused("is_root", label);
-      const kind = r.at.type === "d" ? "folder" : "file";
-      const target = path.join(r.dir, rel);
-      const done = o.runAs ? await removeAs(core, target, kind, o.runAs) : await removeDirect(target, kind);
-      if (done === "gone") return refused("not_found", label);
-      if (done === "link") return refused("not_allowed", label);
-      if (!done) return refused("unwritable", label);
-      return { ok: true, path: label, kind };
-    },
+    /**
+     * Removes a file, or a folder and everything in it, the walk saw inside a root; never the root,
+     * and never a folder holding anything the owner is not shown (`has_hidden`) or more than one
+     * walk sees (`too_many`).
+     */
+    deleteMemoryPath: (o: MemoryFilesInput, rawPath: string): Promise<MemoryFileDelete> => deletePathIn(core, o, rawPath),
 
     /**
      * Lines that contain `query` (plain text, any case) in the text files under `rawPath` (empty:
