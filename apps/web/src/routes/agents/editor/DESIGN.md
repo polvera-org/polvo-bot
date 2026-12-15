@@ -47,7 +47,9 @@ agent starts on a random seed, so naming it never changes how it looks.
 5. **Skills**: attached ones as rows; a sheet to switch more on; _Write a new skill_ keeps the draft and,
    when the owner comes back, attaches whatever skill appeared meanwhile.
 6. **Advanced** (closed): folder it works in; spending limits
-   (per run, per week; empty = the space's limit); tools; keys & logins; shown in chats; Can lead; the main agent
+   (per run, per week; empty = the space's limit); Long conversations, for a harness that takes a compaction target
+   (crabagent, #644): _Compact at_ in % of the context window, the hint saying what empty stands for (the model's
+   default and window), _Use the model's default_ to clear it, kept visible on another harness while one is saved; tools; keys & logins; shown in chats; Can lead; the main agent
    (edit only): the main agent shows a _Main agent_ mark; any other saved agent with direct chat has _Make main agent_,
    behind a confirm that says what changes (routines and channels ask it, Can lead turns on, it gets the main agent's
    skills), and the draft takes the new Can lead and skills so a later save does not undo them; pointer to the team screen.
