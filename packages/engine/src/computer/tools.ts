@@ -1,10 +1,6 @@
-// The app tools a computer run is not offered (agent's computer design, section 7). A computer run
-// does not see these, because it does the same work with real `git` and `gh`. Standard runs keep
-// these, so switching POLVO_COMPUTER off is the whole rollback. The tool proxy filters
+// The app tools a computer run is not offered (agent's computer design, section 7): it does the
+// same work with real `git` and `gh`. Standard runs keep every one. The tool proxy filters
 // `tools/list` and refuses a call by these names for a run whose scope has the `box` grant.
-//
-// The pull request proposal tools are not here any more: none of them is offered to any run
-// (#647), computer or not.
 import type { RunComputer } from "@polvo/kernel";
 
 /** Hidden from a computer run (design 7): the GitHub plugin's chat tools. */
@@ -30,6 +26,12 @@ export function computerToolNames(
   return names.filter((n) => !hiddenFromComputer(computer, n));
 }
 
-/** What a computer run is told when it calls a hidden tool by name anyway. */
-export const HIDDEN_TOOL_MESSAGE =
-  "This tool is not offered on your computer. Use git and gh in your shell instead: git status, git push, gh pr create, gh pr list, gh pr comment, gh pr edit --add-label.";
+/**
+ * What a computer run is told when it calls a hidden tool by name anyway. `repository`: the run
+ * works in a git checkout (#650); without one it has nothing of its own to push, so only gh is named.
+ */
+export function hiddenToolMessage(repository: boolean): string {
+  return repository
+    ? "This tool is not offered on your computer. Use git and gh in your shell instead: git status, git push, gh pr create, gh pr list, gh pr comment, gh pr edit --add-label."
+    : "This tool is not offered on your computer. Use gh in your shell instead: gh pr list, gh pr comment, gh pr edit --add-label.";
+}

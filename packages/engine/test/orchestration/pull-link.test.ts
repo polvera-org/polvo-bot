@@ -20,7 +20,7 @@ import {
 } from "@polvo/db";
 import type { Message, WorkPrState } from "@polvo/db";
 
-import { createReviewQueue, proposalSource, reviewItemSource } from "../../src/index.js";
+import { createReviewQueue, reviewItemSource } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { childRow, family, gitIn, put, startCrew } from "./support.js";
@@ -84,10 +84,7 @@ describe.skipIf(!reachable)("a pull request a child opened itself", () => {
   /** The child's entry in the owner's queue, from the lead's children's sources. */
   const entryOf = async (childId: string) =>
     (
-      await createReviewQueue([
-        reviewItemSource(t.orch.review),
-        proposalSource(t.orch.proposals, t.engine.approvals),
-      ]).list(t.space)
+      await createReviewQueue([reviewItemSource(t.orch.review)]).list(t.space)
     ).find((e) => e.sourceId === childId);
   const notes = async (f: Family) => notesIn(await t.messages(f.leadThreadId), f.child.title);
 

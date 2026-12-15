@@ -92,6 +92,6 @@ describe("ENGINE_AREAS", () => {
     const probe = 'export { proposalTools } from "../proposals/index.js";\n';
     deepEqual(await lint(probe, `${ENGINE_AREAS.root}/sessions/probe.ts`), ["polvo/engine-areas"]);
     // Product may import the core.
-    deepEqual(await lint('export { createEngine } from "../compose/index.js";\n', `${ENGINE_AREAS.root}/proposals/probe.ts`), []);
+    deepEqual(await lint('export { createReviewQueue } from "../compose/index.js";\n', `${ENGINE_AREAS.root}/queue/probe.ts`), []);
   });
 });

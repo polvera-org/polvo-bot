@@ -16,7 +16,7 @@ import {
   setChildState,
   storeChildReport,
 } from "@polvo/db";
-import type { Child, Message } from "@polvo/db";
+import type { Child, ChildKind, Message } from "@polvo/db";
 
 import { reportMessage, reportText } from "./prompts.js";
 import type { ReportEntry } from "./prompts.js";
@@ -151,6 +151,7 @@ export function createReports(ctx: Ctx): Reports {
       agentName,
       state: stateOf(row),
       report: row.report ?? "",
+      kind: row.kind as ChildKind,
     }));
     const card = {
       kind: "child_note",

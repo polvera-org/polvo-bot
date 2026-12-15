@@ -358,6 +358,13 @@
       "when": 1795485088246,
       "tag": "0050_retire_github_automations",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795485089246,
+      "tag": "0051_drop_pr_proposals",
+      "breakpoints": true
     }
   ]
 }

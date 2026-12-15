@@ -53,8 +53,6 @@ import type { DeletedChats, SegmentStart } from "../repos/threads.js";
 import { getWorkspace } from "../repos/workspaces.js";
 import type { SessionChanges, ThreadOrigin } from "../types.js";
 import type { Workspace } from "../repos/workspaces.js";
-import { isUniqueViolation } from "../errors.js";
-import { PROPOSAL_LIVE_UQ } from "../repos/proposals.js";
 import { inSpaceTx, onSpace } from "../scope.js";
 
 // ── Credentials ────────────────────────────────────────────────────────────
@@ -383,17 +381,4 @@ export function startSegmentWithFolders(
     await updateSession(db, from.id, { checkoutPath: null });
     return moved ?? created;
   });
-}
-
-// ── Proposals ──────────────────────────────────────────────────────────────
-
-/**
- * True when a write lost the race for a chat's live proposal row (`PROPOSAL_LIVE_UQ`). Postgres
- * names the index; SQLite names the columns (`pr_proposals.source_thread_id, …`).
- */
-export function isLiveProposalConflict(err: unknown): boolean {
-  return (
-    isUniqueViolation(err, PROPOSAL_LIVE_UQ) ||
-    isUniqueViolation(err, "pr_proposals.source_thread_id, pr_proposals.workspace_id")
-  );
 }

@@ -14,7 +14,7 @@ export type PullEnd = "merged" | "closed";
 
 /**
  * States a child waits in while its pull request is out: `pr_open`, or `in_review` while new
- * commits (or a pull request that landed at once) wait on its proposal.
+ * commits (or a pull request that landed at once) wait on the owner's decision in the review queue.
  */
 export const PULL_OUT_STATES: readonly ChildState[] = ["pr_open", "in_review"];
 

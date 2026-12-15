@@ -68,9 +68,6 @@ GET /api/plugins/github/repos private space -
 GET /api/plugins/github/runs private space -
 GET /api/plugins/github/runs/:id private space -
 GET /api/programs private no-space -
-GET /api/proposals private space -
-GET /api/proposals/:id private space -
-GET /api/proposals/:id/diff private space -
 GET /api/push private no-space -
 GET /api/quality/prs/:owner/:repo/:number private space -
 GET /api/review private space -
@@ -100,7 +97,6 @@ GET /api/threads/:id private space -
 GET /api/threads/:id/attachments/:attachmentId private space -
 GET /api/threads/:id/children private space -
 GET /api/threads/:id/messages private space -
-GET /api/threads/:id/proposals private space -
 GET /api/threads/:id/work private space -
 GET /api/threads/:id/workspace private space -
 GET /api/workspaces private space -
@@ -119,7 +115,6 @@ PATCH /api/budget private space -
 PATCH /api/change-proposals/:id private space -
 PATCH /api/credentials/:id private space -
 PATCH /api/plugins/:id private space -
-PATCH /api/proposals/:id private space -
 PATCH /api/push/prefs private no-space -
 PATCH /api/sessions/:id private space -
 PATCH /api/skills/:id private space -
@@ -178,10 +173,6 @@ POST /api/plugins/github/questions/:id/answer/post private space -
 POST /api/plugins/github/repos/:owner/:repo/pause private space -
 POST /api/plugins/github/repos/:owner/:repo/pulls/:number/run private space -
 POST /api/plugins/github/runs/:id/dismiss private space -
-POST /api/proposals/:id/approve-stack private space -
-POST /api/proposals/:id/decision private space -
-POST /api/proposals/:id/sync private space -
-POST /api/proposals/:id/withdraw private space -
 POST /api/push/presence private no-space -
 POST /api/push/subscriptions private no-space -
 POST /api/push/test private no-space -
@@ -206,7 +197,6 @@ POST /api/spaces/:id/archive private no-space -
 POST /api/team/edges private space -
 POST /api/threads/:id/attachments private space -
 POST /api/threads/:id/messages private space -
-POST /api/threads/:id/proposals private space -
 POST /api/threads/:id/read private space -
 POST /api/threads/:id/reset private space -
 POST /api/workspaces private space -

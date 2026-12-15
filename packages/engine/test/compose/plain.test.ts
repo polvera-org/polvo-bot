@@ -1,8 +1,6 @@
 // The engine with no product extension registered (02-engine-boundaries.spec.md, "Without a
-// provider"): the core imports no delegation, orchestration or proposals, so `startEngine` with
-// nothing extended still boots, runs a turn, and pushes a branch through a plain approval card.
-// A card bound to a proposal, which only a server that dropped proposals can still hold, ends with
-// the chat told the push did not go through.
+// provider"): the core imports no delegation or orchestration, so `startEngine` with nothing
+// extended still boots, runs a turn, and pushes a branch through a plain approval card.
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -12,7 +10,6 @@ import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
 import type { FakeHarness, FakeStep } from "@polvo/kernel/testing";
 import { listAudit, listSessionMessages, updateWorkspace } from "@polvo/db";
 
-import type { PrBinding } from "../../src/index.js";
 import type { PublishedInfo } from "../../src/sessions/errors.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
@@ -80,11 +77,11 @@ describe.skipIf(!reachable)("an engine with no product extension", () => {
     expect(turn.req.instructions).not.toContain("## Pull requests");
   });
 
-  it("opens a pull request through a plain card: no proposal bound, the branch arrives when approved", async () => {
+  it("opens a pull request through a plain card: the branch arrives when approved", async () => {
     const { ws, remote, ref, sha } = await committedChat("Carder");
     const asked = await t.engine.sessions.requestPr(t.space, ref.sessionId, {
       title: "Plain card",
-      body: "Made without proposals.",
+      body: "A plain card.",
       by: by(),
     });
     const card = await t.engine.approvals.get(t.space, asked.approvalId);
@@ -98,11 +95,9 @@ describe.skipIf(!reachable)("an engine with no product extension", () => {
         tipSha: sha,
         base: "main",
         title: "Plain card",
-        body: "Made without proposals.",
+        body: "A plain card.",
       },
     });
-    expect(card.binding).not.toHaveProperty("proposalId");
-    expect(card.binding).not.toHaveProperty("textVersion");
 
     await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
       userId: t.ownerId,
@@ -127,57 +122,4 @@ describe.skipIf(!reachable)("an engine with no product extension", () => {
     expect(told).toMatchObject({ kind: "pr", ok: true, error: null });
   });
 
-  it("a card bound to a proposal, approved with no proposals registered, tells the chat nothing went out", async () => {
-    const { ws, remote, ref, sha } = await committedChat("Orphan");
-    const session = await t.engine.sessions.status(t.space, ref.sessionId);
-    const binding: PrBinding = {
-      kind: "pr",
-      sessionId: ref.sessionId,
-      workspaceId: ws.id,
-      branch: session.branch!,
-      remoteBranch: "polvo/orphan",
-      tipSha: sha,
-      remoteUrl: remote,
-      base: "main",
-      title: "Orphan",
-      body: "",
-      proposalId: "00000000-0000-4000-8000-000000000000",
-      textVersion: "0000000000000000",
-    };
-    // As the card a server with proposals made before they were dropped.
-    const asked = await t.engine.approvals.request(t.space, {
-      origin: { kind: "session_action", sessionId: ref.sessionId, action: "pr" },
-      sessionId: ref.sessionId,
-      action: "Open pull request",
-      summary: `Push polvo/orphan to ${remote} and open a pull request into main.`,
-      details: [],
-      binding,
-      expiresInMs: 60_000,
-    });
-    await t.engine.approvals.decide(t.space, asked.approvalId, "approve", {
-      userId: t.ownerId,
-      via: "app",
-    });
-    await until(
-      async () =>
-        (await messages(ref.sessionId)).some(
-          (m) =>
-            m.text ===
-            "The push did not go through: pull request proposals are not available on this server.",
-        ),
-      "the refusal",
-    );
-    const told = await until(
-      () => published.find((p) => p.sessionId === ref.sessionId),
-      "the published listener",
-    );
-    expect(told).toMatchObject({
-      kind: "pr",
-      ok: false,
-      prUrl: null,
-      error: "pull request proposals are not available on this server",
-    });
-    expect(gitOut(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads")).toBe("");
-    expect((await t.engine.approvals.get(t.space, asked.approvalId)).consumedAt).toBeTruthy();
-  });
 });

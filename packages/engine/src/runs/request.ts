@@ -597,7 +597,7 @@ export function createRequestOps(
       let guides = untrusted ? [] : (x.guides ?? []);
       if (computer) {
         req.computer = computer;
-        // Design 7: the proposal and GitHub chat tools are not offered; git and gh do that work.
+        // Design 7: some app tools are not offered; git and gh do that work.
         tools = computerToolNames(computer, tools);
         if (mcp) req.mcp = { ...mcp, tools };
         if (x.onComputer) guides = await x.onComputer(computer);
@@ -741,6 +741,8 @@ export function createRequestOps(
             ...indexes,
             // On the box grant, as the tools it says are not offered (`hiddenFromComputer`).
             ...(computer?.box ? { computer: true } : {}),
+            // No checkout, no pull request to open (#650).
+            ...(x.workdir.checkout ? { repository: true } : {}),
             proxiedKeys: creds.keys,
           });
       // Shell checks that read the command stay, unless this run is inside Sandcrab with a

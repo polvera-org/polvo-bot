@@ -156,6 +156,24 @@ describe("what the line says about the changes", () => {
     expect(texts(input({ session: session({ folders }) }))).toEqual(["Uncommitted files in docs"]);
   });
 
+  it("links the open pull request the session has, and says nothing of a merged child", () => {
+    const url = "https://github.com/a/b/pull/12";
+    const sent = session({ changes: "pr_open", prUrl: url });
+    expect(statusLineOf(input({ session: sent })).pr).toEqual({
+      text: "Pull request #12 open",
+      href: url,
+    });
+    // An address that is not a plain link is never one.
+    expect(
+      statusLineOf(input({ session: session({ changes: "pr_open", prUrl: "javascript:alert(1)" }) }))
+        .pr,
+    ).toEqual({ text: "Pull request open", href: undefined });
+    // A merged child's branch is gone: its pull request is not said.
+    expect(texts(input({ session: sent, mergedInto: { title: "Chapter 4 sprint" } }))).toEqual([
+      "Merged into Chapter 4 sprint",
+    ]);
+  });
+
   it("reads the pull request's number from its address when that is all there is", () => {
     const s = session({ changes: "pr_open", prUrl: "https://github.com/a/b/pull/77" });
     expect(texts(input({ session: s }))).toEqual(["Pull request #77 open"]);
@@ -201,6 +219,11 @@ describe("what the Changes sheet says about the branch", () => {
     expect(facts(input({ baseBranch: "release/1.2", freshness: null }))).toEqual([
       "agent/fix-title → release/1.2",
     ]);
+    // An open pull request says where it really goes, over the measured base.
+    const pr = { number: 40, url: "https://github.com/a/b/pull/40", state: "open", draft: true, title: "", base: "main" };
+    expect(
+      facts(input({ freshness: fresh(0, 0, "release/1.2"), work: [work({ pr: pr as SessionWorkDto["pr"] })] })),
+    ).toEqual(["polvo/fix-title → main"]);
   });
 
   it("is nothing before the first message and for a chat without a folder", () => {

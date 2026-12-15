@@ -14,9 +14,7 @@ import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 import type { EngineExtension } from "../extension/index.js";
-import { createProposalExtension } from "../proposals/extension.js";
-import type { Proposals } from "../proposals/service.js";
-import { createProposalWatcher } from "../proposals/watch.js";
+import { capabilitiesOf } from "../runs/capabilities.js";
 import { childGuide, leadGuide } from "./guide.js";
 import { linkChildPull, listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
@@ -40,13 +38,6 @@ import type { ChildView } from "./views.js";
 
 export interface Orchestration {
   extension: EngineExtension;
-  /** The `proposals` extension: its guide, and the owner's "Open a pull request" card path. */
-  proposalExtension: EngineExtension;
-  /**
-   * Pull request proposals (pr-proposals design 2.3): made with the `proposals` extension this
-   * registers. The API's proposal and review routes call it.
-   */
-  proposals: Proposals;
   /** The lead chat's open children and its ten most recently closed ones, oldest first. */
   children(space: SpaceRef, leadThreadId: string): Promise<ChildView[]>;
   child(space: SpaceRef, childId: string): Promise<ChildView | null>;
@@ -89,16 +80,12 @@ export function createOrchestration(
 ): Orchestration {
   const { deps, spaces, workdirs, actions } = engine.internals;
   const leadLocks = new KeyedMutex();
-  // The owner's cards and the guide: the `proposals` extension and the service it makes. No
-  // agent tool comes from it any more (#647).
-  const proposals = createProposalExtension(engine);
   const ctx: Ctx = {
     engine,
     deps,
     spaces,
     workdirs,
     actions,
-    proposals: proposals.proposals,
     workspaces: deps.workspaces,
     config: { ...DEFAULT_ORCHESTRATION_CONFIG, ...config },
     log: deps.log.child({ area: "orchestration" }),
@@ -112,17 +99,6 @@ export function createOrchestration(
   };
   ctx.reports = createReports(ctx);
   const handles = [...listen(ctx), ...listenMerge(ctx)];
-  engine.extend(proposals.extension);
-  // Their pull requests on GitHub, read about once a minute (merged, closed, retargeted).
-  const watcher = createProposalWatcher({
-    proposals: ctx.proposals,
-    workspaces: deps.workspaces,
-    credentials: deps.credentials,
-    redactor: deps.redactor,
-    log: deps.log.child({ area: "proposals" }),
-    spaces: () => spaces.all().map((rt) => rt.space),
-  });
-  watcher.start();
 
   const extension: EngineExtension = {
     name: "orchestration",
@@ -151,14 +127,15 @@ export function createOrchestration(
       };
     },
     async guide(scope) {
-      const computer = scope.computer?.box === true;
-      // An open child's run (#308): asked again once the run's computer is decided, so the line
-      // follows the child's own run, never its lead's run when it was spawned.
+      // What the run can do (#650): every line about branches, pull requests, git or gh follows it.
+      // Asked again once the run's computer is decided, so an open child's line (#308) follows
+      // the child's own run, never its lead's run when it was spawned.
+      const can = capabilitiesOf(scope);
       if (scope.threadId) {
         const child = await getChildByThread(scope.space, scope.threadId);
-        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, computer, pr: child.prNumber });
+        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, pr: child.prNumber }, can);
       }
-      return (await leadOf(scope)) ? leadGuide({ computer }) : null;
+      return (await leadOf(scope)) ? leadGuide(can) : null;
     },
     // Its lead's agent was deleted, so nobody can stop or merge these children any more: the
     // owner's delete drops them, as `stop_child` with `discard` does (the work stays on each
@@ -180,9 +157,6 @@ export function createOrchestration(
 
   return {
     extension,
-    // The `proposals` extension (its guide and the owner's card path), beside the orchestration one.
-    proposalExtension: proposals.extension,
-    proposals: ctx.proposals,
     children: (space, leadThreadId) => listViews(ctx, space, leadThreadId),
     async child(space, childId) {
       const child = await getChild(space, childId);
@@ -200,7 +174,8 @@ export function createOrchestration(
           space,
           stopped,
           o.discard
-            ? `The owner stopped ${stopped.title} and dropped it. Its work is on its branch.`
+            ? // A child with no folder has no branch (#650): nothing of its work is left.
+              `The owner stopped ${stopped.title} and dropped it.${stopped.kind === "scratch" ? "" : " Its work is on its branch."}`
             : `The owner stopped ${stopped.title}.`,
         );
         return stopped;
@@ -220,10 +195,8 @@ export function createOrchestration(
       await ctx.reports.idle();
     },
     dispose() {
-      void watcher.stop();
       for (const h of handles) void h.dispose();
       ctx.reports.dispose();
-      proposals.dispose();
     },
   };
 }
@@ -244,3 +217,5 @@ export type { MessageChildInput, SpawnInput, StopChildInput } from "./tools.js";
 export { batchKey } from "./reports.js";
 export { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 export { childGuide, leadGuide } from "./guide.js";
+export { capabilitiesOf } from "../runs/capabilities.js";
+export type { RunCapabilities } from "../runs/capabilities.js";

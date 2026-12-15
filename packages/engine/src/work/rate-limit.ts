@@ -1,6 +1,6 @@
 // GitHub's rate limit, as the watchers back off from it (health design 6.3): the work watcher
-// (`watcher.ts`) and the pull request watcher (`../proposals/watch.ts`). A rate-limited read stops
-// the space's round (`RateLimited`), and the space is not read again before GitHub's reset.
+// (`watcher.ts`). A rate-limited read stops the space's round (`RateLimited`), and the space is
+// not read again before GitHub's reset.
 import { CodedError } from "@polvo/base";
 
 /** Stops a round: GitHub's rate limit. `until`: when the space may be read again. */

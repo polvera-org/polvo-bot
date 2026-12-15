@@ -29,9 +29,7 @@ const FILTER_KINDS: Record<Exclude<QueueFilter, "blocking">, readonly QueueKind[
   approvals: ["approval"],
   changes: ["change"],
   merges: ["merge"],
-  // `proposal` stays until #650 removes the entries with the engine: an entry made now is
-  // read-only, and this chip is the only place it can be found.
-  pull_requests: ["proposal", "pr_tick"],
+  pull_requests: ["pr_tick"],
   github: ["github"],
 };
 
