@@ -12,6 +12,14 @@ import {
   WarningOctagonIcon,
 } from "../../internal/icons.js";
 import { Icon, type IconGlyph } from "../Icon/index.js";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+} from "../Table/index.js";
 import { CodeBlock } from "./CodeBlock.js";
 import { loadEmoji, loadHighlight, loadMath, type LazyPlugins } from "./lazy.js";
 import { MermaidBlock } from "./MermaidBlock.js";
@@ -117,17 +125,28 @@ const components: Components = {
       />
     );
   },
-  table({ node: _node, children, ...rest }) {
-    return (
-      <div className="polvo-md__table polvo-scroll">
-        <table {...rest}>{children}</table>
-      </div>
-    );
+  // Tables are the shared Table in its scroll layout: Markdown columns have no single label
+  // to stack under, so the table stays a table and scrolls sideways when it is wide.
+  table({ node: _node, children }) {
+    return <Table layout="scroll">{children}</Table>;
   },
   // A model that writes `| | |` as the header leaves an empty band: drop it.
-  thead({ node, children, ...rest }) {
+  thead({ node, children }) {
     if (isEmptyHeader(node)) return null;
-    return <thead {...rest}>{children}</thead>;
+    return <TableHead>{children}</TableHead>;
+  },
+  tbody({ children, ...rest }) {
+    return <TableBody {...rest}>{children}</TableBody>;
+  },
+  tr({ children, ...rest }) {
+    return <TableRow {...rest}>{children}</TableRow>;
+  },
+  // The numeric class and a column's alignment come from rehypeNumericCells; pass them on.
+  th({ node: _node, children, ...rest }) {
+    return <TableHeaderCell {...rest}>{children}</TableHeaderCell>;
+  },
+  td({ node: _node, children, ...rest }) {
+    return <TableCell {...rest}>{children}</TableCell>;
   },
   blockquote({ node: _node, children, ...rest }) {
     const kind = (rest as { "data-alert"?: string })["data-alert"] as AlertKind | undefined;

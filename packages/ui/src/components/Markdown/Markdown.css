@@ -289,38 +289,7 @@
     font-weight: var(--polvo-weight-bold);
   }
 
-  /* tables: same look as <Table>, in a horizontal scroller */
-  .polvo-md__table {
-    max-width: 100%;
-    overflow-x: auto;
-  }
-  .polvo-md table {
-    width: 100%;
-    font-size: var(--polvo-text-sm);
-    font-variant-numeric: var(--polvo-numeric);
-    border-collapse: collapse;
-  }
-  .polvo-md th {
-    padding: var(--polvo-space-2) var(--polvo-space-3);
-    font-family: var(--polvo-font-mono);
-    font-size: var(--polvo-text-label);
-    font-weight: var(--polvo-label-weight);
-    letter-spacing: var(--polvo-tracking-label);
-    text-transform: uppercase;
-    color: var(--polvo-text-subtle);
-    text-align: left;
-    white-space: nowrap;
-    border-bottom: 1px solid var(--polvo-border);
-  }
-  .polvo-md td {
-    padding: var(--polvo-space-2) var(--polvo-space-3);
-    text-align: left;
-    vertical-align: top;
-    border-bottom: 1px solid var(--polvo-border);
-  }
-  .polvo-md tbody tr:last-child td {
-    border-bottom: none;
-  }
+  /* tables: <Table layout="scroll"> draws them (Table.css); only the numeric cell is ours */
   .polvo-md .polvo-md__num {
     text-align: right;
     font-variant-numeric: var(--polvo-numeric);

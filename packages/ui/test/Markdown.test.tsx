@@ -48,13 +48,26 @@ describe("Markdown: heading level", () => {
 });
 
 describe("Markdown: GFM", () => {
-  it("renders tables in a scroll container with a header", () => {
+  it("renders tables through the shared Table, in a themed horizontal scroller", () => {
     const { container } = render(<Markdown>{TABLE}</Markdown>);
-    const wrap = container.querySelector(".polvo-md__table");
-    expect(wrap).toHaveClass("polvo-scroll");
-    expect(wrap?.querySelector("table")).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Item" })).toBeInTheDocument();
-    expect(screen.getByRole("cell", { name: "Received" })).toBeInTheDocument();
+    const wrap = container.querySelector(".polvo-table__scroll");
+    expect(wrap).toHaveClass("polvo-scroll", "polvo-table__scroll--scroll");
+    const table = screen.getByRole("table");
+    expect(table).toHaveClass("polvo-table", "polvo-table--scroll");
+    expect(wrap).toContainElement(table);
+    expect(screen.getByRole("columnheader", { name: "Item" })).toHaveClass(
+      "polvo-table__header-cell",
+    );
+    expect(screen.getByRole("cell", { name: "Received" })).toHaveClass("polvo-table__cell");
+  });
+
+  it("keeps an untitled column's cells beside their header, with no data-label", () => {
+    render(<Markdown>{"| | Area |\n|---|---|\n| Install, no root | CLI |"}</Markdown>);
+    const header = screen.getAllByRole("columnheader");
+    expect(header).toHaveLength(2);
+    expect(header[0]).toHaveTextContent("");
+    const cell = screen.getByRole("cell", { name: "Install, no root" });
+    expect(cell).not.toHaveAttribute("data-label");
   });
 
   it("drops an empty header band", () => {
@@ -266,6 +279,17 @@ describe("Markdown: wide content stays in its column", () => {
     expect(rule(".polvo-md__code pre")).toMatch(/overflow-x:\s*auto/);
     expect(rule(".polvo-md__code pre")).toMatch(/white-space:\s*pre;/);
     expect(rule(".polvo-md")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it("keeps no table styles of its own: tables are Table's", () => {
+    for (const selector of [".polvo-md__table", ".polvo-md table", ".polvo-md th", ".polvo-md td"]) {
+      const found: string[] = [];
+      for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+        if (m[1]!.trim().replace(/\s+/g, " ") === selector) found.push(m[2]!);
+      expect(found, selector).toHaveLength(0);
+    }
+    // the Markdown-only additions stay
+    expect(rule(".polvo-md .polvo-md__num")).toMatch(/text-align:\s*right/);
   });
 });
 
