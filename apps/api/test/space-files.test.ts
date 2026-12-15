@@ -126,6 +126,25 @@ describe.skipIf(!reachable)("space files routes", () => {
     expect(af.root).toMatchObject({ handle: slug, kind: "agent" });
   });
 
+  it("an agent's MEMORY.md past what loads answers where it is cut; a short one has no cut", async () => {
+    const file = `/api/space-files/file?path=${q(`${slug}/MEMORY.md`)}`;
+    expect((await get(file)).json()).not.toHaveProperty("memoryCut");
+    put(path.join(memoryRoot, slug), "MEMORY.md", "- note\n".repeat(600));
+    try {
+      const r = spaceFilesFileSchema.parse((await get(file)).json());
+      expect(r.memoryCut).toEqual({
+        maxLines: 500,
+        maxBytes: 70 * 1024,
+        by: "lines",
+        loadedLines: 500,
+        totalLines: 600,
+        totalBytes: 4200,
+      });
+    } finally {
+      put(path.join(memoryRoot, slug), "MEMORY.md", "# Mem\n");
+    }
+  });
+
   it("a file over 256 KB is too_large", async () => {
     const r = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q(`${slug}/big.md`)}`)).json());
     expect(r.content.kind).toBe("too_large");

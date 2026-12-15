@@ -88,8 +88,9 @@ export {
   SHARED_INDEX_FILE,
   SHARED_INDEX_MAX_BYTES,
   SHARED_INDEX_MAX_LINES,
+  memoryIndexCut,
 } from "./memory-index.js";
-export type { MemoryIndex, ReadIndexInput } from "./memory-index.js";
+export type { MemoryIndex, MemoryIndexCut, ReadIndexInput } from "./memory-index.js";
 
 export {
   MEMORY_FILE_MAX_BYTES,

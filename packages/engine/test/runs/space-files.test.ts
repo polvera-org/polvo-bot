@@ -297,4 +297,60 @@ describe.skipIf(!reachable)("space files root", () => {
     expect(await refused(t.engine.spaceFiles.file(t.space, "shared"))).toBe("invalid");
     expect(await refused(t.engine.spaceFiles.tree(t.space, "shared/INDEX.md"))).toBe("invalid");
   });
+
+  describe("an agent's MEMORY.md past what loads into a conversation", () => {
+    const lines = (n: number, width = 10) =>
+      Array.from({ length: n }, (_, i) => `${String(i + 1).padStart(width - 1, "0")}\n`).join("");
+    let dir: string;
+    let slug: string;
+    beforeAll(async () => {
+      const a = await t.agent({ name: "Cut Agent" });
+      slug = a.slug;
+      dir = t.memoryDir(a);
+    });
+
+    it("says it is cut by lines, with the lines that load and the whole file's", async () => {
+      put(dir, "MEMORY.md", lines(620));
+      const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);
+      expect(f.memoryCut).toEqual({
+        maxLines: 500,
+        maxBytes: 70 * 1024,
+        by: "lines",
+        loadedLines: 500,
+        totalLines: 620,
+        totalBytes: 6200,
+      });
+      // Still a plain editable file.
+      expect(f.editable).toBe(true);
+    });
+
+    it("says it is cut by bytes when long lines reach 70 KB first", async () => {
+      // 100 lines of 1000 bytes: 71 whole lines fit in 70 KB (71,680 bytes).
+      put(dir, "MEMORY.md", lines(100, 1000));
+      const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);
+      expect(f.memoryCut).toMatchObject({ by: "bytes", loadedLines: 71, totalLines: 100, totalBytes: 100_000 });
+    });
+
+    it("still says so for a file too large to show, with its size", async () => {
+      put(dir, "MEMORY.md", lines(30_000));
+      const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);
+      expect(f.content.kind).toBe("too_large");
+      expect(f.memoryCut).toMatchObject({ by: "lines", loadedLines: 500, totalLines: null, totalBytes: 300_000 });
+    });
+
+    it("has none for a file that loads whole, exactly at the cap", async () => {
+      put(dir, "MEMORY.md", lines(500));
+      const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);
+      expect(f).not.toHaveProperty("memoryCut");
+    });
+
+    it("has none for a shared or a nested MEMORY.md, or another long file", async () => {
+      put(t.knowledgeDir(), "MEMORY.md", lines(620));
+      put(dir, "notes/MEMORY.md", lines(620));
+      put(dir, "long.md", lines(620));
+      for (const p of ["shared/MEMORY.md", `${slug}/notes/MEMORY.md`, `${slug}/long.md`]) {
+        expect(await t.engine.spaceFiles.file(t.space, p)).not.toHaveProperty("memoryCut");
+      }
+    });
+  });
 });

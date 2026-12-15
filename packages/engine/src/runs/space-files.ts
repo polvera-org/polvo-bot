@@ -11,7 +11,14 @@ import path from "node:path";
 
 import { listAgents } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
-import { MEMORY_FILE_MAX_BYTES, SHARED_DIR } from "@polvo/workspaces";
+import {
+  MEMORY_FILE_MAX_BYTES,
+  MEMORY_INDEX_FILE,
+  MEMORY_INDEX_MAX_BYTES,
+  MEMORY_INDEX_MAX_LINES,
+  memoryIndexCut,
+  SHARED_DIR,
+} from "@polvo/workspaces";
 import type { MemoryFilesChangeRefusal, MemoryFilesInput, Workspaces } from "@polvo/workspaces";
 
 import type { Spaces } from "../core/context.js";
@@ -52,6 +59,16 @@ export interface SpaceFilesFileDto {
   version: string | null;
   /** Why it is not editable; absent when it is. */
   readOnlyReason?: "redacted" | "encoding" | "line_endings" | "binary" | "too_large";
+  /** An agent's own `MEMORY.md` that goes on past what loads into a conversation; absent otherwise. */
+  memoryCut?: SpaceFilesMemoryCut;
+}
+export interface SpaceFilesMemoryCut {
+  maxLines: number;
+  maxBytes: number;
+  by: "lines" | "bytes";
+  loadedLines: number;
+  totalLines: number | null;
+  totalBytes: number;
 }
 export interface SpaceFilesDeleteDto {
   path: string;
@@ -133,6 +150,25 @@ const readOnlyFile = (
   content: SpaceFilesFileDto["content"],
   readOnlyReason: NonNullable<SpaceFilesFileDto["readOnlyReason"]>,
 ): SpaceFilesFileDto => ({ path: p, root, bytes, content, editable: false, version: null, readOnlyReason });
+
+/**
+ * How an agent's own `MEMORY.md` (its folder's root, never shared or nested) is cut where it
+ * loads into a conversation, by `readMemoryIndex`'s rule; null for any other file or one that
+ * loads whole. `text` is the file's head as read (up to 256 KB), `bytes` its size.
+ */
+function memoryCutOf(root: SpaceFilesRoot, p: string, text: string, bytes: number): SpaceFilesMemoryCut | null {
+  if (root.kind !== "agent" || p !== `${root.handle}/${MEMORY_INDEX_FILE}`) return null;
+  const cut = memoryIndexCut(Buffer.from(text, "utf8"), bytes);
+  if (!cut) return null;
+  return {
+    maxLines: MEMORY_INDEX_MAX_LINES,
+    maxBytes: MEMORY_INDEX_MAX_BYTES,
+    by: cut.by,
+    loadedLines: cut.loadedLines,
+    totalLines: cut.totalLines,
+    totalBytes: cut.totalBytes,
+  };
+}
 
 /** Real top-level folders of the memory root: no links, no files, no dot-names. */
 async function folders(memoryRoot: string, redactor: SecretRedactor): Promise<string[]> {
@@ -246,8 +282,13 @@ export function createSpaceFiles(d: {
           return readOnlyFile(p, hit.root, 0, { kind: "binary" }, "binary");
         throw r.reason === "not_found" || r.reason === "unreadable" ? notFound() : invalid();
       }
+      const memoryCut = memoryCutOf(hit.root, p, r.text, r.bytes);
+      const cutField = memoryCut ? { memoryCut } : {};
       if (r.truncated || r.bytes > MEMORY_FILE_MAX_BYTES) {
-        return readOnlyFile(p, hit.root, r.bytes, { kind: "too_large", limit: MEMORY_FILE_MAX_BYTES }, "too_large");
+        return {
+          ...readOnlyFile(p, hit.root, r.bytes, { kind: "too_large", limit: MEMORY_FILE_MAX_BYTES }, "too_large"),
+          ...cutField,
+        };
       }
       const text = redactor.redact(r.text);
       // Shown text that was redacted is never editable: a save would write the marks over the
@@ -262,6 +303,7 @@ export function createSpaceFiles(d: {
         editable,
         version: editable ? r.version : null,
         ...(readOnlyReason ? { readOnlyReason } : {}),
+        ...cutField,
       };
     },
 

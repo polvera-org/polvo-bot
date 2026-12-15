@@ -35,6 +35,21 @@ export type SpaceFilesTreeDto = z.infer<typeof spaceFilesTreeSchema>;
 export const SPACE_FILES_READ_ONLY_REASONS = ["redacted", "encoding", "line_endings", "binary", "too_large"] as const;
 export type SpaceFilesReadOnlyReason = (typeof SPACE_FILES_READ_ONLY_REASONS)[number];
 
+/**
+ * Where an agent's `MEMORY.md` is cut when it loads into a conversation (`SpaceFilesFileDto.memoryCut`):
+ * `by` says which cap cut it, `loadedLines` the whole lines that load. `totalLines` is null when the
+ * file is too big to count cheaply; `totalBytes` is always its size.
+ */
+export const spaceFilesMemoryCutSchema = z.object({
+  maxLines: z.number().int().positive(),
+  maxBytes: z.number().int().positive(),
+  by: z.enum(["lines", "bytes"]),
+  loadedLines: z.number().int().nonnegative(),
+  totalLines: z.number().int().nonnegative().nullable(),
+  totalBytes: z.number().int().nonnegative(),
+});
+export type SpaceFilesMemoryCut = z.infer<typeof spaceFilesMemoryCutSchema>;
+
 export const spaceFilesFileSchema = z.object({
   path: z.string(),
   root: spaceFilesRootSchema,
@@ -57,6 +72,11 @@ export const spaceFilesFileSchema = z.object({
    * (CRLF: a text box would turn every line ending into LF), `binary`, `too_large`.
    */
   readOnlyReason: z.enum(SPACE_FILES_READ_ONLY_REASONS).optional(),
+  /**
+   * Only on an agent's own `MEMORY.md` (its folder's root) that goes on past what loads into a
+   * conversation: the first `maxLines` lines or `maxBytes` bytes, cut on a line. Absent otherwise.
+   */
+  memoryCut: spaceFilesMemoryCutSchema.optional(),
 });
 export type SpaceFilesFileDto = z.infer<typeof spaceFilesFileSchema>;
 
