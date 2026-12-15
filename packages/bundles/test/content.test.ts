@@ -20,7 +20,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(8);
-    expect(bundle.skills.length).toBe(19);
+    expect(bundle.skills.length).toBe(20);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -154,7 +154,7 @@ describe("skills", () => {
   it("give the roster's agents their working methods", () => {
     const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
     expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up", "core/skill-craft"]));
-    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
+    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request", "core/design-direction"]));
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
     expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief", "core/financial-analysis"]));
@@ -189,6 +189,14 @@ describe("skills", () => {
     expect(s).toMatch(/low, base and high/);
     for (const tag of ["Verified", "Assumption", "Unknown"]) expect(s).toContain(`**${tag}:**`);
     expect(s).toMatch(/Currency and period on every table/);
+  });
+
+  it("a design is shown as HTML at three widths before anyone builds it", () => {
+    const s = bundle.skills.find((x) => x.key === "core/design-direction")!.body;
+    expect(s).toMatch(/HTML before building/);
+    expect(s).toMatch(/1280×800 .*820×1180 .*390×844/);
+    expect(s).toMatch(/If `agent-browser` is not installed, do not install it without asking/);
+    expect(s).toMatch(/You design; others build/);
   });
 
   it("a content brief goes to whoever makes the asset, never to a named agent or a fixed pipeline", () => {

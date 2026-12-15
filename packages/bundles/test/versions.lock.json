@@ -23,6 +23,10 @@
     "version": 2,
     "hash": "ff84e1b3a58e56d24b785acaeb8b5d5fb30e3e03eaed98b1aef33160cd08ae5f"
   },
+  "core/design-direction": {
+    "version": 1,
+    "hash": "9c88fdd83ac249949bc37565e0caa9d57cc446f3e24a9c354010fae60e26143d"
+  },
   "core/financial-analysis": {
     "version": 1,
     "hash": "f7420aa16617ea625bb7cf118f50653ba5e13dc0fb024a03dd21299d7b48a9c8"
@@ -40,8 +44,8 @@
     "hash": "38dfd7c3f6133c3e42af97c0cf8575fb246ca1ce29fe09e891eef9ef9bfd8160"
   },
   "core/juno": {
-    "version": 6,
-    "hash": "ea8bef65243d55113406e905376a61dafadaa845a4e86bf31c0234207576ef22"
+    "version": 7,
+    "hash": "bbe944dfebb49a7e3c3ab199ae18946d8e41229a1d8d7007a06111ee33005fbd"
   },
   "core/keep-memory-tidy": {
     "version": 2,
