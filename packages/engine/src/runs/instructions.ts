@@ -384,10 +384,10 @@ export const COMPUTER_LINES = [
 
 /**
  * A computer run's line in its context, fresh on every run: earlier runs of the same chat may have
- * been standard ones, offered the pull request tools and told to use them.
+ * been standard ones and told otherwise.
  */
 export const COMPUTER_RUN_LINE =
-  "This run is on your own computer: open pull requests yourself with git push and gh pr create (as a draft until the tests pass). The pull request tools (propose_pull_request, update_pull_request, withdraw_pull_request, list_pull_requests) and git_status are not offered here, even if earlier in this conversation they were. Never hand a pull request back to the owner for that reason.";
+  "This run is on your own computer: open pull requests yourself with git push and gh pr create (as a draft until the tests pass). Never hand a pull request back to the owner for that reason.";
 
 /**
  * The owner works in a chat app, not a terminal: nothing they are told to do may need a file path

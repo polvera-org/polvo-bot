@@ -1,39 +1,30 @@
 // The owner's review queue and merge button (design 12.3, 12.5, B4): approve merges (now, or when
 // the lead is idle, also after a restart), reject and send back, only the owner decides, the
 // owner's merge applies the same limits, and an independent child ends as a pull request.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeScripts } from "@polvo/kernel/testing";
 import {
   ensureCurrentSegment,
-  createProposal,
   getLiveReviewItem,
-  getProposal,
   getReviewItem,
   listSessionMessages,
-  updateProposal,
-  updateWorkspace,
 } from "@polvo/db";
 
 import { EngineError } from "../../src/index.js";
-import type { MergeChildOutput } from "../../src/index.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
 import { owner, until } from "../support/engine.js";
 import {
   childRow,
   family,
-  hangScript,
   gitIn,
-  lastResult,
+  hangScript,
   leadRun,
   lines,
-  outputOf,
   put,
-  refusalOf,
   startCrew,
   toolStep,
 } from "./support.js";
@@ -330,297 +321,6 @@ describe.skipIf(!reachable)("the owner's merge button", () => {
     });
     await t.orch.stop(t.space, g.child.id, { discard: true, by: by(t) });
     await t.settle();
-  });
-});
-
-describe.skipIf(!reachable)("an independent child", () => {
-  let db: TestDb;
-  let t: Crew;
-  let restoreOpenPr: () => void;
-
-  beforeAll(async () => {
-    db = await openTestDb();
-    t = await startCrew({ space: await db.space(), orchestration: { reportBatchMs: 50 } });
-    // A fake GitHub: the push goes to a bare repository on disk, the pull request is "opened".
-    const ws = t.engine.internals.deps.workspaces;
-    const real = ws.openPr.bind(ws);
-    ws.openPr = (i) =>
-      Promise.resolve({
-        url: `https://github.com/acme/repo/pull/${i.branch.length}`,
-        compareUrl: null,
-        number: i.branch.length,
-      });
-    restoreOpenPr = () => {
-      ws.openPr = real;
-    };
-  });
-  afterAll(async () => {
-    restoreOpenPr?.();
-    await t?.dispose();
-    await db?.cleanup();
-  });
-
-  async function independent() {
-    const remote = path.join(t.dataDir, "remotes", `${Math.random().toString(36).slice(2)}.git`);
-    mkdirSync(remote, { recursive: true });
-    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
-    await updateWorkspace(t.space, t.ws.id, { remoteUrl: remote });
-    const f = await family(t, { base: "branch" });
-    expect(f.child.kind).toBe("independent");
-    put(f.childDir, "feature.txt", "independent work\n");
-    await leadRun(t, f.lead, [merge(f)]);
-    return { f, remote };
-  }
-  const proposals = () => t.orch.proposals;
-  /** The child's pull request proposal, on its lead's chat. */
-  const proposalOf = async (f: Family) =>
-    (await proposals().forThread(t.space, f.leadThreadId)).find(
-      (p) => p.source.threadId === f.child.childThreadId,
-    );
-
-  it("asks for a pull request, is pr_open once approved, and closes when ticked off", async () => {
-    const { f, remote } = await independent();
-    const out = outputOf<MergeChildOutput>(lastResult(t, "merge_child", f.child.id));
-    expect(out).toMatchObject({
-      state: "in_review",
-      message: "The owner was asked to approve the pull request.",
-    });
-    await leadRun(t, f.lead, [merge(f)]);
-    expect(refusalOf(lastResult(t, "merge_child", f.child.id)).reason).toBe("in_review");
-
-    // A proposal on the lead's chat, not a card in the child's: nothing waits in the child's chat.
-    expect(
-      await t.engine.approvals.list(t.space, { status: "pending", threadId: f.child.childThreadId }),
-    ).toEqual([]);
-    const proposal = await proposalOf(f);
-    expect(proposal).toMatchObject({
-      state: "proposed",
-      leadThreadId: f.leadThreadId,
-      childId: f.child.id,
-      baseKind: "folder",
-      baseBranch: "main",
-      proposedBy: "agent",
-      textBy: "agent",
-    });
-    const decided = await proposals().decide(t.space, proposal!.id, {
-      decision: "approve",
-      seen: { tipSha: proposal!.tipSha, textVersion: proposal!.textVersion },
-      by: by(t),
-    });
-    expect(decided.outcome).toBe("publishing");
-    const row = await until(async () => {
-      const c = await childRow(t, f.child.id);
-      return c?.state === "pr_open" ? c : null;
-    }, "the pull request");
-    expect(row.prUrl).toMatch(/^https:\/\/github\.com\/acme\/repo\/pull\//);
-    // The child's branch lands as polvo/<slug of its title>; agent/* stays local (office plan, 13).
-    expect(gitIn(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads")).toMatch(
-      /^polvo\/[a-z0-9-]+$/,
-    );
-    const item = await until(
-      () => getLiveReviewItem(t.space, f.child.id, "pull_request"),
-      "the pull request item",
-    );
-    expect(item).toMatchObject({ state: "open", reasons: ["pull_request"] });
-    await t.settle();
-    expect((await childRow(t, f.child.id))!.report).toContain("The pull request for");
-
-    await expect(
-      t.orch.review.decide(t.space, item.id, { decision: "approve", by: by(t) }),
-    ).rejects.toMatchObject({ code: "wrong_kind" });
-    const done = await t.orch.review.decide(t.space, item.id, { decision: "done", by: by(t) });
-    expect(done.item.state).toBe("done");
-    const closed = (await childRow(t, f.child.id))!;
-    expect(closed).toMatchObject({ state: "pr_open" });
-    expect(closed.closedAt).not.toBeNull();
-    expect(existsSync(f.childDir)).toBe(false);
-  });
-
-  /** A child whose pull request Polvo opened: the proposal approved, pr_open, an item to tick. */
-  async function polvoOpenedPull() {
-    const { f } = await independent();
-    const proposal = (await proposalOf(f))!;
-    await proposals().decide(t.space, proposal.id, {
-      decision: "approve",
-      seen: { tipSha: proposal.tipSha, textVersion: proposal.textVersion },
-      by: by(t),
-    });
-    await until(async () => {
-      const c = await childRow(t, f.child.id);
-      return c?.state === "pr_open" ? c : null;
-    }, "the pull request");
-    const item = await until(
-      () => getLiveReviewItem(t.space, f.child.id, "pull_request"),
-      "the pull request item",
-    );
-    await until(
-      async () => ((await proposals().get(t.space, proposal.id))?.state === "open" ? true : null),
-      "the open proposal",
-    );
-    await t.settle();
-    return { f, proposal, item };
-  }
-
-  it("closes the child and resolves its item once its pull request is merged on GitHub, with no tick (#499)", async () => {
-    const { f, proposal, item } = await polvoOpenedPull();
-    await proposals().settle(t.space, proposal.id, { merged: true });
-    // The item is resolved before the child closes: wait on the item, then on the close.
-    await until(async () => {
-      const i = await getReviewItem(t.space, item.id);
-      return i?.state === "done" ? i : null;
-    }, "the resolved item");
-    const row = await until(async () => {
-      const c = await childRow(t, f.child.id);
-      return c?.closedAt ? c : null;
-    }, "the close");
-    expect(row.state).toBe("pr_open");
-    expect(existsSync(f.childDir)).toBe(false);
-    expect(await getLiveReviewItem(t.space, f.child.id)).toBeNull();
-    await t.settle();
-    expect((await childRow(t, f.child.id))!.report).toContain(
-      `${f.child.title} is closed: its pull request is merged.`,
-    );
-  });
-
-  it("a merged pull request leaves a child alone when another proposal of it came in meanwhile (#499)", async () => {
-    const { f, proposal, item } = await polvoOpenedPull();
-    // One live proposal per chat and folder (`pr_proposals_live_uq`): a second one can only come
-    // in once the first is merged, before the child is ended in the background. This listener
-    // proposes again at that moment, before the orchestration's task reads the child.
-    const raw = (await getProposal(t.space, proposal.id))!;
-    let second: string | null = null;
-    const race = proposals().onChanged(async (space, change) => {
-      if (change.proposal.id !== proposal.id || change.to !== "merged") return;
-      const row = await createProposal(space, {
-        leadThreadId: raw.leadThreadId,
-        sourceThreadId: raw.sourceThreadId,
-        sessionId: raw.sessionId,
-        workspaceId: raw.workspaceId,
-        childId: raw.childId,
-        parentId: null,
-        branch: raw.branch,
-        remoteBranch: null,
-        baseKind: raw.baseKind as "stack" | "folder",
-        baseBranch: raw.baseBranch,
-        tipSha: raw.tipSha,
-        baseSha: raw.baseSha,
-        title: "Second go",
-        body: "More.",
-        files: 1,
-        lines: 1,
-        reasons: [],
-        proposedBy: "agent",
-        runId: null,
-      });
-      second = row.id;
-    });
-    try {
-      await proposals().settle(t.space, proposal.id, { merged: true });
-      await t.settle();
-    } finally {
-      void race.dispose();
-    }
-    expect(second).not.toBeNull();
-    expect(await childRow(t, f.child.id)).toMatchObject({ closedAt: null });
-    expect(existsSync(f.childDir)).toBe(true);
-    expect(await getReviewItem(t.space, item.id)).toMatchObject({ state: "open" });
-    expect((await getProposal(t.space, second!))!.state).toBe("proposed");
-  });
-
-  it("gives the child back to its lead and resolves its item when its pull request is closed unmerged (#499)", async () => {
-    const { f, proposal, item } = await polvoOpenedPull();
-    await proposals().settle(t.space, proposal.id, { merged: false });
-    const row = await until(async () => {
-      const c = await childRow(t, f.child.id);
-      return c?.state === "reported" ? c : null;
-    }, "the end of its pull request");
-    expect(row.closedAt).toBeNull();
-    expect(existsSync(f.childDir)).toBe(true);
-    await until(async () => {
-      const i = await getReviewItem(t.space, item.id);
-      return i?.state === "done" ? i : null;
-    }, "the resolved item");
-    await t.settle();
-    expect((await childRow(t, f.child.id))!.report).toContain("closed without being merged");
-  });
-
-  it("goes back to reported when the owner rejects the pull request", async () => {
-    const { f } = await independent();
-    const proposal = await proposalOf(f);
-    await proposals().decide(t.space, proposal!.id, {
-      decision: "reject",
-      note: "Not this one.",
-      by: by(t),
-    });
-    const row = await until(async () => {
-      const c = await childRow(t, f.child.id);
-      return c?.state === "reported" ? c : null;
-    }, "the rejection");
-    await t.settle();
-    const report = (await childRow(t, f.child.id))!.report;
-    expect(report).toContain("the owner rejected it");
-    expect(report).toContain("Not this one.");
-    expect(row.closedAt).toBeNull();
-    expect((await proposals().get(t.space, proposal!.id))!.state).toBe("rejected");
-  });
-
-  it("a refused push whose commit already landed opens nothing: no pull request item, nothing says it is open (#224)", async () => {
-    const ws = t.engine.internals.deps.workspaces;
-    const real = ws.landedPr.bind(ws);
-    ws.landedPr = () =>
-      Promise.resolve({ ok: true, value: { number: 189, url: "https://github.com/acme/repo/pull/189" } });
-    try {
-      const { f, remote } = await independent();
-      const proposal = (await proposalOf(f))!;
-      // Its branch on GitHub holds a commit the child does not have: the push is refused.
-      const theirs = gitIn(
-        remote,
-        "-c",
-        "user.name=Loop",
-        "-c",
-        "user.email=loop@example.com",
-        "commit-tree",
-        "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-        "-m",
-        "elsewhere",
-      );
-      gitIn(remote, "update-ref", `refs/heads/${proposal.branch}`, theirs);
-      await updateProposal(t.space, proposal.id, { remoteBranch: proposal.branch }, { states: ["proposed"] });
-      await proposals().decide(t.space, proposal.id, {
-        decision: "approve",
-        seen: { tipSha: proposal.tipSha, textVersion: proposal.textVersion },
-        by: by(t),
-      });
-      await proposals().idle();
-      await t.settle();
-      expect(await proposals().get(t.space, proposal.id)).toMatchObject({ state: "merged", prNumber: 189 });
-      expect(gitIn(remote, "rev-parse", `refs/heads/${proposal.branch}`)).toBe(theirs);
-      // The pull request is merged already: the child is closed (#499), nothing waits on the
-      // owner, and the lead is not told that a pull request is open.
-      const child = await until(async () => {
-        const c = await childRow(t, f.child.id);
-        return c?.closedAt ? c : null;
-      }, "the close");
-      expect(await getLiveReviewItem(t.space, f.child.id, "pull_request")).toBeNull();
-      expect(child.report ?? "").not.toContain("is open");
-    } finally {
-      ws.landedPr = real;
-    }
-  });
-
-  it("tells the owner whether a pull request can be opened, and whether the child changed anything", async () => {
-    // `independent()` committed the child's file when it asked for the pull request.
-    const { f } = await independent();
-    const viewOf = async (fam: Family) =>
-      (await t.orch.children(t.space, fam.leadThreadId)).find((v) => v.id === fam.child.id)!;
-    expect(await viewOf(f)).toMatchObject({ files: 0, canOpenPr: true });
-    expect((await viewOf(f)).commits).toBeGreaterThan(0);
-    // A child that wrote nothing: no files, no commits, nothing to merge.
-    const idle = await family(t, { base: "branch" });
-    expect(await viewOf(idle)).toMatchObject({ files: 0, commits: 0, canOpenPr: true });
-    // Without a remote there is no pull request to offer.
-    await updateWorkspace(t.space, t.ws.id, { remoteUrl: null });
-    expect(await viewOf(idle)).toMatchObject({ canOpenPr: false });
   });
 });
 

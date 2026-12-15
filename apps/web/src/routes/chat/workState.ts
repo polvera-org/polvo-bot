@@ -1,12 +1,10 @@
 import type {
   FolderFreshness,
-  ProposalDto,
   ReportFile,
   SessionDto,
   SessionWorkDto,
 } from "@polvo/shared";
 
-import { proposalWaits } from "../../lib/children";
 import { safeHref } from "../../lib/links";
 import { plural } from "./words";
 
@@ -54,8 +52,6 @@ export interface StatusLineInput {
    * so the count does not flicker while a run is going.
    */
   report: { files: readonly ReportFile[]; additions: number; deletions: number } | null;
-  /** The chat's pull request proposals (the lead's stack, for a child). */
-  proposals: readonly ProposalDto[];
   /** The chat's Work rows, as GitHub has them. */
   work: readonly SessionWorkDto[];
   /** The conversation's folder against its base branch. Null: not read, or not a git folder. */
@@ -77,28 +73,6 @@ export function gitSummary(behind: number, ahead: number, base: string): string 
   ].filter(Boolean);
   if (halves.length === 0) return null;
   return `${halves.join(", ")} ${base}`;
-}
-
-const ENDED_WITH_PR = new Set<ProposalDto["state"]>(["open", "merged", "closed"]);
-const LIVE = new Set<ProposalDto["state"]>([
-  "proposed",
-  "approved",
-  "publishing",
-  "open",
-  "blocked",
-  "failed",
-]);
-
-/** The proposal the line is about: this chat's own, for this branch; a live one first. */
-function proposalOf(a: StatusLineInput): ProposalDto | null {
-  if (!a.session) return null;
-  const own = a.proposals.filter(
-    (p) =>
-      p.source.threadId === a.threadId &&
-      p.workspaceId === a.session!.workspaceId &&
-      p.branch === a.session!.branch,
-  );
-  return own.find((p) => LIVE.has(p.state)) ?? own.find((p) => ENDED_WITH_PR.has(p.state)) ?? null;
 }
 
 /** "#12" from a pull request's address. */
@@ -125,51 +99,23 @@ function prWords(p: ProposalDto | null): string | null {
 }
 
 /** This conversation's open pull request ("Pull request #53 open"), or null. */
-function openPr(
-  a: StatusLineInput,
-  p: ProposalDto | null,
-  w: SessionWorkDto | null,
-): StatusLineState["pr"] {
+function openPr(a: StatusLineInput, w: SessionWorkDto | null): StatusLineState["pr"] {
   const named = (n: number | null, draft: boolean, url: string | null) => ({
     text: `${n ? `Pull request #${n}` : "Pull request"} ${draft ? "draft" : "open"}`,
     href: safeHref(url),
   });
-  if (p) {
-    // A proposal that ended (merged, closed) is the last word on this branch: nothing to link.
-    if (p.state !== "open") return null;
-    return named(p.prNumber ?? prNumberOf(p.prUrl), p.draft, p.prUrl);
-  }
   if (w?.pr) return w.pr.state === "open" ? named(w.pr.number, w.pr.draft, w.pr.url) : null;
   if (a.session?.changes === "pr_open")
     return named(prNumberOf(a.session.prUrl), false, a.session.prUrl);
   return null;
 }
 
-/**
- * The pull requests of this chat's stack that wait on the owner, its helpers' included: they are
- * approved in the Changes sheet, so the line has to say they are there.
- */
-function waitingPart(a: StatusLineInput, own: ProposalDto | null): StatusPart | null {
-  const waiting = a.proposals.filter((p) => p.leadThreadId === a.threadId && proposalWaits(p));
-  const others = waiting.filter((p) => p.id !== own?.id);
-  const words = prWords(own);
-  if (others.length === 0)
-    return words ? { key: "pr", text: words, tone: own?.state === "proposed" ? "waiting" : "plain" } : null;
-  const n = waiting.length;
-  return {
-    key: "pr",
-    text: `${plural(n, "pull request")} ${n === 1 ? "waits" : "wait"} for your OK`,
-    tone: "waiting",
-  };
-}
-
-/** The chat's own proposal and Work row for the conversation's branch. */
+/** The chat's Work row for the conversation's branch. */
 function branchOf(a: StatusLineInput) {
   const s = a.session;
   if (!s || !s.workspaceId || !s.branch) return null;
-  const proposal = proposalOf(a);
   const work = a.work.find((w) => w.sessionId === s.id && w.workspaceId === s.workspaceId) ?? null;
-  return { s, proposal, work };
+  return { s, work };
 }
 
 /**
@@ -178,18 +124,12 @@ function branchOf(a: StatusLineInput) {
  * helpers' pull requests waiting.
  */
 export function statusLineOf(a: StatusLineInput): StatusLineState {
-  if (!a.workspaceName) {
-    const waiting = waitingPart(a, null);
-    return { parts: waiting ? [waiting] : [], pr: null };
-  }
+  if (!a.workspaceName) return { parts: [], pr: null };
   if (a.mergedInto)
     return { parts: [{ key: "merged", text: `Merged into ${a.mergedInto.title}`, tone: "plain" }], pr: null };
   const b = branchOf(a);
-  if (!b) {
-    const waiting = waitingPart(a, null);
-    return { parts: waiting ? [waiting] : [], pr: null };
-  }
-  const { s, proposal, work } = b;
+  if (!b) return { parts: [], pr: null };
+  const { s, work } = b;
   const parts: StatusPart[] = [];
   if (s.changes === "uncommitted") {
     const r = a.report;
@@ -219,9 +159,7 @@ export function statusLineOf(a: StatusLineInput): StatusLineState {
         tone: "waiting",
       });
   }
-  const waiting = waitingPart(a, proposal);
-  if (waiting) parts.push(waiting);
-  return { parts, pr: openPr(a, proposal, work) };
+  return { parts, pr: openPr(a, work) };
 }
 
 /** The changes half in words, for the name of the button that opens the Changes sheet. */
@@ -247,7 +185,7 @@ export function branchFactsOf(a: StatusLineInput): BranchFacts | null {
   if (!a.workspaceName || a.mergedInto) return null;
   const b = branchOf(a);
   if (!b) return null;
-  const { s, proposal, work } = b;
+  const { s, work } = b;
   const lines: string[] = [];
   const f = a.freshness;
   const git = f ? gitSummary(f.behind ?? 0, f.ahead ?? 0, f.baseBranch) : null;
@@ -257,11 +195,10 @@ export function branchFactsOf(a: StatusLineInput): BranchFacts | null {
   const level = f?.ahead === 0;
   if (work && work.remoteBranch !== null && work.unpushed > 0 && !level)
     lines.push(`${plural(work.unpushed, "commit")} not pushed yet`);
-  else if (proposal?.state === "open" && proposal.unpushed) lines.push("New commits not sent yet");
   return {
-    branch: proposal?.remoteBranch ?? work?.remoteBranch ?? s.branch!,
+    branch: work?.remoteBranch ?? s.branch!,
     // The chat's own target (the server's effective base, I7) before the folder's default.
-    target: work?.pr?.base || proposal?.baseBranch || f?.baseBranch || a.baseBranch || null,
+    target: work?.pr?.base || f?.baseBranch || a.baseBranch || null,
     lines,
   };
 }

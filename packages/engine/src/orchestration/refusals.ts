@@ -1,11 +1,6 @@
 // Why an orchestration tool call was refused (design 11.2). Every refusal has a stable code (tests
 // assert on it) and one plain sentence that says what to do next, for the model and for the owner,
 // who sees it on the tool's row in the transcript. The shape is delegation's.
-import type { SpaceRef } from "@polvo/kernel";
-import { getAgent, getChildByThread, getThread } from "@polvo/db";
-import type { Session } from "@polvo/db";
-
-import { EngineError } from "../core/errors.js";
 import type { HostToolResult } from "../extension/index.js";
 
 export const ORCHESTRATION_REFUSALS = [
@@ -67,8 +62,6 @@ export const ORCHESTRATION_REFUSALS = [
   "markers_left",
   /** The lead's copy changed while the merge moved its files: twice. */
   "lead_changed",
-  /** A stacked child with a pull request proposal of its own: it is not merged into the lead too. */
-  "has_proposal",
 ] as const;
 export type OrchestrationRefusalReason = (typeof ORCHESTRATION_REFUSALS)[number];
 
@@ -136,7 +129,8 @@ export const sentences = {
     `Your chat is in another folder now. Switch back to ${folder} to merge ${title}, or drop it with stop_child.`,
   leadMovedSync: (folder: string, title: string) =>
     `Your chat is in another folder now. Switch back to ${folder} to sync ${title}, or drop it with stop_child.`,
-  independent: "An independent child is brought up to date through its pull request.",
+  independent:
+    "An independent child is not merged into your branch: it pushes its own branch and opens its own pull request, and the owner merges that on GitHub.",
   takeInterrupted: (title: string) =>
     `A restart interrupted taking the conflicts of ${title} into your folder. Some files may hold its changes or conflict markers. Check them, fix or undo them, then call merge_child again.`,
   syncInterrupted: (title: string) =>
@@ -154,38 +148,4 @@ export const sentences = {
     `${n} files conflict, more than the ${max} you may fix here. Call sync_child, then tell the child to fix the markers.`,
   leadChanged:
     "Your folder changed during the merge. Let your other tool calls finish and call merge_child again.",
-  hasProposal: (title: string) =>
-    `${title} has a pull request proposal of its own, so it is not merged into your branch too. Withdraw the proposal first, or let it go out as its own pull request.`,
-  mergedIntoLead: (leadTitle: string) =>
-    `Merged into ${leadTitle}. It goes out with that chat's pull request.`,
 };
-
-/**
- * `detail.reason` of the owner's "Open a pull request" on a stacked child its lead merged: its copy
- * and branch are gone, and its work goes out with the lead's pull request.
- */
-export const MERGED_INTO_LEAD_REFUSAL = "merged_into_lead";
-
-/**
- * A stacked child its lead merged has no copy or branch left: its work is in the lead's branch
- * and goes out with the lead's pull request. Said as that, not as "no workspace folder".
- */
-export async function refuseOnMergedChild(space: SpaceRef, session: Session): Promise<void> {
-  if (!session.threadId) return;
-  const threadId = session.threadId;
-  const merged = await (async () => {
-    const child = await getChildByThread(space, threadId);
-    if (child?.state !== "merged") return null;
-    const lead = await getThread(space, child.parentThreadId);
-    const leadAgent = lead?.agentId ? await getAgent(space, lead.agentId) : null;
-    const title = lead
-      ? lead.title.trim() || (lead.isDefault ? (leadAgent?.name ?? "the lead") : "New chat")
-      : "the lead's chat";
-    return { leadThreadId: child.parentThreadId, title };
-  })();
-  if (!merged) return;
-  throw new EngineError("refused", sentences.mergedIntoLead(merged.title), {
-    reason: MERGED_INTO_LEAD_REFUSAL,
-    leadThreadId: merged.leadThreadId,
-  });
-}

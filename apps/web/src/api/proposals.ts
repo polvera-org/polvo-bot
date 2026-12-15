@@ -19,26 +19,17 @@ import { useInvalidateSpace } from "./hooks";
 import { spaceKey } from "./queryClient";
 
 /**
- * Pull request proposals, on the real API (`apps/api/src/modules/proposals/proposals.routes.ts`;
- * pr-proposals design 2.7): a chat's branch, pinned at a commit, that becomes a pull request once
- * the owner approves it. They show on the lead chat (the chat itself when it is not a child).
+ * Pull request proposals (pr-proposals design 2.7): a chat's branch, pinned at a commit, that
+ * becomes a pull request once the owner approves it. They showed on the lead chat (the chat
+ * itself when it is not a child).
  *
- * - `GET /api/threads/:id/proposals` → `{ items }`: the live ones bottom-up (each after the one it
- *   sits on, `parentId`), then the last ten that ended. A child's chat answers its lead's stack.
- * - `POST /api/threads/:id/proposals` `{ workspaceId?, title?, body?, draft?, stack }` → 201 the
- *   proposal (owner). `stack: "none"` targets the folder's base branch.
- * - `GET /api/proposals/:id`; `PATCH /api/proposals/:id` `{ title?, body?, draft?, refresh? }`.
- * - `GET /api/proposals/:id/diff` → what it changes as pinned (`baseSha..tipSha`), in the chat's
- *   diff shapes: "View changes".
- * - `POST /api/proposals/:id/decision` `{ decision: approve | reject | retry, note?, tipSha?,
- *   textVersion? }` → `{ proposal, outcome }`; `POST /api/proposals/:id/approve-stack`
- *   `{ items: [{ id, tipSha, textVersion }] }` → `{ items }`, one decision per proposal from the
- *   bottom of the stack up to this one; `POST /api/proposals/:id/withdraw`.
- * - An approval carries what the card on screen showed: the commit (`tipSha`) and the text
- *   version. When the proposal moved or its text changed since, the answer is `changed`, nothing
- *   goes out, and the card is read again for the owner to look at.
- * - Refusals are 409 `{ error: { code: "conflict", message, details: { reason } } }`: the
- *   `message` is written for the owner.
+ * KEPT FOR THE WEB ONLY (#650): the API's proposal routes (`apps/api/src/modules/proposals/`) are
+ * gone, so every call here answers 404 on a real server. It stays until #649's follow-up removes
+ * its last readers; nothing new may use it.
+ *
+ * The calls it made, all gone from the server: `GET`/`POST /threads/:id/proposals`,
+ * `GET`/`PATCH /proposals/:id`, `GET /proposals/:id/diff`, `POST /proposals/:id/decision`,
+ * `POST /proposals/:id/approve-stack` and `POST /proposals/:id/withdraw`.
  */
 export type Proposal = ProposalDto;
 export type {

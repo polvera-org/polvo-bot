@@ -16,6 +16,8 @@ import { ChangeProposalEntry } from "./ChangeProposalEntry";
 const KIND_WORDS: Record<QueueKind, string> = {
   approval: "Needs your OK",
   merge: "Merge past a limit",
+  // No entry of this kind is made any more (its engine source is gone, #650); the kind stays
+  // until the web drops it.
   proposal: "Pull request proposal",
   change: "Proposed change",
   pr_tick: "Open pull request",

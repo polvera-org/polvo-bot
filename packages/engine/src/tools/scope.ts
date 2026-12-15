@@ -52,8 +52,8 @@ export interface RunScope {
   autonomous?: boolean;
   /**
    * A computer run (agent's computer design 2), set from the engine's decision before the harness
-   * starts. With `box`, the proposal and GitHub chat tools are neither listed nor served (design
-   * 7): the run does that work with git and gh. Absent or null: a standard run.
+   * starts. With `box`, some app tools are neither listed nor served (design 7): the run does
+   * that work with git and gh. Absent or null: a standard run.
    */
   computer?: RunComputer | null;
   /**

@@ -4,10 +4,8 @@
 // untrusted run (the runner asks no extension for those).
 //
 // Every line is there to change what the lead does. The tool names and options are the ones of
-// design 11.4, 12.2 to 12.4 and pr-proposals 2.6; a test pins them. What every chat that may
-// propose is told about pull requests is the proposals extension's guide (`proposals/tools.ts`).
-// A computer run (agent's computer design 7.1) gets one line about pull requests instead: it
-// pushes and opens them itself.
+// design 11.4, 12.2 to 12.4; a test pins them. A pull request reaches GitHub one way: the agent
+// pushes its branch and opens it with git and gh (#650).
 //
 // An open child's runs get `childGuide` instead: how its own work leaves its copy, decided per run.
 import type { ChildKind } from "@polvo/db";
@@ -63,15 +61,11 @@ propose_hire drafts a new agent for the owner. Use it only when the owner asks f
 In a few plain lines: what is running, what is done, what waits on them. Ask only about decisions that are theirs. Never relay reports, tool output or branch names.`;
 
 const PULL_REQUESTS =
-  'Merged children go out in your own pull request. To send a stacked child as its own, call propose_pull_request with child instead of merging it: it stacks on yours (stack: "none": on the base branch). The owner approves each proposal in the app.';
-
-/** A computer run has no proposal tools: it and its independent children push their own work. */
-const COMPUTER_PULL_REQUESTS =
   "Merged children go out in your own pull request, which you push and open with git and gh. An independent child pushes its own branch and opens its own pull request.";
 
-/** The lead's guide. `computer`: the lead is a computer run (design 7.1). */
-export function leadGuide(o: { computer?: boolean } = {}): string {
-  return GUIDE.replace("{{PULL_REQUESTS}}", o.computer ? COMPUTER_PULL_REQUESTS : PULL_REQUESTS);
+/** The lead's guide. `computer`: kept for the callers; one path goes out now, on any run. */
+export function leadGuide(_o: { computer?: boolean } = {}): string {
+  return GUIDE.replace("{{PULL_REQUESTS}}", PULL_REQUESTS);
 }
 
 /**

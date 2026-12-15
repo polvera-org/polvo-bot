@@ -21,7 +21,7 @@ import {
   setAgentPaused,
 } from "@polvo/db";
 
-import { HELPER_SESSION_REFUSAL, createOrchestration, isEngineError } from "../../src/index.js";
+import { HELPER_SESSION_REFUSAL, isEngineError } from "../../src/index.js";
 import { owner, startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -267,21 +267,6 @@ describe.skipIf(!reachable)("calls as sessions", () => {
     helper(await refusal(t.engine.sessions.discard(t.space, started.sessionId, { confirm: true, by: by() })));
     helper(await refusal(t.engine.sessions.requestPr(t.space, started.sessionId, { by: by() })));
 
-    // A proposal is made from a chat; the call's work belongs to none.
-    const orch = createOrchestration(t.engine);
-    try {
-      const ref = await t.engine.threads.open(t.space, agent.id);
-      const err = await refusal(
-        orch.proposals.propose(t.space, {
-          sourceThreadId: ref.threadId,
-          sessionId: started.sessionId,
-          by: { kind: "owner", userId: t.ownerId },
-        }),
-      );
-      expect(isEngineError(err)).toBe(true);
-    } finally {
-      orch.dispose();
-    }
   });
 
   it("lists calls newest first and reads one with its transcript and its tasks", async () => {

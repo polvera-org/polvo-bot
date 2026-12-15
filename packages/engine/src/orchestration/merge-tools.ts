@@ -29,9 +29,7 @@ import {
   ownerAuthor,
   patchChild,
   pathsOf,
-  proposalGuard,
   redactOf,
-  requestChildPr,
   requestReview,
 } from "./merge.js";
 import { defuse } from "../sessions/writeup.js";
@@ -111,7 +109,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
   const mergeChild: HostTool = {
     name: "merge_child",
     description:
-      "Merges a child's work into your branch, and closes the child. A change past the space's limits (size, CI, migrations, sensitive files...) goes to the owner's review queue instead; you are told when it is decided. An independent child gets a pull request, which the owner approves. A child with no folder has nothing to merge: its report is the result.",
+      "Merges a child's work into your branch, and closes the child. A change past the space's limits (size, CI, migrations, sensitive files...) goes to the owner's review queue instead; you are told when it is decided. An independent child is not merged: it opens its own pull request. A child with no folder has nothing to merge: its report is the result.",
     input: mergeChildInput,
     available,
     summarize: (input) => `Merging ${(input as MergeChildInput).child}`,
@@ -273,28 +271,11 @@ async function mergeLocked(
     return refuse("nothing_to_merge", sentences.nothingToMerge(child.title));
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
+  // An independent child sends its own work out: its branch and gh open its pull request, and the
+  // owner merges that on GitHub. Nothing of it is merged into the lead (#650).
+  if (child.kind === "independent") return refuse("independent", sentences.independent);
   const copies = await copiesOf(ctx, space, child);
 
-  if (child.kind === "independent") {
-    const r = await requestChildPr(ctx, space, child, copies, {
-      by: { kind: "agent", runId: scope.runId, threadId: leadThreadId, agentId: scope.agentId },
-    });
-    if (!r.ok) return r;
-    const nothingNew = r.proposal.state === "open" && !r.proposal.unpushed;
-    const out: MergeChildOutput = {
-      state: stateOf(r.child),
-      message: nothingNew
-        ? "Its pull request is open and has nothing new to send."
-        : "The owner was asked to approve the pull request.",
-      files: 0,
-      lines: 0,
-      checks: (r.child.checks as MergeChildOutput["checks"]) ?? "not_run",
-    };
-    return { ok: true, output: out, summary: `${child.title}: pull request asked` };
-  }
-
-  const own = await proposalGuard(space, child, copies);
-  if (own) return own;
   const guard = await leadGuard(ctx, space, child, copies);
   if (guard) return guard;
   const leadRef = copies.leadRef!;
