@@ -40,7 +40,7 @@ describe("space file tabs", () => {
     expect(path(router)).toBe("/folders/space/zine-editor/MEMORY.md");
   });
 
-  it("shared knowledge and a former agent have their own words", async () => {
+  it("shared knowledge has its own words", async () => {
     renderApp(spaceFileUrl("shared/INDEX.md"), polvera);
     const tab = await (await strip()).findByRole("tab", { name: "INDEX.md, in Shared knowledge" });
     expect(tab.querySelector(".polvo-agent-avatar")).toBeNull();

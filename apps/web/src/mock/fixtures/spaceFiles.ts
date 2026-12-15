@@ -5,28 +5,25 @@ import {
   type FolderFileContent,
 } from "@polvo/shared";
 
-import { SPACE } from "./ids";
-
 /*
  * The space's own polvo files in the demo (`docs/plans/folders-tab.plan.mdx`, "The space's own
- * root"): shared knowledge and each agent's memory. In memory, read only. A root is named by its
- * handle, never by an id; the labels come from the mock's agents. No file holds a secret-looking
- * value and no body carries an id.
+ * root"): shared knowledge and each agent's memory. These are the seed; edits and deletes are
+ * kept by the domain (`domains/spaceFiles.ts`) on top of them. A root is named by its handle, never
+ * by an id; the labels come from the mock's agents. No file holds a secret-looking value and no
+ * body carries an id.
  */
 
-/** The one former agent's handle: `former-` and 12 hex, as the engine derives it. */
-export const FORMER_HANDLE = "former-3a9f0c52b7e1";
-/** Spaces that have a former agent's folder. */
-export const FORMER_SPACES: ReadonlySet<string> = new Set([SPACE.polvera]);
-
-interface Node {
+export interface Node {
   bytes: number;
   text?: string;
   binary?: boolean;
+  /** The shown text had a value masked (`[redacted]`): readable, not editable. */
+  redacted?: boolean;
 }
 
 const enc = new TextEncoder();
-const text = (body: string): Node => ({ bytes: enc.encode(body).length, text: body });
+export const textNode = (body: string): Node => ({ bytes: enc.encode(body).length, text: body });
+const text = textNode;
 
 const memoryMd = (who: string): string =>
   `# Memory\n\nWhat ${who} keeps between runs.\n\n- Prefers short answers\n- Checks the style guide first\n- Asks before deleting anything\n\n| Topic | Where |\n| --- | --- |\n| Style | notes/style.md |\n| Open work | notes/todo.md |\n`;
@@ -39,6 +36,10 @@ function sharedFiles(): Record<string, Node> {
     "notes/house-style.md": text("# House style\n\nPlain words. Short sentences. No jargon.\n"),
     "notes/glossary.md": text("# Glossary\n\n**Space**: a team's shared room.\n"),
     "notes/scan.pdf": { bytes: 48_213, binary: true },
+    "notes/accounts.md": {
+      ...text("# Accounts\n\nThe shop's payment account.\n\n- Provider: card processor\n- Key: [redacted]\n"),
+      redacted: true,
+    },
   };
 }
 
@@ -50,14 +51,9 @@ function agentFiles(who: string): Record<string, Node> {
   };
 }
 
-function formerFiles(): Record<string, Node> {
-  return { "MEMORY.md": text("# Memory\n\nKept from an agent that was removed.\n") };
-}
-
-/** The files of one root, keyed by path inside it. */
-export function rootFiles(kind: "shared" | "agent" | "former", who: string): Record<string, Node> {
+/** The seed files of one root, keyed by path inside it. */
+export function rootFiles(kind: "shared" | "agent", who: string): Record<string, Node> {
   if (kind === "shared") return sharedFiles();
-  if (kind === "former") return formerFiles();
   return agentFiles(who);
 }
 
@@ -104,7 +100,7 @@ export function spaceTree(
 }
 
 export type SpaceFileAnswer =
-  | { ok: true; bytes: number; content: FolderFileContent }
+  | { ok: true; bytes: number; content: FolderFileContent; editable: boolean }
   | { ok: false; reason: "not_found" | "not_a_file" };
 
 /** One file of a root. */
@@ -114,13 +110,21 @@ export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAn
     const isDir = Object.keys(files).some((p) => p.startsWith(`${sub}/`));
     return { ok: false, reason: isDir ? "not_a_file" : "not_found" };
   }
-  if (node.binary) return { ok: true, bytes: node.bytes, content: { kind: "binary" } };
+  if (node.binary) {
+    return { ok: true, bytes: node.bytes, content: { kind: "binary" }, editable: false };
+  }
   if (node.bytes > FOLDER_TEXT_MAX_BYTES) {
     return {
       ok: true,
       bytes: node.bytes,
       content: { kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES },
+      editable: false,
     };
   }
-  return { ok: true, bytes: node.bytes, content: { kind: "text", text: node.text ?? "" } };
+  return {
+    ok: true,
+    bytes: node.bytes,
+    content: { kind: "text", text: node.text ?? "" },
+    editable: !node.redacted,
+  };
 }

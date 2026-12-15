@@ -100,7 +100,7 @@ export interface OpenChat {
   kind: "agent" | "routine" | "deleted" | "loading" | "file" | "space";
   /** The file, for a file tab. */
   file: { workspaceId: string; path: string } | null;
-  /** The root a space file tab belongs to (agent, shared knowledge, former agent); null until known. */
+  /** The root a space file tab belongs to (an agent's memory or shared knowledge); null until known. */
   spaceRoot: SpaceFilesRoot | null;
   /** The agent whose chat it is, for an agent's chat. */
   agentId: string | null;
@@ -149,9 +149,8 @@ export function describeFileTab(
 }
 
 /**
- * A space file's tab: its name and, after it, whose file it is: the agent's name, "Shared
- * knowledge" or "Former agent". The root's handle is never shown; until the roots are read there is
- * only the name.
+ * A space file's tab: its name and, after it, whose file it is: the agent's name or "Shared
+ * knowledge". The root's handle is never shown; until the roots are read there is only the name.
  */
 export function describeSpaceTab(
   id: string,
