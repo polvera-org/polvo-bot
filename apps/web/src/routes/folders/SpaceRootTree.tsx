@@ -139,15 +139,22 @@ function buildItems({ spaceName, open, arrived, roots, treeOf, actionsOf }: Buil
   return out;
 }
 
+/** A member's rows: no menu. */
+const noActions = () => null;
+
 /**
  * The fixed first root of the Folders tree: this space's own polvo files, shared knowledge and
- * each agent's memory. A file or folder inside a root has a row menu with Delete, behind a
- * confirmation; a root and the space row have none. A root shows its name and avatar, never its
- * handle. A branch is fetched when it opens.
+ * each agent's memory. For the space's owner, a file or folder inside a root has a row menu with
+ * Delete, behind a confirmation; a root and the space row have none, nor does any row for a
+ * member. A root shows its name and avatar, never its handle. A branch is fetched when it opens.
  */
 export function SpaceRootTree() {
   const spaceId = useActiveSpaceId();
-  const spaceName = useActiveSpace().space?.name || "This space";
+  const space = useActiveSpace().space;
+  const spaceName = space?.name || "This space";
+  // Delete is the owner's: a member's rows have no menu (an unknown role shows it; the server
+  // answers).
+  const canChange = space?.role !== "member";
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const arrived = parseSpaceFileUrl(pathname);
@@ -181,6 +188,7 @@ export function SpaceRootTree() {
     ),
     [],
   );
+  const rowActions = canChange ? actionsOf : noActions;
 
   // arrival at a space file URL opens the row's ancestors
   const arrivedKeys = useMemo(() => (arrived ? [ROOT_ID, ...ancestorsOf(arrived)] : []), [arrived]);
@@ -209,9 +217,9 @@ export function SpaceRootTree() {
         arrived,
         roots: { isPending: roots.isPending, isError: roots.isError, list: rootList },
         treeOf,
-        actionsOf,
+        actionsOf: rowActions,
       }),
-    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf, actionsOf],
+    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf, rowActions],
   );
 
   const onToggle = toggle;

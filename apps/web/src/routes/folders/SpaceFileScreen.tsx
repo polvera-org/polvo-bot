@@ -45,8 +45,9 @@ const backToFolders = (
 
 /**
  * Route `/folders/space/*`: one file of the space's own polvo files (shared knowledge or an
- * agent's memory). An editable text file has Edit (a plain text editor, Save, Cancel, Cmd/Ctrl+S,
- * a guard on unsaved changes); every file has Delete behind a confirmation. The handle in the URL
+ * agent's memory). For the space's owner, an editable text file has Edit (a plain text editor,
+ * Save, Cancel, Cmd/Ctrl+S, a guard on unsaved changes) and every file has Delete behind a
+ * confirmation. The handle in the URL
  * is never shown: the header says the root's name.
  */
 export function SpaceFileScreen() {
@@ -75,13 +76,13 @@ interface Edit {
   draft: string;
 }
 
-/** A 409 on save that is not "the file changed": the file is no longer editable, or a folder. */
-const NOT_A_CONFLICT = new Set(["not_editable", "not_a_file"]);
-
-const isConflict = (err: unknown) => {
-  const r = reasonOf(err);
-  return err instanceof ApiError && err.status === 409 && !(r && NOT_A_CONFLICT.has(r));
-};
+/**
+ * Only "the file changed since you opened it" (409 `conflict`) is a conflict. Every other refusal
+ * (409 `unwritable`, 400 `redacted`/`binary`/`too_large`/..., 403 for a member) shows the server's
+ * message as a failed save.
+ */
+const isConflict = (err: unknown) =>
+  err instanceof ApiError && err.status === 409 && reasonOf(err) === "conflict";
 
 /**
  * Editing one space file: the draft, Save (with the version the edit started from), a refused
@@ -280,11 +281,12 @@ function EditPane({
 /**
  * The bar's actions. Reading: Edit (an editable file), Refresh, Copy path and a menu with Delete;
  * a phone's bar keeps room for the name, so Edit is its icon and Refresh moves to the menu.
- * Editing: Cancel and Save.
+ * Editing: Cancel and Save. A member (not the space's owner) gets neither Edit nor Delete.
  */
 function BarActions({
   ed,
   file,
+  canChange,
   phone,
   copy,
   onCancel,
@@ -293,6 +295,7 @@ function BarActions({
 }: {
   ed: SpaceFileEdit;
   file: SpaceFilesFileDto | undefined;
+  canChange: boolean;
   phone: boolean;
   copy: string;
   onCancel: () => void;
@@ -318,20 +321,22 @@ function BarActions({
     );
   }
   const editIcon = <Icon icon={PencilSimpleIcon} />;
-  const edit = !file?.editable ? null : phone ? (
-    <IconButton aria-label="Edit" icon={editIcon} onClick={() => ed.start(file)} />
-  ) : (
-    <Button size="sm" leadingIcon={editIcon} onClick={() => ed.start(file)}>
-      Edit
-    </Button>
-  );
+  const edit =
+    !canChange || !file?.editable ? null : phone ? (
+      <IconButton aria-label="Edit" icon={editIcon} onClick={() => ed.start(file)} />
+    ) : (
+      <Button size="sm" leadingIcon={editIcon} onClick={() => ed.start(file)}>
+        Edit
+      </Button>
+    );
   const refresh = <Icon icon={ArrowClockwiseIcon} />;
+  const del = canChange && file !== undefined;
   return (
     <>
       {edit}
       {phone ? null : <IconButton aria-label="Refresh" icon={refresh} onClick={onRefresh} />}
       <CopyPathButton text={copy} />
-      {file || phone ? (
+      {del || phone ? (
         <Menu
           aria-label="File actions"
           trigger={(p) => (
@@ -343,7 +348,7 @@ function BarActions({
               Refresh
             </MenuItem>
           ) : null}
-          {file ? (
+          {del ? (
             <MenuItem danger icon={<Icon icon={TrashIcon} />} onSelect={onDelete}>
               Delete file…
             </MenuItem>
@@ -399,7 +404,10 @@ function SpaceFile({ path }: { path: string }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const spaceId = useActiveSpaceId();
-  const spaceName = useActiveSpace().space?.name || "This space";
+  const space = useActiveSpace().space;
+  const spaceName = space?.name || "This space";
+  // A member never may; an unknown role shows the actions and the server answers.
+  const canChange = space?.role !== "member";
   const refresh = () => void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "spaceFiles") });
 
   const { ed, box } = useSpaceFileEdit(path, name);
@@ -459,6 +467,7 @@ function SpaceFile({ path }: { path: string }) {
         <BarActions
           ed={ed}
           file={read.data}
+          canChange={canChange}
           phone={phone}
           copy={rest}
           onCancel={() => (ed.dirty ? setAsking("cancel") : ed.stop())}

@@ -12,15 +12,17 @@ import {
 
 import { rootFiles, spaceFile, spaceTree, textNode, type Node } from "../fixtures/spaceFiles";
 import { HttpError, parse, route, type MockContext } from "../http";
-import { T, type AgentRow } from "../types";
+import { T, type AgentRow, type SpaceRow } from "../types";
 import { inSpace } from "./util";
 
 /**
  * `GET|PUT|DELETE /api/space-files/*`: the space's own polvo files
  * (`docs/plans/folders-tab.plan.mdx`, "The space's own root"). Roots are shared knowledge, then
  * the space's live agents by name. Labels come from the mock's agents; no body carries an id. Same
- * refusals as the API. The seed files are in `fixtures/spaceFiles.ts`; an edit or a delete is a
- * row of `space_file_edits` on top of them, so it survives a reload and `reset()` drops it.
+ * refusals as the API: status, `details.reason` and message
+ * (`packages/engine/src/runs/space-files.ts`), and a member's save or delete is 403. The seed files
+ * are in `fixtures/spaceFiles.ts`; an edit or a delete is a row of `space_file_edits` on top of
+ * them, so it survives a reload and `reset()` drops it.
  */
 
 const SHARED: SpaceFilesRoot = {
@@ -46,12 +48,14 @@ function roots(ctx: MockContext): SpaceFilesRoot[] {
 function open(ctx: MockContext, given?: string): { root: SpaceFilesRoot; path: string; sub: string } {
   const path = given ?? ctx.query.get("path") ?? "";
   if (!isSpaceFilesPathAllowed(path)) {
-    throw new HttpError("validation_error", "That path is not allowed", { reason: "not_allowed" });
+    throw new HttpError("validation_error", "That path is not allowed.", { reason: "not_allowed" });
   }
   const slash = path.indexOf("/");
   const handle = slash === -1 ? path : path.slice(0, slash);
   const root = roots(ctx).find((r) => r.handle === handle);
-  if (!root) throw new HttpError("not_found", "That folder not found");
+  if (!root) {
+    throw new HttpError("not_found", "That folder does not exist.", { reason: "not_found" });
+  }
   return { root, path, sub: slash === -1 ? "" : path.slice(slash + 1) };
 }
 
@@ -77,9 +81,33 @@ function filesOf(ctx: MockContext, root: SpaceFilesRoot): Record<string, Node> {
   return files;
 }
 
-const missing = (what: string) => new HttpError("not_found", `${what} not found`);
-const notAFile = () =>
-  new HttpError("conflict", "That is a folder, not a file", { reason: "not_a_file" });
+const missing = () =>
+  new HttpError("not_found", "That path does not exist.", { reason: "not_found" });
+/** A read of a root, or of a folder as a file and a file as a folder: the API's plain 400. */
+const badPath = () =>
+  new HttpError("validation_error", "That path is not allowed.", { reason: "invalid" });
+
+/** A save's or a delete's refusal, as the engine words it; all but `conflict` are 400. */
+const REFUSALS = {
+  conflict: "The file changed since you opened it. Reload it and try again.",
+  too_large: "That file is too large to edit here.",
+  binary: "That file is not text, so it cannot be edited here.",
+  redacted: "That file holds a hidden value, so it cannot be edited here.",
+  is_root: "A root folder cannot be changed or deleted.",
+  not_a_file: "That is not a file.",
+  has_hidden: "This folder holds hidden or protected files, so it cannot be deleted here.",
+} as const;
+const refusal = (reason: keyof typeof REFUSALS) =>
+  new HttpError(reason === "conflict" ? "conflict" : "validation_error", REFUSALS[reason], {
+    reason,
+  });
+
+/** Saves and deletes are the space owner's: a member is refused, as `requireSpaceOwner`. */
+function requireOwner(ctx: MockContext, message: string) {
+  if (ctx.db.table<SpaceRow>(T.spaces).get(ctx.space())?.role === "member") {
+    throw new HttpError("forbidden", message);
+  }
+}
 
 /** sha256 hex of the text's UTF-8 bytes, as the API's `version`. */
 async function versionOf(text: string): Promise<string> {
@@ -89,12 +117,9 @@ async function versionOf(text: string): Promise<string> {
 
 async function readFile(ctx: MockContext, given?: string): Promise<SpaceFilesFileDto> {
   const { root, path, sub } = open(ctx, given);
-  if (sub === "") throw notAFile();
+  if (sub === "") throw badPath();
   const got = spaceFile(filesOf(ctx, root), sub);
-  if (!got.ok) {
-    if (got.reason === "not_a_file") throw notAFile();
-    throw missing("That file");
-  }
+  if (!got.ok) throw got.reason === "not_a_file" ? badPath() : missing();
   const version =
     got.editable && got.content.kind === "text" ? await versionOf(got.content.text) : null;
   return { path, root, bytes: got.bytes, content: got.content, editable: got.editable, version };
@@ -106,12 +131,7 @@ export const routes = [
   route("GET", "/space-files/tree", (ctx): SpaceFilesTreeDto => {
     const { root, path, sub } = open(ctx);
     const got = spaceTree(filesOf(ctx, root), root.handle, sub);
-    if (!got.ok) {
-      if (got.reason === "not_a_folder") {
-        throw new HttpError("conflict", "That is a file, not a folder", { reason: "not_a_folder" });
-      }
-      throw missing("That folder");
-    }
+    if (!got.ok) throw got.reason === "not_a_folder" ? badPath() : missing();
     return { path, root, entries: got.entries, total: got.total, truncated: got.truncated };
   }),
 
@@ -119,21 +139,18 @@ export const routes = [
 
   route("PUT", "/space-files/file", async (ctx): Promise<SpaceFilesFileDto> => {
     const body = parse(spaceFilesWriteBody, ctx.body);
-    const now = await readFile(ctx, body.path);
-    if (!now.editable || now.version === null) {
-      throw new HttpError("conflict", "This file can't be edited here", { reason: "not_editable" });
-    }
-    if (now.version !== body.version) {
-      throw new HttpError("conflict", "The file changed since you opened it", {
-        reason: "changed",
-      });
-    }
-    if (new TextEncoder().encode(body.text).length > SPACE_FILES_WRITE_MAX_BYTES) {
-      throw new HttpError("validation_error", "That text is too large to save", {
-        reason: "too_large",
-      });
-    }
+    requireOwner(ctx, "Only the space's owner can edit these files.");
     const { root, sub } = open(ctx, body.path);
+    if (sub === "") throw refusal("is_root");
+    const got = spaceFile(filesOf(ctx, root), sub);
+    if (!got.ok) throw got.reason === "not_a_file" ? refusal("not_a_file") : missing();
+    if (got.content.kind === "binary") throw refusal("binary");
+    if (got.content.kind !== "text") throw refusal("too_large");
+    if (!got.editable) throw refusal("redacted");
+    if ((await versionOf(got.content.text)) !== body.version) throw refusal("conflict");
+    if (new TextEncoder().encode(body.text).length > SPACE_FILES_WRITE_MAX_BYTES) {
+      throw refusal("too_large");
+    }
     const id = editId(ctx, root, sub);
     if (edits(ctx).get(id)) edits(ctx).update(id, { text: body.text });
     else edits(ctx).insert({ id, text: body.text });
@@ -141,14 +158,14 @@ export const routes = [
   }),
 
   route("DELETE", "/space-files/file", (ctx): SpaceFilesDeleteDto => {
+    requireOwner(ctx, "Only the space's owner can delete these files.");
     const { root, path, sub } = open(ctx);
-    if (sub === "") {
-      throw new HttpError("validation_error", "A root folder can't be deleted", { reason: "root" });
-    }
+    if (sub === "") throw refusal("is_root");
     const files = filesOf(ctx, root);
     const inside = Object.keys(files).filter((p) => p.startsWith(`${sub}/`));
     const gone = files[sub] ? [sub] : inside;
-    if (gone.length === 0) throw missing("That file");
+    if (gone.length === 0) throw missing();
+    if (!files[sub] && inside.some((p) => files[p]?.hidden)) throw refusal("has_hidden");
     for (const p of gone) {
       const id = editId(ctx, root, p);
       if (edits(ctx).get(id)) edits(ctx).update(id, { text: null });

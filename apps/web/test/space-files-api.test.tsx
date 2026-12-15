@@ -18,6 +18,7 @@ import {
 } from "../src/api/spaceFiles";
 import { type MockServer } from "../src/mock";
 import { SPACE } from "../src/mock/fixtures/ids";
+import { T, type SpaceRow } from "../src/mock/types";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { startMockServer } from "./helpers";
 
@@ -70,6 +71,7 @@ describe("tree and file", () => {
     const tree = await getSpaceTree("shared");
     expect(tree.root.handle).toBe("shared");
     expect(tree.entries.map((e) => [e.name, e.kind])).toEqual([
+      ["archive", "folder"],
       ["notes", "folder"],
       ["INDEX.md", "file"],
     ]);
@@ -109,7 +111,7 @@ describe("tree and file", () => {
     });
     expect(result.current.fetchStatus).toBe("idle");
     rerender({ on: true });
-    await waitFor(() => expect(result.current.data?.entries.length).toBe(2));
+    await waitFor(() => expect(result.current.data?.entries.length).toBe(3));
   });
 
   it("the file hook reads one file", async () => {
@@ -138,6 +140,8 @@ describe("save and delete", () => {
       saveSpaceFile({ path: before.path, text: "mine", version: before.version! }),
     );
     expect([e.status, e.code]).toEqual([409, "conflict"]);
+    expect(e.details).toEqual({ reason: "conflict" });
+    expect(e.message).toBe("The file changed since you opened it. Reload it and try again.");
     expect((await getSpaceFile(before.path)).content).toEqual({
       kind: "text",
       text: "agent wrote this",
@@ -148,7 +152,41 @@ describe("save and delete", () => {
     const e = await refusal(
       saveSpaceFile({ path: "shared/notes/accounts.md", text: "x", version: "0".repeat(64) }),
     );
-    expect(e.status).toBe(409);
+    expect([e.status, e.details]).toEqual([400, { reason: "redacted" }]);
+  });
+
+  it("a binary file, a folder and a root refuse a save as the API does", async () => {
+    const v = "0".repeat(64);
+    const binary = await refusal(
+      saveSpaceFile({ path: "shared/notes/scan.pdf", text: "x", version: v }),
+    );
+    expect([binary.status, binary.details]).toEqual([400, { reason: "binary" }]);
+    const folder = await refusal(saveSpaceFile({ path: "shared/notes", text: "x", version: v }));
+    expect([folder.status, folder.details]).toEqual([400, { reason: "not_a_file" }]);
+    const root = await refusal(saveSpaceFile({ path: "shared", text: "x", version: v }));
+    expect([root.status, root.details]).toEqual([400, { reason: "is_root" }]);
+  });
+
+  it("a member's save and delete are 403 and change nothing", async () => {
+    const before = await getSpaceFile("shared/INDEX.md");
+    server.db.table<SpaceRow>(T.spaces).update(SPACE.polvera, { role: "member" });
+    const save = await refusal(
+      saveSpaceFile({ path: before.path, text: "x", version: before.version! }),
+    );
+    expect([save.status, save.code]).toEqual([403, "forbidden"]);
+    expect((await refusal(deleteSpacePath(before.path))).status).toBe(403);
+    expect((await getSpaceFile(before.path)).version).toBe(before.version);
+  });
+
+  it("a folder holding a hidden file is 400 has_hidden and stays", async () => {
+    const e = await refusal(deleteSpacePath("shared/archive"));
+    expect([e.status, e.details]).toEqual([400, { reason: "has_hidden" }]);
+    expect(e.message).toBe(
+      "This folder holds hidden or protected files, so it cannot be deleted here.",
+    );
+    expect((await getSpaceTree("shared/archive")).entries.map((x) => x.name)).toEqual([
+      "old-plan.md",
+    ]);
   });
 
   it("deletes a file, then a folder and everything in it; a root is refused", async () => {
@@ -159,7 +197,8 @@ describe("save and delete", () => {
     expect((await refusal(getSpaceFile("shared/INDEX.md"))).status).toBe(404);
     expect(await deleteSpacePath("shared/notes")).toEqual({ path: "shared/notes", kind: "folder" });
     expect((await refusal(getSpaceTree("shared/notes"))).status).toBe(404);
-    expect((await refusal(deleteSpacePath("shared"))).status).toBe(400);
+    const root = await refusal(deleteSpacePath("shared"));
+    expect([root.status, root.details]).toEqual([400, { reason: "is_root" }]);
     expect((await refusal(deleteSpacePath("shared/nope.md"))).status).toBe(404);
   });
 });
@@ -177,10 +216,10 @@ describe("refusals", () => {
   it("another space's agent is a 404", async () => {
     expect((await refusal(getSpaceTree("builder"))).status).toBe(404);
   });
-  it("a missing file is a 404, a folder as a file a 409, a file as a folder a 409", async () => {
+  it("a missing file is a 404, a folder as a file a 400, a file as a folder a 400", async () => {
     expect((await refusal(getSpaceFile("shared/nope.md"))).status).toBe(404);
-    expect((await refusal(getSpaceFile("shared/notes"))).status).toBe(409);
-    expect((await refusal(getSpaceTree("shared/INDEX.md"))).status).toBe(409);
+    expect((await refusal(getSpaceFile("shared/notes"))).status).toBe(400);
+    expect((await refusal(getSpaceTree("shared/INDEX.md"))).status).toBe(400);
   });
 });
 

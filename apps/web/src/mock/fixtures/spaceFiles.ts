@@ -19,6 +19,11 @@ export interface Node {
   binary?: boolean;
   /** The shown text had a value masked (`[redacted]`): readable, not editable. */
   redacted?: boolean;
+  /**
+   * A dot-name or protected path the API's walk skips: never listed or read, and it keeps its
+   * folder from being deleted (`has_hidden`).
+   */
+  hidden?: boolean;
 }
 
 const enc = new TextEncoder();
@@ -40,6 +45,8 @@ function sharedFiles(): Record<string, Node> {
       ...text("# Accounts\n\nThe shop's payment account.\n\n- Provider: card processor\n- Key: [redacted]\n"),
       redacted: true,
     },
+    "archive/old-plan.md": text("# Old plan\n\nKept for reference.\n"),
+    "archive/.sync": { ...text("synced\n"), hidden: true },
   };
 }
 
@@ -73,7 +80,7 @@ export function spaceTree(
   const prefix = sub === "" ? "" : `${sub}/`;
   const found = new Map<string, FolderEntryDto>();
   for (const [full, node] of Object.entries(files)) {
-    if (!full.startsWith(prefix)) continue;
+    if (node.hidden || !full.startsWith(prefix)) continue;
     const rest = full.slice(prefix.length);
     const slash = rest.indexOf("/");
     const name = slash === -1 ? rest : rest.slice(0, slash);
@@ -106,7 +113,7 @@ export type SpaceFileAnswer =
 /** One file of a root. */
 export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAnswer {
   const node = files[sub];
-  if (!node) {
+  if (!node || node.hidden) {
     const isDir = Object.keys(files).some((p) => p.startsWith(`${sub}/`));
     return { ok: false, reason: isDir ? "not_a_file" : "not_found" };
   }

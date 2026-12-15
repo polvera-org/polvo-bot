@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getSpaceFile, getSpaceRoots, saveSpaceFile } from "../src/api/spaceFiles";
 import { SPACE } from "../src/mock/fixtures/ids";
+import { T, type SpaceRow } from "../src/mock/types";
 import { spaceFileUrl } from "../src/routes/folders/spaceUrls";
 import { renderApp } from "./helpers";
 
@@ -233,6 +234,26 @@ describe("space file screen, edit", () => {
     await user.click(within(ask).getByRole("button", { name: "Discard and reload" }));
     expect(await screen.findByText("Agent's words.")).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("a refusal that is not a conflict shows the server's words, not the conflict banner", async () => {
+    const { user, server } = await startEditing();
+    await user.type(editor(), "Mine.");
+    // the owner's role changes while they type: the save is refused 403
+    server.db.table<SpaceRow>(T.spaces).update(SPACE.polvera, { role: "member" });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Couldn't save glossary.md.")).toBeInTheDocument();
+    expect(screen.getByText("Only the space's owner can edit these files.")).toBeInTheDocument();
+    expect(screen.queryByText("This file changed since you opened it.")).toBeNull();
+    expect((editor() as HTMLTextAreaElement).value).toContain("Mine.");
+  });
+
+  it("a member has no Edit and no Delete", async () => {
+    const { server } = open(GLOSSARY);
+    server.db.table<SpaceRow>(T.spaces).update(SPACE.polvera, { role: "member" });
+    await screen.findByRole("heading", { name: "Glossary" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Edit" })).toBeNull());
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 
   it("a redacted text file has no Edit and says why", async () => {

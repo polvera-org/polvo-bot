@@ -10,6 +10,7 @@ import { CubeIcon } from "@phosphor-icons/react/dist/csr/Cube";
 import { createQueryClient } from "../src/api/queryClient";
 import { type MockServer } from "../src/mock";
 import { SPACE } from "../src/mock/fixtures/ids";
+import { T, type SpaceRow } from "../src/mock/types";
 import { SpaceRootTree } from "../src/routes/folders/SpaceRootTree";
 import { rootWords } from "../src/routes/folders/SpaceRootLabel";
 import {
@@ -198,6 +199,29 @@ describe("space root tree, delete", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete folder" }));
     await waitFor(() => expect(screen.queryByText("notes")).toBeNull());
     expect(screen.getByText("INDEX.md")).toBeInTheDocument();
+  });
+
+  it("a folder holding hidden files is refused in the dialog with the server's words", async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByText("Shared knowledge"));
+    await screen.findByText("archive");
+    await user.click(screen.getByRole("button", { name: "More actions for archive" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete folder…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete archive?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete folder" }));
+    expect(await within(dialog).findByText("Couldn't delete archive.")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("This folder holds hidden or protected files");
+    expect(screen.getByRole("treeitem", { name: /archive/ })).toBeInTheDocument();
+  });
+
+  it("a member's rows have no menu", async () => {
+    server.db.table<SpaceRow>(T.spaces).update(SPACE.polvera, { role: "member" });
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByText("Shared knowledge"));
+    await screen.findByText("INDEX.md");
+    expect(screen.queryByRole("button", { name: /^More actions for/ })).toBeNull();
   });
 
   it("deleting the open file's folder leaves for Folders", async () => {
