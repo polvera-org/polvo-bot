@@ -203,6 +203,53 @@ describe("break-down-a-request: scripts/check-plan.mjs", () => {
     expect(stuck.ok).toBe(true);
     expect(stuck.warnings).toEqual([expect.stringMatching(/step 1: is stuck but does not say why/)]);
   });
+
+  it("exits 2 with the usage line on a folder instead of a file, without a stack trace", () => {
+    const dir = mkdtempSync(join(tmp, "a-folder-"));
+    const r = check(dir);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/not a file: /);
+    expect(r.err).toMatch(/Usage: node scripts\/check-plan\.mjs/);
+    expect(r.err).not.toMatch(/\bat \S+ \(|EISDIR/);
+  });
+
+  it("reads steps from the Plan: line on, and skips numbered lines in fenced code blocks", () => {
+    const file = join(tmp, "notes.md");
+    writeFileSync(file, [
+      "# Launch notes", "", "1. an intro list before the plan", "2. is not a step", "",
+      "Plan: launch", "Goal: one sentence", "",
+      step("1", "Build", "none", "done"),
+      "```text", "1. sample output in a fence", "2. also not a step", "```",
+      step("2", "Ship", "1", "todo"), "",
+    ].join("\n"));
+    const out = check(file, "--json").json();
+    expect(out).toMatchObject({ ok: true, steps: 2, errors: [] });
+    expect(out.canStart).toEqual([{ id: "2", title: "Ship" }]);
+    // No Plan: line: the whole file is read, fences still skipped.
+    const bare = join(tmp, "bare.md");
+    writeFileSync(bare, ["~~~", "1. fenced", "~~~", step("1", "Only", "none", "todo"), ""].join("\n"));
+    expect(check(bare, "--json").json()).toMatchObject({ ok: true, steps: 1 });
+  });
+
+  it("reads a plan kept inside a fenced block, the way references/plan-format.md shows it", () => {
+    const file = join(tmp, "fenced-plan.md");
+    writeFileSync(file, ["# Plan", "", "```text", "Plan: fenced", "", step("1", "A", "none", "todo"), step("2", "B", "1", "todo"), "```", "", "1. after the fence", ""].join("\n"));
+    expect(check(file, "--json").json()).toMatchObject({ ok: true, steps: 2, canStart: [{ id: "1", title: "A" }] });
+  });
+
+  it("takes waits for written with step or steps, and a note in brackets after a status", () => {
+    const out = check(plan("words",
+      step("1", "A", "none", "done (merged)"),
+      step("2", "B", "step 1", "Done (checked by the reviewer)"),
+      step("3", "C", "steps 1, 2", "todo"),
+      step("4", "D", "steps 1 and step 2", "todo"),
+      step("5", "E", "Step 9", "todo (waiting on a key)")), "--json").json();
+    expect(out.errors).toEqual(["step 5: waits for 9, which is not a step in the plan"]);
+    expect(out.counts).toMatchObject({ done: 2, todo: 3 });
+    expect(check(plan("bad-note", step("1", "A", "none", "finished (yes)")), "--json").json().errors).toEqual([
+      expect.stringMatching(/step 1: status "finished \(yes\)" is not one of/),
+    ]);
+  });
 });
 
 describe("skill-craft: scripts/audit.mjs", () => {

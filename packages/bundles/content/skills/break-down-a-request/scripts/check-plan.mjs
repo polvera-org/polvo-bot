@@ -5,20 +5,51 @@
 // "waits for", a missing or unknown status, a step with no "waits for" line. Prints the steps that
 // can start now (status todo, everything they wait for done). Exit 0 with no errors, 1 with errors,
 // 2 on a usage mistake. `--json` prints the whole report as JSON.
+// Steps are read from the first "Plan:" line on (the whole file when there is none), skipping
+// fenced code blocks; a plan kept inside a fenced block is read up to that block's end.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const USAGE = "Usage: node scripts/check-plan.mjs <plan-file> [--json]";
 const STATUSES = new Set(["todo", "doing", "done", "stuck"]);
 const STEP_RE = /^(\d+)\.\s+(.*)$/;
 const FIELD_RE = /^\s+(who|result|waits for|status):\s*(.*)$/i;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+// A status may carry a short note in brackets: "done (merged)".
+const STATUS_RE = /^(\S+)\s*(?:\([^)]*\))?$/;
+
+// The lines that hold the plan: from the first "Plan:" line on, outside fenced code blocks. When
+// the "Plan:" line is itself inside a fenced block, the plan is that block, up to its closing fence.
+function planLines(text) {
+  const lines = text.split(/\r?\n/);
+  let fence = null;
+  const inFence = lines.map((line) => {
+    const m = FENCE_RE.exec(line);
+    if (fence === null && m) {
+      fence = m[1];
+      return "fence";
+    }
+    if (fence !== null && m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1]) {
+      fence = null;
+      return "fence";
+    }
+    return fence !== null;
+  });
+  const start = lines.findIndex((line, i) => inFence[i] !== "fence" && /^plan:/i.test(line.trim()));
+  if (start >= 0 && inFence[start] === true) {
+    const out = [];
+    for (let i = start + 1; i < lines.length && inFence[i] === true; i++) out.push(lines[i]);
+    return out;
+  }
+  return lines.slice(start + 1).filter((_, i) => inFence[start + 1 + i] === false);
+}
 
 function parse(text) {
   const steps = [];
   let current = null;
   let afterStuck = false;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of planLines(text)) {
     if (/^needs your decision:/i.test(line.trim())) break;
     const step = STEP_RE.exec(line);
     if (step) {
@@ -31,7 +62,7 @@ function parse(text) {
     const field = FIELD_RE.exec(line);
     if (field) {
       current.fields[field[1].toLowerCase()] = field[2].trim();
-      afterStuck = field[1].toLowerCase() === "status" && field[2].trim().toLowerCase() === "stuck";
+      afterStuck = field[1].toLowerCase() === "status" && statusWord(field[2]) === "stuck";
       continue;
     }
     if (afterStuck && line.trim()) current.why = line.trim();
@@ -40,10 +71,16 @@ function parse(text) {
   return steps;
 }
 
+function statusWord(raw) {
+  const text = raw.trim().toLowerCase();
+  return STATUS_RE.exec(text)?.[1] ?? text;
+}
+
+// "1, 2", "1 and 2", "step 1", "steps 1 and 2": the numbers, without the words around them.
 function waitsFor(raw) {
   const text = raw.trim().toLowerCase();
   if (text === "" || text === "none" || text === "-") return [];
-  return text.split(/\s*(?:,|\band\b|\s)\s*/).filter(Boolean);
+  return text.split(/\s*(?:,|\band\b|\s)\s*/).filter((t) => t && t !== "step" && t !== "steps");
 }
 
 function check(text) {
@@ -59,7 +96,7 @@ function check(text) {
   }
 
   for (const s of steps) {
-    const status = (s.fields.status ?? "").toLowerCase();
+    const status = statusWord(s.fields.status ?? "");
     if (!s.fields.status) errors.push(`step ${s.id}: has no status line; use one of ${[...STATUSES].join(", ")}`);
     else if (!STATUSES.has(status)) errors.push(`step ${s.id}: status "${s.fields.status}" is not one of ${[...STATUSES].join(", ")}`);
     s.status = status;
@@ -117,8 +154,13 @@ function main(argv) {
     return 0;
   }
   const file = parsed.positionals[0];
-  if (!file || parsed.positionals.length > 1 || !existsSync(file)) {
-    console.error(file ? `not found: ${file}\n${USAGE}` : USAGE);
+  if (!file || parsed.positionals.length > 1) {
+    console.error(USAGE);
+    return 2;
+  }
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) {
+    console.error(`${stat ? "not a file" : "not found"}: ${file}\n${USAGE}`);
     return 2;
   }
   const report = check(readFileSync(file, "utf8"));

@@ -34,7 +34,9 @@ Needs your decision:
 - <question only the owner can answer>
 ```
 
-Status is one of `todo`, `doing`, `done`, `stuck`. A stuck step says why on the next line.
+Status is one of `todo`, `doing`, `done`, `stuck`, with an optional short note in brackets (`done (merged)`). A stuck step says why on the next line. "Waits for" lists step numbers: `1, 2`, `1 and 2` or `steps 1 and 2`, or `none`.
+
+The plan starts at its `Plan:` line (when that line is in a fenced block, the plan ends with the block); numbered lines above it and in other fenced code blocks are not steps, so the plan can sit in a longer notes file.
 
 ## Reading what can start
 
