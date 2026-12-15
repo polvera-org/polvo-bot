@@ -89,72 +89,8 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-/* the switches and pickers sit under the row's text, lined up with it */
-.gh-repo__body {
-  display: grid;
-  gap: var(--polvo-space-3);
-  padding: 0 var(--polvo-space-4) var(--polvo-space-4)
-    calc(var(--polvo-space-4) + 36px + var(--polvo-space-3));
-  min-width: 0;
-}
-/* the repo's Advanced: where fixes land, the checks, who may answer, the daily limits */
-.gh-repo__advanced {
-  display: grid;
-  gap: var(--polvo-space-3);
-  min-width: 0;
-}
-.gh-repo__field {
-  max-width: 280px;
-  min-width: 0;
-}
-.gh-repo__field--wide {
-  max-width: 480px;
-}
-/* a field's hint with more than one sentence to say: what the mode does, then why others are greyed */
-.gh-fix-hint {
-  display: grid;
-  gap: var(--polvo-space-1);
-}
-.gh-fixset {
-  display: grid;
-  gap: var(--polvo-space-3);
-  max-width: 480px;
-  min-width: 0;
-}
-.gh-fixset__field {
-  display: grid;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-}
-.gh-fixset__chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--polvo-space-2);
-  font-size: var(--polvo-text-sm);
-}
 .gh-repo__others {
-  margin: 0;
-}
-.gh-limits {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 160px));
-  gap: var(--polvo-space-3);
-  align-items: start;
-  padding-top: var(--polvo-space-2);
-}
-.gh-limits > .set-actions {
-  grid-column: 1 / -1;
-}
-.gh-custom {
-  display: grid;
-  gap: var(--polvo-space-2);
-  min-width: 0;
-}
-.gh-custom__open {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
+  overflow-wrap: anywhere;
 }
 
 /* ---- recent activity ---- */
@@ -191,18 +127,8 @@
   padding-top: var(--polvo-space-2);
 }
 
-/* ---- a phone: one column, the body starts at the row's edge ---- */
+/* ---- a phone ---- */
 @media (max-width: 767px) {
-  .gh-repo__body {
-    padding: 0 var(--polvo-space-3) var(--polvo-space-4);
-  }
-  .gh-repo__field,
-  .gh-fixset {
-    max-width: none;
-  }
-  .gh-limits {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .gh-step {
     padding-inline-start: var(--polvo-space-5);
   }

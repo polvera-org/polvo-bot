@@ -50,7 +50,7 @@ sections instead of the agents, a split of list and page like a desktop app's se
 | `/settings/workspaces` ("Folders": the word "workspace" is never shown) | one sentence on what a folder is, then the list | Add a folder | per folder, one "Advanced · N changed": target branch, check command, "Open pull requests without asking" (switching it on asks first; while on, the folder's row says so outside the disclosure) |
 | `/settings/credentials` ("Keys & logins") | a reassurance line, then keys by what they are for; the optional extras (OpenRouter, web search) as one group with three numbered steps each | Add a key | a known kind opened from its row shows only the secret; its name, who may use it and where it may be sent sit under Advanced |
 | `/settings/budgets` ("Spending"; the address and the search word "budget" stay) | what was spent this month, as one calm bar, then the space's monthly limit as presets ($25, $50, $100, Other…) | a preset saves at once; Other… opens a sheet | the per-job and per-agent limits, under "Advanced · N changed" |
-| `/settings/github` (row under "Connections" while the plugin is on) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | per repo, one "Advanced · N changed": where fixes land, checks, who may answer, daily limits (counted against their defaults); while fixes land on any pull request's branch, the repo's row says so outside it; "Demo states" on the mock only |
+| `/settings/github` (no row in Settings since #622; reached from the GitHub plugin's guide and the links that name it) | the bot account and its token's state; before a token, a four-step setup guide and the paste field | none in the bar; each row acts on itself | nothing per repo: a repo row lists the automations that watch it and its Pause; "Demo states" on the mock only |
 | `/settings/notifications` | this device: on, off, blocked, or "Add Polvo to your Home Screen first" on an iPhone in Safari | Turn on notifications (the permission prompt opens only from this click) | the per-kind switches and the device list sit below; "Send a test" at the end of the list |
 | `/settings/advanced` ("Advanced") | a menu of what most people never change: Helpers and merging (`/settings/leads`), Network and safety checks (`/settings/security`), Spaces (`/settings/spaces`) | none (it is a menu) | "Delete this space" last, in flame (the same dialog as before); Helpers and merging says "N changed" |
 | `/settings/about` | the version, where polvo runs and what that means for safety; Version links to Updates | none | the no-isolation warning stays here in flame, one tap from the home |
@@ -114,13 +114,11 @@ Top to bottom: the connection, the repositories, recent activity, "Pause everyth
   token no longer works) and Disconnect (a plain ink confirm: nothing is deleted). The paste
   field, the disconnect and the reset dialogs are consent surfaces: no face anywhere on them.
 - **Repositories.** One row each, printed on the group: the Reviewer's face shows the last run's
-  state (sleeping while paused), the name with a lock for private, the last activity and today's
-  use against the limits (lime words when a limit is reached). Under it the two switches (Auto
-  fix stays off with the reason until Auto review is on and the bot can push), the program
-  picker (the kit's `Select`), and one Advanced holding where fixes land, the checks, who may
-  answer and the daily limits. A repo whose automation
-  was edited shows "Custom automation" with a link to it and Reset… (a flame-edged confirm: the
-  edits cannot be brought back) instead of the switches. A search box appears above 8 repos.
+  state (sleeping while paused), the name with a lock for private, the last activity (or "No
+  automation watches it" / "Paused") and today's use against the limits (lime words when a limit
+  is reached), the owner's automations that watch it as links, and Pause/Resume while one does.
+  Nothing on a row switches an automation on: connecting GitHub is a token and a repo list, and
+  installs nothing (#622). A search box appears above 8 repos.
 - **Recent activity.** The Reviewer's face per run, the state in words, the findings, plain-text
   PR title, links out. An escalated run says it waits for you and links to the automation run
   where the yes or no lives. "Show older" pages by cursor. It refreshes every 2 s while a run is
