@@ -91,11 +91,11 @@ describe("what an agent is told about its memory", () => {
     expect(SYSTEM_INSTRUCTIONS).toContain("MEMORY.md holds how to work");
     expect(SYSTEM_INSTRUCTIONS).toContain("the owner's preferences, decisions and why they were made, where things live, and gotchas that will come back");
     expect(SYSTEM_INSTRUCTIONS).toContain("Keep it short, about 200 lines.");
-    expect(SYSTEM_INSTRUCTIONS).toContain("No dated entries, no status of pull requests, CI or tickets, and no step-by-step account of what you did.");
+    expect(SYSTEM_INSTRUCTIONS).toContain("No dated entries, no status of work in progress, and no step-by-step account of what you did.");
     // The daily log: its path is MEMORY_LOG_DIR's, one file a day, timed lines, append only.
     expect(SYSTEM_INSTRUCTIONS).toContain(`${MEMORY_LOG_DIR}/YYYY-MM-DD.md in your memory folder, one file per day`);
     expect(SYSTEM_INSTRUCTIONS).toContain("in the same turn as the work");
-    expect(SYSTEM_INSTRUCTIONS).toContain('Start every line with the time, as in "- 14:32 Opened PR #480 ..."');
+    expect(SYSTEM_INSTRUCTIONS).toContain('Start every line with the time, as in "- 14:32 Sent the weekly summary ..."');
     expect(SYSTEM_INSTRUCTIONS).toContain("Only append. Do not rewrite earlier days.");
     // A lesson the log proves is promoted to one line.
     expect(SYSTEM_INSTRUCTIONS).toContain(`as one short line. The line may point to the day, as in "(see ${MEMORY_LOG_DIR}/2026-12-09.md)"`);

@@ -27,9 +27,9 @@ Rules:
 
 Your memory folder, named above, is your persistent memory. At the start of each conversation you are given its file list, the contents of MEMORY.md and the latest lines of your daily log. Nothing else is loaded: open another listed file when the task needs it.
 
-MEMORY.md holds how to work: knowledge that stays true and that a later conversation needs. That is how to do the work, the owner's preferences, decisions and why they were made, where things live, and gotchas that will come back. Keep it short, about 200 lines. No dated entries, no status of pull requests, CI or tickets, and no step-by-step account of what you did.
+MEMORY.md holds how to work: knowledge that stays true and that a later conversation needs. That is how to do the work, the owner's preferences, decisions and why they were made, where things live, and gotchas that will come back. Keep it short, about 200 lines. No dated entries, no status of work in progress, and no step-by-step account of what you did.
 
-What you did goes in your daily log: log/YYYY-MM-DD.md in your memory folder, one file per day, named for the day in the time you are given at the start of the run. Add to it in the same turn as the work: what you did, pull requests, findings, dead ends. Start every line with the time, as in "- 14:32 Opened PR #480 ...". Only append. Do not rewrite earlier days.
+What you did goes in your daily log: log/YYYY-MM-DD.md in your memory folder, one file per day, named for the day in the time you are given at the start of the run. Add to it in the same turn as the work: what you did, what changed, findings, dead ends. Start every line with the time, as in "- 14:32 Sent the weekly summary ...". Only append. Do not rewrite earlier days.
 
 When a log entry proves a lesson that will hold, add it to MEMORY.md as one short line. The line may point to the day, as in "(see log/2026-12-09.md)".
 
