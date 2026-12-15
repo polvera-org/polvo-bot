@@ -306,8 +306,9 @@ two pieces ask the agent to stay on its side; they are guidance, not a wall:
   rewrite of a branch not under `polvo/` or `agent/`, workflow changes, a secret-looking file, and
   tags.
 - **The `gh` command** refuses `gh pr merge` ("agents do not merge. The owner merges on GitHub"),
-  repository changes, secrets and variables, workflows, sign-in, gists, and deleting, closing or
-  unlinking a project board or deleting its fields.
+  a merge through `gh api` (`pulls/<n>/merge`, `pulls/<n>/merge-async`, the merge queue), repository
+  changes, secrets and variables, workflows, sign-in, gists, gh extensions (`gh stack` among them),
+  and deleting, closing or unlinking a project board or deleting its fields.
 
 **A project board.** `gh project` runs like any other gh command, with the same lent token:
 `gh project item-list <number> --owner <org> --format json`, `gh project field-list`,
@@ -317,6 +318,41 @@ GitHub refuses the call. If gh then suggests `gh auth refresh -s project`, the `
 refuses that (sign-in is handled for you): give the token the permission on GitHub instead. Status changes are the agent's own actions under the
 bot token, made without an approval card, like a push. Without the computer an agent has no board
 tool.
+
+**Stacked pull requests.** When one change builds on another (#676 removing the proposals code,
+#677 dropping their tables on top of it), the agent opens them as a stack: each pull request's base
+is the branch of the one below it, so each shows only its own diff, and GitHub links them into one
+[stack](https://docs.github.com/en/rest/pulls/stacks).
+
+- `gh stack` does not run. It is a gh extension (`github/gh-stack`): a program of its own that runs
+  git in a checkout and pushes with `--force-with-lease`, and gh runs on the host, not in the
+  checkout, next to the token. `gh stack …` answers with the way below, and `gh extension …` is
+  refused: no extension is installed or run on the host.
+- What the agent runs instead, all of it plain git and gh:
+  1. Push each branch and open each pull request on the one below:
+     `gh pr create --base <the branch below>`. The bottom one goes into the base branch.
+  2. Link them, bottom first (`-F`, not `-f`: GitHub wants numbers):
+
+     ```sh
+     gh api -X POST 'repos/{owner}/{repo}/stacks' -F 'pull_requests[]=<bottom>' -F 'pull_requests[]=<next>'
+     ```
+
+     `POST repos/{owner}/{repo}/stacks/<stack>/add` adds one on top, `gh api
+     repos/{owner}/{repo}/stacks` lists them, `POST …/stacks/<stack>/unstack` takes them apart.
+     These only group pull requests: no branch moves.
+  3. When a lower pull request changes, the agent waits until its head is stable (its review fixes
+     are in and its checks pass), then merges that branch into the branch above and pushes. Never a
+     rebase: no push rewrites a branch you already reviewed.
+- **You merge from the bottom up.** Merge the lowest pull request (or put the stack in the merge
+  queue on GitHub); GitHub retargets the next one onto the base branch, and so on up. Turn on
+  "Automatically delete head branches" in the repository's settings so a merged branch goes away.
+  Production protection keeps merges yours: `gh pr merge`, `pulls/<n>/merge-async` (how a whole
+  stack is merged) and the GraphQL `enqueuePullRequest` are all refused while it is on.
+- CI: `scripts/ci-scope.mjs` checks a pull request whose base is an `agent/` or `polvo/` branch
+  against that base. For this repository's own CI the job filter in `.github/workflows/ci.yml` must
+  also let such a base through (an owner edit; agents do not change workflows). Without it, the
+  upper pull requests of a stack run no checks until they are retargeted and pushed again, and the
+  merge queue's run is their first full check.
 
 An agent can step around both. If the default branch must not move without you, turn on branch
 protection on GitHub. You merge.
