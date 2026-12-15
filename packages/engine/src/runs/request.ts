@@ -21,6 +21,7 @@ import type { Agent, Message, Session } from "@polvo/db";
 import {
   attachmentPromptLine,
   MEMORY_INDEX_FILE,
+  memoryLogDate,
   SHARED_INDEX_FILE,
   SHARED_INDEX_MAX_BYTES,
   SHARED_INDEX_MAX_LINES,
@@ -159,7 +160,8 @@ export function createRequestOps(
   /**
    * The memory a harness conversation starts with (agent memory design 2.3, 2.4, 3.1): the agent's
    * folder and the space's shared `_shared/`, each listed (`listMemory`) and with the head of its
-   * index file (`MEMORY.md`, `INDEX.md`), read as the run user and redacted. Read for the first run
+   * index file (`MEMORY.md`, `INDEX.md`), read as the run user and redacted; for the agent's folder,
+   * its daily log files counted apart and the log's last lines (`readMemoryLog`, #679). Read for the first run
    * of a conversation, and for the first after the harness compacted it by itself (the snapshot may
    * be summarised away, and the compaction rewrote the cached prefix anyway). Never for an
    * untrusted run (no memory folder) or a short ask. A read or a listing that fails is logged and
@@ -213,7 +215,7 @@ export function createRequestOps(
      * file first, then the most recently changed, chosen from all the walk found, the first
      * `MEMORY_FILES_LISTED` names redacted. Null when the listing failed.
      */
-    const list = async (dir: string, first: string, failed: string) => {
+    const list = async (dir: string, first: string, failed: string, daily = false) => {
       try {
         const got = await workspaces.listMemory({
           dir,
@@ -221,22 +223,37 @@ export function createRequestOps(
           maxFiles: MEMORY_FILES_LISTED,
           order: "newest",
           first,
+          // The daily log is one line, not a list that pushes every other file out.
+          ...(daily ? { aside: (f: string) => memoryLogDate(f) !== null } : {}),
         });
+        const days = (got.aside ?? []).map((f) => memoryLogDate(f.path)!).sort();
         return {
           files: got.files.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes, modifiedAt: f.modifiedAt })),
           more: Math.max(0, got.totalFiles - got.files.length),
           partial: got.partial,
+          dailyLogs: days.length ? { count: days.length, first: days[0]!, last: days.at(-1)! } : null,
         };
       } catch (err) {
         warn(err, failed);
-        return { files: null, more: 0, partial: false };
+        return { files: null, more: 0, partial: false, dailyLogs: null };
+      }
+    };
+    /** The daily log's last lines, redacted; empty when there are none or the read failed. */
+    const logTail = async (dir: string) => {
+      try {
+        const got = await workspaces.readMemoryLog({ dir, runAs: p.runAs });
+        return got.map((l) => ({ date: l.date, text: redactor.redact(l.text) }));
+      } catch (err) {
+        warn(err, "could not read the agent's daily log; the run starts without it");
+        return [];
       }
     };
     const memoryDir = p.memoryDir;
     const knowledgeDir = p.knowledgeDir;
-    const [index, files, sharedIndex, sharedFiles] = await Promise.all([
+    const [index, files, tail, sharedIndex, sharedFiles] = await Promise.all([
       read(memoryDir, null, "could not read the agent's MEMORY.md; the run starts without it"),
-      list(memoryDir, MEMORY_INDEX_FILE, "could not list the agent's memory folder; the run starts without the list"),
+      list(memoryDir, MEMORY_INDEX_FILE, "could not list the agent's memory folder; the run starts without the list", true),
+      logTail(memoryDir),
       knowledgeDir
         ? read(
             knowledgeDir,
@@ -253,7 +270,7 @@ export function createRequestOps(
         : null,
     ]);
     return {
-      memory: { dir: memoryDir, index, ...files },
+      memory: { dir: memoryDir, index, ...files, logTail: tail },
       knowledge: knowledgeDir && sharedFiles ? { dir: knowledgeDir, index: sharedIndex, ...sharedFiles } : null,
     };
   }
