@@ -176,6 +176,7 @@ describe("skills", () => {
     // skill works without a shell.
     expect((plan.files ?? []).map((f) => f.path).filter((p) => !p.endsWith(".md"))).toEqual(["scripts/check-plan.mjs"]);
     expect(plan.body).toMatch(/node scripts\/check-plan\.mjs <plan-file>/);
+    expect(plan.body).toMatch(/check it with `scripts\/check-plan\.mjs` when you can run commands/);
     const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
     expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
     expect(plan.body).toMatch(/\*\*Pause first\*\* if [^\n]*pushes, merges or deploys/);
