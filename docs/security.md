@@ -609,11 +609,13 @@ computer" group ([deploy/workspace/README.md](../deploy/workspace/README.md#chec
   turns it off (Settings, Security). The broker reads it on each push and each `gh` command. On:
   a push to `main`, `master`, `dev`, `develop`, `development`, each folder's base branch, or a
   name in the host's `POLVO_PROTECTED_BRANCHES`, and `gh pr merge` are refused with a reason. So
-  is a `gh api` write that merges or lands on one of those branches: a pull request merge,
-  `merges`, `merge-upstream`, a `contents` write (one naming no branch counts as the default), a
-  ref write, and the GraphQL mutations that merge or write a branch. Off: the same action is sent
+  is a `gh api` write that merges or lands on one of those branches: a pull request merge
+  (`pulls/<n>/merge`, or `merge-async`, how a stack is merged), `merges`, `merge-upstream`, a `contents` write (one naming no branch counts as the default), a
+  ref write, and the GraphQL mutations that merge, queue a merge (`enqueuePullRequest`) or write
+  a branch. Off: the same action is sent
   when the key and GitHub allow it. Tags, deletes of a branch polvo did not make, repository
-  admin, secrets, variables, workflows and `gh auth token` stay refused in both positions. A
+  admin, secrets, variables, workflows, gh extensions (`gh stack` among them: a program of its own
+  would run next to the token) and `gh auth token` stay refused in both positions. A
   child started for one pull request may push, or write through `gh api`, only that branch and
   its own, and does not merge, in both positions.
 - **Logged:** each use as a log line (run, host, repository), and the first of each host and

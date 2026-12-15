@@ -508,6 +508,8 @@ export function createRequestOps(
         maxCostMicrousd: harnessCostCap(x.billing ?? { mode: "metered" }, x.capMicrousd),
       },
       priorCostMicrousd: x.priorCostMicrousd,
+      // The agent's own compaction target (#644); without one the harness uses the model's.
+      ...(a.agent.compactAtPct !== null ? { compactAtPct: a.agent.compactAtPct } : {}),
       runAs: rt.runAs,
     };
     // W12: prlimit caps on every run with a run user (design 9.1), autonomous or not.

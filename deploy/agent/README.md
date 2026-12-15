@@ -25,6 +25,7 @@ Design: `docs/plans/agent-computer.design.md`, sections 3, 4 and 6.
 - Do not delete, close or unlink project boards, or delete their fields. Reading items, adding them and setting their fields work.
 - Do not read or set secrets or variables, and do not change or start workflows. `gh run view` and `gh run list` work.
 - Sign-in is handled for you: no `gh auth login`, no `gh auth token`. Run the gh command you need.
+- Pull requests that build on each other: stack them. `gh stack` is a gh extension and does not run here (no extension does). Open each with `gh pr create --base <the branch below>`, then link them from the bottom up: `gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=<number>'` (once per pull request). When a lower branch changes, merge it into the branches above once its head is stable; never rebase a pushed branch. They merge from the bottom up.
 - gh runs on the host, not in your checkout. It does not clone, check out or download (`gh repo clone`, `gh pr checkout`, `gh run download`) and does not create or change releases: use git in your checkout. `--body-file <file>` works: the file is read here and sent as text.
 - The GitHub token stays on the host. Your env has a broker token, which is not the GitHub token.
 - A repository's own hooks (`.husky/` and the like) do not run here.

@@ -6,6 +6,7 @@ import { freshInstall, routes as auth } from "./auth";
 import { routes as automations } from "./automations";
 import { routes as calls } from "./calls";
 import { routes as chat } from "./chat";
+import { routes as folderBrowse } from "./folderBrowse";
 import { routes as folderDisk } from "./folderDisk";
 import { routes as folders } from "./folders";
 import { routes as github } from "./github";
@@ -47,6 +48,7 @@ export const allRoutes: MockRoute[] = [
   ...team,
   ...automations,
   ...folders,
+  ...folderBrowse,
   ...folderDisk,
   ...spaceFiles,
   ...plugins,

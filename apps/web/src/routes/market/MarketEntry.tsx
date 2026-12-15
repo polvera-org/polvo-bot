@@ -9,13 +9,13 @@ import { agentSeed } from "../../lib/agents";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { AddedMoment } from "./AddedMoment";
 import { Facts } from "./Facts";
-import { idFromSplat, KIND_ONE, blockedBy } from "./lib";
+import { blockedBy, catalogPath, idFromSplat, KIND_ONE } from "./lib";
 import { RemoveRow, StatePanel } from "./Lifecycle";
 import { AddsPromise } from "./AddsPromise";
 import { momentFor, useAddEntry, type Moment } from "./useAdd";
 import "./market.css";
 
-/** Route `/market/*`: one listing, before you add it (and after). The id is a bundle key, so it is a splat. */
+/** Route `/plugins/catalog/*`: one listing, before you add it (and after). The id is a bundle key, so it is a splat. */
 export function MarketEntry() {
   const params = useParams();
   const id = idFromSplat(params["*"]);
@@ -28,19 +28,21 @@ export function MarketEntry() {
 
   if (detail.isPending) {
     return (
-      <PageScaffold title="Marketplace" back="/market">
+      <PageScaffold title="Marketplace" back={catalogPath()}>
         <SkeletonList label="Loading the listing" />
       </PageScaffold>
     );
   }
   if (detail.isError || !detail.data) {
     return (
-      <PageScaffold title="Marketplace" back="/market">
+      <PageScaffold title="Marketplace" back={catalogPath()}>
         <EmptyState
           icon={<Icon icon={StorefrontIcon} size={40} weight="regular" />}
           title="That isn't on the shelf"
           description="It may have been renamed, or the link is old."
-          action={<Button onClick={() => void navigate("/market")}>Back to the marketplace</Button>}
+          action={
+            <Button onClick={() => void navigate(catalogPath())}>Back to the marketplace</Button>
+          }
         />
       </PageScaffold>
     );
@@ -70,7 +72,7 @@ export function MarketEntry() {
   return (
     <PageScaffold
       title={entry.name}
-      back="/market"
+      back={catalogPath(entry.kind)}
       subtitle={`Ready-made ${KIND_ONE[entry.kind]}`}
       footer={
         entry.installed ? undefined : (

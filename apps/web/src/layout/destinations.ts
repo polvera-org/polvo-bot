@@ -11,7 +11,6 @@ import { ShieldCheckIcon } from "@phosphor-icons/react/dist/csr/ShieldCheck";
 import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { SquaresFourIcon } from "@phosphor-icons/react/dist/csr/SquaresFour";
-import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
 import { TreeStructureIcon } from "@phosphor-icons/react/dist/csr/TreeStructure";
 import { UserCircleIcon } from "@phosphor-icons/react/dist/csr/UserCircle";
 import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
@@ -152,17 +151,10 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
       {
         to: "/plugins",
         label: "Plugins",
-        gloss: "Extra abilities: Slack, GitHub, voice calls",
+        gloss: "Extra abilities, and ready-made agents, skills and routines",
         icon: house(PuzzlePieceIcon),
-        keywords: "plugin harness channel slack extension add-ons",
-        scope: "space",
-      },
-      {
-        to: "/market",
-        label: "Marketplace",
-        gloss: "Ready-made agents, skills and routines to add",
-        icon: house(StorefrontIcon),
-        keywords: "market store install catalog",
+        keywords:
+          "plugin harness channel slack extension add-ons market marketplace store install catalog ready-made",
         scope: "space",
       },
     ],

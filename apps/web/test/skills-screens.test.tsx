@@ -28,7 +28,7 @@ describe("skills list", () => {
     expect(within(row).getByRole("img", { name: /Used by .*Lesson Writer/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Looking for a ready-made one/ })).toHaveAttribute(
       "href",
-      "/market",
+      "/plugins?show=skills",
     );
     expect(screen.getByRole("button", { name: "New skill" })).toBeInTheDocument();
     // few skills: no search box on the page (the settings sidebar beside it has its own)

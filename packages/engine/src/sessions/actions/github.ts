@@ -21,9 +21,15 @@ export function isGithubUrl(url: string, gitBase?: string | null): boolean {
   }
 }
 
-/** "owner/repo" of a GitHub clone URL, for messages. */
-const repoNameOf = (url: string): string =>
-  url.replace(/^[a-z]+:\/\/[^/]+\//i, "").replace(/\.git$/, "") || url;
+/** "owner/repo" of a GitHub clone URL (or of the configured fake's), for messages. */
+function repoNameOf(url: string, gitBase?: string | null): string {
+  const base = gitBase?.replace(/\/+$/, "");
+  const rest =
+    base && url.startsWith(`${base}/`)
+      ? url.slice(base.length + 1)
+      : url.replace(/^[a-z]+:\/\/[^/]+\//i, "");
+  return rest.replace(/\/+$/, "").replace(/\.git$/, "") || url;
+}
 
 /**
  * A clone that GitHub refused, in the owner's words: what to do, not git's output. Anything
@@ -39,8 +45,8 @@ export function cloneProblem(
   const refused =
     /authentication|could not read username|not found|403|401|terminal prompts disabled|repository .* does not exist/i;
   if (!refused.test(detail)) return detail;
-  const repo = repoNameOf(url);
+  const repo = repoNameOf(url, gitBase);
   return workspace.cloneCredentialId
     ? `Your GitHub token can't read ${repo}. In GitHub, give the token access to this repository (Contents: read and write), then try again.`
-    : `polvo can't read ${repo}. If it is private, connect GitHub first (Plugins → GitHub), then add the folder again.`;
+    : `polvo can't read ${repo}: it is private or does not exist. To copy a private repository, connect GitHub first (Settings › GitHub), then add the folder again.`;
 }

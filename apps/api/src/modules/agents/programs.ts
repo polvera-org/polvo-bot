@@ -2,8 +2,8 @@
 // files of the agents module read them.
 import { harnessAutonomyRefusal, ownLoginWarning } from "@polvo/engine";
 import { guard } from "@polvo/kernel";
-import type { SpaceRef } from "@polvo/kernel";
-import type { AgentProgramOption } from "@polvo/shared";
+import type { HarnessModel, SpaceRef } from "@polvo/kernel";
+import { COMPACT_AT_PCT_MAX, COMPACT_AT_PCT_MIN, type AgentProgramOption } from "@polvo/shared";
 
 import type { ApiDeps } from "../../deps.js";
 
@@ -27,6 +27,23 @@ export function recheckDue(key: string, status: string, now = Date.now()): boole
   if (last !== undefined && now - last < RECHECK_FAILED_MS) return false;
   recheckedAt.set(key, now);
   return true;
+}
+
+/**
+ * A harness model as the editor gets it: its window and compaction target (#644) only when the
+ * shared schema can carry them, so one odd figure never fails the whole response.
+ */
+function modelOption(x: HarnessModel): AgentProgramOption["models"][number] {
+  const window = x.contextWindowTokens;
+  const target = x.compactAtPct;
+  return {
+    id: x.id,
+    name: x.name,
+    ...(window !== undefined && Number.isInteger(window) && window > 0 ? { contextWindowTokens: window } : {}),
+    ...(target !== undefined && Number.isInteger(target) && target >= COMPACT_AT_PCT_MIN && target <= COMPACT_AT_PCT_MAX
+      ? { compactAtPct: target }
+      : {}),
+  };
 }
 
 /**
@@ -64,10 +81,10 @@ export async function programOptions(deps: ApiDeps, space: SpaceRef): Promise<Ag
       }
     }
     for (const { value: h, pluginId } of mine) {
-      let models: { id: string; name: string }[] = [];
+      let models: AgentProgramOption["models"] = [];
       try {
         // Plugin code: bounded, so a hung model list cannot hang the agent form (H-02).
-        models = (await guard(pluginId, "harness.models", () => h.models())).map((x) => ({ id: x.id, name: x.name }));
+        models = (await guard(pluginId, "harness.models", () => h.models())).map(modelOption);
       } catch (err) {
         deps.kernel.failures.report(space.id, pluginId, "harness.models", err);
         models = [];

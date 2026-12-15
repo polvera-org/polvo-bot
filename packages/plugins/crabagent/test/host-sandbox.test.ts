@@ -34,6 +34,7 @@ import {
   crabagentSkillsRoot,
   type CrabagentProfileOptions,
 } from "../src/profile.js";
+import { CRABAGENT_DEFAULT_COMPACT_AT } from "../src/models.js";
 import { API_KEY, BASH_CALL, harness, options, permissionFor, permissions, say } from "./support.js";
 
 const made: RunRequest[] = [];
@@ -215,6 +216,8 @@ describe("the polvo backend (crabagent acp --host-sandbox in polvo's isolation)"
       SANDCRAB_HOME: join(req.runDir, CRABAGENT_STATE_DIR),
       // With `--host-sandbox` too: only `isolation` is refused as a startup feature, not `skills`.
       SANDCRAB_AGENT_HOST_OWNED: "skills",
+      // crabagent's own default, passed so the target polvo shows is the one crabagent uses (#644).
+      SANDCRAB_AGENT_COMPACT_AT: String(CRABAGENT_DEFAULT_COMPACT_AT),
     });
   });
 

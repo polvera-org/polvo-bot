@@ -172,6 +172,7 @@ export function agentDto(
     characterStyle: a.characterStyle,
     characterLook: a.characterLook,
     voiceId: a.voiceId,
+    compactAtPct: a.compactAtPct,
     isBundled: bundled,
     bundledVersion: a.sourceVersion,
     updateAvailable: bundled && !isEdited && source.updateAvailable,

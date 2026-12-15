@@ -63,3 +63,8 @@ browser. It needs the workspace packages built first
 (install it without root with `bash deploy/agent/install-browser.sh`). The PNGs land in
 `apps/web/test/screenshots/` (gitignored), named `<route>-<theme>-<w>x<h>.png`;
 `pnpm web:screenshot --help` lists the options.
+
+The mock's automation fixtures (the editor catalog, the bundled automations and the validation
+goldens) are generated from the real packages: after a change to a bundled automation or a step,
+run `pnpm web:fixtures` from the repository root. `test/automation-fixtures.test.ts` fails until the
+committed files match.

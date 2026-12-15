@@ -365,6 +365,13 @@
       "when": 1795485089246,
       "tag": "0051_drop_pr_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1795485090246,
+      "tag": "0052_agent_compact_at",
+      "breakpoints": true
     }
   ]
 }

@@ -26,13 +26,24 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 
 | Component         | Element    | Extra props                                                |
 | ----------------- | ---------- | ---------------------------------------------------------- |
-| `Table`           | `<table>`  | -                                                          |
+| `Table`           | `<table>`  | `layout?: "stack" \| "scroll"` (default `"stack"`)          |
 | `TableHead`       | `<thead>`  | -                                                          |
 | `TableBody`       | `<tbody>`  | -                                                          |
 | `TableRow`        | `<tr>`     | `selected?: boolean` → `aria-selected` + `data-selected`   |
 | `TableHeaderCell` | `<th>`     | `scope` (default `"col"`)                                  |
 | `TableCell`       | `<td>`     | `label?: string` → `data-label`, shown before the value when rows stack (< 640px) |
 | `TableEmpty`      | `<tr>`     | `colSpan?: number`; renders one centered, muted `<td>`     |
+
+### `layout`
+
+- `"stack"` (default): under 640px each row becomes a block and every cell shows its `label`
+  before the value. For app tables whose columns have a name. Give every `TableCell` a `label`.
+- `"scroll"`: the table stays a table at every width and the themed scroller scrolls it
+  sideways when it is wider than its container. For tables whose columns have no single label
+  (Markdown output, wide data). Adds `.polvo-table--scroll` and `.polvo-table__scroll--scroll`.
+
+Either way the scroller is `max-width: 100%; overflow-x: auto`, so a wide table never widens
+the page.
 
 ## Examples
 
@@ -69,8 +80,9 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 ```
 
 Real tabular data only; record lists use `ListRow`. No outer frame, transparent sentence-case header,
-12px cell padding, row hover overlay, tabular numbers. Under 640px each row stacks; give every
-`TableCell` a `label` so values keep their column name.
+12px cell padding, row hover overlay, tabular numbers. Under 640px each row stacks (unless
+`layout="scroll"`); give every `TableCell` a `label` so values keep their column name. Cells keep
+a minimum width and wrap at spaces, so a column with an empty header stays readable.
 
 ## Do / Don't
 
@@ -85,8 +97,10 @@ Tokens: `--polvo-border`, `--polvo-numeric`, `--polvo-text`, `--polvo-text-muted
 
 | Class                          | Meaning              |
 | ------------------------------ | -------------------- |
-| `.polvo-table__scroll`           | `.polvo-scroll` wrapper|
+| `.polvo-table__scroll`           | `.polvo-scroll` wrapper, `max-width: 100%`, `overflow-x: auto` |
+| `.polvo-table__scroll--scroll`   | `layout="scroll"`: no card stacking under 640px |
 | `.polvo-table`                   | `<table>`            |
+| `.polvo-table--scroll`           | `layout="scroll"`: top-aligned cells |
 | `.polvo-table__head` / `__body`  | sections             |
 | `.polvo-table__row`              | `<tr>`               |
 | `.polvo-table__row--selected`    | selected row         |

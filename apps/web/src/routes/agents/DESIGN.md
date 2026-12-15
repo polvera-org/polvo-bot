@@ -31,7 +31,7 @@ Two groups, because they behave differently:
   row, so this is where an owner finds them. The group heading says so in one line.
 
 Adding is obvious twice: the primary action (_New agent_ → `/agents/new`) and, below the grid,
-a quiet row _Add a ready-made agent_ → `/market`. The empty state (a space with no agents) offers
+a quiet row _Add a ready-made agent_ → the marketplace on the Plugins page (`/plugins?show=agents`). The empty state (a space with no agents) offers
 both as buttons.
 
 **Delight:** the octopuses wear their real state; only the ones with something to report move

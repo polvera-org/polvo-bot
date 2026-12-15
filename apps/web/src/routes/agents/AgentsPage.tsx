@@ -10,6 +10,7 @@ import { LinkRow } from "../../components/LinkRow";
 import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
 import { agentSeed } from "../../lib/agents";
+import { catalogPath } from "../market/lib";
 import { PRESENCE_TONE, presenceOf } from "./profileText";
 import "./agents.css";
 
@@ -39,7 +40,9 @@ export function AgentsPage() {
               <Button variant="primary" onClick={() => void navigate("/agents/new")}>
                 New agent
               </Button>{" "}
-              <Button onClick={() => void navigate("/market")}>Add a ready-made agent</Button>
+              <Button onClick={() => void navigate(catalogPath("agent"))}>
+                Add a ready-made agent
+              </Button>
             </>
           ),
         }}
@@ -80,7 +83,7 @@ export function AgentsPage() {
               ) : null}
               <RowGroup>
                 <LinkRow
-                  to="/market"
+                  to={catalogPath("agent")}
                   icon={<Icon icon={StorefrontIcon} />}
                   label="Add a ready-made agent"
                   description="Browse agents others made, and add one in a tap"

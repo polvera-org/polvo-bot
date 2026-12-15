@@ -37,7 +37,8 @@ describe("places", () => {
     expect(placeOf("/pages/home")).toBeNull();
     for (const p of ["/settings", "/settings/budgets", "/agents", "/agents/a/edit", "/skills"])
       expect(placeOf(p)).toBe("settings");
-    for (const p of ["/team", "/plugins/x", "/market"]) expect(placeOf(p)).toBe("settings");
+    for (const p of ["/team", "/plugins/x", "/plugins/catalog/core/juno"])
+      expect(placeOf(p)).toBe("settings");
     // GitHub is a place of its own (#625); its plugin page stays in Settings.
     expect(placeOf("/github")).toBe("github");
     expect(placeOf("/plugins/github")).toBe("settings");

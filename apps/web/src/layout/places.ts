@@ -132,15 +132,16 @@ const AREAS: Record<string, CallScreenArea> = {
   github: "github",
   skills: "skills",
   plugins: "plugins",
-  market: "market",
   settings: "settings",
 };
 
 /** The area a path belongs to, for a live call's screen report. */
 export function areaOf(pathname: string): CallScreenArea {
-  const [, first = "", , third] = clean(pathname).split("/");
+  const [, first = "", second, third] = clean(pathname).split("/");
   // An agent's Calls list lives with the call screens (`routes/call/`).
   if (first === "chats" && third === "calls") return "call";
+  // A marketplace listing lives under the Plugins page (`/plugins/catalog/*`).
+  if (first === "plugins" && second === "catalog") return "market";
   return AREAS[first] ?? "other";
 }
 

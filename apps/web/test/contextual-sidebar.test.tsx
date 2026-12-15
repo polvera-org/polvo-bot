@@ -31,7 +31,8 @@ describe("contextual sidebar: which one a place shows", () => {
   it("Settings and the screens tucked into it have their own; every other place keeps the agents", () => {
     for (const p of ["/settings", "/settings/general", "/agents", "/agents/a/edit", "/skills"])
       expect(sidebarOf(p)?.label).toBe("Settings");
-    for (const p of ["/team", "/plugins/github", "/market"]) expect(sidebarOf(p)?.label).toBe("Settings");
+    for (const p of ["/team", "/plugins/github", "/plugins/catalog/core/juno"])
+      expect(sidebarOf(p)?.label).toBe("Settings");
     for (const p of ["/", "/chat/t1", "/office", "/review", "/automations/x", "/pages/home", "/nope"])
       expect(sidebarOf(p)).toBeNull();
   });

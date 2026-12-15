@@ -79,6 +79,10 @@ export const avatarSeedInput = z
 /** Longest system prompt (`agents.instructions`). */
 export const AGENT_INSTRUCTIONS_MAX = 50_000;
 
+/** An agent's compaction target (#644), in whole percent of the model's context window. */
+export const COMPACT_AT_PCT_MIN = 1;
+export const COMPACT_AT_PCT_MAX = 100;
+
 // Field schemas carry no defaults: zod applies defaults inside `.partial()` too, which
 // would make a PATCH silently reset omitted fields. Defaults live on the create schemas.
 const agentFields = {
@@ -139,6 +143,11 @@ const agentFields = {
   characterLook: z.record(z.string(), z.unknown()).nullable(),
   /** Voice id for calls. Null: the voice plugin's default voice. */
   voiceId: z.string().trim().min(1).max(100).nullable(),
+  /**
+   * When the agent's harness compacts the conversation (#644): a whole percent of the model's
+   * context window, 1 to 100. Null: the model's default. A harness that takes no target ignores it.
+   */
+  compactAtPct: z.number().int().min(COMPACT_AT_PCT_MIN).max(COMPACT_AT_PCT_MAX).nullable(),
 };
 
 export const agentInputSchema = z.object({
@@ -166,6 +175,7 @@ export const agentInputSchema = z.object({
   characterStyle: agentFields.characterStyle.default(null),
   characterLook: agentFields.characterLook.default(null),
   voiceId: agentFields.voiceId.default(null),
+  compactAtPct: agentFields.compactAtPct.default(null),
 });
 export type AgentInput = z.infer<typeof agentInputSchema>;
 /** What a client sends on create (before server defaults). */
@@ -210,6 +220,8 @@ export const agentSchema = z.object({
   characterStyle: z.string().nullable().optional(),
   characterLook: z.record(z.string(), z.unknown()).nullable().optional(),
   voiceId: z.string().nullable().optional(),
+  /** Optional so rows built before it type-check; the API always sends it. */
+  compactAtPct: z.number().int().nullable().optional(),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
   /** Bundled copy is unedited and a newer bundled version exists. */
@@ -285,7 +297,19 @@ export const agentProgramOption = z.object({
   ready: z.boolean(),
   /** Why it is not ready, in plain words. Null when ready. */
   reason: z.string().nullable(),
-  models: z.array(z.object({ id: z.string(), name: z.string() })),
+  /**
+   * `contextWindowTokens`: the model's context window, when the harness says. `compactAtPct`: the
+   * model's own compaction target (#644), only from a harness that takes one, so the editor shows
+   * what an agent with no target of its own gets.
+   */
+  models: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      contextWindowTokens: z.number().int().positive().optional(),
+      compactAtPct: z.number().int().min(COMPACT_AT_PCT_MIN).max(COMPACT_AT_PCT_MAX).optional(),
+    }),
+  ),
   /** It can be given more than one folder (Claude `--add-dir`). False or absent: the default only. */
   manyFolders: z.boolean().optional(),
   /** Can work without asking. False or absent: its runs always ask. */

@@ -1,5 +1,8 @@
 # Plugins: `/plugins` and `/plugins/:pluginId`
 
+The Plugins page is also where the marketplace lives (#624): its catalog of ready-made agents, skills and routines
+is the section under Installed. Its design is in `../market/DESIGN.md`.
+
 ## Who, and what for
 
 The owner, once or twice a month: "what can my agents do here, is it working, and what does it want from me?" A
@@ -26,7 +29,7 @@ up (open it, or switch it).
 
 ## The list
 
-One section, "Installed", of one card per plugin the server returns (nothing "coming soon"). A card is an outlined
+First a section, "Installed" (a full `h2`, a peer of the Marketplace section under it), of one card per plugin the server returns (nothing "coming soon"). A card is an outlined
 surface with a hairline, never a card inside a card. On its first line: the icon (28 px, regular weight, in a 40 px
 column, no tile), the name, then at the end the two things you can do with it: a gear that opens the plugin's page
 (`/plugins/:pluginId`) and a switch that turns it on or off for this space. Under them, one line: the mark (Working,
@@ -35,9 +38,9 @@ is installed but not signed in."). The mark starts the line so the words keep th
 
 Order: a plugin that needs attention first, then the ones that are on, then the rest. A banner on top says so when
 one needs attention. A switched-off card's icon and name go muted. No version numbers. One column on a phone; as
-many as fit (at least 20rem each) on a wider screen. The marketplace stays a link row under the cards, with a line
-saying that plugins give abilities and ready-made agents, skills and routines live there (until #646 brings the
-catalog here).
+many as fit (at least 20rem each) on a wider screen. Under the cards comes the second section, **Marketplace**: the
+catalog of ready-made agents, skills and routines (`Catalog` from `../market/`, see its DESIGN). There is no other
+way in to it: Settings has one row, _Plugins_, for both.
 
 The switch does the same as the page's, with the same consequences: off asks first when agents or automations rely
 on it, otherwise it happens at once with Undo; on says what it brought. It sends only `{ enabled }`: settings and
@@ -52,7 +55,7 @@ an address, not an action.
    PLG-3). Nothing relied on: it happens at once, with Undo. Switching on says what was added.
 3. **What it adds**: "Your agents can:" plus plain bullets; then what it brought (a program, a place to talk, tools,
    steps for automations, ready-made agents/skills/automations). Ready-made rows link to the thing in the space, or
-   to its marketplace page when not added yet; an agent is drawn in its own look.
+   to its marketplace listing (`/plugins/catalog/*`) when not added yet; an agent is drawn in its own look.
 4. **Is it working?**: one status line with a round mark and the reason, the fix under it (commands in backticks
    render as code), what was checked (installed, version, signed in; or each key) as facts ruled by hairlines,
    "Check again", and the plugin's own test labelled "Try it". The mark speaks the grammar of an agent's state

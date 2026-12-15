@@ -91,6 +91,9 @@ describe("settings: plain helpers", () => {
     expect(whereFrom(ws)).toBe("Copied from git.example.com/cobu/shop-site");
     expect(usedBy(ws, [])).toBe("No agent starts here yet");
     expect(suggestName("https://git.example.com/cobu/shop-site.git")).toBe("shop-site");
+    expect(suggestName("https://github.com/octocat/Hello-World")).toBe("hello-world");
+    expect(suggestName("git@github.com:octocat/Hello-World.git")).toBe("hello-world");
+    expect(suggestName("git@git.example.com:shop.git")).toBe("shop");
     expect(suggestName("~/work/My Project/")).toBe("my-project");
   });
 
@@ -594,6 +597,26 @@ describe("folders (the engineers' workspaces)", () => {
     await user.type(within(dialog).getByLabelText("Name"), "Notes");
     await user.click(within(dialog).getByRole("button", { name: "Add folder" }));
     expect(await screen.findByText("Notes")).toBeInTheDocument();
+  });
+
+  it("picks a folder I have with the folder picker, the same sheet as the Folders tab", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/workspaces", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add a folder" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("radio", { name: "A folder I have" }));
+    expect(dialog.getByText("These are the folders on the computer running polvo.")).toBeInTheDocument();
+    await user.click(
+      within(await dialog.findByRole("region", { name: "Folders in /home/you" })).getByRole("button", { name: "work" }),
+    );
+    await user.click(
+      within(await dialog.findByRole("region", { name: "Folders in /home/you/work" })).getByRole("button", { name: "website" }),
+    );
+    await dialog.findByRole("region", { name: "Folders in /home/you/work/website" });
+    await user.click(dialog.getByRole("button", { name: "Use this folder" }));
+    expect(dialog.getByLabelText("Name")).toHaveValue("website");
+    await user.click(dialog.getByRole("button", { name: "Add folder" }));
+    expect(await screen.findByText("A folder on this computer: /home/you/work/website")).toBeInTheDocument();
   });
 
   it("asks before removing and says what happens to the agents", async () => {

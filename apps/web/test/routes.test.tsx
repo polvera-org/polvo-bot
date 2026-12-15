@@ -65,8 +65,7 @@ describe("route smoke tests (mock transport)", () => {
   it("team", () => expectView("/team", "Who can ask whom"));
   it("plugins", () => expectView("/plugins", "Plugins"));
   it("plugin", () => expectView("/plugins/claude"));
-  it("marketplace", () => expectView("/market", "Marketplace"));
-  it("marketplace listing", () => expectView("/market/some-entry"));
+  it("marketplace listing", () => expectView("/plugins/catalog/some-entry"));
 
   // ui-automations, ui-automation-editor
   it("automations", () => expectView("/automations", "Automations"));

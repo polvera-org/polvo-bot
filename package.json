@@ -17,6 +17,7 @@
     "dev:stack:reset": "node scripts/dev-stack.mjs reset",
     "dev:api": "node --env-file=apps/api/.env apps/api/dist/main.js",
     "web:screenshot": "node scripts/web-screenshot.mjs",
+    "web:fixtures": "turbo run build --filter=@polvo/kernel --filter=@polvo/automations --filter=@polvo/bundles --filter=@polvo/plugin-research --filter=@polvo/plugin-slack && node apps/web/test/automations-gen/catalog.mjs .",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --continue",

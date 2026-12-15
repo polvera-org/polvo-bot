@@ -142,6 +142,7 @@ export const routes = [
         characterStyle: null,
         characterLook: null,
         voiceId: null,
+        compactAtPct: null,
         isBundled: false,
         bundledVersion: null,
         createdByKind: "user",
