@@ -28,8 +28,8 @@ every installed agent starts with it off. On a database made before this round t
 for every agent, including the main one: turn it on by hand.
 
 The lead's tools are offered only in a lead's own chat: a run at depth 0, in an agent chat that is
-not a child, of an agent with Can lead on. A child, a `delegate` helper and a routine run in its
-own conversation never see them, and every call checks this again (refusal `not_lead`). A routine
+not a child, of an agent with Can lead on. A child and a routine run in its own conversation
+never see them, and every call checks this again (refusal `not_lead`). A routine
 step `core.prompt_agent` with `thread: "agent"` (or `thread: "chat"`, a chat with the agent the
 owner picked) is different: its run lands in the agent's own chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
@@ -139,7 +139,7 @@ to merge it again when it reports.
 ## Hiring an agent
 
 A lead can propose a new agent for its team with `propose_hire` (#177): when the owner asks for
-one, or when work needs a kind of agent the team lacks and no current delegate can do it. The
+one, or when work needs a kind of agent the team lacks and no current teammate can do it. The
 proposal is a change proposal of kind `agent_hire`
 (`apps/api/src/change-proposals/handlers/agent-hire.ts`) and shows in the review queue as a card: the gap it fills first, then the draft (name, description,
 system prompt, harness and model, skills, limits).
@@ -267,7 +267,8 @@ The page is **one queue** for everything that waits on the owner, not only revie
 - merges and pull-request ticks (the items below);
 - finished children that wait to be merged, or that are independent and have changes but no pull
   request yet;
-- [pull request proposals](#pull-request-proposals) that wait for a decision;
+- [pull request proposals](#pull-request-proposals) that wait for a decision (the engine still
+  makes them; the chat's stack that showed them is gone, #649);
 - what the GitHub plugin's review loop leaves for you on GitHub ([github.md](github.md)).
 
 The badge and the sidebar's "needs you" pill read the same count (`count` in `GET /api/review`),
@@ -339,7 +340,8 @@ Finished: Ada.").
 
 "Stopped" replaces "Finished" for a child that was stopped. Open pull request
 does not push: it proposes the child's pull request on the lead chat (see
-[Pull request proposals](#pull-request-proposals)), where the owner approves it. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
+[Pull request proposals](#pull-request-proposals)), where the owner approves it in the review
+queue. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
 archived, its copy removed, its branch kept. Every row also opens the child's chat.
 
 ## The check command
@@ -372,7 +374,6 @@ process. Each one holds a numbered **slot**.
   ones.
 - A run waiting for a slot shows "Queued, N ahead" in its chat (the `run.queue` event). The slot
   meter reads `GET /api/instance/capacity`: `{ max, running, queued }`.
-- A `delegate` helper takes no slot. It runs in its caller's slot with the caller's environment.
 - Each run gets `POLVO_RUN_SLOT` (its slot number) and `POLVO_PORT_BASE` = 20000 + 100 × slot. The
   run owns the 100 ports from there: a test server it starts belongs on them. The workspace
   container's firewall opens exactly that range on loopback to the agents
@@ -504,7 +505,7 @@ use are not counted this way.
 ## Computer runs: the agent's own commits
 
 With the agent's computer on ([security.md](security.md#the-agents-computer)), a lead's computer
-run passes its grants to its children, `delegate` helpers and report wake-ups. Such a run commits
+run passes its grants to its children and report wake-ups. Such a run commits
 with real git in its own copy, so the host takes those commits instead of undoing them:
 
 - **At run end** the agent's commits are adopted (`adoptAgentCommits`) into the chat's branch, in
@@ -535,11 +536,13 @@ A **proposal** says: this chat's branch, at this commit, should become a pull re
 title and description. Nothing leaves the machine until the owner approves it. Approving pushes the
 branch to `polvo/<name>` and opens the pull request, as a chat's "Open a pull request" always did.
 
-**Where they show.** On the **lead chat**, in a "Pull requests" stack above the message box: one
-row per proposal with its title, source chat, `branch → base`, files and lines, warnings (the merge
-reasons), its state and its buttons (Approve, Reject, View changes, Edit). A chat that is not a
-child shows its own. The text is labelled "Written by <agent>. Unverified." when an agent wrote any
-of it.
+**Where they show.** On the **lead chat**, as entries of the review queue (`/review`). Since
+#649 the entry is read-only: it says what the proposal is and its facts, links to the lead chat,
+and has no buttons. There is no card to approve, reject, edit or view the diff of it in the app any
+more; the "Pull requests" chip keeps it beside open pull requests until #650 removes the kind with
+the engine. The owner's own "Open a pull request…" in the Changes sheet still makes a proposal,
+whose approval card is the card that decides it. A chat that is not a child shows its own. The text
+is labelled "Written by <agent>. Unverified." when an agent wrote any of it.
 
 **Who proposes.**
 
@@ -714,7 +717,7 @@ the team is drawn without live state and the header says it is trying again.
 
 **Who a run works for**, first match:
 
-1. The agent of its parent run (a `delegate` helper works for its caller).
+1. The agent of its parent run (a run started under another one works for that run's agent).
 2. For a run in a child chat, the agent of the lead's chat.
 3. You, for a run in your own chat.
 

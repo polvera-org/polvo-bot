@@ -1,6 +1,8 @@
-// A team for the delegation tests: the whole test engine of ../support/engine.ts (real kernel,
-// real Postgres, real git, the fake harness) with delegation registered through the extension
-// point, as `apps/api` will do it.
+// A team for the tests of the engine's nested runs: the whole test engine of ./engine.ts (real
+// kernel, real Postgres, real git, the fake harness) with one test host tool, `test_hand_off`,
+// that starts a run under the calling one in the caller's folder (`runs.start` with `parent` and
+// `shareParentWorkdir`) and answers with its outcome. No product tool starts such a run since the
+// `delegate` tool was removed (#666); the engine still supports it, and these tests keep it honest.
 //
 // Runs nest, and the fake harness hands out scripts in the order runs start. To keep that from
 // deciding which agent plays what, scripts here are queued per agent and found again by the line
@@ -8,15 +10,16 @@
 import { defineTool } from "@polvo/kernel";
 import type { RunEvent, RunRequest, ToolDef } from "@polvo/kernel";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
-import type { FakeHarness, FakeScript, FakeStep, FakeToolResult } from "@polvo/kernel/testing";
-import { addDelegationEdge } from "@polvo/db";
+import type { FakeHarness, FakeScript, FakeStep } from "@polvo/kernel/testing";
 import type { Agent, AgentCreate } from "@polvo/db";
 import { z } from "zod";
 
-import { createBudgetService, createDelegation } from "../../src/index.js";
-import type { Delegation, DelegationConfig, EngineConfig } from "../../src/index.js";
-import { owner, startEngine } from "../support/engine.js";
-import type { TestEngine } from "../support/engine.js";
+import type { EngineConfig } from "../../src/index.js";
+import { owner, startEngine } from "./engine.js";
+import type { TestEngine } from "./engine.js";
+
+/** The test host tool that starts a run under the caller's. */
+export const HAND_OFF_TOOL = "test_hand_off";
 
 export const posted: string[] = [];
 
@@ -51,29 +54,22 @@ export const TEAM_TOOLS: ToolDef[] = [
 ];
 
 export interface Team extends TestEngine {
-  delegation: Delegation;
   fake: FakeHarness;
   /** A new agent with a name no other agent of this team has ("Lead 1"). */
   member(name: string, over?: Partial<AgentCreate>): Promise<Agent>;
-  /** `from` may delegate to each of `to`. */
-  line(from: Agent, ...to: Agent[]): Promise<void>;
   /** Queues what the agent's next run plays. */
   script(agent: Agent, steps: FakeScript): void;
   /** A message from the owner in the agent's thread. */
   ask(agent: Agent, text?: string): Promise<{ runId: string; sessionId: string; threadId: string }>;
   /** What the harness was asked for a run, on whichever harness it ran. */
   request(runId: string): RunRequest;
-  /** What the `delegate` call for this task got back. */
-  result(task: string): FakeToolResult;
 }
 
 export interface TeamOptions {
   space: TestEngine["space"];
   config?: Partial<EngineConfig>;
-  delegation?: Partial<DelegationConfig>;
   /** More harnesses than the default fake one (id `fake`). */
   harnesses?: (playbook: FakeScript) => FakeHarness[];
-  dataDir?: string;
   router?: Parameters<typeof startEngine>[0]["router"];
 }
 
@@ -94,30 +90,44 @@ export async function startTeam(o: TeamOptions): Promise<Team> {
     harnesses: [fake, ...others],
     tools: TEAM_TOOLS,
     ...(o.config ? { config: o.config } : {}),
-    ...(o.dataDir ? { dataDir: o.dataDir } : {}),
     ...(o.router ? { router: o.router } : {}),
   });
-  const delegation = createDelegation(t.engine, {
-    registry: (id) => t.kernel.registry(id),
-    budget: createBudgetService(),
-    redactor: t.redactor,
-    log: t.log,
-    config: { shutdownWaitMs: 3000 },
-    delegation: { progressEveryMs: 0, ...o.delegation },
+  t.engine.extend({
+    name: "test-hand-off",
+    hostTools: [
+      {
+        name: HAND_OFF_TOOL,
+        description: "Starts a run of another agent under this one, in this run's folder.",
+        input: z.object({ agentId: z.string(), task: z.string() }),
+        async call(raw, { scope }) {
+          const input = raw as { agentId: string; task: string };
+          const started = await t.engine.runs.start(
+            scope.space,
+            {
+              agentId: input.agentId,
+              prompt: input.task,
+              origin: { kind: "delegation", parentRunId: scope.runId },
+            },
+            { parent: scope, shareParentWorkdir: true },
+          );
+          for (;;) {
+            const outcome = await t.engine.runs.wait(scope.space, started.runId, {
+              timeoutMs: 60_000,
+            });
+            if (outcome) return { ok: true, output: { state: outcome.state } };
+          }
+        },
+      },
+    ],
   });
-  t.engine.extend(delegation);
 
   let n = 0;
   const all = () => [fake, ...others];
   return Object.assign(t, {
-    delegation,
     fake,
     member(name: string, over: Partial<AgentCreate> = {}) {
       n += 1;
       return t.agent({ name: `${name} ${n}`, description: `${name} of the test team.`, ...over });
-    },
-    async line(from: Agent, ...to: Agent[]) {
-      for (const agent of to) await addDelegationEdge(t.space, from.id, agent.id);
     },
     script(agent: Agent, steps: FakeScript) {
       scripts.set(agent.name, [...(scripts.get(agent.name) ?? []), steps]);
@@ -138,40 +148,16 @@ export async function startTeam(o: TeamOptions): Promise<Team> {
       if (!req) throw new Error(`no harness was asked to run ${runId}`);
       return req;
     },
-    result(task: string) {
-      const found = all()
-        .flatMap((h) => h.toolResults)
-        .filter((r) => r.name === "delegate" && (r.input as { task?: string }).task === task);
-      if (found.length === 0) throw new Error(`no delegate call for "${task}"`);
-      return found.at(-1)!;
-    },
   });
 }
 
-/** The steps of an agent that hands a task on and then reports. */
-export function handOff(
-  to: Agent | string,
-  task: string,
-  o: { context?: string; follow?: boolean; reply?: string } = {},
-): FakeStep[] {
+/** The steps of an agent that starts a run of `to` under its own, then reports. */
+export function handOff(to: Agent, task: string, o: { reply?: string } = {}): FakeStep[] {
   return [
-    {
-      callTool: {
-        name: "delegate",
-        input: {
-          agent: typeof to === "string" ? to : to.name,
-          task,
-          ...(o.context ? { context: o.context } : {}),
-        },
-        ...(o.follow === false ? { follow: false } : {}),
-      },
-    },
+    { callTool: { name: HAND_OFF_TOOL, input: { agentId: to.id, task } } },
     ...fakeScripts.reply(o.reply ?? "handed off and done"),
   ];
 }
-
-export const refusalOf = (r: FakeToolResult) =>
-  r.payload as { status: string; reason: string; message: string };
 
 export const ofType = <T extends RunEvent["type"]>(events: RunEvent[], type: T) =>
   events.filter((e): e is Extract<RunEvent, { type: T }> => e.type === type);

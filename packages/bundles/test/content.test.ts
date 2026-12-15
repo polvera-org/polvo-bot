@@ -161,10 +161,11 @@ describe("skills", () => {
     expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft"]));
   });
 
-  it("speak Polvo's terms, not one coding tool's: delegate and spawn, the plans folder or memory", () => {
+  it("speak Polvo's terms, not one coding tool's: spawn and message_child, the plans folder or memory", () => {
     const plan = bundle.skills.find((s) => s.key === "core/break-down-a-request")!;
-    expect(plan.body).toMatch(/`delegate`/);
+    expect(plan.body).not.toMatch(/\bdelegate\b/);
     expect(plan.body).toMatch(/`spawn`/);
+    expect(plan.body).toMatch(/`message_child`/);
     expect(plan.body).toMatch(/plans folder if it has one, else to your memory/);
     expect(plan.body).toMatch(/at most twice/);
     // A plan is plain text: no validator script or viewer to depend on.
@@ -325,7 +326,7 @@ describe("team shape", () => {
     expect(catalog.team.filter((e) => e.from !== "core/lead")).toEqual([]);
   });
 
-  it("has no chain from the main agent longer than the 3 hops delegate allows", () => {
+  it("has no chain from the main agent longer than the 3 hops the team rules allow", () => {
     const longest = (k: string): number =>
       Math.max(0, ...catalog.team.filter((e) => e.from === k).map((e) => 1 + longest(e.to)));
     expect(longest("core/lead")).toBeLessThanOrEqual(3);
@@ -511,8 +512,10 @@ describe("the main agent", () => {
     expect(lead.blurb.length).toBeGreaterThan(0);
   });
 
-  it("hands work to its team through the delegate tool, and reports back", () => {
-    expect(agent.instructions).toMatch(/`delegate`/);
+  it("hands work to its team through spawn, steers it with message_child, and reports back (#666)", () => {
+    expect(agent.instructions).not.toMatch(/\bdelegate\b/);
+    expect(agent.instructions).toMatch(/`spawn`/);
+    expect(agent.instructions).toMatch(/`message_child`/);
     expect(agent.instructions).toMatch(/report/i);
     expect(agent.tools).toEqual([]);
   });

@@ -1,6 +1,6 @@
 // What a call's talker is told besides the agent's instructions, gathered once when the call starts
 // (`POST /api/calls`) and handed to the plugin's `registerCall`: the head of the agent's MEMORY.md
-// (read as its runs read it), the agents it may delegate to (the list the `delegate` host tool
+// (read as its runs read it), the agents it may hand work to (the list the `spawn` host tool
 // allows), and, for a call placed from a chat, that chat: its current segment's stored summary
 // (written when the chat was compacted or handed over; none is written for the call) and its newest
 // CALL_CHAT_ITEMS transcript items as lines, oldest first, without what `/clear` hid. Only this

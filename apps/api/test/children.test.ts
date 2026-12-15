@@ -151,7 +151,7 @@ describe.skipIf(!reachable)("children in the composed process", () => {
   beforeAll(async () => {
     db = await throwawayDb();
     dataDir = tempDir();
-    // `compose` checks git (2.38 or newer) and registers orchestration next to delegation.
+    // `compose` checks git (2.38 or newer) and registers orchestration.
     stack = await startStack({ dbUrl: db.url, dataDir });
   });
   afterAll(async () => {

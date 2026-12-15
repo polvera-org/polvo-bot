@@ -75,7 +75,6 @@ import { ApprovalCard, DiscardChanges } from "./cards";
 import { ChildrenStrip } from "./ChildrenStrip";
 import { DeleteChat } from "./DeleteChat";
 import { FolderSync } from "./FolderSync";
-import { ProposalStack } from "./ProposalStack";
 import { BranchState, StatusLine } from "./StatusLine";
 import { WorkRows } from "./WorkRows";
 import { RenameChat } from "./RenameChat";
@@ -273,13 +272,11 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
     setWasRunning(running);
     if (!running && live?.status === "succeeded") setCheering(true);
   }
-  // A run that ended may have proposed a pull request (an agent's tool): read the stack again.
   const invalidate = useInvalidateSpace();
   const sessionId = tail.data?.session?.id ?? null;
   const ranBefore = useRef(running);
   useEffect(() => {
     if (ranBefore.current && !running) {
-      void invalidate("proposals", "thread", threadId);
       // What the folder holds moved with the turn: the Changes sheet reads it again, and the
       // status line counts again how far the branch is from its base.
       if (sessionId) {
@@ -288,7 +285,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       }
     }
     ranBefore.current = running;
-  }, [running, invalidate, threadId, sessionId]);
+  }, [running, invalidate, sessionId]);
   // Keeping, discarding or a pull request going out moves the branch against its base: the status
   // line counts again, rather than at its next minute.
   const changesNow = tail.data?.session?.changes;
@@ -701,7 +698,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const profile = routine
     ? `/automations/${thread.automationId ?? ""}`
     : `/agents/${thread.agentId ?? ""}`;
-  const doing = live ? activityOf(live, (id) => agentLook(id).name) : null;
+  const doing = live ? activityOf(live) : null;
   // The expression and the words beside it say the same thing, always.
   const face: AgentAvatarState = gone
     ? "idle"
@@ -1154,12 +1151,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
           />
           </>
         }
-        more={
-          <>
-            {isChild ? null : <ProposalStack threadId={threadId} />}
-            <WorkRows threadId={threadId} />
-          </>
-        }
+        more={<WorkRows threadId={threadId} />}
       />
       <DiscardChanges
         open={discarding}

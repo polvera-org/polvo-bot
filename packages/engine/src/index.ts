@@ -10,7 +10,7 @@ export * from "./redact/index.js";
 export * from "./budget/index.js";
 export * from "./egress/index.js";
 
-// Core (step engine-core) and delegation: add `export * from "./<area>/index.js";` below.
+// Core (step engine-core) and the product layer: add `export * from "./<area>/index.js";` below.
 export * from "./core/index.js";
 export * from "./events/index.js";
 export * from "./routing/index.js";
@@ -24,7 +24,6 @@ export * from "./sessions/index.js";
 export * from "./intake/index.js";
 export * from "./recovery/index.js";
 export * from "./compose/index.js";
-export * from "./delegation/index.js";
 export * from "./checks/index.js";
 export * from "./orchestration/index.js";
 export * from "./queue/index.js";

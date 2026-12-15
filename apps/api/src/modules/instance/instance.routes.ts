@@ -274,7 +274,7 @@ export function instanceRoutes(app: ZApp, ctx: RouteContext): void {
       const leadPick = input.lead ? deps.catalog.lead : null;
       if (input.lead && !leadPick) throw new ApiError("validation_error", "This install has no main agent to set up.");
       if (input.lead) {
-        // The delegate tool finds a teammate by name: the main agent needs a name of its own.
+        // spawn finds a teammate by name: the main agent needs a name of its own.
         const name = input.lead.name.toLowerCase();
         const clash = team.map((k) => deps.catalog.listing(k)?.title ?? "").find((t) => t.toLowerCase() === name);
         if (clash) throw new ApiError("validation_error", `${clash} is on the team already. Give your main agent another name.`);

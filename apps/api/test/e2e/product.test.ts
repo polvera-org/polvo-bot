@@ -4,7 +4,7 @@
 // everything else is the real composition.
 //
 // The detailed cases live one level down, in the contract suites (test/contract), which boot the
-// same composed server: /new with unsaved work, delegation (chat.test.ts), skills reaching a run
+// same composed server: /new with unsaved work (chat.test.ts), skills reaching a run
 // (skills.test.ts), schedules on a fake clock (automations.test.ts), a marketplace set (market.test.ts) and the
 // research plugin's routine and editor (plugins.test.ts).
 import { fakeScripts } from "@polvo/kernel/testing";

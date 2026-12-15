@@ -116,7 +116,7 @@ export interface Engine {
   closeSpace(spaceId: string): Promise<void>;
   /**
    * EXTENSION POINT: host tools, run hooks and pull request proposals from outside the core
-   * (delegation, orchestration, proposals).
+   * (orchestration, proposals).
    */
   extend(extension: EngineExtension): void;
   /** Refuses new runs, ends active ones with `shutdown`, closes the proxy. */

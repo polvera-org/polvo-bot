@@ -7,6 +7,7 @@ import {
   spaceFilesRootSchema,
   spaceFilesRootsSchema,
   spaceFilesTreeSchema,
+  spaceFilesWriteBody,
 } from "../src/index.js";
 
 const root = { handle: "shared", kind: "shared", label: "Shared knowledge", avatarSeed: null };
@@ -23,7 +24,7 @@ describe("space files contract", () => {
       truncated: false,
     };
     expect(spaceFilesTreeSchema.parse(tree)).toEqual(tree);
-    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "hey" } };
+    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "hey" }, editable: true, version: "a".repeat(64) };
     expect(spaceFilesFileSchema.parse(file)).toEqual(file);
     expect(spaceFilesPathQuery.parse({ path: "shared" }).path).toBe("shared");
     expect(spaceFilesPathQuery.safeParse({ path: "" }).success).toBe(false);
@@ -38,9 +39,25 @@ describe("space files contract", () => {
       root: { ...root, id: uuid },
       bytes: 1,
       content: { kind: "binary" },
+      editable: false,
+      version: null,
       agentId: uuid,
     });
     expect(JSON.stringify(f)).not.toContain(uuid);
+  });
+
+  it("a file says why it is read only, from a fixed set of reasons", () => {
+    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "a\r\n" }, editable: false, version: null };
+    for (const reason of ["redacted", "encoding", "line_endings", "binary", "too_large"])
+      expect(spaceFilesFileSchema.parse({ ...file, readOnlyReason: reason }).readOnlyReason).toBe(reason);
+    expect(spaceFilesFileSchema.parse(file)).not.toHaveProperty("readOnlyReason");
+    expect(spaceFilesFileSchema.safeParse({ ...file, readOnlyReason: "other" }).success).toBe(false);
+  });
+
+  it("a save's text never holds a NUL", () => {
+    const body = { path: "shared/a.md", text: "plain", version: "a".repeat(64) };
+    expect(spaceFilesWriteBody.safeParse(body).success).toBe(true);
+    expect(spaceFilesWriteBody.safeParse({ ...body, text: "a\u0000b" }).success).toBe(false);
   });
 
   it("refuses a bad handle kind", () => {

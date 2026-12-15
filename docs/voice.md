@@ -197,16 +197,9 @@ The call screen shows the agent, the transcript, what it puts on screen and the 
 The work in the background is one flat list of rows, one per agent at work, all at the same left
 edge: its avatar, its name and one line of status, cut to fit. Each hand-off is a row for the agent
 you called: while it works the line is the last thing it did (else what it was asked to do); after,
-the work's title, or that it didn't work. That row has nothing to open. When a hand-off hands its
-work on to another agent, that agent's row follows it, and the hand-off's own row steps aside while
-the other agent works, so one piece of work shows one working row. Work the agent stopped says
-"Stopped before it finished." A delegate's line is the last
-thing it did; after, how it ended (done, didn't work, or stopped). The arrow opens its whole run
-under the row, read-only, starting with what it was asked, with an **Open** link to its own screen
-when you called from a chat; open, its line shows whole. A finished row stays for one minute of you
-looking at the call screen (time on another page or in a hidden tab does not count, and an open row
-stays until you close it), then leaves. Each delegate also has the same row in the transcript,
-where it started, for the rest of the call. These rows are read by the app from the runs, for your screen only: they are not sent to the
+the work's title, or that it didn't work. That row has nothing to open. Work the agent stopped says
+"Stopped before it finished." A finished row stays for one minute of you looking at the call screen
+(time on another page or in a hidden tab does not count), then leaves. These rows are read by the app from the runs, for your screen only: they are not sent to the
 voice model or to ElevenLabs, and they are not part of the call's transcript in the chat.
 
 At the bottom:
@@ -278,9 +271,10 @@ turn, each only when there is something:
   that, a line tells the agent it was cut and that it can read the rest with `read_file`. The other
   files in its memory folder are not in the prompt; the agent can read them on the call with the
   file tools.
-- **Its team.** The agents it may delegate to, as on its page: each one's name and its one-line
-  description (up to 20; the rest are counted). The voice model cannot delegate itself: it hands
-  work to its own agent with `ask_agent`, which may pass it on, and it may tell you who could do it.
+- **Its team.** The agents on its team, as on its page: each one's name and its one-line
+  description (up to 20; the rest are counted). Work from a call is not passed on to them: the
+  voice model hands work to its own agent with `ask_agent`, which does it itself, and it may tell
+  you who could do it so you can ask for it in the chat.
 - **The chat you called from**, when you call from a chat. Its summary, when the chat has one (it
   is written when a chat is compacted or handed over to a fresh segment; no summary is written for
   the call), and its newest messages: what you sent, the agent's replies (the summary each

@@ -29,12 +29,11 @@ import "./review.css";
 /**
  * Route `/review`: the one queue of everything that waits on the owner (design 2.9). An agent's
  * or an automation's approval, a child's merge past a limit, a lead's child that finished with
- * changes, an independent child's pull request, a pull request proposal (with the same card and
- * buttons as in its lead's chat), a pull request to tick off, and what the GitHub plugin's review
- * loop leaves on GitHub (a question in its thread, a pull request ready to merge, a fix to merge or
- * that failed its checks; read-only, they link out). Each entry says what it is, where it came
- * from, what yes does, and carries its own decisions; they go to the route of its kind. The server
- * orders it: what holds a run first.
+ * changes, an independent child's pull request, a pull request to tick off, and what the GitHub
+ * plugin's review loop leaves on GitHub (a question in its thread, a pull request ready to
+ * merge, a fix to merge or that failed its checks; read-only, they link out). Each entry says what
+ * it is, where it came from, what yes does, and carries its own decisions; they go to the route of
+ * its kind. The server orders it: what holds a run first.
  *
  * Above the queue, the owner's rhythm (`Rhythm`): a streak, 16 weeks of decisions as a matrix and
  * this visit's progress, from the decisions taken on this page in this browser (`history.ts`). A

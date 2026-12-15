@@ -74,9 +74,9 @@ const call = (toolName: string, input: unknown = {}) => ({
 
 describe("gate extension: polvo's tools", () => {
   it("allows a granted mcp__polvo__ tool without asking the host", async () => {
-    const h = await loadGate({ [GATE_ALLOWED_TOOLS_ENV]: "wait,delegate" });
+    const h = await loadGate({ [GATE_ALLOWED_TOOLS_ENV]: "wait,spawn" });
     const { asked, ctx } = ctxAnswering(() => Promise.resolve(false));
-    expect(await h.get("tool_call")!(call("mcp__polvo__delegate"), ctx)).toBeUndefined();
+    expect(await h.get("tool_call")!(call("mcp__polvo__spawn"), ctx)).toBeUndefined();
     expect(asked).toEqual([]);
   });
 

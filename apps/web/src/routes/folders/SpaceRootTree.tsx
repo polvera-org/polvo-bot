@@ -1,16 +1,19 @@
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
-import { PlanetIcon } from "@phosphor-icons/react/dist/csr/Planet";
+import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { CubeIcon } from "@phosphor-icons/react/dist/csr/Cube";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import type { FolderEntryDto, SpaceFilesRoot, SpaceFilesTreeDto } from "@polvo/shared";
-import { Icon, TreeView, type TreeItem } from "@polvo/ui";
+import { Icon, IconButton, Menu, MenuItem, TreeView, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { spaceTreeQuery, useSpaceRoots } from "../../api/spaceFiles";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
+import { DeleteSpacePathDialog, type SpaceDeleteTarget } from "./DeleteSpacePathDialog";
 import { SpaceRootMedia, rootWords } from "./SpaceRootLabel";
 import { parseSpaceFileUrl, spaceFileUrl } from "./spaceUrls";
 import { ancestorsOf, useTreeState } from "./treeState";
@@ -34,10 +37,12 @@ interface BuildInput {
   arrived: string | null;
   roots: { isPending: boolean; isError: boolean; list: SpaceFilesRoot[] };
   treeOf: Map<string, UseQueryResult<SpaceFilesTreeDto>>;
+  /** The row menu of a file or folder inside a root. Roots and the space row have none. */
+  actionsOf: (e: FolderEntryDto) => ReactNode;
 }
 
 /** The visible rows, flattened: the space, then the roots, then whatever is open below them. */
-function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): TreeItem[] {
+function buildItems({ spaceName, open, arrived, roots, treeOf, actionsOf }: BuildInput): TreeItem[] {
   const rootOpen = open.has(ROOT_ID);
   const out: TreeItem[] = [
     {
@@ -46,7 +51,7 @@ function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): Tr
       depth: 0,
       kind: "branch",
       expanded: rootOpen,
-      icon: <Icon icon={PlanetIcon} className="space-root__glyph" />,
+      icon: <Icon icon={CubeIcon} className="space-root__glyph" />,
       detail: "This space",
       title: `${spaceName}, this space`,
     },
@@ -96,6 +101,7 @@ function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): Tr
         kind: "branch",
         expanded,
         icon: <Icon icon={FolderSimpleIcon} />,
+        actions: actionsOf(e),
       });
       if (expanded) addChildren(e.path, depth + 1);
       return;
@@ -107,6 +113,7 @@ function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): Tr
       kind: "leaf",
       icon: fileIcon(e.name),
       selected: e.path === arrived,
+      actions: actionsOf(e),
     });
   };
 
@@ -132,20 +139,56 @@ function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): Tr
   return out;
 }
 
+/** A member's rows: no menu. */
+const noActions = () => null;
+
 /**
  * The fixed first root of the Folders tree: this space's own polvo files, shared knowledge and
- * each agent's memory. Read only: no menu, no remove. A root shows its name and avatar, never its
- * handle. A branch is fetched when it opens.
+ * each agent's memory. For the space's owner, a file or folder inside a root has a row menu with
+ * Delete, behind a confirmation; a root and the space row have none, nor does any row for a
+ * member. A root shows its name and avatar, never its handle. A branch is fetched when it opens.
  */
 export function SpaceRootTree() {
   const spaceId = useActiveSpaceId();
-  const spaceName = useActiveSpace().space?.name || "This space";
+  const space = useActiveSpace().space;
+  const spaceName = space?.name || "This space";
+  // Delete is the owner's: a member's rows have no menu (an unknown role shows it; the server
+  // answers).
+  const canChange = space?.role !== "member";
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const arrived = parseSpaceFileUrl(pathname);
   const roots = useSpaceRoots();
 
   const { open, toggle, reveal } = useTreeState(spaceId, TREE_OPTIONS);
+  const [deleting, setDeleting] = useState<SpaceDeleteTarget | null>(null);
+
+  const actionsOf = useCallback(
+    (e: FolderEntryDto) => (
+      <Menu
+        aria-label={`${e.name} actions`}
+        trigger={(p) => (
+          <IconButton
+            {...p}
+            tabIndex={-1}
+            size="sm"
+            icon={<Icon icon={DotsThreeIcon} />}
+            aria-label={`More actions for ${e.name}`}
+          />
+        )}
+      >
+        <MenuItem
+          danger
+          icon={<Icon icon={TrashIcon} />}
+          onSelect={() => setDeleting({ path: e.path, kind: e.kind === "folder" ? "folder" : "file" })}
+        >
+          {e.kind === "folder" ? "Delete folder…" : "Delete file…"}
+        </MenuItem>
+      </Menu>
+    ),
+    [],
+  );
+  const rowActions = canChange ? actionsOf : noActions;
 
   // arrival at a space file URL opens the row's ancestors
   const arrivedKeys = useMemo(() => (arrived ? [ROOT_ID, ...ancestorsOf(arrived)] : []), [arrived]);
@@ -174,8 +217,9 @@ export function SpaceRootTree() {
         arrived,
         roots: { isPending: roots.isPending, isError: roots.isError, list: rootList },
         treeOf,
+        actionsOf: rowActions,
       }),
-    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf],
+    [spaceName, open, arrived, roots.isPending, roots.isError, rootList, treeOf, rowActions],
   );
 
   const onToggle = toggle;
@@ -201,6 +245,14 @@ export function SpaceRootTree() {
     if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
   }, [arrived, items.length]);
 
+  // a deleted folder is closed; the open file, when it went, gives way to Folders
+  const onDeleted = (gone: { path: string }) => {
+    if (open.has(gone.path)) toggle(gone.path);
+    if (arrived && (arrived === gone.path || arrived.startsWith(`${gone.path}/`))) {
+      void navigate("/folders");
+    }
+  };
+
   return (
     <div className="space-root__tree" ref={box}>
       <TreeView
@@ -208,6 +260,11 @@ export function SpaceRootTree() {
         onToggle={onToggle}
         onActivate={onActivate}
         aria-label="Polvo's own files"
+      />
+      <DeleteSpacePathDialog
+        target={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={onDeleted}
       />
     </div>
   );

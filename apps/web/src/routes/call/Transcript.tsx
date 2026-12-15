@@ -1,18 +1,11 @@
 import { ScrollArea } from "@polvo/ui";
-import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** One finished line of the call. */
 export interface CallLine {
   id: number;
   role: "owner" | "agent";
   text: string;
-}
-
-/** Something shown among the lines that nobody said (a helper's row): after line `afterLine`. */
-export interface TranscriptAside {
-  id: string;
-  /** The line it comes after; 0 (or a line not there): before the first. */
-  afterLine: number;
 }
 
 /** How close to the end (px) still counts as at the end. */
@@ -47,19 +40,14 @@ export function useStickToBottom(revision: unknown, pin = false, held?: () => bo
   return { ref, onScroll };
 }
 
-/** What keeps the transcript still: asides held (open, focus inside), and focus in the log. */
+/** What keeps the transcript still: focus in the log. */
 function holdsOf() {
-  const asides = new Set<string>();
   let focused = false;
   return {
-    hold: (id: string, on: boolean) => {
-      if (on) asides.add(id);
-      else asides.delete(id);
-    },
     focus: (on: boolean) => {
       focused = on;
     },
-    held: () => focused || asides.size > 0,
+    held: () => focused,
   };
 }
 
@@ -68,39 +56,21 @@ function holdsOf() {
  * The divider and the room under it belong to a frame that does not scroll, so a line scrolled
  * half out of view is cut a space below the divider, never against it. `captions`: the agent's
  * voice is silenced, so its words are read here: the transcript goes back to the newest line and
- * the agent's latest line is set larger. `asides` (a helper's row, kept in place for the rest of
- * the call) sit between the lines where they happened; they are not lines, and are not read out as
- * the log changes. While an aside is held (`renderAside`'s `hold`: open, or focus inside) or focus
- * is anywhere in the log, a new line does not scroll it: what the owner opened stays in view.
+ * the agent's latest line is set larger. While focus is anywhere in the log, a new line does not
+ * scroll it: what the owner is reading stays in view.
  */
-export function Transcript<A extends TranscriptAside>({
+export function Transcript({
   lines,
   agentName,
   captions = false,
-  asides = [],
-  renderAside,
 }: {
   lines: CallLine[];
   agentName: string;
   captions?: boolean;
-  asides?: readonly A[];
-  /** Draws an aside; it calls `hold(aside.id, true)` while it is open or has focus inside. */
-  renderAside?: (aside: A, hold: (id: string, on: boolean) => void) => ReactNode;
 }) {
   const [holds] = useState(holdsOf);
-  // A new line or aside sticks to the end; an aside that grows (opened) does not move the scroll.
-  const { ref, onScroll } = useStickToBottom(lines.length + asides.length, captions, holds.held);
-  const ids = new Set(lines.map((l) => l.id));
-  const after = new Map<number, A[]>();
-  for (const a of asides) {
-    const at = ids.has(a.afterLine) ? a.afterLine : 0;
-    after.set(at, [...(after.get(at) ?? []), a]);
-  }
-  const aside = (a: A) => (
-    <li key={`aside:${a.id}`} className="call-aside" aria-live="off">
-      {renderAside?.(a, holds.hold)}
-    </li>
-  );
+  // A new line sticks to the end.
+  const { ref, onScroll } = useStickToBottom(lines.length, captions, holds.held);
   const latest = captions ? lines.findLast((l) => l.role === "agent")?.id : undefined;
   return (
     <div
@@ -121,22 +91,19 @@ export function Transcript<A extends TranscriptAside>({
         aria-live="polite"
         tabIndex={0}
       >
-        {lines.length === 0 && asides.length === 0 ? (
+        {lines.length === 0 ? (
           <p className="call-transcript__empty">What you both say shows here.</p>
         ) : (
           <ol className="call-transcript__lines">
-            {after.get(0)?.map(aside)}
             {lines.map((l) => (
-              <Fragment key={l.id}>
-                <li
-                  className={`call-line call-line--${l.role}${l.id === latest ? " call-line--latest" : ""}`}
-                  data-testid="call-line"
-                >
-                  <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
-                  <span className="call-line__text">{l.text}</span>
-                </li>
-                {after.get(l.id)?.map(aside)}
-              </Fragment>
+              <li
+                key={l.id}
+                className={`call-line call-line--${l.role}${l.id === latest ? " call-line--latest" : ""}`}
+                data-testid="call-line"
+              >
+                <span className="call-line__who">{l.role === "agent" ? agentName : "You"}</span>
+                <span className="call-line__text">{l.text}</span>
+              </li>
             ))}
           </ol>
         )}

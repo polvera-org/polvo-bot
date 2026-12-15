@@ -16,7 +16,6 @@ import { routes as office } from "./office";
 import { routes as orchestration } from "./orchestration";
 import { routes as plugins } from "./plugins";
 import { routes as promptVersions } from "./promptVersions";
-import { routes as proposals } from "./proposals";
 import { routes as push } from "./push";
 import { routes as settings } from "./settings";
 import { routes as skills } from "./skills";
@@ -36,7 +35,6 @@ export const allRoutes: MockRoute[] = [
   ...spaces,
   ...threads,
   ...orchestration,
-  ...proposals,
   ...changes,
   ...work,
   ...memory,

@@ -27,7 +27,7 @@ export function WorkScreen() {
 const bodyClass = (empty: boolean) => `thread-body${empty ? " thread-body--empty" : ""}`;
 
 function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) {
-  const { detail, thread, live, running, lost, rows, session, helper, asker, lookOf, env } =
+  const { detail, thread, live, running, lost, rows, session, helper, asker, env } =
     useWork(threadId, sessionId);
   const navigate = useNavigate();
   const parent = `/chat/${threadId}`;
@@ -64,7 +64,7 @@ function Work({ threadId, sessionId }: { threadId: string; sessionId: string }) 
     );
   }
 
-  const doing = live ? activityOf(live, (id) => lookOf(id).name) : null;
+  const doing = live ? activityOf(live) : null;
   return (
     <PageScaffold
       className="thread-screen"
