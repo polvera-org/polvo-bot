@@ -1,18 +1,18 @@
-// The space's own files root (folders tab plan, "The space's own root"): a read-only view of the
-// shared knowledge folder and each agent's memory folder, both direct children of
-// `memory/<hex>/`. A caller names a root by a handle (`shared`, an agent's slug, or
-// `former-<12 hex>` for a folder no live agent owns) and never a folder; no uuid, space hex or
-// host path is in an answer. Every path rule is `@polvo/workspaces`' memory reader (links never
-// followed, dot-names and sensitive paths refused, binary refused, read as the run user); nothing
-// else under the data folder is ever touched.
+// The space's own files root (folders tab plan, "The space's own root"): the shared knowledge
+// folder and each live agent's memory folder, both direct children of `memory/<hex>/`. Read, save
+// over a text file, delete a file or a folder inside a root. A caller names a root by a handle
+// (`shared` or an agent's slug) and never a folder; a folder no live agent owns is not a root and
+// its name answers not found. No uuid, space hex or host path is in an answer. Every path rule is
+// `@polvo/workspaces`' memory files (links never followed, dot-names and sensitive paths refused,
+// binary refused, read and written as the run user); nothing else under the data folder is ever
+// touched.
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
-import { sha256Hex } from "@polvo/base/node";
 import { listAgents } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { MEMORY_FILE_MAX_BYTES, SHARED_DIR } from "@polvo/workspaces";
-import type { MemoryFilesInput, Workspaces } from "@polvo/workspaces";
+import type { MemoryFilesChangeRefusal, MemoryFilesInput, Workspaces } from "@polvo/workspaces";
 
 import type { Spaces } from "../core/context.js";
 import { EngineError } from "../core/errors.js";
@@ -23,7 +23,7 @@ import { asEngineError } from "../sessions/errors.js";
 // the API's routes parse these answers with its schemas, which also drop any stray field).
 export interface SpaceFilesRoot {
   handle: string;
-  kind: "shared" | "agent" | "former";
+  kind: "shared" | "agent";
   label: string;
   avatarSeed: string | null;
 }
@@ -46,10 +46,18 @@ export interface SpaceFilesFileDto {
   root: SpaceFilesRoot;
   bytes: number;
   content: { kind: "text"; text: string } | { kind: "binary" } | { kind: "too_large"; limit: number };
+  /** A whole text file shown exactly as on disk (nothing redacted): the owner may save over it. */
+  editable: boolean;
+  /** sha256 hex of the file's bytes when editable, else null. */
+  version: string | null;
+}
+export interface SpaceFilesDeleteDto {
+  path: string;
+  kind: "file" | "folder";
 }
 
-/** `<handle>[/<rest>]`: a handle (`shared`, a slug, `former-<12 hex>`), then a path without dot-names. */
-const HANDLE_RE = /^(shared|[a-z][a-z0-9-]{0,38}[a-z0-9]|former-[0-9a-f]{12})$/;
+/** `<handle>[/<rest>]`: a handle (`shared` or a slug), then a path without dot-names. */
+const HANDLE_RE = /^(shared|[a-z][a-z0-9-]{0,38}[a-z0-9])$/;
 export function pathAllowed(p: string): boolean {
   if (p.length === 0 || p.length > 4096 || p.includes("\0") || p.includes("\\")) return false;
   const [handle, ...rest] = p.split("/");
@@ -58,11 +66,19 @@ export function pathAllowed(p: string): boolean {
 }
 
 export interface EngineSpaceFiles {
-  /** Shared first, then live agents by name, then former ones. */
+  /** Shared first, then live agents by name. */
   roots(space: SpaceRef): Promise<SpaceFilesRoot[]>;
   /** `path` is `<handle>[/<rest>]`. */
   tree(space: SpaceRef, path: string): Promise<SpaceFilesTreeDto>;
   file(space: SpaceRef, path: string): Promise<SpaceFilesFileDto>;
+  /**
+   * Saves `text` over an editable file whose bytes are still `version`; answers the file as now.
+   * A file changed since is `conflict`; a root, a folder, a missing, binary, too large or redacted
+   * file is `invalid` or `not_found`. Never makes a file.
+   */
+  write(space: SpaceRef, path: string, text: string, version: string): Promise<SpaceFilesFileDto>;
+  /** Deletes a file, or a folder and everything in it, inside a root; a root itself is `invalid`. */
+  remove(space: SpaceRef, path: string): Promise<SpaceFilesDeleteDto>;
 }
 
 interface Found {
@@ -73,7 +89,7 @@ interface Found {
 
 export function createSpaceFiles(d: {
   spaces: Spaces;
-  workspaces: Pick<Workspaces, "listMemoryFiles" | "readMemoryFile">;
+  workspaces: Pick<Workspaces, "listMemoryFiles" | "readMemoryFile" | "writeMemoryFile" | "deleteMemoryPath">;
   redactor: SecretRedactor;
 }): EngineSpaceFiles {
   const { spaces, workspaces, redactor } = d;
@@ -99,9 +115,6 @@ export function createSpaceFiles(d: {
     return out;
   }
 
-  const formerHandle = (space: SpaceRef, folder: string) =>
-    `former-${sha256Hex(`${space.id}:${folder}`).slice(0, 12)}`;
-
   async function found(space: SpaceRef): Promise<{ list: Found[]; memoryRoot: string; runAs: MemoryFilesInput["runAs"] }> {
     const rt = await spaces.resolve(space);
     const memoryRoot = spaces.paths(rt).memoryRoot;
@@ -113,27 +126,18 @@ export function createSpaceFiles(d: {
       root: { handle: "shared", kind: "shared", label: "Shared knowledge", avatarSeed: null },
     };
     const live: Found[] = [];
-    const former: Found[] = [];
+    // A folder no live agent owns (a deleted agent's leftovers) is not listed: it stays on disk.
     for (const n of names) {
       if (n === SHARED_DIR) continue;
       const a = bySlug.get(n);
-      if (a) {
-        live.push({
-          folder: n,
-          root: { handle: a.slug, kind: "agent", label: a.name, avatarSeed: a.avatarSeed ?? a.slug },
-        });
-      } else {
-        former.push({
-          folder: n,
-          root: { handle: formerHandle(space, n), kind: "former", label: "Former agent", avatarSeed: null },
-        });
-      }
+      if (!a) continue;
+      live.push({
+        folder: n,
+        root: { handle: a.slug, kind: "agent", label: a.name, avatarSeed: a.avatarSeed ?? a.slug },
+      });
     }
     live.sort((x, y) => (x.root.label < y.root.label ? -1 : x.root.label > y.root.label ? 1 : 0));
-    former.forEach((f, i) => {
-      if (former.length > 1 && i > 0) f.root.label = `Former agent ${i + 1}`;
-    });
-    return { list: [shared, ...live, ...former], memoryRoot, runAs: rt.runAs };
+    return { list: [shared, ...live], memoryRoot, runAs: rt.runAs };
   }
 
   async function resolveRoot(space: SpaceRef, p: string) {
@@ -154,7 +158,30 @@ export function createSpaceFiles(d: {
   const notFound = () => new EngineError("not_found", "That path does not exist.");
   const invalid = () => new EngineError("invalid", "That path is not allowed.");
 
-  return {
+  /** A save's or a delete's refusal as the engine's error, with the reason in `detail`. */
+  function refusal(reason: MemoryFilesChangeRefusal): EngineError {
+    switch (reason) {
+      case "not_found":
+      case "unreadable":
+        return notFound();
+      case "conflict":
+        return new EngineError("conflict", "The file changed since you opened it. Reload it and try again.", { reason });
+      case "too_large":
+        return new EngineError("invalid", "That file is too large to edit here.", { reason });
+      case "binary":
+        return new EngineError("invalid", "That file is not text, so it cannot be edited here.", { reason });
+      case "is_root":
+        return new EngineError("invalid", "A root folder cannot be changed or deleted.", { reason });
+      case "not_a_file":
+        return new EngineError("invalid", "That is not a file.", { reason });
+      case "unwritable":
+        return new EngineError("refused", "The space's user could not change that path.", { reason });
+      default:
+        return new EngineError("invalid", "That path is not allowed.", { reason: "not_allowed" });
+    }
+  }
+
+  const api: EngineSpaceFiles = {
     async roots(space) {
       return (await found(space)).list.map((f) => f.root);
     },
@@ -194,7 +221,8 @@ export function createSpaceFiles(d: {
         throw asEngineError(err, redactor);
       }
       if (!r.ok) {
-        if (r.reason === "binary") return { path: p, root: hit.root, bytes: 0, content: { kind: "binary" } };
+        if (r.reason === "binary")
+          return { path: p, root: hit.root, bytes: 0, content: { kind: "binary" }, editable: false, version: null };
         throw r.reason === "not_found" || r.reason === "unreadable" ? notFound() : invalid();
       }
       if (r.truncated || r.bytes > MEMORY_FILE_MAX_BYTES) {
@@ -203,9 +231,64 @@ export function createSpaceFiles(d: {
           root: hit.root,
           bytes: r.bytes,
           content: { kind: "too_large", limit: MEMORY_FILE_MAX_BYTES },
+          editable: false,
+          version: null,
         };
       }
-      return { path: p, root: hit.root, bytes: r.bytes, content: { kind: "text", text: redactor.redact(r.text) } };
+      const text = redactor.redact(r.text);
+      // Shown text that was redacted is never editable: a save would write the marks over the
+      // real values.
+      const editable = text === r.text && r.version !== null;
+      return {
+        path: p,
+        root: hit.root,
+        bytes: r.bytes,
+        content: { kind: "text", text },
+        editable,
+        version: editable ? r.version : null,
+      };
+    },
+
+    async write(space, p, text, version) {
+      const { input, handle } = await resolveRoot(space, p);
+      if (p === handle) throw refusal("is_root");
+      if (typeof text !== "string" || typeof version !== "string") throw invalid();
+      // The file as it is now must be editable: whole, text, and nothing in it redacted.
+      let now;
+      try {
+        now = await workspaces.readMemoryFile(input, p);
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+      if (!now.ok) throw refusal(now.reason);
+      if (now.truncated || now.version === null) throw refusal("too_large");
+      if (redactor.redact(now.text) !== now.text)
+        throw new EngineError("invalid", "That file holds a hidden value, so it cannot be edited here.", {
+          reason: "redacted",
+        });
+      if (now.version !== version) throw refusal("conflict");
+      let r;
+      try {
+        r = await workspaces.writeMemoryFile(input, p, text, version);
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+      if (!r.ok) throw refusal(r.reason);
+      return api.file(space, p);
+    },
+
+    async remove(space, p) {
+      const { input, handle } = await resolveRoot(space, p);
+      if (p === handle) throw refusal("is_root");
+      let r;
+      try {
+        r = await workspaces.deleteMemoryPath(input, p);
+      } catch (err) {
+        throw asEngineError(err, redactor);
+      }
+      if (!r.ok) throw refusal(r.reason);
+      return { path: redactor.redact(p), kind: r.kind };
     },
   };
+  return api;
 }
