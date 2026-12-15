@@ -53,7 +53,7 @@ const names = async (s: Server, what: "agents" | "skills") =>
 afterEach(() => undefined);
 
 describe("market mock: the catalog", () => {
-  it("lists the real catalog: 8 agents (the main agent first), 20 skills, 6 automations, and what plugins ship", async () => {
+  it("lists the real catalog: 9 agents (the main agent first), 20 skills, 6 automations, and what plugins ship", async () => {
     const s = server();
     const all = await list(s);
     const core = all.filter((e) => e.id.startsWith("core/"));
@@ -65,6 +65,7 @@ describe("market mock: the catalog", () => {
       "Vero",
       "Pena",
       "Mila",
+      "Pixel",
       "Sweep",
     ]);
     expect(core.filter((e) => e.kind === "skill")).toHaveLength(20);
@@ -84,11 +85,10 @@ describe("market mock: the catalog", () => {
       "Iza",
       "Design a change",
       "Break down a request",
-      "Direct the design",
       "Keep memory tidy",
     ]);
     expect(juno.addsText).toBe(
-      "Adds the agent Iza and 4 skills (Design a change, Break down a request, Direct the design, Keep memory tidy).",
+      "Adds the agent Iza and 3 skills (Design a change, Break down a request, Keep memory tidy).",
     );
     const friday = await find(s, "core/friday-changelog");
     expect(friday.adds[0]?.name).toBe("Friday changelog");
@@ -177,7 +177,7 @@ describe("market mock: the catalog", () => {
       expect(mine?.needsPlugins).toEqual(l.needsPlugins);
     }
     expect(marketTeam).toEqual(catalog.team);
-    expect(catalog.listings).toHaveLength(34);
+    expect(catalog.listings).toHaveLength(35);
     expect({ ...marketLead }).toEqual({
       entryId: catalog.lead.agent,
       blurb: catalog.lead.blurb,
@@ -199,7 +199,6 @@ describe("market mock: adding, undoing, removing", () => {
       "Iza",
       "Design a change",
       "Break down a request",
-      "Direct the design",
       "Keep memory tidy",
     ]);
     expect(await names(s, "agents")).toContain("Iza");
@@ -216,8 +215,8 @@ describe("market mock: adding, undoing, removing", () => {
       }>(s, "GET", `/agents/${res.body.id}`)
     ).body;
     expect(agent.isBundled).toBe(true);
-    expect(agent.bundledVersion).toBe("7");
-    expect(agent.skills).toHaveLength(4);
+    expect(agent.bundledVersion).toBe("6");
+    expect(agent.skills).toHaveLength(3);
     expect(agent.traits).toEqual(["plain", "quick", "asks-first"]);
     const again = await call(s, "POST", `/market/${enc("core/juno")}/install`);
     expect(again.status).toBe(409);

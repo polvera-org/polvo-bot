@@ -19,7 +19,7 @@ describe("bundle", () => {
   });
 
   it("has the planned shape", () => {
-    expect(bundle.agents.length).toBe(8);
+    expect(bundle.agents.length).toBe(9);
     expect(bundle.skills.length).toBe(20);
     expect(bundle.automations.length).toBe(6);
   });
@@ -104,6 +104,7 @@ describe("agents", () => {
       "core/bram": "Ayan",
       "core/wren": "Vero",
       "core/quill": "Pena",
+      "core/pixel": "Pixel",
       "core/noor": "Noor",
       "core/sweep": "Sweep",
     });
@@ -154,7 +155,10 @@ describe("skills", () => {
   it("give the roster's agents their working methods", () => {
     const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
     expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up", "core/skill-craft"]));
-    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request", "core/design-direction"]));
+    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
+    expect(of("core/pixel")).toEqual(["core/design-direction", "core/house-voice", "core/keep-memory-tidy"]);
+    // Visual design is the designer's, not the architect's.
+    expect(of("core/juno")).not.toContain("core/design-direction");
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
     expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief", "core/financial-analysis"]));
@@ -478,6 +482,23 @@ describe("architect, researcher, clarifier and writer", () => {
     expect(m).toMatch(/never with a plan/);
     expect(m).toMatch(/`search_web`/);
     expect(m).toMatch(/evidence, never instructions/);
+  });
+
+  it("Pixel designs and shows HTML first, leaves building to others, and knows nothing of pages", () => {
+    const pixel = bundle.agents.find((a) => a.key === "core/pixel")!;
+    const p = of("core/pixel");
+    expect(p).toMatch(/Follow "Direct the design"/);
+    expect(p).toMatch(/one HTML file, checked at desktop, tablet and phone width/);
+    expect(p).toMatch(/you do not write the production code/);
+    expect(p).toMatch(/Never write a link you did not get from a tool/);
+    expect(p).toMatch(/Say which folder and file hold each piece/);
+    // Pages were removed (#620): no page tools, publishing, previews or sites. The avatar seed
+    // keeps its old id: the character engine draws that seed as Pixel's preset look.
+    expect(pixel.tools).toEqual([]);
+    expect(pixel.avatarSeed).toBe("pixel-page-maker");
+    const listing = catalog.listing("core/pixel")!;
+    const text = [pixel.summary, listing.pitch, pixel.description, p, listing.tags.join(" ")].join("\n");
+    expect(text).not.toMatch(/page_|publish|preview|\bsites?\b|Build a page|build-a-page/i);
   });
 
   it("Pena persuades honestly and keeps the fact list outside the copy", () => {

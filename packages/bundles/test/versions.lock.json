@@ -44,8 +44,8 @@
     "hash": "f486677b679efd1ed83bab51d2c032f7db2cc3e9f7fcb97d26bef0c3f3393f56"
   },
   "core/juno": {
-    "version": 7,
-    "hash": "bbe944dfebb49a7e3c3ab199ae18946d8e41229a1d8d7007a06111ee33005fbd"
+    "version": 6,
+    "hash": "ea8bef65243d55113406e905376a61dafadaa845a4e86bf31c0234207576ef22"
   },
   "core/keep-memory-tidy": {
     "version": 2,
@@ -74,6 +74,10 @@
   "core/noor": {
     "version": 5,
     "hash": "a73b7c517749a1de90cf34db4073ef495265a4ed930281b77ba1e62da9b5d822"
+  },
+  "core/pixel": {
+    "version": 6,
+    "hash": "10160e6f2fb2748cd3b50c97272dbcafca11a56de48adf075cdd481efcda6dcc"
   },
   "core/plan-my-day": {
     "version": 3,
