@@ -334,14 +334,13 @@ describe("shell: Settings leads to everything tucked away", () => {
     await within(stage).findByRole("heading", { level: 1, name: "Settings" });
     for (const group of SETTINGS_GROUPS) {
       const region = within(stage).getByRole("region", { name: group.title });
-      // GitHub is on in the demo space: its screen closes Connections.
-      const extra = group.title === "Connections" ? ["/settings/github"] : [];
+      // GitHub is on in the demo space, and still adds no row (#622).
       await waitFor(() =>
         expect(
           within(region)
             .getAllByRole("link")
             .map((l) => l.getAttribute("href")),
-        ).toEqual([...group.items.map((d) => d.to), ...extra]),
+        ).toEqual(group.items.map((d) => d.to)),
       );
       for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
     }

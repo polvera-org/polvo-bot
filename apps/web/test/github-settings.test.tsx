@@ -414,12 +414,12 @@ describe("github settings: only pull requests with a label (#235)", () => {
 });
 
 describe("github settings: the screen", () => {
-  it("is reachable from Settings while the plugin is on", async () => {
-    const user = userEvent.setup();
-    const { router } = renderApp("/settings", polvera);
-    await user.click(await screen.findByRole("link", { name: /^GitHub/ }));
-    expect(router.state.location.pathname).toBe("/settings/github");
-    expect(await screen.findByRole("heading", { level: 1, name: "GitHub" })).toBeInTheDocument();
+  it("has no row in Settings, and stays open at its own address", async () => {
+    renderApp("/settings", polvera);
+    // Settings home and its sidebar both list the rows; neither has GitHub.
+    expect((await screen.findAllByRole("link", { name: /^AI connection/ })).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("link", { name: /^GitHub/ })).toEqual([]);
+    expect(document.querySelector('a[href="/settings/github"]')).toBeNull();
   });
 
   it("shows the bot, the repos and the toggle rules", async () => {
