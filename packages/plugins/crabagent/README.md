@@ -164,12 +164,14 @@ fills its token prices. The page keeps each provider's model list and key separa
 | `sandcrabHome` | `SANDCRAB_HOME`, absolute (`libkrun`, `docker`) |
 | `crabdPath` | `SANDCRAB_CRABD`, absolute (`libkrun`, `docker`) |
 | `contextWindow` | `CRABAGENT_CONTEXT_WINDOW`, tokens. Empty: crabagent's own figure (per model family, else 128000) |
+| `maxTurns` | Advanced: `SANDCRAB_AGENT_MAX_TURNS`, the most model requests crabagent makes in one turn of its work (crabagent's own default is 100), default 1000. Past it, crabagent stops and asks you to say continue; polvo's run limits (320 turns, 2 h) still apply on top |
 | `binaryPath` | the binary, absolute. Empty: `POLVO_CRABAGENT_BIN`, else the installed one |
 | `approvals`, `billing` | as every ACP harness |
 
-crabagent's other limits (`CRABAGENT_MAX_TURNS`, retries, wall time, tokens and cost per turn, the
-loop limit, the compaction threshold and reserve) are not settings: polvo's own run limits (turns,
-time, budget) end a run, and crabagent's defaults stand below them.
+crabagent's other limits (retries, wall time, tokens and cost per turn, the loop limit, the
+compaction threshold and reserve) are not settings: polvo's own run limits (turns, time, budget)
+end a run, and crabagent's defaults stand below them. `maxTurns` is a setting, and polvo's run
+limits apply on top of it too: a run ends at 320 turns or 2 hours, whatever it says.
 
 ## The install
 
