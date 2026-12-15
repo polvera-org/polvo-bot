@@ -4,7 +4,7 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import type { WorkspaceCheckDto } from "@polvo/shared";
+import { readGithubAddress, type WorkspaceCheckDto } from "@polvo/shared";
 import { EMPTY_REPOSITORY, hostGit, isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 
 /**
@@ -133,14 +133,14 @@ export function folderProblemOf(w: ProblemSource & { status: string }): { messag
 }
 
 /**
- * GitHub's SSH address as the HTTPS one: polvo signs in to GitHub with the plugin's token over
- * HTTPS and holds no SSH key, so `git@github.com:owner/repo.git` could never clone. Other
- * addresses come back as they are.
+ * The address polvo clones a pasted one from. A GitHub repository's address, in any form the owner
+ * pastes (`https://github.com/o/r`, `git@github.com:o/r.git`, …), is its HTTPS one: polvo holds no
+ * SSH key, signs in to GitHub with the plugin's token over HTTPS when there is one, and a public
+ * repository needs no login at all (#627). An address on github.com that names no repository is
+ * `{ problem }`, in the owner's words. Other addresses come back as they are, for git to read.
  */
-export function githubHttpsUrl(url: string): string {
-  const u = url.trim();
-  const m =
-    /^git@github\.com:([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(u) ??
-    /^ssh:\/\/git@github\.com(?::22)?\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(u);
-  return m ? `https://github.com/${m[1]}.git` : u;
+export function cloneAddress(url: string): { url: string } | { problem: string } {
+  const github = readGithubAddress(url);
+  if (!github) return { url: url.trim() };
+  return "problem" in github ? github : { url: github.cloneUrl };
 }

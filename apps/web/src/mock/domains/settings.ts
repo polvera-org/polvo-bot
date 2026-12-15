@@ -7,6 +7,7 @@ import {
   credentialCreateInput,
   credentialUpdateInput,
   matchCredentialProxyProvider,
+  readGithubAddress,
   workspaceCreateInput,
   workspacePatchInput,
   type AboutDto,
@@ -305,9 +306,13 @@ export const routes = [
       const v = parse(workspaceCreateInput, ctx.body);
       if (v.source.kind === "path" && ctx.db.table<SpaceRow>(T.spaces).get(ctx.space())?.role === "member")
         throw new HttpError("forbidden", "Only the space's owner can add a folder from this computer.");
+      // Like the API (#627): a GitHub address clones over HTTPS; one that names no repository is refused.
+      const github = v.source.kind === "clone" ? readGithubAddress(v.source.url) : null;
+      if (github && "problem" in github) throw invalid(github.problem);
       const now = ctx.now();
       const row = ctx.db.table<WorkspaceRow>(T.workspaces).insert({
         ...v,
+        ...(github ? { source: { kind: "clone" as const, url: github.cloneUrl } } : {}),
         id: ctx.uuid(),
         spaceId: ctx.space(),
         status: v.source.kind === "clone" ? "cloning" : "ready",

@@ -51,7 +51,7 @@ import { credentialDto, credentialProxyOf, microusd, spaceSettingsDto, workspace
 import { requireSpaceOwner, spaceOf, userOf } from "../../http/context.js";
 import { conflict, invalid, notFound } from "../../http/errors.js";
 import { browseFolders } from "./folder-browse.js";
-import { CLONE_FIX, checkOk, expandHome, folderProblem, folderProblemOf, githubHttpsUrl, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
+import { CLONE_FIX, checkOk, expandHome, folderProblem, folderProblemOf, cloneAddress, isNewFolderPath, makeEmptyProject, problemOf } from "./folders.js";
 import { spaceRefOf } from "../../spaces.js";
 
 const idParam = z.object({ id: z.uuid() });
@@ -303,7 +303,9 @@ export function settingsRoutes(app: ZApp, ctx: RouteContext): void {
       }
     }
     // A GitHub folder clones, fetches and pushes with the GitHub plugin's token, when there is one.
-    const cloneUrl = b.source.kind === "clone" ? githubHttpsUrl(b.source.url) : null;
+    const address = b.source.kind === "clone" ? cloneAddress(b.source.url) : null;
+    if (address && "problem" in address) throw invalid(address.problem);
+    const cloneUrl = address?.url ?? null;
     const credentialId = cloneUrl ? await engine.sessions.gitCredentialFor(space, cloneUrl) : null;
     let row;
     try {

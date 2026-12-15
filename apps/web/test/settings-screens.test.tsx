@@ -91,6 +91,9 @@ describe("settings: plain helpers", () => {
     expect(whereFrom(ws)).toBe("Copied from git.example.com/cobu/shop-site");
     expect(usedBy(ws, [])).toBe("No agent starts here yet");
     expect(suggestName("https://git.example.com/cobu/shop-site.git")).toBe("shop-site");
+    expect(suggestName("https://github.com/octocat/Hello-World")).toBe("hello-world");
+    expect(suggestName("git@github.com:octocat/Hello-World.git")).toBe("hello-world");
+    expect(suggestName("git@git.example.com:shop.git")).toBe("shop");
     expect(suggestName("~/work/My Project/")).toBe("my-project");
   });
 
