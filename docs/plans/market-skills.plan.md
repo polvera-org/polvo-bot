@@ -54,7 +54,7 @@ with depth in `references/` and `scripts/`.
 |---|---|---|
 | `core/financial-analysis` | New. Runway, burn, pricing, unit economics, token and infrastructure budgets, NPV and payback, low/base/high scenarios; every figure computed by a bundled script, never in the head | `core/scout` |
 | `core/skill-craft` | New. Writing, trimming and auditing a skill; turning a repeated agent mistake into a lasting fix. In Polvo a skill change is proposed to the owner, not written to disk | `core/lead` |
-| `core/design-direction` | New. A visual system (DESIGN.md), directing a page or app UI across widths, a 0–10 audit for machine-made look, an HTML mockup before building | `core/juno` (the designer agent and Pages were removed in #620) |
+| `core/design-direction` | New. A visual system (DESIGN.md), directing a page or app UI across widths, a 0–10 audit for machine-made look, an HTML mockup before building | `core/pixel` (back in the Market as the designer, with no page tools; Pages stay removed since #620) |
 | `core/content-strategy` | New. Goals, audience, pillars, channel roles, series, calendar, a performance review, and briefs another agent can make without asking | `core/quill` |
 | `core/update-the-docs` | Widened: also keeps the space's shared knowledge true (verified facts only, `INDEX.md` in step, stale notes pruned, a link and freshness check script) | unchanged |
 | `core/comms-craft` | Gains Brazilian Portuguese registers | unchanged |
