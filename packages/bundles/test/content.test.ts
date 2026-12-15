@@ -172,8 +172,10 @@ describe("skills", () => {
     expect(plan.body).toMatch(/`message_child`/);
     expect(plan.body).toMatch(/plans folder if it has one, else to your memory/);
     expect(plan.body).toMatch(/at most twice/);
-    // A plan is plain text: no validator script or viewer to depend on.
-    expect((plan.files ?? []).every((f) => f.path.endsWith(".md"))).toBe(true);
+    // A plan is plain text an agent reads without any tool: the one script only checks it, and the
+    // skill works without a shell.
+    expect((plan.files ?? []).map((f) => f.path).filter((p) => !p.endsWith(".md"))).toEqual(["scripts/check-plan.mjs"]);
+    expect(plan.body).toMatch(/node scripts\/check-plan\.mjs <plan-file>/);
     const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
     expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
     expect(plan.body).toMatch(/\*\*Pause first\*\* if [^\n]*pushes, merges or deploys/);

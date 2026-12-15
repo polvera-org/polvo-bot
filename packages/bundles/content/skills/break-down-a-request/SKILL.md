@@ -1,6 +1,6 @@
 ---
 key: core/break-down-a-request
-version: 5
+version: 6
 name: Break down a request
 summary: Turns a big or fuzzy request into small steps in a sensible order.
 pitch: Takes "I want X" and gives back a short plan, who does each step, what can run at once, and what to do first.
@@ -48,7 +48,7 @@ Format:
 > **Start with:** the steps that wait for nothing, and why
 > **Needs your decision:** questions only the owner can answer
 
-For a plan that will run over several turns, keep it as a list with a status per step; `references/plan-format.md` has the shape. Save it to the repository's plans folder if it has one, else to your memory, and update it as steps finish.
+For a plan that will run over several turns, keep it as a list with a status per step; `references/plan-format.md` has the shape. Save it to the repository's plans folder if it has one, else to your memory, and update it as steps finish. Before you hand it back, check it with `scripts/check-plan.mjs` when you can run commands: `node scripts/check-plan.mjs <plan-file>` fails on a step number used twice, a "waits for" that names no step, a loop or an unknown status, and prints the steps that can start now. Fix every error first.
 
 Then wait. Only an agent that runs plans starts the steps, and only after a go: the owner says go, or the request already said to execute. A planner hands the plan back and stops.
 

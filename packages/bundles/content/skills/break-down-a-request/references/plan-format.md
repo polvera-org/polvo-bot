@@ -42,6 +42,8 @@ A step can start when its status is `todo` and every step it waits for is `done`
 
 ## Checking the plan before you run it
 
+`node scripts/check-plan.mjs <plan-file>` checks the first two points and the statuses, and lists what can start; the rest is yours to read.
+
 - Every step number named under "waits for" exists.
 - No loop: following "waits for" from any step never comes back to it.
 - No two steps that can run at the same time edit the same file.

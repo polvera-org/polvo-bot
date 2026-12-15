@@ -139,6 +139,72 @@ describe("financial-analysis: scripts/calc.mjs", () => {
   });
 });
 
+describe("break-down-a-request: scripts/check-plan.mjs", () => {
+  const check = (...args: string[]) => run("break-down-a-request", "check-plan.mjs", args);
+  const tmp = mkdtempSync(join(tmpdir(), "plan-check-"));
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+  const step = (id: string, title: string, waits: string, status: string, extra = "") =>
+    [`${id}. ${title}`, "   who: a teammate", "   result: a file", `   waits for: ${waits}`, `   status: ${status}`, extra].filter(Boolean).join("\n");
+  function plan(name: string, ...steps: string[]) {
+    const file = join(tmp, `${name}.txt`);
+    writeFileSync(file, ["Plan: test", "Goal: one sentence", "Updated: 2026-01-01", "", ...steps, "", "Needs your decision:", "- 9. not a step", ""].join("\n"));
+    return file;
+  }
+
+  it("prints usage on --help, and exits 2 with no file or a missing one", () => {
+    expect(check("--help").out).toMatch(/node scripts\/check-plan\.mjs/);
+    expect(check().code).toBe(2);
+    expect(check(join(tmp, "nope.txt")).code).toBe(2);
+  });
+
+  it("passes the example of references/plan-format.md and names the steps that can start now", () => {
+    const file = plan("ok",
+      step("1", "Build the page", "none", "done"),
+      step("2", "Write the copy", "none", "doing"),
+      step("3", "Review steps 1 and 2", "1, 2", "todo"),
+      step("4", "Wire the form", "1", "todo"),
+      step("5", "Update the docs", "3 and 4", "todo"));
+    const out = check(file, "--json").json();
+    expect(out).toMatchObject({ ok: true, steps: 5, errors: [], counts: { todo: 3, doing: 1, done: 1, stuck: 0 } });
+    expect(out.canStart).toEqual([{ id: "4", title: "Wire the form" }]);
+    const text = check(file);
+    expect(text.code).toBe(0);
+    expect(text.out).toMatch(/^PASS: 5 steps/);
+    expect(text.out).toMatch(/Can start now: 4\. Wire the form/);
+  });
+
+  it("fails on a duplicate number, an unknown step, a bad or missing status and a missing waits for", () => {
+    const file = plan("bad",
+      step("1", "One", "none", "todo"),
+      step("1", "Again", "none", "todo"),
+      step("2", "Two", "7", "finished"),
+      "3. Three\n   who: x\n   result: y",
+      step("4", "Four", "4", "todo"));
+    const r = check(file, "--json");
+    expect(r.code).toBe(1);
+    const errors = (r.json().errors as string[]).join("\n");
+    for (const want of [/step 1: the number is used twice/, /step 2: waits for 7, which is not a step/, /step 2: status "finished" is not one of todo, doing, done, stuck/,
+      /step 3: has no status line/, /step 3: has no "waits for" line/, /step 4: waits for itself/])
+      expect(errors).toMatch(want);
+    expect(check(file).out).toMatch(/^FAIL/);
+  });
+
+  it("fails on a loop in waits for, reported once", () => {
+    const r = check(plan("loop", step("1", "A", "3", "todo"), step("2", "B", "1", "todo"), step("3", "C", "2", "todo"), step("4", "D", "none", "todo")), "--json");
+    expect(r.code).toBe(1);
+    const errors = r.json().errors as string[];
+    expect(errors.filter((e) => /loop/.test(e))).toEqual([expect.stringMatching(/loop in "waits for": 1 -> 3 -> 2 -> 1/)]);
+  });
+
+  it("fails on a file with no steps, and warns on a stuck step that does not say why", () => {
+    expect(check(plan("empty"), "--json").json().errors).toEqual([expect.stringMatching(/no steps found/)]);
+    const stuck = check(plan("stuck", step("1", "A", "none", "stuck"), step("2", "B", "none", "stuck", "   the API key is missing")), "--json").json();
+    expect(stuck.ok).toBe(true);
+    expect(stuck.warnings).toEqual([expect.stringMatching(/step 1: is stuck but does not say why/)]);
+  });
+});
+
 describe("skill-craft: scripts/audit.mjs", () => {
   const audit = (...args: string[]) => run("skill-craft", "audit.mjs", args);
   const tmp = mkdtempSync(join(tmpdir(), "skill-audit-"));
