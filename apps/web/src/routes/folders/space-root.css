@@ -17,3 +17,9 @@
 .space-root__tree {
   min-width: 0;
 }
+.space-delete__path {
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}
