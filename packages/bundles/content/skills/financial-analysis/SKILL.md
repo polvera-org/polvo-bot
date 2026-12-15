@@ -28,7 +28,7 @@ A money answer is only as good as its weakest input. Your result is a short brie
 
 1. **Frame the decision.** One line: the question and what the owner will do with the answer. Example: "At what monthly price does the plan keep a 75% gross margin when heavy users send twice the tokens?"
 2. **Collect inputs.** From what the owner gave you, the workspace, your memory, and primary sources on the web if you have web tools. Note each source and date. Prices change: a vendor price older than a few months is an assumption until rechecked.
-3. **Compute** with the script. It prints JSON; quote its numbers as they are.
+3. **Compute** with the script. It prints JSON; quote its numbers as they are. `node scripts/calc.mjs --help` lists every option. When a question needs a formula the script lacks, write a short script, run it, and include it in the brief. `references/formulas.md` has the formulas the script uses and the usual traps.
 
    | Question | Command |
    | --- | --- |
@@ -39,8 +39,6 @@ A money answer is only as good as its weakest input. Your result is a short brie
    | What do servers and tools cost? | `node scripts/calc.mjs budget --item server:2:40 --item database:1:25 --users 50 --currency USD` |
    | Is the investment worth it? | `node scripts/calc.mjs npv --rate 0.12 --flows -10000,4000,4500,5000 --currency USD` |
    | What if volume or price moves? | `node scripts/calc.mjs scenarios --price 29 --cogs 6.5 --users 100 --fixed-cost 1500 --currency USD` |
-
-   `node scripts/calc.mjs --help` lists every option. When a question needs a formula the script lacks, write a short script, run it, and include it in the brief. `references/formulas.md` has the formulas the script uses and the usual traps.
 4. **Check the result against the inputs.** Does the order of magnitude make sense? Would a small change in one assumption flip the answer? That assumption goes first under risks.
 5. **Write the brief.**
 
