@@ -17,6 +17,13 @@ export interface TreeItem {
   detail?: ReactNode;
   /** A small mark after the detail: a `Badge`, a status letter. The kit renders it, nothing more. */
   trailing?: ReactNode;
+  /**
+   * The row's own actions, at its end: one small control, usually a `Menu` behind an `IconButton`
+   * (spread `tabIndex={-1}` onto it: the tree keeps one tab stop). Shown on hover, focus and
+   * selection, always on touch. Shift+F10, the context-menu key and a right click on the row
+   * press its first button. Clicks and keys inside never reach the row.
+   */
+  actions?: ReactNode;
   /** Plain-text name for the row's tooltip when `label` is not a string. */
   title?: string;
   disabled?: boolean;
@@ -59,6 +66,16 @@ export function TreeView({
     if (id === undefined) return;
     setFocusId(id);
     rowRefs.current.get(id)?.focus();
+  };
+
+  /** Press the row's first action (its menu's trigger), if it has one. */
+  const openActions = (id: string): boolean => {
+    const button = rowRefs.current
+      .get(id)
+      ?.querySelector<HTMLElement>(".polvo-tree__actions button:not(:disabled)");
+    if (!button) return false;
+    button.click();
+    return true;
   };
 
   const act = (item: TreeItem) => {
@@ -111,6 +128,12 @@ export function TreeView({
       case " ":
         act(item);
         break;
+      case "ContextMenu":
+        if (!openActions(item.id)) return;
+        break;
+      case "F10":
+        if (!event.shiftKey || !openActions(item.id)) return;
+        break;
       default:
         return;
     }
@@ -149,6 +172,12 @@ export function TreeView({
               act(it);
             }}
             onKeyDown={(e) => onKeyDown(e, index)}
+            onContextMenu={(e) => {
+              if (it.actions == null) return;
+              e.preventDefault();
+              setFocusId(it.id);
+              openActions(it.id);
+            }}
           >
             <span
               className={cx("polvo-tree__caret", it.expanded && "polvo-tree__caret--open")}
@@ -166,6 +195,25 @@ export function TreeView({
             </span>
             {it.detail != null ? <span className="polvo-tree__detail">{it.detail}</span> : null}
             {it.trailing != null ? <span className="polvo-tree__trailing">{it.trailing}</span> : null}
+            {it.actions != null ? (
+              <span
+                className="polvo-tree__actions"
+                // a menu is portaled but its events still bubble here: none of them is the row's
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  // on the trigger itself (focus is back there after Escape): back to the row
+                  const onTrigger = e.currentTarget.contains(e.target as Node);
+                  if (onTrigger && ["Escape", "ArrowLeft", "ArrowUp"].includes(e.key)) {
+                    e.preventDefault();
+                    focusRow(it.id);
+                  }
+                }}
+              >
+                {it.actions}
+              </span>
+            ) : null}
           </div>
         );
       })}
