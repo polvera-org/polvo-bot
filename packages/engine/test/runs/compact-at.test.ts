@@ -28,7 +28,11 @@ describe.skipIf(!reachable)("an agent's compaction target", () => {
   async function requestOf(compactAtPct: number | null) {
     const agent = await t.agent({ harness: harness.id, compactAtPct });
     harness.script(fakeScripts.reply("ok"));
-    const started = await t.engine.runs.start(t.space, { agentId: agent.id, prompt: "Go.", origin: owner(t.ownerId) });
+    const started = await t.engine.runs.start(t.space, {
+      agentId: agent.id,
+      prompt: "Go.",
+      origin: owner(t.ownerId),
+    });
     await t.done(started.runId);
     return harness.calls.find((c) => c.req.runId === started.runId)!.req;
   }
