@@ -42,7 +42,7 @@ import type {
   ThreadSegment,
   WorkspaceDtoOutput,
 } from "@polvo/shared";
-import { credentialProxyConfigSchema, traitsInInstructions, utf8Bytes } from "@polvo/shared";
+import { credentialProxyConfigSchema, traitsInInstructions } from "@polvo/shared";
 import type { CredentialProxyConfig } from "@polvo/shared";
 
 export const iso = (d: Date): string => d.toISOString();
@@ -187,7 +187,7 @@ export function agentDto(
 /** A skill's support files as responses list them: path and UTF-8 size, never the content. */
 const skillFilesInfo = (files: Skill["files"]): SkillDto["files"] =>
   Array.isArray(files)
-    ? (files as SkillFile[]).map((f) => ({ path: f.path, bytes: utf8Bytes(f.content) }))
+    ? (files as SkillFile[]).map((f) => ({ path: f.path, bytes: Buffer.byteLength(f.content, "utf8") }))
     : [];
 
 export function skillDto(s: Skill): SkillDto {
