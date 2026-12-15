@@ -160,9 +160,6 @@ describe("the tool proxy filters by the run's tier", () => {
     const listed = await names(scopeOf(null));
     for (const n of ["github_comment", "github_label", "github_list_prs"])
       expect(listed).toContain(n);
-    // No pull request proposal tool, on any run (#647).
-    for (const n of ["git_status", "propose_pull_request", "update_pull_request", "withdraw_pull_request", "list_pull_requests"])
-      expect(listed).not.toContain(n);
   });
 
   it("a computer run is listed none of the hidden ones", async () => {

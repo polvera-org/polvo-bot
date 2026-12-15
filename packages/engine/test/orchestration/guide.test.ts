@@ -108,13 +108,30 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/never hold back what the owner asks/);
   });
 
-  it("says how a lead's and an independent child's pull requests go out", () => {
-    // No proposal tool since #650: the lead opens its own, and never merges an independent child.
-    expect(guide).not.toContain("propose_pull_request");
-    expect(guide).toMatch(/You set up your own pull request/);
-    expect(guide).toMatch(
-      /An independent child: run_checks with child once\. Do not merge it: it pushes its own branch and opens its own pull request, and the owner merges it on GitHub\./,
-    );
+  it("never merges an independent child, on any run", () => {
+    for (const computer of [false, true])
+      expect(leadGuide({ computer })).toMatch(
+        /An independent child: run_checks with child once\. Do not merge it: it goes out as its own pull request, never through yours\./,
+      );
+  });
+
+  it("a computer lead pushes its branch and opens its pull request with git and gh", () => {
+    const text = leadGuide({ computer: true });
+    expect(text).not.toContain("propose_pull_request");
+    expect(text).toMatch(/You set up your own pull request: push your branch and open it with git and gh\./);
+    expect(text).toMatch(/An independent child pushes its own branch and opens its own pull request/);
+    expect(text).not.toMatch(/do not push/i);
+  });
+
+  it("a lead without a computer does not push: its work stays on its branch (#650)", () => {
+    // It has no git or gh, and its instructions say to leave changes uncommitted and not push.
+    for (const text of [leadGuide(), leadGuide({ computer: false })]) {
+      expect(text).not.toContain("propose_pull_request");
+      expect(text).toMatch(/Do not push or open a pull request: your work stays on your branch/);
+      expect(text).toMatch(/the owner opens the pull request from the app/);
+      expect(text).toMatch(/An independent child's work stays on its own branch/);
+      expect(text).not.toMatch(/git and gh|You set up your own pull request|pushes its own branch/);
+    }
   });
 
   it("tells a lead when to propose a hire, and that the owner decides", () => {
@@ -130,7 +147,7 @@ describe("leadGuide", () => {
     // 975 until #270 condensed it to about 655 (740 with the hiring rules, #177): every line a tool's own description already says
     // was cut, every rule kept (the tests above pin them). Never move a rule into lead.md: the
     // guide goes to any main agent (#240), custom ones too.
-    expect(words(guide)).toBeLessThan(740);
+    for (const computer of [false, true]) expect(words(leadGuide({ computer }))).toBeLessThan(740);
   });
 });
 
