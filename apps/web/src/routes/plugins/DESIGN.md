@@ -29,7 +29,7 @@ up (open it, or switch it).
 
 ## The list
 
-First a section, "Installed", of one card per plugin the server returns (nothing "coming soon"). A card is an outlined
+First a section, "Installed" (a full `h2`, a peer of the Marketplace section under it), of one card per plugin the server returns (nothing "coming soon"). A card is an outlined
 surface with a hairline, never a card inside a card. On its first line: the icon (28 px, regular weight, in a 40 px
 column, no tile), the name, then at the end the two things you can do with it: a gear that opens the plugin's page
 (`/plugins/:pluginId`) and a switch that turns it on or off for this space. Under them, one line: the mark (Working,

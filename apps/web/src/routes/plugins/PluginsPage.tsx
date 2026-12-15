@@ -133,7 +133,7 @@ export function PluginsPage() {
                 </Banner>
               ) : null}
 
-              <Section id="installed" title="Installed" quiet>
+              <Section id="installed" title="Installed">
                 <div className="plugins-installed">
                   {sorted.map((p) => (
                     <PluginCard
