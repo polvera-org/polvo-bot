@@ -25,7 +25,7 @@ import type { Agent, Child, ChildKind, Workspace } from "@polvo/db";
 import { billingQuery, describeRefusal } from "../budget/index.js";
 import { isEngineError } from "../core/errors.js";
 import { firstLine } from "../core/util.js";
-import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
+import { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 import type { HostToolContext, HostToolResult } from "../extension/index.js";
 import { readPrBranch } from "../computer/index.js";
 import { checkoutRefOf } from "../sessions/workdir.js";

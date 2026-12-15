@@ -47,7 +47,7 @@ built by `apps/api/src/compose.ts`. The harness CLIs are separate processes it s
 | --- | --- | --- |
 | `packages/kernel` | `@polvo/kernel` | The plugin runtime and every contract a plugin, the engine or the automation runner builds against: harness, tool, channel, automation node, bundle, service keys, run events. Depends on `zod` and `@polvo/base` only ([README](../packages/kernel/README.md)) |
 | `packages/base` | `@polvo/base` | The error base (`CodedError`) and the small helpers every package shares (`errorMessage`, `sleep`, `clip`, `isRecord`, `slugify`; node-only `exists`, `isErrno`, `sha256Hex` in `@polvo/base/node`). Imports nothing ([README](../packages/base/README.md)) |
-| `packages/engine` | `@polvo/engine` | Runs, run slots, threads and sessions, the run event log, the MCP tool proxy, approvals, delegation, orchestration (leads and children), the check command, per-slot test databases, and the safety layer under them: secrets, redaction, budget, egress proxy ([README](../packages/engine/README.md)) |
+| `packages/engine` | `@polvo/engine` | Runs, run slots, threads and sessions, the run event log, the MCP tool proxy, approvals, orchestration (leads and children), the check command, per-slot test databases, and the safety layer under them: secrets, redaction, budget, egress proxy ([README](../packages/engine/README.md)) |
 | `packages/db` | `@polvo/db` | The only package that touches the database: SQLite (default) and Postgres adapters behind one port, hand-written migrations for each, repositories and usecases. No SQL, driver or handle leaves it ([README](../packages/db/README.md)) |
 | `packages/workspaces` | `@polvo/workspaces` | Git and files: mirrors of your repositories, per-session checkouts, scratch folders, agent memory, attachments ([README](../packages/workspaces/README.md)) |
 | `packages/automations` | `@polvo/automations` | Automation graphs: validation, the runner, triggers and schedules, recovery after a restart ([README](../packages/automations/README.md)) |
@@ -87,7 +87,7 @@ agent's computer gets inside the image, [README](../deploy/agent/README.md)) and
 - `engine` imports `kernel`, `db` and `workspaces`. It does not import Fastify, a plugin or
   `shared`. Inside it, areas import one way by group:
   [coding-standards.md](coding-standards.md#module-layout) has the rule, `polvo/engine-areas`
-  checks it. The core imports no product area (delegation, orchestration, proposals, checks,
+  checks it. The core imports no product area (orchestration, proposals, checks,
   the queue); those register with it through `engine.extend`.
 - `automations` imports `kernel`, `db` and `shared`. It reaches the engine only through the
   kernel's service keys.
@@ -153,7 +153,7 @@ environment; every problem is reported together and the process exits with code 
 4. The kernel, with host contributions registered as plugin `core`: the automation step types
    (the Work loop reads with the core read steps, #643) and the web tools `search_web` and
    `ask_web`.
-5. The engine, with delegation and orchestration added through its extension point. Before
+5. The engine, with orchestration added through its extension point. Before
    orchestration, `assertGit` stops the start on git older than 2.38. The engine provides the
    kernel's service keys. The host adds `PluginFailures` (the failure ledger), `BundledAgents`,
    `OrchestrationService` and `FastModel` (a voice call's model turn, `src/fast-model.ts`).
@@ -238,8 +238,7 @@ sequenceDiagram
 4. **Slot.** At most `POLVO_MAX_RUNS` harness processes run at once (default 4). A run waits for a
    numbered slot in one of two queues: **first** (the owner's and channel messages, a lead's runs)
    or **background** (children's runs, which never take the last slot). A waiting run writes
-   `run.queue` with how many start before it. A `delegate` helper takes no slot: it runs in its
-   caller's. The slot gives the run `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` and, with a test server
+   `run.queue` with how many start before it. The slot gives the run `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` and, with a test server
    configured, `POLVO_TEST_DATABASE_URL`; the run also gets `POLVO_RUN_ID`.
 5. **Run.** The engine builds a `RunRequest` (prompt, folder, exact environment, limits, the MCP
    address and a token) and calls the harness plugin's `start` or `resume`. The plugin turns that
@@ -275,7 +274,7 @@ Because the log is the source and the stream is a replay of it, a reload or a dr
 loses nothing: the client reconnects with the last `seq` it drew (`apps/web/src/api/sse.ts`).
 
 The event types (`run.status`, `text.delta`, `tool.started`, `approval.requested`,
-`delegation.started`, `card`, `usage`, `report` and the rest) are zod schemas in the kernel, with a
+`child.started`, `card`, `usage`, `report` and the rest) are zod schemas in the kernel, with a
 mirror in `@polvo/shared` for the web app. The table is in the
 [kernel README](../packages/kernel/README.md#run-events).
 
@@ -359,8 +358,8 @@ Agents reach Polvo's tools through one small MCP server inside the engine
 (`packages/engine/src/tools/proxy.ts`): `POST /mcp` on loopback, JSON-RPC, no SDK.
 
 - The bearer token is the run's own. A missing, unknown or ended run's token answers 401.
-- `tools/list` answers only what this run was granted, plus host tools (`delegate`, `wait`, and
-  in a lead's own chat `spawn`, `children`, `message_child`, `stop_child`, `sync_child`,
+- `tools/list` answers only what this run was granted, plus host tools (`wait`, and in a
+  lead's own chat `spawn`, `children`, `message_child`, `stop_child`, `sync_child`,
   `merge_child`, `run_checks`) and `permission` for a harness that can use it.
 - Every call goes through one pipeline, the same for an agent and for an automation:
   exists → granted → input valid → budget → approval if needed → execute → output valid and
@@ -381,33 +380,18 @@ chat, and may choose "always allow" for that exact command, path or address. An 
 not get the tool: its adapter asks the same question in the host (`RunPermissions`), and the owner
 gets the same card.
 
-## Delegation
-
-One agent hands a task to another through the host tool `delegate`. It is an engine extension
-(`packages/engine/src/delegation/`), registered through `engine.extend`.
-
-The host decides whether a hand-off may happen. In order: there is a line from the caller to the
-target (the team screen draws these), the name is not ambiguous, no agent appears twice in the
-chain, the chain is at most three deep, the helper's default workspace is the caller's or none, the
-caller has no other helper at work, and there is budget left.
-
-The helper runs as a child run in the caller's folder. It gets the intersection of its own grants
-and the caller's, and a budget no larger than what the caller has left. Its cost rolls up to every
-ancestor. The caller gets back the helper's last message as a colleague's report, never its raw
-tool output. If the caller's run ends first, the helper is stopped, and the caller's chat says
-why (the owner stopped it, a limit, or the caller ended its turn without waiting).
-
-Detail: [engine README, "Delegation"](../packages/engine/README.md#delegation).
-
 ## Orchestration: leads and children
 
-Delegation is one helper, in the caller's folder, while the caller waits. Orchestration is the
-other shape: a lead starts **children** that work in parallel, in the background, and report back.
-It is an engine extension (`packages/engine/src/orchestration/`), registered next to delegation
-in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`. Pull request
+An agent hands work to another agent one way: a lead starts **children** with `spawn`. Each works
+in its own chat, in parallel and in the background, steerable with `message_child`, and reports
+back. (The blocking `delegate` tool, one helper in the caller's folder while the caller waited, was
+removed in #666; the team screen's lines, `delegation_edges`, are who a lead may spawn.)
+It is an engine extension (`packages/engine/src/orchestration/`), registered through
+`engine.extend` in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`. Pull request
 proposals come with it: `createOrchestration` builds them and registers them through
 `engine.extend` as the `proposals` extension, whose `pullRequests` port the owner's "Open a pull
-request" card reads. The API reads them as `orchestration.proposals`.
+request" card reads. The API reads them as `orchestration.proposals`. Their chat stack and web
+client are gone (#649): they show only as review queue entries.
 
 - **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
   owner sets `can_lead`; setup sets it for the main agent, and so does "Make main agent".
@@ -514,7 +498,7 @@ sequenceDiagram
   run starts in it. A hand-off is `Runs.start({ parentSessionId })`: a child session under the
   call, on the agent's own harness, with owner origin.
 - **Hang-up**: however the call ends, the plugin cancels its hand-offs still running
-  (`Runs.cancel`, reason `parent`; the engine stops what they delegated to), waiting at most 5 s.
+  (`Runs.cancel`, reason `parent`), waiting at most 5 s.
   The write-up (`apps/api/src/call-write-up.ts`) has the fast model summarise the call
   (`call-summary.ts`, up to 20 s, stored on the call session), posts the transcript in the chat the
   call came from with a `call` card holding the summary, then in the call session, then ends it.

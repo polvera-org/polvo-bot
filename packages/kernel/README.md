@@ -593,8 +593,6 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `tool.finished` | `toolCallId`, `name`, `ok`, `summary?`, `error?`, `durationMs?`, `output?: ToolOutput` (a terminal call's redacted tail) |
 | `approval.requested` | `approvalId`, `toolCallId?`, `action`, `summary`, `details?`, `expiresAt` |
 | `approval.resolved` | `approvalId`, `status: approved \| denied \| expired \| cancelled`, `via?` |
-| `delegation.started` | `delegationId`, `toAgentId`, `childSessionId`, `childRunId`, `task` |
-| `delegation.finished` | `delegationId`, `state`, `summary`, `costMicrousd` |
 | `run.queue` | `ahead`: queued runs that start before this one (0 = next) |
 | `child.started` | `childId`, `childThreadId`, `agentId`, `title`, `kind: stacked \| independent \| scratch`, `branch`, `task` |
 | `child.merged` | `childId`, `childThreadId`, `title`, `sha`, `files`, `additions`, `deletions` |
@@ -602,7 +600,7 @@ type RunEvent = { runId: string; seq: number; at: string } & RunEventBody;
 | `card` | `toolCallId?`, `card` |
 | `usage` | `turns`, `costMicrousd`, `estimated`, `apiEquivalentMicrousd?`, `inputTokens?`, `outputTokens?`, `contextTokens?`, `contextLimitTokens?` |
 | `context.compacted` | `trigger: auto \| manual`, `preTokens?`, `postTokens?`, `postTokensEstimated?` |
-| `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `delegation_refused`, `delegation_stopped`, `delegation_interrupted`, `test_db_unavailable`, `autonomy`, `auto_approved` |
+| `notice` | `code` (one of `NOTICE_CODES`), `message`, `toolCallId?` (`auto_approved` only). Includes `workspace`, `router_skipped`, `commits_folded`, `restart`, `budget_warning`, `harness_note`, `test_db_unavailable`, `autonomy`, `auto_approved` |
 | `report` | `report: FinalReport` |
 | `error` | `message` |
 
@@ -742,7 +740,6 @@ Ready-made scripts in `fakeScripts`:
 | `harnessTool(name?, summary?)` | One of the harness's own tool calls, then a reply |
 | `appTool(name, input)` | An app tool through the MCP proxy, then a reply |
 | `approval(name, input)` | The same with an outward tool: the proxy raises the approval and the script continues once it is decided |
-| `delegation(toAgentId, task)` | Calls the host tool `delegate` with `{ agentId, task }` |
 | `failedResult(message?, stopReason?)` | The harness reports a result with `ok: false` |
 | `crash(stderrTail?, code?)` | The process dies without a result |
 | `hang()` | One event, then silence: for the wall-clock and idle timeouts and for stop |

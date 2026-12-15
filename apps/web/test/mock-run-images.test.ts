@@ -34,7 +34,7 @@ function readPictures(runId: string): string[] {
 
 describe("mock pictures an agent read", () => {
   it("picks the scripts by their words", () => {
-    const opts = { hasWorkspace: true, hasDelegate: false };
+    const opts = { hasWorkspace: true };
     expect(pickScript("Take a screenshot of the history screen", opts)).toBe("screenshot");
     expect(pickScript("Show me screenshots of every screen", opts)).toBe("screenshots");
   });

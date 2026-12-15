@@ -4,7 +4,6 @@ import type { AgentAvatarState } from "@polvo/ui";
 import { AgentAvatar, Button, Icon, Markdown } from "@polvo/ui";
 import { memo, useMemo, useState } from "react";
 
-import type { HelperState } from "../../components/HelperRow";
 import { relativeDay } from "../../lib/dates";
 import { chatBreaks } from "../../lib/plainText";
 import { TurnFoot } from "./Activity";
@@ -20,7 +19,6 @@ import {
 } from "./cards";
 import { useHarnesses } from "../../api";
 import { useChatEnv } from "./env";
-import { Helper } from "./Helper";
 import type { Row } from "./history";
 import { continueWords, modelWords } from "./setup";
 import { MemoryLine } from "./Memory";
@@ -189,7 +187,10 @@ function MessageBubble({
   );
 }
 
-/** Notices worth a second look: money, and a helper that was refused or stopped. */
+/**
+ * Notices worth a second look: money, and (stored by an older version) a helper of the removed
+ * `delegate` tool that was refused or stopped (#666).
+ */
 const WARNING_NOTICES: ReadonlySet<string> = new Set([
   "budget_warning",
   "delegation_refused",
@@ -197,48 +198,14 @@ const WARNING_NOTICES: ReadonlySet<string> = new Set([
   "delegation_interrupted",
 ]);
 
-/** A hand-off's state as its row shows it: still open when its run ended (a restart) is stopped. */
-function handedOffState(part: Extract<RunPart, { kind: "delegation" }>, runEnded: boolean): HelperState {
-  if (part.state === null) return runEnded ? "stopped" : "working";
-  return part.state === "succeeded" ? "done" : "failed";
-}
-
-/**
- * Work the agent handed to another agent: the helper's row, closed until the owner opens it.
- * `runEnded`: the run that handed it off is over, so no word on it will come any more.
- */
-function HandedOff({
-  part,
-  runEnded,
-}: {
-  part: Extract<RunPart, { kind: "delegation" }>;
-  runEnded: boolean;
-}) {
-  const env = useChatEnv();
-  return (
-    <Helper
-      agentId={part.toAgentId}
-      childSessionId={part.childSessionId}
-      childRunId={part.childRunId}
-      state={handedOffState(part, runEnded)}
-      summary={part.summary}
-      threadId={env.threadId}
-      testId="handoff-card"
-    />
-  );
-}
-
 function Part({
   part,
   first,
   last,
-  runEnded,
 }: {
   part: RunPart;
   first: boolean;
   last: boolean;
-  /** The turn's run is over. */
-  runEnded: boolean;
 }) {
   switch (part.kind) {
     case "text":
@@ -252,8 +219,6 @@ function Part({
       );
     case "approval":
       return <ApprovalCard approval={part} />;
-    case "delegation":
-      return <HandedOff part={part} runEnded={runEnded} />;
     case "card":
       return <OtherCard part={part} />;
     case "notice":
@@ -341,7 +306,6 @@ const Turn = memo(function Turn({ row, newest, actionable }: TurnProps) {
               part={b.part}
               first={b.first}
               last={b.last}
-              runEnded={!running}
             />
           ),
         )}

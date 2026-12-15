@@ -395,8 +395,8 @@ folders part gives way first.
   or last synced. Ahead: commits on the conversation's branch that the base does not have (kept
   changes, and the merge commit a sync makes); both from `GET /sessions/:id/freshness`. "Not
   pushed" only once the branch is on GitHub and only while it is ahead of its base (before that,
-  "ahead" counts the same commits; at 0 ahead there is nothing to push); `New
-  commits not sent yet` on an open proposal. A count the server could not tell is left out.
+  "ahead" counts the same commits; at 0 ahead there is nothing to push). A count the server
+  could not tell is left out.
 - **What else the sheet holds:**
   - first, while a folder is behind its base: "shop-site is 2 commits behind dev" with **Fetch and
     sync** (`FolderSync.tsx`), the same action as Sync on each folder's row in the setup panel. Not drawn when level. A sync is a plain merge, tried without
@@ -405,12 +405,7 @@ folders part gives way first.
     the conversation (as if typed) asking the agent to merge the base in and resolve those
     files, then closes the sheet. It waits while a run is going. There are no merge or rebase
     controls;
-  - last, under a hairline and a small label, **Pull requests**: the chat's proposals, the stack
-    bottom first with Approve, Edit, Reject…, Retry, "Approve stack", then the ones that ended with
-    their links (`ProposalStack.tsx`). A child's chat links here with `?prs=open`, which opens the
-    sheet once (the parameter is then dropped from the address, so a `/clear`, a reload or a way
-    back does not open it again);
-  - then **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
+  - last, **On GitHub**: one row per folder with pushed or unpushed work, the chat's own and its
     helpers', with the pull request, the checks and "View changes" (`WorkRows.tsx`). Read-only.
 - **Colour.** Muted words; what is the owner's to settle in ink. No lime and no flame. The one
   exception is the pair of counts: lines added in `--polvo-diff-add` (a muted green), lines

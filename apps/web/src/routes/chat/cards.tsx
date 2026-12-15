@@ -3,7 +3,6 @@ import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
-import { GitPullRequestIcon } from "@phosphor-icons/react/dist/csr/GitPullRequest";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
@@ -23,14 +22,10 @@ import { Link } from "react-router";
 
 import {
   errorMessage,
-  isLiveProposal,
   needsDiscardConfirm,
   useDiscardSession,
   useLiveAutomationRun,
   useRefreshThread,
-  useThread,
-  useThreadProposals,
-  type Proposal,
 } from "../../api";
 import {
   ApprovalCard as SharedApprovalCard,
@@ -111,12 +106,10 @@ function FileList({ files }: { files: readonly ReportFile[] }) {
  * and has no buttons. The folder's state (uncommitted files, the branch, a pull request) is the
  * status line under the message box, and keeping, discarding and opening a pull request are in
  * the Changes sheet it opens. Only the newest one of the current conversation (`actionable`) says
- * where a child's work went: merged into its lead, or proposed there.
+ * where a child's work went: merged into its lead.
  */
 export function ChangesCard({ run, actionable }: { run: RunView; actionable: boolean }) {
   const env = useChatEnv();
-  // A child's work proposed as a pull request on its lead: the lead's chat holds it now.
-  const proposed = useProposedOnLead(env.threadId, actionable && !env.readOnly);
   const files = run.report?.files ?? [];
   if (files.length === 0) return null;
   const head = changesHeadline(files);
@@ -141,68 +134,11 @@ export function ChangesCard({ run, actionable }: { run: RunView; actionable: boo
       </ChatCard>
     );
   }
-  if (proposed) return <ProposedOnLead head={head} proposal={proposed} />;
   return (
     <ChatCard testId="changes-card" icon={<Icon icon={FileTextIcon} size={16} />} title={head}>
       <FileList files={files} />
     </ChatCard>
   );
-}
-
-/**
- * This chat's live pull request proposal when it shows on another chat (its lead's stack): the
- * server answers a child's chat with its lead's proposals.
- */
-function useProposedOnLead(threadId: string, enabled: boolean): Proposal | undefined {
-  const list = useThreadProposals(threadId, enabled).data;
-  // The stack may be cached for the chat's other cards: only the current one says so.
-  if (!enabled) return undefined;
-  return list?.find(
-    (p) => p.source.threadId === threadId && p.leadThreadId !== threadId && isLiveProposal(p),
-  );
-}
-
-/** A child's changes card once its work is proposed on its lead: where it went, and a link there. */
-function ProposedOnLead({ head, proposal }: { head: string; proposal: Proposal }) {
-  const leadTitle = useThread(proposal.leadThreadId).data?.title ?? "the lead's chat";
-  return (
-    <ChatCard
-      testId="changes-card"
-      icon={<Icon icon={GitPullRequestIcon} size={16} />}
-      title={head}
-      actions={
-        <Link className="chat-link" to={`/chat/${proposal.leadThreadId}?prs=open`}>
-          <span className="chat-link__words">Open the pull requests in {leadTitle}</span>
-          <Icon icon={ArrowUpRightIcon} size={14} />
-        </Link>
-      }
-    >
-      <p className="chat-card__note">
-        Proposed as a pull request in {leadTitle}. {proposedWords(proposal)}
-      </p>
-    </ChatCard>
-  );
-}
-
-/** Where a proposed child's pull request stands, said from the child's chat. */
-function proposedWords(p: Proposal): string {
-  switch (p.state) {
-    case "proposed":
-      return "It waits for your OK there.";
-    case "approved":
-    case "publishing":
-      return "It is approved and on its way out.";
-    case "open":
-      return p.unpushed
-        ? "Its pull request is open; new commits wait for your OK there."
-        : "Its pull request is open.";
-    case "failed":
-      return "It didn't go out. You can retry it there.";
-    case "blocked":
-      return "It is blocked: the pull request under it will not land. Decide it there.";
-    default:
-      return "";
-  }
 }
 
 export function DiscardDialog(props: {

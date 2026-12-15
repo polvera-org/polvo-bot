@@ -19,6 +19,7 @@ import { collectRun, createFakeLauncher, removeRunDirs } from "@polvo/kernel/tes
 import {
   CRABAGENT_HOST_OWNED,
   CRABAGENT_KEY_ENV,
+  CRABAGENT_MAX_TURNS_ENV,
   CRABAGENT_MCP_CALL_TIMEOUT_SECS,
   CRABAGENT_PERMISSION_TIMEOUT_SECS,
   CRABAGENT_TOOL_CALL_HOLD_MS,
@@ -180,6 +181,20 @@ describe("the launch", () => {
     const req = request();
     await run(req, { profile: profileOf({ contextWindow: 400_000 }) });
     expect(launched(req).env.CRABAGENT_CONTEXT_WINDOW).toBe("400000");
+  });
+
+  it("passes the per-turn model-request limit as SANDCRAB_AGENT_MAX_TURNS, only when one is set", async () => {
+    const req = request();
+    // No setting: the profile leaves it to crabagent's own default, so no variable.
+    await run(req);
+    expect(launched(req).env).not.toHaveProperty(CRABAGENT_MAX_TURNS_ENV);
+
+    const set = request();
+    await run(set, { profile: profileOf({ maxTurns: 250 }) });
+    expect(launched(set).env[CRABAGENT_MAX_TURNS_ENV]).toBe("250");
+
+    // The legacy name is never written: the modern one is what crabagent reads.
+    expect(launched(set).env).not.toHaveProperty("CRABAGENT_MAX_TURNS");
   });
 
   it("an OpenAI-compatible provider gets its base URL, and that host is the model host", async () => {

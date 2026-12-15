@@ -989,14 +989,14 @@ describe("health, actions, secrets, host", () => {
           load: () => void seen.push("host load"),
           enable(ctx) {
             seen.push(`host enable, plugins so far: ${sample.contexts.length}`);
-            ctx.register.tool({ ...echoTool, name: "delegate" });
+            ctx.register.tool({ ...echoTool, name: "host_echo" });
             ctx.onDispose(() => void seen.push("host dispose"));
           },
         },
       ],
     });
     expect(seen).toEqual(["host load", "host enable, plugins so far: 0"]);
-    expect(host.registry.tool("delegate")?.pluginId).toBe("core");
+    expect(host.registry.tool("host_echo")?.pluginId).toBe("core");
     expect(host.kernel.manifests().map((m) => m.id)).toEqual(["sample"]);
     await expect(host.kernel.disable(host.space.id, "core")).rejects.toMatchObject({
       code: "unknown_plugin",

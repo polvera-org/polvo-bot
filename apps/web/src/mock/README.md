@@ -80,7 +80,6 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
 | computer, unattended, shell                            | `computer`   | A run that works without asking: what it may do is behind "About this run", an allowed command is a step |
 | approve, install, deploy, push, run                    | `approval`   | Steps, then an approval card. Approve or Deny picks the branch                |
-| delegate, ask, research                                | `delegation` | Hands a task to a helper, whose own run plays a few steps; its row opens to that run. With "impossible" in the message the helper fails (needs an agent it may ask) |
 | fix, change, edit, write, refactor, add, update        | `diff`       | Changes to keep or discard, one private file among them (needs a workspace)   |
 | anything else                                          | `default`    | A plain streamed answer                                                       |
 
@@ -220,11 +219,6 @@ POST   /sessions/:id/commit          → { session, commit, skipped }   (private
 POST   /sessions/:id/discard
 POST   /sessions/:id/pr              → a pending Approval (201); the pull request opens on approve.
                                        A folder with openPrsUnasked: approved at once, opened now
-GET    /threads/:id/proposals        → { items }: the lead chat's stack, bottom first, then the ended
-POST   /threads/:id/proposals        { workspaceId?, title?, body?, draft?, stack } → the proposal (201)
-GET    /proposals                    GET /proposals/:id        PATCH /proposals/:id
-POST   /proposals/:id/decision       { decision: "approve" | "reject" | "retry", note? } → { proposal, outcome }
-POST   /proposals/:id/approve-stack  POST /proposals/:id/withdraw
 GET    /approvals?status=            GET /approvals/:id
 POST   /approvals/:id/decision       { decision: "approve" | "deny" }   (409 once answered)
 GET    /runs/:id                     POST /runs/:id/cancel

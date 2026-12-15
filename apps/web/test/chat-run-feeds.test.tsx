@@ -1,21 +1,12 @@
 // One feed per run (`followRun`, issue #64 helper rows review): every place that follows a run (a
-// helper's row in the call screen's live area and in its transcript, its opened run) shares one
-// `subscribeRun`, closed when the last of them leaves; who joins late gets what came so far. A
-// hand-off in an old chat whose run ended with no word from its helper (a restart) is stopped, and
-// follows nothing.
-import type { RunEvent, RunState } from "@polvo/shared";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+// call hand-off's row, its opened run) shares one `subscribeRun`, closed when the last of them
+// leaves; who joins late gets what came so far.
+import type { RunEvent } from "@polvo/shared";
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { subscribeRun, type RunStreamHandlers } from "../src/api";
-import { UNKNOWN_AGENT } from "../src/lib/agents";
-import { Conversation } from "../src/routes/chat/Conversation";
-import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
-import { Helper } from "../src/routes/chat/Helper";
-import type { Row } from "../src/routes/chat/history";
-import { newRunView } from "../src/routes/chat/run";
+import { useHelperRun } from "../src/routes/chat/Helper";
 import { followRun } from "../src/routes/chat/runFeeds";
 
 vi.mock("../src/api", async (importOriginal) => ({
@@ -110,126 +101,19 @@ describe("followRun", () => {
   });
 });
 
-function row(testId: string) {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <Helper
-          agentId="agent-stock"
-          childSessionId="s1"
-          childRunId="child-1"
-          state="working"
-          summary={null}
-          threadId="t1"
-          testId={testId}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
-
-describe("a running helper drawn twice (the call screen's live row and its transcript row)", () => {
-  it("follows its run over one feed while both are closed; the feed closes once both are gone", () => {
-    const live = row("call-delegate");
-    const aside = row("call-transcript-helper");
-    expect(screen.getAllByTestId(/call-/)).toHaveLength(2);
+describe("a running hand-off's run drawn twice (useHelperRun)", () => {
+  it("follows its run over one feed; the feed closes once both are gone", () => {
+    const a = renderHook(() => useHelperRun("child-1"));
+    const b = renderHook(() => useHelperRun("child-1"));
     expect(feeds.filter((f) => f.runId === "child-1")).toHaveLength(1);
+    a.unmount();
     expect(open("child-1")).toHaveLength(1);
-    live.unmount();
-    expect(open("child-1")).toHaveLength(1);
-    aside.unmount();
+    b.unmount();
     expect(open("child-1")).toHaveLength(0);
   });
 
-  it("a helper that is done follows nothing", () => {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <Helper
-            agentId="agent-stock"
-            childSessionId="s1"
-            childRunId="child-2"
-            state="done"
-            summary="Done."
-            threadId="t1"
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+  it("a hand-off that is done (no run to follow) follows nothing", () => {
+    renderHook(() => useHelperRun(null));
     expect(feeds).toHaveLength(0);
-  });
-});
-
-const env: ChatEnv = {
-  threadId: "t1",
-  agent: UNKNOWN_AGENT,
-  asker: null,
-  lookOf: () => UNKNOWN_AGENT,
-  session: null,
-  workspaceName: null,
-  readOnly: false,
-  say: null,
-};
-
-/** A chat with one turn, whose run (in `status`) handed work off and never heard how it went. */
-function chatWithHandOff(status: RunState) {
-  const row: Row = {
-    kind: "turn",
-    id: "turn:p1",
-    at: "2026-11-28T10:00:00.000Z",
-    run: {
-      ...newRunView("p1", status),
-      parts: [
-        {
-          kind: "delegation",
-          id: "d1",
-          seq: 1,
-          toAgentId: "agent-stock",
-          childSessionId: "s1",
-          childRunId: "child-3",
-          task: "Count the stock.",
-          state: null,
-          summary: null,
-          at: "2026-11-28T10:00:00.000Z",
-        },
-      ],
-    },
-    live: false,
-    prompt: null,
-    sessionId: null,
-    memory: null,
-  };
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ChatEnvContext.Provider value={env}>
-          <Conversation
-            rows={[row]}
-            hasOlder={false}
-            loadingOlder={false}
-            olderFailed={false}
-            onLoadOlder={() => undefined}
-            onRemoveQueued={null}
-          />
-        </ChatEnvContext.Provider>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-  return screen.getByTestId("handoff-card");
-}
-
-describe("a hand-off in an old chat that never heard back (a restart cut it off)", () => {
-  it("shows as stopped, as the call screen does, and opens no feed", () => {
-    const row = chatWithHandOff("failed");
-    expect(row.dataset.state).toBe("stopped");
-    expect(row).toHaveTextContent("Stopped before it finished.");
-    expect(row).not.toHaveTextContent("Working on it…");
-    expect(feeds).toHaveLength(0);
-  });
-
-  it("while its run still goes, it is working, and its run is followed", () => {
-    const row = chatWithHandOff("running");
-    expect(row.dataset.state).toBe("working");
-    expect(feeds.map((f) => f.runId)).toEqual(["child-3"]);
   });
 });

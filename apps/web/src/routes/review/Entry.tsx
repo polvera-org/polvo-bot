@@ -7,7 +7,7 @@ import type { QueueEntry, QueueKind } from "../../api";
 import { useAgentLook } from "../../lib/agents";
 import { formatStamp, relativeDay } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
-import { Actions, ProposalEntry } from "./actions";
+import { Actions } from "./actions";
 import { ChangeProposalEntry } from "./ChangeProposalEntry";
 
 /* One entry of the review queue, as the list and one by one both draw it. */
@@ -16,8 +16,8 @@ import { ChangeProposalEntry } from "./ChangeProposalEntry";
 const KIND_WORDS: Record<QueueKind, string> = {
   approval: "Needs your OK",
   merge: "Merge past a limit",
-  // No entry of this kind is made any more (its engine source is gone, #650); the kind stays
-  // until the web drops it.
+  // The entry is read-only until #650 removes it with the engine: its card is gone, so it shows
+  // its facts and a link only.
   proposal: "Pull request proposal",
   change: "Proposed change",
   pr_tick: "Open pull request",
@@ -171,12 +171,6 @@ export function QueueItem({
         {entry.kind === "change" ? (
           <ChangeProposalEntry
             key={entry.sourceId}
-            entry={entry}
-            onDecided={onDecided}
-            fallback={<Facts details={entry.details} />}
-          />
-        ) : entry.kind === "proposal" ? (
-          <ProposalEntry
             entry={entry}
             onDecided={onDecided}
             fallback={<Facts details={entry.details} />}

@@ -74,6 +74,14 @@ export function gitSummary(behind: number, ahead: number, base: string): string 
   return `${halves.join(", ")} ${base}`;
 }
 
+/** The chat's Work row for the conversation's branch. */
+function branchOf(a: StatusLineInput) {
+  const s = a.session;
+  if (!s || !s.workspaceId || !s.branch) return null;
+  const work = a.work.find((w) => w.sessionId === s.id && w.workspaceId === s.workspaceId) ?? null;
+  return { s, work };
+}
+
 /** "#12" from a pull request's address. */
 function prNumberOf(url: string | null): number | null {
   const m = /\/pull\/(\d+)(?:[/?#]|$)/.exec(url ?? "");
@@ -92,18 +100,9 @@ function openPr(a: StatusLineInput, w: SessionWorkDto | null): StatusLineState["
   return null;
 }
 
-/** The chat's Work row for the conversation's branch. */
-function branchOf(a: StatusLineInput) {
-  const s = a.session;
-  if (!s || !s.workspaceId || !s.branch) return null;
-  const work = a.work.find((w) => w.sessionId === s.id && w.workspaceId === s.workspaceId) ?? null;
-  return { s, work };
-}
-
 /**
  * The changes half of the line: nothing for a clean folder, the uncommitted files (the only part
- * printed in ink) and where a pull request stands. A chat with no folder can still have its
- * helpers' pull requests waiting.
+ * printed in ink) and where a pull request stands.
  */
 export function statusLineOf(a: StatusLineInput): StatusLineState {
   if (!a.workspaceName) return { parts: [], pr: null };

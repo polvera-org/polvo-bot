@@ -45,7 +45,6 @@ interface PastSession {
   segment?: number;
   /** Why this segment began (segments after the first). Default: `/new`. */
   reason?: SegmentReason;
-  delegate?: { agentId: string; name: string; childSessionId: string; childRunId: string };
   /** The chat this segment belongs to. Default: the agent's default chat. */
   threadId?: string;
   /** Who wrote the prompts. Default: the owner, or another agent for delegated work. */
@@ -185,7 +184,6 @@ export function past(s: PastSession, out: ChatSeed): void {
         id,
         agentName: s.agentName,
         workspaceName: s.workspaceName ?? null,
-        delegate: s.delegate ?? null,
         ...(p.reply !== undefined ? { reply: p.reply } : {}),
       });
       const steps = [...preamble, ...script.steps];
@@ -545,28 +543,6 @@ export function chat(): ChatSeed {
   );
   past(
     {
-      n: 202,
-      spaceId: SPACE.polvera,
-      agentId: AGENT.polResearch,
-      agentName: "Researcher",
-      title: "Sources on tokenizers",
-      workspaceId: null,
-      harness: "claude",
-      model: "sonnet",
-      pickedBy: "agent",
-      parentSessionId: sid(201),
-      prompts: [
-        {
-          text: "Find two or three solid sources on: how tokenizers split words",
-          kind: "steps",
-          minutesAgo: 5 * H - 1,
-        },
-      ],
-    },
-    out,
-  );
-  past(
-    {
       n: 201,
       spaceId: SPACE.polvera,
       agentId: AGENT.polLesson,
@@ -578,16 +554,10 @@ export function chat(): ChatSeed {
       model: "opus",
       pickedBy: "owner",
       segment: 1,
-      delegate: {
-        agentId: AGENT.polResearch,
-        name: "Researcher",
-        childSessionId: sid(202),
-        childRunId: rid(202, 0),
-      },
       prompts: [
         {
           text: "Research how tokenizers split words, for the next lesson",
-          kind: "delegation",
+          kind: "steps",
           minutesAgo: 5 * H,
         },
         {

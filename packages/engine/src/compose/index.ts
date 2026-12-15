@@ -114,7 +114,7 @@ export interface Engine {
   /** Loads the space's secrets into the redactor and recovers what a restart interrupted. */
   openSpace(space: SpaceRef): Promise<RecoveryReport>;
   closeSpace(spaceId: string): Promise<void>;
-  /** EXTENSION POINT: host tools and run hooks from outside the core (delegation, orchestration). */
+  /** EXTENSION POINT: host tools and run hooks from outside the core (orchestration). */
   extend(extension: EngineExtension): void;
   /** Refuses new runs, ends active ones with `shutdown`, closes the proxy. */
   shutdown(): Promise<void>;

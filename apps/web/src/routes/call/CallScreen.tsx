@@ -4,7 +4,7 @@ import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
 import { PhoneDisconnectIcon } from "@phosphor-icons/react/dist/csr/PhoneDisconnect";
 import { PhoneXIcon } from "@phosphor-icons/react/dist/csr/PhoneX";
 import { Button, EmptyState, Icon, ScrollArea } from "@polvo/ui";
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useAgents, useApproval } from "../../api";
@@ -19,7 +19,7 @@ import {
   type LiveSession,
 } from "../../layout/LiveCall";
 import { useAgentLook } from "../../lib/agents";
-import { Helper, helperLine, useHelperRun } from "../chat/Helper";
+import { helperLine, useHelperRun } from "../chat/Helper";
 import { lastActionOf } from "../chat/run";
 import { CallCharacter } from "./CallCharacter";
 import type { CallApproval, CallController, CallTask, CallView } from "./controller";
@@ -27,7 +27,7 @@ import { MuteButtons } from "./MuteButtons";
 import { OnScreen } from "./OnScreen";
 import { asksToStartCall, canCallAgain, characterStateOf, problemWords, statusOf } from "./state";
 import { Transcript } from "./Transcript";
-import { useCallDelegates, type CallDelegate, type CallDelegateState } from "./useDelegates";
+import { useCallHandOffs } from "./useHandOffs";
 
 import "./call.css";
 
@@ -38,67 +38,6 @@ const TASK_STATE: Record<CallTask["state"], HelperState> = {
   failed: "failed",
   stopped: "stopped",
 };
-
-/** A delegate's state as its row shows it. */
-function helperState(state: CallDelegateState): HelperState {
-  if (state === "running" || state === "queued") return "working";
-  if (state === "succeeded") return "done";
-  return state === "stopped" ? "stopped" : "failed";
-}
-
-/** One agent a hand-off handed work on to: the shared helper row, closed by default. */
-function Delegate({
-  delegate,
-  threadId,
-  testId,
-  where,
-  onHold,
-}: {
-  delegate: CallDelegate;
-  threadId: string | null;
-  testId: string;
-  where?: string;
-  onHold?: (held: boolean) => void;
-}) {
-  return (
-    <Helper
-      agentId={delegate.agentId}
-      childSessionId={delegate.childSessionId}
-      childRunId={delegate.childRunId}
-      state={helperState(delegate.state)}
-      summary={delegate.summary}
-      threadId={threadId}
-      className="call-delegate"
-      testId={testId}
-      where={where}
-      onHold={onHold}
-    />
-  );
-}
-
-/**
- * A row that says while it is open or has focus inside: the live area keeps it there, the
- * transcript does not scroll it away.
- */
-function HeldDelegate({
-  delegate,
-  threadId,
-  hold,
-  testId = "call-delegate",
-  where,
-}: {
-  delegate: CallDelegate;
-  threadId: string | null;
-  hold: (id: string, on: boolean) => void;
-  testId?: string;
-  where?: string;
-}) {
-  const { id } = delegate;
-  const onHold = useCallback((on: boolean) => hold(id, on), [hold, id]);
-  return (
-    <Delegate delegate={delegate} threadId={threadId} testId={testId} where={where} onHold={onHold} />
-  );
-}
 
 /**
  * A hand-off itself, as a row for the agent on the call: its face and name, and while it works its
@@ -112,7 +51,7 @@ function HandOff({ task, agentId }: { task: CallTask; agentId: string }) {
   const run = useHelperRun(state === "working" ? task.id : null);
   const line =
     state === "working"
-      ? ((run ? lastActionOf(run, (id) => lookOf(id).name) : null) ?? task.title)
+      ? ((run ? lastActionOf(run) : null) ?? task.title)
       : state === "done"
         ? task.title || "Done."
         : helperLine(state, null, null);
@@ -130,43 +69,26 @@ function HandOff({ task, agentId }: { task: CallTask; agentId: string }) {
 }
 
 /**
- * The agents at work on this call, newest last, one flat row each: each hand-off's own row, then
- * the agents it handed its work on to, while they work and for a while after (`DELEGATE_SEEN_MS`).
- * A hand-off's row steps aside while one of its delegates works (that is one piece of work: one
- * working row), and leaves a minute after it finished, as a delegate's does (`gone`).
+ * The agents at work on this call, newest last, one flat row per hand-off, while it works and for a
+ * minute after it finished (`HAND_OFF_SEEN_MS`, `gone`).
  */
 function AtWork({
   tasks,
-  delegates,
   gone,
   agentId,
-  threadId,
-  hold,
 }: {
   tasks: CallTask[];
-  delegates: readonly CallDelegate[];
   gone: ReadonlySet<string>;
   agentId: string;
-  threadId: string | null;
-  hold: (id: string, on: boolean) => void;
 }) {
   const rows: ReactNode[] = [];
-  for (const t of tasks) {
-    const mine = delegates.filter((d) => d.runId === t.id && d.live);
-    const waits = mine.some((d) => helperState(d.state) === "working");
-    if (!waits && !gone.has(t.id))
+  for (const t of tasks)
+    if (!gone.has(t.id))
       rows.push(
         <li key={`handoff:${t.id}`}>
           <HandOff task={t} agentId={agentId} />
         </li>,
       );
-    for (const d of mine)
-      rows.push(
-        <li key={d.id}>
-          <HeldDelegate delegate={d} threadId={threadId} hold={hold} />
-        </li>,
-      );
-  }
   if (!rows.length) return null;
   return (
     <ul className="call-rows" role="list" aria-label="At work">
@@ -195,7 +117,7 @@ function Approval({
   useEffect(() => {
     if (!approval.waiting) void refetch();
   }, [approval.waiting, refetch]);
-  // A delegate's approval: "Always allow" names the agent that asks, not the one on the call.
+  // "Always allow" names the agent that asks (`approval.agent`), else the one on the call.
   if (q.data) return <ApprovalCard approval={q.data} agentName={approval.agent ?? agentName} fit={fit} />;
   if (q.isError)
     return (
@@ -252,35 +174,22 @@ function Notes({
   view,
   agentId,
   agentName,
-  delegates,
   gone,
-  threadId,
-  hold,
 }: {
   view: CallView;
   agentId: string;
   agentName: string;
-  delegates: readonly CallDelegate[];
   gone: ReadonlySet<string>;
-  threadId: string | null;
-  hold: (id: string, on: boolean) => void;
 }) {
   const [shown, setShown] = useState<string | null>(null);
   // Every row has left the live area and nothing waits: no notes (and no gap for them).
-  const atWork = view.tasks.some((t) => !gone.has(t.id)) || delegates.some((d) => d.live);
+  const atWork = view.tasks.some((t) => !gone.has(t.id));
   if (!atWork && !view.approvals.length) return null;
   const waiting = view.approvals.filter((a) => a.waiting);
   const front = waiting.find((a) => a.id === shown) ?? waiting[0];
   return (
     <ScrollArea className="call-notes" data-testid="call-notes">
-      <AtWork
-        tasks={view.tasks}
-        delegates={delegates}
-        gone={gone}
-        agentId={agentId}
-        threadId={threadId}
-        hold={hold}
-      />
+      <AtWork tasks={view.tasks} gone={gone} agentId={agentId} />
       {view.approvals
         .filter((a) => !a.waiting)
         .map((a) => (
@@ -338,21 +247,19 @@ function LiveCall({
   call,
   agentId,
   agentName,
-  threadId,
   backTo,
   onAgain,
 }: {
   call: CallController;
   agentId: string;
   agentName: string;
-  threadId: string | null;
   backTo: string;
   onAgain: () => void;
 }) {
   const navigate = useNavigate();
   const view = useSyncExternalStore(call.subscribe, call.view);
   useOnCallScreen();
-  const { delegates, gone, hold } = useCallDelegates(call);
+  const { gone } = useCallHandOffs(call);
   const name = view.agent?.name ?? agentName;
 
   // Hung up by the owner: back to the chat it came from.
@@ -432,26 +339,9 @@ function LiveCall({
           view={view}
           agentId={view.agent?.id ?? agentId}
           agentName={name}
-          delegates={delegates}
           gone={gone}
-          threadId={threadId}
-          hold={hold}
         />
-        <Transcript
-          lines={view.lines}
-          agentName={name}
-          captions={view.voiceMuted}
-          asides={delegates}
-          renderAside={(d, holdAside) => (
-            <HeldDelegate
-              delegate={d}
-              threadId={threadId}
-              hold={holdAside}
-              testId="call-transcript-helper"
-              where="in the transcript"
-            />
-          )}
-        />
+        <Transcript lines={view.lines} agentName={name} captions={view.voiceMuted} />
       </div>
     </div>
   );
@@ -487,7 +377,6 @@ function CallSession({
         call={call}
         agentId={session.agentId}
         agentName={name}
-        threadId={session.threadId}
         backTo={backTo}
         onAgain={onAgain}
       />

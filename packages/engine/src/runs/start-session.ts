@@ -329,8 +329,8 @@ export function createStartSessionOps(c: RunCtx): Pick<RunOps, "startInSession">
     );
 
     if (a.helper) {
-      // Design 8.2 (review M5): a delegated helper works in its caller's folder while the caller
-      // waits in `delegate`; it takes no slot and starts at once in its caller's slot.
+      // Design 8.2 (review M5): a helper works in its caller's folder while the caller waits on
+      // it in a host tool; it takes no slot and starts at once in its caller's slot.
       a.slot = active.get(internal.parent!.runId)?.slot ?? null;
       c.ops.launch(a, null);
     } else {

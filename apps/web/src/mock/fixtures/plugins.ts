@@ -611,6 +611,14 @@ export const pluginManifests: PluginManifest[] = [
           advanced: true,
         },
         {
+          key: "maxTurns",
+          kind: "number",
+          label: "Most model requests per turn",
+          help: "crabagent's own cap on the model requests it makes in one turn of its work (SANDCRAB_AGENT_MAX_TURNS; its default is 100). Past it, crabagent stops and asks you to say continue. Polvo's run limits still apply on top: a run ends at 320 turns or 2 hours, whatever this says. A very high value can burn a lot of tokens in one turn.",
+          default: 1000,
+          advanced: true,
+        },
+        {
           key: "binaryPath",
           kind: "text",
           label: "crabagent binary",

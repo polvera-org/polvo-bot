@@ -73,7 +73,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
     m = await startManage({ mode: "fake", extraPlugins: [noteKit()] });
     web = await m.web<ProfileClient>("api/agentProfile.ts");
     agents = await m.web<AgentsClient>("api/agents.ts");
-    ada = agentSchema.parse(await agents.createAgent({ name: "Ada", job: "Leads the work", harness: "claude" })).id;
+    ada = agentSchema.parse(await agents.createAgent({ name: "Ada", job: "Leads the work", harness: "claude", canLead: true })).id;
     bea = agentSchema.parse(await agents.createAgent({ name: "Bea", job: "Looks things up", avatarSeed: "bea-1" })).id;
     expect((await m.c.post("/api/team/edges", { fromAgentId: ada, toAgentId: bea })).status).toBe(201);
   });
@@ -160,7 +160,7 @@ describe.skipIf(!reachable)("agent profile contract (web client against the comp
 
   it("a paused helper refuses work handed to it; the asking agent is told why", async () => {
     await web.setAgentPaused(bea, { paused: true });
-    m.fake!.script(fakeScripts.appTool("delegate", { agent: "Bea", task: "Look into it." }));
+    m.fake!.script(fakeScripts.appTool("spawn", { agent: "Bea", task: "Look into it.", title: "Look", folder: "none" }));
     const before = m.fake!.toolResults.length;
     const { runId } = await send(m.c, await threadOf(m.c, ada), "Ask Bea to look into it.");
     await finished(m.c, runId);

@@ -314,7 +314,7 @@ export const ENGINE_AREAS = {
       "threads", "sessions", "intake", "recovery", "work", "compose",
       "publish.ts", "workspaces-service.ts",
     ],
-    product: ["delegation", "orchestration", "checks", "queue"],
+    product: ["orchestration", "checks", "queue"],
     "harness-ops": ["harness-install", "harness-login"],
     entry: ["index.ts"],
   },

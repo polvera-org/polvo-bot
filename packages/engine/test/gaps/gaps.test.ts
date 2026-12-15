@@ -33,8 +33,8 @@ import type { RouterRequest } from "../../src/index.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
 import type { TestDb } from "../support/safety-db.js";
-import { handOff, ofType, startTeam } from "../delegation/support.js";
-import type { Team } from "../delegation/support.js";
+import { handOff, ofType, startTeam } from "../support/team.js";
+import type { Team } from "../support/team.js";
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
@@ -122,8 +122,6 @@ describe.skipIf(!reachable)("engine gaps", () => {
       name: "gaps-recovery-broken",
       recoverSpace: () => Promise.reject(new Error("broken hook")),
     });
-    // The host calling delegation's own hook first is harmless.
-    await t.delegation.recoverSpace(t.space);
     const report = await t.engine.openSpace(t.space);
     expect(calls).toEqual([t.space.id]);
     expect(report).toMatchObject({ runs: [], approvals: [] });
@@ -174,7 +172,6 @@ describe.skipIf(!reachable)("engine gaps", () => {
     const lead = await t.member("Lead");
     const pinned = await t.member("Pinned");
     const open = await t.member("Open", { harness: null });
-    await t.line(lead, pinned, open);
     t.script(lead, [...handOff(pinned, "pinned task").slice(0, 1), ...handOff(open, "open task")]);
     routed.length = 0;
     const sent = await t.ask(lead);
@@ -198,14 +195,13 @@ describe.skipIf(!reachable)("engine gaps", () => {
     const tools = { allowedTools: ["test_post"] };
     const lead = await t.member("Lead", tools);
     const leaf = await t.member("Leaf", tools);
-    await t.line(lead, leaf);
     t.script(lead, handOff(leaf, "post it"));
     t.script(leaf, fakeScripts.approval("test_post", { text: "gap 14" }, "posted"));
     const sent = await t.ask(lead);
-    const asked = await until(
-      async () => ofType(await t.events(sent.runId), "approval.requested")[0],
-      "the helper's approval",
-    );
+    const asked = await until(async () => {
+      const [helper] = await listChildRuns(t.space, sent.runId);
+      return helper ? ofType(await t.events(helper.id), "approval.requested")[0] : undefined;
+    }, "the helper's approval");
     const listed = await t.engine.approvals.list(t.space, {
       status: "pending",
       threadId: sent.threadId,
@@ -229,7 +225,6 @@ describe.skipIf(!reachable)("engine gaps", () => {
   it("gap 16: session actions on a helper's session are refused with a typed reason", async () => {
     const lead = await t.member("Lead");
     const wren = await t.member("Wren");
-    await t.line(lead, wren);
     t.script(lead, handOff(wren, "a small thing"));
     const sent = await t.ask(lead);
     await t.done(sent.runId);
@@ -252,18 +247,6 @@ describe.skipIf(!reachable)("engine gaps", () => {
     await refused(t.engine.sessions.commit(t.space, helper!.id, { message: "m", by }));
     await refused(t.engine.sessions.discard(t.space, helper!.id, { confirm: true, by }));
     await refused(t.engine.sessions.requestPr(t.space, helper!.id, { by }));
-  });
-
-  it("gap 19: a refused hand-off leaves a notice in the caller's log", async () => {
-    const lead = await t.member("Lead");
-    const stranger = await t.member("Stranger");
-    // A caller with a line to someone, asking someone else.
-    await t.line(lead, await t.member("Wren"));
-    t.script(lead, handOff(stranger, "no line to it"));
-    const sent = await t.ask(lead);
-    await t.done(sent.runId);
-    const notices = ofType(await t.events(sent.runId), "notice");
-    expect(notices.map((n) => n.code)).toContain("delegation_refused");
   });
 
   it("gap 2: the default rule store is the database", async () => {

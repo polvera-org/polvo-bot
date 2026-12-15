@@ -21,11 +21,11 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `emptyText`  | `string`               | -       | shown when `items` is empty                              |
 | `className`  | `string`               | -       |                                                          |
 
-`TreeItem`: `id`, `label`, `depth` (0 = root), `kind` (`"branch" \| "leaf"`), `expanded`, `icon`, `detail` (dim text at the end), `trailing` (a small mark after the detail: a `Badge`, a status letter; the kit does not know what it means), `title` (tooltip when `label` is not a string), `disabled`, `selected`.
+`TreeItem`: `id`, `label`, `depth` (0 = root), `kind` (`"branch" \| "leaf"`), `expanded`, `icon`, `detail` (dim text at the end), `trailing` (a small mark after the detail: a `Badge`, a status letter; the kit does not know what it means), `actions` (the row's own `Menu` behind a small `IconButton` with `tabIndex={-1}`; see below), `title` (tooltip when `label` is not a string), `disabled`, `selected`.
 
 ## Keys
 
-One tab stop (the last focused row, else the selected one, else the first). Up/Down move, Home/End jump, Right opens a closed branch or moves to its first child, Left closes an open branch or moves to the parent, Enter and Space activate. Disabled rows take focus but do nothing.
+One tab stop (the last focused row, else the selected one, else the first). Up/Down move, Home/End jump, Right opens a closed branch or moves to its first child, Left closes an open branch or moves to the parent, Enter and Space activate. Disabled rows take focus but do nothing. On a row with `actions`, Shift+F10, the context-menu key and a right click press its first button (open its menu); Escape, Left or Up on that button go back to the row.
 
 ## Example
 
@@ -44,5 +44,5 @@ One tab stop (the last focused row, else the selected one, else the first). Up/D
 ## Do / Don't
 
 - Do: keep `id` stable (a path), so focus and open state survive a refetch.
-- Don't: put interactive controls in `label`, `detail` or `trailing`; the row is the control.
+- Don't: put interactive controls in `label`, `detail` or `trailing`; the row is the control. The one exception is `actions`, a single menu trigger kept out of the tab order.
 - Don't: nest rows; pass the flat list with `depth`.

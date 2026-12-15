@@ -40,7 +40,7 @@ describe("space file tabs", () => {
     expect(path(router)).toBe("/folders/space/zine-editor/MEMORY.md");
   });
 
-  it("shared knowledge and a former agent have their own words", async () => {
+  it("shared knowledge has its own words", async () => {
     renderApp(spaceFileUrl("shared/INDEX.md"), polvera);
     const tab = await (await strip()).findByRole("tab", { name: "INDEX.md, in Shared knowledge" });
     expect(tab.querySelector(".polvo-agent-avatar")).toBeNull();
@@ -63,6 +63,35 @@ describe("space file tabs", () => {
     await waitFor(() => expect(path(router)).toBe(`/folders/${WORKSPACE.polBook}/README.md`));
     expect(router.state.historyAction).toBe("REPLACE");
     expect(saved()).toEqual([CHAT.zineGlossary, README]);
+  });
+
+  it("closing a space file with unsaved text: Keep editing keeps the tab, Leave closes it", async () => {
+    const u = user();
+    save([CHAT.zineGlossary, SHARED]);
+    const { router } = renderApp(spaceFileUrl("shared/INDEX.md"), polvera);
+    const tabs = await strip();
+    await tabs.findByRole("tab", { name: "INDEX.md, in Shared knowledge" });
+    await u.click(await screen.findByRole("button", { name: "Edit" }));
+    await u.type(screen.getByRole("textbox", { name: "Text of INDEX.md" }), "Mine.");
+    const closeTab = () =>
+      u.click(tabs.getByRole("button", { name: 'Close the tab "INDEX.md · Shared knowledge"' }));
+
+    await closeTab();
+    let ask = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await u.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(path(router)).toBe("/folders/space/shared/INDEX.md");
+    expect(saved()).toEqual([CHAT.zineGlossary, SHARED]);
+    expect(tabs.getByRole("tab", { name: "INDEX.md, in Shared knowledge" })).toBeInTheDocument();
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text of INDEX.md" });
+    expect(box.value).toContain("Mine.");
+
+    await closeTab();
+    ask = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await u.click(within(ask).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(path(router)).toBe(`/chat/${CHAT.zineGlossary}`));
+    expect(router.state.historyAction).toBe("REPLACE");
+    await waitFor(() => expect(saved()).toEqual([CHAT.zineGlossary]));
   });
 
   it("reorder mixes chats and files, and the order is kept", async () => {
