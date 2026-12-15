@@ -292,9 +292,10 @@ export function createMemoryOps(core: WsCore, snap: SnapshotOps) {
     readMemoryIndex: (o: ReadIndexInput) => readMemoryIndex(core, o),
 
     /**
-     * Read-only access to named memory folders (an agent's own, the space's shared one), for a
-     * voice call's talker: `listMemoryFiles`, `readMemoryFile`, `searchMemoryFiles`. Every path
-     * rule is in memory-files.ts.
+     * Access to named memory folders (an agent's own, the space's shared one): `listMemoryFiles`,
+     * `readMemoryFile`, `searchMemoryFiles` for a voice call's talker and the Folders tab, and
+     * `writeMemoryFile`, `deleteMemoryPath` for the Folders tab's owner. Every path rule is in
+     * memory-files.ts.
      */
     ...createMemoryFiles(core),
   };

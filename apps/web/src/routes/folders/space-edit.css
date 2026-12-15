@@ -1,0 +1,31 @@
+/* Editing a space file in place: the plain text editor fills the viewer's area. Tokens only;
+   checked in light and dark. */
+
+.space-edit {
+  display: grid;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+.space-edit .polvo-field {
+  min-width: 0;
+}
+/* tall enough to fill the screen under the bar and the header; wide lines wrap, the rest scrolls */
+.space-edit__text.polvo-textarea {
+  min-height: max(16rem, calc(100dvh - 16rem));
+  font-family: var(--polvo-font-mono);
+  font-size: var(--polvo-text-sm);
+  line-height: var(--polvo-leading-normal);
+  tab-size: 2;
+  resize: vertical;
+}
+.space-edit__note {
+  color: var(--polvo-text-muted);
+}
+
+@media (max-width: 767px) {
+  .space-edit__text.polvo-textarea {
+    min-height: max(12rem, calc(100dvh - 13rem));
+    /* 16px keeps iOS from zooming into the field */
+    font-size: var(--polvo-text-md);
+  }
+}

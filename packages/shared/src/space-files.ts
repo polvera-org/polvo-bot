@@ -3,17 +3,17 @@ import { z } from "zod";
 import { FOLDER_PATH_MAX, folderEntrySchema, folderFileContentSchema, isFolderPathAllowed } from "./folder-files.js";
 
 /**
- * Read-only view of a space's own polvo files (`docs/plans/folders-tab.plan.mdx`, "The space's
- * own root"): shared knowledge and each agent's memory. A handle names a root; no id, space hex
- * or host path is ever in a body.
+ * A space's own polvo files (`docs/plans/folders-tab.plan.mdx`, "The space's own root"): shared
+ * knowledge and each live agent's memory. Read, edit a text file, delete a file or a folder inside
+ * a root. A handle names a root; no id, space hex or host path is ever in a body.
  */
 
-/** A root handle: `shared`, an agent slug, or `former-<12 hex>`. */
-export const SPACE_FILES_HANDLE_RE = /^(shared|[a-z][a-z0-9-]{0,38}[a-z0-9]|former-[0-9a-f]{12})$/;
+/** A root handle: `shared` or a live agent's slug. */
+export const SPACE_FILES_HANDLE_RE = /^(shared|[a-z][a-z0-9-]{0,38}[a-z0-9])$/;
 
 export const spaceFilesRootSchema = z.object({
   handle: z.string().regex(SPACE_FILES_HANDLE_RE),
-  kind: z.enum(["shared", "agent", "former"]),
+  kind: z.enum(["shared", "agent"]),
   label: z.string(),
   avatarSeed: z.string().nullable(),
 });
@@ -31,13 +31,57 @@ export const spaceFilesTreeSchema = z.object({
 });
 export type SpaceFilesTreeDto = z.infer<typeof spaceFilesTreeSchema>;
 
+/** Every reason a space file is not editable (`SpaceFilesFileDto.readOnlyReason`). */
+export const SPACE_FILES_READ_ONLY_REASONS = ["redacted", "encoding", "line_endings", "binary", "too_large"] as const;
+export type SpaceFilesReadOnlyReason = (typeof SPACE_FILES_READ_ONLY_REASONS)[number];
+
 export const spaceFilesFileSchema = z.object({
   path: z.string(),
   root: spaceFilesRootSchema,
   bytes: z.number().int(),
   content: folderFileContentSchema,
+  /**
+   * Whether the owner may save new text over this file: a whole text file under the size cap
+   * whose shown text is exactly what is on disk (nothing redacted). Binary, too-large and
+   * redacted files are not editable.
+   */
+  editable: z.boolean(),
+  /**
+   * The file's version: sha256 hex of its bytes on disk, null when not editable. A save sends it
+   * back; a file that changed since answers 409 `conflict`.
+   */
+  version: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  /**
+   * Why a file is not editable (absent when it is): `redacted` (values in the shown text are
+   * hidden), `encoding` (not valid UTF-8, so the text shown is not its bytes), `line_endings`
+   * (CRLF: a text box would turn every line ending into LF), `binary`, `too_large`.
+   */
+  readOnlyReason: z.enum(SPACE_FILES_READ_ONLY_REASONS).optional(),
 });
 export type SpaceFilesFileDto = z.infer<typeof spaceFilesFileSchema>;
+
+/** The most bytes (UTF-8) a save may write: the same cap a read shows (256 KB). */
+export const SPACE_FILES_WRITE_MAX_BYTES = 256 * 1024;
+
+/** `PUT /api/space-files/file`: replace a text file's contents. Answers the new SpaceFilesFileDto. */
+export const spaceFilesWriteBody = z.object({
+  path: z.string().min(1).max(FOLDER_PATH_MAX),
+  /** Never a NUL: a file holding one is binary, and is not saved over. */
+  text: z.string().refine((t) => !t.includes("\u0000"), { message: "Text with a NUL character cannot be saved." }),
+  /** The `version` the edit started from. */
+  version: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type SpaceFilesWriteBody = z.infer<typeof spaceFilesWriteBody>;
+
+/**
+ * `DELETE /api/space-files/file?path=`: delete a file, or a folder and everything in it. A root
+ * itself (`<handle>` alone) is refused. Answers what went.
+ */
+export const spaceFilesDeleteSchema = z.object({
+  path: z.string(),
+  kind: z.enum(["file", "folder"]),
+});
+export type SpaceFilesDeleteDto = z.infer<typeof spaceFilesDeleteSchema>;
 
 export const spaceFilesPathQuery = z.object({
   path: z.string().min(1).max(FOLDER_PATH_MAX),
