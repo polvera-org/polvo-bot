@@ -215,6 +215,11 @@ describe("skills", () => {
     expect(text).not.toMatch(/\breels?\b|instagram|youtube|tiktok|linkedin/i);
     expect(text).toMatch(/Never assume a production pipeline/);
     expect(text).toMatch(/As of \d{4}-\d{2}\. Re-verify each limit/);
+    // Each limit says which kind of channel it holds on, without the channel's name.
+    const formats = s.files!.find((f) => f.path === "references/platform-formats.md")!.content;
+    const rows = formats.split("\n").filter((l) => l.startsWith("| ") && !/^\| (Format|---)/.test(l));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.split("|")[3]!.trim(), row).toMatch(/^(Photo app|Video site|Any):/);
   });
 
   it("a catch-up points to places in the app, never to a file path (the main agent never sends the owner to one)", () => {
