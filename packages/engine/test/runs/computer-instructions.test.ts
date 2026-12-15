@@ -103,9 +103,9 @@ describe("a standard run's instructions are as before", () => {
 });
 
 describe("a computer run's context", () => {
-  // A chat can start with standard runs (the pull request tools offered and their guide given) and
-  // go on with computer runs; the instructions of the later runs say nothing about tools the
-  // history still shows, so the context, fresh on every run, says it.
+  // A chat can start with standard runs and go on with computer runs; the instructions of the
+  // later runs say nothing about tools the history still shows, so the context, fresh on every
+  // run, says it. Since #650 the proposal tools are gone from the app, so the line names none.
   it("says, on every run, that pull requests go out with git push and gh pr create", () => {
     const resumed = runContext({ ...base, computer: true });
     expect(resumed).toContain(COMPUTER_RUN_LINE);
@@ -114,15 +114,9 @@ describe("a computer run's context", () => {
     expect(COMPUTER_RUN_LINE).toContain("Never hand a pull request back to the owner");
   });
 
-  it("names only tools a computer run is really not offered", () => {
+  it("names no tool: the ones it replaced left with #650", () => {
     const named = COMPUTER_RUN_LINE.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
-    expect(named).toEqual([
-      "propose_pull_request",
-      "update_pull_request",
-      "withdraw_pull_request",
-      "list_pull_requests",
-      "git_status",
-    ]);
+    expect(named).toEqual([]);
     for (const name of named) expect(COMPUTER_HIDDEN_TOOLS.has(name)).toBe(true);
   });
 
@@ -139,16 +133,19 @@ describe("a computer run's context", () => {
 });
 
 describe("the lead guide", () => {
-  it("a standard lead keeps the proposals paragraph", () => {
-    expect(leadGuide()).toContain("call propose_pull_request with child");
+  it("a lead sets up its own pull request, and no lead is offered a proposal tool", () => {
+    expect(leadGuide()).toContain("You set up your own pull request");
+    expect(leadGuide()).not.toContain("propose_pull_request");
     expect(leadGuide({ computer: false })).toBe(leadGuide());
     expect(leadGuide()).not.toContain("{{");
   });
 
-  it("a computer lead is told children push their own pull requests", () => {
-    const g = leadGuide({ computer: true });
-    expect(g).not.toContain("propose_pull_request");
-    expect(g).toContain("An independent child pushes its own branch and opens its own pull request.");
-    expect(g).not.toContain("{{");
+  it("a lead is told children push their own pull requests, on any run", () => {
+    for (const g of [leadGuide(), leadGuide({ computer: true })]) {
+      expect(g).toContain(
+        "An independent child pushes its own branch and opens its own pull request.",
+      );
+      expect(g).not.toContain("{{");
+    }
   });
 });

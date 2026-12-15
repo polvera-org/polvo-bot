@@ -54,12 +54,12 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/Checks are advice, not a gate/);
     // Checks are batched: one run at handover (after the merges and the lead's own edits), every
     // failure fixed together, one rerun. Only an independent child, never merged here, is checked
-    // on its own, once, before its pull request is proposed.
+    // on its own, once, before it pushes its pull request.
     expect(guide).toMatch(
       /After the last merge and your own edits, before handing over, run_checks once on your folder\./,
     );
     expect(guide).toMatch(/Fix every failure in one batch/);
-    expect(guide).toMatch(/An independent child: run_checks with child once, then merge_child proposes/);
+    expect(guide).toMatch(/An independent child: run_checks with child once\. Do not merge it/);
     expect(guide.match(/run_checks with child/g)).toHaveLength(1);
     expect(guide).toMatch(/then run_checks once more/);
     expect(guide).not.toMatch(/before merging/);
@@ -102,9 +102,13 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/never hold back what the owner asks/);
   });
 
-  it("names the pull request tools a lead uses for a child", () => {
-    expect(guide).toMatch(/\bpropose_pull_request with child\b/);
-    expect(guide).toContain('stack: "none"');
+  it("says how a lead's and an independent child's pull requests go out", () => {
+    // No proposal tool since #650: the lead opens its own, and never merges an independent child.
+    expect(guide).not.toContain("propose_pull_request");
+    expect(guide).toMatch(/You set up your own pull request/);
+    expect(guide).toMatch(
+      /An independent child: run_checks with child once\. Do not merge it: it pushes its own branch and opens its own pull request, and the owner merges it on GitHub\./,
+    );
   });
 
   it("tells a lead when to propose a hire, and that the owner decides", () => {
@@ -140,13 +144,17 @@ describe("childGuide", () => {
     expect(g).not.toMatch(/do not push|do not open a pull request|ready for one/i);
   });
 
-  it("an independent child on any other run does not push: its lead proposes the pull request", () => {
+  it("an independent child on any other run does not push: its work stays on its branch", () => {
     for (const g of [
       childGuide({ kind: "independent", computer: false })!,
       childGuide({ kind: "independent" })!,
     ]) {
-      expect(g).toContain(NO_PUSH);
-      expect(g).toContain("proposes it as a pull request the owner approves");
+      // Its lead never merges it, so the old "your lead merges your work" would be a lie.
+      expect(g).not.toContain("your lead merges your work");
+      expect(g).toContain(
+        "Do not push and do not open a pull request: your lead does not merge an independent child's work.",
+      );
+      expect(g).toContain("It stays on your branch, and the owner decides what happens to it.");
       expect(g).not.toContain("gh pr create");
     }
   });

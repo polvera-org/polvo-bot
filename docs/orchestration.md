@@ -204,7 +204,7 @@ from Slack. For a direct message's own chat it is posted top-level in the direct
 | `failed` | Its last run did not succeed, or a restart stopped it | no |
 | `stopped` | The lead or the owner stopped it | only with `discard` |
 | `conflicts` | A merge or a sync found conflicts | no |
-| `in_review` | Waits for the owner: a review item (stacked), or the pull request approval (independent) | no |
+| `in_review` | Waits for the owner: a review item (stacked), or a decision on an independent child's pull request | no |
 | `pr_open` | Independent: its pull request is open and waits for a merge on GitHub | by itself once its pull request is merged, whoever opened it; or when the owner ticks the item off or closes the row |
 | `merged` | Its work is in the lead's branch | yes |
 | `rejected` | The owner rejected the merge | yes |
@@ -221,8 +221,8 @@ kept). Closed without merging, a `pr_open` child goes back to `reported`, still 
 (an ended child keeps its state and gets the link). The lead hears of the link and of the close
 once. No review item is made: nobody was asked, so there is nothing to tick off,
 and the Review page stops asking for its pull request. The same check runs at start-up for every
-open independent child. A child that works without asking and opened no pull request still waits
-for one on the Review page.
+open independent child. A child that works without asking and opened no pull request still shows
+in the Review page's queue while it is out.
 
 **A pull request ends the same way** (#499). Its pull request item no longer waits for the
 owner's tick: when the work watcher reads it merged on GitHub

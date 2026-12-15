@@ -53,7 +53,6 @@ below).
 | `src/harness-login/` | harness operations | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
 | `src/delegation/` | product | The `delegate` host tool (registers through `src/extension/`) |
 | `src/orchestration/` | product | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
-| `src/proposals/` | product | Pull request proposals: a chat's branch, pinned at a commit, that goes out once the owner approves it |
 | `src/checks/` | product | The folder's check command (`createChecks`) |
 | `src/queue/` | product | The review queue: everything that waits on the owner, in one ordered list |
 
@@ -678,7 +677,7 @@ Session actions (`engine.sessions`):
 | `status`, `diff`, `diffFile` | Always allowed, also during a run                                                                                                                                                                                                                                                               |
 | `commit`                     | As the owner. `busy` while a run holds the folder                                                                                                                                                                                                                                               |
 | `discard`                    | Removes checkout and branch. `needsConfirm` first when there is unsaved work. `busy` during a run                                                                                                                                                                                               |
-| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title. A chat's main folder with `openPrsUnasked` (and proposals registered, not `pushOnly`): the approval is decided at once in the owner's name |
+| `requestPr({ pushOnly? })`   | Refuses with uncommitted changes, with nothing to push, or with no remote. Otherwise creates an approval bound to branch, commit, remote, base, title, which the owner decides |
 | on approve                   | Consumes the approval, checks that branch, tip, cleanliness and remote still equal the binding, pushes with `credentials.withGitAuth`, opens the pull request, posts a system line with the link, audits. If anything changed since the card was shown nothing is pushed and the thread says so |
 
 `post` (the kernel's) redacts text and card before storing. `prepareWorkspace` clones a
@@ -900,7 +899,7 @@ left alone; there is never a kill by pid alone. Runs whose process was stopped a
 
 ### Extension point (`src/extension/`)
 
-Product areas (`src/delegation/`, `src/orchestration/`, `src/proposals/`) register with the core
+Product areas (`src/delegation/`, `src/orchestration/`) register with the core
 through `EngineExtension`, via `engine.extend(ext)`:
 
 - `hostTools`: tools the host serves through the proxy (`delegate`). They run inside the hold
@@ -924,16 +923,8 @@ parentRunId } }, { parent: scope, grants?, parentRemainingMicrousd?, shareParent
 - `orphanChatDeleting(space, threadId, { by })` (optional): awaited by `threads.delete` before it
   deletes a chat whose agent was deleted, outside the chat's lock. Orchestration stops and drops
   the chat's open children there. A throw refuses the delete.
-- `pullRequests` (optional, one extension at most; a second one throws at `extend`): pull request
-  proposals behind the owner's cards, `{ refuse, propose, approveFromCard }`. The session actions
-  read it at each call, so the order of construction does not matter. The `proposals` extension
-  (`createProposalExtension`, registered by `createOrchestration`) provides it. With none
-  registered, "Open a pull request" is a plain card (the push and the pull request on approval,
-  as "Push branch" and extra folders get), and a card bound to a proposal tells the chat the push
-  did not go through.
-
 `engine.internals` (`deps`, `spaces`, `workdirs`, `actions`) is for extensions that are part of
-this package (orchestration, proposals), not for plugins. It carries no proposals service.
+this package (orchestration), not for plugins.
 `actions.onPublished(fn)` is told at the end of every approved push or pull request, whether it
 worked or not.
 
@@ -1181,20 +1172,11 @@ helper, the budget bound, approvals through three levels, the events the chat fo
 
 <!-- delegation:end -->
 
-## Pull request proposals and the review queue
+## The review queue
 
-`src/proposals/` holds the proposals service, `orchestration.proposals` (`propose`, `update`,
-`withdraw`, `decide`, `approveStack`, `openUnasked`, `list`, `forThread`, `diff`; `openUnasked`
-is the host's approval where `unaskedAllowed` says the folder opens pull requests without asking
-for this caller, of that proposal and of a lower one the same call made (`made`); an older lower
-one still waiting for the owner stays theirs, and the new one waits on it), made by
-`createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
-port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
-card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
-`update_pull_request`, `withdraw_pull_request`, `list_pull_requests`). `src/queue/` is the read
-model behind `GET /api/review`: sources for approvals, review items, children and proposals,
-and `waitingCount`, the one number the badge and the pill share. Guide:
-[docs/orchestration.md](../../docs/orchestration.md#pull-request-proposals).
+`src/queue/` is the read model behind `GET /api/review`: sources for approvals, review items and
+children, and `waitingCount`, the one number the badge and the pill share. Guide:
+[docs/orchestration.md](../../docs/orchestration.md).
 
 ## Orchestration
 
@@ -1212,8 +1194,7 @@ kernel.services.provide(OrchestrationService, orchestration);
 
 The extension is `{ name: "orchestration", hostTools, recoverSpace, spaceOpened, planRun, guide,
 orphanChatDeleting }`.
-`Orchestration` adds `proposals` (the pull request proposals it registers as the `proposals`
-extension), `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
+`Orchestration` adds `children`, `child`, `stop` and `merge` (the owner's), `review` (`list`, `count`,
 `decide`), `idle()` and `dispose()`. `decide` and `merge` are called only from the
 owner's routes (`requireSpaceOwner`); no tool, hook or listener calls them.
 
@@ -1319,10 +1300,9 @@ before and after, its answer dropped and its changes put back when it changed an
 `WRITEUP_ASK_TIMEOUT_MS` (90 s), taken only when nothing holds the copy. `parseWriteup`
 validates every field; any failure, a timeout or no answer gives the plain writeup from the changed
 files. An `AskFolderLeft` gives the plain writeup with `folderLeft` (the harness's name) set: the
-Keep (`commitRef`), the owner's pull request (`requestPr`) and the owner's proposal refuse that
-attempt with `folderLeftRefusal` (`detail.reason: "folder_left"`), nothing committed or sent; the
-next attempt asks again behind a fresh guard. An agent's proposal goes on: its commit is pinned
-before the ask. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
+Keep (`commitRef`) and the owner's pull request (`requestPr`) refuse that attempt with
+`folderLeftRefusal` (`detail.reason: "folder_left"`), nothing committed or sent; the next attempt
+asks again behind a fresh guard. Its summary ends with `FALLBACK_NO_ANSWER` when polvo got no answer, or `FALLBACK_UNUSABLE`
 when the agent's answer could not be used. Text is redacted, then `defuse`d (mentions, closing-keyword
 references, credit trailers, HTML, images; code left alone; `defuseCommitBody` also drops a trailing
 trailer block). `composePrBody` lays out What and why, Checks done, Technical context and a footer.

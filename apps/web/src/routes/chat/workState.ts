@@ -56,7 +56,6 @@ export interface StatusLineInput {
   work: readonly SessionWorkDto[];
   /** The conversation's folder against its base branch. Null: not read, or not a git folder. */
   freshness?: Pick<FolderFreshness, "baseBranch" | "behind" | "ahead"> | null;
-  threadId: string;
   /** A child chat its lead merged: its branch and copy are gone. */
   mergedInto: { title: string } | null;
 }
@@ -79,23 +78,6 @@ export function gitSummary(behind: number, ahead: number, base: string): string 
 function prNumberOf(url: string | null): number | null {
   const m = /\/pull\/(\d+)(?:[/?#]|$)/.exec(url ?? "");
   return m ? Number(m[1]) : null;
-}
-
-/** A pull request on its way: said in words. Open, it is a link; ended, it is not said. */
-function prWords(p: ProposalDto | null): string | null {
-  switch (p?.state) {
-    case "proposed":
-      return "Pull request waits for your OK";
-    case "approved":
-    case "publishing":
-      return "Pull request is being opened";
-    case "failed":
-      return "Pull request could not be opened";
-    case "blocked":
-      return "Pull request waits on another one";
-    default:
-      return null;
-  }
 }
 
 /** This conversation's open pull request ("Pull request #53 open"), or null. */

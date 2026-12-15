@@ -754,6 +754,9 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       harness: "claude",
       model: "opus",
       pickedBy: "owner",
+      // Kept work: the status line's "Changes" opens the Changes sheet, where the chat's pull
+      // requests and its work on GitHub are. The line no longer counts proposals (#650).
+      changes: "committed",
       segment: 0,
       threadId: CHAT.leadSprint,
       prompts: [
@@ -803,6 +806,9 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       harness: "claude",
       model: "opus",
       pickedBy: "owner",
+      // Kept work, like its other lead chat: the Changes sheet is where its pull requests and
+      // its work on GitHub are read.
+      changes: "committed",
       segment: 0,
       threadId: CHAT.leadChecks,
       prompts: [
