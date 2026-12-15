@@ -754,6 +754,9 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       harness: "claude",
       model: "opus",
       pickedBy: "owner",
+      // Kept work: the Changes sheet still opens (the status line's "Changes"), with nothing to
+      // approve. Its pull request line came from the proposal stack, which is gone (#649).
+      changes: "committed",
       segment: 0,
       threadId: CHAT.leadSprint,
       prompts: [

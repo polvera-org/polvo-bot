@@ -537,10 +537,13 @@ A **proposal** says: this chat's branch, at this commit, should become a pull re
 title and description. Nothing leaves the machine until the owner approves it. Approving pushes the
 branch to `polvo/<name>` and opens the pull request, as a chat's "Open a pull request" always did.
 
-**Where they show.** On the **lead chat**, as entries of the review queue (`/review`), with the
-same card and buttons (Approve, Reject, View changes, Edit) the chat's Changes sheet used to
-hold (the stack, dialogs and web client were removed in #649). A chat that is not a child shows its
-own. The text is labelled "Written by <agent>. Unverified." when an agent wrote any of it.
+**Where they show.** On the **lead chat**, as entries of the review queue (`/review`). Since
+#649 the entry is read-only: it says what the proposal is and its facts, links to the lead chat,
+and has no buttons. There is no card to approve, reject, edit or view the diff of it in the app any
+more; the "Pull requests" chip keeps it beside open pull requests until #650 removes the kind with
+the engine. The owner's own "Open a pull request…" in the Changes sheet still makes a proposal,
+whose approval card is the card that decides it. A chat that is not a child shows its own. The text
+is labelled "Written by <agent>. Unverified." when an agent wrote any of it.
 
 **Who proposes.**
 
