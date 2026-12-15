@@ -677,6 +677,13 @@ export const CONNECTIONS = {
       state: "available",
     },
     {
+      seed: "pixel-page-maker",
+      name: "Pixel",
+      text: "Sets the look of a product and shows it as a mockup before anyone builds it.",
+      note: "Direct the design",
+      state: "available",
+    },
+    {
       seed: "quill-writer",
       name: "Pena",
       text: "Writes posts, emails, pitches, docs and changelogs in your voice.",
@@ -719,10 +726,10 @@ export const CONNECTIONS = {
       state: "available",
     },
   ] satisfies { seed: string; name: string; text: string; note: string; state: MarketState }[],
-  /* nine of the catalog's sixteen skills (packages/bundles/content/skills) */
+  /* eight of the catalog's twenty skills (packages/bundles/content/skills) */
   skillNote: "Used by",
   skillsMore:
-    "Seven more are in the app, including Find the root cause, Test it live and Catch me up.",
+    "Twelve more are in the app, including Find the root cause, Test it live and Catch me up.",
   skills: [
     {
       icon: "research",
