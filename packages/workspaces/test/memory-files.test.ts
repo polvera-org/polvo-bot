@@ -1,9 +1,11 @@
-// Read-only file access to an agent's memory folder and the space's shared folder, for a voice
-// call's talker (memory-files.ts): list, read, search, with every path rule in one place. The cases
-// run as the host (no run user, development) and, where the walk and reads change, through the
-// launcher as a run user with a stand-in for setpriv that drops nothing (as memory-index.test.ts).
+// File access to an agent's memory folder and the space's shared folder, for a voice call's
+// talker and the Folders tab (memory-files.ts): list, read, search, save, delete, with every path
+// rule in one place. The cases run as the host (no run user, development) and, where the walk,
+// reads and writes change, through the launcher as a run user with a stand-in for setpriv that
+// drops nothing (as memory-index.test.ts).
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { createLocalLauncher } from "@polvo/kernel/harness";
@@ -14,6 +16,7 @@ import {
   MEMORY_LIST_MAX_ENTRIES,
   MEMORY_SEARCH_LINE_CHARS,
   MEMORY_SEARCH_MAX_HITS,
+  MEMORY_WRITE_MAX_BYTES,
   createWorkspaces,
   type MemoryFilesInput,
 } from "../src/index.js";
@@ -92,6 +95,7 @@ describe("memory files, as the host", () => {
       text: "Porto in May.\nThe train leaves at 9:10.\n",
       truncated: false,
       bytes: 40,
+      version: createHash("sha256").update("Porto in May.\nThe train leaves at 9:10.\n").digest("hex"),
     });
     expect(await f.ws.readMemoryFile(o, "shared/INDEX.md")).toMatchObject({ ok: true, text: expect.stringContaining("# Shared") });
   });
@@ -255,6 +259,117 @@ describe("memory files, as the host", () => {
   });
 });
 
+const hash = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
+
+describe("memory files, saves and deletes as the host", () => {
+  let f: Fixture;
+  let o: MemoryFilesInput;
+  let dir: string;
+  let shared: string;
+  let host: string;
+  beforeAll(async () => {
+    f = makeFixture();
+    const made = await folders(f);
+    dir = made.dir;
+    shared = made.knowledgeDir;
+    host = path.join(f.tmp, "host-secret.md");
+    o = {
+      roots: [
+        { name: "memory", dir: made.dir },
+        { name: "shared", dir: made.knowledgeDir },
+      ],
+      runAs: null,
+    };
+  });
+  afterAll(() => f.cleanup());
+
+  test("saves over a text file at its version, keeps its mode, answers the new version", async () => {
+    const file = path.join(dir, "notes", "trip.md");
+    chmodSync(file, 0o640);
+    const read = await f.ws.readMemoryFile(o, "memory/notes/trip.md");
+    if (!read.ok || !read.version) throw new Error("not read");
+    const r = await f.ws.writeMemoryFile(o, "memory/notes/trip.md", "Porto in June. ✓\n", read.version);
+    expect(r).toEqual({ ok: true, path: "memory/notes/trip.md", bytes: 19, version: hash("Porto in June. ✓\n") });
+    expect(readFileSync(file, "utf8")).toBe("Porto in June. ✓\n");
+    expect(statSync(file).mode & 0o777).toBe(0o640);
+    // No temp file left beside it.
+    expect(readdirSync(path.join(dir, "notes")).filter((n) => n.startsWith(".polvo-"))).toEqual([]);
+  });
+
+  test("a file changed since the edit started is a conflict, and nothing is written", async () => {
+    const file = path.join(shared, "prices.md");
+    const before = readFileSync(file);
+    const stale = hash("an older text\n");
+    expect(await f.ws.writeMemoryFile(o, "shared/prices.md", "mine\n", stale)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(readFileSync(file)).toEqual(before);
+  });
+
+  test("never makes a file, never writes a root, a folder, a link, a secret, a binary", async () => {
+    const v = hash("x");
+    expect(await f.ws.writeMemoryFile(o, "memory/new.md", "x", v)).toMatchObject({ ok: false, reason: "not_found" });
+    expect(existsSync(path.join(dir, "new.md"))).toBe(false);
+    expect(await f.ws.writeMemoryFile(o, "memory", "x", v)).toMatchObject({ ok: false, reason: "is_root" });
+    expect(await f.ws.writeMemoryFile(o, "", "x", v)).toMatchObject({ ok: false, reason: "not_a_file" });
+    expect(await f.ws.writeMemoryFile(o, "memory/notes", "x", v)).toMatchObject({ ok: false, reason: "not_a_file" });
+    expect(await f.ws.writeMemoryFile(o, "memory/link.md", "x", hash("a host file about Porto\n"))).toMatchObject({
+      ok: false,
+      reason: "not_allowed",
+    });
+    expect(readFileSync(host, "utf8")).toBe("a host file about Porto\n");
+    for (const p of ["memory/.env", "memory/deploy.pem", "memory/../bram/secret-plan.md", "memory/bram/secret-plan.md"])
+      expect((await f.ws.writeMemoryFile(o, p, "x", v)).ok, p).toBe(false);
+    expect(readFileSync(path.join(dir, ".env"), "utf8")).toBe("TOKEN=hidden\n");
+    const png = readFileSync(path.join(dir, "image.png"));
+    expect(await f.ws.writeMemoryFile(o, "memory/image.png", "x", hash(png))).toMatchObject({ ok: false, reason: "binary" });
+  });
+
+  test("too large: new text past the cap, or a file larger than a read shows", async () => {
+    const r = await f.ws.readMemoryFile(o, "memory/MEMORY.md");
+    if (!r.ok || !r.version) throw new Error("not read");
+    expect(await f.ws.writeMemoryFile(o, "memory/MEMORY.md", "é".repeat(MEMORY_WRITE_MAX_BYTES / 2 + 1), r.version)).toMatchObject({
+      ok: false,
+      reason: "too_large",
+    });
+    const big = "y".repeat(MEMORY_FILE_MAX_BYTES + 5);
+    writeFileSync(path.join(dir, "big.md"), big);
+    expect(await f.ws.readMemoryFile(o, "memory/big.md")).toMatchObject({ ok: true, version: null });
+    expect(await f.ws.writeMemoryFile(o, "memory/big.md", "small", hash(big))).toMatchObject({ ok: false, reason: "too_large" });
+  });
+
+  test("deletes a file, and a folder with everything in it", async () => {
+    mkdirSync(path.join(shared, "old", "deep"), { recursive: true });
+    writeFileSync(path.join(shared, "old", "deep", "a.md"), "a");
+    writeFileSync(path.join(shared, "old", ".hidden"), "h");
+    writeFileSync(path.join(shared, "gone.md"), "g");
+    expect(await f.ws.deleteMemoryPath(o, "shared/gone.md")).toEqual({ ok: true, path: "shared/gone.md", kind: "file" });
+    expect(existsSync(path.join(shared, "gone.md"))).toBe(false);
+    expect(await f.ws.deleteMemoryPath(o, "shared/old/")).toEqual({ ok: true, path: "shared/old", kind: "folder" });
+    expect(existsSync(path.join(shared, "old"))).toBe(false);
+    expect(await f.ws.deleteMemoryPath(o, "shared/old")).toMatchObject({ ok: false, reason: "not_found" });
+  });
+
+  test("a folder with a link in it goes without following the link", async () => {
+    mkdirSync(path.join(dir, "linky"));
+    symlinkSync(host, path.join(dir, "linky", "out.md"));
+    expect(await f.ws.deleteMemoryPath(o, "memory/linky")).toMatchObject({ ok: true, kind: "folder" });
+    expect(readFileSync(host, "utf8")).toBe("a host file about Porto\n");
+  });
+
+  test("never deletes a root, a link, a dot-name, a secret or another agent's file", async () => {
+    for (const p of ["memory", "shared/", "", "/"])
+      expect(await f.ws.deleteMemoryPath(o, p), p).toMatchObject({ ok: false, reason: "is_root" });
+    expect(existsSync(dir)).toBe(true);
+    expect(await f.ws.deleteMemoryPath(o, "memory/link.md")).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await f.ws.deleteMemoryPath(o, "memory/bram")).toMatchObject({ ok: false, reason: "not_allowed" });
+    for (const p of ["memory/.env", "memory/.git-like", "memory/deploy.pem", "memory/../bram/secret-plan.md", "bram/secret-plan.md"])
+      expect(await f.ws.deleteMemoryPath(o, p), p).toMatchObject({ ok: false, reason: "not_allowed" });
+    expect(await f.ws.deleteMemoryPath(o, "memory/bram/secret-plan.md")).toMatchObject({ ok: false, reason: "not_found" });
+    expect(existsSync(host)).toBe(true);
+    expect(existsSync(path.join(dir, ".env"))).toBe(true);
+    expect(existsSync(path.join(dir, "deploy.pem"))).toBe(true);
+  });
+});
+
 describe("memory files, as the run user", () => {
   let f: Fixture;
   let o: MemoryFilesInput;
@@ -297,6 +412,19 @@ describe("memory files, as the run user", () => {
     expect(calls).toMatch(/\/usr\/bin\/find -P \S+ -xdev/);
     expect(calls).toContain("/usr/bin/head -c");
     expect(calls).toContain("/usr/bin/grep -r");
+  });
+
+  test.skipIf(process.platform !== "linux")("saves and deletes through the launcher as that user", async () => {
+    const read = await f.ws.readMemoryFile(o, "shared/INDEX.md");
+    if (!read.ok || !read.version) throw new Error("not read");
+    expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "# Shared, edited\n", read.version)).toMatchObject({ ok: true });
+    expect(readFileSync(path.join(f.data, "memory", "space1", "_shared", "INDEX.md"), "utf8")).toBe("# Shared, edited\n");
+    expect(await f.ws.writeMemoryFile(o, "shared/INDEX.md", "again", read.version)).toMatchObject({ ok: false, reason: "conflict" });
+    expect(await f.ws.deleteMemoryPath(o, "memory/notes")).toMatchObject({ ok: true, kind: "folder" });
+    const calls = readFileSync(log, "utf8");
+    expect(calls).toContain("/usr/bin/tee --");
+    expect(calls).toMatch(/\/bin\/mv -f -T -- \S+\.polvo-edit-/);
+    expect(calls).toContain("/bin/rm -rf --one-file-system --");
   });
 
   test.skipIf(process.platform !== "linux")("the same refusals: links, dotfiles, secrets, binary, other agents", async () => {

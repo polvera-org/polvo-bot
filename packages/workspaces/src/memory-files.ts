@@ -1,7 +1,7 @@
-// Read-only file access to an agent's knowledge folders, for a voice call's talker: its own memory
-// folder and the space's shared folder (agent memory design 2.5, 3.1), named roots the caller
-// passes in. List a folder, read a file's head, search text. Every path rule is here, and nowhere
-// else:
+// File access to an agent's knowledge folders: its own memory folder and the space's shared folder
+// (agent memory design 2.5, 3.1), named roots the caller passes in. List a folder, read a file's
+// head, search text (a voice call's talker, the Folders tab); save over a text file and delete a
+// file or a folder (the Folders tab's owner). Every path rule is here, and nowhere else:
 //
 //   - A path is `<root>/<relative path>`: one of the given root names, then plain names. `..`, an
 //     absolute path, a backslash, a NUL or an empty name is refused, and so is any name starting
@@ -20,21 +20,29 @@
 //     8 KB is binary and not read; a walk visits at most MEMORY_FILES_MAX_ENTRIES entries; every
 //     process and walk stops at MEMORY_FILES_TIMEOUT_MS (10 s); a search returns at most
 //     MEMORY_SEARCH_MAX_HITS hits, each line cut at MEMORY_SEARCH_LINE_CHARS.
+//   - A save replaces a regular file the walk saw, never makes one: only when the bytes on disk
+//     still hash to the version the edit started from (sha256 hex), through a new file in the same
+//     folder renamed over it, keeping its mode; at most MEMORY_WRITE_MAX_BYTES. A delete removes a
+//     file, or a folder and everything in it, never a root, a link or anything on another file
+//     system. Both go as the run user, so they can touch only what that user could itself.
 //
 // Refusals are answers (`{ ok: false, reason }`), not errors: the caller words them.
 import { constants as fsc } from "node:fs";
-import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { lstat, open, readdir, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
-import { isErrno } from "@polvo/base/node";
+import { isErrno, sha256Hex } from "@polvo/base/node";
 
 import type { WsCore } from "./core.js";
 import { WorkspaceError } from "./errors.js";
 import { realDir } from "./paths.js";
-import { exec, SAFE_PATH, type RunAs } from "./proc.js";
+import { exec, SAFE_PATH, util, type RunAs } from "./proc.js";
 
 /** The most bytes of one file read. */
 export const MEMORY_FILE_MAX_BYTES = 256 * 1024;
+/** The most bytes (UTF-8) one save writes: what a read shows. */
+export const MEMORY_WRITE_MAX_BYTES = MEMORY_FILE_MAX_BYTES;
 /** A NUL within this many first bytes makes a file binary. */
 const BINARY_SNIFF_BYTES = 8 * 1024;
 /** Entries one walk of a root visits at most (files and folders); past it the walk stops. */
@@ -83,7 +91,19 @@ export type MemoryFilesRefusal =
   /** The run user could not read it, or the read failed or timed out. */
   | "unreadable";
 
-export type Refused = { ok: false; reason: MemoryFilesRefusal; path: string };
+/** A save's or a delete's refusals: a read's, and these. */
+export type MemoryFilesChangeRefusal =
+  | MemoryFilesRefusal
+  /** A save over a file whose bytes are no longer the version the edit started from. */
+  | "conflict"
+  /** A save of more than MEMORY_WRITE_MAX_BYTES, or over a file larger than a read shows. */
+  | "too_large"
+  /** A save or delete of a root itself. */
+  | "is_root"
+  /** The run user could not write or remove it, or the command failed or timed out. */
+  | "unwritable";
+
+export type Refused<R extends string = MemoryFilesRefusal> = { ok: false; reason: R; path: string };
 
 export interface MemoryFilesEntry {
   /** `<root>/<relative path>`, `/`-separated; a folder's ends without `/`. */
@@ -99,9 +119,18 @@ export type MemoryFilesListing =
   | Refused;
 
 export type MemoryFileHead =
-  /** `text`: the file's first bytes, at most MEMORY_FILE_MAX_BYTES; `truncated`: it goes on. */
-  | { ok: true; path: string; text: string; truncated: boolean; bytes: number }
+  /**
+   * `text`: the file's first bytes, at most MEMORY_FILE_MAX_BYTES; `truncated`: it goes on.
+   * `version`: sha256 hex of the bytes read when that is the whole file, else null.
+   */
+  | { ok: true; path: string; text: string; truncated: boolean; bytes: number; version: string | null }
   | Refused;
+
+/** A save: the file's new size and version (sha256 hex of the bytes written). */
+export type MemoryFileWrite = { ok: true; path: string; bytes: number; version: string } | Refused<MemoryFilesChangeRefusal>;
+
+/** A delete: what went. */
+export type MemoryFileDelete = { ok: true; path: string; kind: "file" | "folder" } | Refused<MemoryFilesChangeRefusal>;
 
 export interface MemoryFilesHit {
   path: string;
@@ -132,7 +161,7 @@ interface Seen {
   modifiedAt: Date;
 }
 
-const refused = (reason: MemoryFilesRefusal, p: string): Refused => ({ ok: false, reason, path: p });
+const refused = <R extends string = MemoryFilesRefusal>(reason: R, p: string): Refused<R> => ({ ok: false, reason, path: p });
 
 /**
  * A caller's path as its root and the plain names under it, or the reason it is refused. Empty
@@ -290,6 +319,87 @@ async function headDirect(file: string, bound: number): Promise<Buffer | null> {
     return buf.subarray(0, n);
   } finally {
     await fh.close();
+  }
+}
+
+/**
+ * `bytes` over `file` as the run user: `tee` into a new dot-named file beside it, `chmod` to
+ * `mode`, `mv -T` over it (never into a folder swapped in since). False when a step failed; the new
+ * file is removed then.
+ */
+async function replaceAs(core: WsCore, file: string, bytes: Buffer, mode: number, runAs: RunAs): Promise<boolean> {
+  const asUser = (bin: string, args: string[], input?: Buffer) =>
+    util(bin, args, { runAs, launcher: core.launcher, ...(input ? { input } : {}) });
+  const tmp = path.join(path.dirname(file), `.polvo-edit-${randomBytes(6).toString("hex")}`);
+  try {
+    await asUser("/usr/bin/tee", ["--", tmp], bytes);
+    await asUser("/bin/chmod", [mode.toString(8), "--", tmp]);
+    await asUser("/bin/mv", ["-f", "-T", "--", tmp, file]);
+    return true;
+  } catch (err) {
+    // ignore: best effort; a dot-named file left behind is never listed
+    await asUser("/bin/rm", ["-f", "--", tmp]).catch(() => undefined);
+    if (err instanceof WorkspaceError) return false;
+    throw err;
+  }
+}
+
+/**
+ * `bytes` over `file` as the host (development, no run user): a new file made exclusively beside
+ * it, renamed over it. `file` must still be its own real path (no link on the way).
+ */
+async function replaceDirect(file: string, bytes: Buffer, mode: number): Promise<boolean> {
+  // ignore: a path that went away is not written
+  if ((await realpath(file).catch(() => null)) !== file) return false;
+  const tmp = path.join(path.dirname(file), `.polvo-edit-${randomBytes(6).toString("hex")}`);
+  try {
+    const fh = await open(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode);
+    try {
+      await fh.writeFile(bytes);
+    } finally {
+      await fh.close();
+    }
+    await rename(tmp, file);
+    return true;
+  } catch (err) {
+    // ignore: best effort; a dot-named file left behind is never listed
+    await unlink(tmp).catch(() => undefined);
+    if (isErrno(err, "EACCES", "EPERM", "ENOENT", "EISDIR", "ENOTDIR", "EEXIST")) return false;
+    throw err;
+  }
+}
+
+/** Removes `target` as the run user: `rm -f`, or for a folder `rm -rf --one-file-system`. */
+async function removeAs(core: WsCore, target: string, kind: "file" | "folder", runAs: RunAs): Promise<boolean> {
+  const args = kind === "folder" ? ["-rf", "--one-file-system", "--", target] : ["-f", "--", target];
+  try {
+    await util("/bin/rm", args, { runAs, launcher: core.launcher });
+    return true;
+  } catch (err) {
+    if (err instanceof WorkspaceError) return false;
+    throw err;
+  }
+}
+
+/**
+ * Removes `target` as the host (development): still its own real path and still what the walk
+ * saw, then unlinked or removed whole (rm never follows a link inside a folder).
+ */
+async function removeDirect(target: string, kind: "file" | "folder"): Promise<boolean | "gone" | "link"> {
+  // ignore: gone since the walk
+  const st = await lstat(target).catch(() => null);
+  if (!st) return "gone";
+  if (st.isSymbolicLink() || (kind === "folder" ? !st.isDirectory() : !st.isFile())) return "link";
+  // ignore: gone since the lstat
+  if ((await realpath(target).catch(() => null)) !== target) return "link";
+  try {
+    if (kind === "folder") await rm(target, { recursive: true });
+    else await unlink(target);
+    return true;
+  } catch (err) {
+    if (isErrno(err, "ENOENT")) return "gone";
+    if (isErrno(err, "EACCES", "EPERM", "ENOTEMPTY", "EBUSY")) return false;
+    throw err;
   }
 }
 
@@ -469,7 +579,67 @@ export function createMemoryFiles(core: WsCore) {
       if (isBinary(buf)) return refused("binary", label);
       const truncated = buf.length > MEMORY_FILE_MAX_BYTES;
       const head = truncated ? buf.subarray(0, MEMORY_FILE_MAX_BYTES) : buf;
-      return { ok: true, path: label, text: textOf(head, truncated), truncated, bytes: Math.max(r.at.bytes, buf.length) };
+      return {
+        ok: true,
+        path: label,
+        text: textOf(head, truncated),
+        truncated,
+        bytes: Math.max(r.at.bytes, buf.length),
+        version: truncated ? null : sha256Hex(buf),
+      };
+    },
+
+    /**
+     * Replaces a text file the walk saw with `text`, only while its bytes still hash to
+     * `expectedVersion`: a new file in the same folder, with the old one's mode, renamed over it.
+     * Never makes a file, never writes a root, a folder, a link, a binary or too large file.
+     */
+    async writeMemoryFile(o: MemoryFilesInput, rawPath: string, text: string, expectedVersion: string): Promise<MemoryFileWrite> {
+      const p = parsePath(core, o.roots, rawPath);
+      if ("ok" in p) return p;
+      const given = String(rawPath ?? "").trim();
+      if (!p.root) return refused("not_a_file", given);
+      if (!p.names.length) return refused("is_root", p.root.name);
+      const rel = p.names.join("/");
+      const label = `${p.root.name}/${rel}`;
+      const bytes = Buffer.from(String(text), "utf8");
+      if (bytes.length > MEMORY_WRITE_MAX_BYTES) return refused("too_large", label);
+      const r = await resolve(o, p.root, rel, label);
+      if ("ok" in r) return r;
+      if (r.at === "root" || r.at.type !== "f") return refused("not_a_file", label);
+      const file = path.join(r.dir, rel);
+      const bound = MEMORY_FILE_MAX_BYTES + 1;
+      const now = o.runAs ? await headAs(core, file, bound, o.runAs) : await headDirect(file, bound);
+      if (!now) return refused("unreadable", label);
+      if (now.length > MEMORY_FILE_MAX_BYTES) return refused("too_large", label);
+      if (isBinary(now)) return refused("binary", label);
+      if (sha256Hex(now) !== String(expectedVersion)) return refused("conflict", label);
+      // ignore: gone since the read; the rename below then makes nothing either way
+      const st = await lstat(file).catch(() => null);
+      if (!st?.isFile()) return refused("not_found", label);
+      const mode = st.mode & 0o777;
+      const done = o.runAs ? await replaceAs(core, file, bytes, mode, o.runAs) : await replaceDirect(file, bytes, mode);
+      if (!done) return refused("unwritable", label);
+      return { ok: true, path: label, bytes: bytes.length, version: sha256Hex(bytes) };
+    },
+
+    /** Removes a file, or a folder and everything in it, the walk saw inside a root; never the root. */
+    async deleteMemoryPath(o: MemoryFilesInput, rawPath: string): Promise<MemoryFileDelete> {
+      const p = parsePath(core, o.roots, rawPath);
+      if ("ok" in p) return p;
+      if (!p.root || !p.names.length) return refused("is_root", p.root?.name ?? String(rawPath ?? "").trim());
+      const rel = p.names.join("/");
+      const label = `${p.root.name}/${rel}`;
+      const r = await resolve(o, p.root, rel, label);
+      if ("ok" in r) return r;
+      if (r.at === "root") return refused("is_root", label);
+      const kind = r.at.type === "d" ? "folder" : "file";
+      const target = path.join(r.dir, rel);
+      const done = o.runAs ? await removeAs(core, target, kind, o.runAs) : await removeDirect(target, kind);
+      if (done === "gone") return refused("not_found", label);
+      if (done === "link") return refused("not_allowed", label);
+      if (!done) return refused("unwritable", label);
+      return { ok: true, path: label, kind };
     },
 
     /**

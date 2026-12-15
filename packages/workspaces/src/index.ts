@@ -99,9 +99,13 @@ export {
   MEMORY_SEARCH_LINE_CHARS,
   MEMORY_SEARCH_MAX_HITS,
   MEMORY_SEARCH_MAX_QUERY,
+  MEMORY_WRITE_MAX_BYTES,
 } from "./memory-files.js";
 export type {
+  MemoryFileDelete,
   MemoryFileHead,
+  MemoryFileWrite,
+  MemoryFilesChangeRefusal,
   MemoryFilesEntry,
   MemoryFilesHit,
   MemoryFilesHits,
