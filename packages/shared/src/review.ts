@@ -76,6 +76,8 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
  * - `pr_tick`: an independent child's open pull request (`POST /api/review/:sourceId/decision`,
  *   `done`). Under way, not counted: it waits for a merge on GitHub, which closes the child by
  *   itself (#499); `done` closes it now.
+ * - `proposal`: a pull request proposal (added with the proposals). The server makes none since
+ *   #650 removed them; the web still reads it until #675 takes its proposal screens out.
  * - `github`: what the GitHub plugin's review loop leaves on GitHub (github-autofix design 2.6): a
  *   question waiting in its thread, answers whose fix has not started, a pull request ready to
  *   merge, a fix pull request to merge or that did not pass its checks, fix rounds used. `url` is
@@ -91,6 +93,7 @@ export type ReviewItemDto = z.infer<typeof reviewItemSchema>;
 export const QUEUE_KINDS = [
   "approval",
   "merge",
+  "proposal",
   "change",
   "pr_tick",
   "github",
