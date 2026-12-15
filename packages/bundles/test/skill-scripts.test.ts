@@ -1,0 +1,108 @@
+// The scripts bundled skills ship: plain Node, no dependencies, run the way SKILL.md says
+// (`node scripts/<name>.mjs ...`). Each is run here as a child process, exactly as an agent would.
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import { catalog } from "../src/index.js";
+
+const skillsRoot = fileURLToPath(new URL("../content/skills/", import.meta.url));
+
+function run(skill: string, script: string, args: string[]) {
+  const r = spawnSync(process.execPath, [join(skillsRoot, skill, "scripts", script), ...args], { encoding: "utf8" });
+  return { code: r.status, out: r.stdout, err: r.stderr, json: () => JSON.parse(r.stdout) as Record<string, unknown> };
+}
+
+describe("every bundled script", () => {
+  it("is plain Node with no dependency: only node: built-ins are imported", () => {
+    const scripts = catalog.bundle.skills.flatMap((s) => (s.files ?? []).filter((f) => f.path.startsWith("scripts/")));
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const f of scripts) {
+      expect(f.path, f.path).toMatch(/\.mjs$/);
+      for (const m of f.content.matchAll(/^\s*import\b[^'"]*['"]([^'"]+)['"]/gm)) expect(m[1], f.path).toMatch(/^node:/);
+      expect(f.content, f.path).not.toMatch(/\brequire\(/);
+    }
+  });
+});
+
+describe("financial-analysis: scripts/calc.mjs", () => {
+  const calc = (...args: string[]) => run("financial-analysis", "calc.mjs", args);
+
+  it("prints usage on --help and with no command", () => {
+    for (const args of [["--help"], []]) {
+      const r = calc(...args);
+      expect(r.code).toBe(0);
+      expect(r.out).toMatch(/node scripts\/calc\.mjs runway/);
+    }
+  });
+
+  it("runway: months of cash at the net burn, and none when revenue covers spend", () => {
+    const r = calc("runway", "--cash", "50000", "--burn", "4500", "--revenue", "1200", "--currency", "USD");
+    expect(r.code).toBe(0);
+    expect(r.json()).toMatchObject({ currency: "USD", period: "mo", net_burn: 3300, runway_months: 15.15, status: "burning" });
+    expect(calc("runway", "--cash", "100", "--burn", "50", "--revenue", "80", "--currency", "USD").json()).toMatchObject({
+      net_burn: -30, runway_months: null, status: "cash_flow_positive",
+    });
+  });
+
+  it("warns when no currency is given, and still computes", () => {
+    const out = calc("runway", "--cash", "1000", "--burn", "100").json();
+    expect(out.runway_months).toBe(10);
+    expect(out.warnings).toEqual([expect.stringMatching(/--currency/)]);
+  });
+
+  it("unit-econ: margin, lifetime value, payback and LTV to CAC", () => {
+    expect(calc("unit-econ", "--price", "29", "--cogs", "6.5", "--cac", "90", "--monthly-churn", "0.04", "--currency", "USD").json()).toMatchObject({
+      gross_profit_per_month: 22.5, gross_margin_pct: 77.59, avg_lifetime_months: 25, ltv: 562.5, ltv_to_cac: 6.25, cac_payback_months: 4,
+    });
+  });
+
+  it("price: the price that keeps a target gross margin", () => {
+    expect(calc("price", "--cogs", "6", "--margin", "0.75", "--currency", "USD").json()).toMatchObject({ price: 24, gross_profit: 18 });
+    expect(calc("price", "--cogs", "6", "--margin", "1").code).toBe(1);
+  });
+
+  it("token-cost: input, cached input and output per user, and the total", () => {
+    const out = calc("token-cost", "--in-tokens", "250000", "--out-tokens", "60000", "--in-per-m", "3", "--out-per-m", "15",
+      "--cached-in-tokens", "1000000", "--cached-in-per-m", "0.3", "--users", "100", "--currency", "USD").json();
+    expect(out).toMatchObject({ per_user_input_cost: 0.75, per_user_cached_cost: 0.3, per_user_output_cost: 0.9, per_user_total_cost: 1.95, total_cost: 195 });
+  });
+
+  it("budget: line items, the total, the year and the cost per user", () => {
+    const out = calc("budget", "--item", "server:2:40", "--item", "database:1:25.5", "--users", "50", "--currency", "EUR").json();
+    expect(out).toMatchObject({ currency: "EUR", total: 105.5, total_per_year: 1266, per_user: 2.11 });
+    expect(out.items).toEqual([
+      { name: "server", quantity: 2, unit_cost: 40, cost: 80 },
+      { name: "database", quantity: 1, unit_cost: 25.5, cost: 25.5 },
+    ]);
+    expect(calc("budget", "--item", "server-2-40").code).toBe(1);
+  });
+
+  it("npv: present values, NPV, and simple and discounted payback, with a negative first flow", () => {
+    const out = calc("npv", "--rate", "0.1", "--flows", "-1000,500,500,500", "--currency", "USD").json();
+    expect(out).toMatchObject({ npv: 243.43, undiscounted_sum: 500, payback_period: 2, discounted_payback_period: 3 });
+    expect(calc("npv", "--rate", "0.1", "--flows", "-1000,100").json()).toMatchObject({ payback_period: null, discounted_payback_period: null });
+  });
+
+  it("scenarios: low, base and high on one driver, with the break-even volume", () => {
+    const out = calc("scenarios", "--price", "29", "--cogs", "6.5", "--users", "100", "--fixed-cost", "1500", "--currency", "USD").json();
+    expect(out).toMatchObject({ vary: "users", unit_contribution: 22.5, breakeven_users: 66.67 });
+    expect((out.scenarios as { case: string; users: number; net_after_fixed: number }[]).map((s) => [s.case, s.users, s.net_after_fixed])).toEqual([
+      ["low", 70, 75], ["base", 100, 750], ["high", 140, 1650],
+    ]);
+    const byPrice = calc("scenarios", "--price", "20", "--cogs", "5", "--users", "10", "--vary", "price", "--low", "0.5", "--high", "2").json();
+    expect((byPrice.scenarios as { price: number }[]).map((s) => s.price)).toEqual([10, 20, 40]);
+  });
+
+  it("refuses bad input with a JSON error and a non-zero exit", () => {
+    const missing = calc("runway", "--cash", "100");
+    expect(missing.code).toBe(1);
+    expect(JSON.parse(missing.err)).toEqual({ error: "--burn is required" });
+    expect(calc("runway", "--cash", "abc", "--burn", "1").code).toBe(1);
+    expect(calc("unit-econ", "--price", "10", "--cogs", "1", "--monthly-churn", "0").code).toBe(1);
+    expect(calc("scenarios", "--price", "10", "--cogs", "1", "--users", "10", "--low", "1.2").code).toBe(1);
+    expect(calc("nonsense").code).toBe(2);
+    expect(calc("runway", "--cash", "1", "--burn", "1", "--bogus", "1").code).toBe(2);
+  });
+});

@@ -29,10 +29,10 @@ The names below are what a new install gets. Keys never change, and a Market upd
 | `core/bram` | Ayan | Writes and fixes code in your workspace, test first | make-a-code-change, systematic-debug, keep-memory-tidy |
 | `core/wren` | Vero | Checks a change, runs it, and says plainly what is wrong | review-a-change, live-qa, keep-memory-tidy |
 | `core/quill` | Pena | Writes posts, emails, pitches, docs and changelogs in your voice | house-voice, comms-craft, write-a-changelog, update-the-docs, keep-memory-tidy |
-| `core/scout` | Mila | Looks things up, checks facts and keeps the docs true, with sources | research-brief, update-the-docs, keep-memory-tidy |
+| `core/scout` | Mila | Looks things up, checks facts and keeps the docs true, with sources | research-brief, financial-analysis, update-the-docs, keep-memory-tidy |
 | `core/sweep` | Sweep | Tidies up notes, memory and loose ends, and asks before deleting | tidy-a-workspace, keep-memory-tidy |
 
-Skills (16): `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`, `core/system-architect`, `core/systematic-debug`, `core/live-qa`, `core/catch-me-up`, `core/comms-craft`, `core/work-loop`. The engineering and writing skills carry their depth in `references/` beside SKILL.md (checklists, report shapes, examples); a test checks that each SKILL.md names every file it ships and ships every file it names.
+Skills (17): `core/house-voice`, `core/review-a-change`, `core/break-down-a-request`, `core/define-done`, `core/research-brief`, `core/write-a-changelog`, `core/keep-memory-tidy`, `core/make-a-code-change`, `core/update-the-docs`, `core/tidy-a-workspace`, `core/system-architect`, `core/systematic-debug`, `core/live-qa`, `core/catch-me-up`, `core/comms-craft`, `core/work-loop`, `core/financial-analysis`. The engineering and writing skills carry their depth in `references/` beside SKILL.md (checklists, report shapes, examples); a test checks that each SKILL.md names every file it ships and ships every file it names.
 
 Automations (6), all core node types only, all installed switched off:
 

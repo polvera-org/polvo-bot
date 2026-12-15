@@ -19,6 +19,10 @@
     "version": 2,
     "hash": "ff84e1b3a58e56d24b785acaeb8b5d5fb30e3e03eaed98b1aef33160cd08ae5f"
   },
+  "core/financial-analysis": {
+    "version": 1,
+    "hash": "f7420aa16617ea625bb7cf118f50653ba5e13dc0fb024a03dd21299d7b48a9c8"
+  },
   "core/friday-changelog": {
     "version": 3,
     "hash": "5cada052ec938064a056129ac22dd7563a8ff8af7925c17d61cd5ae70735d4a5"
@@ -80,8 +84,8 @@
     "hash": "dba5aa22b39a5e20fa925babdfd842bb3a30d00a332cbcb43bbb469fa2563368"
   },
   "core/scout": {
-    "version": 4,
-    "hash": "05d186cbd4e0ae4ab241856c7302915d8909d3b6ac3dc4e0bf916d85600b6048"
+    "version": 5,
+    "hash": "1597c41f4af2ff38fd407e1f6fcf7e6cd437b2ce0ba719a4aae387cd42653433"
   },
   "core/sweep": {
     "version": 2,

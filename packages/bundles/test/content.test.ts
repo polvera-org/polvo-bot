@@ -20,7 +20,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(8);
-    expect(bundle.skills.length).toBe(16);
+    expect(bundle.skills.length).toBe(17);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -157,7 +157,7 @@ describe("skills", () => {
     expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
-    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief"]));
+    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief", "core/financial-analysis"]));
     expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft"]));
   });
 
