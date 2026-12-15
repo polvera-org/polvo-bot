@@ -10,7 +10,14 @@ import {
   type SpaceFilesTreeDto,
 } from "@polvo/shared";
 
-import { rootFiles, spaceFile, spaceTree, textNode, type Node } from "../fixtures/spaceFiles";
+import {
+  memoryCutOf,
+  rootFiles,
+  spaceFile,
+  spaceTree,
+  textNode,
+  type Node,
+} from "../fixtures/spaceFiles";
 import { HttpError, parse, route, type MockContext } from "../http";
 import { T, type AgentRow, type SpaceRow } from "../types";
 import { inSpace } from "./util";
@@ -45,7 +52,10 @@ function roots(ctx: MockContext): SpaceFilesRoot[] {
 }
 
 /** The root and the path inside it, after the refusals every route shares. */
-function open(ctx: MockContext, given?: string): { root: SpaceFilesRoot; path: string; sub: string } {
+function open(
+  ctx: MockContext,
+  given?: string,
+): { root: SpaceFilesRoot; path: string; sub: string } {
   const path = given ?? ctx.query.get("path") ?? "";
   if (!isSpaceFilesPathAllowed(path)) {
     throw new HttpError("validation_error", "That path is not allowed.", { reason: "not_allowed" });
@@ -124,6 +134,10 @@ async function readFile(ctx: MockContext, given?: string): Promise<SpaceFilesFil
   if (!got.ok) throw got.reason === "not_a_file" ? badPath() : missing();
   const version =
     got.editable && got.content.kind === "text" ? await versionOf(got.content.text) : null;
+  // an agent's own MEMORY.md past what loads into a conversation, as the engine's
+  const body =
+    root.kind === "agent" && sub === "MEMORY.md" ? filesOf(ctx, root)[sub]?.text : undefined;
+  const memoryCut = body === undefined ? null : memoryCutOf(body);
   return {
     path,
     root,
@@ -132,6 +146,7 @@ async function readFile(ctx: MockContext, given?: string): Promise<SpaceFilesFil
     editable: got.editable,
     version,
     ...(got.readOnlyReason ? { readOnlyReason: got.readOnlyReason } : {}),
+    ...(memoryCut ? { memoryCut } : {}),
   };
 }
 

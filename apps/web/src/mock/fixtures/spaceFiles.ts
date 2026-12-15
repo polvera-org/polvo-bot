@@ -3,6 +3,7 @@ import {
   FOLDER_TEXT_MAX_BYTES,
   type FolderEntryDto,
   type FolderFileContent,
+  type SpaceFilesMemoryCut,
   type SpaceFilesReadOnlyReason,
 } from "@polvo/shared";
 
@@ -43,7 +44,9 @@ function sharedFiles(): Record<string, Node> {
     "notes/glossary.md": text("# Glossary\n\n**Space**: a team's shared room.\n"),
     "notes/scan.pdf": { bytes: 48_213, binary: true },
     "notes/accounts.md": {
-      ...text("# Accounts\n\nThe shop's payment account.\n\n- Provider: card processor\n- Key: [redacted]\n"),
+      ...text(
+        "# Accounts\n\nThe shop's payment account.\n\n- Provider: card processor\n- Key: [redacted]\n",
+      ),
       redacted: true,
     },
     "archive/old-plan.md": text("# Old plan\n\nKept for reference.\n"),
@@ -51,9 +54,26 @@ function sharedFiles(): Record<string, Node> {
   };
 }
 
+/**
+ * A memory that grew past what loads into a conversation (more than 500 lines), so the demo shows
+ * the warning on it.
+ */
+const longMemoryMd = (who: string): string => {
+  const topics = ["sources", "pricing", "competitors", "readers", "search terms", "formats"];
+  const log = Array.from(
+    { length: 560 },
+    (_, i) =>
+      `- Week ${Math.floor(i / 7) + 1}, note ${(i % 7) + 1}: checked ${topics[i % topics.length]}`,
+  ).join("\n");
+  return `${memoryMd(who)}\n## Findings\n\n${log}\n`;
+};
+
+/** The agent whose seed `MEMORY.md` is past the cut (`longMemoryMd`). */
+const LONG_MEMORY_AGENT = "Researcher";
+
 function agentFiles(who: string): Record<string, Node> {
   return {
-    "MEMORY.md": text(memoryMd(who)),
+    "MEMORY.md": text(who === LONG_MEMORY_AGENT ? longMemoryMd(who) : memoryMd(who)),
     "notes/style.md": text(`# Style\n\nHow ${who} writes.\n`),
     "notes/todo.md": text("# To do\n\n- [ ] Review last week's drafts\n"),
   };
@@ -151,5 +171,45 @@ export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAn
     content: { kind: "text", text: body },
     editable: readOnlyReason === null,
     ...(readOnlyReason ? { readOnlyReason } : {}),
+  };
+}
+
+/** What of an agent's `MEMORY.md` loads into a conversation, as `@polvo/workspaces`' memory-index.ts. */
+const MEMORY_INDEX_MAX_LINES = 500;
+const MEMORY_INDEX_MAX_BYTES = 70 * 1024;
+
+/**
+ * Where an agent's `MEMORY.md` is cut when it loads, as the engine's `memoryIndexCut`: the first
+ * 500 lines or the last whole line within 70 KB, whichever is first. Null when it loads whole.
+ */
+export function memoryCutOf(body: string): SpaceFilesMemoryCut | null {
+  const buf = enc.encode(body);
+  const limit = Math.min(buf.length, MEMORY_INDEX_MAX_BYTES);
+  let lines = 0;
+  let lastNl = -1;
+  let cut = -1;
+  for (let i = buf.indexOf(10); i !== -1 && i < limit; i = buf.indexOf(10, i + 1)) {
+    lastNl = i;
+    if (++lines === MEMORY_INDEX_MAX_LINES) {
+      cut = i + 1;
+      break;
+    }
+  }
+  if (cut === -1) {
+    if (buf.length <= MEMORY_INDEX_MAX_BYTES) return null;
+    // one line longer than the cap loads cut inside it: no whole line
+    cut = lastNl + 1;
+  }
+  if (cut >= buf.length) return null;
+  let totalLines = 0;
+  for (let i = buf.indexOf(10); i !== -1; i = buf.indexOf(10, i + 1)) totalLines++;
+  if (buf[buf.length - 1] !== 10) totalLines++;
+  return {
+    maxLines: MEMORY_INDEX_MAX_LINES,
+    maxBytes: MEMORY_INDEX_MAX_BYTES,
+    by: lines === MEMORY_INDEX_MAX_LINES ? "lines" : "bytes",
+    loadedLines: lines,
+    totalLines,
+    totalBytes: buf.length,
   };
 }

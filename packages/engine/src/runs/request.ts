@@ -21,6 +21,7 @@ import type { Agent, Message, Session } from "@polvo/db";
 import {
   attachmentPromptLine,
   MEMORY_INDEX_FILE,
+  memoryLogDate,
   SHARED_INDEX_FILE,
   SHARED_INDEX_MAX_BYTES,
   SHARED_INDEX_MAX_LINES,
@@ -47,6 +48,7 @@ import {
 } from "./instructions.js";
 import type { FolderSnapshot, IndexHead } from "./instructions.js";
 import { processLimitsFor } from "./limits.js";
+import { maskKeyRuns } from "./memory.js";
 import { TAIL_RECENT_ITEM_MAX, boundTailTurns, recordItems, tailMaxChars } from "./record.js";
 import { makeRunTmp } from "./run-dir.js";
 import { portBaseOf } from "./slots.js";
@@ -159,7 +161,8 @@ export function createRequestOps(
   /**
    * The memory a harness conversation starts with (agent memory design 2.3, 2.4, 3.1): the agent's
    * folder and the space's shared `_shared/`, each listed (`listMemory`) and with the head of its
-   * index file (`MEMORY.md`, `INDEX.md`), read as the run user and redacted. Read for the first run
+   * index file (`MEMORY.md`, `INDEX.md`), read as the run user and redacted; for the agent's folder,
+   * its daily log files counted apart and the log's last lines (`readMemoryLog`, #679). Read for the first run
    * of a conversation, and for the first after the harness compacted it by itself (the snapshot may
    * be summarised away, and the compaction rewrote the cached prefix anyway). Never for an
    * untrusted run (no memory folder) or a short ask. A read or a listing that fails is logged and
@@ -213,7 +216,7 @@ export function createRequestOps(
      * file first, then the most recently changed, chosen from all the walk found, the first
      * `MEMORY_FILES_LISTED` names redacted. Null when the listing failed.
      */
-    const list = async (dir: string, first: string, failed: string) => {
+    const list = async (dir: string, first: string, failed: string, daily = false) => {
       try {
         const got = await workspaces.listMemory({
           dir,
@@ -221,22 +224,55 @@ export function createRequestOps(
           maxFiles: MEMORY_FILES_LISTED,
           order: "newest",
           first,
+          // The daily log is one line, not a list that pushes every other file out.
+          ...(daily ? { aside: (f: string) => memoryLogDate(f) !== null } : {}),
         });
+        const days = (got.aside ?? []).map((f) => memoryLogDate(f.path)!).sort();
         return {
-          files: got.files.map((f) => ({ path: redactor.redact(f.path), bytes: f.bytes, modifiedAt: f.modifiedAt })),
+          files: got.files.map((f) => ({
+            path: redactor.redact(f.path),
+            bytes: f.bytes,
+            modifiedAt: f.modifiedAt,
+          })),
           more: Math.max(0, got.totalFiles - got.files.length),
           partial: got.partial,
+          dailyLogs: days.length
+            ? { count: days.length, first: days[0]!, last: days.at(-1)! }
+            : null,
         };
       } catch (err) {
         warn(err, failed);
-        return { files: null, more: 0, partial: false };
+        return { files: null, more: 0, partial: false, dailyLogs: null };
+      }
+    };
+    /**
+     * The daily log's last lines, redacted: each file's text whole, before it is split into lines
+     * and a line is cut, so a key's body lines and a token across the cut are masked too. Empty
+     * when there are none or the read failed.
+     */
+    const logTail = async (dir: string) => {
+      try {
+        return await workspaces.readMemoryLog({
+          dir,
+          runAs: p.runAs,
+          mask: (text) => maskKeyRuns(redactor.redact(text).split("\n")).join("\n"),
+        });
+      } catch (err) {
+        warn(err, "could not read the agent's daily log; the run starts without it");
+        return [];
       }
     };
     const memoryDir = p.memoryDir;
     const knowledgeDir = p.knowledgeDir;
-    const [index, files, sharedIndex, sharedFiles] = await Promise.all([
+    const [index, files, tail, sharedIndex, sharedFiles] = await Promise.all([
       read(memoryDir, null, "could not read the agent's MEMORY.md; the run starts without it"),
-      list(memoryDir, MEMORY_INDEX_FILE, "could not list the agent's memory folder; the run starts without the list"),
+      list(
+        memoryDir,
+        MEMORY_INDEX_FILE,
+        "could not list the agent's memory folder; the run starts without the list",
+        true,
+      ),
+      logTail(memoryDir),
       knowledgeDir
         ? read(
             knowledgeDir,
@@ -249,12 +285,19 @@ export function createRequestOps(
           )
         : null,
       knowledgeDir
-        ? list(knowledgeDir, SHARED_INDEX_FILE, "could not list the space's shared folder; the run starts without the list")
+        ? list(
+            knowledgeDir,
+            SHARED_INDEX_FILE,
+            "could not list the space's shared folder; the run starts without the list",
+          )
         : null,
     ]);
     return {
-      memory: { dir: memoryDir, index, ...files },
-      knowledge: knowledgeDir && sharedFiles ? { dir: knowledgeDir, index: sharedIndex, ...sharedFiles } : null,
+      memory: { dir: memoryDir, index, ...files, logTail: tail },
+      knowledge:
+        knowledgeDir && sharedFiles
+          ? { dir: knowledgeDir, index: sharedIndex, ...sharedFiles }
+          : null,
     };
   }
 
@@ -287,7 +330,10 @@ export function createRequestOps(
     removeDirectory: (o: { path: string; runAs: SpaceRuntime["runAs"] }) =>
       workspaces.removeDirectory(o),
     left: (name: string, code: string) =>
-      log.warn({ spaceId: active.get(runId)?.space.id, runId, name, code }, "a run folder entry could not be removed"),
+      log.warn(
+        { spaceId: active.get(runId)?.space.id, runId, name, code },
+        "a run folder entry could not be removed",
+      ),
   });
 
   async function buildRequest(
@@ -335,10 +381,7 @@ export function createRequestOps(
     const stateDir = untrusted
       ? null
       : await ensureHarnessState(spaces.paths(rt).harnessState, rt.gid).catch((err: unknown) => {
-          log.warn(
-            { runId: x.runId, err },
-            "the space's harness state folder could not be made",
-          );
+          log.warn({ runId: x.runId, err }, "the space's harness state folder could not be made");
           return null;
         });
 
@@ -380,14 +423,15 @@ export function createRequestOps(
     // Untrusted: nothing carried in (no skills, memory or earlier conversation) and no app tools.
     const skills = untrusted
       ? []
-      : x.pinnedSkills ?? (await listAgentSkills(space, a.agent.id)).map((s) => ({
+      : (x.pinnedSkills ??
+        (await listAgentSkills(space, a.agent.id)).map((s) => ({
           name: s.name,
           description: s.description,
           body: s.body,
           ...(Array.isArray(s.files) && s.files.length > 0
             ? { files: s.files as { path: string; content: string }[] }
             : {}),
-        }));
+        })));
     const mcp = untrusted ? null : x.mcp;
     const memoryDir = untrusted ? null : x.workdir.memoryDir;
     // The space's shared folder: with the agent's own, never without it.
@@ -509,7 +553,12 @@ export function createRequestOps(
     // answer, never around it.
     // `ownSignIn`: its only credential is an own sign-in, which runs working without asking may read.
     const ownSignIn = x.harness.ownLoginAutonomy === true;
-    const claimed = envGuard.claim(space.id, x.runId, { modelProxy: req.modelProxy, runAs: req.runAs, ownSignIn }, gate);
+    const claimed = envGuard.claim(
+      space.id,
+      x.runId,
+      { modelProxy: req.modelProxy, runAs: req.runAs, ownSignIn },
+      gate,
+    );
     if (!claimed.ok) {
       closeModel();
       return {
@@ -614,8 +663,14 @@ export function createRequestOps(
           ? NO_CREDENTIAL_PROXY
           : await grantRunCredentials({
               ...x.credentials,
-              proxy: r.modelProxy, credentials: deps.credentials, audit: r.audit, log: c.log, space,
-              runId: x.runId, agentId: a.agent.id, redact: (text) => redactor.redact(text),
+              proxy: r.modelProxy,
+              credentials: deps.credentials,
+              audit: r.audit,
+              log: c.log,
+              space,
+              runId: x.runId,
+              agentId: a.agent.id,
+              redact: (text) => redactor.redact(text),
               reserved: [...(x.harness.reservedEnv ?? []), ...Object.keys(x.extraEnv ?? {})],
             });
       if (creds.url) req.credentialProxy = { url: creds.url };
@@ -705,7 +760,15 @@ export function createRequestOps(
         req.authorityDir = await prepareAuthorityDir(config.dataDir, space.id, x.runId);
         req.trustedSandbox = true;
       }
-      return { req, closeNetwork, autonomy, refused: null, computerReason, settingNote, credentialsSettled: () => creds.settled() };
+      return {
+        req,
+        closeNetwork,
+        autonomy,
+        refused: null,
+        computerReason,
+        settingNote,
+        credentialsSettled: () => creds.settled(),
+      };
     } catch (err) {
       closeNetwork();
       throw err;

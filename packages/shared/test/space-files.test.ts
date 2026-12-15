@@ -54,6 +54,16 @@ describe("space files contract", () => {
     expect(spaceFilesFileSchema.safeParse({ ...file, readOnlyReason: "other" }).success).toBe(false);
   });
 
+  it("an agent's MEMORY.md says where it is cut when it loads; older answers have no cut", () => {
+    const agent = { handle: "ada", kind: "agent", label: "Ada", avatarSeed: "ada" };
+    const file = { path: "ada/MEMORY.md", root: agent, bytes: 6200, content: { kind: "text", text: "x" }, editable: true, version: "a".repeat(64) };
+    const memoryCut = { maxLines: 500, maxBytes: 71680, by: "lines", loadedLines: 500, totalLines: 620, totalBytes: 6200 };
+    expect(spaceFilesFileSchema.parse({ ...file, memoryCut }).memoryCut).toEqual(memoryCut);
+    expect(spaceFilesFileSchema.parse({ ...file, memoryCut: { ...memoryCut, totalLines: null } }).memoryCut?.totalLines).toBeNull();
+    expect(spaceFilesFileSchema.parse(file)).not.toHaveProperty("memoryCut");
+    expect(spaceFilesFileSchema.safeParse({ ...file, memoryCut: { ...memoryCut, by: "words" } }).success).toBe(false);
+  });
+
   it("a save's text never holds a NUL", () => {
     const body = { path: "shared/a.md", text: "plain", version: "a".repeat(64) };
     expect(spaceFilesWriteBody.safeParse(body).success).toBe(true);

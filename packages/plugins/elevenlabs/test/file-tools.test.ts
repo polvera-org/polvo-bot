@@ -69,6 +69,7 @@ describe("which calls get the file tools", () => {
     expect(FILE_TOOLS.map((t) => t.name)).toEqual(["list_files", "read_file", "search_files"]);
     expect(VOICE_RULES).toContain("They read your own memory folder (paths starting memory/) and the space's shared folder (shared/), nothing else");
     expect(VOICE_RULES).toContain("Your memory index, MEMORY.md, is below: it is the map, and the files it names can be read with read_file.");
+    expect(VOICE_RULES).toContain("What you did lately is in your daily log, one file a day named memory/log/YYYY-MM-DD.md");
     expect(VOICE_RULES).toContain("anything that needs more than that, such as going through many files, is for ask_agent");
     expect(MEMORY_CUT_LINE).toContain("read the rest from memory/MEMORY.md");
   });

@@ -112,6 +112,36 @@ describe("space file screen", () => {
     expect(document.body.textContent).not.toContain(`${a.handle}/`);
   });
 
+  it("an agent's MEMORY.md past what loads says how much is cut off; others say nothing", async () => {
+    open("researcher/MEMORY.md");
+    expect(await screen.findByRole("table")).toBeTruthy();
+    const warn = await screen.findByText("This file is longer than what your agent loads.");
+    const banner = warn.closest(".polvo-banner");
+    expect(banner?.textContent).toContain(
+      "Only the first 500 lines reach the agent at the start of a conversation; the remaining",
+    );
+    expect(banner?.textContent).toMatch(
+      /the remaining \d+ lines are cut off\. Move detail into other files or the daily log\./,
+    );
+    cleanup();
+    for (const p of ["zine-editor/MEMORY.md", "researcher/notes/todo.md"]) {
+      open(p);
+      await screen.findByRole("navigation", { name: "Path" });
+      expect(screen.queryByText("This file is longer than what your agent loads.")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("keeps saying MEMORY.md is cut while it is edited, above the editor", async () => {
+    const user = userEvent.setup();
+    open("researcher/MEMORY.md");
+    expect(await screen.findByRole("table")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const box = await screen.findByRole("textbox", { name: "Text of MEMORY.md" });
+    const warn = screen.getByText("This file is longer than what your agent loads.");
+    expect(warn.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("a leftover memory folder no live agent owns answers as gone", async () => {
     open("former-3a9f0c52b7e1/MEMORY.md");
     expect(await screen.findByText("This folder isn't here any more.")).toBeTruthy();
@@ -136,7 +166,9 @@ describe("space file screen", () => {
     override.big = true;
     open("shared/INDEX.md");
     expect(
-      await screen.findByText(/This file is too large to show here \(2\.5 MB; the limit is 1\.0 MB\)\./),
+      await screen.findByText(
+        /This file is too large to show here \(2\.5 MB; the limit is 1\.0 MB\)\./,
+      ),
     ).toBeTruthy();
   });
 
@@ -224,7 +256,9 @@ describe("space file screen, edit", () => {
     const { user, router } = await startEditing();
     await user.type(editor(), "X");
     void router.navigate("/folders");
-    expect(await screen.findByRole("dialog", { name: "Leave without saving?" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("dialog", { name: "Leave without saving?" }),
+    ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(spaceFileUrl(GLOSSARY));
   });
 
@@ -233,7 +267,11 @@ describe("space file screen, edit", () => {
     await user.type(editor(), "Mine.");
     // an agent writes the file while the owner types
     const now = await getSpaceFile(GLOSSARY);
-    await saveSpaceFile({ path: GLOSSARY, text: "# Glossary\n\nAgent's words.\n", version: now.version! });
+    await saveSpaceFile({
+      path: GLOSSARY,
+      text: "# Glossary\n\nAgent's words.\n",
+      version: now.version!,
+    });
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("This file changed since you opened it.")).toBeInTheDocument();
     expect((editor() as HTMLTextAreaElement).value).toContain("Mine.");
@@ -273,7 +311,9 @@ describe("space file screen, edit", () => {
     open("shared/notes/accounts.md");
     await screen.findByRole("heading", { name: "Accounts" });
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getByText(/Editing is off: some values in this file are hidden/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Editing is off: some values in this file are hidden/),
+    ).toBeInTheDocument();
   });
 
   it("a binary file has no Edit and says it is not text", async () => {
@@ -308,7 +348,9 @@ describe("space file screen, delete", () => {
     expect(dialog).toHaveTextContent("notes/glossary.md");
     expect(dialog).toHaveTextContent("This can't be undone.");
     expect(dialog.textContent).not.toContain("shared/");
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
   });
 
   it("Cancel and Escape keep the file", async () => {
@@ -326,7 +368,9 @@ describe("space file screen, delete", () => {
 
   it("Delete file deletes it, closes its tab and leaves for Folders", async () => {
     const { user, dialog, router } = await askDelete();
-    expect(await screen.findByRole("tab", { name: "glossary.md, in Shared knowledge" })).toBeTruthy();
+    expect(
+      await screen.findByRole("tab", { name: "glossary.md, in Shared knowledge" }),
+    ).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Delete file" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/folders"));
     const del = sent.find((r) => r.method === "DELETE");

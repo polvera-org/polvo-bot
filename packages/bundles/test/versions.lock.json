@@ -36,8 +36,8 @@
     "hash": "ea8bef65243d55113406e905376a61dafadaa845a4e86bf31c0234207576ef22"
   },
   "core/keep-memory-tidy": {
-    "version": 2,
-    "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
+    "version": 3,
+    "hash": "d1c6dac0312fd494c106f1a613ceb7e35e30dc05ed48ec8fe5ab34172c8c6f3d"
   },
   "core/lead": {
     "version": 14,
