@@ -282,12 +282,14 @@ describe("space file screen, delete", () => {
     expect((await getSpaceFile("shared/notes/glossary.md")).bytes).toBeGreaterThan(0);
   });
 
-  it("Delete file deletes it and leaves for Folders", async () => {
+  it("Delete file deletes it, closes its tab and leaves for Folders", async () => {
     const { user, dialog, router } = await askDelete();
+    expect(await screen.findByRole("tab", { name: "glossary.md, in Shared knowledge" })).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Delete file" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/folders"));
     const del = sent.find((r) => r.method === "DELETE");
     expect(del?.url).toContain("path=shared%2Fnotes%2Fglossary.md");
     await expect(getSpaceFile("shared/notes/glossary.md")).rejects.toMatchObject({ status: 404 });
+    expect(screen.queryByRole("tab", { name: "glossary.md, in Shared knowledge" })).toBeNull();
   });
 });

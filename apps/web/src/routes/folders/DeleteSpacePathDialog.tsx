@@ -3,6 +3,8 @@ import { Banner, ConfirmDialog } from "@polvo/ui";
 
 import { errorMessage } from "../../api/client";
 import { useDeleteSpacePath } from "../../api/spaceFiles";
+import { useOpenTabs } from "../../layout/tabs";
+import { parseSpaceTabId } from "./spaceUrls";
 
 import "./space-root.css";
 
@@ -16,7 +18,8 @@ export interface SpaceDeleteTarget {
 /**
  * "Delete <name>?": the one confirmation before a space file or folder is deleted. Shows the path
  * inside its root (never the handle), says it can't be undone, and keeps a failure in the dialog.
- * Focus starts on Cancel; Escape cancels. `onDeleted` runs after the delete, before it closes.
+ * Focus starts on Cancel; Escape cancels. The open tabs of what went are closed; `onDeleted` runs
+ * after the delete, before the dialog closes.
  */
 export function DeleteSpacePathDialog({
   target,
@@ -28,6 +31,7 @@ export function DeleteSpacePathDialog({
   onDeleted?: (gone: SpaceFilesDeleteDto) => void;
 }) {
   const del = useDeleteSpacePath();
+  const tabs = useOpenTabs();
   const path = target?.path ?? "";
   const inside = path.slice(path.indexOf("/") + 1);
   const name = inside.slice(inside.lastIndexOf("/") + 1);
@@ -61,6 +65,9 @@ export function DeleteSpacePathDialog({
         if (!target || del.isPending) return;
         del.mutate(target.path, {
           onSuccess: (gone) => {
+            const under = (p: string | null) =>
+              p !== null && (p === gone.path || p.startsWith(`${gone.path}/`));
+            tabs.prune(tabs.tabs.filter((t) => under(parseSpaceTabId(t.id))).map((t) => t.id));
             onDeleted?.(gone);
             del.reset();
             onClose();
