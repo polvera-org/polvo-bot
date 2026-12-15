@@ -493,7 +493,7 @@ async function ownerMergeLocked(
   // An independent child is not merged into the lead: the owner merges its own pull request on
   // GitHub, and its branch and `gh` are how it went out (#650).
   if (child.kind === "independent")
-    throw refusalError(refuse("independent", sentences.independent(child.title)));
+    throw refusalError(refuse("independent", sentences.independent));
   const item = await getLiveReviewItem(space, child.id, "child_merge");
   if (item?.state === "open") {
     // The owner sees the reasons on the review screen and in the child row: pressing merge is
