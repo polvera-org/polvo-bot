@@ -13,7 +13,7 @@
   },
   "core/comms-craft": {
     "version": 2,
-    "hash": "43a131df4b776d18badcae60858afe6d8fb7458aa24a16bb26d1d59a957bbc9f"
+    "hash": "36a5bd84a0090dd8c79e03331cae0bd1165820468ceba26b790507d6c46d341d"
   },
   "core/content-strategy": {
     "version": 1,
@@ -41,7 +41,7 @@
   },
   "core/house-voice": {
     "version": 4,
-    "hash": "f486677b679efd1ed83bab51d2c032f7db2cc3e9f7fcb97d26bef0c3f3393f56"
+    "hash": "239de7ec85d8389e30577f4f94fe9099e4150f6926ce10b0f628a39072d91abc"
   },
   "core/juno": {
     "version": 6,
@@ -121,7 +121,7 @@
   },
   "core/update-the-docs": {
     "version": 3,
-    "hash": "dc8a0b8b473d1eb8b91a3b27a0fdafdbb139cb78154ba8b9852727361f6882b8"
+    "hash": "4e63b1e2bce3f0c2bd51aadcc8b4eaf3842f1c2026f7ff75578680c402773a3b"
   },
   "core/weekly-memory-tidy": {
     "version": 3,

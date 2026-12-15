@@ -45,8 +45,10 @@ AIM: <one line: the approach and the outcome wanted>
 <the draft only, ready to send, no comments inside>
 ---
 TO CHECK (external or public only):
-- <claim> | <source, or "needs checking">
+- <claim> | <source, or "none yet"> | <verified, conflicting or needs checking>
 ```
+
+A line that is not verified does not go out until someone checks it or cuts it.
 
 ## When unsure
 

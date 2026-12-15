@@ -6,8 +6,8 @@
 // Errors (exit 1): INDEX.md missing, a relative link that points nowhere, a "Last verified"
 // date that is not a real date. Warnings (exit 0): a file INDEX.md does not list, INDEX.md over
 // the lines agents are shown, a note with no "Last verified" date, one older than
-// --max-age-days, one dated in the future. Exit 2: bad arguments.
-// Skips archive/ at the top, names starting with a dot, and symlinks.
+// --max-age-days, one dated in the future, a symlink (never followed, so not checked).
+// Exit 2: bad arguments. Skips archive/ at the top and names starting with a dot.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -70,9 +70,13 @@ function links(text) {
   return [...body.matchAll(INLINE_LINK), ...body.matchAll(REFERENCE_LINK)].map((m) => linkPath(m[1])).filter(Boolean);
 }
 
-/** Every file under root, as sorted /-separated paths, leaving out archive/, dot names and symlinks. */
+/**
+ * Every file under root, as sorted /-separated paths, leaving out archive/ and dot names. Symlinks
+ * are not followed: they come back apart, so the report can name them.
+ */
 function listFiles(root) {
   const files = [];
+  const symlinks = [];
   const walk = (dir) => {
     for (const name of fs.readdirSync(dir).sort()) {
       if (name.startsWith(".")) continue;
@@ -80,12 +84,13 @@ function listFiles(root) {
       const rel = path.relative(root, full).split(path.sep).join("/");
       if (rel === "archive") continue;
       const st = fs.lstatSync(full);
-      if (st.isDirectory()) walk(full);
+      if (st.isSymbolicLink()) symlinks.push(rel);
+      else if (st.isDirectory()) walk(full);
       else if (st.isFile()) files.push(rel);
     }
   };
   walk(root);
-  return files.sort();
+  return { files: files.sort(), symlinks: symlinks.sort() };
 }
 
 /** The paths INDEX.md names: link targets, code spans and bare words, relative to the folder. */
@@ -101,7 +106,7 @@ function checkNotes(folder, { maxAgeDays = 90, today = new Date().toISOString().
   const todayMs = dayMs(today);
   const errors = [];
   const warnings = [];
-  const files = listFiles(root);
+  const { files, symlinks } = listFiles(root);
 
   const hasIndex = files.includes(INDEX);
   let indexed = new Set();
@@ -139,6 +144,8 @@ function checkNotes(folder, { maxAgeDays = 90, today = new Date().toISOString().
       if (age > maxAgeDays) warnings.push(`${rel}: Last verified ${m[1]} is ${age} days old (limit ${maxAgeDays})`);
     }
   }
+
+  for (const rel of symlinks) warnings.push(`${rel}: is a symlink; not followed or checked (copy the note in, or link to it)`);
 
   return { ok: errors.length === 0, checked: files.length, errors, warnings };
 }

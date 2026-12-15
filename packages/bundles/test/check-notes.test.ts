@@ -115,13 +115,25 @@ describe("check-notes.mjs", () => {
     );
   });
 
-  it("leaves archive/, dot folders and symlinks alone", () => {
+  it("leaves archive/ and dot folders alone", () => {
     write("INDEX.md", "- [A](a.md)\n");
     write("a.md", "Last verified: 2026-12-01\n");
     write("archive/old.md", "Last verified: 2020-01-01\n[gone](nowhere.md)\n");
     write(".hidden/x.md", "[gone](nowhere.md)\n");
-    symlinkSync(dir, join(dir, "loop"));
     expect(report()).toEqual({ ok: true, checked: 2, errors: [], warnings: [] });
+  });
+
+  it("does not follow a symlink, to a folder or a file, and warns that it was not checked", () => {
+    write("INDEX.md", "- [A](a.md)\n- [B](b.md)\n");
+    write("a.md", "Last verified: 2026-12-01\n");
+    symlinkSync(dir, join(dir, "loop"));
+    symlinkSync(join(dir, "a.md"), join(dir, "b.md"));
+    const r = report();
+    expect(r).toMatchObject({ ok: true, checked: 2, errors: [] });
+    expect(r.warnings).toEqual([
+      expect.stringMatching(/^b\.md: is a symlink; not followed or checked/),
+      expect.stringMatching(/^loop: is a symlink; not followed or checked/),
+    ]);
   });
 
   it("exits 2 with a usage line on a missing folder or a bad option", () => {

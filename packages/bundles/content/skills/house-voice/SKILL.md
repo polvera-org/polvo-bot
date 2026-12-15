@@ -4,7 +4,7 @@ version: 4
 name: Write in the house voice
 summary: Keeps everything you write sounding like you.
 pitch: Writes posts, emails and page copy in one steady voice, learns yours from examples, and strips the tells of machine-written text.
-description: Use this when writing or editing anything the owner will send or publish under their own name, such as a post, an email, a product description or page copy, or when a draft sounds machine-written.
+description: Use this when writing or editing anything the owner will send or publish under their own name, such as a post, an email or page copy, or when editing any draft, in English or pt-BR, to strip the tells of machine-written text.
 tags: [writing]
 needs: []
 ---
