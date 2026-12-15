@@ -5,7 +5,7 @@
 // drops nothing (as memory-index.test.ts).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { createLocalLauncher } from "@polvo/kernel/harness";
@@ -265,6 +265,35 @@ describe("memory files, as the host", () => {
 const hash = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 
 /**
+ * A save in a folder removes the new files killed saves left there (an exact name, a regular file,
+ * older than 10 minutes), and nothing else (review N3).
+ */
+async function staleEditsCase(f: Fixture, runAs: MemoryFilesInput["runAs"], name: string) {
+  const root = path.join(f.data, "memory", "space1", name);
+  mkdirSync(root, { recursive: true });
+  writeFileSync(path.join(root, "a.md"), "a\n");
+  const hourAgo = new Date(Date.now() - 60 * 60_000);
+  const old = (n: string, dir = false) => {
+    if (dir) mkdirSync(path.join(root, n));
+    else writeFileSync(path.join(root, n), "x");
+    utimesSync(path.join(root, n), hourAgo, hourAgo);
+  };
+  old(".polvo-edit-Ab3dE6gH9jK1");
+  writeFileSync(path.join(root, ".polvo-edit-fresh0000000"), "x");
+  old(".polvo-edit-short");
+  old(".polvo-edit-0123456789ab.bak");
+  old(".polvo-edit-dir000000000", true);
+  const o: MemoryFilesInput = { roots: [{ name: "memory", dir: root }], runAs };
+  expect(await f.ws.writeMemoryFile(o, "memory/a.md", "b\n", hash("a\n"))).toMatchObject({ ok: true });
+  expect(readdirSync(root).filter((n) => n.startsWith(".")).sort()).toEqual([
+    ".polvo-edit-0123456789ab.bak",
+    ".polvo-edit-dir000000000",
+    ".polvo-edit-fresh0000000",
+    ".polvo-edit-short",
+  ]);
+}
+
+/**
  * A root with a folder nobody may read beside `box/`, and `outer/` holding one: the first leaves
  * `box` deletable, the second keeps `outer` (has_hidden, not too_many: review S3).
  */
@@ -474,6 +503,10 @@ describe("memory files, saves and deletes as the host", () => {
     expect(existsSync(path.join(many, "box", "0.md"))).toBe(true);
   });
 
+  test("a save removes the new files killed saves left beside it, and nothing else", async () => {
+    await staleEditsCase(f, null, "stale-host");
+  });
+
   // root reads a 000 folder anyway.
   test.skipIf(process.getuid?.() === 0)("a folder that cannot be read keeps only the folder holding it", async () => {
     await unreadableCase(f, null, "unreadable-host");
@@ -613,6 +646,11 @@ describe("memory files, as the run user", () => {
     writeFileSync(path.join(own, "zz\nforged.md"), "porto by the river\n");
     const r = await f.ws.searchMemoryFiles({ roots: [{ name: "memory", dir: own }], runAs: o.runAs }, "porto");
     expect(r).toEqual({ ok: true, truncated: false, hits: [{ path: "memory/zz\nforged.md", line: 1, text: "porto by the river" }] });
+  });
+
+  test.skipIf(process.platform !== "linux")("a save removes the new files killed saves left beside it, and nothing else", async () => {
+    await staleEditsCase(f, o.runAs, "stale-run");
+    expect(readFileSync(log, "utf8")).toMatch(/\/usr\/bin\/find -P \S+\/stale-run -mindepth 1 -maxdepth 1 -type f -regextype/);
   });
 
   test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(

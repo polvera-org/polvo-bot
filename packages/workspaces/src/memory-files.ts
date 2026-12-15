@@ -386,6 +386,60 @@ async function headDirect(file: string, bound: number): Promise<Buffer | null> {
 const EDIT_TEMP_PREFIX = ".polvo-edit-";
 /** A save's new file by name: EDIT_TEMP_PREFIX and 12 letters or digits, as mktemp fills them. */
 const EDIT_TEMP_RE = /^\.polvo-edit-[A-Za-z0-9]{12}$/;
+/** A save's new file older than this was left by a save that was killed: the next save removes it. */
+const STALE_EDIT_MINUTES = 10;
+
+/**
+ * Removes what killed saves left in `folder`: regular files right in it named as a save's new file
+ * (EDIT_TEMP_RE) and older than STALE_EDIT_MINUTES, so they stop keeping the folder from being
+ * deleted (`has_hidden`). Best effort, as the same user as the save: `find -P` (`-delete` unlinks a
+ * name, never what a link points to), or `lstat` and `unlink` by the host.
+ */
+async function sweepStaleEdits(core: WsCore, folder: string, runAs: RunAs | null): Promise<void> {
+  if (runAs) {
+    // ignore: best effort; what is left is only a dot-named file
+    await exec(
+      "/usr/bin/find",
+      [
+        "-P",
+        folder,
+        "-mindepth",
+        "1",
+        "-maxdepth",
+        "1",
+        "-type",
+        "f",
+        "-regextype",
+        "posix-extended",
+        "-regex",
+        ".*/\\.polvo-edit-[A-Za-z0-9]{12}",
+        "-mmin",
+        `+${STALE_EDIT_MINUTES}`,
+        "-delete",
+      ],
+      {
+        cwd: "/",
+        env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
+        runAs,
+        launcher: core.launcher,
+        timeoutMs: MEMORY_FILES_TIMEOUT_MS,
+        maxOutputBytes: 64 * 1024,
+      },
+    ).catch(() => undefined);
+    return;
+  }
+  const before = Date.now() - STALE_EDIT_MINUTES * 60_000;
+  // ignore: best effort, as above
+  const names = await readdir(folder).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!EDIT_TEMP_RE.test(name)) continue;
+    const at = path.join(folder, name);
+    // ignore: gone since the readdir
+    const st = await lstat(at).catch(() => null);
+    // ignore: best effort, as above
+    if (st?.isFile() && st.mtimeMs < before) await unlink(at).catch(() => undefined);
+  }
+}
 
 /**
  * `bytes` over `file` as the run user: `mktemp` makes a new dot-named file beside it (exclusively,
@@ -619,6 +673,7 @@ async function writeFileIn(
   // A file system mounted there since the walk is not the root's.
   if (st.dev !== r.dev) return refused("not_allowed", label);
   const mode = st.mode & 0o777;
+  await sweepStaleEdits(core, path.dirname(file), o.runAs);
   const done = o.runAs ? await replaceAs(core, file, bytes, mode, o.runAs) : await replaceDirect(file, bytes, mode);
   if (!done) return refused("unwritable", label);
   return { ok: true, path: label, bytes: bytes.length, version: sha256Hex(bytes) };
