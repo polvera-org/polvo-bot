@@ -259,6 +259,16 @@ export const CRABAGENT_TOOL_CALL_HOLD_MS = 180_000;
  */
 export const CRABAGENT_MCP_CALL_TIMEOUT_SECS = CRABAGENT_TOOL_CALL_HOLD_MS / 1000 + 60;
 
+/**
+ * `SANDCRAB_AGENT_MAX_TURNS`: the most model requests crabagent makes in one turn of its own
+ * (`--max-turns`; `CRABAGENT_MAX_TURNS` is its legacy alias, never written here). Beyond it
+ * crabagent stops the turn with `max_turn_requests` and says so; polvo's own run limits
+ * (`DEFAULT_RUN_LIMITS`: 320 turns, 2 h) still end the run on top.
+ */
+export const CRABAGENT_MAX_TURNS_ENV = "SANDCRAB_AGENT_MAX_TURNS";
+/** The most crabagent's `--max-turns` takes: a u32 (its parser refuses more). */
+export const CRABAGENT_MAX_TURNS_MAX = 4_294_967_295;
+
 export const NOT_SIGNED_IN =
   "crabagent has no API key. Paste the key of the chosen provider on the crabagent plugin page.";
 
@@ -291,6 +301,11 @@ export interface CrabagentProfileOptions {
    * figure (per model family, else 128000).
    */
   contextWindow?: number | null;
+  /**
+   * `SANDCRAB_AGENT_MAX_TURNS`: the most model requests crabagent makes in one turn of its own,
+   * before it stops with `max_turn_requests`. Null: not set, crabagent's own default.
+   */
+  maxTurns?: number | null;
 }
 
 /** The providers whose runs crabagent gives a cost for (`_meta.sandcrab.runCostUsd`). */
@@ -679,6 +694,7 @@ function launch(o: CrabagentProfileOptions, i: LaunchInput): { argv: string[]; e
       CRABAGENT_MCP_CALL_TIMEOUT_SECS: String(CRABAGENT_MCP_CALL_TIMEOUT_SECS),
       ...(roots ? { CRABAGENT_ALLOWED_ROOTS: roots } : {}),
       ...(o.contextWindow ? { CRABAGENT_CONTEXT_WINDOW: String(o.contextWindow) } : {}),
+      ...(o.maxTurns ? { [CRABAGENT_MAX_TURNS_ENV]: String(o.maxTurns) } : {}),
       SANDCRAB_AGENT_HOST_OWNED: CRABAGENT_HOST_OWNED,
     },
   };
