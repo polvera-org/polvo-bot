@@ -264,6 +264,32 @@ describe("memory files, as the host", () => {
 
 const hash = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 
+/**
+ * A root with a folder nobody may read beside `box/`, and `outer/` holding one: the first leaves
+ * `box` deletable, the second keeps `outer` (has_hidden, not too_many: review S3).
+ */
+async function unreadableCase(f: Fixture, runAs: MemoryFilesInput["runAs"], name: string) {
+  const root = path.join(f.data, "memory", "space1", name);
+  mkdirSync(path.join(root, "box"), { recursive: true });
+  writeFileSync(path.join(root, "box", "a.md"), "a\n");
+  mkdirSync(path.join(root, "locked"));
+  mkdirSync(path.join(root, "outer", "inner"), { recursive: true });
+  writeFileSync(path.join(root, "outer", "b.md"), "b\n");
+  chmodSync(path.join(root, "locked"), 0o000);
+  chmodSync(path.join(root, "outer", "inner"), 0o000);
+  const o: MemoryFilesInput = { roots: [{ name: "memory", dir: root }], runAs };
+  try {
+    expect(await f.ws.listMemoryFiles(o, "memory")).toMatchObject({ ok: true, truncated: true });
+    expect(await f.ws.deleteMemoryPath(o, "memory/outer")).toMatchObject({ ok: false, reason: "has_hidden" });
+    expect(existsSync(path.join(root, "outer", "b.md"))).toBe(true);
+    expect(await f.ws.deleteMemoryPath(o, "memory/box")).toMatchObject({ ok: true, kind: "folder" });
+    expect(existsSync(path.join(root, "box"))).toBe(false);
+  } finally {
+    chmodSync(path.join(root, "locked"), 0o755);
+    chmodSync(path.join(root, "outer", "inner"), 0o755);
+  }
+}
+
 // A mount point inside a root (another file system) is listed by `find -xdev` but never entered:
 // the walk marks it neither file nor folder, so it is not shown, written or deleted (review S1).
 describe("memory files, the run user's walk output", () => {
@@ -441,6 +467,11 @@ describe("memory files, saves and deletes as the host", () => {
     expect(existsSync(path.join(many, "box", "0.md"))).toBe(true);
   });
 
+  // root reads a 000 folder anyway.
+  test.skipIf(process.getuid?.() === 0)("a folder that cannot be read keeps only the folder holding it", async () => {
+    await unreadableCase(f, null, "unreadable-host");
+  });
+
   test("never deletes a root, a link, a dot-name, a secret or another agent's file", async () => {
     for (const p of ["memory", "shared/", "", "/"])
       expect(await f.ws.deleteMemoryPath(o, p), p).toMatchObject({ ok: false, reason: "is_root" });
@@ -576,6 +607,13 @@ describe("memory files, as the run user", () => {
     const r = await f.ws.searchMemoryFiles({ roots: [{ name: "memory", dir: own }], runAs: o.runAs }, "porto");
     expect(r).toEqual({ ok: true, truncated: false, hits: [{ path: "memory/zz\nforged.md", line: 1, text: "porto by the river" }] });
   });
+
+  test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
+    "a folder that cannot be read keeps only the folder holding it",
+    async () => {
+      await unreadableCase(f, o.runAs, "unreadable-run");
+    },
+  );
 
   // root reads a 000 file anyway.
   test.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("a file the run user cannot read: unreadable", async () => {

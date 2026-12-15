@@ -228,9 +228,17 @@ async function rootDir(core: WsCore, root: MemoryFilesRoot): Promise<string | nu
   }
 }
 
-/** A root's walk: its entries, whether a bound stopped it, and the root's device. */
-interface Walk {
+/** What one walk found, and why it may have missed some. */
+interface Found {
   seen: Seen[];
+  /** A bound stopped it: the entry cap, the output cap or the time limit. */
+  capped: boolean;
+  /** Some folder could not be read; the rest was walked. */
+  unreadable: boolean;
+}
+
+/** A root's walk: its entries, whether it missed some (`partial`) and why, and the root's device. */
+interface Walk extends Found {
   partial: boolean;
   /** The root's device (`st_dev`): an entry on another one is another file system's. */
   dev: number;
@@ -244,7 +252,7 @@ interface Walk {
 async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<Walk> {
   const dev = (await lstat(dir)).dev;
   const got = runAs ? await walkAs(core, dir, dev, runAs) : await walkDirect(dir, dev);
-  return { ...got, dev };
+  return { ...got, partial: got.capped || got.unreadable, dev };
 }
 
 /**
@@ -267,7 +275,7 @@ export function parseWalk(stdout: string, dev: number): { seen: Seen[]; capped: 
 }
 
 /** The walk as the run user: GNU `find -P -xdev`, dot-names pruned, type, path, size, time and device per entry. */
-async function walkAs(core: WsCore, dir: string, dev: number, runAs: RunAs): Promise<{ seen: Seen[]; partial: boolean }> {
+async function walkAs(core: WsCore, dir: string, dev: number, runAs: RunAs): Promise<Found> {
   const res = await exec(
     "/usr/bin/find",
     ["-P", dir, "-xdev", "-mindepth", "1", "-name", ".*", "-prune", "-o", "-printf", "%y\\0%P\\0%s\\0%T@\\0%D\\0"],
@@ -282,26 +290,29 @@ async function walkAs(core: WsCore, dir: string, dev: number, runAs: RunAs): Pro
     },
   );
   // 1: some folder could not be read; what could is listed. Anything else but an overflow failed.
-  if (res.code !== 0 && res.code !== 1 && !res.overflow) return { seen: [], partial: true };
+  // A failure or the time limit (-1) counts as a bound: nothing says what was missed.
+  if (res.code !== 0 && res.code !== 1 && !res.overflow) return { seen: [], capped: true, unreadable: false };
   const { seen, capped } = parseWalk(res.stdout, dev);
-  return { seen, partial: capped || res.overflow || res.code === 1 };
+  return { seen, capped: capped || res.overflow, unreadable: res.code === 1 };
 }
 
 /** The walk by the host with `lstat`: links reported, never followed; one file system; dot-names skipped. */
-async function walkDirect(dir: string, dev: number): Promise<{ seen: Seen[]; partial: boolean }> {
+async function walkDirect(dir: string, dev: number): Promise<Found> {
   const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
   const seen: Seen[] = [];
+  let unreadable = false;
   const queue = [""];
   while (queue.length) {
     const rel = queue.shift()!;
-    // ignore: a folder that went away or cannot be read is left out
+    // A folder that went away is left out; one that cannot be read too, and said (as find's exit 1).
     const names = await readdir(path.join(dir, rel)).catch((err: unknown) => {
+      if (isErrno(err, "EACCES")) unreadable = true;
       if (isErrno(err, "ENOENT", "ENOTDIR", "EACCES")) return [] as string[];
       throw err;
     });
     for (const name of names.sort()) {
       if (name.startsWith(".")) continue;
-      if (seen.length >= MEMORY_FILES_MAX_ENTRIES || Date.now() > deadline) return { seen, partial: true };
+      if (seen.length >= MEMORY_FILES_MAX_ENTRIES || Date.now() > deadline) return { seen, capped: true, unreadable };
       const child = rel ? `${rel}/${name}` : name;
       // ignore: gone since the readdir
       const st = await lstat(path.join(dir, child)).catch(() => null);
@@ -311,7 +322,7 @@ async function walkDirect(dir: string, dev: number): Promise<{ seen: Seen[]; par
       if (type === "d") queue.push(child);
     }
   }
-  return { seen, partial: false };
+  return { seen, capped: false, unreadable };
 }
 
 /** What a path names in its root's walk: the root itself, an entry, or nothing. */
@@ -639,19 +650,21 @@ async function deletePathIn(core: WsCore, o: MemoryFilesInput, rawPath: string):
 }
 
 /**
- * Why the folder `target` (`rel` in the root's walk) must not be deleted whole, or null: the walk
- * stopped early (`too_many`), or something under it is not shown to the owner (`has_hidden`): a
- * link, a FIFO or device, a mount point, a sensitive path, or a dot-name, which the walk skips, so a second look
- * finds those (as the run user, `find -P -xdev`, links never followed).
+ * Why the folder `target` (`rel` in the root's walk) must not be deleted whole, or null: a bound
+ * stopped the walk (`too_many`), or something under it is not shown to the owner (`has_hidden`): a
+ * link, a FIFO or device, a mount point, a sensitive path, a dot-name or a folder that cannot be
+ * read. The walk skips dot-names and may have missed an unreadable folder, so a second look at
+ * `target` alone finds those (as the run user, `find -P -xdev`, links never followed); a folder
+ * the walk could not read elsewhere in the root does not matter.
  */
 async function holdsHidden(
   core: WsCore,
-  r: { seen: Seen[]; partial: boolean },
+  r: { seen: Seen[]; capped: boolean },
   rel: string,
   target: string,
   runAs: RunAs | null,
 ): Promise<"has_hidden" | "too_many" | null> {
-  if (r.partial) return "too_many";
+  if (r.capped) return "too_many";
   const prefix = `${rel}/`;
   const under = r.seen.filter((s) => s.rel.startsWith(prefix));
   if (under.some((s) => s.type === "l" || s.type === "o" || !shown(core, s.rel))) return "has_hidden";
