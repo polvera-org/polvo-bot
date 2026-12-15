@@ -1,6 +1,11 @@
 @layer polvo.components {
-  /* Real tabular data only; record lists use ListRow. No outer frame. */
+  /* Real tabular data only; record lists use ListRow. No outer frame.
+     The scroller is bounded by its column and scrolls sideways, so a table wider than its
+     container (a Markdown table, a wide data table) never widens the page. */
   .polvo-table__scroll {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
     background: transparent;
   }
 
@@ -27,9 +32,28 @@
     border-bottom: 1px solid var(--polvo-border);
   }
 
+  /* A cell wraps at spaces and keeps room for a word: `.polvo-md` sets overflow-wrap:anywhere,
+     which would shrink an untitled column's min-content width to one character. Long unbroken
+     tokens (links, code) still break, below. */
+  .polvo-table__cell,
+  .polvo-table__header-cell {
+    min-width: 8ch;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+  .polvo-table__cell :where(a, code) {
+    overflow-wrap: anywhere;
+  }
+
   .polvo-table__cell {
     padding: var(--polvo-space-3);
     border-bottom: 1px solid var(--polvo-border);
+  }
+  /* the scroll layout is read as a document (Markdown): a wrapped cell lines up with the first
+     line of its neighbours instead of centring against them */
+  .polvo-table--scroll .polvo-table__cell,
+  .polvo-table--scroll .polvo-table__header-cell {
+    vertical-align: top;
   }
   .polvo-table__row:last-child .polvo-table__cell {
     border-bottom: none;
@@ -51,7 +75,8 @@
     text-align: center;
   }
 
-  /* narrow: each row becomes a stacked block; cells show their data-label */
+  /* narrow: each row becomes a stacked block; cells show their data-label.
+     A `layout="scroll"` table stays a table at every width and scrolls sideways instead. */
   @media (max-width: 639px) {
     .polvo-table,
     .polvo-table__body,
@@ -66,6 +91,27 @@
       overflow: hidden;
       clip: rect(0 0 0 0);
     }
+    .polvo-table__scroll--scroll .polvo-table {
+      display: table;
+    }
+    .polvo-table__scroll--scroll .polvo-table__head {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      clip: auto;
+      display: table-header-group;
+    }
+    .polvo-table__scroll--scroll .polvo-table__body {
+      display: table-row-group;
+    }
+    .polvo-table__scroll--scroll .polvo-table__row {
+      display: table-row;
+    }
+    .polvo-table__scroll--scroll .polvo-table__cell,
+    .polvo-table__scroll--scroll .polvo-table__header-cell {
+      display: table-cell;
+    }
     .polvo-table__body .polvo-table__row {
       padding: var(--polvo-space-2) 0;
       border-bottom: 1px solid var(--polvo-border);
@@ -73,11 +119,19 @@
     .polvo-table__body .polvo-table__row:last-child {
       border-bottom: none;
     }
+    .polvo-table__scroll--scroll .polvo-table__row {
+      padding: 0;
+      border-bottom: none;
+    }
     .polvo-table__cell {
       display: flex;
       gap: var(--polvo-space-3);
       padding: var(--polvo-space-1) var(--polvo-space-3);
       border-bottom: none;
+    }
+    .polvo-table__scroll--scroll .polvo-table__cell {
+      padding: var(--polvo-space-3);
+      border-bottom: 1px solid var(--polvo-border);
     }
     .polvo-table__cell[data-label]::before {
       content: attr(data-label);

@@ -32,7 +32,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app. Colors come from 
 
 | Feature       | Syntax                                                | Notes                                                                                                                                                          |
 | ------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tables        | `\| a \| b \|` + `\|---\|---\|`                       | scrollable; header sentence-case muted; numeric cells right-aligned (`R$ 1.250,50`, `-12%`); a header row with only empty cells is hidden                      |
+| Tables        | `\| a \| b \|` + `\|---\|---\|`                       | the shared `<Table layout="scroll">`: scrolls sideways when wide, stays a table on a phone; numeric cells right-aligned (`R$ 1.250,50`, `-12%`); a header row with only empty cells is hidden |
 | Task lists    | `- [x] done` / `- [ ] todo`                           | read-only checkboxes                                                                                                                                           |
 | Strikethrough | `~~text~~`                                            |                                                                                                                                                                |
 | Footnotes     | `text[^1]` + `[^1]: source`                           | rendered as a small list under a rule, with back-links                                                                                                         |
