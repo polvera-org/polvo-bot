@@ -9,6 +9,8 @@ export const API_ERROR_STATUS = {
   /** A state-changing request from another origin than the app's own (CSRF). */
   csrf_forbidden: 403,
   not_found: 404,
+  /** A method the address does not take (a static folder takes GET and HEAD only). */
+  method_not_allowed: 405,
   conflict: 409,
   rate_limited: 429,
   not_implemented: 501,

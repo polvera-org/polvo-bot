@@ -9,6 +9,7 @@ DELETE /api/push/subscriptions/:id private no-space -
 DELETE /api/skills/:id private space -
 DELETE /api/space-files/file private space -
 DELETE /api/spaces/:id private no-space -
+DELETE /api/static/:folder/* private no-space -
 DELETE /api/team/edges/:id private space -
 DELETE /api/threads/:id private space -
 DELETE /api/threads/:id/messages/:messageId private space -
@@ -90,6 +91,7 @@ GET /api/space-files/tree private space -
 GET /api/space/egress private space -
 GET /api/space/settings private space -
 GET /api/spaces private no-space -
+GET /api/static/:folder/* private no-space -
 GET /api/team/edges private space -
 GET /api/team/suggested private space -
 GET /api/threads private space -
@@ -121,6 +123,7 @@ PATCH /api/sessions/:id private space -
 PATCH /api/skills/:id private space -
 PATCH /api/space/settings private space -
 PATCH /api/spaces/:id private no-space -
+PATCH /api/static/:folder/* private no-space -
 PATCH /api/threads/:id private space -
 PATCH /api/workspaces/:id private space -
 POST /api/account/password private no-space -
@@ -195,6 +198,7 @@ POST /api/skill-editor/draft private space -
 POST /api/skills private space -
 POST /api/spaces private no-space -
 POST /api/spaces/:id/archive private no-space -
+POST /api/static/:folder/* private no-space -
 POST /api/team/edges private space -
 POST /api/threads/:id/attachments private space -
 POST /api/threads/:id/messages private space -
@@ -205,4 +209,5 @@ POST /api/workspaces/:id/check private space -
 PUT /api/calls/:id/screen private space -
 PUT /api/me/nav-prefs private space -
 PUT /api/space-files/file private space -
+PUT /api/static/:folder/* private no-space -
 PUT /api/team/edges private space -

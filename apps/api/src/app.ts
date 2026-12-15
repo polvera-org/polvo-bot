@@ -56,6 +56,7 @@ import { folderFilesRoutes } from "./modules/settings/folder-files.routes.js";
 import { workspaceBranchesRoutes } from "./modules/settings/workspace-branches.routes.js";
 import { skillRoutes } from "./modules/skills/skills.routes.js";
 import { spaceRoutes } from "./modules/spaces/spaces.routes.js";
+import { staticFolderRoutes } from "./modules/static-folders/static-folders.routes.js";
 import { teamRoutes } from "./modules/team/team.routes.js";
 import { threadRoutes } from "./modules/threads/threads.routes.js";
 import { threadWorkspaceRoutes } from "./modules/threads/workspace.routes.js";
@@ -214,6 +215,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   meRoutes(z, ctx);
   dictationRoutes(z, ctx);
   callsRoutes(z, ctx);
+  staticFolderRoutes(z, ctx);
 
   if (deps.config.webDist) await registerStatic(app, deps.config.webDist);
   else
