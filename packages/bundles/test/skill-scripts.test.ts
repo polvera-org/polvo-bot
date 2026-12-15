@@ -297,6 +297,31 @@ describe("skill-craft: scripts/audit.mjs", () => {
     expect((out.warnings as string[]).join("\n")).toMatch(/lines.*150[\s\S]*When unsure/);
   });
 
+  it("warns on a front matter key no skill loader reads, and accepts the Market's own keys", () => {
+    const extra = good.replace("name: tidy-notes", "name: unknown-keys\nprerequisites: ffmpeg\nallowed-tools: Bash");
+    const out = audit(folder("unknown-keys", extra, { "references/checklist.md": "x\n" }), "--json").json();
+    expect(out.ok).toBe(true);
+    const warnings = (out.warnings as string[]).join("\n");
+    expect(warnings).toMatch(/front matter key "prerequisites" is not read/);
+    expect(warnings).toMatch(/front matter key "allowed-tools" is not read/);
+    const market = ["---", "key: core/market-keys", "version: 1", "name: Market keys", "summary: s", "pitch: p",
+      "description: Use this when testing.", "tags: [x]", "needs: []", "---", "", "# T", "", "## When unsure", "", "Ask.", ""].join("\n");
+    const m = audit(folder("market-keys", market), "--json").json();
+    expect((m.warnings as string[]).filter((w) => /front matter key/.test(w))).toEqual([]);
+  });
+
+  it("prints an approximate token count for the description, the body and the support files", () => {
+    const dir = folder("token-count", good.replace("name: tidy-notes", "name: token-count"), { "references/checklist.md": "x".repeat(400) });
+    const out = audit(dir, "--json").json();
+    const body = good.slice(good.indexOf("---", 3) + 4);
+    expect(out.tokens).toEqual({
+      description: Math.ceil("Use this when the owner asks to tidy their notes.".length / 4),
+      body: Math.ceil(body.length / 4),
+      files: 100,
+    });
+    expect(audit(dir).out).toMatch(/about \d+ tokens: description \d+, body \d+, support files 100/);
+  });
+
   it("checks the bundled skills themselves: each passes its own audit", () => {
     for (const s of catalog.bundle.skills) {
       const r = audit(join(skillsRoot, s.key.slice("core/".length)), "--json");

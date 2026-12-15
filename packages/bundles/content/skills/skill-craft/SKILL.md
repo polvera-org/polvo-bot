@@ -4,7 +4,7 @@ version: 2
 name: Write and fix a skill
 summary: Writes, trims and audits skills, and turns a repeated mistake into a lasting fix.
 pitch: When an agent keeps getting the same thing wrong, this finds the one place the rule belongs, drafts the smallest fix, checks it, and proposes it to you.
-description: Use this when writing a new skill, trimming or auditing one, or when the owner has corrected the same agent mistake twice and it should not happen a third time.
+description: Use this when writing a new skill, trimming, auditing or pressure-testing one, or when the owner has corrected the same agent mistake twice and it should not happen a third time.
 tags: [skills, improvement]
 needs: []
 ---
@@ -29,7 +29,7 @@ A skill teaches an agent one job. A good one prevents a real mistake with the fe
 4. **Match the form to the failure.** A skipped gate needs a plain prohibition; a messy result needs an exact template; a forgotten item needs a checklist. `references/edit-ladder.md` has the table.
 5. **Edit in place.** Fix the section where the rule lives. Never add a "Note: also remember" at the bottom.
 6. **One home per rule.** A rule lives in one skill, or in one agent's instructions, or in a check. Not in all three.
-7. **Portable and public-safe.** No machine paths, nothing outside the skill's own files, scripts run through their interpreter (`node`, `sh`), no secrets. No person, company or agent names: names differ per install, so write "the owner", "the reviewer", "a teammate". Name actions (read a file, run a command, ask the owner), not one coding tool's features.
+7. **Portable and public-safe.** No machine paths, nothing outside the skill's own files, scripts run through their interpreter (`node`, `sh`), no secrets. A skill that needs a program (`git`, `ffmpeg`) says so near the top of its body and what to do when it is missing; it never installs one at run time. No person, company or agent names: names differ per install, so write "the owner", "the reviewer", "a teammate". Name actions (read a file, run a command, ask the owner), not one coding tool's features.
 
 ## Where words go
 
@@ -44,7 +44,7 @@ A skill teaches an agent one job. A good one prevents a real mistake with the fe
 
 1. **Read before you write.** `read_skill` the skill, and the agent instructions that point at it. Look for an existing skill that should hold the rule before you make a new one.
 2. **Draft the smallest change** that closes the failure. For a new skill: a title, a one-paragraph purpose, rules, steps, the shape of the result, "When unsure".
-3. **Audit it.** Put the draft in a scratch folder outside any repository (a folder with SKILL.md, or one Markdown file with front matter) and run `scripts/audit.mjs` with node from this skill's folder: `node scripts/audit.mjs <folder-or-file>` (`--json` for the full report). It checks the name, the description, the body's length and "When unsure" section, that every file named is shipped and every file shipped is named, machine paths, reaching outside the skill, bare script calls, things that look like secrets, and that scripts parse. Fix every error.
+3. **Audit it.** Put the draft in a scratch folder outside any repository (a folder with SKILL.md, or one Markdown file with front matter) and run `scripts/audit.mjs` with node from this skill's folder: `node scripts/audit.mjs <folder-or-file>` (`--json` for the full report). It checks the name, the description, the body's length and "When unsure" section, that every file named is shipped and every file shipped is named, machine paths, reaching outside the skill, bare script calls, things that look like secrets, and that scripts parse; it warns on front matter keys no loader reads and prints an approximate token count. Fix every error. For a folder with support files, prove it stands alone: copy just that folder to an empty scratch folder and run the audit and each script's `--help` there.
 4. **Test a discipline rule** before trusting it: `references/pressure-test.md`. Skip this for a plain how-to.
 5. **Propose it** with `propose_skill_change`. The reason says what went wrong (with the two real cases, if it is a repeated mistake), what the change does, and what you tested. Changing a skill installed from the Market makes it differ from the Market version: say so in the reason.
 

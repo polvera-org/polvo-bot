@@ -26,7 +26,7 @@ Rewrite the section where the rule belongs. Appending notes at the end makes the
 
 ## 5. Test before trusting
 
-Run the audit script. For a discipline rule, run the pressure test. Read the skill once as a stranger would: can someone with no context follow it?
+Run the audit script. For a skill with support files, copy only its folder to an empty scratch folder and run the audit and its scripts there: anything that breaks was reaching outside the skill. For a discipline rule, run the pressure test. Read the skill once as a stranger would: can someone with no context follow it?
 
 ## Trimming a long skill
 

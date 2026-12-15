@@ -2,7 +2,8 @@
 // Audits a skill draft for the "Write and fix a skill" skill. Node built-ins only.
 // The target is a folder holding SKILL.md (and maybe references/, scripts/, templates/, assets/)
 // or a single Markdown file. Exit 0 when there are no errors (warnings allowed), 1 with errors,
-// 2 on a usage mistake. `--json` prints the whole report as JSON.
+// 2 on a usage mistake. `--json` prints the whole report as JSON. Warns on front matter keys no
+// skill loader reads, and prints an approximate token count (description, body, support files).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -24,6 +25,11 @@ const FILE_MAX_BYTES = 256 * 1024;
 const FILES_MAX_BYTES = 1024 * 1024;
 const FILE_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const SECRET_FILE_RE = /^id_(rsa|dsa|ecdsa|ed25519)|\.(env|pem|key|p12|pfx)$/;
+// The front matter keys a skill loader reads: a space's skill (name, description) and a Market
+// skill (the rest). Any other key is dropped on save, so what it says never reaches an agent.
+const KNOWN_KEYS = new Set(["name", "description", "key", "version", "summary", "pitch", "tags", "needs"]);
+// About four characters per token: a rough guide to what a skill costs each time it is read.
+const approxTokens = (chars) => Math.ceil(chars / 4);
 const TEXT_EXT = new Set([".md", ".txt", ".mjs", ".js", ".cjs", ".sh", ".json", ".yaml", ".yml", ".csv", ".html", ".css", ".svg"]);
 
 // A file a skill names: a path under one of the support folders, with an extension.
@@ -84,6 +90,7 @@ function audit(target) {
   const skillFile = isFolder ? join(target, "SKILL.md") : target;
   const files = [];
   let bytes = 0;
+  let fileChars = 0;
 
   if (isFolder) {
     for (const { full, name, st } of walk(target)) {
@@ -109,6 +116,7 @@ function audit(target) {
         errors.push(`${rel}: is not UTF-8 text; a skill ships text files only`);
         continue;
       }
+      fileChars += text.length;
       if (TEXT_EXT.has(extname(name))) checkText(rel, text, errors);
       if (rel.startsWith("scripts/")) checkScript(rel, full, errors);
     }
@@ -116,13 +124,15 @@ function audit(target) {
     if (bytes > FILES_MAX_BYTES) errors.push(`support files add up to more than ${FILES_MAX_BYTES} bytes`);
     if (!existsSync(skillFile)) {
       errors.push("SKILL.md is missing");
-      return { ok: false, target, name: null, files, bytes, errors, warnings, notes };
+      return { ok: false, target, name: null, files, bytes, tokens: null, errors, warnings, notes };
     }
   }
 
   const text = readFileSync(skillFile, "utf8");
   const { data, body, found } = frontMatter(text);
   if (!found) errors.push("SKILL.md has no front matter (--- name and description ---)");
+  for (const k of Object.keys(data))
+    if (!KNOWN_KEYS.has(k)) warnings.push(`front matter key "${k}" is not read by the skill loader and is dropped; say it in the body instead`);
   // A Market skill's front matter holds its key (core/<slug>) and a display name; any other skill's
   // name is the slug itself.
   const name = data.key ? data.key.split("/").pop() : (data.name ?? "");
@@ -153,7 +163,8 @@ function audit(target) {
       `a proposal carries the name, description and body only: ${files.length} support file(s) here are set through the skills API or by the owner`,
     );
 
-  return { ok: errors.length === 0, target, name, files, bytes, errors, warnings, notes };
+  const tokens = { description: approxTokens(description.length), body: approxTokens(body.length), files: approxTokens(fileChars) };
+  return { ok: errors.length === 0, target, name, files, bytes, tokens, errors, warnings, notes };
 }
 
 function main(argv) {
@@ -177,6 +188,8 @@ function main(argv) {
   if (parsed.values.json) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(`${report.ok ? "PASS" : "FAIL"}: ${report.name || target} (${report.files.length} support files, ${report.bytes} bytes)`);
+    const t = report.tokens;
+    if (t) console.log(`  about ${t.description + t.body + t.files} tokens: description ${t.description}, body ${t.body}, support files ${t.files}`);
     for (const e of report.errors) console.log(`  error: ${e}`);
     for (const w of report.warnings) console.log(`  warning: ${w}`);
     for (const n of report.notes) console.log(`  note: ${n}`);
