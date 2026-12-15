@@ -638,6 +638,17 @@ async function resolveIn(
   return { ...w, dir, at };
 }
 
+/**
+ * Why a save from `expectedVersion` may not replace `now` (a file's bytes, up to one past the read
+ * cap; null when unreadable), or null: unreadable, too large, binary, not exactly its text, changed.
+ */
+function whyNotReplace(now: Buffer | null, expectedVersion: string): MemoryFilesChangeRefusal | null {
+  if (!now) return "unreadable";
+  if (now.length > MEMORY_FILE_MAX_BYTES) return "too_large";
+  if (isBinary(now)) return "binary";
+  return readOnlyOf(now) ?? (sha256Hex(now) !== String(expectedVersion) ? "conflict" : null);
+}
+
 /** writeMemoryFile: see there. */
 async function writeFileIn(
   core: WsCore,
@@ -662,12 +673,8 @@ async function writeFileIn(
   const file = path.join(r.dir, rel);
   const bound = MEMORY_FILE_MAX_BYTES + 1;
   const now = o.runAs ? await headAs(core, file, bound, o.runAs) : await headDirect(file, bound);
-  if (!now) return refused("unreadable", label);
-  if (now.length > MEMORY_FILE_MAX_BYTES) return refused("too_large", label);
-  if (isBinary(now)) return refused("binary", label);
-  const blocked = readOnlyOf(now);
-  if (blocked) return refused(blocked, label);
-  if (sha256Hex(now) !== String(expectedVersion)) return refused("conflict", label);
+  const stop = whyNotReplace(now, expectedVersion);
+  if (stop) return refused(stop, label);
   // ignore: gone since the read; the rename below then makes nothing either way
   const st = await lstat(file).catch(() => null);
   if (!st?.isFile()) return refused("not_found", label);

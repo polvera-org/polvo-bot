@@ -125,6 +125,15 @@ function refusal(reason: MemoryFilesChangeRefusal): EngineError {
   }
 }
 
+/** A file shown but not editable, and why. */
+const readOnlyFile = (
+  p: string,
+  root: SpaceFilesRoot,
+  bytes: number,
+  content: SpaceFilesFileDto["content"],
+  readOnlyReason: NonNullable<SpaceFilesFileDto["readOnlyReason"]>,
+): SpaceFilesFileDto => ({ path: p, root, bytes, content, editable: false, version: null, readOnlyReason });
+
 /** Real top-level folders of the memory root: no links, no files, no dot-names. */
 async function folders(memoryRoot: string, redactor: SecretRedactor): Promise<string[]> {
   let names: string[];
@@ -234,27 +243,11 @@ export function createSpaceFiles(d: {
       }
       if (!r.ok) {
         if (r.reason === "binary")
-          return {
-            path: p,
-            root: hit.root,
-            bytes: 0,
-            content: { kind: "binary" },
-            editable: false,
-            version: null,
-            readOnlyReason: "binary",
-          };
+          return readOnlyFile(p, hit.root, 0, { kind: "binary" }, "binary");
         throw r.reason === "not_found" || r.reason === "unreadable" ? notFound() : invalid();
       }
       if (r.truncated || r.bytes > MEMORY_FILE_MAX_BYTES) {
-        return {
-          path: p,
-          root: hit.root,
-          bytes: r.bytes,
-          content: { kind: "too_large", limit: MEMORY_FILE_MAX_BYTES },
-          editable: false,
-          version: null,
-          readOnlyReason: "too_large",
-        };
+        return readOnlyFile(p, hit.root, r.bytes, { kind: "too_large", limit: MEMORY_FILE_MAX_BYTES }, "too_large");
       }
       const text = redactor.redact(r.text);
       // Shown text that was redacted is never editable: a save would write the marks over the
