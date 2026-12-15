@@ -100,8 +100,8 @@
     "hash": "221a9c1580dda5b21b23360be0029fe2a8cdea52aaf447f1239cb4de7ab31a0c"
   },
   "core/update-the-docs": {
-    "version": 2,
-    "hash": "f52b887048e6033a53b2a1c11566b244a181af89b521084b46a28d96b2231605"
+    "version": 3,
+    "hash": "cb3deb76a83276c107dc9c138e3d3fd5fd52abfd60a70a7ab07a320e2503cbea"
   },
   "core/weekly-memory-tidy": {
     "version": 3,
