@@ -88,6 +88,10 @@ export function TreeView({
   const onKeyDown = (event: KeyboardEvent<HTMLElement>, index: number) => {
     if (event.target !== event.currentTarget) return;
     const item = items[index]!;
+    if (isMenuKey(event)) {
+      if (openActions(item.id)) event.preventDefault();
+      return;
+    }
     const branch = item.kind === "branch";
     switch (event.key) {
       case "ArrowDown":
@@ -129,12 +133,6 @@ export function TreeView({
       case " ":
         act(item);
         break;
-      case "ContextMenu":
-        if (!openActions(item.id)) return;
-        break;
-      case "F10":
-        if (!event.shiftKey || !openActions(item.id)) return;
-        break;
       default:
         return;
     }
@@ -145,20 +143,7 @@ export function TreeView({
     <div role="tree" aria-label={ariaLabel} className={cx("polvo-tree", className)}>
       {items.map((it, index) => {
         const branch = it.kind === "branch";
-        const title = it.title ?? (typeof it.label === "string" ? it.label : undefined);
-        // with actions, the row is named by its own words, not also by its menu button's label
-        const labelId = `${uid}-${index}-label`;
-        const detailId = `${uid}-${index}-detail`;
-        const named =
-          it.actions != null
-            ? [
-                labelId,
-                it.detail != null ? detailId : null,
-                it.trailing != null ? `${uid}-${index}-trailing` : null,
-              ]
-                .filter(Boolean)
-                .join(" ")
-            : undefined;
+        const ids = partIds(`${uid}-${index}`);
         return (
           <div
             key={it.id}
@@ -168,7 +153,7 @@ export function TreeView({
             }}
             role="treeitem"
             aria-level={it.depth + 1}
-            aria-labelledby={named}
+            aria-labelledby={it.actions != null ? nameOf(it, ids) : undefined}
             aria-expanded={branch ? Boolean(it.expanded) : undefined}
             aria-selected={Boolean(it.selected)}
             aria-disabled={it.disabled ? true : undefined}
@@ -194,52 +179,88 @@ export function TreeView({
               openActions(it.id);
             }}
           >
-            <span
-              className={cx("polvo-tree__caret", it.expanded && "polvo-tree__caret--open")}
-              aria-hidden="true"
-            >
-              {branch ? <Icon icon={CaretRightIcon} /> : null}
-            </span>
-            {it.icon != null ? (
-              <span className="polvo-tree__icon" aria-hidden="true">
-                {it.icon}
-              </span>
-            ) : null}
-            <span id={labelId} className="polvo-tree__label" title={title}>
-              {it.label}
-            </span>
-            {it.detail != null ? (
-              <span id={detailId} className="polvo-tree__detail">
-                {it.detail}
-              </span>
-            ) : null}
-            {it.trailing != null ? (
-              <span id={`${uid}-${index}-trailing`} className="polvo-tree__trailing">
-                {it.trailing}
-              </span>
-            ) : null}
-            {it.actions != null ? (
-              <span
-                className="polvo-tree__actions"
-                // a menu is portaled but its events still bubble here: none of them is the row's
-                onClick={(e) => e.stopPropagation()}
-                onContextMenu={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  // on the trigger itself (focus is back there after Escape): back to the row
-                  const onTrigger = e.currentTarget.contains(e.target as Node);
-                  if (onTrigger && ["Escape", "ArrowLeft", "ArrowUp"].includes(e.key)) {
-                    e.preventDefault();
-                    focusRow(it.id);
-                  }
-                }}
-              >
-                {it.actions}
-              </span>
-            ) : null}
+            <RowParts item={it} ids={ids} onLeaveActions={() => focusRow(it.id)} />
           </div>
         );
       })}
     </div>
+  );
+}
+
+/** Shift+F10 or the context-menu key: open the row's actions. */
+const isMenuKey = (e: KeyboardEvent<HTMLElement>) =>
+  e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
+
+/** The ids of a row's parts, so a row with actions can be named by its own words only. */
+const partIds = (base: string) => ({
+  label: `${base}-label`,
+  detail: `${base}-detail`,
+  trailing: `${base}-trailing`,
+});
+type PartIds = ReturnType<typeof partIds>;
+
+/** With actions, the row's name is its label, detail and trailing, not its menu button's label. */
+const nameOf = (it: TreeItem, ids: PartIds) =>
+  [ids.label, it.detail != null ? ids.detail : null, it.trailing != null ? ids.trailing : null]
+    .filter(Boolean)
+    .join(" ");
+
+/** What a row draws: caret, icon, label, detail, trailing mark, then its own actions. */
+function RowParts({
+  item: it,
+  ids,
+  onLeaveActions,
+}: {
+  item: TreeItem;
+  ids: PartIds;
+  onLeaveActions: () => void;
+}) {
+  const title = it.title ?? (typeof it.label === "string" ? it.label : undefined);
+  return (
+    <>
+      <span
+        className={cx("polvo-tree__caret", it.expanded && "polvo-tree__caret--open")}
+        aria-hidden="true"
+      >
+        {it.kind === "branch" ? <Icon icon={CaretRightIcon} /> : null}
+      </span>
+      {it.icon != null ? (
+        <span className="polvo-tree__icon" aria-hidden="true">
+          {it.icon}
+        </span>
+      ) : null}
+      <span id={ids.label} className="polvo-tree__label" title={title}>
+        {it.label}
+      </span>
+      {it.detail != null ? (
+        <span id={ids.detail} className="polvo-tree__detail">
+          {it.detail}
+        </span>
+      ) : null}
+      {it.trailing != null ? (
+        <span id={ids.trailing} className="polvo-tree__trailing">
+          {it.trailing}
+        </span>
+      ) : null}
+      {it.actions != null ? (
+        <span
+          className="polvo-tree__actions"
+          // a menu is portaled but its events still bubble here: none of them is the row's
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            // on the trigger itself (focus is back there after Escape): back to the row
+            const onTrigger = e.currentTarget.contains(e.target as Node);
+            if (onTrigger && ["Escape", "ArrowLeft", "ArrowUp"].includes(e.key)) {
+              e.preventDefault();
+              onLeaveActions();
+            }
+          }}
+        >
+          {it.actions}
+        </span>
+      ) : null}
+    </>
   );
 }
