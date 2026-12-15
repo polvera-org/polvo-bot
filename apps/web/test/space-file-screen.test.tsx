@@ -1,9 +1,9 @@
 // /folders/space/*: one file of the space's own polvo files, by root handle, handle never shown.
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getSpaceRoots } from "../src/api/spaceFiles";
+import { getSpaceFile, getSpaceRoots, saveSpaceFile } from "../src/api/spaceFiles";
 import { SPACE } from "../src/mock/fixtures/ids";
 import { spaceFileUrl } from "../src/routes/folders/spaceUrls";
 import { renderApp } from "./helpers";
@@ -27,9 +27,27 @@ vi.mock("../src/api/spaceFiles", async (orig) => {
   };
 });
 
+// every request the app sends, to read a save's body
+const sent = vi.hoisted(() => [] as { url: string; method: string; body: unknown }[]);
+vi.mock("../src/api/transport", async (orig) => {
+  const real = await orig<typeof import("../src/api/transport")>();
+  return {
+    ...real,
+    transportFetch: (url: string, init: RequestInit) => {
+      sent.push({
+        url,
+        method: init.method ?? "GET",
+        body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      return real.transportFetch(url, init);
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
   override.big = false;
+  sent.length = 0;
 });
 
 const open = (path: string) => renderApp(spaceFileUrl(path), { spaceId: SPACE.polvera });
@@ -124,5 +142,152 @@ describe("space file screen", () => {
     expect(await screen.findByText("This isn't a file polvo can open.")).toBeTruthy();
     expect(screen.queryByText("On disk")).toBeNull();
     expect(screen.queryByText("polvo's copy")).toBeNull();
+  });
+});
+
+describe("space file screen, edit", () => {
+  const GLOSSARY = "shared/notes/glossary.md";
+  const editor = () => screen.getByRole("textbox", { name: "Text of glossary.md" });
+
+  async function startEditing() {
+    const user = userEvent.setup();
+    const view = open(GLOSSARY);
+    await screen.findByRole("heading", { name: "Glossary" });
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    return { user, ...view };
+  }
+
+  it("Edit opens the text; Save is off until it changes; Save sends the version it started from", async () => {
+    const { user } = await startEditing();
+    const before = (await getSpaceFile(GLOSSARY)).version;
+    expect(editor()).toHaveValue("# Glossary\n\n**Space**: a team's shared room.\n");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.type(editor(), "More.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("glossary.md saved")).toBeInTheDocument();
+    const put = sent.find((r) => r.method === "PUT");
+    expect(put?.url).toContain("/space-files/file");
+    expect(put?.body).toEqual({
+      path: GLOSSARY,
+      text: "# Glossary\n\n**Space**: a team's shared room.\nMore.",
+      version: before,
+    });
+    // back to reading, the new text shown
+    expect(screen.queryByRole("textbox", { name: "Text of glossary.md" })).toBeNull();
+    expect(await screen.findByText(/More\./)).toBeInTheDocument();
+  });
+
+  it("Cmd+S saves", async () => {
+    const { user } = await startEditing();
+    await user.type(editor(), "X");
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(await screen.findByText("glossary.md saved")).toBeInTheDocument();
+    expect(sent.some((r) => r.method === "PUT")).toBe(true);
+  });
+
+  it("Cancel with no change goes straight back; with a change it asks first", async () => {
+    const { user } = await startEditing();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.type(editor(), "X");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const ask = await screen.findByRole("dialog", { name: "Discard your changes?" });
+    await user.click(within(ask).getByRole("button", { name: "Keep editing" }));
+    expect((editor() as HTMLTextAreaElement).value).toContain("X");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "Discard your changes?" })).getByRole(
+        "button",
+        { name: "Discard changes" },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(sent.some((r) => r.method === "PUT")).toBe(false);
+  });
+
+  it("leaving the screen with unsaved text asks first", async () => {
+    const { user, router } = await startEditing();
+    await user.type(editor(), "X");
+    void router.navigate("/folders");
+    expect(await screen.findByRole("dialog", { name: "Leave without saving?" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(spaceFileUrl(GLOSSARY));
+  });
+
+  it("a file that changed meanwhile: a conflict banner, the text kept, Reload after a confirm", async () => {
+    const { user } = await startEditing();
+    await user.type(editor(), "Mine.");
+    // an agent writes the file while the owner types
+    const now = await getSpaceFile(GLOSSARY);
+    await saveSpaceFile({ path: GLOSSARY, text: "# Glossary\n\nAgent's words.\n", version: now.version! });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("This file changed since you opened it.")).toBeInTheDocument();
+    expect((editor() as HTMLTextAreaElement).value).toContain("Mine.");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect((await getSpaceFile(GLOSSARY)).content).toEqual({
+      kind: "text",
+      text: "# Glossary\n\nAgent's words.\n",
+    });
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    const ask = await screen.findByRole("dialog", { name: "Reload and lose your edit?" });
+    await user.click(within(ask).getByRole("button", { name: "Discard and reload" }));
+    expect(await screen.findByText("Agent's words.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("a redacted text file has no Edit and says why", async () => {
+    open("shared/notes/accounts.md");
+    await screen.findByRole("heading", { name: "Accounts" });
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getByText(/Editing is off: some values in this file are hidden/)).toBeInTheDocument();
+  });
+
+  it("a binary file has no Edit and no note", async () => {
+    open("shared/notes/scan.pdf");
+    await screen.findByText("polvo can't show this file. It isn't text.");
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByText(/Editing is off/)).toBeNull();
+  });
+});
+
+describe("space file screen, delete", () => {
+  async function askDelete() {
+    const user = userEvent.setup();
+    const view = open("shared/notes/glossary.md");
+    await screen.findByRole("heading", { name: "Glossary" });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete file…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete glossary.md?" });
+    return { user, dialog, ...view };
+  }
+
+  it("the dialog names the path, says it can't be undone, and starts on Cancel", async () => {
+    const { dialog } = await askDelete();
+    expect(dialog).toHaveTextContent("notes/glossary.md");
+    expect(dialog).toHaveTextContent("This can't be undone.");
+    expect(dialog.textContent).not.toContain("shared/");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+  });
+
+  it("Cancel and Escape keep the file", async () => {
+    const { user, dialog } = await askDelete();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete file…" }));
+    await screen.findByRole("dialog", { name: "Delete glossary.md?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent.some((r) => r.method === "DELETE")).toBe(false);
+    expect((await getSpaceFile("shared/notes/glossary.md")).bytes).toBeGreaterThan(0);
+  });
+
+  it("Delete file deletes it and leaves for Folders", async () => {
+    const { user, dialog, router } = await askDelete();
+    await user.click(within(dialog).getByRole("button", { name: "Delete file" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/folders"));
+    const del = sent.find((r) => r.method === "DELETE");
+    expect(del?.url).toContain("path=shared%2Fnotes%2Fglossary.md");
+    await expect(getSpaceFile("shared/notes/glossary.md")).rejects.toMatchObject({ status: 404 });
   });
 });
