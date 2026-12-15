@@ -35,7 +35,6 @@ if (!reachable) console.warn(SKIP_MESSAGE);
 interface GithubClient {
   getGithubOverview(): Promise<unknown>;
   listGithubRepos(): Promise<unknown>;
-  listGithubRuns(cursor?: string, limit?: number): Promise<unknown>;
   connectGithub(body: GithubConnectInput): Promise<unknown>;
   checkGithubConnection(): Promise<unknown>;
   disconnectGithub(): Promise<unknown>;
@@ -179,7 +178,8 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
   });
 
   it("runs, limits and a manual run", async () => {
-    const page = githubRunPageSchema.parse(await web.listGithubRuns());
+    // The web app no longer lists runs (#625); the route stays for the plugin's other readers.
+    const page = githubRunPageSchema.parse((await m.c.call("GET", "/api/plugins/github/runs")).json);
     expect(page.nextCursor).toBeNull();
     githubLimitsSchema.parse((await m.c.call("GET", "/api/plugins/github/limits")).json);
     expect((await m.c.call("GET", `/api/plugins/github/runs/${crypto.randomUUID()}`)).status).toBe(404);
