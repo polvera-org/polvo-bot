@@ -1,6 +1,6 @@
 # More working methods in the Market, and support files for every skill
 
-Status: in progress. Flow: [`market-skills.flow.yaml`](market-skills.flow.yaml).
+Status: built, in review in PR #688. Flow: [`market-skills.flow.yaml`](market-skills.flow.yaml).
 
 ## Why
 

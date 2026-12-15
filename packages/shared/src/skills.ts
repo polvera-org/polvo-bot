@@ -15,7 +15,8 @@ export const SKILL_BODY_MAX = 100_000;
 
 /**
  * Most support files a skill may carry beside its SKILL.md. The same limit as the Market's
- * (`packages/bundles/src/load.ts`), which `shared` does not import.
+ * (`packages/bundles/src/load.ts`), which `shared` does not import; a bundles test keeps the
+ * two equal, with the total and path caps below.
  */
 export const SKILL_FILES_MAX = 64;
 /** Largest total of a skill's support files, in UTF-8 bytes: stored with the skill, written for every run. */

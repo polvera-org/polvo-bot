@@ -1,6 +1,6 @@
 # @polvo/bundles
 
-The core catalog: ready-made agents, skills and automations, as data. It is the one data-only kernel plugin (id `bundles`): a manifest and a bundle, no `enable`, nothing registered. Depends on `@polvo/kernel` and `@polvo/base`.
+The core catalog: ready-made agents, skills and automations, as data. It is the one data-only kernel plugin (id `bundles`): a manifest and a bundle, no `enable`, nothing registered. Depends on `@polvo/kernel` and `@polvo/base`; its tests also use `@polvo/shared`, to keep the support file limits equal to the skills API's.
 
 ```ts
 import { bundles, catalog, sourceHash } from "@polvo/bundles";
