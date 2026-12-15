@@ -36,8 +36,11 @@ const INDEPENDENT_CHILD =
 /** A lead in a repository without a computer has no git or gh: its work stays on its branch. */
 const PULL_REQUESTS = `Do not push or open a pull request: your work stays on your branch and the owner opens the pull request from the app. ${INDEPENDENT_CHILD}`;
 
-/** A computer run in a repository has real git and gh: it pushes its own work. */
-const COMPUTER_PULL_REQUESTS = `You set up your own pull request: push your branch and open it with git and gh. ${INDEPENDENT_CHILD}`;
+/**
+ * A computer run in a repository has real git and gh: it pushes its own work. Pull requests that
+ * depend on each other go out as a stack (#678; how: `STACK_LINE` in the run's computer lines).
+ */
+const COMPUTER_PULL_REQUESTS = `You set up your own pull request: push your branch and open it with git and gh. Your dependent pull requests: base each on the branch below (a GitHub stack), merged bottom-up. ${INDEPENDENT_CHILD}`;
 
 /** The lead's guide for a run with these capabilities. */
 export function leadGuide(c: RunCapabilities): string {

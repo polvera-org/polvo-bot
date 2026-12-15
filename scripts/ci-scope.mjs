@@ -538,16 +538,24 @@ export function isReleasePr({ baseRef, headRef, headRepo, repository, defaultBra
   );
 }
 
+/** A pull request stacked on one of polvo's own branches (#678): base `agent/<name>` or `polvo/<name>`. */
+export function isStackedPr({ baseRef }) {
+  return typeof baseRef === "string" && /^(agent|polvo)\/./.test(baseRef);
+}
+
 /**
  * Whether a pull request is checked: one into a version branch or main (but the release pull
- * request, isReleasePr), or polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes).
- * ci.yml's `if:` can only test that the base starts with "v" (expressions have no regex); this is
- * the exact rule.
+ * request, isReleasePr), polvo's stacked fix PR (head `polvo/fix-*`, base the PR it fixes), or a
+ * pull request stacked on one of polvo's branches (isStackedPr), checked against that base so it
+ * sees only its own layer. ci.yml's `if:` can only test that the base starts with "v"
+ * (expressions have no regex); this is the exact rule. Until ci.yml's `if:` also lets bases
+ * starting with `agent/` and `polvo/` through, a stacked pull request's jobs are skipped there.
  */
 export function prChecked(input) {
   const { baseRef, headRef } = input;
   if (baseRef === "main") return !isReleasePr(input);
   if (isVersionBranch(baseRef)) return true;
+  if (isStackedPr(input)) return true;
   return typeof headRef === "string" && headRef.startsWith("polvo/fix-");
 }
 
@@ -563,7 +571,7 @@ export function scope(input, r) {
         ? `the release pull request ${input.headRef} into main: its push run checked it, ` +
           "not checked again"
         : `pull request into ${input.baseRef || "no base"}, not a version branch or main ` +
-          "(nor a polvo fix PR): not checked";
+          "(nor a polvo fix PR or one stacked on agent/ or polvo/): not checked";
     s = { ...fullScope(null, [why]), ...SKIPPED };
   } else if (input.event === "merge_group") {
     s = mergeGroupScope(input, r);

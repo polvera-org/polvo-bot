@@ -548,9 +548,20 @@ describe("which pull requests are checked", () => {
     assert.equal(s.mode, "affected");
   });
 
+  // A stacked pull request (#678): its base is the branch of the pull request below it, one of
+  // polvo's own branches. Checked against that base, so the run sees only its own layer.
+  test("stacked on one of polvo's branches (agent/*, polvo/*): checked", () => {
+    for (const baseRef of ["agent/650-remove-proposals", "polvo/x"]) {
+      assert.equal(prChecked({ baseRef, headRef: "agent/y" }), true, baseRef);
+      const s = scope({ event: "pull_request", baseRef, headRef: "agent/y" }, ok);
+      assert.equal(s.mode, "affected", baseRef);
+      assert.match(s.reasons.join("\n"), new RegExp(`origin/${baseRef}`), baseRef);
+    }
+  });
+
   // ci.yml's filter is only startsWith(base, 'v'): this is the exact rule.
   test("into another branch, even one starting with v: skip", () => {
-    for (const baseRef of ["voice-fix", "v0.5", "dev", "agent/x"]) {
+    for (const baseRef of ["voice-fix", "v0.5", "dev", "agentx", "agent/", "polvo/", "feat/agent/x", "Agent/x"]) {
       assert.equal(prChecked({ baseRef, headRef: "agent/y" }), false, baseRef);
       const s = scope({ event: "pull_request", baseRef, headRef: "agent/y" }, ok);
       assert.equal(s.mode, "skip", baseRef);

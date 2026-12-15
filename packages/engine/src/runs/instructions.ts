@@ -416,6 +416,15 @@ export const BROWSER_LINE =
   "For web pages use agent-browser (agent-browser --help). Run agent-browser close when you are done with it: it holds hundreds of MB, and it is closed for you anyway when this run ends.";
 
 /**
+ * Pull requests that build on each other (#678). `gh stack` is a gh extension that runs git in a
+ * checkout and force-pushes, so the host's gh does not run it (gh-policy.ts): a stack is each pull
+ * request's base plus GitHub's stacks API. Restacking is a merge, not a rebase, so no push rewrites
+ * a branch someone reviewed.
+ */
+export const STACK_LINE =
+  "Pull requests that build on each other: stack them. Open each with gh pr create --base <the branch below>, then link them from the bottom up with gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=<number>' (once per pull request; gh stack does not run here). When a lower branch changes, merge it into the branches above once its head is stable; never rebase a pushed branch. They merge from the bottom up.";
+
+/**
  * A computer run's lines (agent's computer design 7.1, spike notes of section 20). They describe
  * what the run has; the limits are the engine's, the egress proxy's and the box's, not this text.
  * The pre-push hook and the gh shim are guidance, not a boundary. The lines about the checkout,
@@ -430,6 +439,7 @@ export function computerLines(c: Pick<RunCapabilities, "repository">): string {
     c.repository
       ? "- To send work out: git push (it goes to a polvo/ branch on GitHub), then gh pr create. Open it as a draft until the tests pass. Never push to the base branch and never merge: the owner merges."
       : null,
+    c.repository ? `- ${STACK_LINE}` : null,
     "- Use gh for pull requests, issues, labels and comments, and to read CI (gh pr checks, gh run view).",
     "- What you write on GitHub (issues, pull requests, comments, commit messages) may be read by anyone. Describe the work in the repository's own terms. Never put in credentials, host names or addresses, private details of people, or anything about other organisations or projects.",
     "- Install what you need without root: npm i -g, pnpm, uv tool, pipx, cargo, go, mise. It stays installed for next time. There is no apt and no sudo.",

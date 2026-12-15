@@ -1,10 +1,12 @@
 // Which `gh` commands the host runs. Possession of the token is refused in both switch positions.
-// The production switch covers `pr merge` and a `gh api` write that merges or lands on a protected
-// branch. Secrets, workflows, repository admin and Actions stay refused when the switch is off.
+// The production switch covers `pr merge` and a `gh api` write that merges (`merge`, `merge-async`,
+// the merge queue) or lands on a protected branch. Secrets, workflows, repository admin and Actions stay refused when the switch is off.
 //
 // gh runs on the host as the API's user, so it may not touch host files: a file argument
 // (`--body-file`, `-F field=@file`, `--input`) is refused unless it is `-` (the shim sends a file
-// from the run as text), and commands that write files or open a shell are not on the list.
+// from the run as text), and commands that write files or open a shell are not on the list. No
+// extension runs (`gh stack` among them): it is a program of its own. A stack of pull requests is
+// `gh pr create --base` and the stacks REST API (#678).
 
 import { decideRefUpdate, type PushPolicyInput } from "./push-policy.js";
 
@@ -25,6 +27,12 @@ const FILE =
 const HOSTNAME = "gh talks to github.com only.";
 const PROTECTED_WRITE =
   "that writes to a production branch, and production protection is on. Push your own branch and open a pull request. The owner merges, or turns protection off in Settings, Security.";
+// `gh stack` (github/gh-stack, #678) is an extension: a program of its own that runs git in a
+// checkout and force-pushes. gh runs on the host, so it is not there; GitHub's stacks REST API is.
+const STACK =
+  "gh stack is a gh extension: it runs git in a checkout and force-pushes, and gh runs on the host. Stack by hand: push each branch, open each pull request with gh pr create --base <the branch below>, then link them bottom to top with gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=<number>' (once per pull request, in order). gh api repos/{owner}/{repo}/stacks lists the stacks.";
+const EXTENSION =
+  "agents do not install or run gh extensions: one would run on the host, next to the token. Use gh api. For stacked pull requests, run gh stack to see how.";
 
 /** Top-level commands the host runs. Anything else (codespace, extension, alias, config, …) is refused. */
 const COMMANDS = new Set([
@@ -223,9 +231,9 @@ const ADMIN = [
   /^repos\/[^/]+\/[^/]+\/branches\/.+\/protection(\/|$)/,
   /^(user|orgs\/[^/]+)\/repos$/,
 ];
-/** GraphQL mutations that land on a branch or merge, under the switch. */
+/** GraphQL mutations that land on a branch or merge (the merge queue too), under the switch. */
 const GRAPHQL_WRITE =
-  /\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|createCommitOnBranch|createRef|updateRefs?|deleteRef)\b/;
+  /\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|createCommitOnBranch|createRef|updateRefs?|deleteRef)\b/;
 /** GraphQL mutations that are administration, in both positions. */
 const GRAPHQL_ADMIN =
   /\b(createRepository|deleteRepository|updateRepository|archiveRepository|cloneTemplateRepository|transferRepository|(create|update|delete)BranchProtectionRule|(create|update|delete)RepositoryRuleset)\b/;
@@ -259,7 +267,8 @@ function decideApi(api: ApiCall, policy: PushPolicyInput): GhDecision {
   if (endpoint.includes("/actions/") || endpoint.endsWith("/dispatches")) return no(WORKFLOW);
   if (endpoint === "gists" || endpoint.startsWith("gists/")) return no(GIST);
   if (ADMIN.some((r) => r.test(endpoint))) return no(REPO);
-  if (/\/pulls\/\d+\/merge$/.test(endpoint)) {
+  // `merge-async` is the merge gh stack asks for (a whole stack, or into the merge queue).
+  if (/\/pulls\/\d+\/merge(-async)?$/.test(endpoint)) {
     if (policy.child) return no(CHILD_MERGE);
     return policy.protectProduction ? no(MERGE) : { ok: true };
   }
@@ -349,6 +358,8 @@ export function decideGh(args: readonly string[], policy: PushPolicyInput, stdin
   if (c0 === "secret" || c0 === "variable") return no(SECRET);
   if (c0 === "workflow") return no(WORKFLOW);
   if (c0 === "gist") return no(GIST);
+  if (c0 === "stack") return no(STACK);
+  if (c0 === "extension" || c0 === "ext" || c0 === "extensions") return no(EXTENSION);
   if (!COMMANDS.has(c0)) return no(`gh ${c0} does not run through polvo.`);
   if (c0 === "api") {
     const api = apiCall(args.slice(commandAt(args) + 1), stdin);

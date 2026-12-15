@@ -8,6 +8,7 @@ import {
   BROWSER_LINE,
   COMPUTER_RUN_LINE,
   RUN_ENDS_LINE,
+  STACK_LINE,
   computerLines,
   runContext,
   runInstructions,
@@ -51,6 +52,19 @@ describe("a computer run's instructions", () => {
     expect(BROWSER_LINE).toContain("when this run ends");
     expect(text.split(BROWSER_LINE)).toHaveLength(2); // once
     expect(runInstructions({ ...base })).not.toContain("agent-browser");
+  });
+
+  // #678: gh stack is an extension the host's gh does not run, so the line says how to stack with
+  // gh pr create --base and the stacks API, and the order: restack by merging, bottom-up merges.
+  it("say how to stack dependent pull requests, only in a repository (#678)", () => {
+    expect(computerLines({ repository: true })).toContain(`\n- ${STACK_LINE}\n`);
+    expect(computerLines({ repository: false })).not.toContain("stack");
+    expect(STACK_LINE).toContain("gh pr create --base");
+    expect(STACK_LINE).toContain("gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=");
+    expect(STACK_LINE).toContain("gh stack does not run here");
+    expect(STACK_LINE).toMatch(/once its head is stable/);
+    expect(STACK_LINE).toMatch(/never rebase/);
+    expect(STACK_LINE).toMatch(/bottom up/);
   });
 
   // A lead's run gets the lead guide after its instructions (request.ts joins them): the line is
