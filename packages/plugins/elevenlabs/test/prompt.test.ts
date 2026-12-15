@@ -134,7 +134,7 @@ describe("the call's system prompt", () => {
   });
 
   describe("the team", () => {
-    it("is one line per agent, name and description, and says the talker cannot delegate", () => {
+    it("is one line per agent, name and description, and says work from the call is not passed on (#666)", () => {
       const p = prompt({
         team: [
           { name: "Scout", description: "Finds things\non the web" },
@@ -142,7 +142,8 @@ describe("the call's system prompt", () => {
         ],
       });
       expect(fenced(p, "team")).toBe("- Scout: Finds things on the web\n- Quill");
-      expect(p).toContain("You cannot delegate yourself: hand the work to your agent with ask_agent");
+      expect(p).toContain("Work from this call is not passed on to them: you hand work to your agent with ask_agent");
+      expect(p).not.toMatch(/\bdelegate\b|may pass it on/);
     });
 
     it("lists at most MAX_PROMPT_TEAM agents and counts the rest; descriptions are clipped", () => {
