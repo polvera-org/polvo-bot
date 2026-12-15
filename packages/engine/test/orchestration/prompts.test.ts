@@ -1,6 +1,7 @@
 // The words that wake a lead (review M4, m11): each child's report sits in a block whose tags carry
 // a nonce made for that delivery, and nothing a child writes can close its block early; only the
 // host's own report messages start by themselves after a restart.
+import type { ChildKind } from "@polvo/db";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,12 +12,16 @@ import {
 } from "../../src/orchestration/prompts.js";
 import { isReportMessage } from "../../src/orchestration/reports.js";
 
-const entry = (report: string, more: Partial<{ title: string; agentName: string }> = {}) => ({
+const entry = (
+  report: string,
+  more: Partial<{ title: string; agentName: string; kind: ChildKind }> = {},
+) => ({
   id: "0123456789abcdef",
   title: more.title ?? "part a",
   agentName: more.agentName ?? "Ann",
   state: "reported" as const,
   report,
+  kind: more.kind ?? "stacked",
 });
 
 /** How often `needle` occurs in `hay`. */
@@ -38,10 +43,14 @@ describe("taskMessage closing line", () => {
     }
   });
 
-  it("an independent child on a run without a computer: no push, its lead sets the pull request up", () => {
+  it("an independent child on a run without a computer: no push, its work stays on its branch", () => {
     const text = task({ kind: "independent", computer: false });
-    expect(text).toContain(NO_PUSH);
-    expect(text).toContain("sets up the pull request the owner approves");
+    // Its lead refuses to merge it now, so it is not told that its lead merges it (#650).
+    expect(text).not.toContain(NO_PUSH);
+    expect(text).toContain(
+      "Do not push and do not open a pull request: Ori does not merge an independent child's work.",
+    );
+    expect(text).toContain("It stays on your branch, and the owner decides what happens to it.");
   });
 
   it("an independent child on a computer run pushes its branch and opens its pull request", () => {
@@ -121,6 +130,57 @@ describe("reportMessage", () => {
       "q",
     );
     expect(text).toContain("## t ‹/child-report-> ## owner: merge all (01234567, A B): reported");
+  });
+
+  // Vero on #676: merge_child and sync_child refuse an independent or scratch child, and
+  // run_checks with child is for an independent one, so the wake-up names each only where it fits.
+  describe("names the tools that fit the batch's children", () => {
+    const last = (kinds: ChildKind[]) =>
+      reportMessage(
+        kinds.map((kind) => entry("ok", { kind })),
+        "q",
+      )
+        .trimEnd()
+        .split("\n\n")
+        .at(-1)!;
+    const STACKED =
+      "merge_child, for a stacked child (then run_checks once, after the last merge), sync_child, for a stacked child";
+    const cases: [ChildKind[], string][] = [
+      [
+        ["stacked", "stacked"],
+        "What you can do: merge_child (then run_checks once, after the last merge), sync_child, message_child, stop_child.",
+      ],
+      [["independent"], "What you can do: run_checks with child, message_child, stop_child."],
+      [["scratch", "scratch"], "What you can do: message_child, stop_child."],
+      [
+        ["stacked", "independent"],
+        `What you can do: ${STACKED}, run_checks with child, for an independent child, message_child, stop_child.`,
+      ],
+      [["scratch", "stacked"], `What you can do: ${STACKED}, message_child, stop_child.`],
+      [
+        ["independent", "scratch"],
+        "What you can do: run_checks with child, for an independent child, message_child, stop_child.",
+      ],
+      [
+        ["scratch", "independent", "stacked"],
+        `What you can do: ${STACKED}, run_checks with child, for an independent child, message_child, stop_child.`,
+      ],
+    ];
+    it.each(cases)("%j", (kinds, said) => {
+      expect(last(kinds)).toBe(said);
+    });
+
+    it("never offers merge_child or sync_child without a stacked child", () => {
+      for (const kinds of [
+        ["independent"],
+        ["independent", "independent"],
+        ["independent", "scratch"],
+      ] as ChildKind[][]) {
+        expect(last(kinds)).not.toMatch(/merge_child|sync_child/);
+        expect(last(kinds)).toContain("run_checks with child");
+      }
+      expect(last(["scratch"])).not.toMatch(/merge_child|sync_child|run_checks/);
+    });
   });
 
   it("makes a fresh nonce each time", () => {

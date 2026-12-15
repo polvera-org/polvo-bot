@@ -1,6 +1,5 @@
-// Publishing a branch (pr-proposals design 2.3): the push and the pull request, shared by the
-// owner's plain approval cards (`actions/pull-requests.ts`) and by a proposal the owner approved
-// (the proposals area's `publishing.ts`). It lives in the core so both sides can use it.
+// Publishing a branch (pr-proposals design 2.3): the push and the pull request, for the owner's
+// approval cards (`actions/pull-requests.ts`).
 // Credentials are read for this call only, inside `withGitAuth`; nothing here returns or logs them.
 import type { Logger, SpaceRef } from "@polvo/kernel";
 import { POLVO_REMOTE_BRANCH_RE, isWorkspaceError } from "@polvo/workspaces";

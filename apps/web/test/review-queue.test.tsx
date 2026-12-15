@@ -101,7 +101,7 @@ describe("the queue's logic", () => {
   const queue = [
     entry({ id: "a", blocking: true }),
     entry({ id: "b", kind: "merge", actions: ["approve", "reject", "send_back"] }),
-    entry({ id: "c", kind: "proposal", actions: [], state: "in_progress" }),
+    entry({ id: "c", kind: "pr_tick", actions: ["done"], state: "in_progress" }),
     entry({ id: "d", kind: "pr_tick", actions: ["done"] }),
   ];
 

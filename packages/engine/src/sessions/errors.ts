@@ -1,6 +1,5 @@
-// What the session actions and the proposals share without importing each other (the proposals
-// service is made by the session actions): the typed form of a workspace refusal, a failure as one
-// short line, and what an approved push or pull request did.
+// What the session actions share: the typed form of a workspace refusal, a failure as one short
+// line, and what an approved push or pull request did.
 import { errorMessage } from "@polvo/base";
 import { isWorkspaceError, remoteFailureCause } from "@polvo/workspaces";
 

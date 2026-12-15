@@ -15,7 +15,7 @@ import type { Logger, ToolOutcome } from "@polvo/kernel";
 import { z } from "zod";
 
 import type { EngineApprovals } from "../approvals/index.js";
-import { BROKER_PATH, HIDDEN_TOOL_MESSAGE, hiddenFromComputer } from "../computer/index.js";
+import { BROKER_PATH, hiddenFromComputer, hiddenToolMessage } from "../computer/index.js";
 import type { CredentialBroker } from "../computer/index.js";
 import type { Extensions, HostTool } from "../extension/index.js";
 import type { SecretRedactor } from "../redact/index.js";
@@ -345,7 +345,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
       return refusedReply({
         status: "refused",
         reason: "unavailable",
-        message: HIDDEN_TOOL_MESSAGE,
+        message: hiddenToolMessage(Boolean(scope.checkoutPath)),
       });
     const [host] = await hostToolsFor(scope, name);
     if (host) return holds.hold(scope, hostToolWork(scope, host, args));

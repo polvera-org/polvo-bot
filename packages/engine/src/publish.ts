@@ -136,7 +136,8 @@ const repoOf = (key: string | null): { owner: string; repo: string } | undefined
 
 /**
  * The name a stacked fix's local `agent/<slug>` branch gets on the remote: `polvo/<slug>`, as a
- * chat proposal's does. A slug too long for a remote name keeps the local name.
+ * chat's own pull request uses (decision 13). A slug too long for a remote name keeps the local
+ * name.
  */
 export function fixRemoteBranch(local: string): string {
   const name = `polvo/${local.slice("agent/".length)}`;
@@ -314,8 +315,8 @@ export function createPublishFix(d: PublishDeps): ManagedWorkspaceService["publi
 
     const remoteUrl = workspace.remoteUrl;
     const mirrorPath = ref.mirrorPath;
-    // As a proposal's (review m1): a `polvo/*` name this branch was not pushed to before is
-    // created, never updated. The name is public (`polvo/fix-<pr>-<sha12>`): someone could make it
+    // As the chat's own pull request does (review m1): a `polvo/*` name this branch was not pushed
+    // to before is created, never updated. The name is public (`polvo/fix-<pr>-<sha12>`): someone could make it
     // at the head first, and a fast-forward of theirs would adopt their pull request as Polvo's.
     const fixBranch = fixRemoteBranch(ref.branch);
     // Unreadable reads as not recorded, so the push only creates (it never overwrites).

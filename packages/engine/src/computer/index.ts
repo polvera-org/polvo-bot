@@ -21,7 +21,7 @@ export type {
 } from "./broker.js";
 export {
   COMPUTER_HIDDEN_TOOLS,
-  HIDDEN_TOOL_MESSAGE,
+  hiddenToolMessage,
   computerToolNames,
   hiddenFromComputer,
 } from "./tools.js";

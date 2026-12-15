@@ -7,7 +7,6 @@ export type { ReviewQueue } from "./queue.js";
 export { approvalBlocks, approvalEntry, approvalSource } from "./approvals.js";
 export type { ApprovalOrigin } from "./approvals.js";
 export { reviewItemEntry, reviewItemSource } from "./children.js";
-export { proposalEntry, proposalSource } from "./proposals.js";
 export { DAILY_CAP_ASKS, DAILY_CAP_WAIT_WORDS, GITHUB_QUEUE_KINDS, githubEntry, githubSource } from "./github.js";
 export type { GithubQueueItem, GithubQueueKind } from "./github.js";
 export { QUEUE_ACTIONS, QUEUE_FROM_KINDS, QUEUE_KINDS, QUEUE_STATES } from "./types.js";

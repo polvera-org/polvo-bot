@@ -6,10 +6,10 @@ import { diffFileSchema } from "./sessions.js";
 
 /**
  * Pull request proposals: a chat's branch, pinned at a commit, that should become a pull request.
- * The agent proposes with a tool or the owner with the chat's button; it shows on the lead chat
- * (the chat itself when it is not a child), and nothing leaves the machine until the owner
- * approves it. A stacked proposal sits on its lead's proposal and publishes after it. The closed
- * sets have the same values as `@polvo/db`'s tenant schema (a db test compares them).
+ *
+ * KEPT FOR THE TABLES ONLY (#650). The engine's, the API's and the web's proposals code is gone.
+ * The db's `pr_proposals` row types still read the states and kinds here, so this file stays until
+ * #651 drops the proposal tables; it holds shapes and no code that acts.
  */
 
 /**

@@ -1,4 +1,4 @@
-// EXTENSION POINT: what the engine's product layer (orchestration, proposals) adds to the core,
+// EXTENSION POINT: what the engine's product layer (orchestration) adds to the core,
 // which imports none of it.
 //
 // What the product layer needs from the core is here:
@@ -10,9 +10,6 @@
 //     written, so children can be stopped (DEL-6) and their cost is in the parent's report.
 //   - `HostToolContext.scope`: the calling run (its grants, depth, root, meter and event log, for
 //     `child.started`).
-//   - `EngineExtension.pullRequests`: pull request proposals behind the owner's push and pull
-//     request (`sessions/actions/`). One extension may provide it (`proposals`, registered by
-//     orchestration); the session actions read it at each call. Absent: every card is a plain card.
 //   - `EngineExtension.orphanChatDeleting`: a deleted agent's chat is being deleted, so its open
 //     children (which only that agent could stop or merge) are closed first (`threads/chats.ts`).
 //
@@ -70,53 +67,9 @@ export interface HostTool {
   call(input: unknown, ctx: HostToolContext): Promise<HostToolResult>;
 }
 
-/**
- * What the product layer adds to the owner's push and pull request (`sessions/actions/`).
- * One extension may provide it. Absent: every card is a plain card.
- */
-export interface PullRequestProposals {
-  /**
-   * Throws an `EngineError("refused")` when this chat's work does not go out on its own (a
-   * stacked child its lead merged). Called before anything else is read.
-   */
-  refuse(space: SpaceRef, session: Session): Promise<void>;
-  /** The owner's "Open a pull request" on a chat's main folder: made or re-pinned as a proposal. */
-  propose(
-    space: SpaceRef,
-    input: {
-      sourceThreadId: string;
-      sessionId: string;
-      title?: string;
-      body?: string;
-      commitUnsaved: false;
-      by: { kind: "owner"; userId: string };
-    },
-  ): Promise<ProposedPullRequest>;
-  /** The owner approved a card bound to a proposal, as it showed these values. */
-  approveFromCard(
-    space: SpaceRef,
-    proposalId: string,
-    seen: { userId: string; tipSha: string; title: string; body: string; textVersion?: string },
-  ): Promise<"publishing" | "waiting_parent" | "changed" | "rejected">;
-}
-
-/** What the card needs of a proposal. `ProposalView` has every field. */
-export interface ProposedPullRequest {
-  id: string;
-  remoteBranch: string | null;
-  tipSha: string;
-  baseBranch: string;
-  baseKind: "folder" | "stack";
-  title: string;
-  body: string;
-  textVersion: string;
-}
-
 export interface EngineExtension {
   name: string;
   hostTools?: HostTool[];
-  /** Pull request proposals for the owner's cards. At most one extension provides this. */
-  pullRequests?: PullRequestProposals;
   /**
    * Called by `engine.openSpace(space)` before the engine's own recovery, so an extension can
    * close what a restart left half-written in the logs of interrupted runs (after that, nothing
@@ -171,9 +124,6 @@ export class Extensions {
       if (taken.has(tool.name) || RESERVED_TOOL_NAMES.includes(tool.name))
         throw new Error(`host tool "${tool.name}" is already registered`);
     }
-    const provider = this.list.find((e) => e.pullRequests);
-    if (ext.pullRequests && provider)
-      throw new Error(`pull request proposals are already provided by "${provider.name}"`);
     this.list.push(ext);
   }
 
@@ -187,11 +137,6 @@ export class Extensions {
 
   hostTool(name: string): HostTool | undefined {
     return this.hostTools().find((t) => t.name === name);
-  }
-
-  /** The registered provider of pull request proposals, or null. */
-  pullRequests(): PullRequestProposals | null {
-    return this.list.find((e) => e.pullRequests)?.pullRequests ?? null;
   }
 }
 
