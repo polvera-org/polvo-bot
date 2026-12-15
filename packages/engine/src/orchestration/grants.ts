@@ -1,5 +1,5 @@
-// DEL-4: a helper may use what its own agent may use and its caller may use, and nothing else.
-// `delegate` and `wait` are not grants; they follow from the lines between agents.
+// DEL-4: a child may use what its own agent may use and its lead may use, and nothing else: at
+// `spawn`, and on every run of the child after (`planRun`). `wait` is not a grant.
 import { agentToolGrants, type Grants, type Registry } from "@polvo/kernel";
 import type { Agent } from "@polvo/db";
 

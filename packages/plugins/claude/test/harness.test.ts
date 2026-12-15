@@ -80,7 +80,7 @@ describe("what a run gets", () => {
 
   // Issue 244: the CLI aborts an HTTP MCP call that sends no response and no progress for its idle
   // timeout (5 minutes by default), whatever MCP_TOOL_TIMEOUT says. A hold past it lost the
-  // pending handle of a long `delegate`, so the hold ends a minute before either limit.
+  // pending handle of a long host tool call, so the hold ends a minute before either limit.
   it("answers a held call with a handle a minute before the CLI would give up on it", () => {
     expect(CLAUDE_MCP_IDLE_TIMEOUT_MS).toBe(300_000);
     expect(CLAUDE_CAPABILITIES.toolCallHoldMs).toBe(240_000);

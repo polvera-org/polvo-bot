@@ -27,7 +27,6 @@ const gitOut = (cwd: string, ...args: string[]) =>
 
 /** Host tools the product extensions serve; none of them exists on a plain engine. */
 const PRODUCT_TOOLS = [
-  "delegate",
   "spawn",
   "merge_child",
   "git_status",

@@ -33,7 +33,7 @@ import type { BrokerGrant, CredentialBroker } from "../computer/index.js";
 export type ComputerOrigin =
   /** A message in the app. `spaceOwner`: its author is the space's owner. */
   | { kind: "owner"; spaceOwner: boolean }
-  /** A child, a `delegate` helper or a report wake-up: the grants of the run it came from. */
+  /** A child, a helper run in its caller's folder or a report wake-up: the grants of the run it came from. */
   | { kind: "inherited"; parent: RunComputer | null }
   /** A routine. `ownerRoutine`: a schedule trigger the owner enabled, with a prompt they wrote. */
   | { kind: "routine"; ownerRoutine: boolean }

@@ -18,7 +18,6 @@ import {
   type CallVoice,
   type CallVoices,
   type DictationUnavailable,
-  type RunState,
   type VoiceAvailability,
 } from "@polvo/shared";
 
@@ -31,18 +30,16 @@ import {
 import type { RunEventSource } from "../../api/transport";
 import { HttpError, notFound, parse, route, type MockContext } from "../http";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow } from "../player";
-import { buildHelperScript } from "../scripts";
 import {
   T,
   type AgentRow,
-  type EdgeRow,
   type MessageRow,
   type PluginStateRow,
   type RunRow,
   type ThreadRow,
 } from "../types";
 import { isPaused } from "./agentProfile";
-import { newSession, startRun, type Svc } from "./chat";
+import { newSession, type Svc } from "./chat";
 import { getInSpace, inSpace } from "./util";
 
 /**
@@ -688,18 +685,6 @@ export function askMockCallApproval(callId: string): string | null {
 }
 
 /**
- * What the mock's delegate was asked: long and in paragraphs, as delegation messages usually are,
- * so the call screen's row has something to cut to one line and to scroll once opened.
- */
-export const MOCK_DELEGATION_TASK = [
-  "Go through every open invoice in the billing inbox and the shared Invoices folder, and list the ones that are past their due date.",
-  "For each overdue invoice, give the number, the customer, the amount, the due date and how many days late it is. Sort them by days late, the oldest first. Leave out the ones already marked as disputed; list those separately at the end with the reason given in the thread.",
-  "Check the payments received this week against the list before you call anything overdue: a payment that came in after the last sync can make an invoice look late when it is not. If a payment matches an invoice only in part, say how much is still open.",
-  "Do not send anything to a customer. If a reminder seems due, draft it and say so; the owner sends reminders themselves.",
-  "When you are done, write a short summary first (how many are overdue and the total open), then the full list.",
-].join("\n\n");
-
-/**
  * Work handed off from a mock call, as a run row the call screen follows over `/runs/:id/events`
  * the way it follows a real hand-off's run. Answers the run's id (the call task's id), or null when
  * the call is not live.
@@ -727,77 +712,6 @@ export function startMockCallTask(callId: string, title: string): string | null 
   svc.player.emit(call.spaceId, id, { type: "run.status", status: "running" });
   emitCall(callId, { type: "task", id, state: "running", title });
   return id;
-}
-
-/**
- * The mock hand-off's run hands work to another agent of the space (`delegation.started` on its
- * run). The helper gets a session and a run of its own that plays a few steps (`buildHelperScript`;
- * `fails`: its run fails), as a real helper's would. Answers the delegation's id, or null when the
- * run, the call or another agent is missing.
- */
-export function delegateInMockCallTask(
-  callId: string,
-  runId: string,
-  task = MOCK_DELEGATION_TASK,
-  agentId?: string,
-  fails = false,
-): string | null {
-  const call = live.get(callId);
-  if (!call || call.ended) return null;
-  const { svc } = call;
-  const agents = svc.db.table<AgentRow>(T.agents);
-  // Whom the agent may hand work to on its team, else any other agent of the space.
-  const to =
-    agentId ??
-    svc.db
-      .table<EdgeRow>(T.edges)
-      .find((e) => e.spaceId === call.spaceId && e.fromAgentId === call.agentId)?.toAgentId ??
-    agents.find((a) => a.spaceId === call.spaceId && a.id !== call.agentId)?.id;
-  const helper = to ? agents.get(to) : undefined;
-  if (!helper) return null;
-  const child = newSession(svc, {
-    agent: helper,
-    workspaceId: null,
-    title: `${helper.name}: ${task.split("\n")[0]!.slice(0, 40)}`,
-    pickedBy: "agent",
-    parentSessionId: call.callId,
-  });
-  const started = startRun(svc, child, task, {
-    author: "agent",
-    steps: buildHelperScript({ seed: child.id, id: svc.uuid, prompt: task, fails }),
-  });
-  const delegationId = svc.uuid();
-  const sent = svc.player.emit(call.spaceId, runId, {
-    type: "delegation.started",
-    delegationId,
-    toAgentId: helper.id,
-    childSessionId: child.id,
-    childRunId: started.run.id,
-    task,
-  });
-  return sent ? delegationId : null;
-}
-
-/**
- * The mock delegate finished (`delegation.finished` on the hand-off's run), by default with success
- * and the summary "Done.".
- */
-export function finishMockDelegation(
-  callId: string,
-  runId: string,
-  delegationId: string,
-  state: RunState = "succeeded",
-  summary = state === "succeeded" ? "Done." : "It did not work.",
-): void {
-  const call = live.get(callId);
-  if (!call) return;
-  call.svc.player.emit(call.spaceId, runId, {
-    type: "delegation.finished",
-    delegationId,
-    state,
-    summary,
-    costMicrousd: 0,
-  });
 }
 
 /** The mock hand-off's run takes a step of its own (a tool it uses), as its row's last action. */
@@ -898,11 +812,9 @@ interface ScriptedCall {
   speaking: boolean;
   /** A short line the agent says: speaking now, listening after `ms`. */
   say(text: string, ms: number): void;
-  /** The background work's run, and the delegations it hands on (one that fails), once started. */
+  /** The background work's run, once started. */
   task: string | null;
-  delegation: string | null;
-  failing: string | null;
-  /** A second piece of work, handed on to nobody: only the agent's own row shows for it. */
+  /** A second piece of work. */
   lunch: string | null;
   /** A third piece of work, stopped when the owner says never mind. */
   newsletter: string | null;
@@ -923,12 +835,6 @@ const PAGE = [
 const INVOICES = "Check open invoices";
 const LUNCH = "Find a place for Friday's team lunch";
 const NEWSLETTER = "Draft the team newsletter";
-/** The invoices helper's summary: a first line long enough that its row cuts it to fit. */
-const INVOICES_DONE = [
-  "Two invoices are overdue, 1042 for 12 days and 1057 for 3 days, together 4,180.00 open; one more looked late but a payment that came in on Tuesday covers it in full.",
-  "",
-  "The full list is below.",
-].join("\n");
 
 const SCRIPT: Step[] = [
   { at: 900, run: (c) => c.start.events.onLine("owner", "Hi. What is on for this week?") },
@@ -953,22 +859,6 @@ const SCRIPT: Step[] = [
     },
   },
   {
-    // The work is handed on to other agents: their rows show on the call screen and stay, each
-    // marked done or failed once it finishes.
-    at: 7200,
-    run: (c) => {
-      if (!c.task) return;
-      c.delegation = delegateInMockCallTask(c.start.callId, c.task);
-      c.failing = delegateInMockCallTask(
-        c.start.callId,
-        c.task,
-        "Look up the payment terms of each overdue customer.",
-        undefined,
-        true,
-      );
-    },
-  },
-  {
     at: 9000,
     run: (c) => {
       if (!askMockCallApproval(c.start.callId)) return;
@@ -976,16 +866,8 @@ const SCRIPT: Step[] = [
     },
   },
   {
-    at: 10500,
-    run: (c) => {
-      if (c.task && c.failing) finishMockDelegation(c.start.callId, c.task, c.failing, "failed");
-    },
-  },
-  {
     at: 12000,
     run: (c) => {
-      if (c.task && c.delegation)
-        finishMockDelegation(c.start.callId, c.task, c.delegation, "succeeded", INVOICES_DONE);
       if (c.task) finishMockCallTask(c.start.callId, c.task, INVOICES);
       emitCall(c.start.callId, { type: "thinking" });
     },
@@ -1121,8 +1003,6 @@ export const startMockCallVoice: CallVoiceStarter = (given) => {
     start,
     speaking: false,
     task: null,
-    delegation: null,
-    failing: null,
     lunch: null,
     newsletter: null,
     say(text, ms) {

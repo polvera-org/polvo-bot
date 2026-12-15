@@ -717,5 +717,5 @@ seccomp profile (the image's build checks those with its own smoke test, #303), 
   the read-only skills folder and follows it. Checked against the scripted agent only.
 - polvo's egress proxy URL carries a user and a password; that crabagent's clients send them was
   not tried.
-- Tools the measured list lacks (`delegate`, proposals, the `permission` tool, tools of plugins
+- Tools the measured list lacks (proposals, the `permission` tool, tools of plugins
   that need an account to list them).

@@ -80,7 +80,7 @@ export interface Active {
   mainLease: Release | null;
   /** Which queue it waits in. */
   queueClass: QueueClass;
-  /** A `delegate` helper in its caller's folder: no slot of its own, its caller's environment. */
+  /** A helper run in its caller's folder (`shareParentWorkdir`): no slot of its own, its caller's environment. */
   helper: boolean;
   /** Its slot (a helper: its caller's), once it has one. */
   slot: number | null;

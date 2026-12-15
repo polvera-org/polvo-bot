@@ -312,7 +312,7 @@ were granted it.
 7. **Test it** with `toolConformance` from `@polvo/kernel/testing`, plus your own tests with
    `createToolContext`.
 
-Tools that are part of the engine itself (`delegate`, `wait`, `permission`) are host tools
+Tools that are part of the engine itself (`wait`, `permission`, a lead's `spawn`) are host tools
 registered through the engine's extension point (`packages/engine/src/extension/`). `wait` and
 `permission` are reserved names.
 

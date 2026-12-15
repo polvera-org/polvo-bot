@@ -552,7 +552,7 @@ in a prompt. It fails closed: every line must hold, and anything unknown is a st
    | Origin | Computer run? |
    | --- | --- |
    | A message the space's owner sent in the app | yes, with the token |
-   | A child, a `delegate` helper or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
+   | A child or a report wake-up of a computer run | yes, with its parent's grants (inherited) |
    | A schedule routine the owner wrote and switched on, fired by its schedule or by the owner's own Run now or Retry | yes, with the token. Whoever last saved it and last switched it on must be the owner, both when the run copied the routine and now, with the same content |
    | The same, for a routine the owner added from the Market's own catalog and switched on | yes, with the token, on the same terms. Installing records nobody, so it counts from the owner's switch-on; a Market update records whoever pressed it, so one by anyone else takes it off the owner until they save it. Its text ships with the app's release, so choosing it is trusting what the release says it does. A plugin's automations never count |
    | A channel message (Slack) whose sender id is on the plugin's trusted-senders list | yes, with the token. Empty list: never |
@@ -654,8 +654,8 @@ once the run token is revoked, the engine, as the run user, runs `agent-browser 
 run's socket dir, stops what is left of this run's daemon session (the whole session, once one of
 its processes has the run's socket dir in its environment), and removes the dir, before the slot is
 free for the next run (`closeRunBrowser`). Runs of one space share a run user, so a pid file naming
-another run's daemon stops nothing (#400). A `delegate` helper shares its caller's browser, which is
-closed at the caller's end. The run user's sweep stays the backstop, for example when a run set
+another run's daemon stops nothing (#400). A helper run in its caller's folder (the engine's
+`shareParentWorkdir`) shares its caller's browser, which is closed at the caller's end. The run user's sweep stays the backstop, for example when a run set
 `AGENT_BROWSER_SOCKET_DIR` or `POLVO_RUN_ID` itself, when a Chrome's daemon and pid file are both
 gone, when no process of the session still has the run's socket dir in its environment, or when the
 engine stopped mid-run.
@@ -1074,8 +1074,8 @@ The talker is the one place Polvo runs a model turn itself (`apps/api/src/fast-m
 - Speak, and use three screen tools (`show_page`, `show_sources`, `close_card`). These run in the
   call page as ElevenLabs client tools; pages are drawn through the app's Markdown component and
   sources must be `http(s)` links.
-- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs (and what it
-  delegated to) through `Runs.cancel`. It cannot reach any other run.
+- `ask_agent` (below), and `stop_work`, which cancels one of the call's own hand-offs through
+  `Runs.cancel`. It cannot reach any other run.
 - The agent's own `read` tools, through `Tools.invokeForCall`
   (`packages/engine/src/tools/steps/call.ts`). The host resolves the agent's grants from the
   database, never from the caller. Only a tool whose registered effect is `read` runs, checked in
@@ -1113,8 +1113,7 @@ result, a chat summary. A page can tell it what to hand off. What is done about 
 - At most 8 hand-offs running and 30 per call. Each shows as a task on the call screen and on the
   call card.
 - A hand-off does not outlive its call: whichever way the call ends, its hand-offs still running are
-  cancelled, with what they delegated to (the hang-up waits at most 5 s for that; a failed cancel is
-  logged). So a page read during the call cannot leave work going after you hang up.
+  cancelled (the hang-up waits at most 5 s for that; a failed cancel is logged). So a page read during the call cannot leave work going after you hang up.
 
 A fence lowers the odds that a model obeys injected text; it does not stop it. So, plainly:
 
@@ -1158,8 +1157,8 @@ hands them to the plugin. No model is asked to write anything for the start.
 - **The head of the agent's own `MEMORY.md`**, through `engine.memory.index`: read as the run user
   with `readMemoryIndex`, as a run's context reads it, and redacted. Only the called agent's
   folder, never another agent's or the space's `_shared/`.
-- **Its team**: the agents `listDelegates` returns for it (the `delegate` tool's list), name and
-  description only, never their instructions.
+- **Its team**: the agents `listDelegates` returns for it (the team screen's lines, who it may
+  spawn), name and description only, never their instructions.
 - **The chat the call was placed from**, only when `POST /api/calls` names one (`threadId`, which
   must be a chat of the called agent): the current segment's stored summary (`getCurrentSegment`),
   and the newest `CALL_CHAT_ITEMS` (30) items of `pageThread`, which leaves out what `/clear` hid.

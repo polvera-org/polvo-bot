@@ -342,12 +342,12 @@ describe("fake harness", () => {
         payload: { status: "pending", handle: "h1" },
       });
 
-      // Delegation is the same door.
-      fake.script(fakeScripts.delegation("agent-2", "Check the links"));
+      // Any host tool is the same door.
+      fake.script(fakeScripts.appTool("spawn", { agent: "agent-2", task: "Check the links" }));
       await collectRun(await fake.start(request({ mcp })));
       expect(seen.at(-1)!.body.params).toEqual({
-        name: "delegate",
-        arguments: { agentId: "agent-2", task: "Check the links" },
+        name: "spawn",
+        arguments: { agent: "agent-2", task: "Check the links" },
       });
     });
 

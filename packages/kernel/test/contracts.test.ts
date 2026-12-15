@@ -136,21 +136,6 @@ describe("run events", () => {
       card: { kind: "link", title: "Launch", url: "http://x/p" },
     },
     { type: "tool.finished", toolCallId: "c1", name: "page_publish", ok: true, durationMs: 12 },
-    {
-      type: "delegation.started",
-      delegationId: "d1",
-      toAgentId: "ag2",
-      childSessionId: "s9",
-      childRunId: "r9",
-      task: "Check links",
-    },
-    {
-      type: "delegation.finished",
-      delegationId: "d1",
-      state: "succeeded",
-      summary: "All fine.",
-      costMicrousd: 400,
-    },
     { type: "run.queue", ahead: 0 },
     {
       type: "child.started",
@@ -807,13 +792,15 @@ describe("engine-gaps additions", () => {
     }
   });
 
-  it("an agent can be an author, and delegation has notice codes", async () => {
+  it("an agent can be an author; the removed delegate tool's events and notices are gone (#666)", async () => {
     const { runEventBodySchema } = await import("../src/index.js");
     const author: import("../src/index.js").Author = { kind: "agent", agentId: "a1" };
     expect(author.kind).toBe("agent");
     for (const code of ["delegation_refused", "delegation_stopped", "delegation_interrupted"])
       expect(runEventBodySchema.safeParse({ type: "notice", code, message: "m" }).success).toBe(
-        true,
+        false,
       );
+    for (const type of ["delegation.started", "delegation.finished"])
+      expect(runEventBodySchema.safeParse({ type }).success).toBe(false);
   });
 });
