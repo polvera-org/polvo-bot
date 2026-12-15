@@ -89,6 +89,23 @@ describe("tree and file", () => {
     expect(body).toContain("| Topic | Where |");
   });
 
+  it("an agent's MEMORY.md past 500 lines says where it is cut; a short one and a nested one do not", async () => {
+    const long = await getSpaceFile("researcher/MEMORY.md");
+    const body = long.content.kind === "text" ? long.content.text : "";
+    const total = body.split("\n").length - 1;
+    expect(total).toBeGreaterThan(500);
+    expect(long.memoryCut).toEqual({
+      maxLines: 500,
+      maxBytes: 70 * 1024,
+      by: "lines",
+      loadedLines: 500,
+      totalLines: total,
+      totalBytes: new TextEncoder().encode(body).length,
+    });
+    expect(await getSpaceFile("zine-editor/MEMORY.md")).not.toHaveProperty("memoryCut");
+    expect(await getSpaceFile("researcher/notes/todo.md")).not.toHaveProperty("memoryCut");
+  });
+
   it("the binary-looking file says binary and is not editable", async () => {
     const file = await getSpaceFile("shared/notes/scan.pdf");
     expect(file.content).toEqual({ kind: "binary" });
@@ -161,13 +178,17 @@ describe("save and delete", () => {
     await saveSpaceFile({ path: before.path, text: "one\r\ntwo\r\n", version: before.version! });
     const crlf = await getSpaceFile(before.path);
     expect(crlf).toMatchObject({ editable: false, version: null, readOnlyReason: "line_endings" });
-    const e = await refusal(saveSpaceFile({ path: before.path, text: "x", version: "0".repeat(64) }));
+    const e = await refusal(
+      saveSpaceFile({ path: before.path, text: "x", version: "0".repeat(64) }),
+    );
     expect([e.status, e.details]).toEqual([400, { reason: "line_endings" }]);
   });
 
   it("new text with a NUL is refused, as the API does", async () => {
     const before = await getSpaceFile("shared/notes/glossary.md");
-    const e = await refusal(saveSpaceFile({ path: before.path, text: "a\u0000b", version: before.version! }));
+    const e = await refusal(
+      saveSpaceFile({ path: before.path, text: "a\u0000b", version: before.version! }),
+    );
     expect(e.status).toBe(400);
     expect((await getSpaceFile(before.path)).content).toEqual(before.content);
   });

@@ -5,7 +5,11 @@ import { FolderSimpleDashedIcon } from "@phosphor-icons/react/dist/csr/FolderSim
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
-import type { SpaceFilesFileDto, SpaceFilesReadOnlyReason } from "@polvo/shared";
+import type {
+  SpaceFilesFileDto,
+  SpaceFilesMemoryCut,
+  SpaceFilesReadOnlyReason,
+} from "@polvo/shared";
 import {
   Banner,
   Button,
@@ -237,6 +241,32 @@ function metaOf(file: SpaceFilesFileDto, editing: boolean, phone: boolean) {
   return note ? <span className="space-edit__note">{note}</span> : <span>Read only</span>;
 }
 
+const lines = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "line" : "lines"}`;
+
+/**
+ * An agent's `MEMORY.md` past what loads into a conversation (`memoryCut`): how much reaches the
+ * agent and how much is cut off. Nothing for any other file.
+ */
+function MemoryCutBanner({ cut }: { cut: SpaceFilesMemoryCut | undefined }) {
+  if (!cut) return null;
+  const head =
+    cut.by === "lines"
+      ? `the first ${lines(cut.maxLines)}`
+      : `the first ${Math.round(cut.maxBytes / 1024)} KB (${lines(cut.loadedLines)})`;
+  const rest =
+    cut.totalLines === null
+      ? "the rest is cut off"
+      : `the remaining ${lines(cut.totalLines - cut.loadedLines)} ${cut.totalLines - cut.loadedLines === 1 ? "is" : "are"} cut off`;
+  return (
+    <div className="file-screen__banner">
+      <Banner tone="warning" title="This file is longer than what your agent loads.">
+        Only {head} reach the agent at the start of a conversation; {rest}. Move detail into other
+        files or the daily log.
+      </Banner>
+    </div>
+  );
+}
+
 /** The plain text editor, under a conflict or a failed save when there is one. */
 function EditPane({
   ed,
@@ -451,6 +481,7 @@ function SpaceFile({ path }: { path: string }) {
           ]}
           meta={metaOf(file, ed.edit !== null, phone)}
         />
+        {ed.edit ? null : <MemoryCutBanner cut={file.memoryCut} />}
         {ed.edit ? (
           <EditPane ed={ed} box={box} name={name} onReload={() => setAsking("reload")} />
         ) : (
