@@ -192,8 +192,10 @@ enforced and what is only declared, and lists the
 ### Memory
 
 Each agent has a memory folder that lasts across conversations, and the agents of a space share
-one more. An agent's `MEMORY.md` is loaded at the start of each conversation. Every change a run
-makes to memory is a git commit: you see it under the turn, with the diff, and can undo it.
+one more. An agent's `MEMORY.md`, which holds how it works, is loaded at the start of each
+conversation, with the last lines of its daily log (`log/YYYY-MM-DD.md`), which holds what it did.
+Every change a run makes to memory is a git commit: you see it under the turn, with the diff, and
+can undo it.
 [docs/memory-and-sandbox.md](docs/memory-and-sandbox.md)
 
 ### More docs

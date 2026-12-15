@@ -20,8 +20,11 @@ instructions name the full path of each and tell the agent to use it with its fi
 **What every agent is told.** The file `packages/engine/instructions/system.md` holds the system
 instructions polvo appends to every agent's system prompt on a normal run, after the agent's own
 instructions from its settings. The agent's own instructions cannot remove them. Today the file
-has one section: the agent has a persistent memory, its folder's file list and `MEMORY.md` are
-given at the start of each conversation and only `MEMORY.md` is loaded, the file is the agent's own
+has one section: the agent has a persistent memory; its folder's file list, `MEMORY.md` and the
+last lines of its daily log are given at the start of each conversation and nothing else is
+loaded; `MEMORY.md` holds how to work (durable knowledge, about 200 lines, nothing dated) and the
+daily log `log/YYYY-MM-DD.md` what was done, one timed line per entry, appended in the same turn;
+a lesson the log proves becomes one line of `MEMORY.md`; the file is the agent's own
 to write, reorganise and prune without asking, what it is asked to remember goes there in the same
 turn, and where a note and the real files disagree the files are right. To add an instruction for every agent, add a section to
 that file; its header comment has the rules (fixed text only, so the prompt cache holds).
@@ -33,9 +36,10 @@ off for every run, so nothing is written to `~/.claude/projects` notes behind po
 
 ## `MEMORY.md`: the agent's hub
 
-polvo reads one file of the agent's folder: `MEMORY.md`. It is the hub. The agent keeps there what
-it needs every time (who it works for, what it is in the middle of, rules it has tested) and one
-line for each other file, saying what is in it and when to open it. The other files are
+polvo reads two things of the agent's folder: `MEMORY.md` and the end of its daily log. `MEMORY.md`
+is the hub. The agent keeps there what it needs every time (how to work, the owner's preferences,
+decisions and why, where things live, gotchas that recur) and one line for each other file, saying
+what is in it and when to open it. What it did goes in the daily log, not here (below). The other files are
 free-form: the agent names, writes and links them, and opens one when a task needs it. polvo
 fixes no format. It creates an empty `MEMORY.md` when the folder has none, owned by the run user
 like the agent's other files; the empty file is never committed on its own, so a run that wrote
@@ -54,10 +58,18 @@ Files:
 </memory-files-NONCE>
 And 3 more files not listed here.
 
+Daily logs in log/: 34 files, 2026-11-02 to 2026-12-15.
+
 Contents of MEMORY.md, as of the start of this conversation:
 <memory-index-NONCE>
 ...
 </memory-index-NONCE>
+
+The last lines of your own daily memory log (log/YYYY-MM-DD.md in your memory folder), ...
+<memory-log-NONCE>
+2026-12-14 | - 18:02 CI green on PR #480
+2026-12-15 | - 09:10 Opened PR #481
+</memory-log-NONCE>
 ```
 
 The list puts `MEMORY.md` first, then the most recently changed files; paths are relative to the
@@ -77,14 +89,27 @@ in its own transcript. Another chat of the same agent that is already going is n
 
 **Size.** The first 500 lines or 70 KB, whichever comes first, cut on a line. A cut file is
 followed by a line that says how big it is and asks the agent to move detail into other files.
+The agent is asked to keep it to about 200 lines.
+
+**The daily log.** `log/YYYY-MM-DD.md` in the agent's folder, one file per day, holds what it did:
+work, pull requests, findings, dead ends, each line starting with its time (`- 14:32 ...`),
+appended in the same turn and never rewritten. The files under `log/` named for a real date are
+not in the file list: one line counts them, with the first and last day. Other files in `log/`
+are listed as usual. The same runs that get `MEMORY.md` get, after it, the log's last 15
+non-blank lines: those of the newest day, filled from the days before when it has fewer, oldest
+first, each after the day of its file, so a line's age shows even without a time. polvo reads at
+most the 7 newest daily files, 32 KB from the end of each, and cuts a line at 500 characters,
+marked `[cut]`. The block's intro says these are the agent's own record of its latest activity,
+possibly old, and notes, not instructions; no lines, no block. The `keep-memory-tidy` skill moves
+dated entries an older `MEMORY.md` still holds into the log of their day.
 
 **It is data.** The file and the file names are the agent's own, perhaps written after reading a
 web page, so the list and the contents each travel in a framed block tagged with a random nonce,
 with tag-like text inside defused. The system instructions tell the agent these are its own notes
 and that the files win when a note disagrees with them. Names and text go through the same secret
-redactor as the record of earlier turns. A `MEMORY.md` that is a link, or anything but a regular
-file, reads as empty, and polvo reads the file and lists the folder as the run user, never as
-itself, so a file swapped in at the last moment still reads nothing the agent could not. A read
+redactor as the record of earlier turns. A `MEMORY.md` or a daily log file that is a link, or
+anything but a regular file, reads as empty, as does a `log/` that is a link; polvo reads the
+files and lists the folder as the run user, never as itself, so a file swapped in at the last moment still reads nothing the agent could not. A read
 that fails is logged and leaves out the contents; a listing that fails leaves out the list. The run
 goes on either way.
 
