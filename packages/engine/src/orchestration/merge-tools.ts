@@ -109,7 +109,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
   const mergeChild: HostTool = {
     name: "merge_child",
     description:
-      "Merges a child's work into your branch, and closes the child. A change past the space's limits (size, CI, migrations, sensitive files...) goes to the owner's review queue instead; you are told when it is decided. An independent child is not merged: it opens its own pull request. A child with no folder has nothing to merge: its report is the result.",
+      "Merges a child's work into your branch, and closes the child. A change past the space's limits (size, CI, migrations, sensitive files...) goes to the owner's review queue instead; you are told when it is decided. An independent child is not merged: its work goes out on its own branch. A child with no folder has nothing to merge: its report is the result.",
     input: mergeChildInput,
     available,
     summarize: (input) => `Merging ${(input as MergeChildInput).child}`,
@@ -140,7 +140,7 @@ export function mergeTools(ctx: Ctx): HostTool[] {
 
   const runChecks: HostTool = {
     name: "run_checks",
-    description: `Runs the folder's check command (set by the owner) in your copy, or in a child's copy, and says whether it passed. Run it once in your copy after the last merge and your own edits; on a child only when it is independent, once, before its pull request. ${CHILD_CHECKS_NOTE}`,
+    description: `Runs the folder's check command (set by the owner) in your copy, or in a child's copy, and says whether it passed. Run it once in your copy after the last merge and your own edits; on a child only when it is independent, once, when it reports. ${CHILD_CHECKS_NOTE}`,
     input: runChecksInput,
     available,
     summarize: (input) => {
@@ -271,8 +271,8 @@ async function mergeLocked(
     return refuse("nothing_to_merge", sentences.nothingToMerge(child.title));
   if (isBusy(child)) return refuse("child_busy", sentences.mergeBusy(child.title));
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
-  // An independent child sends its own work out: its branch and gh open its pull request, and the
-  // owner merges that on GitHub. Nothing of it is merged into the lead (#650).
+  // An independent child's work goes out on its own branch: on a computer run it opens its own
+  // pull request, otherwise the owner decides. Nothing of it is merged into the lead (#650).
   if (child.kind === "independent") return refuse("independent", sentences.independent);
   const copies = await copiesOf(ctx, space, child);
 

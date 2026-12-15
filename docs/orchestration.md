@@ -111,7 +111,7 @@ that says what to do next; the codes are listed in
 | `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: its work is committed to its branch, the copy is removed, the chat archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
 | `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
-| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, before its pull request | `{ result, sha, dirty, detail, tail }` |
+| `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, when it reports | `{ result, sha, dirty, detail, tail }` |
 | `propose_hire` | `name`, `job`, `instructions`, `harness`, `model`, `skills`, `perRunLimitUsd`, `weeklyLimitUsd`, `gap`, optional `title`, `supersedesId` | Drafts a new agent for the owner's review queue; nothing is created until they approve, and the agent starts with autonomy off, no lead rights, logins or folders. Leads only, from their own chat; at most 3 open hire proposals per space. Answer a sent-back proposal with `supersedesId` | The proposal |
 
 `spawn` refuses with `limit` when the lead chat already has `maxChildren` live children. A child
@@ -513,9 +513,10 @@ with real git in its own copy, so the host takes those commits instead of undoin
   the branch no longer starts from the chat's base, the commits are over 64 MB packed, or the
   copy's `.git` borrows objects from outside it.
 
-A lead's guide says merged children go out in its own pull request, which it pushes and opens
-with git and gh, and an independent child pushes and opens its own. What a child is told about that
-follows its own run, not its lead's: each of a child's runs decides its computer for itself (its
+A computer lead's guide says merged children go out in its own pull request, which it pushes and
+opens with git and gh. No lead's guide promises what an independent child does: the lead cannot know
+its child's run, so it is told the child opens its own pull request if its run can, and otherwise
+leaves its work on its branch for the owner. What a child is told about that follows its own run, not its lead's: each of a child's runs decides its computer for itself (its
 agent's "Work without asking", the egress proxy, a restart), and an open child's run gets a short
 guide for that run. On a computer run an independent child is told to push its own branch, open the
 pull request into the base branch once its checks pass, and never merge; on any other run it is
@@ -534,8 +535,8 @@ the app and no tool for Polvo to run: the owner reviews and merges the pull requ
 engine's and the API's proposals code is gone, and the proposal tables drop in #651.
 
 A lead still merges its stacked children into its own branch (`merge_child`), and sends its branch
-out as one pull request. An independent child is refused (`independent`): it pushes its own branch
-and opens its own pull request. The engine's proposals docs are in `docs/plans/pr-proposals*.md`
+out as one pull request. An independent child is refused (`independent`): on a computer run it
+pushes its own branch and opens its own pull request; otherwise its work stays on its branch. The engine's proposals docs are in `docs/plans/pr-proposals*.md`
 for history.
 
 ## Commit and pull request text

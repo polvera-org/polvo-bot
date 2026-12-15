@@ -65,7 +65,7 @@ describe("leadGuide", () => {
       /After the last merge and your own edits, before handing over, run_checks once on your folder\./,
     );
     expect(guide).toMatch(/Fix every failure in one batch/);
-    expect(guide).toMatch(/An independent child: run_checks with child once\. Do not merge it/);
+    expect(guide).toMatch(/An independent child: run_checks with child once, and never merge it\./);
     expect(guide.match(/run_checks with child/g)).toHaveLength(1);
     expect(guide).toMatch(/then run_checks once more/);
     expect(guide).not.toMatch(/before merging/);
@@ -73,9 +73,9 @@ describe("leadGuide", () => {
     // Children cannot spawn; the same agent may be spawned several times.
     expect(guide).toMatch(/Children cannot spawn/);
     expect(guide).toMatch(/the same agent several times/);
-    // Stacked is merged here, independent ends as a pull request.
+    // Stacked is merged here; independent goes out on its own branch, whatever its run.
     expect(guide).toMatch(/merged into your branch here/);
-    expect(guide).toMatch(/ends as its own GitHub pull request/);
+    expect(guide).toMatch(/never merged into yours\./);
     // Each child its own files; a no-folder child is done when it reports.
     expect(guide).toMatch(/Give each child its own files\./);
     expect(guide).toMatch(/Never edit files a child owns while it works\./);
@@ -111,7 +111,7 @@ describe("leadGuide", () => {
   it("never merges an independent child, on any run", () => {
     for (const computer of [false, true])
       expect(leadGuide({ computer })).toMatch(
-        /An independent child: run_checks with child once\. Do not merge it: it goes out as its own pull request, never through yours\./,
+        /An independent child: run_checks with child once, and never merge it\./,
       );
   });
 
@@ -119,7 +119,6 @@ describe("leadGuide", () => {
     const text = leadGuide({ computer: true });
     expect(text).not.toContain("propose_pull_request");
     expect(text).toMatch(/You set up your own pull request: push your branch and open it with git and gh\./);
-    expect(text).toMatch(/An independent child pushes its own branch and opens its own pull request/);
     expect(text).not.toMatch(/do not push/i);
   });
 
@@ -129,9 +128,38 @@ describe("leadGuide", () => {
       expect(text).not.toContain("propose_pull_request");
       expect(text).toMatch(/Do not push or open a pull request: your work stays on your branch/);
       expect(text).toMatch(/the owner opens the pull request from the app/);
-      expect(text).toMatch(/An independent child's work stays on its own branch/);
       expect(text).not.toMatch(/git and gh|You set up your own pull request|pushes its own branch/);
     }
+  });
+
+  // An independent child's runs each decide their own computer (childGuide), which the lead cannot
+  // know: on either lead, the child line must hold for a child with a computer and one without.
+  it("never promises that an independent child pushes or opens a pull request, on any lead", () => {
+    for (const computer of [false, true]) {
+      const text = leadGuide({ computer });
+      expect(text).toContain(
+        "An independent child never comes through your branch: if its run can, it opens its own pull request; otherwise its work stays on its branch for the owner.",
+      );
+      expect(text).not.toMatch(/child (pushes|opens|goes out as|ends as)/i);
+    }
+  });
+
+  // Every sentence of a guide that names push, a pull request, git or gh is true on a run without
+  // a computer too, or says it is conditional: the class of slip #650's reviews kept finding.
+  it.each([false, true])("has no unconditional push or pull request promise (lead computer: %s)", (computer) => {
+    const sentences = leadGuide({ computer })
+      .split(/(?<=[.;])\s+|\n+/)
+      .filter((x) => !x.startsWith("#") && /\bpush|pull request|\bgit\b|\bgh\b/i.test(x));
+    // The lead's own line is its run's: a computer lead has git and gh (its instructions say so).
+    const own = /^You set up your own pull request: push your branch and open it with git and gh\.$/;
+    const holdsAnywhere = (x: string) =>
+      /\b(do not|never|not)\b/i.test(x) || // a prohibition holds on every run
+      /\bif its run can\b|\botherwise\b/i.test(x) || // explicitly conditional
+      /\bthe owner opens\b/i.test(x); // the owner's act, not the run's
+    const bad = sentences.filter((x) => !holdsAnywhere(x) && !(computer && own.test(x.trim())));
+    expect(bad).toEqual([]);
+    expect(sentences.length).toBeGreaterThan(0);
+    expect(words(leadGuide({ computer }))).toBeLessThan(740);
   });
 
   it("tells a lead when to propose a hire, and that the owner decides", () => {

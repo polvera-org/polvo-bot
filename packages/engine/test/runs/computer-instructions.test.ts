@@ -146,7 +146,7 @@ describe("the lead guide", () => {
   it("a computer lead pushes and opens its pull request, as its instructions allow", () => {
     const text = [runInstructions({ ...base, computer: true }), leadGuide({ computer: true })].join("\n\n");
     expect(text).toContain("You set up your own pull request: push your branch and open it with git and gh.");
-    expect(text).toContain("An independent child pushes its own branch and opens its own pull request");
+    expect(text).toContain("if its run can, it opens its own pull request; otherwise its work stays on its branch for the owner.");
     expect(text).not.toContain("Do not push");
   });
 
