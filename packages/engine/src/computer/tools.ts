@@ -1,17 +1,11 @@
-// The app tools a computer run is not offered (agent's computer design, section 7). In slice 1
-// nothing is deleted: a computer run simply does not see these eight, because it does the same
-// work with real `git` and `gh`. Standard runs keep every one, so switching POLVO_COMPUTER off is
-// the whole rollback. The tool proxy filters `tools/list` and refuses a call by these names for a
-// run whose scope has the `box` grant.
+// The app tools a computer run is not offered (agent's computer design, section 7): it does the
+// same work with real `git` and `gh`. Standard runs keep every one. The tool proxy filters
+// `tools/list` and refuses a call by these names for a run whose scope has the `box` grant.
 import type { RunComputer } from "@polvo/kernel";
 
-/** Hidden from a computer run (design 7): proposals and the GitHub plugin's chat tools. */
+/** Hidden from a computer run (design 7): the GitHub plugin's chat tools. */
 export const COMPUTER_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   "git_status",
-  "propose_pull_request",
-  "update_pull_request",
-  "withdraw_pull_request",
-  "list_pull_requests",
   "github_list_prs",
   "github_comment",
   "github_label",

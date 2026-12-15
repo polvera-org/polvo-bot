@@ -6,7 +6,6 @@ import type { SpaceRef } from "@polvo/kernel";
 export const QUEUE_KINDS = [
   "approval",
   "merge",
-  "proposal",
   "change",
   "pr_tick",
   "github",
@@ -48,7 +47,7 @@ export interface QueueEntry {
   /** `${kind}:${sourceId}`. */
   id: string;
   kind: QueueKind;
-  /** What the kind's decision route takes: the approval, review item, child or proposal id. */
+  /** What the kind's decision route takes: the approval, review item or child id. */
   sourceId: string;
   title: string;
   from: QueueFrom;

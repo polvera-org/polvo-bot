@@ -14,9 +14,6 @@ import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "../delegation/grants.js";
 import type { EngineExtension } from "../extension/index.js";
-import { createProposalExtension } from "../proposals/extension.js";
-import type { Proposals } from "../proposals/service.js";
-import { createProposalWatcher } from "../proposals/watch.js";
 import { childGuide, leadGuide } from "./guide.js";
 import { linkChildPull, listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
@@ -40,11 +37,6 @@ import type { ChildView } from "./views.js";
 
 export interface Orchestration {
   extension: EngineExtension;
-  /**
-   * Pull request proposals (pr-proposals design 2.3): made with the `proposals` extension this
-   * registers. The API's proposal and review routes call it.
-   */
-  proposals: Proposals;
   /** The lead chat's open children and its ten most recently closed ones, oldest first. */
   children(space: SpaceRef, leadThreadId: string): Promise<ChildView[]>;
   child(space: SpaceRef, childId: string): Promise<ChildView | null>;
@@ -87,16 +79,12 @@ export function createOrchestration(
 ): Orchestration {
   const { deps, spaces, workdirs, actions } = engine.internals;
   const leadLocks = new KeyedMutex();
-  // The agents' pull request tools (pr-proposals design 2.6), under the same lead-chat lock, and
-  // the owner's cards: the `proposals` extension and the service it makes.
-  const proposals = createProposalExtension(engine, { leadLocks });
   const ctx: Ctx = {
     engine,
     deps,
     spaces,
     workdirs,
     actions,
-    proposals: proposals.proposals,
     workspaces: deps.workspaces,
     config: { ...DEFAULT_ORCHESTRATION_CONFIG, ...config },
     log: deps.log.child({ area: "orchestration" }),
@@ -110,17 +98,6 @@ export function createOrchestration(
   };
   ctx.reports = createReports(ctx);
   const handles = [...listen(ctx), ...listenMerge(ctx)];
-  engine.extend(proposals.extension);
-  // Their pull requests on GitHub, read about once a minute (merged, closed, retargeted).
-  const watcher = createProposalWatcher({
-    proposals: ctx.proposals,
-    workspaces: deps.workspaces,
-    credentials: deps.credentials,
-    redactor: deps.redactor,
-    log: deps.log.child({ area: "proposals" }),
-    spaces: () => spaces.all().map((rt) => rt.space),
-  });
-  watcher.start();
 
   const extension: EngineExtension = {
     name: "orchestration",
@@ -178,7 +155,6 @@ export function createOrchestration(
 
   return {
     extension,
-    proposals: ctx.proposals,
     children: (space, leadThreadId) => listViews(ctx, space, leadThreadId),
     async child(space, childId) {
       const child = await getChild(space, childId);
@@ -216,10 +192,8 @@ export function createOrchestration(
       await ctx.reports.idle();
     },
     dispose() {
-      void watcher.stop();
       for (const h of handles) void h.dispose();
       ctx.reports.dispose();
-      proposals.dispose();
     },
   };
 }

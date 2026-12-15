@@ -29,9 +29,7 @@ import {
   ownerAuthor,
   patchChild,
   pathsOf,
-  proposalGuard,
   redactOf,
-  requestChildPr,
   requestReview,
 } from "./merge.js";
 import { defuse } from "../sessions/writeup.js";
@@ -275,26 +273,6 @@ async function mergeLocked(
   if (child.state === "in_review") return refuse("in_review", sentences.inReview);
   const copies = await copiesOf(ctx, space, child);
 
-  if (child.kind === "independent") {
-    const r = await requestChildPr(ctx, space, child, copies, {
-      by: { kind: "agent", runId: scope.runId, threadId: leadThreadId, agentId: scope.agentId },
-    });
-    if (!r.ok) return r;
-    const nothingNew = r.proposal.state === "open" && !r.proposal.unpushed;
-    const out: MergeChildOutput = {
-      state: stateOf(r.child),
-      message: nothingNew
-        ? "Its pull request is open and has nothing new to send."
-        : "The owner was asked to approve the pull request.",
-      files: 0,
-      lines: 0,
-      checks: (r.child.checks as MergeChildOutput["checks"]) ?? "not_run",
-    };
-    return { ok: true, output: out, summary: `${child.title}: pull request asked` };
-  }
-
-  const own = await proposalGuard(space, child, copies);
-  if (own) return own;
   const guard = await leadGuard(ctx, space, child, copies);
   if (guard) return guard;
   const leadRef = copies.leadRef!;

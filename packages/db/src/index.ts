@@ -31,7 +31,6 @@ import * as orchestration from "./repos/orchestration.js";
 import * as review from "./repos/review.js";
 import * as changeProposals from "./repos/change-proposals.js";
 import * as promptVersions from "./repos/prompt-versions.js";
-import * as proposals from "./repos/proposals.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
 
@@ -443,20 +442,6 @@ export const {
   setReviewState,
 } = spaceFns(review);
 export type { ReviewItem, ReviewItemCreate } from "./repos/review.js";
-
-export const {
-  isProposalPr,
-  createProposal,
-  getProposal,
-  getLiveProposal,
-  listProposals,
-  countLiveProposals,
-  countProposalsWaiting,
-  setProposalState,
-  updateProposal,
-} = spaceFns(proposals);
-export { PROPOSAL_LIVE_UQ } from "./repos/proposals.js";
-export type { Proposal, ProposalCreate, ProposalPatch } from "./repos/proposals.js";
 
 export const {
   upsertSessionWork,

@@ -116,7 +116,7 @@ export function createToolProxy(deps: ToolProxyDeps): ToolProxy {
     const out: HostTool[] = [];
     for (const tool of deps.extensions.hostTools()) {
       if (name !== undefined && name !== tool.name) continue;
-      // A computer run is not offered the proposal tools (design 7); hidden, not deleted.
+      // A computer run is not offered some app tools (design 7); hidden, not deleted.
       if (hiddenFromComputer(scope.computer, tool.name)) continue;
       try {
         if (!tool.available || (await tool.available(scope))) out.push(tool);

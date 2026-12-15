@@ -67,8 +67,6 @@ export const ORCHESTRATION_REFUSALS = [
   "markers_left",
   /** The lead's copy changed while the merge moved its files: twice. */
   "lead_changed",
-  /** A stacked child with a pull request proposal of its own: it is not merged into the lead too. */
-  "has_proposal",
 ] as const;
 export type OrchestrationRefusalReason = (typeof ORCHESTRATION_REFUSALS)[number];
 
@@ -136,7 +134,8 @@ export const sentences = {
     `Your chat is in another folder now. Switch back to ${folder} to merge ${title}, or drop it with stop_child.`,
   leadMovedSync: (folder: string, title: string) =>
     `Your chat is in another folder now. Switch back to ${folder} to sync ${title}, or drop it with stop_child.`,
-  independent: "An independent child is brought up to date through its pull request.",
+  independent:
+    "An independent child is not merged into your branch: it pushes its own branch and opens its own pull request, and the owner merges that on GitHub.",
   takeInterrupted: (title: string) =>
     `A restart interrupted taking the conflicts of ${title} into your folder. Some files may hold its changes or conflict markers. Check them, fix or undo them, then call merge_child again.`,
   syncInterrupted: (title: string) =>
@@ -154,8 +153,6 @@ export const sentences = {
     `${n} files conflict, more than the ${max} you may fix here. Call sync_child, then tell the child to fix the markers.`,
   leadChanged:
     "Your folder changed during the merge. Let your other tool calls finish and call merge_child again.",
-  hasProposal: (title: string) =>
-    `${title} has a pull request proposal of its own, so it is not merged into your branch too. Withdraw the proposal first, or let it go out as its own pull request.`,
   mergedIntoLead: (leadTitle: string) =>
     `Merged into ${leadTitle}. It goes out with that chat's pull request.`,
 };

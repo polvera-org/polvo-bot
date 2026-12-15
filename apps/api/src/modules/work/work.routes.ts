@@ -1,7 +1,7 @@
 // A chat's Work strip and the space's network log (agent-computer design 8.5, 10). Both are reads
 // of what the host recorded: `session_work` as the work watcher last read it from GitHub, and
 // `run_egress` as the egress proxy counted it (host names only). Open to any member of the
-// space, like the proposals list; nothing here changes anything, so nothing is the owner's.
+// space; nothing here changes anything, so nothing is the owner's.
 import {
   getSession,
   getSessionWork,
@@ -66,7 +66,7 @@ export function workRoutes(app: ZApp, ctx: RouteContext): void {
   );
 
   // A Work row's "View changes": the folder's branch base..tip, read from the host's mirror (not
-  // the agent's checkout), redacted and capped like a proposal's diff. Committed work only.
+  // the agent's checkout), redacted and capped like a session's diff. Committed work only.
   app.get(
     "/api/sessions/:id/work/diff",
     { schema: { params: idParam, querystring: workDiffQuery, response: { 200: workDiffSchema } } },

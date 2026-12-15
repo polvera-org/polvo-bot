@@ -548,7 +548,7 @@ export function createRequestOps(
       let guides = untrusted ? [] : (x.guides ?? []);
       if (computer) {
         req.computer = computer;
-        // Design 7: the proposal and GitHub chat tools are not offered; git and gh do that work.
+        // Design 7: some app tools are not offered; git and gh do that work.
         tools = computerToolNames(computer, tools);
         if (mcp) req.mcp = { ...mcp, tools };
         if (x.onComputer) guides = await x.onComputer(computer);
