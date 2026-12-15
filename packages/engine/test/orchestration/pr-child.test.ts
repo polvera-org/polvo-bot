@@ -191,14 +191,13 @@ describe.skipIf(!reachable)("a child started for a pull request", () => {
   });
 
   it("is told, on a computer run only, what it may push", () => {
-    const g = childGuide({ kind: "independent", computer: true, pr: 41 })!;
+    const g = childGuide({ kind: "independent", pr: 41 }, { computer: true, repository: true })!;
     expect(g).toContain("pull request #41");
     expect(g).toContain("$POLVO_PR_BRANCH");
     expect(g).toMatch(/rebase.*never merge, never force-push/);
     expect(g).not.toContain("push your own branch with an explicit refspec");
-    expect(childGuide({ kind: "stacked", computer: true, pr: 41 })).not.toContain("$POLVO_PR_BRANCH");
-    for (const o of [{ computer: false }, {}] as const)
-      expect(childGuide({ kind: "independent", pr: 41, ...o })).not.toContain("$POLVO_PR_BRANCH");
-    expect(childGuide({ kind: "scratch", computer: true, pr: 41 })).toBeNull();
+    expect(childGuide({ kind: "stacked", pr: 41 }, { computer: true, repository: true })).not.toContain("$POLVO_PR_BRANCH");
+    expect(childGuide({ kind: "independent", pr: 41 }, { computer: false, repository: true })).not.toContain("$POLVO_PR_BRANCH");
+    expect(childGuide({ kind: "scratch", pr: 41 }, { computer: true, repository: false })).toBeNull();
   });
 });

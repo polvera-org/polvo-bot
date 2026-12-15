@@ -686,6 +686,8 @@ export function createRequestOps(
             ...indexes,
             // On the box grant, as the tools it says are not offered (`hiddenFromComputer`).
             ...(computer?.box ? { computer: true } : {}),
+            // No checkout, no pull request to open (#650).
+            ...(x.workdir.checkout ? { repository: true } : {}),
             proxiedKeys: creds.keys,
           });
       // Shell checks that read the command stay, unless this run is inside Sandcrab with a

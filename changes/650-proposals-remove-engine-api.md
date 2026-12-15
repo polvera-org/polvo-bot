@@ -9,4 +9,7 @@ counter are gone with it. An agent pushes its branch and runs `gh pr create` on 
 the owner reviews and merges on GitHub. A lead still merges stacked children into its own branch,
 and an independent child is refused when a lead tries to merge it: it sends its own work out. A
 chat without a computer can no longer push: its work stays on its branch, and it says in its
-report that it is ready for a pull request. The proposal tables drop in a later upgrade.
+report that it is ready for a pull request. What a run is told about branches, pushing and pull
+requests now follows what it has, a git checkout and a computer: a lead in a scratch folder hears
+nothing of a branch, and a lead without a computer is never told to push. The proposal tables drop
+in a later upgrade.

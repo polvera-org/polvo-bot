@@ -490,8 +490,8 @@ async function ownerMergeLocked(
   if (isBusy(child)) throw new EngineError("child_busy", sentences.childBusy(child.title));
   const copies = await copiesOf(ctx, space, child);
 
-  // An independent child is not merged into the lead: the owner merges its own pull request on
-  // GitHub, and its branch and `gh` are how it went out (#650).
+  // An independent child is not merged into the lead: its work goes out on its own branch (its own
+  // pull request when its run is a computer run, else the owner decides) (#650).
   if (child.kind === "independent")
     throw refusalError(refuse("independent", sentences.independent));
   const item = await getLiveReviewItem(space, child.id, "child_merge");

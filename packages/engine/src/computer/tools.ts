@@ -26,6 +26,12 @@ export function computerToolNames(
   return names.filter((n) => !hiddenFromComputer(computer, n));
 }
 
-/** What a computer run is told when it calls a hidden tool by name anyway. */
-export const HIDDEN_TOOL_MESSAGE =
-  "This tool is not offered on your computer. Use git and gh in your shell instead: git status, git push, gh pr create, gh pr list, gh pr comment, gh pr edit --add-label.";
+/**
+ * What a computer run is told when it calls a hidden tool by name anyway. `repository`: the run
+ * works in a git checkout (#650); without one it has nothing of its own to push, so only gh is named.
+ */
+export function hiddenToolMessage(repository: boolean): string {
+  return repository
+    ? "This tool is not offered on your computer. Use git and gh in your shell instead: git status, git push, gh pr create, gh pr list, gh pr comment, gh pr edit --add-label."
+    : "This tool is not offered on your computer. Use gh in your shell instead: gh pr list, gh pr comment, gh pr edit --add-label.";
+}

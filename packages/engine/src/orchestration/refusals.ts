@@ -26,7 +26,7 @@ export const ORCHESTRATION_REFUSALS = [
   "needs_repository",
   /** `pr` names a pull request whose branch is not open to a child: closed, a fork's, not polvo/*, or unreadable. */
   "pr_not_open",
-  /** `pr` on a stacked child: only an independent child, which ends as its own pull request, may fix one. */
+  /** `pr` on a stacked child: only an independent child, never merged into the lead, may fix one. */
   "pr_needs_independent",
   /** `merge_child`, `sync_child` or `run_checks` on a scratch child: it has no folder. */
   "no_folder",
@@ -48,7 +48,7 @@ export const ORCHESTRATION_REFUSALS = [
   "child_busy",
   /** The lead's chat moved to another folder than the one the child was cut in. */
   "lead_moved",
-  /** For `merge-review`'s tools: an independent child is brought up to date through its pull request. */
+  /** For `merge-review`'s tools: an independent child is never merged into the lead, nor the lead into it. */
   "independent",
   /** For `merge-review`'s tools: a restart interrupted a merge with conflicts. */
   "merge_interrupted",
@@ -130,7 +130,7 @@ export const sentences = {
   leadMovedSync: (folder: string, title: string) =>
     `Your chat is in another folder now. Switch back to ${folder} to sync ${title}, or drop it with stop_child.`,
   independent:
-    "An independent child is not merged into your branch: it pushes its own branch and opens its own pull request, and the owner merges that on GitHub.",
+    "An independent child is not merged into your branch: its work goes out on its own branch, never through yours.",
   takeInterrupted: (title: string) =>
     `A restart interrupted taking the conflicts of ${title} into your folder. Some files may hold its changes or conflict markers. Check them, fix or undo them, then call merge_child again.`,
   syncInterrupted: (title: string) =>
