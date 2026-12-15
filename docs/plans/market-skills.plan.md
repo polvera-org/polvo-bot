@@ -44,7 +44,7 @@ shows nothing new.
 
 ## 2. The Market's skills
 
-The core bundle (`packages/bundles/content/skills/`) has 17 skills. Ten working methods were
+The core bundle (`packages/bundles/content/skills/`) has 16 skills. Ten working methods were
 bundled on 2026-12-02 (commit `0ee8c219`). This adds the rest that suit any owner, rewritten
 generic: no person, company, brand or agent name (agent names differ per install), Polvo's own
 terms (`spawn`, `message_child`, the shared folder and its `INDEX.md`), SKILL.md under 150 lines
