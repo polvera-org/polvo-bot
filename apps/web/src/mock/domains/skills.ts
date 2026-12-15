@@ -1,4 +1,5 @@
-import { skillDraftInput, skillInputSchema, skillPatchSchema } from "@polvo/shared";
+import { skillDraftInput, skillInputSchema, skillPatchSchema, utf8Bytes } from "@polvo/shared";
+import type { SkillFileInput } from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
 import { conflict, HttpError, parse, route } from "../http";
@@ -13,6 +14,10 @@ const sentence = (t: string) => {
     .replace(/[.\s]+$/, "");
   return x ? x[0]!.toUpperCase() + x.slice(1) : x;
 };
+/** Support files as the API answers them: path and UTF-8 size, the content left out. */
+const fileInfo = (files: SkillFileInput[]): SkillRow["files"] =>
+  files.map((f) => ({ path: f.path, bytes: utf8Bytes(f.content) }));
+
 const lower = (t: string) => (t ? t[0]!.toLowerCase() + t.slice(1) : t);
 const bullets = (t: string) =>
   t
@@ -74,6 +79,7 @@ export const routes = [
       return strip(
         ctx.db.table<SkillRow>(T.skills).insert({
           ...v,
+          files: fileInfo(v.files),
           id: ctx.uuid(),
           spaceId: ctx.space(),
           isBundled: false,
@@ -96,15 +102,22 @@ export const routes = [
       inSpace<SkillRow>(ctx, T.skills).some((s) => s.name === v.name && s.id !== skill.id)
     )
       throw conflict(`A skill called "${v.name}" already exists`);
-    const edited = skill.isBundled && (v.body !== undefined || v.description !== undefined);
+    const { files, ...fields } = v;
+    // As the API's content hash: only a real change marks a Market skill edited. The mock keeps
+    // paths and sizes, not content, so files count as unchanged when those match.
+    const newFiles = files !== undefined ? fileInfo(files) : undefined;
+    const edited =
+      skill.isBundled &&
+      ((fields.body !== undefined && fields.body !== skill.body) ||
+        (fields.description !== undefined && fields.description !== skill.description) ||
+        (newFiles !== undefined && JSON.stringify(newFiles) !== JSON.stringify(skill.files)));
     return strip(
-      ctx.db
-        .table<SkillRow>(T.skills)
-        .update(skill.id, {
-          ...v,
-          ...(edited ? { editedSinceInstall: true } : {}),
-          updatedAt: ctx.now(),
-        }) ?? skill,
+      ctx.db.table<SkillRow>(T.skills).update(skill.id, {
+        ...fields,
+        ...(newFiles !== undefined ? { files: newFiles } : {}),
+        ...(edited ? { editedSinceInstall: true } : {}),
+        updatedAt: ctx.now(),
+      }) ?? skill,
     );
   }),
 

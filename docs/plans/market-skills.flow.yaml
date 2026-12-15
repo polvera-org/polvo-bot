@@ -1,0 +1,61 @@
+slug: market-skills
+name: Market working methods and skill support files
+summary: Skills API takes support files; the core bundle gains financial-analysis, skill-craft, design-direction, content-strategy and widened update-the-docs, comms-craft and house-voice; an operator migration script runs outside the repo.
+created: "2026-12-15"
+steps:
+  - id: plan-issues
+    phase: plan
+    agent: ori
+    title: Plan, flow, parent issue with sub-issues on the board
+    artifacts: [docs/plans/market-skills.plan.md, docs/plans/market-skills.flow.yaml]
+    status: done
+  - id: api-files
+    phase: implement
+    agent: ayan
+    title: Skills API accepts and returns support files (shared schema, routes, web mock, contract tests)
+    depends_on: [plan-issues]
+  - id: skills-new
+    phase: implement
+    agent: ayan
+    title: New core skills financial-analysis, skill-craft, design-direction, content-strategy, wired to agents
+    depends_on: [plan-issues]
+  - id: skills-widen
+    phase: implement
+    agent: ayan
+    title: Widen update-the-docs (shared knowledge), comms-craft and house-voice (pt-BR)
+    depends_on: [plan-issues]
+  - id: migration-script
+    phase: implement
+    agent: ayan
+    title: One-time operator migration script outside the repo, dry run by default
+    depends_on: [plan-issues]
+  - id: integrate
+    phase: implement
+    agent: ori
+    title: Merge slices, regenerate the bundle lock, README, changelog entry
+    depends_on: [api-files, skills-new, skills-widen]
+  - id: static-check
+    phase: verify
+    agent: vero
+    title: Step check on the check host (build, lint, typecheck, changed tests)
+    depends_on: [integrate]
+  - id: review
+    phase: verify
+    agent: vero
+    title: Independent code, content and safety review of the branch and the migration script
+    depends_on: [integrate, migration-script]
+  - id: fixes
+    phase: implement
+    agent: ayan
+    title: Fix every check failure and review finding in one batch
+    depends_on: [static-check, review]
+  - id: rerun
+    phase: verify
+    agent: vero
+    title: One rerun of the step check on the fixed head, findings confirmed closed
+    depends_on: [fixes]
+  - id: pull-request
+    phase: document
+    agent: ori
+    title: Push the branch and open the pull request into the version branch
+    depends_on: [rerun]

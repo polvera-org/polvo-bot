@@ -1,6 +1,6 @@
 ---
 key: core/review-a-change
-version: 4
+version: 5
 name: Review a change
 summary: Checks a change and says plainly what is wrong and what is fine.
 pitch: A careful second pair of eyes on code or text changes that runs what it can, with findings ranked by how much they matter.

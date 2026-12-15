@@ -20,7 +20,13 @@ Go through each point that applies before you fix the shared contracts.
 - Are migrations, scripts and write paths safe to run twice?
 - Does every call to the outside have a timeout, a bounded retry and an error that surfaces instead of being swallowed?
 
-## 4. Restraint and proof
+## 4. Seeing it run
+
+- When it fails in use, what tells someone: a log line with enough context, an error that reaches the owner, a status or a count to look at?
+- Can you tell a slow or stuck run from a finished one without reading the code?
+- Does nothing secret end up in those logs or messages?
+
+## 5. Restraint and proof
 
 - Could any new abstraction, setting or dependency be removed without losing correctness? Then remove it.
 - Are the existing patterns to copy named by file, so the builder matches them?

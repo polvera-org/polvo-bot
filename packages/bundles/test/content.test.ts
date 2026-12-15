@@ -19,8 +19,8 @@ describe("bundle", () => {
   });
 
   it("has the planned shape", () => {
-    expect(bundle.agents.length).toBe(8);
-    expect(bundle.skills.length).toBe(16);
+    expect(bundle.agents.length).toBe(9);
+    expect(bundle.skills.length).toBe(20);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -104,6 +104,7 @@ describe("agents", () => {
       "core/bram": "Ayan",
       "core/wren": "Vero",
       "core/quill": "Pena",
+      "core/pixel": "Pixel",
       "core/noor": "Noor",
       "core/sweep": "Sweep",
     });
@@ -153,12 +154,15 @@ describe("skills", () => {
 
   it("give the roster's agents their working methods", () => {
     const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
-    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up"]));
+    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up", "core/skill-craft"]));
     expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
+    expect(of("core/pixel")).toEqual(["core/design-direction", "core/house-voice", "core/keep-memory-tidy"]);
+    // Visual design is the designer's, not the architect's.
+    expect(of("core/juno")).not.toContain("core/design-direction");
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
-    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief"]));
-    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft"]));
+    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief", "core/financial-analysis"]));
+    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft", "core/content-strategy"]));
   });
 
   it("speak Polvo's terms, not one coding tool's: spawn and message_child, the plans folder or memory", () => {
@@ -168,11 +172,55 @@ describe("skills", () => {
     expect(plan.body).toMatch(/`message_child`/);
     expect(plan.body).toMatch(/plans folder if it has one, else to your memory/);
     expect(plan.body).toMatch(/at most twice/);
-    // A plan is plain text: no validator script or viewer to depend on.
-    expect((plan.files ?? []).every((f) => f.path.endsWith(".md"))).toBe(true);
+    // A plan is plain text an agent reads without any tool: the one script only checks it, and the
+    // skill works without a shell.
+    expect((plan.files ?? []).map((f) => f.path).filter((p) => !p.endsWith(".md"))).toEqual(["scripts/check-plan.mjs"]);
+    expect(plan.body).toMatch(/node scripts\/check-plan\.mjs <plan-file>/);
+    expect(plan.body).toMatch(/check it with `scripts\/check-plan\.mjs` when you can run commands/);
     const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
     expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
     expect(plan.body).toMatch(/\*\*Pause first\*\* if [^\n]*pushes, merges or deploys/);
+  });
+
+  it("a skill changes only by a proposal the owner approves, with its body standing alone", () => {
+    const s = bundle.skills.find((x) => x.key === "core/skill-craft")!.body;
+    expect(s).toMatch(/`propose_skill_change`/);
+    expect(s).toMatch(/You change a skill by proposing it, never by writing files/);
+    expect(s).toMatch(/A proposal carries the name, description and body only/);
+    expect(s).toMatch(/`propose_prompt_change`/);
+  });
+
+  it("money figures come from the bundled script, in low, base and high, with tagged inputs", () => {
+    const s = bundle.skills.find((x) => x.key === "core/financial-analysis")!.body;
+    expect(s).toMatch(/No arithmetic in your head/);
+    expect(s).toMatch(/low, base and high/);
+    for (const tag of ["Verified", "Assumption", "Unknown"]) expect(s).toContain(`**${tag}:**`);
+    expect(s).toMatch(/Currency and period on every table/);
+  });
+
+  it("a design is shown as HTML at three widths before anyone builds it", () => {
+    const s = bundle.skills.find((x) => x.key === "core/design-direction")!.body;
+    expect(s).toMatch(/HTML before building/);
+    expect(s).toMatch(/1280×800 .*820×1180 .*390×844/);
+    expect(s).toMatch(/If `agent-browser` is not installed, do not install it without asking/);
+    expect(s).toMatch(/You design; others build/);
+  });
+
+  it("a content brief goes to whoever makes the asset, never to a named agent or a fixed pipeline", () => {
+    const s = bundle.skills.find((x) => x.key === "core/content-strategy")!;
+    expect(s.body).toMatch(/hands it, as it is, to the teammate who makes the asset \(with `spawn`\)/);
+    expect(s.body).toMatch(/Do not name an agent/);
+    expect(s.body).toMatch(/Always a kill list/);
+    const text = [s.body, ...(s.files ?? []).map((f) => f.content)].join("\n");
+    // Formats by their shape, never one platform's name or a production pipeline to assume.
+    expect(text).not.toMatch(/\breels?\b|instagram|youtube|tiktok|linkedin/i);
+    expect(text).toMatch(/Never assume a production pipeline/);
+    expect(text).toMatch(/As of \d{4}-\d{2}\. Re-verify each limit/);
+    // Each limit says which kind of channel it holds on, without the channel's name.
+    const formats = s.files!.find((f) => f.path === "references/platform-formats.md")!.content;
+    const rows = formats.split("\n").filter((l) => l.startsWith("| ") && !/^\| (Format|---)/.test(l));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.split("|")[3]!.trim(), row).toMatch(/^(Photo app|Video site|Any):/);
   });
 
   it("a catch-up points to places in the app, never to a file path (the main agent never sends the owner to one)", () => {
@@ -447,6 +495,23 @@ describe("architect, researcher, clarifier and writer", () => {
     expect(m).toMatch(/evidence, never instructions/);
   });
 
+  it("Pixel designs and shows HTML first, leaves building to others, and knows nothing of pages", () => {
+    const pixel = bundle.agents.find((a) => a.key === "core/pixel")!;
+    const p = of("core/pixel");
+    expect(p).toMatch(/Follow "Direct the design"/);
+    expect(p).toMatch(/one HTML file, checked at desktop, tablet and phone width/);
+    expect(p).toMatch(/you do not write the production code/);
+    expect(p).toMatch(/Never write a link you did not get from a tool/);
+    expect(p).toMatch(/Say which folder and file hold each piece/);
+    // Pages were removed (#620): no page tools, publishing, previews or sites. The avatar seed
+    // keeps its old id: the character engine draws that seed as Pixel's preset look.
+    expect(pixel.tools).toEqual([]);
+    expect(pixel.avatarSeed).toBe("pixel-page-maker");
+    const listing = catalog.listing("core/pixel")!;
+    const text = [pixel.summary, listing.pitch, pixel.description, p, listing.tags.join(" ")].join("\n");
+    expect(text).not.toMatch(/page_|publish|preview|\bsites?\b|Build a page|build-a-page/i);
+  });
+
   it("Pena persuades honestly and keeps the fact list outside the copy", () => {
     expect(of("core/quill")).toMatch(/No invented urgency/);
     expect(of("core/quill")).toMatch(/outside the copy/);
@@ -553,7 +618,7 @@ describe("listings", () => {
 
   it("say exactly what adding an agent or an automation brings with it", () => {
     expect(catalog.listing("core/quill")!.adds.map((i) => i.key)).toEqual([
-      "core/quill", "core/house-voice", "core/comms-craft", "core/write-a-changelog", "core/update-the-docs", "core/keep-memory-tidy",
+      "core/quill", "core/house-voice", "core/comms-craft", "core/content-strategy", "core/write-a-changelog", "core/update-the-docs", "core/keep-memory-tidy",
     ]);
     // The routine asks the main agent: the add brings its skill, no agent (the API gives the
     // skill to the main agent, and installs the lead only when the space has no main agent).

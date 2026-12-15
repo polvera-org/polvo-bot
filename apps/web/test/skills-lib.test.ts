@@ -21,6 +21,7 @@ const skill = (over: Partial<Skill> = {}): Skill =>
     name: "research-digest",
     description: "d",
     body: "",
+    files: [],
     isBundled: true,
     bundledVersion: "1.0.0",
     createdByKind: "agent",

@@ -131,7 +131,8 @@ export function skillHandler(deps: SkillHandlerDeps): ChangeProposalHandler<"ski
       const same = await getSkillByName(space, input.data.name);
       if (same && same.id !== targetId)
         throw conflict("A skill with that name exists already.", { reason: "name_taken" });
-      if (current && isDeepStrictEqual(current.snapshot, input.data))
+      // Against the fields a proposal writes: the input schema also defaults `files`, which it never touches.
+      if (current && isDeepStrictEqual(current.snapshot, snapshotOf(input.data)))
         throw conflict("This proposal changes nothing: the skill already matches it.", {
           reason: "no_change",
         });

@@ -194,7 +194,7 @@ describe.skipIf(!reachable)("agents contract (web client against the composed se
     const own = skillSchema.parse(await skills.createSkill({ name: "house-style", description: "How we write.", body: "# House style" }));
     const a = agent(await web.createAgent({ name: "Chief", job: "Runs the team", skills: [own.id] }));
     expect(a.canLead).toBe(false);
-    const leadSkills = ["break-down-a-request", "catch-me-up", "keep-memory-tidy", "work-loop"];
+    const leadSkills = ["break-down-a-request", "catch-me-up", "keep-memory-tidy", "skill-craft", "work-loop"];
 
     const made = agent(await web.makeMainAgent(a.id));
     expect(made.canLead).toBe(true);

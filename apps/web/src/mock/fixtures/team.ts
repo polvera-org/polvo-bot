@@ -59,6 +59,11 @@ export const CORE_TEAM: readonly { from: string; to: string; why: string }[] = [
   },
   {
     from: "core/lead",
+    to: "core/pixel",
+    why: "The main agent hands visual design to the designer.",
+  },
+  {
+    from: "core/lead",
     to: "core/noor",
     why: "The main agent asks Noor to pin down what done means.",
   },
@@ -70,7 +75,7 @@ export const CORE_TEAM: readonly { from: string; to: string; why: string }[] = [
 ];
 
 /**
- * The eight bundled agents, the main agent first, as the demo's "add the ready-made team" puts them
+ * The nine bundled agents, the main agent first, as the demo's "add the ready-made team" puts them
  * in a space (mock only, from the team screen's "Demo states"). Names and jobs are the catalog's:
  * the catalog's team is hub and spoke, so its lines all start at the main agent.
  */
@@ -121,6 +126,12 @@ export const READY_MADE_AGENTS: readonly {
     name: "Mila",
     job: "Looks things up, checks facts and keeps the docs true, with sources",
     avatarSeed: "scout-researcher",
+  },
+  {
+    key: "core/pixel",
+    name: "Pixel",
+    job: "Sets the look of a product and shows it as an HTML mockup before anyone builds it",
+    avatarSeed: "pixel-page-maker",
   },
   {
     key: "core/sweep",

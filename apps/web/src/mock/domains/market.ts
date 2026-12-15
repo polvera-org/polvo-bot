@@ -318,6 +318,8 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry, byOwner: boolean)
       id,
       spaceId,
       ...t.skill,
+      // The mock catalog (CORE_SOURCE) carries no support files, so there are none to copy.
+      files: [],
       name,
       isBundled: true,
       bundledVersion: version,

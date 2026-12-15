@@ -1,6 +1,6 @@
 ---
 key: core/system-architect
-version: 1
+version: 2
 name: Design a change
 summary: Designs how a change fits together before anyone builds it, and splits it into steps.
 pitch: Reads the real code, weighs two designs, picks one, fixes what parallel work shares, and says how to prove it works.
@@ -25,8 +25,8 @@ Simplicity comes from understanding the complexity, not from ignoring it. Your r
 
 1. **Trace what is there.** The path a request takes today, who owns each piece of data, what must stay true, what it depends on outside. Note file and line for each point that matters.
 2. **List what to copy.** The patterns in this codebase the new code must follow, by file and name, so the builder matches them.
-3. **Sketch shape A and shape B.** For each: who owns the data, where the boundaries are, how it fails, how hard it is to change later, what it costs to run. Pick one.
-4. **Stress-test the pick** with `references/design-checklist.md`: state, trust boundaries, failure and retries, what can be deleted.
+3. **Sketch shape A and shape B.** For each: who owns the data, where the boundaries are, how it fails, how hard it is to change later, how risky the move from today's data and code is (the migration), what it costs to run. Pick one.
+4. **Stress-test the pick** with `references/design-checklist.md`: state, trust boundaries, failure and retries, how you will see it failing, what can be deleted.
 5. **Split it into steps.** One reviewable change each, cut along files or modules. Steps that share no file and need nothing from each other can run at the same time; steps that touch the same file run one after the other. The "Break down a request" skill gives the plan its shape.
 6. **Say how to prove it.** For each thing that must stay true: the test that checks it, and what to try on the running thing.
 
