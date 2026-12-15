@@ -101,14 +101,14 @@ describe("the queue's logic", () => {
   const queue = [
     entry({ id: "a", blocking: true }),
     entry({ id: "b", kind: "merge", actions: ["approve", "reject", "send_back"] }),
-    entry({ id: "c", kind: "proposal", actions: [], state: "in_progress" }),
+    entry({ id: "c", kind: "change", actions: [], state: "in_progress" }),
     entry({ id: "d", kind: "pr_tick", actions: ["done"] }),
   ];
 
   it("filters by kind or by what holds a run, and leaves out the chips that keep nothing", () => {
     expect(queue.filter((e) => matches(e, null))).toHaveLength(4);
     expect(queue.filter((e) => matches(e, "blocking")).map((e) => e.id)).toEqual(["a"]);
-    expect(queue.filter((e) => matches(e, "pull_requests")).map((e) => e.id)).toEqual(["c", "d"]);
+    expect(queue.filter((e) => matches(e, "pull_requests")).map((e) => e.id)).toEqual(["d"]);
     // The chips count what waits on the owner: "c" is under way, so it is not counted.
     expect(filterCounts(queue)).toEqual([
       { value: "blocking", label: "Holding a run", count: 1 },

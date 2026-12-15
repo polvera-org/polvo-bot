@@ -3,7 +3,6 @@ import { join } from "node:path";
 
 import type {
   FinalReport,
-  ProposalDto,
   SessionDto,
   SessionWorkDto,
   ThreadSegment,
@@ -80,29 +79,10 @@ const input = (over: Partial<StatusLineInput> = {}): StatusLineInput => ({
   workspaceName: "polvo-bot",
   baseBranch: "dev",
   report: null,
-  proposals: [],
   work: [],
-  threadId: THREAD,
   mergedInto: null,
   ...over,
 });
-
-const proposal = (over: Partial<ProposalDto> = {}): ProposalDto =>
-  ({
-    id: "00000000-0000-4000-8000-0000000000b1",
-    leadThreadId: THREAD,
-    source: { threadId: THREAD, title: "Fix title", agentId: null, agentName: null },
-    workspaceId: FOLDER,
-    branch: "agent/fix-title",
-    remoteBranch: "polvo/fix-title",
-    baseBranch: "dev",
-    state: "proposed",
-    draft: false,
-    unpushed: false,
-    prUrl: null,
-    prNumber: null,
-    ...over,
-  }) as ProposalDto;
 
 const work = (over: Partial<SessionWorkDto> = {}): SessionWorkDto =>
   ({
@@ -176,86 +156,6 @@ describe("what the line says about the changes", () => {
     expect(texts(input({ session: session({ folders }) }))).toEqual(["Uncommitted files in docs"]);
   });
 
-  it("says where a pull request on its way stands, in words", () => {
-    const kept = session({ changes: "committed" });
-    expect(texts(input({ session: kept, proposals: [proposal()] }))).toEqual([
-      "Pull request waits for your OK",
-    ]);
-    // It waits on the owner, and it is answered in the Changes sheet: the stronger part.
-    expect(statusLineOf(input({ session: kept, proposals: [proposal()] })).parts[0]!.tone).toBe(
-      "waiting",
-    );
-    expect(texts(input({ session: kept, proposals: [proposal({ state: "publishing" })] }))).toEqual([
-      "Pull request is being opened",
-    ]);
-    expect(texts(input({ session: kept, proposals: [proposal({ state: "failed" })] }))).toEqual([
-      "Pull request could not be opened",
-    ]);
-    expect(texts(input({ session: kept, proposals: [proposal({ state: "blocked" })] }))).toEqual([
-      "Pull request waits on another one",
-    ]);
-  });
-
-  it("links the open pull request, and says nothing of one that was merged or closed", () => {
-    const url = "https://github.com/a/b/pull/12";
-    const open = proposal({ state: "open", prNumber: 12, prUrl: url });
-    const sent = session({ changes: "pr_open" });
-    expect(statusLineOf(input({ session: sent, proposals: [open] })).pr).toEqual({
-      text: "Pull request #12 open",
-      href: url,
-    });
-    expect(texts(input({ session: sent, proposals: [{ ...open, draft: true }] }))).toEqual([
-      "Pull request #12 draft",
-    ]);
-    // An address that is not a plain link is never one.
-    expect(
-      statusLineOf(input({ session: sent, proposals: [{ ...open, prUrl: "javascript:alert(1)" }] }))
-        .pr,
-    ).toEqual({ text: "Pull request #12 open", href: undefined });
-    for (const state of ["merged", "closed"] as const)
-      expect(texts(input({ proposals: [proposal({ state, prNumber: 12, prUrl: url })] }))).toEqual(
-        [],
-      );
-  });
-
-  it("ignores another chat's proposal, another branch's, and one that was rejected or withdrawn", () => {
-    const other = proposal({
-      leadThreadId: LEAD,
-      source: { threadId: LEAD, title: "Other", agentId: null, agentName: null },
-    });
-    const old = proposal({ branch: "agent/earlier", state: "merged", prNumber: 3 });
-    const no = proposal({ state: "rejected" });
-    expect(texts(input({ proposals: [other, old, no] }))).toEqual([]);
-  });
-
-  it("says how many pull requests of the chat's helpers wait for the owner's OK", () => {
-    const helper = (n: number, over: Partial<ProposalDto> = {}) =>
-      proposal({
-        id: `00000000-0000-4000-8000-0000000000c${n}`,
-        branch: `agent/helper-${n}`,
-        source: { threadId: LEAD, title: `Helper ${n}`, agentId: null, agentName: null },
-        ...over,
-      });
-    expect(statusLineOf(input({ proposals: [helper(1)] })).parts).toEqual([
-      { key: "pr", text: "1 pull request waits for your OK", tone: "waiting" },
-    ]);
-    // With the chat's own: one count for all that wait. One on its way does not wait.
-    expect(
-      texts(
-        input({
-          session: session({ changes: "committed" }),
-          proposals: [proposal(), helper(1), helper(2, { state: "publishing" })],
-        }),
-      ),
-    ).toEqual(["2 pull requests wait for your OK"]);
-    // A chat with no folder of its own still says so.
-    expect(
-      texts(input({ workspaceName: null, session: null, proposals: [helper(1), helper(2)] })),
-    ).toEqual(["2 pull requests wait for your OK"]);
-    // A child's chat is answered with its lead's stack: none of it is this chat's to approve.
-    expect(texts(input({ proposals: [helper(1, { leadThreadId: LEAD })] }))).toEqual([]);
-  });
-
   it("reads the pull request's number from its address when that is all there is", () => {
     const s = session({ changes: "pr_open", prUrl: "https://github.com/a/b/pull/77" });
     expect(texts(input({ session: s }))).toEqual(["Pull request #77 open"]);
@@ -301,10 +201,6 @@ describe("what the Changes sheet says about the branch", () => {
     expect(facts(input({ baseBranch: "release/1.2", freshness: null }))).toEqual([
       "agent/fix-title → release/1.2",
     ]);
-    // A proposal or an open pull request says where it really goes.
-    expect(
-      facts(input({ freshness: fresh(0, 0, "release/1.2"), proposals: [proposal({ baseBranch: "main" })] })),
-    ).toEqual(["polvo/fix-title → main"]);
   });
 
   it("is nothing before the first message and for a chat without a folder", () => {
@@ -342,14 +238,6 @@ describe("what the Changes sheet says about the branch", () => {
       "polvo/fix-title → main",
       "1 commit not pushed yet",
     ]);
-    expect(
-      facts(
-        input({
-          session: session({ changes: "pr_open" }),
-          proposals: [proposal({ state: "open", unpushed: true, prNumber: 1 })],
-        }),
-      ),
-    ).toEqual(["polvo/fix-title → dev", "New commits not sent yet"]);
     // A helper's row is not this chat's.
     expect(facts(input({ work: [work({ sessionId: LEAD, unpushed: 5 })] }))).toEqual([
       "agent/fix-title → dev",
@@ -432,7 +320,6 @@ describe("the line on screen", () => {
     rows?: Row[];
     mergedInto?: { title: string } | null;
     onOpen?: (() => void) | null;
-    proposals?: ProposalDto[];
   } = {}) {
     setActiveSpaceId(SPACE.polvera);
     const qc = new QueryClient({
@@ -445,7 +332,6 @@ describe("the line on screen", () => {
     ]);
     qc.setQueryData(spaceKey(SPACE.polvera, "harnesses"), HARNESSES);
     if (p.ws !== null) qc.setQueryData(spaceKey(SPACE.polvera, "threads", THREAD, "workspace"), p.ws ?? WS);
-    qc.setQueryData(spaceKey(SPACE.polvera, "proposals", "thread", THREAD), p.proposals ?? []);
     qc.setQueryData(spaceKey(SPACE.polvera, "work", "thread", THREAD), []);
     qc.setQueryData(spaceKey(SPACE.polvera, "sessions", SESSION, "freshness"), { items: [] });
     // A notes folder that is not git: its branches answer 409 not_git.
@@ -581,10 +467,7 @@ describe("the line on screen", () => {
 
   it("shows the open pull request as a link to GitHub, outside the buttons", () => {
     const url = "https://github.com/a/b/pull/53";
-    show({
-      session: session({ changes: "pr_open" }),
-      proposals: [proposal({ state: "open", prNumber: 53, prUrl: url })],
-    });
+    show({ session: session({ changes: "pr_open", prUrl: url }) });
     const link = screen.getByRole("link", { name: /Pull request #53 open/ });
     expect(link).toHaveAttribute("href", url);
     expect(link).toHaveAttribute("target", "_blank");

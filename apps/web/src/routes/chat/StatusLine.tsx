@@ -7,7 +7,6 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { useHarnesses, useThreadWorkspace, useWorkspaces } from "../../api";
 import { useSessionFreshness } from "../../api/chat";
-import { useThreadProposals } from "../../api/proposals";
 import { useThreadWork } from "../../api/work";
 import { useIsPhone } from "../../lib/viewport";
 import type { Row } from "./history";
@@ -144,7 +143,6 @@ function useLineInput({
   const picked = useThreadWorkspace(threadId).data?.folders.find(
     (f) => f.primary && f.workspaceId === session?.workspaceId,
   )?.baseBranch;
-  const proposals = useThreadProposals(threadId).data;
   const work = useThreadWork(hasFolder ? threadId : "").data;
   // Only a conversation with a copy of the folder has a branch to measure.
   const measured = hasFolder && session?.branch && !mergedInto ? session.id : null;
@@ -156,10 +154,8 @@ function useLineInput({
     baseBranch:
       picked ?? workspaces?.find((w) => w.id === session?.workspaceId)?.defaultBranch ?? null,
     report,
-    proposals: proposals ?? [],
     work: work ?? [],
     freshness: fresh?.items.find((f) => f.workspaceId === session?.workspaceId) ?? null,
-    threadId,
     mergedInto,
   };
 }

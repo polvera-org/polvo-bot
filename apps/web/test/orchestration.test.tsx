@@ -183,9 +183,7 @@ describe("the review queue", () => {
     renderApp("/review", polvera);
     await screen.findByRole("heading", { level: 1, name: "Review" });
     const list = await screen.findAllByTestId("review-entry");
-    expect(new Set(kindsOf(list))).toEqual(
-      new Set(["approval", "merge", "proposal", "pr_tick"]),
-    );
+    expect(new Set(kindsOf(list))).toEqual(new Set(["approval", "merge", "pr_tick"]));
     // What holds a run or an automation step comes first, and says so.
     const blocking = list.filter((e) => within(e).queryByTestId("review-blocking"));
     expect(blocking.length).toBeGreaterThanOrEqual(2);
@@ -199,17 +197,8 @@ describe("the review queue", () => {
     expect(entryOf("Merge Add a link check to the book build")).toHaveTextContent(
       "Changes the scripts in package.json",
     );
-    // A pull request proposal: its card's own buttons, and a way to the stack where it shows.
-    const proposal = entryOf("Pull request: Chapter 4: proofreading, glossary and image paths")!;
-    expect(proposal.dataset.kind).toBe("proposal");
-    expect(await within(proposal).findByRole("button", { name: "Approve" })).toBeInTheDocument();
-    expect(within(proposal).getByRole("link", { name: /Open the lead's chat/ })).toHaveAttribute(
-      "href",
-      `/chat/${CHAT.leadSprint}`,
-    );
-
-    // Every entry waits on the owner, the proposals too, but an open pull request: it waits for
-    // its merge on GitHub, under way (#499).
+    // Every entry waits on the owner, but an open pull request: it waits for its merge on
+    // GitHub, under way (#499).
     const below = within(screen.getByRole("region", { name: "Under way" })).getAllByTestId(
       "review-entry",
     );

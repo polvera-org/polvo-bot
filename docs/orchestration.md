@@ -267,7 +267,8 @@ The page is **one queue** for everything that waits on the owner, not only revie
 - merges and pull-request ticks (the items below);
 - finished children that wait to be merged, or that are independent and have changes but no pull
   request yet;
-- [pull request proposals](#pull-request-proposals) that wait for a decision;
+- [pull request proposals](#pull-request-proposals) that wait for a decision (the engine still
+  makes them; the chat's stack that showed them is gone, #649);
 - what the GitHub plugin's review loop leaves for you on GitHub ([github.md](github.md)).
 
 The badge and the sidebar's "needs you" pill read the same count (`count` in `GET /api/review`),
@@ -339,7 +340,8 @@ Finished: Ada.").
 
 "Stopped" replaces "Finished" for a child that was stopped. Open pull request
 does not push: it proposes the child's pull request on the lead chat (see
-[Pull request proposals](#pull-request-proposals)), where the owner approves it. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
+[Pull request proposals](#pull-request-proposals)), where the owner approves it in the review
+queue. Close asks first, then drops the child (`stop` with `discard: true`): its chat is
 archived, its copy removed, its branch kept. Every row also opens the child's chat.
 
 ## The check command
@@ -535,11 +537,10 @@ A **proposal** says: this chat's branch, at this commit, should become a pull re
 title and description. Nothing leaves the machine until the owner approves it. Approving pushes the
 branch to `polvo/<name>` and opens the pull request, as a chat's "Open a pull request" always did.
 
-**Where they show.** On the **lead chat**, in a "Pull requests" stack above the message box: one
-row per proposal with its title, source chat, `branch → base`, files and lines, warnings (the merge
-reasons), its state and its buttons (Approve, Reject, View changes, Edit). A chat that is not a
-child shows its own. The text is labelled "Written by <agent>. Unverified." when an agent wrote any
-of it.
+**Where they show.** On the **lead chat**, as entries of the review queue (`/review`), with the
+same card and buttons (Approve, Reject, View changes, Edit) the chat's Changes sheet used to
+hold (the stack, dialogs and web client were removed in #649). A chat that is not a child shows its
+own. The text is labelled "Written by <agent>. Unverified." when an agent wrote any of it.
 
 **Who proposes.**
 
