@@ -21,6 +21,7 @@ import {
   createWorkspaces,
   type MemoryFilesInput,
 } from "../src/index.js";
+import { parseWalk } from "../src/memory-files.js";
 import { makeFixture, type Fixture } from "./helpers.js";
 
 /** An agent folder and a shared folder with a few files, links and secrets in them. */
@@ -263,6 +264,37 @@ describe("memory files, as the host", () => {
 
 const hash = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 
+// A mount point inside a root (another file system) is listed by `find -xdev` but never entered:
+// the walk marks it neither file nor folder, so it is not shown, written or deleted (review S1).
+describe("memory files, the run user's walk output", () => {
+  const rec = (y: string, rel: string, dev: number) => `${y}\0${rel}\0${12}\0${1700000000.5}\0${dev}\0`;
+
+  test("an entry on another device than the root is type o; the rest keep their type", () => {
+    const out = rec("d", "notes", 64769) + rec("f", "notes/a.md", 64769) + rec("d", "mnt", 2049) + rec("f", "b.md", 2049);
+    const { seen, capped } = parseWalk(out, 64769);
+    expect(capped).toBe(false);
+    expect(seen.map((s) => [s.rel, s.type])).toEqual([
+      ["notes", "d"],
+      ["notes/a.md", "f"],
+      ["mnt", "o"],
+      ["b.md", "o"],
+    ]);
+    expect(seen[1]).toMatchObject({ bytes: 12, modifiedAt: new Date(1700000000500) });
+  });
+
+  test("a record cut short or without a device is left out", () => {
+    const out = rec("f", "a.md", 7) + ["f", "b.md", "12", "1", ""].join("\0") + "\0" + "f\0c.md\0";
+    expect(parseWalk(out, 7).seen.map((s) => s.rel)).toEqual(["a.md"]);
+  });
+
+  test("stops at the entry cap", () => {
+    const out = Array.from({ length: MEMORY_FILES_MAX_ENTRIES + 1 }, (_, i) => rec("f", `${i}.md`, 7)).join("");
+    const { seen, capped } = parseWalk(out, 7);
+    expect(capped).toBe(true);
+    expect(seen).toHaveLength(MEMORY_FILES_MAX_ENTRIES);
+  });
+});
+
 describe("memory files, saves and deletes as the host", () => {
   let f: Fixture;
   let o: MemoryFilesInput;
@@ -463,6 +495,8 @@ describe("memory files, as the run user", () => {
     const calls = readFileSync(log, "utf8");
     expect(calls).toContain("61001");
     expect(calls).toMatch(/\/usr\/bin\/find -P \S+ -xdev/);
+    // Each entry's device, to tell a mount point inside the root.
+    expect(calls).toContain("%D");
     expect(calls).toContain("/usr/bin/head -c");
     expect(calls).toContain("/usr/bin/grep -r");
   });

@@ -10,7 +10,8 @@
 //   - The roots are real directories inside the data directory, never links (`realDir`).
 //   - What exists is learned from a walk that never follows a link and never leaves the root's file
 //     system, skipping dot-entries at any depth: as the run user with GNU `find -P -xdev`, or by
-//     the host with `lstat` when there is no run user (development). Only a regular file the walk
+//     the host with `lstat` when there is no run user (development). An entry on another device than
+//     its root (a mount point inside it) counts as neither file nor folder. Only a regular file the walk
 //     saw is read, and only a folder it saw is listed or searched. A link, a FIFO or a device is
 //     never read, and a folder reached through a link is never entered.
 //   - Reads go as the run user (`head`, `grep`), never as the host, so even a file swapped in after
@@ -179,9 +180,9 @@ export interface MemorySearchOptions {
 }
 
 /** One entry of a walk, relative to its root. */
-interface Seen {
+export interface Seen {
   rel: string;
-  /** f: regular file, d: folder, l: link, o: anything else. */
+  /** f: regular file, d: folder, l: link, o: anything else (a FIFO, a device, anything on another file system). */
   type: "f" | "d" | "l" | "o";
   bytes: number;
   modifiedAt: Date;
@@ -227,16 +228,49 @@ async function rootDir(core: WsCore, root: MemoryFilesRoot): Promise<string | nu
   }
 }
 
-/** Every entry under `dir`, never following a link, dot-entries skipped. `partial`: a bound stopped it. */
-async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<{ seen: Seen[]; partial: boolean }> {
-  return runAs ? await walkAs(core, dir, runAs) : await walkDirect(dir);
+/** A root's walk: its entries, whether a bound stopped it, and the root's device. */
+interface Walk {
+  seen: Seen[];
+  partial: boolean;
+  /** The root's device (`st_dev`): an entry on another one is another file system's. */
+  dev: number;
 }
 
-/** The walk as the run user: GNU `find -P -xdev`, dot-names pruned, type, path, size and time per entry. */
-async function walkAs(core: WsCore, dir: string, runAs: RunAs): Promise<{ seen: Seen[]; partial: boolean }> {
+/**
+ * Every entry under `dir`, never following a link, dot-entries skipped. `partial`: a bound stopped
+ * it. An entry on another device than the root (a mount point inside it) is type `o`, never
+ * entered: not shown, not read, written or deleted, and it keeps its folder from being deleted.
+ */
+async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<Walk> {
+  const dev = (await lstat(dir)).dev;
+  const got = runAs ? await walkAs(core, dir, dev, runAs) : await walkDirect(dir, dev);
+  return { ...got, dev };
+}
+
+/**
+ * `find -printf '%y\0%P\0%s\0%T@\0%D\0'` output as entries, at most MEMORY_FILES_MAX_ENTRIES
+ * (`capped`: there were more). An entry whose device is not `dev` is type `o`.
+ */
+export function parseWalk(stdout: string, dev: number): { seen: Seen[]; capped: boolean } {
+  const parts = stdout.split("\0");
+  const records = Math.floor((parts.length - 1) / 5);
+  const seen: Seen[] = [];
+  for (let k = 0; k < records; k++) {
+    if (seen.length >= MEMORY_FILES_MAX_ENTRIES) return { seen, capped: true };
+    const [y, rel] = [parts[5 * k]!, parts[5 * k + 1]!];
+    const [size, time, on] = [Number(parts[5 * k + 2]), Number(parts[5 * k + 3]), Number(parts[5 * k + 4])];
+    if (!rel || !Number.isFinite(size) || !Number.isFinite(time) || !/^\d+$/.test(parts[5 * k + 4]!)) continue;
+    const type = on !== dev ? "o" : y === "f" ? "f" : y === "d" ? "d" : y === "l" ? "l" : "o";
+    seen.push({ rel, type, bytes: size, modifiedAt: new Date(Math.round(time * 1000)) });
+  }
+  return { seen, capped: false };
+}
+
+/** The walk as the run user: GNU `find -P -xdev`, dot-names pruned, type, path, size, time and device per entry. */
+async function walkAs(core: WsCore, dir: string, dev: number, runAs: RunAs): Promise<{ seen: Seen[]; partial: boolean }> {
   const res = await exec(
     "/usr/bin/find",
-    ["-P", dir, "-xdev", "-mindepth", "1", "-name", ".*", "-prune", "-o", "-printf", "%y\\0%P\\0%s\\0%T@\\0"],
+    ["-P", dir, "-xdev", "-mindepth", "1", "-name", ".*", "-prune", "-o", "-printf", "%y\\0%P\\0%s\\0%T@\\0%D\\0"],
     {
       // From /: the child never starts in a folder of the host's.
       cwd: "/",
@@ -249,24 +283,14 @@ async function walkAs(core: WsCore, dir: string, runAs: RunAs): Promise<{ seen: 
   );
   // 1: some folder could not be read; what could is listed. Anything else but an overflow failed.
   if (res.code !== 0 && res.code !== 1 && !res.overflow) return { seen: [], partial: true };
-  const parts = res.stdout.split("\0");
-  const records = Math.floor((parts.length - 1) / 4);
-  const seen: Seen[] = [];
-  for (let k = 0; k < records; k++) {
-    if (seen.length >= MEMORY_FILES_MAX_ENTRIES) return { seen, partial: true };
-    const [y, rel, size, time] = [parts[4 * k]!, parts[4 * k + 1]!, Number(parts[4 * k + 2]), Number(parts[4 * k + 3])];
-    if (!rel || !Number.isFinite(size) || !Number.isFinite(time)) continue;
-    const type = y === "f" ? "f" : y === "d" ? "d" : y === "l" ? "l" : "o";
-    seen.push({ rel, type, bytes: size, modifiedAt: new Date(Math.round(time * 1000)) });
-  }
-  return { seen, partial: res.overflow || res.code === 1 };
+  const { seen, capped } = parseWalk(res.stdout, dev);
+  return { seen, partial: capped || res.overflow || res.code === 1 };
 }
 
 /** The walk by the host with `lstat`: links reported, never followed; one file system; dot-names skipped. */
-async function walkDirect(dir: string): Promise<{ seen: Seen[]; partial: boolean }> {
+async function walkDirect(dir: string, dev: number): Promise<{ seen: Seen[]; partial: boolean }> {
   const deadline = Date.now() + MEMORY_FILES_TIMEOUT_MS;
   const seen: Seen[] = [];
-  const dev = (await lstat(dir)).dev;
   const queue = [""];
   while (queue.length) {
     const rel = queue.shift()!;
@@ -282,8 +306,7 @@ async function walkDirect(dir: string): Promise<{ seen: Seen[]; partial: boolean
       // ignore: gone since the readdir
       const st = await lstat(path.join(dir, child)).catch(() => null);
       if (!st) continue;
-      const type = st.isSymbolicLink() ? "l" : st.isDirectory() ? "d" : st.isFile() ? "f" : "o";
-      if (type === "d" && st.dev !== dev) continue;
+      const type = st.dev !== dev ? "o" : st.isSymbolicLink() ? "l" : st.isDirectory() ? "d" : st.isFile() ? "f" : "o";
       seen.push({ rel: child, type, bytes: st.size, modifiedAt: st.mtime });
       if (type === "d") queue.push(child);
     }
@@ -526,14 +549,14 @@ async function resolveIn(
   root: MemoryFilesRoot,
   rel: string,
   given: string,
-): Promise<{ dir: string; seen: Seen[]; partial: boolean; at: Seen | "root" } | Refused> {
+): Promise<(Walk & { dir: string; at: Seen | "root" }) | Refused> {
   const dir = await rootDir(core, root);
   if (!dir) return refused("not_found", given);
-  const { seen, partial } = await walk(core, dir, o.runAs);
-  const at = lookup(seen, rel);
+  const w = await walk(core, dir, o.runAs);
+  const at = lookup(w.seen, rel);
   if (!at) return refused("not_found", given);
   if (at !== "root" && (at.type === "l" || at.type === "o")) return refused("not_allowed", given);
-  return { dir, seen, partial, at };
+  return { ...w, dir, at };
 }
 
 /** writeMemoryFile: see there. */
@@ -567,6 +590,8 @@ async function writeFileIn(
   // ignore: gone since the read; the rename below then makes nothing either way
   const st = await lstat(file).catch(() => null);
   if (!st?.isFile()) return refused("not_found", label);
+  // A file system mounted there since the walk is not the root's.
+  if (st.dev !== r.dev) return refused("not_allowed", label);
   const mode = st.mode & 0o777;
   const done = o.runAs ? await replaceAs(core, file, bytes, mode, o.runAs) : await replaceDirect(file, bytes, mode);
   if (!done) return refused("unwritable", label);
@@ -589,6 +614,10 @@ async function deletePathIn(core: WsCore, o: MemoryFilesInput, rawPath: string):
     const hidden = await holdsHidden(core, r, rel, target, o.runAs);
     if (hidden) return refused(hidden, label);
   }
+  // A file system mounted there since the walk: never emptied from here.
+  // ignore: gone since the walk; the remove below then answers not found
+  const st = await lstat(target).catch(() => null);
+  if (st && st.dev !== r.dev) return refused("not_allowed", label);
   const done = o.runAs ? await removeAs(core, target, kind, o.runAs) : await removeDirect(target, kind);
   if (done === "gone") return refused("not_found", label);
   if (done === "link") return refused("not_allowed", label);
@@ -599,7 +628,7 @@ async function deletePathIn(core: WsCore, o: MemoryFilesInput, rawPath: string):
 /**
  * Why the folder `target` (`rel` in the root's walk) must not be deleted whole, or null: the walk
  * stopped early (`too_many`), or something under it is not shown to the owner (`has_hidden`): a
- * link, a FIFO or device, a sensitive path, or a dot-name, which the walk skips, so a second look
+ * link, a FIFO or device, a mount point, a sensitive path, or a dot-name, which the walk skips, so a second look
  * finds those (as the run user, `find -P -xdev`, links never followed).
  */
 async function holdsHidden(
@@ -654,8 +683,8 @@ async function unseenDirect(dir: string): Promise<boolean> {
       // ignore: gone since the readdir
       const st = await lstat(path.join(at, name)).catch(() => null);
       if (!st) continue;
+      if (st.dev !== dev) return true;
       if (st.isDirectory()) {
-        if (st.dev !== dev) return true;
         queue.push(path.join(at, name));
       } else if (!st.isFile()) return true;
     }
