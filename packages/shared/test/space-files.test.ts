@@ -23,7 +23,7 @@ describe("space files contract", () => {
       truncated: false,
     };
     expect(spaceFilesTreeSchema.parse(tree)).toEqual(tree);
-    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "hey" } };
+    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "hey" }, editable: true, version: "a".repeat(64) };
     expect(spaceFilesFileSchema.parse(file)).toEqual(file);
     expect(spaceFilesPathQuery.parse({ path: "shared" }).path).toBe("shared");
     expect(spaceFilesPathQuery.safeParse({ path: "" }).success).toBe(false);
@@ -38,6 +38,8 @@ describe("space files contract", () => {
       root: { ...root, id: uuid },
       bytes: 1,
       content: { kind: "binary" },
+      editable: false,
+      version: null,
       agentId: uuid,
     });
     expect(JSON.stringify(f)).not.toContain(uuid);
