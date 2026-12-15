@@ -90,6 +90,16 @@ describe("check-notes.mjs", () => {
     expect(r.warnings).toEqual(["a.md: not listed in INDEX.md", "notes/plan.txt: not listed in INDEX.md"]);
   });
 
+  it("accepts INDEX.md lines that name paths from one level up, starting with the folder's own name", () => {
+    write("context/INDEX.md", "- `context/notes/a.md`: the a note\n- context/b.md (the b note)\n- `other/c.md`: not this folder\n");
+    write("context/notes/a.md", "Last verified: 2026-12-01\n");
+    write("context/b.md", "Last verified: 2026-12-01\n");
+    write("context/c.md", "Last verified: 2026-12-01\n");
+    const r = run(join(dir, "context"), "--json", "--today", TODAY);
+    expect(r.code).toBe(0);
+    expect((JSON.parse(r.stdout) as Report).warnings).toEqual(["c.md: not listed in INDEX.md"]);
+  });
+
   it("errors when INDEX.md is missing, and warns when it is over the 200 lines an agent is shown", () => {
     write("a.md", "Last verified: 2026-12-01\n");
     expect(report().errors).toEqual(["INDEX.md is missing"]);

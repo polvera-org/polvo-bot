@@ -45,6 +45,8 @@ One line per file, the link and what is in it, so an agent knows whether to open
 
 Group lines under a few headings when the list grows. A file the index does not list is as good as lost: no agent is shown it.
 
+Paths count from the folder itself (`billing.md`, `projects/website.md`). An index that names them from one level up, starting with the folder's own name (`context/billing.md` in `context/INDEX.md`), is read the same way by the check; links, though, still count from the note, so write those relative to it.
+
 ## Freshness
 
 - `Last verified` is the last day someone checked the note against its source, not the last day it was edited.

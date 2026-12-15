@@ -8,6 +8,8 @@
 // the lines agents are shown, a note with no "Last verified" date, one older than
 // --max-age-days, one dated in the future, a symlink (never followed, so not checked).
 // Exit 2: bad arguments. Skips archive/ at the top and names starting with a dot.
+// INDEX.md may name a file from the folder itself (`notes/a.md`) or from one level up, starting with
+// the folder's own name (`context/notes/a.md` in context/INDEX.md): both count as listed.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -107,6 +109,7 @@ function checkNotes(folder, { maxAgeDays = 90, today = new Date().toISOString().
   const errors = [];
   const warnings = [];
   const { files, symlinks } = listFiles(root);
+  const own = `${path.basename(root)}/`;
 
   const hasIndex = files.includes(INDEX);
   let indexed = new Set();
@@ -120,7 +123,7 @@ function checkNotes(folder, { maxAgeDays = 90, today = new Date().toISOString().
   }
 
   for (const rel of files) {
-    if (hasIndex && rel !== INDEX && !indexed.has(rel))
+    if (hasIndex && rel !== INDEX && !indexed.has(rel) && !indexed.has(own + rel))
       warnings.push(`${rel}: not listed in ${INDEX}`);
     if (!rel.toLowerCase().endsWith(".md")) continue;
     const text = fs.readFileSync(path.join(root, rel), "utf8");
