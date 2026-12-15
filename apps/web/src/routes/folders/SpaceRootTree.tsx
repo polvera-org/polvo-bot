@@ -1,7 +1,7 @@
 import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
-import { PlanetIcon } from "@phosphor-icons/react/dist/csr/Planet";
+import { CubeIcon } from "@phosphor-icons/react/dist/csr/Cube";
 import type { FolderEntryDto, SpaceFilesRoot, SpaceFilesTreeDto } from "@polvo/shared";
 import { Icon, TreeView, type TreeItem } from "@polvo/ui";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
@@ -46,7 +46,7 @@ function buildItems({ spaceName, open, arrived, roots, treeOf }: BuildInput): Tr
       depth: 0,
       kind: "branch",
       expanded: rootOpen,
-      icon: <Icon icon={PlanetIcon} className="space-root__glyph" />,
+      icon: <Icon icon={CubeIcon} className="space-root__glyph" />,
       detail: "This space",
       title: `${spaceName}, this space`,
     },
