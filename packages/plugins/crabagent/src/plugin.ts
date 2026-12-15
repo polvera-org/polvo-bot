@@ -43,6 +43,7 @@ import {
   CRABAGENT_DEFAULT_BACKEND,
   CRABAGENT_DEFAULT_TEMPLATE,
   CRABAGENT_HARNESS_ID,
+  CRABAGENT_MAX_TURNS_MAX,
   CRABAGENT_PROVIDER_HOSTS,
   NO_BACKEND,
   NO_RUN_USER,
@@ -125,6 +126,27 @@ const tokens = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : /^\d{4,8}$/.test(text(v) ?? "") ? Number(text(v)) : NaN;
   return Number.isInteger(n) && n >= 8000 && n <= 10_000_000 ? n : null;
 };
+
+/**
+ * The plugin's key for the most model requests crabagent makes in one turn of its own
+ * (`SANDCRAB_AGENT_MAX_TURNS`).
+ */
+export const MAX_TURNS_KEY = "maxTurns";
+/**
+ * 1000, the issue's suggestion, not the agent's own default of 100: a long task took more than
+ * 100 model requests and was cut short. Polvo's own run limits still end a run first in practice
+ * (see the README): 320 of polvo's turns, each counted once per tool call, and 2 h.
+ */
+export const MAX_TURNS_DEFAULT = 1000;
+
+/**
+ * The most model requests per turn: a whole number from 1 to what crabagent's `--max-turns`
+ * takes, or the default when the setting is empty or unusable.
+ */
+const maxTurns = (v: unknown): number => {
+  const n = typeof v === "number" ? v : text(v) && /^\d+$/.test(text(v)!) ? Number(text(v)) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= CRABAGENT_MAX_TURNS_MAX ? n : MAX_TURNS_DEFAULT;
+};
 /** A template name as Sandcrab takes one; anything else is the default. */
 const TEMPLATE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -148,6 +170,7 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
     crabd: absolute(config.crabdPath),
     templatesDir: absolute(config.templatesDir),
     contextWindow: tokens(config.contextWindow),
+    maxTurns: maxTurns(config[MAX_TURNS_KEY]),
   };
 }
 
@@ -265,6 +288,14 @@ const ADVANCED_FIELDS = [
     kind: "text",
     label: "Context window (tokens)",
     help: "The model's context window, when crabagent does not know the model: it assumes 128000 then, and compacts the conversation at 80 % of it. Empty: crabagent's own figure.",
+    advanced: true,
+  },
+  {
+    key: MAX_TURNS_KEY,
+    kind: "number",
+    label: "Most model requests per turn",
+    help: "crabagent's own cap on the model requests it makes in one turn of its work (SANDCRAB_AGENT_MAX_TURNS; its default is 100). Past it, crabagent stops and asks you to say continue. Polvo's run limits still apply on top: a run ends at 320 turns or 2 hours, whatever this says. A very high value can burn a lot of tokens in one turn.",
+    default: MAX_TURNS_DEFAULT,
     advanced: true,
   },
   {

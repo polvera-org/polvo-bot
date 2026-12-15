@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FAKE_ACP_PATH } from "@polvo/acp/testing";
-import { createTestHost } from "@polvo/kernel/testing";
+import { createTestHost, removeRunDirs, tempRunRequest } from "@polvo/kernel/testing";
 
 import {
   CRABAGENT_API_KEY_SLOT,
@@ -17,8 +17,11 @@ import {
   crabagentPlugin,
   createCrabagentPlugin,
   hostSettings,
+  MAX_TURNS_DEFAULT,
+  MAX_TURNS_KEY,
   profileOptions,
 } from "../src/plugin.js";
+import { CRABAGENT_MAX_TURNS_MAX } from "../src/profile.js";
 import { CRABAGENT_PROVIDER_MODELS } from "../src/models.js";
 import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER, capabilitiesOf } from "../src/profile.js";
 import { API_KEY } from "./support.js";
@@ -43,7 +46,15 @@ describe("settings", () => {
       crabd: null,
       templatesDir: null,
       contextWindow: null,
+      maxTurns: MAX_TURNS_DEFAULT,
     });
+  });
+
+  it("the most model requests per turn: a whole number from 1 to the agent's own limit, or the default", () => {
+    expect(profileOptions({ maxTurns: 250 }).maxTurns).toBe(250);
+    expect(profileOptions({ maxTurns: " 250 " }).maxTurns).toBe(250);
+    for (const maxTurns of [0, -1, 1.5, CRABAGENT_MAX_TURNS_MAX + 1, "many", ""])
+      expect(profileOptions({ maxTurns }).maxTurns).toBe(MAX_TURNS_DEFAULT);
   });
 
   it("a context window is a whole number of tokens, or not used", () => {
@@ -136,6 +147,15 @@ describe("the manifest", () => {
     expect(options.map((o) => o.value)).toEqual(["polvo", "libkrun", "docker"]);
     expect(options[0]!.label).toBe("Polvo's isolation (recommended)");
     for (const o of options.slice(1)) expect(o.label).toMatch(/POLVO_ISOLATION=none/);
+  });
+
+  it("the most model requests per turn is an Advanced number, 1000 by default, and its help names polvo's limits", () => {
+    const field = crabagentPlugin.manifest.settings!.fields.find((f) => f.key === MAX_TURNS_KEY)!;
+    expect(field).toMatchObject({ kind: "number", label: "Most model requests per turn", default: 1000, advanced: true });
+    expect(field.help).toMatch(/SANDCRAB_AGENT_MAX_TURNS/);
+    expect(field.help).toMatch(/Polvo's run limits still apply on top/);
+    expect(field.help).toMatch(/320 turns or 2 hours/);
+    expect(field.help).toMatch(/burn a lot of tokens in one turn/);
   });
 
   it("says crabagent's boundary is polvo's isolation, strongest under the Sandcrab one", () => {
@@ -239,6 +259,28 @@ describe("the registered harness", () => {
     } finally {
       await host.dispose();
     }
+  });
+
+  it("a saved per-turn limit reaches the harness as SANDCRAB_AGENT_MAX_TURNS; empty, the default applies", async () => {
+    const envOf = async (config: Record<string, unknown>) => {
+      // A backend of crabagent's own, so the run is not refused for having no run user here.
+      const host = await hosted({ binaryPath: FAKE_ACP_PATH, backend: "libkrun", ...config }, { [CRABAGENT_API_KEY_SLOT]: API_KEY });
+      // A proxied run: no key is lent into the env (the proxy's token is), so the prepared env
+      // can be read here without tripping the secret store's leak guard.
+      const req = tempRunRequest({ modelProxy: { url: "http://127.0.0.1:4423", token: `polvo-run-${"p".repeat(64)}` } });
+      try {
+        const prepared = await host.registry.harness(CRABAGENT_PLUGIN_ID)!.prepare(req);
+        // Only these two leave the loan: the env holds the lent key, and the guard refuses that.
+        return { maxTurns: prepared.env.SANDCRAB_AGENT_MAX_TURNS, legacy: prepared.env.CRABAGENT_MAX_TURNS };
+      } finally {
+        removeRunDirs(req);
+        await host.dispose();
+      }
+    };
+    // Saved: the owner's number, under the modern name only.
+    expect(await envOf({ maxTurns: 250 })).toEqual({ maxTurns: "250", legacy: undefined });
+    // Empty: the field's default (1000) is what the plugin passes.
+    expect(await envOf({})).toEqual({ maxTurns: String(MAX_TURNS_DEFAULT), legacy: undefined });
   });
 
   it("follows the provider: its model hosts, its models, and work without asking only off the model proxy", async () => {
