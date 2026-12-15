@@ -285,7 +285,7 @@ The upgrade to 0.5.4 cleans up after them, in every space:
 
 Two cases. With the [agent's computer](#the-agents-computer-real-git-and-gh) on, a computer run
 uses real git and gh. Every other run (computer off, an agent that asks before acting, Cursor, a
-member's message) uses the proposal tools below.
+member's message) has no pull request tool: it leaves its work to the owner's Changes sheet, below.
 
 ### The agent's computer: real git and gh
 

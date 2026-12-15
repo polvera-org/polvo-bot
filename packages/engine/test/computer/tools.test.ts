@@ -89,7 +89,7 @@ describe("the tool proxy filters by the run's tier", () => {
       },
       extensions: {
         hostTools: () => [
-          ...["github_comment"].map(hostTool),
+          ...["github_comment", "spawn"].map(hostTool),
           {
             ...hostTool("diagnostics_example"),
             input: z.object({ limit: z.number() }),
@@ -168,7 +168,7 @@ describe("the tool proxy filters by the run's tier", () => {
   it("a computer run is listed none of the hidden ones", async () => {
     const listed = await names(scopeOf({ box: true, credential: true }));
     for (const n of COMPUTER_HIDDEN_TOOLS) expect(listed).not.toContain(n);
-    expect(listed).toEqual(expect.arrayContaining(["slack_post", "wait"]));
+    expect(listed).toEqual(expect.arrayContaining(["slack_post", "spawn", "wait"]));
   });
 
   it("a computer run that calls a hidden tool by name is refused, and nothing runs", async () => {

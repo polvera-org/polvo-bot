@@ -141,7 +141,7 @@ describe("childGuide", () => {
     expect(g).not.toMatch(/do not push|do not open a pull request|ready for one/i);
   });
 
-  it("an independent child on any other run does not push: its lead proposes the pull request", () => {
+  it("an independent child on any other run does not push: its lead sets up the pull request", () => {
     for (const g of [
       childGuide({ kind: "independent", computer: false })!,
       childGuide({ kind: "independent" })!,

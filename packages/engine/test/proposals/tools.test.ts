@@ -30,7 +30,7 @@ describe("the pull request guide", () => {
     expect(guide).toContain("Changes sheet");
     expect(guide).toContain("Never run git push");
     expect(guide).toContain("never say you cannot open a pull request");
-    expect(guide).toContain("your lead merges it, or proposes it for you");
+    expect(guide).toContain("your lead merges it, or sets up its pull request");
     expect(guide.trim().split(/\s+/).length).toBeLessThan(150);
   });
 });

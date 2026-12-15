@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import type { ChildKind, ChildState } from "@polvo/db";
 
 /**
- * An independent child on a computer run (design 7.1: no proposal tools, real git and gh) sends
+ * An independent child on a computer run (design 7.1: real git and gh) sends
  * its own work out (#308). Said by its run's guide (`childGuide`), and by `taskMessage` when told.
  */
 export const CHILD_PUSHES =
@@ -26,7 +26,7 @@ export const childNoPush = (lead: string): string =>
 /**
  * The task a child gets. Its last line says how the child's work leaves its copy (#308): a stacked
  * child is merged by its lead, so its task says not to push. An independent child goes out as a
- * pull request, which its lead proposes or, on a computer run, the child pushes and opens; whether
+ * pull request, which its lead sets up or, on a computer run, the child pushes and opens; whether
  * a run is a computer run is decided by each of the child's own runs (`runs/request.ts`), so spawn
  * leaves `computer` out and the task ends neutral: its run's guide (`childGuide`) says which.
  */

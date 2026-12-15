@@ -45,8 +45,8 @@ export const WITHDRAWABLE: readonly ProposalState[] = ["proposed", "failed", "bl
 export const RETARGETABLE: readonly ProposalState[] = ["open", "proposed", "approved", "failed"];
 
 /**
- * `EngineError.detail.reason` of a refused proposal call. The agent tools (S6) turn them into tool
- * refusals with the same codes.
+ * `EngineError.detail.reason` of a refused proposal call. The owner's card and a lead's
+ * `merge_child` show them in the chat with the same codes.
  */
 export const PROPOSAL_REFUSALS = [
   /** The folder has no remote to push to. */

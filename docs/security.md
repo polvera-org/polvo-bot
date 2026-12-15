@@ -747,7 +747,7 @@ or unpushed commits.
 ### Turn it off
 
 Set `POLVO_COMPUTER=off` (or remove the line) in `polvo.env` and run `docker compose up -d`. Every
-run is a standard run again: the proposal tools come back, nothing is lent, and network follows the
+run is a standard run again: nothing is lent, and network follows the
 folder's switch. Commits the agent made are ordinary commits on the chat's branch. The two tables
 (`run_egress`, `session_work`) stay, unused. The image's `/opt/polvo/agent` is inert without the
 switch. To stop one agent only, turn its Work without asking off. To stop the token at once, revoke
@@ -1513,8 +1513,8 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
   closing keywords, credit trailers, HTML and links are defused, then secrets are redacted, so a
   token split by a zero-width character does not get through. The title is one line of at most 120
   characters, the body at most 20,000. They show as plain text in the app.
-- **Untrusted runs get no pull request tools.** Children get only the read tools; their lead
-  proposes for them.
+- **No agent gets a pull request tool.** Children push nothing; their lead merges their work, or
+  sets up the pull request the owner approves (`merge_child`).
 - **Limits.** 10 live proposals per lead chat, 50 per space.
 - **Audit rows.** `proposal.propose`, `update`, `approve`, `reject`, `withdraw`, `publish`,
   `merged`, `closed`, `blocked`, `retarget`, `stale`, and `proposal.pr_base` for every base change
@@ -1525,8 +1525,9 @@ and the card says it will happen. Channel-origin runs (Slack, Telegram) can stil
 every push still needs the owner's approval, except in a folder that opens pull requests without
 asking, where a channel-origin run that works without asking is treated like any other.
 
-A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
-`github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
+No run is offered a pull request tool any more (#647), so a computer run is not offered these
+either (nor `github_list_prs`, `github_comment`, `github_label`): it pushes and opens pull requests
+itself with git and gh, with no approval card.
 See [The agent's computer](#the-agents-computer).
 
 ### Open pull requests without asking

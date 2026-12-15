@@ -1,7 +1,7 @@
 // Pull request proposals (pr-proposals design 2.3, 2.4): "this chat's branch, at this commit,
-// should become a pull request into this base". The agent proposes (a tool, S6) or the owner (the
-// chat's button); a proposal shows on the lead chat, and nothing leaves the machine until the owner
-// approves it. Approval holds for the pinned commit only: a moved tip is re-pinned and waits for a
+// should become a pull request into this base". The owner (the chat's button) or a lead's
+// `merge_child` proposes; a proposal shows on the lead chat, and nothing leaves the machine until
+// the owner approves it. Approval holds for the pinned commit only: a moved tip is re-pinned and waits for a
 // fresh approval. A stacked child's proposal sits on its lead's (`stack.ts`) and publishes after it.
 //
 // Every change of one lead chat's proposals runs inside `locks` of that lead chat; publishing runs

@@ -14,7 +14,7 @@ const GUIDE = `## Pull requests
 You have no tool to open a pull request: none is offered to any agent run.
 - Leave your work uncommitted in your folder. The owner reviews the diff in the Changes sheet of this chat and opens the pull request from there, or keeps the changes.
 - Never run git push, never ask the owner for a token, and never say you cannot open a pull request: say the work is ready and that the owner sends it from the app.
-- If your work is a child's: your lead merges it, or proposes it for you. Say in your report that it is ready for one.`;
+- If your work is a child's: your lead merges it, or sets up its pull request for the owner to approve. Say in your report that it is ready for one.`;
 
 /** What a run that may still propose is told about pull requests. */
 export function proposalsGuide(): string {
