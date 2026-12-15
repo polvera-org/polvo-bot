@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   SKILL_FILES_MAX,
   SKILL_FILES_MAX_BYTES,
+  SKILL_FILE_PATH_MAX,
   skillInputSchema,
   skillPatchSchema,
   skillSchema,
@@ -56,12 +57,41 @@ describe("skillInputSchema files", () => {
     ["refs/ü.md", "non-ASCII letter"],
     ["SKILL.md", "top-level SKILL.md"],
     ["skill.MD", "top-level SKILL.md in another case"],
+    ["Skill.md/notes.md", "inside a folder named like SKILL.md"],
   ])("refuses the path %j (%s), naming it", (path) => {
     expect(refused(files([path])).some((m) => m.includes(JSON.stringify(path)))).toBe(true);
   });
 
   it("refuses a duplicate path, naming it", () => {
     expect(refused(files(["references/a.md", "references/a.md"]))).toEqual([expect.stringContaining('"references/a.md"')]);
+  });
+
+  it("refuses paths that differ only in case, naming the second", () => {
+    expect(refused(files(["references/A.md", "references/a.md"]))).toEqual([expect.stringContaining('"references/a.md"')]);
+    expect(refused(files(["Refs/a.md", "refs/A.md"]))).toEqual([expect.stringContaining('"refs/A.md"')]);
+  });
+
+  it("refuses a path that is also the folder of another, in either order and any case", () => {
+    expect(refused(files(["references", "references/a.md"]))).toEqual([expect.stringContaining('"references/a.md"')]);
+    expect(refused(files(["references/a.md", "references"]))).toEqual([expect.stringContaining('"references"')]);
+    expect(refused(files(["refs/deep/x.md", "REFS/Deep"]))).toEqual([expect.stringContaining('"REFS/Deep"')]);
+    expect(refused(files(["a/b", "a/b/c/d.md"]))).toEqual([expect.stringContaining('"a/b/c/d.md"')]);
+  });
+
+  it("takes sibling files and folders that only share a prefix", () => {
+    const ok = files(["ref", "refs/a.md", "refs.md", "refs-old/a.md"]);
+    expect(skillInputSchema.safeParse({ ...base, files: ok }).success).toBe(true);
+  });
+
+  it(`takes a path of ${SKILL_FILE_PATH_MAX} characters and refuses one longer, quoting it cut short`, () => {
+    const at = (n: number) => `refs/${"a".repeat(n - 8)}.md`;
+    expect(at(SKILL_FILE_PATH_MAX)).toHaveLength(SKILL_FILE_PATH_MAX);
+    expect(skillInputSchema.safeParse({ ...base, files: files([at(SKILL_FILE_PATH_MAX)]) }).success).toBe(true);
+    const long = `refs/${"b".repeat(10_000)}.md`;
+    const [message] = refused(files([long]));
+    expect(message).toContain(`longer than ${SKILL_FILE_PATH_MAX} characters`);
+    expect(message).toContain(JSON.stringify(long.slice(0, 80)));
+    expect(message!.length).toBeLessThan(200);
   });
 
   it("refuses content with NUL, naming the path", () => {

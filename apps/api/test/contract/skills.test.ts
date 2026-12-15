@@ -160,6 +160,21 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
       }
     });
 
+    it("refuses sets a run could not write: a path that is also a folder, a case-only twin, an over-long path", async () => {
+      const long = `refs/${"a".repeat(300)}.md`;
+      for (const [files, named] of [
+        [[{ path: "references", content: "x" }, { path: "references/a.md", content: "x" }], '"references/a.md"'],
+        [[{ path: "refs/A.md", content: "x" }, { path: "refs/a.md", content: "x" }], '"refs/a.md"'],
+        [[{ path: long, content: "x" }], JSON.stringify(long.slice(0, 80))],
+      ] as const) {
+        const err = await refusal(web.updateSkill(skillId, { files: [...files] }));
+        expect(err.status).toBe(400);
+        expect(issues(err).join("\n")).toContain(named);
+      }
+      const created = await refusal(web.createSkill({ name: "twin-files", description: "x", files: [{ path: "A.md", content: "x" }, { path: "a.md", content: "x" }] }));
+      expect(created.status).toBe(400);
+    });
+
     it("takes 64 files and refuses a 65th, naming it", async () => {
       const files = Array.from({ length: 65 }, (_, i) => ({ path: `refs/f${String(i).padStart(2, "0")}.md`, content: "x" }));
       const many = skill(await web.createSkill({ name: "many-files", description: "x", files: files.slice(0, 64) }));

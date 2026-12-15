@@ -23,6 +23,13 @@ export const SKILL_FILES_MAX_BYTES = 1024 * 1024;
 
 /** One file or folder name in a support file's path: the bundle loader's rule. */
 const SKILL_FILE_SEGMENT_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+/**
+ * Longest support file path, in characters. Names are ASCII (the rule above), so this also keeps
+ * every file or folder name under the 255 bytes a file system allows (ENAMETOOLONG otherwise).
+ */
+export const SKILL_FILE_PATH_MAX = 255;
+/** How much of a refused path a message quotes: an over-long one is cut, not echoed whole. */
+const QUOTED_PATH_MAX = 80;
 
 /** A UTF-16 half with no partner: not text, and no UTF-8 file can hold it. */
 const LONE_SURROGATE_RE = /\p{Cs}/u;
@@ -33,6 +40,7 @@ export const utf8Bytes = (s: string): number => utf8.encode(s).byteLength;
 
 /** Why a support file's path is refused, or null. */
 function skillFilePathProblem(path: string): string | null {
+  if (path.length > SKILL_FILE_PATH_MAX) return `is longer than ${SKILL_FILE_PATH_MAX} characters`;
   if (path.includes("\0")) return "has a NUL character";
   if (path.includes("\\")) return 'has a backslash; separate folders with "/"';
   if (path.startsWith("/")) return "must be relative to the skill's folder";
@@ -41,7 +49,9 @@ function skillFilePathProblem(path: string): string | null {
   if (segments.some((s) => s === "." || s === "..")) return 'may not use "." or ".."';
   if (!segments.every((s) => SKILL_FILE_SEGMENT_RE.test(s)))
     return 'file and folder names may only use letters, digits, ".", "-" and "_", and may not start with "." or "-"';
-  if (segments.length === 1 && path.toLowerCase() === "skill.md") return "is the skill's own SKILL.md (its body)";
+  // A folder by that name would collide with SKILL.md too, on a file system that ignores case.
+  if (segments[0]!.toLowerCase() === "skill.md")
+    return segments.length === 1 ? "is the skill's own SKILL.md (its body)" : "is inside a folder named like the skill's SKILL.md";
   return null;
 }
 
@@ -49,17 +59,26 @@ function skillFilePathProblem(path: string): string | null {
 export const skillFileSchema = z.object({ path: z.string(), content: z.string() });
 export type SkillFileInput = z.infer<typeof skillFileSchema>;
 
+/** A path as a refusal quotes it: in JSON quotes, cut short when it is very long. */
+const quotePath = (path: string): string =>
+  path.length > QUOTED_PATH_MAX ? `${JSON.stringify(path.slice(0, QUOTED_PATH_MAX))}…` : JSON.stringify(path);
+
 /**
- * A skill's whole set of support files, checked with the bundle loader's rules. A refusal names
- * the path. Kept sorted by path, the loader's order, so the same set always hashes the same.
+ * A skill's whole set of support files, checked with the bundle loader's rules plus what a run
+ * needs to write them all: no path that is also a folder of another, and no two paths that differ
+ * only in case (paths are compared lowercased, as a file system that ignores case sees them). A
+ * refusal names the path. Kept sorted by path, the loader's order, so the same set always hashes
+ * the same.
  */
 const skillFilesSchema = z
   .array(skillFileSchema)
   .superRefine((files, ctx) => {
-    const seen = new Set<string>();
+    /** Lowercased paths of the files so far, and of every folder they sit in. */
+    const seenFiles = new Set<string>();
+    const seenFolders = new Set<string>();
     let total = 0;
     for (const [i, f] of files.entries()) {
-      const name = JSON.stringify(f.path);
+      const name = quotePath(f.path);
       const refuse = (message: string, at: (string | number)[] = [i, "path"]) =>
         ctx.addIssue({ code: "custom", path: at, message: `Support file ${name} ${message}.` });
       if (i === SKILL_FILES_MAX) {
@@ -68,8 +87,15 @@ const skillFilesSchema = z
       }
       const problem = skillFilePathProblem(f.path);
       if (problem) refuse(problem);
-      else if (seen.has(f.path)) refuse("is given twice");
-      seen.add(f.path);
+      else {
+        const lower = f.path.toLowerCase();
+        const folders = lower.split("/").slice(0, -1).map((_, n, segs) => segs.slice(0, n + 1).join("/"));
+        if (seenFiles.has(lower)) refuse("is given twice (paths are compared without regard to case)");
+        else if (seenFolders.has(lower)) refuse("is also the folder of another support file");
+        else if (folders.some((d) => seenFiles.has(d))) refuse("is inside a folder that is also a support file");
+        seenFiles.add(lower);
+        for (const d of folders) seenFolders.add(d);
+      }
       if (f.content.includes("\0")) refuse("has a NUL character in its content", [i, "content"]);
       else if (LONE_SURROGATE_RE.test(f.content)) refuse("is not valid text (a lone surrogate)", [i, "content"]);
       total += utf8Bytes(f.content);
