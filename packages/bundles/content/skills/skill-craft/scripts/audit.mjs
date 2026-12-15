@@ -11,7 +11,8 @@ import { parseArgs } from "node:util";
 
 const USAGE = "Usage: node scripts/audit.mjs <skill-folder | draft.md> [--json]";
 
-// A skill row's limits (name, description, body), and the support-file limits of an install.
+// A skill row's limits (name, description, body), and its support files' limits (SKILL.md is not
+// one of them: it is the body).
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const NAME_MAX = 64;
 const DESCRIPTION_MAX = 1024;
@@ -97,10 +98,9 @@ function audit(target) {
       }
       if (!FILE_NAME_RE.test(name)) errors.push(`${rel}: names may only use letters, digits, ".", "-" and "_"`);
       if (SECRET_FILE_RE.test(name)) errors.push(`${rel}: a key or environment file never ships with a skill`);
-      if (!st.isFile()) continue;
+      if (!st.isFile() || rel === "SKILL.md") continue;
       bytes += st.size;
       if (st.size > FILE_MAX_BYTES) errors.push(`${rel}: larger than ${FILE_MAX_BYTES} bytes`);
-      if (rel === "SKILL.md") continue;
       files.push(rel);
       let text;
       try {
@@ -112,8 +112,8 @@ function audit(target) {
       if (TEXT_EXT.has(extname(name))) checkText(rel, text, errors);
       if (rel.startsWith("scripts/")) checkScript(rel, full, errors);
     }
-    if (files.length + 1 > FILES_MAX) errors.push(`more than ${FILES_MAX} files`);
-    if (bytes > FILES_MAX_BYTES) errors.push(`files add up to more than ${FILES_MAX_BYTES} bytes`);
+    if (files.length > FILES_MAX) errors.push(`more than ${FILES_MAX} support files`);
+    if (bytes > FILES_MAX_BYTES) errors.push(`support files add up to more than ${FILES_MAX_BYTES} bytes`);
     if (!existsSync(skillFile)) {
       errors.push("SKILL.md is missing");
       return { ok: false, target, name: null, files, bytes, errors, warnings, notes };
@@ -149,7 +149,9 @@ function audit(target) {
   }
   for (const p of files) if (!named.has(p)) errors.push(`ships ${p}, but SKILL.md never names it`);
   if (files.length)
-    notes.push(`a proposal carries the name, description and body only: ${files.length} support file(s) here need the owner to add them`);
+    notes.push(
+      `a proposal carries the name, description and body only: ${files.length} support file(s) here are set through the skills API or by the owner`,
+    );
 
   return { ok: errors.length === 0, target, name, files, bytes, errors, warnings, notes };
 }

@@ -201,6 +201,22 @@ describe("skill-craft: scripts/audit.mjs", () => {
       expect(errors).toMatch(want);
   });
 
+  it("counts support files only against the API's caps: 64 files and 1 MiB beside SKILL.md", () => {
+    const refs = (n: number, content: (i: number) => string) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`references/r${String(i).padStart(2, "0")}.md`, content(i)]));
+    const named = (files: Record<string, string>) => good.replace("Read `references/checklist.md` first.", Object.keys(files).map((p) => `\`${p}\``).join("\n"));
+    const sixtyFour = refs(64, () => "x\n");
+    const at64 = audit(folder("at-cap", named(sixtyFour).replace("name: tidy-notes", "name: at-cap"), sixtyFour), "--json").json();
+    expect(at64.errors).toEqual([]);
+    const sixtyFive = refs(65, () => "x\n");
+    const over = audit(folder("over-cap", named(sixtyFive).replace("name: tidy-notes", "name: over-cap"), sixtyFive), "--json").json();
+    expect((over.errors as string[]).join("\n")).toMatch(/more than 64 support files/);
+    // Four files of 256 KiB are exactly 1 MiB of support files; SKILL.md is not part of that total.
+    const full = refs(4, () => "a".repeat(256 * 1024));
+    const mib = audit(folder("full-mib", named(full).replace("name: tidy-notes", "name: full-mib"), full), "--json").json();
+    expect(mib).toMatchObject({ errors: [], bytes: 1024 * 1024 });
+  });
+
   it("warns on a long body and on a missing When unsure section", () => {
     const long = good.replace("## When unsure", "## Later") + "line\n".repeat(160);
     const out = audit(folder("long-one", long.replace("name: tidy-notes", "name: long-one"), { "references/checklist.md": "x\n" }), "--json").json();

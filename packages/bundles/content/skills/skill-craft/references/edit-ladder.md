@@ -31,6 +31,6 @@ Run the audit script. For a discipline rule, run the pressure test. Read the ski
 ## Trimming a long skill
 
 1. List each section and the mistake it prevents. A section with no mistake goes.
-2. Move depth (long checklists, examples, rubrics) to a reference file, with a "read this when" line in the body. Only Market skills and skills the owner adds files to can have references; a proposed skill keeps what it needs in its body, shorter.
+2. Move depth (long checklists, examples, rubrics) to a reference file, with a "read this when" line in the body. Any skill can have references, but a proposal cannot add them: they are set through the skills API or by the owner. A proposed skill keeps what it needs in its body, shorter, and the reason says which files would help.
 3. Merge rules that say the same thing in different words.
 4. Keep the description to triggers. A description that summarises the body makes agents skip reading the body.

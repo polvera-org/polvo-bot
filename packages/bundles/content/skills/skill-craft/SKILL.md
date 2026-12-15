@@ -1,6 +1,6 @@
 ---
 key: core/skill-craft
-version: 1
+version: 2
 name: Write and fix a skill
 summary: Writes, trims and audits skills, and turns a repeated mistake into a lasting fix.
 pitch: When an agent keeps getting the same thing wrong, this finds the one place the rule belongs, drafts the smallest fix, checks it, and proposes it to you.
@@ -15,10 +15,10 @@ A skill teaches an agent one job. A good one prevents a real mistake with the fe
 
 ## What a skill is here
 
-- A skill is saved in the space, not in a folder: a **name** (lowercase letters, digits and hyphens), a **description** that starts "Use this when" and says when to use it, and a **body** (the SKILL.md text). Agents see the description every turn and read the body when it fits. Skills from the Market can also carry support files (`references/`, `scripts/`) that each run writes beside the body.
+- A skill is saved in the space, not in a folder: a **name** (lowercase letters, digits and hyphens), a **description** that starts "Use this when" and says when to use it, and a **body** (the SKILL.md text). Agents see the description every turn and read the body when it fits. Any skill can also carry support files (`references/`, `scripts/`) that each run writes beside the body.
 - An agent has a skill when it is attached to it.
 - **You change a skill by proposing it, never by writing files.** `read_skill` reads one you may change (those attached to you; a lead may read any). `propose_skill_change` sends the change: name the skill and give only what changes, plus a reason; with no skill named it proposes a new one, attached to you unless you set `attachToSelf` to false. Nothing is saved until the owner approves the diff. `list_change_proposals` shows what is open; `withdraw_change_proposal` takes yours back.
-- **A proposal carries the name, description and body only.** Support files are left as they are. A skill you propose must stand on its own in its body. If it truly needs a script or a long reference, say so in the reason: the owner adds files.
+- **A proposal carries the name, description and body only.** Support files are left as they are: they are set through the skills API or by the owner, never by a proposal. A skill you propose must stand on its own in its body. If it truly needs a script or a long reference, say so in the reason, so the owner can add the files.
 - A rule that belongs in your own instructions goes through `get_my_prompt` and `propose_prompt_change`. You can only propose for yourself; for another agent, tell the owner the exact line to change and why.
 
 ## Rules
@@ -37,8 +37,8 @@ A skill teaches an agent one job. A good one prevents a real mistake with the fe
 | --- | --- | --- |
 | Description | When to use it, as triggers. Never a summary of the body. | One line, under about 260 characters |
 | Body | The job: rules, steps, the result's shape, a "When unsure" section | Under 150 lines |
-| `references/` (Market skills) | Depth: rubrics, checklists, examples, each with a "read this when" line in the body | As needed |
-| `scripts/` (Market skills) | Mechanical work, run with its interpreter, with `--help` | As needed |
+| `references/` (support file, not by proposal) | Depth: rubrics, checklists, examples, each with a "read this when" line in the body | As needed |
+| `scripts/` (support file, not by proposal) | Mechanical work, run with its interpreter, with `--help` | As needed |
 
 ## Steps
 
