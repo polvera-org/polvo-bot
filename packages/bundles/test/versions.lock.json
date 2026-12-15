@@ -12,8 +12,8 @@
     "hash": "70a695f068eb28fe68d2254382b15b6c74924cad1b24eec4ee3d4b462fc5a388"
   },
   "core/comms-craft": {
-    "version": 1,
-    "hash": "348874940400507a2ba5d72621763f0c0cb500fc9188a70cc01135936b83ab87"
+    "version": 2,
+    "hash": "43a131df4b776d18badcae60858afe6d8fb7458aa24a16bb26d1d59a957bbc9f"
   },
   "core/define-done": {
     "version": 2,
@@ -28,8 +28,8 @@
     "hash": "717dcfc548ac929fe9874d7a8e83ec4b1a2f71fd5f6ce9780af00260a21f2fc0"
   },
   "core/house-voice": {
-    "version": 3,
-    "hash": "38dfd7c3f6133c3e42af97c0cf8575fb246ca1ce29fe09e891eef9ef9bfd8160"
+    "version": 4,
+    "hash": "f486677b679efd1ed83bab51d2c032f7db2cc3e9f7fcb97d26bef0c3f3393f56"
   },
   "core/juno": {
     "version": 6,
@@ -100,8 +100,8 @@
     "hash": "221a9c1580dda5b21b23360be0029fe2a8cdea52aaf447f1239cb4de7ab31a0c"
   },
   "core/update-the-docs": {
-    "version": 2,
-    "hash": "f52b887048e6033a53b2a1c11566b244a181af89b521084b46a28d96b2231605"
+    "version": 3,
+    "hash": "cb3deb76a83276c107dc9c138e3d3fd5fd52abfd60a70a7ab07a320e2503cbea"
   },
   "core/weekly-memory-tidy": {
     "version": 3,
