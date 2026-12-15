@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { GITHUB_ADDRESS_PROBLEM, GITHUB_ADDRESS_WITH_LOGIN } from "@polvo/shared";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { foldersOf } from "../src/modules/agents/agents.routes.js";
@@ -57,14 +58,30 @@ describe("foldersOf", () => {
   });
 });
 
-describe("githubHttpsUrl", async () => {
-  const { githubHttpsUrl } = await import("../src/modules/settings/folders.js");
-  it("turns GitHub's SSH address into the HTTPS one, and leaves others alone", () => {
-    expect(githubHttpsUrl("git@github.com:polvera-org/polvo-bot.git")).toBe("https://github.com/polvera-org/polvo-bot.git");
-    expect(githubHttpsUrl("git@github.com:polvera-org/polvo-bot")).toBe("https://github.com/polvera-org/polvo-bot.git");
-    expect(githubHttpsUrl("ssh://git@github.com/acme/app.git")).toBe("https://github.com/acme/app.git");
-    expect(githubHttpsUrl(" https://github.com/acme/app.git ")).toBe("https://github.com/acme/app.git");
-    expect(githubHttpsUrl("git@gitlab.com:acme/app.git")).toBe("git@gitlab.com:acme/app.git");
+describe("cloneAddress", async () => {
+  const { cloneAddress } = await import("../src/modules/settings/folders.js");
+  it("clones a GitHub repository over HTTPS, whichever way its address was pasted (#627)", () => {
+    for (const pasted of [
+      "https://github.com/polvera-org/polvo-bot",
+      "https://github.com/polvera-org/polvo-bot/",
+      " https://github.com/polvera-org/polvo-bot.git ",
+      "git@github.com:polvera-org/polvo-bot.git",
+      "git@github.com:polvera-org/polvo-bot",
+      "ssh://git@github.com/polvera-org/polvo-bot.git",
+    ])
+      expect(cloneAddress(pasted)).toEqual({ url: "https://github.com/polvera-org/polvo-bot.git" });
+  });
+
+  it("leaves other hosts' addresses to git, as written", () => {
+    expect(cloneAddress("git@gitlab.com:acme/app.git")).toEqual({ url: "git@gitlab.com:acme/app.git" });
+    expect(cloneAddress(" http://127.0.0.1:9/acme/app.git ")).toEqual({ url: "http://127.0.0.1:9/acme/app.git" });
+  });
+
+  it("refuses a github.com address that names no repository, and one with a login in it", () => {
+    expect(cloneAddress("https://github.com/acme")).toEqual({ problem: GITHUB_ADDRESS_PROBLEM });
+    expect(cloneAddress("https://github.com/acme/app/tree/main")).toEqual({ problem: GITHUB_ADDRESS_PROBLEM });
+    expect(cloneAddress("git@github.com:acme/../app.git")).toEqual({ problem: GITHUB_ADDRESS_PROBLEM });
+    expect(cloneAddress("https://me:ghp_x@github.com/acme/app")).toEqual({ problem: GITHUB_ADDRESS_WITH_LOGIN });
   });
 });
 
