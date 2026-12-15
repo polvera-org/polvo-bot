@@ -113,7 +113,7 @@ describe.skipIf(!reachable)("team contract (web client against the composed serv
     expect(del.details).toEqual({ reason: "in_use", path: [ids.Ada, ids.Bea] });
     const rep = await refusal(web.replaceEdges([line("Bea", "Cy")]));
     expect(rep.status).toBe(409);
-    const child = await until(async () => m.fake!.runs.find((r) => r.instructions.includes("You are Bea, working for")), "the child's run", 20_000);
+    const child = await until(() => Promise.resolve(m.fake!.runs.find((r) => r.instructions.includes("You are Bea, working for"))), "the child's run", 20_000);
     await m.c.post(`/api/runs/${child.runId}/cancel`, {});
     await finished(m.c, child.runId);
     await until(async () => !edges(await web.listEdges()).some((e) => e.inUse), "the line free again", 20_000);
