@@ -390,7 +390,8 @@ It is an engine extension (`packages/engine/src/orchestration/`), registered thr
 `engine.extend` in `apps/api/src/compose.ts`; the API reaches it through `OrchestrationService`. Pull request
 proposals come with it: `createOrchestration` builds them and registers them through
 `engine.extend` as the `proposals` extension, whose `pullRequests` port the owner's "Open a pull
-request" card reads. The API reads them as `orchestration.proposals`.
+request" card reads. The API reads them as `orchestration.proposals`. Their chat stack and web
+client are gone (#649): they show only as review queue entries.
 
 - **Who leads.** An agent with `can_lead`, in its own chat (depth 0, not a child chat). Only the
   owner sets `can_lead`; setup sets it for the main agent, and so does "Make main agent".

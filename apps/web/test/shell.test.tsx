@@ -257,21 +257,13 @@ describe("shell: the chat list", () => {
     setActiveSpaceId(SPACE.polvera);
     // Everything but Lesson Writer's question is answered: the queue holds one entry.
     const headers = { "x-space-id": SPACE.polvera, "content-type": "application/json" };
-    // A rejected proposal hands its child back to the queue: a second pass answers that too.
+    // A rejected merge hands its child back to the queue: a second pass answers that too.
     for (let pass = 0; pass < 2; pass++) {
       const queue = (await (await server.fetch("/api/review", { headers })).json()) as {
         entries: { kind: string; sourceId: string; actions: string[]; from: { label: string } }[];
       };
       for (const e of queue.entries) {
         if (e.from.label === "Lesson Writer") continue;
-        // An approval names the commit and text the owner saw.
-        const seen =
-          e.kind === "proposal"
-            ? ((await (await server.fetch(`/api/proposals/${e.sourceId}`, { headers })).json()) as {
-                tipSha: string;
-                textVersion: string;
-              })
-            : null;
         const [to, body] =
           e.kind === "approval"
             ? [`/approvals/${e.sourceId}/decision`, { decision: "deny" }]
@@ -279,19 +271,7 @@ describe("shell: the chat list", () => {
               ? [`/review/${e.sourceId}/decision`, { decision: "reject" }]
               : e.kind === "pr_tick"
                 ? [`/review/${e.sourceId}/decision`, { decision: "done" }]
-                : e.kind === "proposal"
-                  ? [
-                      `/proposals/${e.sourceId}/decision`,
-                      // An open pull request's new commits are sent; anything else is rejected.
-                      e.actions.includes("reject")
-                        ? { decision: "reject" }
-                        : {
-                            decision: "approve",
-                            tipSha: seen?.tipSha,
-                            textVersion: seen?.textVersion,
-                          },
-                    ]
-                  : [null, null];
+                : [null, null];
         if (to)
           await server.fetch(`/api${to}`, { method: "POST", headers, body: JSON.stringify(body) });
       }

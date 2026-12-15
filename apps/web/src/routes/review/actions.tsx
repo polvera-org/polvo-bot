@@ -6,17 +6,15 @@ import {
   Textarea,
   useToast,
 } from "@polvo/ui";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import {
   ApiError,
   approvalAnsweredOf,
   errorMessage,
   useDecideApproval,
-  useDecideProposal,
   useDecideReview,
   useInvalidateSpace,
-  useProposal,
   type QueueEntry,
 } from "../../api";
 import {
@@ -26,8 +24,7 @@ import {
   useReviewGithubPullAgain,
 } from "../../api/github";
 import { UNKNOWN_AGENT, useAgentLook } from "../../lib/agents";
-import { mergeOutcomeWords, proposalOutcomeWords, refusalWords } from "../../lib/children";
-import { ProposalCard } from "../chat/ProposalStack";
+import { mergeOutcomeWords, refusalWords } from "../../lib/children";
 
 /*
  * The buttons of a queue entry. The queue only reads: each decision goes to the route of the
@@ -45,8 +42,7 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
     case "pr_tick":
       return <ReviewActions entry={entry} onDecided={onDecided} />;
     case "change":
-    case "proposal":
-      // Its card brings its own buttons: `ChangeProposalEntry`, `ProposalEntry`.
+      // Its card brings its own buttons: `ChangeProposalEntry`.
       return null;
     case "github":
       // A question is answered here; anything else that waits can be dismissed, and a stopped
@@ -55,70 +51,6 @@ export function Actions({ entry, onDecided }: { entry: QueueEntry; onDecided?: (
         return <GithubAnswer entry={entry} onDecided={onDecided} />;
       return <GithubActions entry={entry} onDecided={onDecided} />;
   }
-}
-
-/**
- * A pull request proposal: the same card as in its lead's chat, with the same buttons
- * (`POST /api/proposals/:id/decision`, edit, propose on the base). `fallback` (the entry's facts)
- * shows until the proposal is read.
- */
-export function ProposalEntry({
-  entry,
-  onDecided,
-  fallback,
-}: {
-  entry: QueueEntry;
-  onDecided?: () => void;
-  fallback: ReactNode;
-}) {
-  const read = useProposal(entry.sourceId);
-  const proposal = read.data;
-  const lower = useProposal(proposal?.parentId ?? null).data;
-  if (!proposal)
-    return (
-      <>
-        {fallback}
-        {/* The card could not be read: the entry still has its way out (#224). */}
-        {read.isError && entry.actions.includes("reject") ? (
-          <RejectUnread entry={entry} onDecided={onDecided} />
-        ) : null}
-      </>
-    );
-  return <ProposalCard proposal={proposal} lower={lower ?? null} inQueue onDecided={onDecided} />;
-}
-
-/** Reject, for a proposal whose card could not be read (`POST /api/proposals/:id/decision`). */
-function RejectUnread({ entry, onDecided }: { entry: QueueEntry; onDecided?: () => void }) {
-  const decide = useDecideProposal();
-  const invalidate = useInvalidateSpace();
-  const { toast } = useToast();
-  return (
-    <div className="review-item__actions">
-      <Button
-        variant="danger"
-        loading={decide.isPending}
-        onClick={() =>
-          decide.mutate(
-            { id: entry.sourceId, decision: "reject" },
-            {
-              onSuccess: (res) => {
-                toast(proposalOutcomeWords(res.outcome));
-                onDecided?.();
-              },
-              onError: (err) =>
-                toast({
-                  title: errorMessage(err, "Couldn't reject it. Try again."),
-                  variant: "danger",
-                }),
-              onSettled: () => invalidate("review"),
-            },
-          )
-        }
-      >
-        Reject
-      </Button>
-    </div>
-  );
 }
 
 /** Allow / Not now, as the approval card in a chat (`POST /api/approvals/:id/decision`). */
