@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getSpaceRoots } from "../src/api/spaceFiles";
 import { SPACE } from "../src/mock/fixtures/ids";
-import { FORMER_HANDLE } from "../src/mock/fixtures/spaceFiles";
 import { spaceFileUrl } from "../src/routes/folders/spaceUrls";
 import { renderApp } from "./helpers";
 
@@ -81,11 +80,9 @@ describe("space file screen", () => {
     expect(document.body.textContent).not.toContain(`${a.handle}/`);
   });
 
-  it("a former agent's file shows 'Former agent', never the hashed handle", async () => {
-    open(`${FORMER_HANDLE}/MEMORY.md`);
-    expect(await screen.findByRole("heading", { name: "Memory" })).toBeTruthy();
-    expect(crumbs()).toContain("Former agent");
-    expect(document.body.textContent).not.toContain(FORMER_HANDLE);
+  it("a leftover memory folder no live agent owns answers as gone", async () => {
+    open("former-3a9f0c52b7e1/MEMORY.md");
+    expect(await screen.findByText("This folder isn't here any more.")).toBeTruthy();
   });
 
   it("an unknown handle: this folder isn't here any more", async () => {

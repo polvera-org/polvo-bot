@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiError } from "../src/api/client";
 import { createQueryClient } from "../src/api/queryClient";
 import {
+  deleteSpacePath,
   getSpaceFile,
   getSpaceRoots,
   getSpaceTree,
+  saveSpaceFile,
   useSpaceFile,
   useSpaceRoots,
   useSpaceTree,
@@ -46,21 +48,15 @@ const refusal = async (p: Promise<unknown>) => {
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 describe("roots", () => {
-  it("lists shared first, agents by name with their names, a former agent last", async () => {
+  it("lists shared first, then live agents by name with their names, nothing else", async () => {
     const { roots } = await getSpaceRoots();
     expect(roots[0]).toMatchObject({ handle: "shared", kind: "shared", label: "Shared knowledge" });
     const agents = roots.filter((r) => r.kind === "agent");
     expect(agents.map((r) => r.label)).toEqual([...agents.map((r) => r.label)].sort());
     expect(agents.length).toBeGreaterThan(0);
     for (const a of agents) expect(a.avatarSeed).toBeTruthy();
-    expect(roots.at(-1)).toMatchObject({ kind: "former", label: "Former agent" });
-    expect(roots.at(-1)?.handle).toMatch(/^former-[0-9a-f]{12}$/);
-  });
-
-  it("another space has no former agent", async () => {
-    setActiveSpaceId(SPACE.mavu);
-    const { roots } = await getSpaceRoots();
-    expect(roots.some((r) => r.kind === "former")).toBe(false);
+    expect(roots.slice(1).every((r) => r.kind === "agent")).toBe(true);
+    expect(roots.some((r) => r.handle.startsWith("former-"))).toBe(false);
   });
 
   it("the hook answers", async () => {
@@ -91,11 +87,19 @@ describe("tree and file", () => {
     expect(body).toContain("| Topic | Where |");
   });
 
-  it("the former agent has a folder and the binary-looking file says binary", async () => {
-    const { roots } = await getSpaceRoots();
-    const former = roots.find((r) => r.kind === "former")!;
-    expect((await getSpaceTree(former.handle)).entries[0]?.name).toBe("MEMORY.md");
-    expect((await getSpaceFile("shared/notes/scan.pdf")).content).toEqual({ kind: "binary" });
+  it("the binary-looking file says binary and is not editable", async () => {
+    const file = await getSpaceFile("shared/notes/scan.pdf");
+    expect(file.content).toEqual({ kind: "binary" });
+    expect(file).toMatchObject({ editable: false, version: null });
+  });
+
+  it("a text file is editable with its sha256; a redacted one is not", async () => {
+    const file = await getSpaceFile("shared/notes/glossary.md");
+    expect(file.editable).toBe(true);
+    expect(file.version).toMatch(/^[0-9a-f]{64}$/);
+    const masked = await getSpaceFile("shared/notes/accounts.md");
+    expect(masked).toMatchObject({ editable: false, version: null });
+    expect(masked.content.kind).toBe("text");
   });
 
   it("the hook is lazy until enabled", async () => {
@@ -111,6 +115,52 @@ describe("tree and file", () => {
   it("the file hook reads one file", async () => {
     const { result } = renderHook(() => useSpaceFile("shared/INDEX.md"), { wrapper });
     await waitFor(() => expect(result.current.data?.bytes).toBeGreaterThan(0));
+  });
+});
+
+describe("save and delete", () => {
+  it("a save with the version it started from writes and answers the new version", async () => {
+    const before = await getSpaceFile("shared/notes/glossary.md");
+    const after = await saveSpaceFile({
+      path: before.path,
+      text: "# Glossary\n\nNew words.\n",
+      version: before.version!,
+    });
+    expect(after.content).toEqual({ kind: "text", text: "# Glossary\n\nNew words.\n" });
+    expect(after.version).not.toBe(before.version);
+    expect((await getSpaceFile(before.path)).version).toBe(after.version);
+  });
+
+  it("a save from an old version is a 409 conflict and writes nothing", async () => {
+    const before = await getSpaceFile("shared/INDEX.md");
+    await saveSpaceFile({ path: before.path, text: "agent wrote this", version: before.version! });
+    const e = await refusal(
+      saveSpaceFile({ path: before.path, text: "mine", version: before.version! }),
+    );
+    expect([e.status, e.code]).toEqual([409, "conflict"]);
+    expect((await getSpaceFile(before.path)).content).toEqual({
+      kind: "text",
+      text: "agent wrote this",
+    });
+  });
+
+  it("a redacted file refuses a save", async () => {
+    const e = await refusal(
+      saveSpaceFile({ path: "shared/notes/accounts.md", text: "x", version: "0".repeat(64) }),
+    );
+    expect(e.status).toBe(409);
+  });
+
+  it("deletes a file, then a folder and everything in it; a root is refused", async () => {
+    expect(await deleteSpacePath("shared/INDEX.md")).toEqual({
+      path: "shared/INDEX.md",
+      kind: "file",
+    });
+    expect((await refusal(getSpaceFile("shared/INDEX.md"))).status).toBe(404);
+    expect(await deleteSpacePath("shared/notes")).toEqual({ path: "shared/notes", kind: "folder" });
+    expect((await refusal(getSpaceTree("shared/notes"))).status).toBe(404);
+    expect((await refusal(deleteSpacePath("shared"))).status).toBe(400);
+    expect((await refusal(deleteSpacePath("shared/nope.md"))).status).toBe(404);
   });
 });
 
