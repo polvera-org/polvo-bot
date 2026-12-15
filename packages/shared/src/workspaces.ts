@@ -16,6 +16,72 @@ export const workspaceSource = z.discriminatedUnion("kind", [
 ]);
 export type WorkspaceSource = z.infer<typeof workspaceSource>;
 
+/** A GitHub repository named by a pasted address (#627), and the HTTPS address polvo clones. */
+export interface GithubAddress {
+  owner: string;
+  repo: string;
+  /** `owner/repo`, as GitHub lists it. */
+  fullName: string;
+  /** Always `https://github.com/owner/repo.git`: polvo holds no SSH key, and a public repo needs no login. */
+  cloneUrl: string;
+}
+
+export const GITHUB_ADDRESS_PROBLEM =
+  "That isn't a GitHub repository address. Paste one like https://github.com/owner/repo.";
+export const GITHUB_ADDRESS_WITH_LOGIN =
+  "Leave the login out of the address: polvo signs in with your GitHub connection.";
+
+// A GitHub login (1-39 letters, digits and single hyphens, no hyphen first) and a repository name.
+const GITHUB_OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const GITHUB_REPO = /^[A-Za-z0-9._-]{1,100}$/;
+// Names github.com as the host: `https://…`, `ssh://…`, `git@github.com:…` or a bare `github.com/…`.
+const NAMES_GITHUB = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(?:www\.)?github\.com(?=$|[:/?#])/i;
+
+/**
+ * A pasted GitHub repository address as the repository and its HTTPS clone address. Reads
+ * `https://github.com/o/r` (also `http`, `www.`, no scheme, `.git`, a trailing `/`),
+ * `git@github.com:o/r(.git)` and `ssh://git@github.com/o/r(.git)`. An address on github.com that
+ * names no repository (a page of it, a login in it, odd characters) is `{ problem }`, in the
+ * owner's words. Null: not a github.com address, left to git as written.
+ */
+export function readGithubAddress(raw: string): GithubAddress | { problem: string } | null {
+  const u = raw.trim();
+  if (!NAMES_GITHUB.test(u)) return null;
+  const refused = { problem: GITHUB_ADDRESS_PROBLEM };
+  let path: string;
+  const scp = /^([^@/:\s]+)@github\.com:(.*)$/i.exec(u);
+  if (scp) {
+    if (scp[1] !== "git") return refused;
+    path = scp[2]!;
+  } else {
+    const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(u)?.[1]?.toLowerCase();
+    let parsed: URL;
+    try {
+      parsed = new URL(scheme ? u : `https://${u}`);
+    } catch {
+      // ignore: not a URL at all
+      return refused;
+    }
+    if (scheme === "ssh") {
+      if (parsed.username !== "git" || parsed.password || !["", "22"].includes(parsed.port)) return refused;
+    } else {
+      if (scheme && scheme !== "https" && scheme !== "http") return refused;
+      if (parsed.username || parsed.password) return { problem: GITHUB_ADDRESS_WITH_LOGIN };
+      if (parsed.port) return refused;
+    }
+    if (parsed.search || parsed.hash || /[?#]/.test(u)) return refused;
+    path = parsed.pathname.replace(/^\//, "");
+    // The URL parser folds `..` away: the address must say exactly what it names.
+    if (!u.toLowerCase().endsWith(path.toLowerCase())) return refused;
+  }
+  const m = /^([^/]+)\/([^/]+)$/.exec(path.replace(/\/$/, ""));
+  if (!m) return refused;
+  const owner = m[1]!;
+  const repo = m[2]!.replace(/\.git$/i, "");
+  if (!GITHUB_OWNER.test(owner) || !GITHUB_REPO.test(repo) || repo === "." || repo === "..") return refused;
+  return { owner, repo, fullName: `${owner}/${repo}`, cloneUrl: `https://github.com/${owner}/${repo}.git` };
+}
+
 export const workspaceSchema = z.object({
   id: z.uuid(),
   name: z.string(),
