@@ -7,6 +7,7 @@ DELETE /api/market/:id private space -
 DELETE /api/plugins/github/connection private space -
 DELETE /api/push/subscriptions/:id private no-space -
 DELETE /api/skills/:id private space -
+DELETE /api/space-files/file private space -
 DELETE /api/spaces/:id private no-space -
 DELETE /api/team/edges/:id private space -
 DELETE /api/threads/:id private space -
@@ -212,4 +213,5 @@ POST /api/workspaces private space -
 POST /api/workspaces/:id/check private space -
 PUT /api/calls/:id/screen private space -
 PUT /api/me/nav-prefs private space -
+PUT /api/space-files/file private space -
 PUT /api/team/edges private space -
