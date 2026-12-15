@@ -176,6 +176,7 @@ export function agentRoutes(app: ZApp, ctx: RouteContext): void {
           ...(b.characterStyle !== undefined ? { characterStyle: b.characterStyle } : {}),
           ...(b.characterLook !== undefined ? { characterLook: b.characterLook } : {}),
           ...(b.voiceId !== undefined ? { voiceId: b.voiceId } : {}),
+          ...(b.compactAtPct !== undefined ? { compactAtPct: b.compactAtPct } : {}),
         };
         if (Object.keys(patch).length) await tx.updateAgent(g.agent.id, patch);
         // One history for the owner's edits and approved proposals: the prompt before is kept.

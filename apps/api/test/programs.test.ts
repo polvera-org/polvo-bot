@@ -2,6 +2,8 @@
 // most once per `RECHECK_FAILED_MS`. A passing check stands.
 import { describe, expect, it } from "vitest";
 
+import { agentProgramOption } from "@polvo/shared";
+
 import { RECHECK_FAILED_MS, programOptions, recheckDue } from "../src/modules/agents/programs.js";
 
 describe("recheckDue", () => {
@@ -46,5 +48,32 @@ describe("programOptions", () => {
     const [claude] = await programOptions(deps as never, space as never);
     expect(checks).toBe(1);
     expect(claude).toMatchObject({ id: "claude", enabled: true, ready: true, reason: null });
+  });
+
+  it("carries each model's window and compaction target, and leaves out one the wire cannot carry (#644)", async () => {
+    const models = [
+      { id: "long", name: "Long", tier: "balanced", contextWindowTokens: 4_000_000, compactAtPct: 40 },
+      { id: "plain", name: "Plain", tier: "fast" },
+      { id: "odd", name: "Odd", tier: "fast", contextWindowTokens: 1.5, compactAtPct: 0 },
+      { id: "over", name: "Over", tier: "fast", compactAtPct: 101 },
+    ];
+    const harness = { id: "crabagent", name: "crabagent", capabilities: {}, models: () => Promise.resolve(models) };
+    const deps = {
+      log: { debug: () => undefined },
+      kernel: {
+        manifests: () => [{ id: "crabagent", name: "crabagent", provides: ["harness"] }],
+        status: () => [{ pluginId: "crabagent", enabled: true, health: { status: "ok", message: "" } }],
+        registry: () => ({ harnesses: () => [{ pluginId: "crabagent", value: harness }] }),
+        health: () => Promise.resolve({ status: "ok", message: "" }),
+        failures: { report: () => undefined },
+      },
+    };
+    const [program] = await programOptions(deps as never, { id: "models-space", schemaName: "space_y" } as never);
+    expect(agentProgramOption.parse(program).models).toStrictEqual([
+      { id: "long", name: "Long", contextWindowTokens: 4_000_000, compactAtPct: 40 },
+      { id: "plain", name: "Plain" },
+      { id: "odd", name: "Odd" },
+      { id: "over", name: "Over" },
+    ]);
   });
 });

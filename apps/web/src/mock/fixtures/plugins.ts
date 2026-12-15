@@ -607,7 +607,21 @@ export const pluginManifests: PluginManifest[] = [
           key: "contextWindow",
           kind: "text",
           label: "Context window (tokens)",
-          help: "The model's context window, when crabagent does not know the model: it assumes 128000 then, and compacts the conversation at 80 % of it. Empty: crabagent's own figure.",
+          help: "The context window of a model that has none of its own in the list or under Model context. Without one crabagent assumes 128000 tokens for a model it does not know. Empty: crabagent's own figure.",
+          advanced: true,
+        },
+        {
+          key: "compactAt",
+          kind: "number",
+          label: "Compact at (% of the context window)",
+          help: "When crabagent compacts the conversation on its own: this share of the model's context window, after the 20000 tokens it keeps for the answer. A whole number from 1 to 100; 100 waits until the conversation no longer fits. The default of every model without its own under Model context; an agent's own setting wins over both. Empty: crabagent's own 40 %.",
+          advanced: true,
+        },
+        {
+          key: "modelContext",
+          kind: "text",
+          label: "Model context",
+          help: "Per model, separated by `;`: `model = window / target%`, either part alone, e.g. `subq-savant-1.4 = 4000000 / 40%; my-model = 25%`. The window is the model's true context window in tokens; the target says when crabagent compacts, as Compact at does.",
           advanced: true,
         },
         {

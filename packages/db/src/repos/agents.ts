@@ -53,6 +53,8 @@ export interface Agent {
   characterLook: CharacterLook | null;
   /** Voice id for calls. Null: the voice plugin's default. */
   voiceId: string | null;
+  /** Compaction target, a whole percent of the model's context window (1 to 100). Null: the model's default. */
+  compactAtPct: number | null;
   sourcePlugin: string | null;
   sourceKey: string | null;
   sourceVersion: string | null;
@@ -84,6 +86,7 @@ export interface AgentCreate {
   characterStyle?: string | null;
   characterLook?: CharacterLook | null;
   voiceId?: string | null;
+  compactAtPct?: number | null;
   sourcePlugin?: string | null;
   sourceKey?: string | null;
   sourceVersion?: string | null;
@@ -127,6 +130,7 @@ export const toAgent = (r: Raw, d: Dialect): Agent => ({
   characterStyle: strN(r.character_style),
   characterLook: look.dec(r.character_look, d),
   voiceId: strN(r.voice_id),
+  compactAtPct: numN(r.compact_at_pct),
   sourcePlugin: strN(r.source_plugin),
   sourceKey: strN(r.source_key),
   sourceVersion: strN(r.source_version),
@@ -159,6 +163,7 @@ function agentColumns(db: Db, a: AgentPatch): Raw {
     character_style: a.characterStyle,
     character_look: a.characterLook === undefined ? undefined : look.enc(a.characterLook, db.kind),
     voice_id: a.voiceId,
+    compact_at_pct: a.compactAtPct,
     source_plugin: a.sourcePlugin,
     source_key: a.sourceKey,
     source_version: a.sourceVersion,

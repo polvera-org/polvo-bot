@@ -99,7 +99,7 @@ export function EditorForm({ agent }: { agent?: Agent }) {
 
   // The draft, if there is one for this same agent as it is now.
   const [start] = useState(() => {
-    const d = readDraft(key, base.canReadDiagnostics);
+    const d = readDraft(key, base.canReadDiagnostics, base.compactAt);
     const usable = d && (!agent || d.baseUpdatedAt === agent.updatedAt) && !sameForm(d.form, base);
     return usable
       ? { form: d.form, restored: true, skillsSeen: d.skillsSeen }

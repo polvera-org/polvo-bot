@@ -22,7 +22,7 @@ import {
   profileOptions,
 } from "../src/plugin.js";
 import { CRABAGENT_MAX_TURNS_MAX } from "../src/profile.js";
-import { CRABAGENT_PROVIDER_MODELS } from "../src/models.js";
+import { CRABAGENT_DEFAULT_COMPACT_AT, CRABAGENT_PROVIDER_MODELS } from "../src/models.js";
 import { NO_BACKEND, NO_RUN_USER, UNROUTABLE_PROVIDER, capabilitiesOf } from "../src/profile.js";
 import { API_KEY } from "./support.js";
 
@@ -41,13 +41,29 @@ describe("settings", () => {
       baseUrl: null,
       backend: "polvo",
       template: "ts-dev",
-      models: CRABAGENT_PROVIDER_MODELS.openrouter,
+      models: CRABAGENT_PROVIDER_MODELS.openrouter.map((m) => ({ ...m, compactAtPct: CRABAGENT_DEFAULT_COMPACT_AT })),
       sandcrabHome: null,
       crabd: null,
       templatesDir: null,
       contextWindow: null,
+      compactAt: null,
       maxTurns: MAX_TURNS_DEFAULT,
     });
+  });
+
+  it("the plugin's compaction target is a whole percent from 1 to 100, or not used; it is every model's default", () => {
+    expect(profileOptions({ compactAt: 55 }).compactAt).toBe(55);
+    expect(profileOptions({ compactAt: " 100 " }).compactAt).toBe(100);
+    for (const compactAt of [0, 101, 40.5, "", "half"]) expect(profileOptions({ compactAt }).compactAt).toBeNull();
+    expect(profileOptions({ compactAt: 55 }).models.map((m) => m.compactAtPct)).toEqual([55, 55]);
+  });
+
+  it("the model context lines give a model its window and target, for the chosen provider's models", () => {
+    const o = profileOptions({ provider: "subq", modelContext: "subq-savant-latest = 2000000 / 35%", compactAt: 60 });
+    expect(o.models.map((m) => [m.id, m.contextWindowTokens, m.compactAtPct])).toEqual([
+      ["subq-savant-1.4", 4_000_000, 60],
+      ["subq-savant-latest", 2_000_000, 35],
+    ]);
   });
 
   it("the most model requests per turn: a whole number from 1 to the agent's own limit, or the default", () => {
@@ -387,6 +403,20 @@ describe("health", () => {
       expect(health.message).toContain(` ${DOCKER_BACKEND_NOTE} `);
       expect(health.message).toContain('Model prices: "gpt-6-luna = 0.1" is not "model = input / output" in USD per million tokens.');
       expect(health.message).toContain('Model prices: "other" is not one of the models, so its price is not used.');
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("says which model context lines it could not use (#644)", async () => {
+    const host = await hosted(
+      { binaryPath: FAKE_ACP_PATH, backend: "docker", provider: "subq", modelContext: "subq-savant-1.4 = 0%\nother = 40%" },
+      { [CRABAGENT_API_KEY_SLOT]: API_KEY },
+    );
+    try {
+      const health = await host.kernel.health(host.space.id, CRABAGENT_PLUGIN_ID);
+      expect(health.message).toContain('Model context: "subq-savant-1.4 = 0%" is not "model = window / target%"');
+      expect(health.message).toContain('Model context: "other" is not one of the models, so its line is not used.');
     } finally {
       await host.dispose();
     }

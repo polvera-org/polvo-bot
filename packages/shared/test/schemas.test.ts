@@ -58,6 +58,15 @@ describe("agents", () => {
     expect(() => agentPatchSchema.parse({})).toThrow();
   });
 
+  it("a compaction target is a whole percent from 1 to 100, or null for the model's default (#644)", () => {
+    expect(agentInputSchema.parse({ name: "Scout" }).compactAtPct).toBeNull();
+    expect(agentInputSchema.parse({ name: "Scout", compactAtPct: 40 }).compactAtPct).toBe(40);
+    expect(agentPatchSchema.parse({ compactAtPct: 1 })).toEqual({ compactAtPct: 1 });
+    expect(agentPatchSchema.parse({ compactAtPct: 100 })).toEqual({ compactAtPct: 100 });
+    expect(agentPatchSchema.parse({ compactAtPct: null })).toEqual({ compactAtPct: null });
+    for (const bad of [0, 101, 40.5, -1, "40"]) expect(() => agentPatchSchema.parse({ compactAtPct: bad }), String(bad)).toThrow();
+  });
+
   it("normalises an avatar seed, so Polvo and polvo are one agent", () => {
     expect(normalizeAvatarSeed("  Polvo ")).toBe("polvo");
     expect(normalizeAvatarSeed("Finance Bot!")).toBe("finance-bot");
