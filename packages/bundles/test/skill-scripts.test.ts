@@ -95,13 +95,20 @@ describe("financial-analysis: scripts/calc.mjs", () => {
     expect(calc("npv", "--rate", "0.1", "--flows", "-1000,100").json()).toMatchObject({ payback_period: null, discounted_payback_period: null });
   });
 
-  it("npv: no payback when the first flow is not an outlay, and the output says why", () => {
-    for (const flows of ["500,500,500", "0,100"]) {
+  it("npv: no payback when the running total never goes below zero, and the output says why", () => {
+    for (const flows of ["500,500,500", "0,100", "500,-100,50"]) {
       const out = calc("npv", "--rate", "0.1", "--flows", flows).json();
       expect(out, flows).toMatchObject({ payback_period: null, discounted_payback_period: null });
-      expect(out.payback_note, flows).toMatch(/first flow is not an outlay/);
+      expect(out.payback_note, flows).toMatch(/never goes below zero/);
     }
     expect(calc("npv", "--rate", "0.1", "--flows", "-1000,500,500,500").json()).not.toHaveProperty("payback_note");
+  });
+
+  it("npv: payback counts from an outlay that comes after the first period", () => {
+    const out = calc("npv", "--rate", "0", "--flows", "0,-1000,600,600").json();
+    expect(out).toMatchObject({ payback_period: 3, discounted_payback_period: 3 });
+    expect(out).not.toHaveProperty("payback_note");
+    expect(calc("npv", "--rate", "0", "--flows", "500,-1000,600").json()).toMatchObject({ payback_period: 2 });
   });
 
   it("takes a negative value written without a leading zero (--rate -.5)", () => {

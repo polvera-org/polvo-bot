@@ -120,15 +120,20 @@ function npv(v) {
   const flows = v.flows.split(",").map((s) => (s.trim() === "" ? NaN : Number(s)));
   if (flows.some((n) => !Number.isFinite(n))) throw new InputError("--flows must be numbers separated by commas");
   const pvs = flows.map((cf, t) => cf / (1 + rate) ** t);
-  // First period at which the running total turns non-negative after starting below zero. With no
-  // outlay first there is nothing to pay back.
-  const outlay = flows[0] < 0;
-  const payback = (series) => {
-    if (!outlay) return null;
+  // First period at which the running total is back at zero or above after having gone below zero.
+  // A running total that never goes below zero has nothing to pay back.
+  const dips = (series) => {
     let sum = 0;
+    return series.some((x) => (sum += x) < 0);
+  };
+  const outlay = dips(flows);
+  const payback = (series) => {
+    let sum = 0;
+    let below = false;
     for (let t = 0; t < series.length; t += 1) {
       sum += series[t];
-      if (t > 0 && sum >= 0) return t;
+      if (sum < 0) below = true;
+      else if (below) return t;
     }
     return null;
   };
@@ -137,7 +142,7 @@ function npv(v) {
     present_values: pvs.map((x) => round(x)), npv: round(pvs.reduce((a, b) => a + b, 0)),
     undiscounted_sum: round(flows.reduce((a, b) => a + b, 0)),
     payback_period: payback(flows), discounted_payback_period: payback(pvs),
-    ...(outlay ? {} : { payback_note: "the first flow is not an outlay (not negative): there is nothing to pay back" }),
+    ...(outlay ? {} : { payback_note: "the running total of flows never goes below zero: there is nothing to pay back" }),
   };
 }
 

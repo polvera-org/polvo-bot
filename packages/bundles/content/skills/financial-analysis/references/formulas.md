@@ -23,7 +23,7 @@ The formulas `scripts/calc.mjs` uses, so you can explain a number and spot a wro
 | Token cost per user | in ÷ 1M × input rate + cached ÷ 1M × cached rate + out ÷ 1M × output rate | `token-cost` |
 | Budget | Σ quantity × unit cost; × 12 for a year; ÷ users for per user | `budget` |
 | NPV | Σ flow_t ÷ (1 + rate)^t, t from 0 (flow_0 is usually the outlay, negative) | `npv` |
-| Payback period | first period where the running total of flows reaches zero; the discounted one uses present values. None when the first flow is not an outlay | `npv` |
+| Payback period | first period where the running total of flows is back at zero or above after going below zero; the discounted one uses present values. None when the running total never goes below zero | `npv` |
 | Break-even volume | fixed cost ÷ (price − variable cost) | `scenarios` |
 
 Rules of thumb, not laws: a subscription business often aims for lifetime value at least 3 times acquisition cost and payback within 12 months. Say "rule of thumb" when you use one.
