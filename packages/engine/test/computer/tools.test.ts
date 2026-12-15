@@ -115,8 +115,9 @@ describe("the tool proxy filters by the run's tier", () => {
     await proxy.close();
   });
 
-  function scopeOf(computer: RunScope["computer"]): string {
+  function scopeOf(computer: RunScope["computer"], checkoutPath: string | null = null): string {
     const scope = {
+      checkoutPath,
       space: { id: "space-a", schemaName: "space_a" },
       runId: `run-${Math.random()}`,
       grants: { tools: [], credentials: [] },
@@ -181,6 +182,23 @@ describe("the tool proxy filters by the run's tier", () => {
         reason: "unavailable",
       });
     }
+    expect(invoked).toEqual([]);
+  });
+
+  // #650: a run with no checkout has nothing of its own to push; its refusal names only gh.
+  it("the refusal names git push only to a run in a repository", async () => {
+    const said = async (checkoutPath: string | null) => {
+      const token = scopeOf({ box: true, credential: true }, checkoutPath);
+      const r = (await rpc(token, "tools/call", { name: "github_comment", arguments: {} })).result as {
+        content: { text: string }[];
+      };
+      return (JSON.parse(r.content[0]!.text) as { message: string }).message;
+    };
+    const repo = await said("/work/checkout");
+    expect(repo).toContain("git push, gh pr create");
+    const scratch = await said(null);
+    expect(scratch).toContain("Use gh in your shell instead: gh pr list, gh pr comment");
+    expect(scratch).not.toMatch(/\bgit\b|git push|gh pr create/);
     expect(invoked).toEqual([]);
   });
 

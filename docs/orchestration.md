@@ -34,7 +34,13 @@ step `core.prompt_agent` with `thread: "agent"` (or `thread: "chat"`, a chat wit
 owner picked) is different: its run lands in the agent's own chat, so a lead woken that way leads exactly as when the owner writes there (the Work loop and
 Morning brief routines rely on it; [packages/bundles](../packages/bundles/README.md)). A lead's run
 also gets a guide to leading children appended to its instructions
-(`packages/engine/src/orchestration/guide.ts`). One of its lines: when a routine wakes the lead to
+(`packages/engine/src/orchestration/guide.ts`). The guide is a function of the run's capabilities
+(`RunCapabilities`: `computer`, real git and gh; `repository`, a git checkout). Each line about
+branches, merges, pushing, pull requests, git or gh appears only for a run that has the capability
+it needs. A lead in Scratch gets no stacked children, merges, syncs, review queue or pull requests.
+A lead without a computer is never told to push. The run's own instructions follow the same model
+(`packages/engine/src/runs/instructions.ts`). A computer run in a scratch folder is told nothing
+about a checkout, its branch or pushing, and its context has no pull request line. One of its lines: when a routine wakes the lead to
 start new work, it keeps to the limits the routine's prompt states (the hours, the children a day,
 what may wait on the owner) and starts no more than they allow. The routine itself decides
 whether to wake the lead, with its read steps and branches
@@ -80,8 +86,9 @@ A lead that is working in Scratch (no folder), or that passes `folder: "none"` t
 scratch folder of its own, for research, writing and anything that does not change a repository.
 Its report is the result.
 
-- A lead with no folder of its own can only spawn scratch children. `base` is refused for one
-  (`needs_repository`): there is no branch to start from.
+- A lead with no folder of its own spawns scratch children by default. It gets an independent
+  child only by naming one of its agent's folders in `folder`. `base` and `pr` are refused for a
+  scratch child (`needs_repository`): there is no branch to start from.
 - `merge_child`, `sync_child`, `run_checks` on it and the owner's merge button refuse with
   `no_folder`.
 - When its run succeeds the child is `done`, not `reported`. A `done` child still counts as open,
@@ -108,9 +115,9 @@ that says what to do next; the codes are listed in
 | `spawn` | `agent`, `task`, optional `context`, `title`, `base` (`lead` or `branch`), `folder` (a folder, or `"none"`) | Checks the team line, the limit of live children, the folder and the budget; commits the lead's work (stacked); makes the chat and its copy; sends the task. Does not wait for the child | `{ child, chat, agent, title, kind, branch, state: "queued" }` |
 | `children` | none | The open children and the ten most recently closed | Per child: `state`, `closed`, `branch`, `files`, `lines`, `behind` (commits of the lead's or base branch it lacks), `checks`, `checksStale`, `cost`, `pr`, `note` |
 | `message_child` | `child`, `text` | Writes to the child. A working child reads it after its current run | `{ state, queued }` |
-| `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: its work is committed to its branch, the copy is removed, the chat archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
+| `stop_child` | `child`, optional `discard` | Removes the child's waiting messages and stops its run. With `discard: true` it also closes the child: a child with a folder has its work committed to its branch and its copy removed; a scratch child's scratch folder is removed. The chat is archived. A run that has not ended within 15 seconds of the stop is not discarded (`child_busy`) | `{ state, closed }` |
 | `sync_child` | `child` | Stacked only. Commits both sides and merges the lead's branch into the child's copy. Conflicts are written into the child's files with markers (state `conflicts`); then tell the child to fix them | `{ state, conflicts, behind }` |
-| `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: asks the owner to approve its pull request | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
+| `merge_child` | `child`, optional `route` (`local` or `review`), `conflicts` (`child` or `here`) | Stacked: commits both sides, measures the change, then merges, sends it to the review queue, or reports conflicts. Independent: refuses with `independent` and leaves the work on the child's branch; it is never merged into the lead's. No folder: refuses with `no_folder` | `{ state, message, files, lines, checks, reasons?, conflicts?, here?, sha? }` |
 | `run_checks` | optional `child` | Runs the folder's check command in the lead's copy, or in a child's copy, with the lead run's environment. The lead's guide has it run once in its copy after the last merge and the lead's own edits, and on a child only when it is independent, once, when it reports | `{ result, sha, dirty, detail, tail }` |
 | `propose_hire` | `name`, `job`, `instructions`, `harness`, `model`, `skills`, `perRunLimitUsd`, `weeklyLimitUsd`, `gap`, optional `title`, `supersedesId` | Drafts a new agent for the owner's review queue; nothing is created until they approve, and the agent starts with autonomy off, no lead rights, logins or folders. Leads only, from their own chat; at most 3 open hire proposals per space. Answer a sent-back proposal with `supersedesId` | The proposal |
 
@@ -513,8 +520,10 @@ with real git in its own copy, so the host takes those commits instead of undoin
   the branch no longer starts from the chat's base, the commits are over 64 MB packed, or the
   copy's `.git` borrows objects from outside it.
 
-A computer lead's guide says merged children go out in its own pull request, which it pushes and
-opens with git and gh. No lead's guide promises what an independent child does: the lead cannot know
+A computer lead in a repository is told to push its branch and open its own pull request with git
+and gh. Its merged children go out in that pull request. A lead in a repository without a computer
+is told not to push: the owner opens the pull request from the app. A lead in Scratch is told
+neither. No lead's guide promises what an independent child does: the lead cannot know
 its child's run, so it is told the child opens its own pull request if its run can, and otherwise
 leaves its work on its branch for the owner. What a child is told about that follows its own run, not its lead's: each of a child's runs decides its computer for itself (its
 agent's "Work without asking", the egress proxy, a restart), and an open child's run gets a short

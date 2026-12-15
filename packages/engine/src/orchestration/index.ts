@@ -14,6 +14,7 @@ import { EngineError } from "../core/errors.js";
 import { Tasks } from "../core/util.js";
 import { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 import type { EngineExtension } from "../extension/index.js";
+import { capabilitiesOf } from "../runs/capabilities.js";
 import { childGuide, leadGuide } from "./guide.js";
 import { linkChildPull, listenMerge, mergeApproved, ownerMerge } from "./merge.js";
 import type { MergeOutcome } from "./merge.js";
@@ -126,14 +127,15 @@ export function createOrchestration(
       };
     },
     async guide(scope) {
-      const computer = scope.computer?.box === true;
-      // An open child's run (#308): asked again once the run's computer is decided, so the line
-      // follows the child's own run, never its lead's run when it was spawned.
+      // What the run can do (#650): every line about branches, pull requests, git or gh follows it.
+      // Asked again once the run's computer is decided, so an open child's line (#308) follows
+      // the child's own run, never its lead's run when it was spawned.
+      const can = capabilitiesOf(scope);
       if (scope.threadId) {
         const child = await getChildByThread(scope.space, scope.threadId);
-        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, computer, pr: child.prNumber });
+        if (child) return isClosed(child) ? null : childGuide({ kind: child.kind as ChildKind, pr: child.prNumber }, can);
       }
-      return (await leadOf(scope)) ? leadGuide({ computer }) : null;
+      return (await leadOf(scope)) ? leadGuide(can) : null;
     },
     // Its lead's agent was deleted, so nobody can stop or merge these children any more: the
     // owner's delete drops them, as `stop_child` with `discard` does (the work stays on each
@@ -172,7 +174,8 @@ export function createOrchestration(
           space,
           stopped,
           o.discard
-            ? `The owner stopped ${stopped.title} and dropped it. Its work is on its branch.`
+            ? // A child with no folder has no branch (#650): nothing of its work is left.
+              `The owner stopped ${stopped.title} and dropped it.${stopped.kind === "scratch" ? "" : " Its work is on its branch."}`
             : `The owner stopped ${stopped.title}.`,
         );
         return stopped;
@@ -214,3 +217,5 @@ export type { MessageChildInput, SpawnInput, StopChildInput } from "./tools.js";
 export { batchKey } from "./reports.js";
 export { helperKeeps, intersectGrants, ownGrants } from "./grants.js";
 export { childGuide, leadGuide } from "./guide.js";
+export { capabilitiesOf } from "../runs/capabilities.js";
+export type { RunCapabilities } from "../runs/capabilities.js";
