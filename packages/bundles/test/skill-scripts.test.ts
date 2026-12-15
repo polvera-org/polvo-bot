@@ -1,9 +1,11 @@
 // The scripts bundled skills ship: plain Node, no dependencies, run the way SKILL.md says
 // (`node scripts/<name>.mjs ...`). Each is run here as a child process, exactly as an agent would.
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { catalog } from "../src/index.js";
 
@@ -104,5 +106,89 @@ describe("financial-analysis: scripts/calc.mjs", () => {
     expect(calc("scenarios", "--price", "10", "--cogs", "1", "--users", "10", "--low", "1.2").code).toBe(1);
     expect(calc("nonsense").code).toBe(2);
     expect(calc("runway", "--cash", "1", "--burn", "1", "--bogus", "1").code).toBe(2);
+  });
+});
+
+describe("skill-craft: scripts/audit.mjs", () => {
+  const audit = (...args: string[]) => run("skill-craft", "audit.mjs", args);
+  const tmp = mkdtempSync(join(tmpdir(), "skill-audit-"));
+  afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+  const good = [
+    "---",
+    "name: tidy-notes",
+    "description: Use this when the owner asks to tidy their notes.",
+    "---",
+    "",
+    "# Tidy notes",
+    "",
+    "Read `references/checklist.md` first.",
+    "",
+    "## When unsure",
+    "",
+    "Ask the owner.",
+    "",
+  ].join("\n");
+
+  function folder(name: string, skill: string, files: Record<string, string> = {}) {
+    const dir = join(tmp, name);
+    mkdirSync(join(dir, "references"), { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), skill);
+    for (const [p, c] of Object.entries(files)) writeFileSync(join(dir, p), c);
+    return dir;
+  }
+
+  it("prints usage on --help, and exits 2 with no target", () => {
+    expect(audit("--help").out).toMatch(/node scripts\/audit\.mjs/);
+    expect(audit().code).toBe(2);
+  });
+
+  it("passes a clean folder, and says a proposal carries the body only", () => {
+    const r = audit(folder("tidy-notes", good, { "references/checklist.md": "- one\n" }), "--json");
+    expect(r.code).toBe(0);
+    const out = r.json();
+    expect(out).toMatchObject({ ok: true, name: "tidy-notes", errors: [] });
+    expect(out.notes).toEqual([expect.stringMatching(/proposal carries the name, description and body only/)]);
+  });
+
+  it("passes a single draft file", () => {
+    const file = join(tmp, "draft.md");
+    writeFileSync(file, good.replace("Read `references/checklist.md` first.", "Read the notes first."));
+    expect(audit(file).code).toBe(0);
+  });
+
+  it("fails on the rules a skill row and a portable folder must keep", () => {
+    const bad = [
+      "---",
+      "name: Tidy_Notes",
+      "description: Tidies notes.",
+      "---",
+      "",
+      "Read `references/missing.md`, then run ./scripts/x.mjs and open /Users/someone/notes or ../shared/a.md.",
+      "token: ghp_" + "a".repeat(36),
+      "",
+    ].join("\n");
+    const dir = folder("bad-skill", bad, { "references/unused.md": "x\n" });
+    symlinkSync(join(dir, "references", "unused.md"), join(dir, "references", "link.md"));
+    const r = audit(dir, "--json");
+    expect(r.code).toBe(1);
+    const errors = (r.json().errors as string[]).join("\n");
+    for (const want of [/name .*lowercase/, /must start "Use this when"/, /names references\/missing\.md/, /ships references\/unused\.md/,
+      /without an interpreter/, /machine path/, /outside the skill/, /secret/, /symlink/])
+      expect(errors).toMatch(want);
+  });
+
+  it("warns on a long body and on a missing When unsure section", () => {
+    const long = good.replace("## When unsure", "## Later") + "line\n".repeat(160);
+    const out = audit(folder("long-one", long.replace("name: tidy-notes", "name: long-one"), { "references/checklist.md": "x\n" }), "--json").json();
+    expect(out.ok).toBe(true);
+    expect((out.warnings as string[]).join("\n")).toMatch(/lines.*150[\s\S]*When unsure/);
+  });
+
+  it("checks the bundled skills themselves: each passes its own audit", () => {
+    for (const s of catalog.bundle.skills) {
+      const r = audit(join(skillsRoot, s.key.slice("core/".length)), "--json");
+      expect(r.json().errors, s.key).toEqual([]);
+    }
   });
 });

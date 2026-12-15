@@ -44,8 +44,8 @@
     "hash": "823a2387d43e9f0148d09ed9318f5cc40534920835b9f7935de35f083f9af7d8"
   },
   "core/lead": {
-    "version": 14,
-    "hash": "79dc709e493c28752098bb25b4234b812ed06ed3610f30ace82a8c91510cccbd"
+    "version": 15,
+    "hash": "91f0440c13d2cd9f665b996dce36fff7b9bbd40cd1a04f02dfbc9e663ea9a5bf"
   },
   "core/live-qa": {
     "version": 2,
@@ -86,6 +86,10 @@
   "core/scout": {
     "version": 5,
     "hash": "1597c41f4af2ff38fd407e1f6fcf7e6cd437b2ce0ba719a4aae387cd42653433"
+  },
+  "core/skill-craft": {
+    "version": 1,
+    "hash": "ac235486877eac97bf465ddf2f2a32b5f5d8d69e0591c710809a506a2f431d6a"
   },
   "core/sweep": {
     "version": 2,

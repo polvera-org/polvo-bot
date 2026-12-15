@@ -20,7 +20,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(8);
-    expect(bundle.skills.length).toBe(17);
+    expect(bundle.skills.length).toBe(18);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -153,7 +153,7 @@ describe("skills", () => {
 
   it("give the roster's agents their working methods", () => {
     const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
-    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up"]));
+    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up", "core/skill-craft"]));
     expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
@@ -173,6 +173,22 @@ describe("skills", () => {
     const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
     expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
     expect(plan.body).toMatch(/\*\*Pause first\*\* if [^\n]*pushes, merges or deploys/);
+  });
+
+  it("a skill changes only by a proposal the owner approves, with its body standing alone", () => {
+    const s = bundle.skills.find((x) => x.key === "core/skill-craft")!.body;
+    expect(s).toMatch(/`propose_skill_change`/);
+    expect(s).toMatch(/You change a skill by proposing it, never by writing files/);
+    expect(s).toMatch(/A proposal carries the name, description and body only/);
+    expect(s).toMatch(/`propose_prompt_change`/);
+  });
+
+  it("money figures come from the bundled script, in low, base and high, with tagged inputs", () => {
+    const s = bundle.skills.find((x) => x.key === "core/financial-analysis")!.body;
+    expect(s).toMatch(/No arithmetic in your head/);
+    expect(s).toMatch(/low, base and high/);
+    for (const tag of ["Verified", "Assumption", "Unknown"]) expect(s).toContain(`**${tag}:**`);
+    expect(s).toMatch(/Currency and period on every table/);
   });
 
   it("a catch-up points to places in the app, never to a file path (the main agent never sends the owner to one)", () => {
