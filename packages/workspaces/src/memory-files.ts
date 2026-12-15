@@ -216,7 +216,7 @@ function parsePath(
 }
 
 /** Whether a walked entry may be shown: no dot-name anywhere (the walk skips them too), not sensitive. */
-const shown = (core: WsCore, rel: string) =>
+export const shown = (core: WsCore, rel: string) =>
   !rel.split("/").some((p) => p.startsWith(".")) && !core.isHidden(rel);
 
 /** The root's real directory, or null when it does not exist yet. A link or a folder outside the data directory throws. */
@@ -230,7 +230,7 @@ async function rootDir(core: WsCore, root: MemoryFilesRoot): Promise<string | nu
 }
 
 /** What one walk found, and why it may have missed some. */
-interface Found {
+export interface Found {
   seen: Seen[];
   /** A bound stopped it: the entry cap, the output cap or the time limit. */
   capped: boolean;
@@ -239,7 +239,7 @@ interface Found {
 }
 
 /** A root's walk: its entries, whether it missed some (`partial`) and why, and the root's device. */
-interface Walk extends Found {
+export interface Walk extends Found {
   partial: boolean;
   /** The root's device (`st_dev`): an entry on another one is another file system's. */
   dev: number;
@@ -250,7 +250,7 @@ interface Walk extends Found {
  * it. An entry on another device than the root (a mount point inside it) is type `o`, never
  * entered: not shown, not read, written or deleted, and it keeps its folder from being deleted.
  */
-async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<Walk> {
+export async function walk(core: WsCore, dir: string, runAs: RunAs | null): Promise<Walk> {
   const dev = (await lstat(dir)).dev;
   const got = runAs ? await walkAs(core, dir, dev, runAs) : await walkDirect(dir, dev);
   return { ...got, partial: got.capped || got.unreadable, dev };
@@ -531,7 +531,7 @@ async function removeDirect(target: string, kind: "file" | "folder"): Promise<bo
   }
 }
 
-const isBinary = (buf: Buffer) => buf.subarray(0, BINARY_SNIFF_BYTES).includes(0);
+export const isBinary = (buf: Buffer) => buf.subarray(0, BINARY_SNIFF_BYTES).includes(0);
 
 /**
  * Why a whole file's bytes may not be replaced by an edit of its text, or null: not valid UTF-8

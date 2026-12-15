@@ -107,6 +107,11 @@ export interface ListMemoryInput {
   order?: "path" | "newest";
   /** With "newest": the file listed first, such as `MEMORY.md`. */
   first?: string;
+  /**
+   * Files set aside (such as the daily log, `memoryLogDate`): never in `files` and not counted in
+   * `totalFiles` or `totalBytes`, but returned in `aside`, by path.
+   */
+  aside?: (path: string) => boolean;
 }
 
 export interface MemoryFolderFile {
@@ -119,9 +124,11 @@ export interface MemoryFolderFile {
 export interface MemoryFolder {
   /** Regular files only, in the input's `order`; links and anything else are left out, unfollowed. */
   files: MemoryFolderFile[];
-  /** Over every regular file seen, listed or not. */
+  /** Over every regular file seen, listed or not, but those set aside. */
   totalFiles: number;
   totalBytes: number;
+  /** With `ListMemoryInput.aside`: every file it matched, by path. Absent without it. */
+  aside?: MemoryFolderFile[];
   /** Not every file is listed, or the walk stopped early (then the totals are partial). */
   truncated: boolean;
   /**
@@ -393,7 +400,10 @@ export async function listMemory(h: HistoryDeps, o: ListMemoryInput): Promise<Me
   const found = o.runAs ? await findAs(h.core, dir, o.runAs) : await walk(dir);
   const byPath = (a: MemoryFolderFile, b: MemoryFolderFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const first = o.first;
-  found.files.sort(
+  const isAside = o.aside;
+  const aside = isAside ? found.files.filter((f) => isAside(f.path)).sort(byPath) : null;
+  const kept = isAside ? found.files.filter((f) => !isAside(f.path)) : found.files;
+  kept.sort(
     o.order === "newest"
       ? (a, b) =>
           Number(b.path === first) - Number(a.path === first) ||
@@ -402,11 +412,12 @@ export async function listMemory(h: HistoryDeps, o: ListMemoryInput): Promise<Me
       : byPath,
   );
   return {
-    files: found.files.slice(0, max),
-    totalFiles: found.files.length,
-    totalBytes: found.files.reduce((n, f) => n + f.bytes, 0),
-    truncated: found.partial || found.files.length > max,
+    files: kept.slice(0, max),
+    totalFiles: kept.length,
+    totalBytes: kept.reduce((n, f) => n + f.bytes, 0),
+    truncated: found.partial || kept.length > max,
     partial: found.partial,
+    ...(aside ? { aside } : {}),
   };
 }
 
