@@ -95,6 +95,7 @@ describe("memory files, as the host", () => {
       ok: true,
       path: "memory/notes/trip.md",
       text: "Porto in May.\nThe train leaves at 9:10.\n",
+      raw: Buffer.from("Porto in May.\nThe train leaves at 9:10.\n"),
       truncated: false,
       bytes: 40,
       version: createHash("sha256").update("Porto in May.\nThe train leaves at 9:10.\n").digest("hex"),

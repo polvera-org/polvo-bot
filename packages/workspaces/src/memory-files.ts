@@ -141,12 +141,14 @@ export type MemoryFileHead =
   /**
    * `text`: the file's first bytes, at most MEMORY_FILE_MAX_BYTES; `truncated`: it goes on.
    * `version`: sha256 hex of the bytes read when a save may replace them (the whole file, its text
-   * exactly its bytes), else null, and `readOnly` says why.
+   * exactly its bytes), else null, and `readOnly` says why. `raw`: the bytes as read, at most
+   * MEMORY_FILE_MAX_BYTES and one (for a caller that needs them, not the text decoded from them).
    */
   | {
       ok: true;
       path: string;
       text: string;
+      raw: Buffer;
       truncated: boolean;
       bytes: number;
       version: string | null;
@@ -872,6 +874,7 @@ export function createMemoryFiles(core: WsCore) {
         ok: true,
         path: label,
         text: textOf(head, truncated),
+        raw: buf,
         truncated,
         bytes: Math.max(r.at.bytes, buf.length),
         version: readOnly ? null : sha256Hex(buf),

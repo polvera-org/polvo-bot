@@ -54,6 +54,20 @@ describe("memoryIndexCut", () => {
     });
   });
 
+  test("one line longer than the byte cap, no newline: no whole line loads", () => {
+    const b = buf("x".repeat(MEMORY_INDEX_MAX_BYTES + 10));
+    expect(memoryIndexCut(b, b.length)).toEqual({
+      loadedLines: 0,
+      loadedBytes: MEMORY_INDEX_MAX_BYTES,
+      by: "bytes",
+      totalLines: 1,
+      totalBytes: MEMORY_INDEX_MAX_BYTES + 10,
+    });
+    // The same with a newline after it: still none.
+    const c = buf(`${"x".repeat(MEMORY_INDEX_MAX_BYTES + 10)}\nmore\n`);
+    expect(memoryIndexCut(c, c.length)).toMatchObject({ loadedLines: 0, by: "bytes", totalLines: 2 });
+  });
+
   test("its own caps", () => {
     const b = buf(lines(5));
     expect(memoryIndexCut(b, b.length, 3)).toMatchObject({

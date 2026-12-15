@@ -178,7 +178,7 @@ export async function readMemoryIndex(
 
 /** Where `readMemoryIndex` cuts a file that goes on past what loads (`memoryIndexCut`). */
 export interface MemoryIndexCut {
-  /** Whole lines that load. */
+  /** Whole lines that load: 0 when the first line is longer than the byte cap. */
   loadedLines: number;
   loadedBytes: number;
   /** Which cap cut it: the line cap, or the byte cap (cut back to a whole line). */
@@ -202,7 +202,9 @@ export function memoryIndexCut(
   const complete = head.length >= totalBytes;
   const cut = cutAt(head, complete, maxLines, maxBytes);
   if (complete && cut === head.length) return null;
-  const loadedLines = countLines(head.subarray(0, cut));
+  // Whole lines only: one line longer than `maxBytes` loads cut inside it, which is no whole line.
+  let loadedLines = 0;
+  for (let i = head.indexOf(10); i !== -1 && i < cut; i = head.indexOf(10, i + 1)) loadedLines++;
   return {
     loadedLines,
     loadedBytes: cut,

@@ -338,6 +338,24 @@ describe.skipIf(!reachable)("space files root", () => {
       expect(f.memoryCut).toMatchObject({ by: "lines", loadedLines: 500, totalLines: null, totalBytes: 300_000 });
     });
 
+    it("counts no whole line for one line longer than 70 KB", async () => {
+      put(dir, "MEMORY.md", "x".repeat(80 * 1024));
+      const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);
+      expect(f.memoryCut).toMatchObject({ by: "bytes", loadedLines: 0, totalLines: 1, totalBytes: 80 * 1024 });
+    });
+
+    it("works from the bytes on disk, not the text decoded from them", async () => {
+      // 100 lines of 400 bytes that are not UTF-8: 40 KB on disk, loads whole. Decoded and encoded
+      // again, each byte would be three (U+FFFD), past 70 KB.
+      const bad = Buffer.concat(Array.from({ length: 100 }, () => Buffer.concat([Buffer.alloc(399, 0xff), Buffer.from("\n")])));
+      put(dir, "MEMORY.md", bad);
+      expect(await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`)).not.toHaveProperty("memoryCut");
+      // Past the cap on disk: the cut is counted in those bytes.
+      put(dir, "MEMORY.md", Buffer.concat([bad, bad]));
+      const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);
+      expect(f.memoryCut).toMatchObject({ by: "bytes", loadedLines: 179, totalLines: 200, totalBytes: 80_000 });
+    });
+
     it("has none for a file that loads whole, exactly at the cap", async () => {
       put(dir, "MEMORY.md", lines(500));
       const f = await t.engine.spaceFiles.file(t.space, `${slug}/MEMORY.md`);

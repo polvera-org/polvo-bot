@@ -154,11 +154,12 @@ const readOnlyFile = (
 /**
  * How an agent's own `MEMORY.md` (its folder's root, never shared or nested) is cut where it
  * loads into a conversation, by `readMemoryIndex`'s rule; null for any other file or one that
- * loads whole. `text` is the file's head as read (up to 256 KB), `bytes` its size.
+ * loads whole. `raw` is the file's head as read, its bytes (up to 256 KB and one): never its text
+ * encoded again, which differs from the bytes for a file that is not valid UTF-8. `bytes` is its size.
  */
-function memoryCutOf(root: SpaceFilesRoot, p: string, text: string, bytes: number): SpaceFilesMemoryCut | null {
+function memoryCutOf(root: SpaceFilesRoot, p: string, raw: Buffer, bytes: number): SpaceFilesMemoryCut | null {
   if (root.kind !== "agent" || p !== `${root.handle}/${MEMORY_INDEX_FILE}`) return null;
-  const cut = memoryIndexCut(Buffer.from(text, "utf8"), bytes);
+  const cut = memoryIndexCut(raw, bytes);
   if (!cut) return null;
   return {
     maxLines: MEMORY_INDEX_MAX_LINES,
@@ -282,7 +283,7 @@ export function createSpaceFiles(d: {
           return readOnlyFile(p, hit.root, 0, { kind: "binary" }, "binary");
         throw r.reason === "not_found" || r.reason === "unreadable" ? notFound() : invalid();
       }
-      const memoryCut = memoryCutOf(hit.root, p, r.text, r.bytes);
+      const memoryCut = memoryCutOf(hit.root, p, r.raw, r.bytes);
       const cutField = memoryCut ? { memoryCut } : {};
       if (r.truncated || r.bytes > MEMORY_FILE_MAX_BYTES) {
         return {
