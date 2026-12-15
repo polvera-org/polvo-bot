@@ -81,7 +81,7 @@ export function runInstructions(p: {
   } else if (p.workspace && p.session.branch) {
     lines.push(
       `You are working in the workspace "${p.workspace.name}" on branch ${p.session.branch}, in your current directory.`,
-      "Leave your changes uncommitted: the owner reviews the diff, commits and opens pull requests from the app. Do not push, and do not switch branches.",
+      "Leave your changes uncommitted: the owner reviews the diff in the app and opens the pull request from there. Do not push, and do not switch branches.",
     );
   } else {
     lines.push(

@@ -114,10 +114,11 @@ describe("a computer run's context", () => {
     expect(COMPUTER_RUN_LINE).toContain("Never hand a pull request back to the owner");
   });
 
-  it("names no tool: the ones it replaced left with #650", () => {
+  it("names no tool: the proposal tools are gone for every run, not only this one", () => {
     const named = COMPUTER_RUN_LINE.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
     expect(named).toEqual([]);
-    for (const name of named) expect(COMPUTER_HIDDEN_TOOLS.has(name)).toBe(true);
+    for (const name of COMPUTER_HIDDEN_TOOLS) expect(COMPUTER_RUN_LINE).not.toContain(name);
+    expect(COMPUTER_RUN_LINE).toContain("gh pr create");
   });
 
   it("a standard run's context is as before", () => {
