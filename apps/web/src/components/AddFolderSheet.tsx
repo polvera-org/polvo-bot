@@ -16,6 +16,7 @@ import { useActiveSpace } from "../state/useActiveSpace";
 import { errorMessage, useCreateWorkspace, type Workspace } from "../api";
 import "../routes/settings/settings.css";
 import { AdvancedDisclosure } from "./Disclosure";
+import { FolderBrowser } from "./FolderBrowser";
 
 /** What the owner calls a workspace: a folder. The engineers' word stays in the code. */
 export const FOLDER_SENTENCE = "A folder or code project an agent may work in.";
@@ -37,6 +38,9 @@ export function suggestName(where: string): string {
       .pop() ?? "";
   return slug(tail);
 }
+
+/** The name a picked folder suggests: its own, as it is on disk (the owner can change it). */
+export const pickedName = (p: string) => (p.split("/").filter(Boolean).pop() ?? "").slice(0, 80);
 
 type Mode = "empty" | "folder" | "github";
 
@@ -62,6 +66,8 @@ export function AddFolderSheet({
   const [repo, setRepo] = useState("");
   const repos = useGithubRepos(open && mode === "github");
   const [name, setName] = useState("");
+  // A name the owner typed stays; one a pick filled in follows the next pick.
+  const [nameTyped, setNameTyped] = useState(false);
   const [folder, setFolder] = useState("");
   const [url, setUrl] = useState("");
   const [branch, setBranch] = useState("main");
@@ -78,6 +84,7 @@ export function AddFolderSheet({
 
   const close = () => {
     setName("");
+    setNameTyped(false);
     setFolder("");
     setUrl("");
     setBranch("main");
@@ -178,14 +185,19 @@ export function AddFolderSheet({
                 />
               )
             ) : mode === "folder" ? (
-              <Input
+              <FormField
                 label="Folder"
-                hint="Where it is on this computer, like ~/work/website."
-                placeholder="~/work/website"
-                value={folder}
-                error={tried && folderMissing ? "Say which folder." : undefined}
-                onChange={(e) => setFolder(e.target.value)}
-              />
+                description={folder.trim() ? <span className="add-folder__picked">{folder.trim()}</span> : "Open the folder, then pick it."}
+                error={tried && folderMissing ? "Pick a folder, or paste its path under Advanced." : undefined}
+              >
+                <FolderBrowser
+                  picked={folder.trim()}
+                  onPick={(p) => {
+                    setFolder(p);
+                    if (!nameTyped) setName(pickedName(p));
+                  }}
+                />
+              </FormField>
             ) : (
               <p className="set-lede">
                 polvo makes the folder for you. Agents can fill it from nothing.
@@ -199,10 +211,22 @@ export function AddFolderSheet({
           placeholder={suggested || "Website"}
           value={name}
           error={tried && nameMissing ? "Give it a name." : undefined}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => {
+            setName(e.target.value);
+            setNameTyped(e.target.value !== "");
+          }}
         />
         <AdvancedDisclosure defaultOpen={fromGit && !fromGithub}>
           <div className="stack">
+            {mode === "folder" && !fromGit ? (
+              <Input
+                label="Paste a path"
+                hint="The folder's full path on the computer running polvo, like ~/work/website."
+                placeholder="~/work/website"
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+              />
+            ) : null}
             {fromGithub ? null : (
             <Input
               label="Copy from a git address"

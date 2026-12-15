@@ -596,6 +596,26 @@ describe("folders (the engineers' workspaces)", () => {
     expect(await screen.findByText("Notes")).toBeInTheDocument();
   });
 
+  it("picks a folder I have with the folder picker, the same sheet as the Folders tab", async () => {
+    const user = userEvent.setup();
+    renderApp("/settings/workspaces", polvera);
+    await user.click(await screen.findByRole("button", { name: "Add a folder" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("radio", { name: "A folder I have" }));
+    expect(dialog.getByText("These are the folders on the computer running polvo.")).toBeInTheDocument();
+    await user.click(
+      within(await dialog.findByRole("region", { name: "Folders in /home/you" })).getByRole("button", { name: "work" }),
+    );
+    await user.click(
+      within(await dialog.findByRole("region", { name: "Folders in /home/you/work" })).getByRole("button", { name: "website" }),
+    );
+    await dialog.findByRole("region", { name: "Folders in /home/you/work/website" });
+    await user.click(dialog.getByRole("button", { name: "Use this folder" }));
+    expect(dialog.getByLabelText("Name")).toHaveValue("website");
+    await user.click(dialog.getByRole("button", { name: "Add folder" }));
+    expect(await screen.findByText("A folder on this computer: /home/you/work/website")).toBeInTheDocument();
+  });
+
   it("asks before removing and says what happens to the agents", async () => {
     const user = userEvent.setup();
     renderApp("/settings/workspaces", polvera);

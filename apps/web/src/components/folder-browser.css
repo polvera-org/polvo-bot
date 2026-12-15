@@ -1,0 +1,59 @@
+/* The folder picker of "A folder I have" (#626). Flat: one row group, no card around it. Tokens only. */
+
+.folder-browser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--polvo-space-3);
+  min-width: 0;
+}
+.folder-browser__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--polvo-space-2);
+}
+.folder-browser__hidden {
+  margin-inline-start: auto;
+}
+.folder-browser__crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.folder-browser .folder-browser__crumb {
+  max-width: 100%;
+  padding-inline: var(--polvo-space-1);
+  overflow-wrap: anywhere;
+  color: var(--polvo-text-muted);
+}
+.folder-browser .folder-browser__crumb[aria-current] {
+  color: var(--polvo-text);
+}
+.folder-browser__crumb:nth-child(n + 3)::before {
+  content: "/";
+  margin-inline-end: var(--polvo-space-1);
+  color: var(--polvo-text-muted);
+}
+.folder-browser__list {
+  min-width: 0;
+}
+.folder-browser__empty {
+  padding: var(--polvo-space-3) 0;
+}
+.folder-browser__problem {
+  margin: 0;
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-danger);
+}
+.folder-browser__pick {
+  display: flex;
+  justify-content: flex-start;
+}
+/* The folder picked, under the "Folder" label of the sheet. */
+.add-folder__picked {
+  font-family: var(--polvo-font-mono);
+  color: var(--polvo-text);
+  overflow-wrap: anywhere;
+}

@@ -19,7 +19,7 @@ export interface HostDirs {
 /** Where "A new empty folder" puts projects: `~/polvo-workspaces/<name>`. */
 export const NEW_FOLDERS = "polvo-workspaces";
 
-const homeDir = (env: HostDirs): string => env.home || os.homedir();
+export const homeDir = (env: HostDirs): string => env.home || os.homedir();
 
 /** `~` and `~/x` become absolute; anything else is left as written. */
 export function expandHome(p: string, env: HostDirs = {}): string {
