@@ -3,6 +3,7 @@ import {
   FOLDER_TEXT_MAX_BYTES,
   type FolderEntryDto,
   type FolderFileContent,
+  type SpaceFilesReadOnlyReason,
 } from "@polvo/shared";
 
 /*
@@ -107,10 +108,17 @@ export function spaceTree(
 }
 
 export type SpaceFileAnswer =
-  | { ok: true; bytes: number; content: FolderFileContent; editable: boolean }
+  | {
+      ok: true;
+      bytes: number;
+      content: FolderFileContent;
+      editable: boolean;
+      /** Why it is not editable, as the API says it; absent when it is. */
+      readOnlyReason?: SpaceFilesReadOnlyReason;
+    }
   | { ok: false; reason: "not_found" | "not_a_file" };
 
-/** One file of a root. */
+/** One file of a root. A text file with a carriage return is read only, as the API's (CRLF). */
 export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAnswer {
   const node = files[sub];
   if (!node || node.hidden) {
@@ -118,7 +126,13 @@ export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAn
     return { ok: false, reason: isDir ? "not_a_file" : "not_found" };
   }
   if (node.binary) {
-    return { ok: true, bytes: node.bytes, content: { kind: "binary" }, editable: false };
+    return {
+      ok: true,
+      bytes: node.bytes,
+      content: { kind: "binary" },
+      editable: false,
+      readOnlyReason: "binary",
+    };
   }
   if (node.bytes > FOLDER_TEXT_MAX_BYTES) {
     return {
@@ -126,12 +140,16 @@ export function spaceFile(files: Record<string, Node>, sub: string): SpaceFileAn
       bytes: node.bytes,
       content: { kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES },
       editable: false,
+      readOnlyReason: "too_large",
     };
   }
+  const body = node.text ?? "";
+  const readOnlyReason = node.redacted ? "redacted" : body.includes("\r") ? "line_endings" : null;
   return {
     ok: true,
     bytes: node.bytes,
-    content: { kind: "text", text: node.text ?? "" },
-    editable: !node.redacted,
+    content: { kind: "text", text: body },
+    editable: readOnlyReason === null,
+    ...(readOnlyReason ? { readOnlyReason } : {}),
   };
 }

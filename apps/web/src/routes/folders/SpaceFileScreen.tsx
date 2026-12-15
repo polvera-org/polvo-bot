@@ -5,7 +5,7 @@ import { FolderSimpleDashedIcon } from "@phosphor-icons/react/dist/csr/FolderSim
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
-import type { SpaceFilesFileDto } from "@polvo/shared";
+import type { SpaceFilesFileDto, SpaceFilesReadOnlyReason } from "@polvo/shared";
 import {
   Banner,
   Button,
@@ -217,19 +217,24 @@ function ReadFailure({
   );
 }
 
+/** Why a file is not editable, as the API says it (`readOnlyReason`), in the owner's words. */
+const READ_ONLY_NOTES: Record<SpaceFilesReadOnlyReason, string> = {
+  redacted:
+    "Editing is off: some values in this file are hidden here, and saving would write the marks over them.",
+  encoding:
+    "Editing is off: this file is not plain UTF-8 text, and saving here could change characters it holds.",
+  line_endings:
+    "Editing is off: this file has Windows line endings, and saving here would change every line.",
+  binary: "Read only: this file is not text.",
+  too_large: "Read only: this file is too large to edit here.",
+};
+
 /** The line under the path: editing, why editing is off, or read only. Nothing when editable. */
 function metaOf(file: SpaceFilesFileDto, editing: boolean, phone: boolean) {
   if (editing) return <span>{phone ? "Editing." : "Editing. Cmd+S or Ctrl+S saves."}</span>;
-  // a text file whose shown text had values hidden: readable, never saved over
-  if (file.content.kind === "text" && !file.editable) {
-    return (
-      <span className="space-edit__note">
-        Editing is off: some values in this file are hidden here, and saving would write the marks
-        over them.
-      </span>
-    );
-  }
-  return file.editable ? null : <span>Read only</span>;
+  if (file.editable) return null;
+  const note = file.readOnlyReason ? READ_ONLY_NOTES[file.readOnlyReason] : null;
+  return note ? <span className="space-edit__note">{note}</span> : <span>Read only</span>;
 }
 
 /** The plain text editor, under a conflict or a failed save when there is one. */

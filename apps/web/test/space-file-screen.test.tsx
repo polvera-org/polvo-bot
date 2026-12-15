@@ -10,7 +10,7 @@ import { spaceFileUrl } from "../src/routes/folders/spaceUrls";
 import { renderApp } from "./helpers";
 
 // a too-large answer the mock has no file for: the real hook, its data swapped on demand
-const override = vi.hoisted(() => ({ big: false }));
+const override = vi.hoisted(() => ({ big: false, crlf: false }));
 vi.mock("../src/api/spaceFiles", async (orig) => {
   const real = await orig<typeof import("../src/api/spaceFiles")>();
   return {
@@ -21,6 +21,18 @@ vi.mock("../src/api/spaceFiles", async (orig) => {
         return {
           ...q,
           data: { ...q.data, bytes: 2_500_000, content: { kind: "too_large", limit: 1_048_576 } },
+        } as typeof q;
+      }
+      if (override.crlf && q.data && q.data.content.kind === "text") {
+        return {
+          ...q,
+          data: {
+            ...q.data,
+            content: { kind: "text", text: "one\r\ntwo\r\n" },
+            editable: false,
+            version: null,
+            readOnlyReason: "line_endings",
+          },
         } as typeof q;
       }
       return q;
@@ -48,6 +60,7 @@ vi.mock("../src/api/transport", async (orig) => {
 afterEach(() => {
   cleanup();
   override.big = false;
+  override.crlf = false;
   sent.length = 0;
 });
 
@@ -263,11 +276,19 @@ describe("space file screen, edit", () => {
     expect(screen.getByText(/Editing is off: some values in this file are hidden/)).toBeInTheDocument();
   });
 
-  it("a binary file has no Edit and no note", async () => {
+  it("a binary file has no Edit and says it is not text", async () => {
     open("shared/notes/scan.pdf");
     await screen.findByText("polvo can't show this file. It isn't text.");
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByText(/Editing is off/)).toBeNull();
+    expect(screen.getByText("Read only: this file is not text.")).toBeInTheDocument();
+  });
+
+  it("a file with Windows line endings has no Edit and says why", async () => {
+    override.crlf = true;
+    open(GLOSSARY);
+    await screen.findByText(/Editing is off: this file has Windows line endings/);
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });
 

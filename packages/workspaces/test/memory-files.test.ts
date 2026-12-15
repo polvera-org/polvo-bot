@@ -348,6 +348,22 @@ describe("memory files, saves and deletes as the host", () => {
     expect(readFileSync(file)).toEqual(bytes);
   });
 
+  test("a file with CRLF line endings has no version, and a save over it is refused", async () => {
+    const file = path.join(dir, "windows.md");
+    writeFileSync(file, "one\r\ntwo\r\n");
+    expect(await f.ws.readMemoryFile(o, "memory/windows.md")).toMatchObject({
+      ok: true,
+      text: "one\r\ntwo\r\n",
+      version: null,
+      readOnly: "line_endings",
+    });
+    expect(await f.ws.writeMemoryFile(o, "memory/windows.md", "one\ntwo\n", hash("one\r\ntwo\r\n"))).toMatchObject({
+      ok: false,
+      reason: "line_endings",
+    });
+    expect(readFileSync(file, "utf8")).toBe("one\r\ntwo\r\n");
+  });
+
   test("deletes a file, and a folder with everything in it", async () => {
     mkdirSync(path.join(shared, "old", "deep"), { recursive: true });
     writeFileSync(path.join(shared, "old", "deep", "a.md"), "a");
@@ -481,6 +497,8 @@ describe("memory files, as the run user", () => {
     writeFileSync(path.join(f.data, "memory", "space1", "ada", "latin1.md"), latin1);
     expect(await f.ws.readMemoryFile(o, "memory/latin1.md")).toMatchObject({ ok: true, version: null, readOnly: "encoding" });
     expect(await f.ws.writeMemoryFile(o, "memory/latin1.md", "café\n", hash(latin1))).toMatchObject({ ok: false, reason: "encoding" });
+    writeFileSync(path.join(f.data, "memory", "space1", "ada", "windows.md"), "a\r\n");
+    expect(await f.ws.readMemoryFile(o, "memory/windows.md")).toMatchObject({ ok: true, version: null, readOnly: "line_endings" });
   });
 
   // GNU grep matches --exclude-dir=.* against every suffix of a path it is given: a root under a

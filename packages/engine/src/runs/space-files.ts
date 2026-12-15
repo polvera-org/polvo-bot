@@ -50,6 +50,8 @@ export interface SpaceFilesFileDto {
   editable: boolean;
   /** sha256 hex of the file's bytes when editable, else null. */
   version: string | null;
+  /** Why it is not editable; absent when it is. */
+  readOnlyReason?: "redacted" | "encoding" | "line_endings" | "binary" | "too_large";
 }
 export interface SpaceFilesDeleteDto {
   path: string;
@@ -104,6 +106,10 @@ function refusal(reason: MemoryFilesChangeRefusal): EngineError {
       return new EngineError("invalid", "That file is not text, so it cannot be edited here.", { reason });
     case "encoding":
       return new EngineError("invalid", "That file is not plain UTF-8 text, so saving it here could change it.", { reason });
+    case "line_endings":
+      return new EngineError("invalid", "That file has Windows line endings, so saving it here would change every line.", {
+        reason,
+      });
     case "is_root":
       return new EngineError("invalid", "A root folder cannot be changed or deleted.", { reason });
     case "not_a_file":
@@ -228,7 +234,15 @@ export function createSpaceFiles(d: {
       }
       if (!r.ok) {
         if (r.reason === "binary")
-          return { path: p, root: hit.root, bytes: 0, content: { kind: "binary" }, editable: false, version: null };
+          return {
+            path: p,
+            root: hit.root,
+            bytes: 0,
+            content: { kind: "binary" },
+            editable: false,
+            version: null,
+            readOnlyReason: "binary",
+          };
         throw r.reason === "not_found" || r.reason === "unreadable" ? notFound() : invalid();
       }
       if (r.truncated || r.bytes > MEMORY_FILE_MAX_BYTES) {
@@ -239,12 +253,14 @@ export function createSpaceFiles(d: {
           content: { kind: "too_large", limit: MEMORY_FILE_MAX_BYTES },
           editable: false,
           version: null,
+          readOnlyReason: "too_large",
         };
       }
       const text = redactor.redact(r.text);
       // Shown text that was redacted is never editable: a save would write the marks over the
       // real values.
-      const editable = text === r.text && r.version !== null;
+      const readOnlyReason = text !== r.text ? "redacted" : r.readOnly;
+      const editable = readOnlyReason === null && r.version !== null;
       return {
         path: p,
         root: hit.root,
@@ -252,6 +268,7 @@ export function createSpaceFiles(d: {
         content: { kind: "text", text },
         editable,
         version: editable ? r.version : null,
+        ...(readOnlyReason ? { readOnlyReason } : {}),
       };
     },
 

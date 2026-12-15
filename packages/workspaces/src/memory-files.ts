@@ -101,6 +101,8 @@ export type MemoryFilesChangeRefusal =
   | "too_large"
   /** A save over a file that is not valid UTF-8: its text as read is not its bytes. */
   | "encoding"
+  /** A save over a file with a carriage return (CRLF line endings): an editor would drop them all. */
+  | "line_endings"
   /** A save or delete of a root itself. */
   | "is_root"
   /** A folder delete where something under it is not shown: a dot-name, a sensitive path, a link, a FIFO or device. */
@@ -127,9 +129,11 @@ export type MemoryFilesListing =
 
 /**
  * Why a file read whole may not be saved over: `too_large` (a read shows it cut), `encoding` (not
- * valid UTF-8, so its text is not its bytes and a save would change bytes the owner never saw).
+ * valid UTF-8, so its text is not its bytes and a save would change bytes the owner never saw),
+ * `line_endings` (it holds a carriage return: a browser's text box turns CRLF into LF, so a save
+ * would rewrite every line ending).
  */
-export type MemoryFileReadOnly = "too_large" | "encoding";
+export type MemoryFileReadOnly = "too_large" | "encoding" | "line_endings";
 
 export type MemoryFileHead =
   /**
@@ -429,10 +433,12 @@ const isBinary = (buf: Buffer) => buf.subarray(0, BINARY_SNIFF_BYTES).includes(0
 
 /**
  * Why a whole file's bytes may not be replaced by an edit of its text, or null: not valid UTF-8
- * (decoding swaps a bad byte for U+FFFD, so the text shown is not what is on disk).
+ * (decoding swaps a bad byte for U+FFFD, so the text shown is not what is on disk), or a carriage
+ * return in it (an editor's text box normalises CRLF to LF).
  */
 function readOnlyOf(buf: Buffer): Exclude<MemoryFileReadOnly, "too_large"> | null {
   if (!Buffer.from(buf.toString("utf8"), "utf8").equals(buf)) return "encoding";
+  if (buf.includes(0x0d)) return "line_endings";
   return null;
 }
 

@@ -31,6 +31,10 @@ export const spaceFilesTreeSchema = z.object({
 });
 export type SpaceFilesTreeDto = z.infer<typeof spaceFilesTreeSchema>;
 
+/** Every reason a space file is not editable (`SpaceFilesFileDto.readOnlyReason`). */
+export const SPACE_FILES_READ_ONLY_REASONS = ["redacted", "encoding", "line_endings", "binary", "too_large"] as const;
+export type SpaceFilesReadOnlyReason = (typeof SPACE_FILES_READ_ONLY_REASONS)[number];
+
 export const spaceFilesFileSchema = z.object({
   path: z.string(),
   root: spaceFilesRootSchema,
@@ -47,6 +51,12 @@ export const spaceFilesFileSchema = z.object({
    * back; a file that changed since answers 409 `conflict`.
    */
   version: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  /**
+   * Why a file is not editable (absent when it is): `redacted` (values in the shown text are
+   * hidden), `encoding` (not valid UTF-8, so the text shown is not its bytes), `line_endings`
+   * (CRLF: a text box would turn every line ending into LF), `binary`, `too_large`.
+   */
+  readOnlyReason: z.enum(SPACE_FILES_READ_ONLY_REASONS).optional(),
 });
 export type SpaceFilesFileDto = z.infer<typeof spaceFilesFileSchema>;
 

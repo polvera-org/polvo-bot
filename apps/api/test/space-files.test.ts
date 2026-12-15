@@ -174,7 +174,17 @@ describe.skipIf(!reachable)("space files routes", () => {
     });
     expect(readFileSync(path.join(memoryRoot, "_shared", "edit.md"), "utf8")).toBe("second\n");
     const big = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q(`${slug}/big.md`)}`)).json());
-    expect(big).toMatchObject({ editable: false, version: null });
+    expect(big).toMatchObject({ editable: false, version: null, readOnlyReason: "too_large" });
+  });
+
+  it("a file with CRLF line endings answers why it is read only, and a save over it is 400 line_endings", async () => {
+    put(path.join(memoryRoot, "_shared"), "windows.md", "one\r\ntwo\r\n");
+    const f = spaceFilesFileSchema.parse((await get(`/api/space-files/file?path=${q("shared/windows.md")}`)).json());
+    expect(f).toMatchObject({ editable: false, version: null, readOnlyReason: "line_endings" });
+    const r = await send("PUT", "/api/space-files/file", { path: "shared/windows.md", text: "one\ntwo\n", version: sha("one\r\ntwo\r\n") });
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({ error: { details: { reason: "line_endings" } } });
+    expect(readFileSync(path.join(memoryRoot, "_shared", "windows.md"), "utf8")).toBe("one\r\ntwo\r\n");
   });
 
   it("a save from a stale version is 409 conflict and writes nothing", async () => {

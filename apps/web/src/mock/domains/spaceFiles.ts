@@ -93,6 +93,8 @@ const REFUSALS = {
   too_large: "That file is too large to edit here.",
   binary: "That file is not text, so it cannot be edited here.",
   redacted: "That file holds a hidden value, so it cannot be edited here.",
+  encoding: "That file is not plain UTF-8 text, so saving it here could change it.",
+  line_endings: "That file has Windows line endings, so saving it here would change every line.",
   is_root: "A root folder cannot be changed or deleted.",
   not_a_file: "That is not a file.",
   has_hidden: "This folder holds hidden or protected files, so it cannot be deleted here.",
@@ -122,7 +124,15 @@ async function readFile(ctx: MockContext, given?: string): Promise<SpaceFilesFil
   if (!got.ok) throw got.reason === "not_a_file" ? badPath() : missing();
   const version =
     got.editable && got.content.kind === "text" ? await versionOf(got.content.text) : null;
-  return { path, root, bytes: got.bytes, content: got.content, editable: got.editable, version };
+  return {
+    path,
+    root,
+    bytes: got.bytes,
+    content: got.content,
+    editable: got.editable,
+    version,
+    ...(got.readOnlyReason ? { readOnlyReason: got.readOnlyReason } : {}),
+  };
 }
 
 export const routes = [
@@ -146,7 +156,7 @@ export const routes = [
     if (!got.ok) throw got.reason === "not_a_file" ? refusal("not_a_file") : missing();
     if (got.content.kind === "binary") throw refusal("binary");
     if (got.content.kind !== "text") throw refusal("too_large");
-    if (!got.editable) throw refusal("redacted");
+    if (got.readOnlyReason) throw refusal(got.readOnlyReason);
     if ((await versionOf(got.content.text)) !== body.version) throw refusal("conflict");
     if (new TextEncoder().encode(body.text).length > SPACE_FILES_WRITE_MAX_BYTES) {
       throw refusal("too_large");

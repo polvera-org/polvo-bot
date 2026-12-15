@@ -127,7 +127,7 @@ describe.skipIf(!reachable)("space files root", () => {
     const f = await t.engine.spaceFiles.file(t.space, `${liveSlug}/MEMORY.md`);
     expect(f.content.kind).toBe("text");
     expect(JSON.stringify(f)).not.toContain(SECRET);
-    expect(f).toMatchObject({ editable: false, version: null });
+    expect(f).toMatchObject({ editable: false, version: null, readOnlyReason: "redacted" });
     // Even with the right version a save is refused: it would write the marks over the secret.
     const v = sha(`# Mem\nkey ${SECRET}\n`);
     const err = await t.engine.spaceFiles.write(t.space, `${liveSlug}/MEMORY.md`, "# Mem\n", v).catch((e: unknown) => e);
@@ -137,9 +137,14 @@ describe.skipIf(!reachable)("space files root", () => {
 
   it("answers too_large with the limit and binary as binary, neither editable", async () => {
     const big = await t.engine.spaceFiles.file(t.space, `${liveSlug}/big.md`);
-    expect(big).toMatchObject({ content: { kind: "too_large", limit: 256 * 1024 }, editable: false, version: null });
+    expect(big).toMatchObject({
+      content: { kind: "too_large", limit: 256 * 1024 },
+      editable: false,
+      version: null,
+      readOnlyReason: "too_large",
+    });
     const bin = await t.engine.spaceFiles.file(t.space, `${liveSlug}/blob.bin`);
-    expect(bin).toMatchObject({ content: { kind: "binary" }, editable: false, version: null });
+    expect(bin).toMatchObject({ content: { kind: "binary" }, editable: false, version: null, readOnlyReason: "binary" });
     expect(await refused(t.engine.spaceFiles.write(t.space, `${liveSlug}/big.md`, "x", sha("x".repeat(300 * 1024))))).toBe("invalid");
   });
 
@@ -147,6 +152,7 @@ describe.skipIf(!reachable)("space files root", () => {
     put(t.memoryDir({ slug: liveSlug }), "notes/edit.md", "first\n");
     const f = await t.engine.spaceFiles.file(t.space, `${liveSlug}/notes/edit.md`);
     expect(f).toMatchObject({ editable: true, version: sha("first\n") });
+    expect(f).not.toHaveProperty("readOnlyReason");
     const saved = await t.engine.spaceFiles.write(t.space, `${liveSlug}/notes/edit.md`, "second\n", f.version!);
     expect(saved).toMatchObject({ content: { kind: "text", text: "second\n" }, editable: true, version: sha("second\n"), bytes: 7 });
     expect(readFileSync(path.join(t.memoryDir({ slug: liveSlug }), "notes/edit.md"), "utf8")).toBe("second\n");
@@ -156,11 +162,25 @@ describe.skipIf(!reachable)("space files root", () => {
     const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
     put(t.knowledgeDir(), "latin1.md", bytes);
     const f = await t.engine.spaceFiles.file(t.space, "shared/latin1.md");
-    expect(f).toMatchObject({ content: { kind: "text" }, editable: false, version: null });
+    expect(f).toMatchObject({ content: { kind: "text" }, editable: false, version: null, readOnlyReason: "encoding" });
     const v = createHash("sha256").update(bytes).digest("hex");
     const err = await t.engine.spaceFiles.write(t.space, "shared/latin1.md", "café\n", v).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "invalid", detail: { reason: "encoding" } });
     expect(readFileSync(path.join(t.knowledgeDir(), "latin1.md"))).toEqual(bytes);
+  });
+
+  it("a file with CRLF line endings is not editable, and a save over it is refused", async () => {
+    put(t.knowledgeDir(), "windows.md", "one\r\ntwo\r\n");
+    const f = await t.engine.spaceFiles.file(t.space, "shared/windows.md");
+    expect(f).toMatchObject({
+      content: { kind: "text", text: "one\r\ntwo\r\n" },
+      editable: false,
+      version: null,
+      readOnlyReason: "line_endings",
+    });
+    const err = await t.engine.spaceFiles.write(t.space, "shared/windows.md", "one\ntwo\n", sha("one\r\ntwo\r\n")).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "invalid", detail: { reason: "line_endings" } });
+    expect(readFileSync(path.join(t.knowledgeDir(), "windows.md"), "utf8")).toBe("one\r\ntwo\r\n");
   });
 
   it("a save from a stale version is a conflict, and nothing is overwritten", async () => {

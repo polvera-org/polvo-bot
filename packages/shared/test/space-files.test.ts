@@ -45,6 +45,14 @@ describe("space files contract", () => {
     expect(JSON.stringify(f)).not.toContain(uuid);
   });
 
+  it("a file says why it is read only, from a fixed set of reasons", () => {
+    const file = { path: "shared/a.md", root, bytes: 3, content: { kind: "text", text: "a\r\n" }, editable: false, version: null };
+    for (const reason of ["redacted", "encoding", "line_endings", "binary", "too_large"])
+      expect(spaceFilesFileSchema.parse({ ...file, readOnlyReason: reason }).readOnlyReason).toBe(reason);
+    expect(spaceFilesFileSchema.parse(file)).not.toHaveProperty("readOnlyReason");
+    expect(spaceFilesFileSchema.safeParse({ ...file, readOnlyReason: "other" }).success).toBe(false);
+  });
+
   it("refuses a bad handle kind", () => {
     expect(spaceFilesRootSchema.safeParse({ ...root, kind: "other" }).success).toBe(false);
     expect(spaceFilesRootSchema.safeParse({ ...root, handle: "Bad Handle" }).success).toBe(false);

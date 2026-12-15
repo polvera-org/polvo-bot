@@ -92,15 +92,16 @@ describe("tree and file", () => {
   it("the binary-looking file says binary and is not editable", async () => {
     const file = await getSpaceFile("shared/notes/scan.pdf");
     expect(file.content).toEqual({ kind: "binary" });
-    expect(file).toMatchObject({ editable: false, version: null });
+    expect(file).toMatchObject({ editable: false, version: null, readOnlyReason: "binary" });
   });
 
   it("a text file is editable with its sha256; a redacted one is not", async () => {
     const file = await getSpaceFile("shared/notes/glossary.md");
     expect(file.editable).toBe(true);
     expect(file.version).toMatch(/^[0-9a-f]{64}$/);
+    expect(file).not.toHaveProperty("readOnlyReason");
     const masked = await getSpaceFile("shared/notes/accounts.md");
-    expect(masked).toMatchObject({ editable: false, version: null });
+    expect(masked).toMatchObject({ editable: false, version: null, readOnlyReason: "redacted" });
     expect(masked.content.kind).toBe("text");
   });
 
@@ -153,6 +154,15 @@ describe("save and delete", () => {
       saveSpaceFile({ path: "shared/notes/accounts.md", text: "x", version: "0".repeat(64) }),
     );
     expect([e.status, e.details]).toEqual([400, { reason: "redacted" }]);
+  });
+
+  it("a file with CRLF line endings is read only and refuses a save, as the API does", async () => {
+    const before = await getSpaceFile("shared/notes/glossary.md");
+    await saveSpaceFile({ path: before.path, text: "one\r\ntwo\r\n", version: before.version! });
+    const crlf = await getSpaceFile(before.path);
+    expect(crlf).toMatchObject({ editable: false, version: null, readOnlyReason: "line_endings" });
+    const e = await refusal(saveSpaceFile({ path: before.path, text: "x", version: "0".repeat(64) }));
+    expect([e.status, e.details]).toEqual([400, { reason: "line_endings" }]);
   });
 
   it("a binary file, a folder and a root refuse a save as the API does", async () => {
