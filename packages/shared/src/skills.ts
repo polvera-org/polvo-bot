@@ -13,28 +13,108 @@ export const SKILL_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /** Max SKILL.md body. */
 export const SKILL_BODY_MAX = 100_000;
 
+/**
+ * Most support files a skill may carry beside its SKILL.md. The same limit as the Market's
+ * (`packages/bundles/src/load.ts`), which `shared` does not import.
+ */
+export const SKILL_FILES_MAX = 64;
+/** Largest total of a skill's support files, in UTF-8 bytes: stored with the skill, written for every run. */
+export const SKILL_FILES_MAX_BYTES = 1024 * 1024;
+
+/** One file or folder name in a support file's path: the bundle loader's rule. */
+const SKILL_FILE_SEGMENT_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+
+/** A UTF-16 half with no partner: not text, and no UTF-8 file can hold it. */
+const LONE_SURROGATE_RE = /\p{Cs}/u;
+
+const utf8 = new TextEncoder();
+/** Size of a string in UTF-8, the size a support file has on disk. */
+export const utf8Bytes = (s: string): number => utf8.encode(s).byteLength;
+
+/** Why a support file's path is refused, or null. */
+function skillFilePathProblem(path: string): string | null {
+  if (path.includes("\0")) return "has a NUL character";
+  if (path.includes("\\")) return 'has a backslash; separate folders with "/"';
+  if (path.startsWith("/")) return "must be relative to the skill's folder";
+  const segments = path.split("/");
+  if (segments.some((s) => s === "")) return "has an empty folder or file name";
+  if (segments.some((s) => s === "." || s === "..")) return 'may not use "." or ".."';
+  if (!segments.every((s) => SKILL_FILE_SEGMENT_RE.test(s)))
+    return 'file and folder names may only use letters, digits, ".", "-" and "_", and may not start with "." or "-"';
+  if (segments.length === 1 && path.toLowerCase() === "skill.md") return "is the skill's own SKILL.md (its body)";
+  return null;
+}
+
+/** A support file as written: its path in the skill's folder and its text. */
+export const skillFileSchema = z.object({ path: z.string(), content: z.string() });
+export type SkillFileInput = z.infer<typeof skillFileSchema>;
+
+/**
+ * A skill's whole set of support files, checked with the bundle loader's rules. A refusal names
+ * the path. Kept sorted by path, the loader's order, so the same set always hashes the same.
+ */
+const skillFilesSchema = z
+  .array(skillFileSchema)
+  .superRefine((files, ctx) => {
+    const seen = new Set<string>();
+    let total = 0;
+    for (const [i, f] of files.entries()) {
+      const name = JSON.stringify(f.path);
+      const refuse = (message: string, at: (string | number)[] = [i, "path"]) =>
+        ctx.addIssue({ code: "custom", path: at, message: `Support file ${name} ${message}.` });
+      if (i === SKILL_FILES_MAX) {
+        refuse(`is one too many: a skill has at most ${SKILL_FILES_MAX} support files`);
+        return;
+      }
+      const problem = skillFilePathProblem(f.path);
+      if (problem) refuse(problem);
+      else if (seen.has(f.path)) refuse("is given twice");
+      seen.add(f.path);
+      if (f.content.includes("\0")) refuse("has a NUL character in its content", [i, "content"]);
+      else if (LONE_SURROGATE_RE.test(f.content)) refuse("is not valid text (a lone surrogate)", [i, "content"]);
+      total += utf8Bytes(f.content);
+      if (total > SKILL_FILES_MAX_BYTES) {
+        refuse(`takes the support files over ${SKILL_FILES_MAX_BYTES} bytes in all`, [i, "content"]);
+        return;
+      }
+    }
+  })
+  .overwrite((files) => [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)));
+
 const skillFields = {
   name: z.string().trim().min(1).max(64).regex(SKILL_NAME_RE, "lowercase letters, digits, hyphens"),
   description: z.string().trim().min(1).max(1024),
   /** SKILL.md body (markdown), frontmatter stripped. */
   body: z.string().max(SKILL_BODY_MAX),
+  /** Support files beside SKILL.md (`references/`, `scripts/`, `assets/`). Given on a patch, they replace the whole set. */
+  files: skillFilesSchema,
 };
 
-export const skillInputSchema = z.object({ ...skillFields, body: skillFields.body.default("") });
+export const skillInputSchema = z.object({
+  ...skillFields,
+  body: skillFields.body.default(""),
+  files: skillFields.files.default([]),
+});
 export type SkillInput = z.infer<typeof skillInputSchema>;
 export type SkillCreateInput = z.input<typeof skillInputSchema>;
 
+/** Absent fields are kept: no `files` keeps the support files, `files: []` clears them. */
 export const skillPatchSchema = z
   .object(skillFields)
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: "Nothing to update" });
 export type SkillPatch = z.input<typeof skillPatchSchema>;
 
+/** A support file as every response lists it: path and UTF-8 size, never the content. */
+export const skillFileInfoSchema = z.object({ path: z.string(), bytes: z.number().int().nonnegative() });
+export type SkillFileInfo = z.infer<typeof skillFileInfoSchema>;
+
 export const skillSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   description: z.string(),
   body: z.string(),
+  files: z.array(skillFileInfoSchema),
   isBundled: z.boolean(),
   bundledVersion: z.string().nullable(),
   /** A bundled (marketplace) skill the owner has changed since it was added. Provisional. */

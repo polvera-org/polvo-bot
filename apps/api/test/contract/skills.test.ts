@@ -86,6 +86,109 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
     expect(s.body).toContain("MARKER-SKILL-10");
   });
 
+  describe("support files (#685)", () => {
+    const refs = [
+      { path: "references/style.md", content: "# Style\n\nShort lines. MARKER-FILE-1\n" },
+      // 11 characters, 12 bytes: "é" is two in UTF-8.
+      { path: "scripts/count.py", content: "print('é')\n" },
+    ];
+    const info = (files: { path: string; content: string }[]) =>
+      files.map((f) => ({ path: f.path, bytes: Buffer.byteLength(f.content, "utf8") }));
+    /** The message of every issue in a 400, to check the refused path is named. */
+    const issues = (err: { details?: unknown }) =>
+      ((err.details as { issues?: { message: string }[] } | undefined)?.issues ?? []).map((i) => i.message);
+
+    it("createSkill: a new skill has no files unless given; given, they come back as paths and sizes, sorted", async () => {
+      const plain = skill(await web.createSkill({ name: "no-files", description: "x" }));
+      expect(plain.files).toEqual([]);
+      const s = skill(await web.createSkill({ name: "with-files", description: "x", files: [refs[1]!, refs[0]!] }));
+      expect(s.files).toEqual(info(refs));
+      expect(s.files[1]).toEqual({ path: "scripts/count.py", bytes: 12 });
+      expect(JSON.stringify(await web.getSkill(s.id))).not.toContain("MARKER-FILE-1");
+      expect(z.array(skillSchema).parse(await web.listSkills()).find((x) => x.id === s.id)?.files).toEqual(info(refs));
+      await web.deleteSkill(plain.id);
+      await web.deleteSkill(s.id);
+    });
+
+    it("updateSkill: files alone replace the set; other fields stay", async () => {
+      const s = skill(await web.updateSkill(skillId, { files: refs }));
+      expect(s.files).toEqual(info(refs));
+      expect(s.body).toContain("MARKER-SKILL-10");
+      const one = skill(await web.updateSkill(skillId, { files: [refs[0]!] }));
+      expect(one.files).toEqual(info([refs[0]!]));
+    });
+
+    it("updateSkill: without files keeps them; [] clears them", async () => {
+      const kept = skill(await web.updateSkill(skillId, { description: "Use this when you are asked for the weekly report." }));
+      expect(kept.files).toEqual(info([refs[0]!]));
+      expect(skill(await web.updateSkill(skillId, { files: [] })).files).toEqual([]);
+      expect(skill(await web.getSkill(skillId)).files).toEqual([]);
+      // Left with files: the journey below checks the run gets them.
+      expect(skill(await web.updateSkill(skillId, { files: refs })).files).toEqual(info(refs));
+    });
+
+    it.each([
+      ["/etc/passwd", "an absolute path"],
+      ["references/../../x.md", "a parent segment"],
+      ["references//x.md", "an empty segment"],
+      ["references\\x.md", "a backslash"],
+      ["refs/a\0b.md", "a NUL"],
+      [".env", "a leading dot"],
+      ["-rf.md", "a leading hyphen"],
+      ["refs/my file.md", "a space"],
+      ["SKILL.md", "the top-level SKILL.md"],
+      ["Skill.md", "the top-level SKILL.md in another case"],
+    ])("refuses %j (%s) with a 400 naming it, on create and on patch", async (path) => {
+      const files = [{ path, content: "x" }];
+      const created = await refusal(web.createSkill({ name: "bad-files", description: "x", files }));
+      expect(created.status).toBe(400);
+      expect(issues(created).join("\n")).toContain(JSON.stringify(path));
+      const patched = await refusal(web.updateSkill(skillId, { files }));
+      expect(patched.status).toBe(400);
+      expect(issues(patched).join("\n")).toContain(JSON.stringify(path));
+    });
+
+    it("refuses a duplicate path, NUL in content and a lone surrogate, naming the path", async () => {
+      for (const files of [
+        [refs[0]!, { path: refs[0]!.path, content: "again" }],
+        [{ path: "assets/a.bin", content: "a\0b" }],
+        [{ path: "assets/a.txt", content: "a\uD800b" }],
+      ]) {
+        const err = await refusal(web.updateSkill(skillId, { files }));
+        expect(err.status).toBe(400);
+        expect(issues(err).join("\n")).toContain(JSON.stringify(files.at(-1)!.path));
+      }
+    });
+
+    it("takes 64 files and refuses a 65th, naming it", async () => {
+      const files = Array.from({ length: 65 }, (_, i) => ({ path: `refs/f${String(i).padStart(2, "0")}.md`, content: "x" }));
+      const many = skill(await web.createSkill({ name: "many-files", description: "x", files: files.slice(0, 64) }));
+      expect(many.files).toHaveLength(64);
+      const err = await refusal(web.updateSkill(many.id, { files }));
+      expect(err.status).toBe(400);
+      expect(issues(err).join("\n")).toContain('"refs/f64.md"');
+      expect(skill(await web.getSkill(many.id)).files).toHaveLength(64);
+      await web.deleteSkill(many.id);
+    });
+
+    it("takes 1 MiB of content in all, however it escapes in JSON, and refuses one byte more naming the file", async () => {
+      // Newlines double in JSON: the request is well over 1 MiB, and still taken.
+      const full = [
+        { path: "a.md", content: "\n".repeat(512 * 1024) },
+        { path: "b.md", content: "é".repeat(256 * 1024) },
+      ];
+      const big = skill(await web.createSkill({ name: "big-files", description: "x", files: full }));
+      expect(big.files).toEqual([
+        { path: "a.md", bytes: 512 * 1024 },
+        { path: "b.md", bytes: 512 * 1024 },
+      ]);
+      const err = await refusal(web.updateSkill(big.id, { files: [full[0]!, { path: "b.md", content: `${full[1]!.content}x` }] }));
+      expect(err.status).toBe(400);
+      expect(issues(err).join("\n")).toContain('"b.md"');
+      await web.deleteSkill(big.id);
+    });
+  });
+
   it("draftSkill: 503 not_configured without a key", async () => {
     const err = await refusal(web.draftSkill({ purpose: "Write the weekly report" }));
     expect(err.status).toBe(503);
@@ -111,6 +214,9 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
     const md = skillMarkdown(req.skills[0]!, skillDirName(req.skills[0]!.name));
     expect(md).toContain("name: weekly-report");
     expect(md).toContain("MARKER-SKILL-10");
+    // The support files set through the API reach the run, to be written beside SKILL.md.
+    expect(req.skills[0]!.files?.map((f) => f.path)).toEqual(["references/style.md", "scripts/count.py"]);
+    expect(req.skills[0]!.files?.[0]?.content).toContain("MARKER-FILE-1");
   });
 
   it("detach: the next run has no skill", async () => {
@@ -150,6 +256,22 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
     const edited = skill(await web.updateSkill(mine.id, { body: `${mine.body}\nMine.` }));
     expect(edited.editedSinceInstall).toBe(true);
     expect(z.array(marketEntrySchema).parse(await market.listMarket()).find((e) => e.id === first.id)?.edited).toBe(true);
+  });
+
+  it("marketplace skills: changing only the support files marks the skill edited since install", async () => {
+    const market = await m.web<MarketClient>("api/market.ts");
+    const installed = new Set(z.array(skillSchema).parse(await web.listSkills()).filter((s) => s.isBundled).map((s) => s.id));
+    const entry = z
+      .array(marketEntrySchema)
+      .parse(await market.listMarket())
+      .find((e) => e.kind === "skill" && !e.installed)!;
+    await market.installMarketEntry(entry.id);
+    const mine = z.array(skillSchema).parse(await web.listSkills()).find((s) => s.isBundled && !installed.has(s.id))!;
+    expect(mine.editedSinceInstall).toBe(false);
+    const edited = skill(await web.updateSkill(mine.id, { files: [{ path: "references/mine.md", content: "Mine." }] }));
+    expect(edited.files.map((f) => f.path)).toContain("references/mine.md");
+    expect(edited.editedSinceInstall).toBe(true);
+    expect(z.array(marketEntrySchema).parse(await market.listMarket()).find((e) => e.id === entry.id)?.edited).toBe(true);
   });
 
   it("deleteSkill: gone, and taken off the agents that had it", async () => {

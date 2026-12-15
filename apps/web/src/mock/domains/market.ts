@@ -319,6 +319,7 @@ function createRecord(ctx: MockContext, e: MarketCatalogEntry, byOwner: boolean)
       id,
       spaceId,
       ...t.skill,
+      files: [],
       name,
       isBundled: true,
       bundledVersion: version,
