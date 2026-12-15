@@ -139,6 +139,15 @@ describe("leadGuide", () => {
     expect(text).not.toMatch(/do not push/i);
   });
 
+  // #678: the lead's own pull requests that depend on each other go out as a GitHub stack (how is in
+  // its computer lines, STACK_LINE). Only a computer lead opens pull requests.
+  it("a computer lead stacks its dependent pull requests and they merge bottom-up", () => {
+    const stack = "Your dependent pull requests: base each on the branch below (a GitHub stack), merged bottom-up.";
+    expect(leadGuide({ computer: true, repository: true })).toContain(stack);
+    expect(leadGuide({ computer: false, repository: true })).not.toContain("GitHub stack");
+    expect(leadGuide({ computer: true, repository: false })).not.toContain("GitHub stack");
+  });
+
   it("a lead without a computer does not push: its work stays on its branch (#650)", () => {
     // It has no git or gh, and its instructions say to leave changes uncommitted and not push.
     for (const text of [leadGuide(REPO)]) {
@@ -168,7 +177,8 @@ describe("leadGuide", () => {
       .split(/(?<=[.;])\s+|\n+/)
       .filter((x) => !x.startsWith("#") && /\bpush|pull request|\bgit\b|\bgh\b/i.test(x));
     // The lead's own line is its run's: a computer lead has git and gh (its instructions say so).
-    const own = /^You set up your own pull request: push your branch and open it with git and gh\.$/;
+    const own =
+      /^(You set up your own pull request: push your branch and open it with git and gh|Your dependent pull requests: base each on the branch below \(a GitHub stack\), merged bottom-up)\.$/;
     const holdsAnywhere = (x: string) =>
       /\b(do not|never|not)\b/i.test(x) || // a prohibition holds on every run
       /\bif its run can\b|\botherwise\b/i.test(x) || // explicitly conditional
