@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { schemaNameForSpace } from "../src/index.js";
 import { dropSpaceSchema, migrateLandlord, migrateTenant, TENANT_MIGRATIONS } from "../src/pg/migrate.js";
 import { regexp } from "../src/sqlite/adapter.js";
-import { SQLITE_SPACE_MIGRATIONS, migrateSqlite, schemaVersion } from "../src/sqlite/migrate.js";
+import { SQLITE_SPACE_MIGRATIONS, latestSqliteVersion, migrateSqlite, schemaVersion } from "../src/sqlite/migrate.js";
 import { BASE_URL, postgresReachable, SKIP_MESSAGE, pgOnly } from "./helpers.js";
 
 const REASON =
@@ -172,7 +172,7 @@ describe("space 0026: the GitHub plugin's bundled automations retire", () => {
       // SQLite only (Postgres `jsonb` cannot hold it): a graph that is not JSON stays as it is.
       insert.run(randomUUID(), "not json", 1, "{not json", null, null, null, null, null);
       migrateSqlite(db, SQLITE_SPACE_MIGRATIONS);
-      expect(schemaVersion(db)).toBe(27);
+      expect(schemaVersion(db)).toBe(latestSqliteVersion(SQLITE_SPACE_MIGRATIONS));
       const after = db.prepare("SELECT name, enabled, deleted_at, disabled_reason FROM automations").all() as {
         name: string;
         enabled: number;
