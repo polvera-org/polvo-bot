@@ -13,7 +13,7 @@ The formulas `scripts/calc.mjs` uses, so you can explain a number and spot a wro
 | Measure | Formula | Command |
 | --- | --- | --- |
 | Net burn | monthly spend − monthly revenue. At zero or below there is no runway limit. | `runway` |
-| Runway (months) | cash ÷ net burn | `runway` |
+| Runway (months) | cash ÷ net burn, from monthly figures (`runway` refuses any `--period` but `mo`) | `runway` |
 | Gross profit per unit | price − variable cost per unit | `unit-econ` |
 | Gross margin | (price − variable cost) ÷ price | `unit-econ` |
 | Average lifetime (months) | 1 ÷ monthly churn | `unit-econ` |
@@ -23,7 +23,7 @@ The formulas `scripts/calc.mjs` uses, so you can explain a number and spot a wro
 | Token cost per user | in ÷ 1M × input rate + cached ÷ 1M × cached rate + out ÷ 1M × output rate | `token-cost` |
 | Budget | Σ quantity × unit cost; × 12 for a year; ÷ users for per user | `budget` |
 | NPV | Σ flow_t ÷ (1 + rate)^t, t from 0 (flow_0 is usually the outlay, negative) | `npv` |
-| Payback period | first period where the running total of flows reaches zero; the discounted one uses present values | `npv` |
+| Payback period | first period where the running total of flows reaches zero; the discounted one uses present values. None when the first flow is not an outlay | `npv` |
 | Break-even volume | fixed cost ÷ (price − variable cost) | `scenarios` |
 
 Rules of thumb, not laws: a subscription business often aims for lifetime value at least 3 times acquisition cost and payback within 12 months. Say "rule of thumb" when you use one.

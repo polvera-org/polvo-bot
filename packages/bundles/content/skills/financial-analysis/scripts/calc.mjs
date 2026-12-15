@@ -5,7 +5,8 @@
 
 import { parseArgs } from "node:util";
 
-const USAGE = `Usage (every command takes --currency CODE and --period LABEL, default "mo"):
+const USAGE = `Usage (every command takes --currency CODE and --period LABEL, default "mo";
+runway counts months and takes only --period mo):
   node scripts/calc.mjs runway      --cash N --burn N [--revenue 0]
   node scripts/calc.mjs unit-econ   --price N --cogs N --monthly-churn 0.04 [--cac 0]
   node scripts/calc.mjs price       --cogs N --margin 0.75
@@ -40,6 +41,9 @@ function num(values, name, { required = true, fallback, min, max, minExclusive, 
 }
 
 function runway(v) {
+  // Burn and revenue are per month: the answer is in months, whatever label was passed.
+  if (v.period !== undefined && v.period !== "mo")
+    throw new InputError(`runway counts months: pass monthly --burn and --revenue with --period mo (got --period ${v.period})`);
   const cash = num(v, "cash", { min: 0 });
   const burn = num(v, "burn", { min: 0 });
   const revenue = num(v, "revenue", { fallback: 0, min: 0 });
@@ -116,8 +120,11 @@ function npv(v) {
   const flows = v.flows.split(",").map((s) => (s.trim() === "" ? NaN : Number(s)));
   if (flows.some((n) => !Number.isFinite(n))) throw new InputError("--flows must be numbers separated by commas");
   const pvs = flows.map((cf, t) => cf / (1 + rate) ** t);
-  // First period at which the running total turns non-negative after starting below zero.
+  // First period at which the running total turns non-negative after starting below zero. With no
+  // outlay first there is nothing to pay back.
+  const outlay = flows[0] < 0;
   const payback = (series) => {
+    if (!outlay) return null;
     let sum = 0;
     for (let t = 0; t < series.length; t += 1) {
       sum += series[t];
@@ -130,6 +137,7 @@ function npv(v) {
     present_values: pvs.map((x) => round(x)), npv: round(pvs.reduce((a, b) => a + b, 0)),
     undiscounted_sum: round(flows.reduce((a, b) => a + b, 0)),
     payback_period: payback(flows), discounted_payback_period: payback(pvs),
+    ...(outlay ? {} : { payback_note: "the first flow is not an outlay (not negative): there is nothing to pay back" }),
   };
 }
 
@@ -163,11 +171,12 @@ function scenarios(v) {
 
 const RUN = { runway, "unit-econ": unitEcon, price, "token-cost": tokenCost, budget, npv, scenarios };
 
-// parseArgs reads "--flows -1000,..." as two options; join a flag with a negative value first.
+// parseArgs reads "--flows -1000,..." as two options; join a flag with a negative value first
+// ("-5", "-.5" and "-0.5" alike).
 function joinNegatives(argv) {
   const out = [];
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i].startsWith("--") && /^-\d/.test(argv[i + 1] ?? "")) {
+    if (argv[i].startsWith("--") && /^-[\d.]/.test(argv[i + 1] ?? "")) {
       out.push(`${argv[i]}=${argv[i + 1]}`);
       i += 1;
     } else out.push(argv[i]);

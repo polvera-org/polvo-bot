@@ -1,6 +1,6 @@
 ---
 key: core/financial-analysis
-version: 1
+version: 2
 name: Financial analysis
 summary: Models runway, pricing, unit economics and costs, with every figure computed by a script.
 pitch: Runway, burn, pricing, unit economics, token and server budgets, NPV and payback, with low, base and high cases and every input tagged as checked or assumed.

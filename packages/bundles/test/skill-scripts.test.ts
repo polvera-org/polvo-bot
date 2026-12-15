@@ -54,6 +54,14 @@ describe("financial-analysis: scripts/calc.mjs", () => {
     expect(out.warnings).toEqual([expect.stringMatching(/--currency/)]);
   });
 
+  it("runway: counts months only, and refuses another --period instead of mislabelling them", () => {
+    expect(calc("runway", "--cash", "1000", "--burn", "100", "--period", "mo").json()).toMatchObject({ period: "mo", runway_months: 10 });
+    const yearly = calc("runway", "--cash", "1000", "--burn", "100", "--period", "yr");
+    expect(yearly.code).toBe(1);
+    expect(yearly.out).toBe("");
+    expect(JSON.parse(yearly.err).error).toMatch(/runway.*--period mo/);
+  });
+
   it("unit-econ: margin, lifetime value, payback and LTV to CAC", () => {
     expect(calc("unit-econ", "--price", "29", "--cogs", "6.5", "--cac", "90", "--monthly-churn", "0.04", "--currency", "USD").json()).toMatchObject({
       gross_profit_per_month: 22.5, gross_margin_pct: 77.59, avg_lifetime_months: 25, ltv: 562.5, ltv_to_cac: 6.25, cac_payback_months: 4,
@@ -85,6 +93,21 @@ describe("financial-analysis: scripts/calc.mjs", () => {
     const out = calc("npv", "--rate", "0.1", "--flows", "-1000,500,500,500", "--currency", "USD").json();
     expect(out).toMatchObject({ npv: 243.43, undiscounted_sum: 500, payback_period: 2, discounted_payback_period: 3 });
     expect(calc("npv", "--rate", "0.1", "--flows", "-1000,100").json()).toMatchObject({ payback_period: null, discounted_payback_period: null });
+  });
+
+  it("npv: no payback when the first flow is not an outlay, and the output says why", () => {
+    for (const flows of ["500,500,500", "0,100"]) {
+      const out = calc("npv", "--rate", "0.1", "--flows", flows).json();
+      expect(out, flows).toMatchObject({ payback_period: null, discounted_payback_period: null });
+      expect(out.payback_note, flows).toMatch(/first flow is not an outlay/);
+    }
+    expect(calc("npv", "--rate", "0.1", "--flows", "-1000,500,500,500").json()).not.toHaveProperty("payback_note");
+  });
+
+  it("takes a negative value written without a leading zero (--rate -.5)", () => {
+    const out = calc("npv", "--rate", "-.5", "--flows", "-.5,1");
+    expect(out.code).toBe(0);
+    expect(out.json()).toMatchObject({ rate: -0.5, cash_flows: [-0.5, 1], npv: 1.5 });
   });
 
   it("scenarios: low, base and high on one driver, with the break-even volume", () => {
