@@ -747,7 +747,7 @@ or unpushed commits.
 ### Turn it off
 
 Set `POLVO_COMPUTER=off` (or remove the line) in `polvo.env` and run `docker compose up -d`. Every
-run is a standard run again: the proposal tools come back, nothing is lent, and network follows the
+run is a standard run again: nothing is lent, and network follows the
 folder's switch. Commits the agent made are ordinary commits on the chat's branch. The two tables
 (`run_egress`, `session_work`) stay, unused. The image's `/opt/polvo/agent` is inert without the
 switch. To stop one agent only, turn its Work without asking off. To stop the token at once, revoke
@@ -1442,13 +1442,12 @@ stays here until someone checks it, then moves out with the date and the result.
 - **Claude with permissions skipped** must never get `IS_SANDBOX=1` (it lifts the CLI's refusal to
   run as root) and never be combined with `--restricted` (the two conflict).
 - **Pull request proposals against GitHub itself.** Tested against the fake GitHub only. Not yet
-  seen end to end: a real push and pull request from an approval, a real Claude or Cursor run
-  calling the proposal tools, the 60-second watcher moving a stacked pull request's base after
-  the lower one merges, and the proposal limits.
+  seen end to end: a real push and pull request from an approval, the 60-second watcher moving a
+  stacked pull request's base after the lower one merges, and the proposal limits.
 - **Open pull requests without asking.** Tested with the fake GitHub and with a run's scope marked
   as working without asking (the test engines cannot pass the real gate). Not yet seen live: a
-  real Claude Code run that works without asking calling `propose_pull_request` in a folder with
-  the switch on, the pull request opening on GitHub, and the chat's note and audit rows after it.
+  real run that works without asking opening a proposal in a folder with the switch on, the pull
+  request opening on GitHub, and the chat's note and audit rows after it.
 
 - **Voice calls against the real ElevenLabs.** The owner's real calls (2026-11-27 and 28) connected
   and were answered, so the conversation id matched and ElevenLabs reached the voice listener with
@@ -1513,8 +1512,8 @@ How they work: [orchestration.md](orchestration.md#pull-request-proposals). What
   closing keywords, credit trailers, HTML and links are defused, then secrets are redacted, so a
   token split by a zero-width character does not get through. The title is one line of at most 120
   characters, the body at most 20,000. They show as plain text in the app.
-- **Untrusted runs get no pull request tools.** Children get only the read tools; their lead
-  proposes for them.
+- **No agent gets a pull request tool.** Children push nothing; their lead merges their work, or
+  sets up the pull request the owner approves (`merge_child`).
 - **Limits.** 10 live proposals per lead chat, 50 per space.
 - **Audit rows.** `proposal.propose`, `update`, `approve`, `reject`, `withdraw`, `publish`,
   `merged`, `closed`, `blocked`, `retarget`, `stale`, and `proposal.pr_base` for every base change
@@ -1525,8 +1524,9 @@ and the card says it will happen. Channel-origin runs (Slack, Telegram) can stil
 every push still needs the owner's approval, except in a folder that opens pull requests without
 asking, where a channel-origin run that works without asking is treated like any other.
 
-A computer run is not offered these tools (nor `github_list_prs`, `github_comment`,
-`github_label`): it pushes and opens pull requests itself with git and gh, with no approval card.
+No run is offered a pull request tool any more (#647), so a computer run is not offered these
+either (nor `github_list_prs`, `github_comment`, `github_label`): it pushes and opens pull requests
+itself with git and gh, with no approval card.
 See [The agent's computer](#the-agents-computer).
 
 ### Open pull requests without asking
@@ -1567,7 +1567,7 @@ only, an extra folder, no proposals) always asks. Unasked approvals and publishe
 `system` with `unasked: true` and who they were for, and the chat says what went out.
 
 **What bounds the number.** No rate cap was added. Today: one live proposal per chat and folder
-(`propose_pull_request` refuses a second with `exists`), 10 live per lead chat and 50 per space,
+(the service refuses a second with `exists`), 10 live per lead chat and 50 per space,
 counted with `open` ones, so at most that many open at once; and a run's own turn, time and
 spending limits. A pull request that merges or closes frees its slot, so over time a looping agent
 in a folder with this on could open one pull request after another, each after its previous one

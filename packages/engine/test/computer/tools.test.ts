@@ -1,5 +1,6 @@
-// The tool list by tier (agent's computer design 7): a computer run is not offered the proposal
-// and GitHub chat tools, and is refused them when it asks by name. A standard run keeps them all.
+// The tool list by tier (agent's computer design 7): a computer run is not offered the GitHub
+// chat tools, and is refused them when it asks by name. A standard run keeps them all. The pull
+// request proposal tools are gone from every run (#647), so they are in neither list.
 import { request } from "node:http";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,11 +17,6 @@ import type { RunScope, ToolProxy, ToolProxyDeps } from "../../src/tools/index.j
 
 const ALL = [
   "spawn",
-  "git_status",
-  "propose_pull_request",
-  "update_pull_request",
-  "withdraw_pull_request",
-  "list_pull_requests",
   "github_list_prs",
   "github_comment",
   "github_label",
@@ -31,18 +27,9 @@ const ALL = [
 ];
 
 describe("hidden from a computer run", () => {
-  it("the eight of design 7, and only with the box grant", () => {
+  it("the GitHub chat tools of design 7, and only with the box grant", () => {
     expect([...COMPUTER_HIDDEN_TOOLS].sort()).toEqual(
-      [
-        "git_status",
-        "github_comment",
-        "github_label",
-        "github_list_prs",
-        "list_pull_requests",
-        "propose_pull_request",
-        "update_pull_request",
-        "withdraw_pull_request",
-      ].sort(),
+      ["github_comment", "github_label", "github_list_prs"].sort(),
     );
     expect(computerToolNames({ box: true, credential: true }, ALL)).toEqual([
       "spawn",
@@ -59,7 +46,7 @@ describe("hidden from a computer run", () => {
     expect(computerToolNames(null, ALL)).toEqual(ALL);
     expect(computerToolNames(undefined, ALL)).toEqual(ALL);
     expect(computerToolNames({ box: false, credential: false }, ALL)).toEqual(ALL);
-    expect(hiddenFromComputer(null, "propose_pull_request")).toBe(false);
+    expect(hiddenFromComputer(null, "github_comment")).toBe(false);
   });
 });
 
@@ -102,7 +89,7 @@ describe("the tool proxy filters by the run's tier", () => {
       },
       extensions: {
         hostTools: () => [
-          ...["git_status", "propose_pull_request", "list_pull_requests", "spawn"].map(hostTool),
+          ...["github_comment", "spawn"].map(hostTool),
           {
             ...hostTool("diagnostics_example"),
             input: z.object({ limit: z.number() }),
@@ -171,9 +158,11 @@ describe("the tool proxy filters by the run's tier", () => {
 
   it("a standard run is listed every tool, as before", async () => {
     const listed = await names(scopeOf(null));
-    for (const n of ["github_comment", "github_label", "github_list_prs", "git_status"])
+    for (const n of ["github_comment", "github_label", "github_list_prs"])
       expect(listed).toContain(n);
-    expect(listed).toContain("propose_pull_request");
+    // No pull request proposal tool, on any run (#647).
+    for (const n of ["git_status", "propose_pull_request", "update_pull_request", "withdraw_pull_request", "list_pull_requests"])
+      expect(listed).not.toContain(n);
   });
 
   it("a computer run is listed none of the hidden ones", async () => {
@@ -184,7 +173,7 @@ describe("the tool proxy filters by the run's tier", () => {
 
   it("a computer run that calls a hidden tool by name is refused, and nothing runs", async () => {
     const token = scopeOf({ box: true, credential: true });
-    for (const name of ["github_comment", "propose_pull_request"]) {
+    for (const name of ["github_comment", "github_label"]) {
       const r = (await rpc(token, "tools/call", { name, arguments: {} })).result as {
         content: { text: string }[];
         isError?: boolean;

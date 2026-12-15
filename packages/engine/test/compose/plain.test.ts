@@ -26,15 +26,7 @@ const gitOut = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
 
 /** Host tools the product extensions serve; none of them exists on a plain engine. */
-const PRODUCT_TOOLS = [
-  "spawn",
-  "merge_child",
-  "git_status",
-  "propose_pull_request",
-  "update_pull_request",
-  "withdraw_pull_request",
-  "list_pull_requests",
-];
+const PRODUCT_TOOLS = ["spawn", "merge_child"];
 
 describe.skipIf(!reachable)("an engine with no product extension", () => {
   let db: TestDb;

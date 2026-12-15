@@ -517,15 +517,15 @@ with real git in its own copy, so the host takes those commits instead of undoin
   the branch no longer starts from the chat's base, the commits are over 64 MB packed, or the
   copy's `.git` borrows objects from outside it.
 
-A computer lead is not offered the proposal tools. Its guide says merged children go out in its
-own pull request, which it pushes and opens with git and gh, and an independent child pushes and
-opens its own. What a child is told about that follows its own run, not its lead's: each of a
-child's runs decides its computer for itself (its agent's "Work without asking", the egress proxy,
-a restart), and an open child's run gets a short guide for that run. On a computer run an
-independent child is told to push its own branch, open the pull request into the base branch once
-its checks pass, and never merge; on any other run it is told not to push, because its lead
-proposes the pull request. A stacked child is always told not to push, and a no-folder child gets
-no such guide. The task an independent child gets ends with its report and leaves this to its
+A computer lead is not offered any pull request tool either: no run is (#647). Its guide says merged
+children go out in its own pull request, which it pushes and opens with git and gh, and an
+independent child pushes and opens its own. What a child is told about that follows its own run, not
+its lead's: each of a child's runs decides its computer for itself (its agent's "Work without
+asking", the egress proxy, a restart), and an open child's run gets a short guide for that run. On a
+computer run an independent child is told to push its own branch, open the pull request into the
+base branch once its checks pass, and never merge; on any other run it is told not to push, because
+its lead sets up the pull request (or the owner opens it from the Changes sheet). A stacked child is
+always told not to push, and a no-folder child gets no such guide. The task an independent child gets ends with its report and leaves this to its
 run's instructions. The chat's status line and its Changes sheet show those branches and pull requests
 ([github.md](github.md#the-agents-computer-real-git-and-gh)). Each run's details have a
 **Network** section: the hosts it reached and the ones refused.
@@ -546,13 +546,14 @@ is labelled "Written by <agent>. Unverified." when an agent wrote any of it.
 
 **Who proposes.**
 
-- A lead or a root chat's agent, with the tool `propose_pull_request`
-  ([the tools](github.md#what-an-agent-can-do-with-git)).
 - The owner, with "Open a pull request…" in a chat's Changes sheet (the status line under the
   message box opens it) or the `/pr` command, or "Open pull request" on a helper row. The chat
   never suggests one by itself.
-- A child does not propose for itself: its lead does, or the owner presses the button in the
-  child's chat. Either way the proposal lands on the lead.
+- No agent has a proposal tool any more (#647): an agent without a computer leaves its work
+  uncommitted for the owner, and an agent on a computer pushes its branch and opens the pull
+  request itself with git and gh.
+- A child does not propose for itself: its lead sets it up (merging it, or `requestChildPr`), or
+  the owner presses the button in the child's chat. Either way the proposal lands on the lead.
 - **Keep changes makes no proposal.** It only saves the work in the chat. Keep and Discard are in
   the Changes sheet too (and `/commit`, `/discard`): no card asks about them after a turn. The
   status line says how many files are uncommitted.
@@ -601,10 +602,9 @@ The reasons are in [security.md](security.md#pull-request-proposals).
 the folder; off by default). Only the space's owner can switch it, and each change is audited as
 `workspace.open_prs_unasked`. With it on:
 
-- `propose_pull_request` from a run that works without asking is approved by the host at once
-  and published before the tool answers. The answer has the pull request's link, or the error.
-  "Works without asking" is the run's own gate (the agent's "Work without asking", or its plugin's
-  Approvals set to Auto, and every check of
+- A proposal from a run that works without asking is approved by the host at once
+  and published before the answer. "Works without asking" is the run's own gate (the agent's
+  "Work without asking", or its plugin's Approvals set to Auto, and every check of
   [security.md](security.md#work-without-asking-one-space-no-secrets-beside-it)). A run that asks
   still waits for you, as above.
 - The approval is the same one yours is: the pinned commit and text, the range measured again
@@ -773,7 +773,7 @@ Pull request proposals:
 
 - **"Own pull request" for a stacked child is not built.** The helper row offers Merge, not a
   second button. To send a stacked child as its own pull request, press "Open a pull request…" in
-  the Changes sheet of the child's chat, or have the lead call `propose_pull_request` for it.
+  the Changes sheet of the child's chat.
 - **A change of base sends an approved child back.** When a lower pull request merges and an
   approved upper one is moved onto the next base, it goes back to `proposed` for a new approval,
   even when its range got smaller.

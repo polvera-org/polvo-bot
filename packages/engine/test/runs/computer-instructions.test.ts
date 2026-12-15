@@ -114,16 +114,11 @@ describe("a computer run's context", () => {
     expect(COMPUTER_RUN_LINE).toContain("Never hand a pull request back to the owner");
   });
 
-  it("names only tools a computer run is really not offered", () => {
+  it("names no tool: the proposal tools are gone for every run, not only this one", () => {
     const named = COMPUTER_RUN_LINE.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
-    expect(named).toEqual([
-      "propose_pull_request",
-      "update_pull_request",
-      "withdraw_pull_request",
-      "list_pull_requests",
-      "git_status",
-    ]);
-    for (const name of named) expect(COMPUTER_HIDDEN_TOOLS.has(name)).toBe(true);
+    expect(named).toEqual([]);
+    for (const name of COMPUTER_HIDDEN_TOOLS) expect(COMPUTER_RUN_LINE).not.toContain(name);
+    expect(COMPUTER_RUN_LINE).toContain("gh pr create");
   });
 
   it("a standard run's context is as before", () => {
@@ -139,8 +134,9 @@ describe("a computer run's context", () => {
 });
 
 describe("the lead guide", () => {
-  it("a standard lead keeps the proposals paragraph", () => {
-    expect(leadGuide()).toContain("call propose_pull_request with child");
+  it("a standard lead is told it has no tool to open a pull request", () => {
+    expect(leadGuide()).toContain("You have no tool to open one");
+    expect(leadGuide()).not.toContain("propose_pull_request");
     expect(leadGuide({ computer: false })).toBe(leadGuide());
     expect(leadGuide()).not.toContain("{{");
   });

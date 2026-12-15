@@ -40,6 +40,8 @@ import type { ChildView } from "./views.js";
 
 export interface Orchestration {
   extension: EngineExtension;
+  /** The `proposals` extension: its guide, and the owner's "Open a pull request" card path. */
+  proposalExtension: EngineExtension;
   /**
    * Pull request proposals (pr-proposals design 2.3): made with the `proposals` extension this
    * registers. The API's proposal and review routes call it.
@@ -87,9 +89,9 @@ export function createOrchestration(
 ): Orchestration {
   const { deps, spaces, workdirs, actions } = engine.internals;
   const leadLocks = new KeyedMutex();
-  // The agents' pull request tools (pr-proposals design 2.6), under the same lead-chat lock, and
-  // the owner's cards: the `proposals` extension and the service it makes.
-  const proposals = createProposalExtension(engine, { leadLocks });
+  // The owner's cards and the guide: the `proposals` extension and the service it makes. No
+  // agent tool comes from it any more (#647).
+  const proposals = createProposalExtension(engine);
   const ctx: Ctx = {
     engine,
     deps,
@@ -178,6 +180,8 @@ export function createOrchestration(
 
   return {
     extension,
+    // The `proposals` extension (its guide and the owner's card path), beside the orchestration one.
+    proposalExtension: proposals.extension,
     proposals: ctx.proposals,
     children: (space, leadThreadId) => listViews(ctx, space, leadThreadId),
     async child(space, childId) {

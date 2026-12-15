@@ -1,13 +1,14 @@
 // Pull request proposals (pr-proposals design 2): a chat's branch, pinned at a commit, that goes
 // out as a pull request once the owner approves it, stacked on its lead's when it is a stacked
 // child's. The service is made by `createProposalExtension` (extension.ts) from the session
-// actions it reads and commits chats' copies with, and is `orchestration.proposals`. The agent
-// tools (S6), the routes (S7) and the watcher (S8, `watch.ts`) use the functions below.
-// `createOrchestration` starts the watcher and stops it with `dispose`.
+// actions it reads and commits chats' copies with, and is `orchestration.proposals`. The routes
+// (S7) and the watcher (S8, `watch.ts`) use the functions below. `createOrchestration` starts the
+// watcher and stops it with `dispose`.
 //
-// The agent's tools and guide, and the owner's card (`pullRequests`), are the `proposals`
-// extension. `createOrchestration` registers it with the engine, so it comes with orchestration
-// wherever that is registered (the API, the tests' crews), with the lead chats' lock shared.
+// The guide and the owner's card (`pullRequests`) are the `proposals` extension: no agent tool
+// comes from it any more (#647, an agent on a computer opens its own pull request).
+// `createOrchestration` registers it with the engine, so it comes with orchestration wherever
+// that is registered (the API, the tests' crews).
 export {
   PROPOSAL_BODY_MAX,
   PROPOSAL_LIVE_PER_LEAD,
@@ -62,23 +63,8 @@ export type { ResolvedBase } from "./stack.js";
 export { createProposalExtension } from "./extension.js";
 export type { ProposalExtension } from "./extension.js";
 export {
-  gitStatusInput,
-  lineOfProposal,
-  listPullRequestsInput,
-  proposalTools,
   proposalsGuide,
-  proposePullRequestInput,
-  stateSentence,
-  updatePullRequestInput,
-  withdrawPullRequestInput,
-} from "./tools.js";
-export type {
-  ProposalLine,
-  ProposalToolsDeps,
-  ProposalToolsOptions,
-  ProposePullRequestInput,
-  UpdatePullRequestInput,
-  WithdrawPullRequestInput,
+  proposalsGuideFor,
 } from "./tools.js";
 export {
   WATCH_AUTH_ERROR,
@@ -90,5 +76,5 @@ export {
   createProposalWatcher,
 } from "./watch.js";
 export type { ProposalWatcher, ProposalWatcherDeps, WatchReport } from "./watch.js";
-export { PROPOSAL_TOOL_REFUSALS, refusalOf as proposalRefusalOf } from "./refusals.js";
-export type { ProposalToolRefusal, ProposalToolRefusalReason } from "./refusals.js";
+export { refusalOf as proposalRefusalOf } from "./refusals.js";
+export type { ProposalRefusalReason, ProposalRefusalResult } from "./refusals.js";

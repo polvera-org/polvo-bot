@@ -81,7 +81,7 @@ export function runInstructions(p: {
   } else if (p.workspace && p.session.branch) {
     lines.push(
       `You are working in the workspace "${p.workspace.name}" on branch ${p.session.branch}, in your current directory.`,
-      "Leave your changes uncommitted: the owner reviews the diff, commits and opens pull requests from the app. Do not push, and do not switch branches.",
+      "Leave your changes uncommitted: the owner reviews the diff in the app and opens the pull request from there. Do not push, and do not switch branches.",
     );
   } else {
     lines.push(
@@ -384,10 +384,10 @@ export const COMPUTER_LINES = [
 
 /**
  * A computer run's line in its context, fresh on every run: earlier runs of the same chat may have
- * been standard ones, offered the pull request tools and told to use them.
+ * been standard ones, told to leave the pull request to the owner's app.
  */
 export const COMPUTER_RUN_LINE =
-  "This run is on your own computer: open pull requests yourself with git push and gh pr create (as a draft until the tests pass). The pull request tools (propose_pull_request, update_pull_request, withdraw_pull_request, list_pull_requests) and git_status are not offered here, even if earlier in this conversation they were. Never hand a pull request back to the owner for that reason.";
+  "This run is on your own computer: open pull requests yourself with git push and gh pr create (as a draft until the tests pass). Never hand a pull request back to the owner for that reason.";
 
 /**
  * The owner works in a chat app, not a terminal: nothing they are told to do may need a file path

@@ -38,10 +38,10 @@ describe("taskMessage closing line", () => {
     }
   });
 
-  it("an independent child on a run with proposal tools: no push, its lead proposes the pull request", () => {
+  it("an independent child on a run without a computer: no push, its lead sets the pull request up", () => {
     const text = task({ kind: "independent", computer: false });
     expect(text).toContain(NO_PUSH);
-    expect(text).toContain("proposes it as a pull request the owner approves");
+    expect(text).toContain("sets up the pull request the owner approves");
   });
 
   it("an independent child on a computer run pushes its branch and opens its pull request", () => {

@@ -65,7 +65,7 @@ describe("leadGuide", () => {
       /After the last merge and your own edits, before handing over, run_checks once on your folder\./,
     );
     expect(guide).toMatch(/Fix every failure in one batch/);
-    expect(guide).toMatch(/An independent child: run_checks with child once, then merge_child proposes/);
+    expect(guide).toMatch(/An independent child: run_checks with child once, then merge_child sets/);
     expect(guide.match(/run_checks with child/g)).toHaveLength(1);
     expect(guide).toMatch(/then run_checks once more/);
     expect(guide).not.toMatch(/before merging/);
@@ -108,9 +108,10 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/never hold back what the owner asks/);
   });
 
-  it("names the pull request tools a lead uses for a child", () => {
-    expect(guide).toMatch(/\bpropose_pull_request with child\b/);
-    expect(guide).toContain('stack: "none"');
+  it("names no pull request tool: the owner opens it from the app", () => {
+    expect(guide).not.toMatch(/propose_pull_request/);
+    expect(guide).toContain("You have no tool to open one");
+    expect(guide).toContain("Changes sheet");
   });
 
   it("tells a lead when to propose a hire, and that the owner decides", () => {
@@ -146,13 +147,13 @@ describe("childGuide", () => {
     expect(g).not.toMatch(/do not push|do not open a pull request|ready for one/i);
   });
 
-  it("an independent child on any other run does not push: its lead proposes the pull request", () => {
+  it("an independent child on any other run does not push: its lead sets up the pull request", () => {
     for (const g of [
       childGuide({ kind: "independent", computer: false })!,
       childGuide({ kind: "independent" })!,
     ]) {
       expect(g).toContain(NO_PUSH);
-      expect(g).toContain("proposes it as a pull request the owner approves");
+      expect(g).toContain("sets up the pull request the owner approves");
       expect(g).not.toContain("gh pr create");
     }
   });

@@ -1077,8 +1077,9 @@ for this caller, of that proposal and of a lower one the same call made (`made`)
 one still waiting for the owner stays theirs, and the new one waits on it), made by
 `createProposalExtension` (`extension.ts`) with the denied-card listener and the `pullRequests`
 port; the publish step (around `publishBranch` of `src/sessions/publish.ts`, which the plain
-card uses too), stack rules, the watcher (`WATCH_INTERVAL_MS`, 60 s) and the agent tools (`git_status`, `propose_pull_request`,
-`update_pull_request`, `withdraw_pull_request`, `list_pull_requests`). `src/queue/` is the read
+card uses too), stack rules and the watcher (`WATCH_INTERVAL_MS`, 60 s). No agent tool comes
+from it any more (#647): an agent without a computer leaves its work to the owner's Changes
+sheet, and an agent on a computer pushes and opens its own pull request. `src/queue/` is the read
 model behind `GET /api/review`: sources for approvals, review items, children and proposals,
 and `waitingCount`, the one number the badge and the pill share. Guide:
 [docs/orchestration.md](../../docs/orchestration.md#pull-request-proposals).
