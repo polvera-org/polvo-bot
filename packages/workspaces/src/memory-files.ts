@@ -22,8 +22,9 @@
 //     process and walk stops at MEMORY_FILES_TIMEOUT_MS (10 s); a search returns at most
 //     MEMORY_SEARCH_MAX_HITS hits, each line cut at MEMORY_SEARCH_LINE_CHARS.
 //   - A save replaces a regular file the walk saw, never makes one: only when the bytes on disk
-//     still hash to the version the edit started from (sha256 hex), through a new file in the same
-//     folder renamed over it, keeping its mode; at most MEMORY_WRITE_MAX_BYTES. A delete removes a
+//     still hash to the version the edit started from (sha256 hex) and are exactly its text (UTF-8,
+//     no carriage return), through a new file in the same folder renamed over it, keeping its mode
+//     (a hard link keeps the old content); at most MEMORY_WRITE_MAX_BYTES, never a NUL. A delete removes a
 //     file, or a folder and everything in it, never a root, a link or anything on another file
 //     system, and never a folder holding anything the owner is not shown (a dot-name, a sensitive
 //     path, a link, a FIFO or device) or in a walk a bound stopped. Both go as the run user, so they can touch only what that user could itself.
