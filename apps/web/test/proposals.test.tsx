@@ -34,7 +34,8 @@ afterEach(() => setActiveSpaceId(null));
 
 /**
  * The lead chat's stack: in the Changes sheet, which the line under the message box opens.
- * `summary` is that line, which says how many of them wait.
+ * `summary` is that line: it no longer counts the stack (#650); it names the chat's own open
+ * pull request, and the sheet under it holds the proposals until #675.
  */
 async function openStack(threadId: string) {
   const u = user();
@@ -52,7 +53,9 @@ async function openStack(threadId: string) {
 describe("the stack in a lead's chat", () => {
   it("shows the stack bottom first, what goes where, and the agent's text as plain text", async () => {
     const { stack, summary, card } = await openStack(CHAT.leadSprint);
-    expect(summary).toHaveTextContent("2 pull requests wait for your OK");
+    // The line no longer counts the stack (#650): it names this chat's own open pull request.
+    expect(summary).toHaveTextContent("Pull request #42 open");
+    expect(summary).not.toHaveTextContent(/wait for your OK/);
     // Nothing about pull requests stands above the message box any more.
     expect(stack.closest('[role="dialog"]')).toHaveAccessibleName("Changes");
     const cards = within(stack).getAllByTestId("proposal");
@@ -144,8 +147,11 @@ describe("the stack in a lead's chat", () => {
 
   it("failed retries, blocked proposes on the base, open sends its new commits", async () => {
     const { u, stack, summary, card } = await openStack(CHAT.leadChecks);
-    // The open one with new commits, the failed one and the blocked one wait; the ended one does not.
-    expect(summary).toHaveTextContent("3 pull requests wait for your OK");
+    // The open one with new commits, the failed one and the blocked one wait; the ended one does
+    // not. The line no longer counts them (#650): its own pull request was merged, so it says
+    // only that there are changes to read.
+    expect(summary).toHaveTextContent("Changes");
+    expect(summary).not.toHaveTextContent(/wait for your OK|Pull request/);
     const failed = card("Book build: link check and image cache");
     expect(failed).toHaveTextContent("GitHub refused the push");
     expect(failed).toHaveTextContent("Changes how the project is built or checked (CI)");
