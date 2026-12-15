@@ -22,7 +22,6 @@ import {
   githubPauseInput,
   githubRepoListSchema,
   githubRepoSchema,
-  githubRepoSettingsDefaults,
   githubRerunInput,
   githubRunListQuery,
   githubRunPageSchema,
@@ -87,9 +86,6 @@ const fullNameOf = (p: { owner: string; repo: string }) => `${p.owner}/${p.repo}
 const linkOf = (a: AutomationView["automation"]): GithubRepoAutomation => ({
   automationId: a.id,
   name: a.name,
-  enabled: a.enabled,
-  sourceKey: null,
-  custom: true,
   href: `/automations/${a.id}`,
 });
 
@@ -111,18 +107,15 @@ interface RepoContext {
 }
 
 /**
- * A repo as the screen lists it. The per-repo switches are gone with the automations they installed
- * (#623): until the screen drops them (#622), `view`, `settings` and `automation` say that nothing
- * is switched on, and the repo's own automations are `others`.
+ * A repo as the screen lists it: what the token sees, the plugin's own pause, and the owner's
+ * automations that watch it. Nothing to switch on: the plugin installs no automation (#622, #623).
  */
 function repoDto(seen: GithubSeenRepo, c: RepoContext): GithubRepoDto {
   const state = c.states.get(seen.fullName);
   return githubRepoSchema.parse({
     ...seen,
-    view: "switches",
-    settings: { ...githubRepoSettingsDefaults, paused: state?.paused ?? false },
-    automation: null,
-    others: watchersOf(c.all, seen.fullName),
+    paused: state?.paused ?? false,
+    automations: watchersOf(c.all, seen.fullName),
     workspaceId: state?.workspaceId ?? null,
     lastPoll: state?.lastPoll ?? null,
     nextPollAt: state?.nextPollAt ?? null,
@@ -259,8 +252,8 @@ export function githubRoutes(app: ZApp, ctx: RouteContext): void {
     const seen = await guarded(() => controlOf(deps).repos(space));
     const c = await repoContext(deps, space);
     const items = seen.items.map((r) => repoDto(r, c));
-    // Repos with something running on them first, then by name (as the mock).
-    const idle = (r: GithubRepoDto) => (r.automation || r.others.length > 0 ? 0 : 1);
+    // Repos an automation watches first, then by name (as the mock).
+    const idle = (r: GithubRepoDto) => (r.automations.length > 0 ? 0 : 1);
     items.sort((a, b) => idle(a) - idle(b) || a.fullName.localeCompare(b.fullName));
     return { items, truncated: seen.truncated, fetchedAt: new Date().toISOString() };
   });

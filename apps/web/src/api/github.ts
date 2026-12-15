@@ -2,8 +2,6 @@ import {
   isTerminalGithubRunState,
   type GithubAnswerInput,
   type GithubAnswerResult,
-  type GithubAutomationResetInput,
-  type GithubCheckSuggestionsDto,
   type GithubConnectInput,
   type GithubConnectionDto,
   type GithubDismissResult,
@@ -11,7 +9,6 @@ import {
   type GithubPauseInput,
   type GithubRepoDto,
   type GithubRepoListDto,
-  type GithubRepoPatch,
   type GithubRunDto,
   type Page,
 } from "@polvo/shared";
@@ -56,20 +53,10 @@ export const checkGithubConnection = () =>
   request<GithubConnectionDto>(`${BASE}/connection/check`, { method: "POST" });
 export const disconnectGithub = () =>
   request<GithubConnectionDto>(`${BASE}/connection`, { method: "DELETE" });
-export const updateGithubRepo = (fullName: string, patch: GithubRepoPatch) =>
-  request<GithubRepoDto>(repoPath(fullName), { method: "PATCH", body: patch });
 export const pauseGithubRepo = (fullName: string, body: GithubPauseInput) =>
   request<GithubRepoDto>(`${repoPath(fullName)}/pause`, { method: "POST", body });
 export const pauseGithub = (body: GithubPauseInput) =>
   request<GithubOverviewDto>(`${BASE}/pause`, { method: "POST", body });
-export const resetGithubAutomation = (fullName: string) => {
-  const body: GithubAutomationResetInput = { discardEdits: true };
-  return request<GithubRepoDto>(`${repoPath(fullName)}/automation/reset`, {
-    method: "POST",
-    body,
-  });
-};
-
 /**
  * Answers a bot's question from the Review page (github-loop design §5): recorded once (a second
  * answer is a 409), then posted in its thread on GitHub. `posted: false`: saved, not on GitHub yet;
@@ -114,10 +101,6 @@ export const reviewGithubPullAgain = (pull: GithubPullRef) =>
  */
 export const dismissGithubRun = (id: string) =>
   request<GithubDismissResult>(`${BASE}/runs/${encodeURIComponent(id)}/dismiss`, { method: "POST" });
-
-/** Check commands named after the repo's own scripts; the owner picks what to add. */
-export const getGithubCheckSuggestions = (fullName: string) =>
-  request<GithubCheckSuggestionsDto>(`${repoPath(fullName)}/check-suggestions`);
 
 /** True while a run is queued or running: the activity list then refreshes every 2 s. */
 export const hasActiveRun = (runs: readonly GithubRunDto[] | undefined): boolean =>
@@ -170,17 +153,6 @@ export function useGithubRuns(enabled = true) {
   });
 }
 
-/** Suggested checks for a repo, asked for only while its Checks field is shown. */
-export function useGithubCheckSuggestions(fullName: string, enabled: boolean) {
-  const spaceId = useActiveSpaceId();
-  return useQuery({
-    queryKey: spaceKey(spaceId, "github", "check-suggestions", fullName),
-    queryFn: () => getGithubCheckSuggestions(fullName),
-    enabled: spaceId !== null && enabled,
-    staleTime: 5 * 60_000,
-  });
-}
-
 /** Everything on the screen hangs off one key, so a change refreshes all of it. */
 function useGithubMutation<A, R>(fn: (a: A) => Promise<R>, alsoPlugins = false) {
   const invalidate = useInvalidateSpace();
@@ -197,17 +169,11 @@ export const useConnectGithub = () => useGithubMutation(connectGithub, true);
 export const useCheckGithubConnection = () =>
   useGithubMutation((_: void) => checkGithubConnection(), true);
 export const useDisconnectGithub = () => useGithubMutation((_: void) => disconnectGithub(), true);
-export const useUpdateGithubRepo = () =>
-  useGithubMutation(({ fullName, patch }: { fullName: string; patch: GithubRepoPatch }) =>
-    updateGithubRepo(fullName, patch),
-  );
 export const usePauseGithubRepo = () =>
   useGithubMutation(({ fullName, paused }: { fullName: string; paused: boolean }) =>
     pauseGithubRepo(fullName, { paused }),
   );
 export const usePauseGithub = () => useGithubMutation((paused: boolean) => pauseGithub({ paused }));
-export const useResetGithubAutomation = () =>
-  useGithubMutation((fullName: string) => resetGithubAutomation(fullName));
 
 /** Answering a question changes the review queue: it is read again whatever the outcome. */
 export function useAnswerGithubQuestion() {

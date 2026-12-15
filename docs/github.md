@@ -31,7 +31,9 @@ branches and open pull requests with this account; they still do not merge.
 ## 1. Switch the plugin on
 
 Open **Plugins**, find **GitHub** and switch it on for the space. It is off by default. Then open
-**Settings › GitHub** (`/settings/github`). The screen walks you through the rest.
+the GitHub screen at `/settings/github` (the plugin's setup guide names it; it has no row in
+Settings). The screen walks you through the rest. Connecting GitHub is a token and a repository
+list: nothing is installed for you, and your own automations with a GitHub trigger do the work.
 
 The GitHub plugin needs the Claude plugin too: reviews run on Claude Code only for now (see
 [Reviews an agent asks for](#reviews-an-agent-asks-for)).

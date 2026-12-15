@@ -1,48 +1,30 @@
 import {
-  GITHUB_BUNDLE_KEYS,
+  GITHUB_DEFAULT_CAPS,
   GITHUB_NODE_TYPES,
   GITHUB_PLUGIN_ID,
-  applyGithubRepoPatch,
   githubAnswerInput,
-  githubAutomationResetInput,
   githubConnectInput,
   githubPauseInput,
-  githubRepoPatch,
   githubRunListQuery,
   githubTokenProblem,
   isTerminalGithubRunState,
-  paramsOf,
-  presetOf,
-  type AutomationEdge,
-  type AutomationNode,
   type GithubAnswerResult,
-  type GithubAnswerer,
   type GithubConnectionDto,
   type GithubDismissResult,
-  type GithubFixMode,
   type GithubLimitsDto,
   type GithubOverviewDto,
   type GithubRepoAutomation,
   type GithubRepoDto,
-  type GithubRepoSettings,
   type GithubRunDto,
 } from "@polvo/shared";
 
 import {
-  GITHUB_MOCK_SUGGESTIONS,
-  GITHUB_MOCK_USERS,
-  MANAGED_DESCRIPTION,
-  MANAGED_KEY,
-  MANAGED_NAME,
   buildScenario,
   connectionFor,
-  githubGraph,
   isGithubScenario,
   type GhRepoRow,
-  type GhSourceRow,
   type GhStateRow,
   type GithubScenario,
-  type ManagedKind,
 } from "../fixtures/github";
 import { defaultRuntime, type PluginRuntimeRow } from "../fixtures/plugins";
 import {
@@ -52,8 +34,7 @@ import {
   isDismissableGithubEntry,
 } from "../fixtures/githubQueue";
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
-import { T, type AgentRow, type AutomationRow, type AutomationRunRow } from "../types";
-import { ensurePluginAgents } from "./market";
+import { T, type AutomationRow, type AutomationRunRow } from "../types";
 import { enabledPlugins } from "./plugins";
 import { inSpace } from "./util";
 
@@ -71,12 +52,8 @@ const ANSWERED = "githubAnswered";
 const REVIEWING = "githubReviewing";
 /** Entries of the review queue dismissed here, by the entry's id. */
 const DISMISSED = "githubDismissed";
-const SOURCES = "automationSources";
 const RUNTIME = "pluginRuntime";
 const BASE = "/plugins/github";
-
-const MANAGED_KINDS: ManagedKind[] = ["review_resolve", "review_fix", "review"];
-const FIX_MODE_OF: Record<ManagedKind, GithubFixMode> = { review: "off", review_fix: "small", review_resolve: "all" };
 
 function runtime(ctx: MockContext): PluginRuntimeRow {
   const table = ctx.db.table<PluginRuntimeRow>(RUNTIME);
@@ -94,50 +71,21 @@ function setScenario(ctx: MockContext, scenario: GithubScenario, hasToken: boole
   });
 }
 
-/** The Reviewer the managed automations ask: the space's agent called Reviewer, if it has one. */
-function reviewerId(ctx: MockContext): string | undefined {
-  return inSpace<AgentRow>(ctx, T.agents).find((a) => a.name === "Reviewer")?.id;
-}
-
-/**
- * A managed automation's graph as installing it renders it: Vero (`core/wren`) reviews and Ayan
- * (`core/bram`) fixes, added from the catalog when the space lacks them, each one added
- * with a line from the main agent (`ensurePluginAgents`, as the API's `bundleDeps`).
- */
-function managedGraph(ctx: MockContext, kind: ManagedKind, r: GhRepoRow, s: GithubRepoSettings) {
-  const ids = ensurePluginAgents(ctx, [GITHUB_BUNDLE_KEYS.reviewer, GITHUB_BUNDLE_KEYS.fixer]);
-  const reviewer = ids[GITHUB_BUNDLE_KEYS.reviewer] ?? reviewerId(ctx) ?? "github/reviewer";
-  const fixer = ids[GITHUB_BUNDLE_KEYS.fixer] ?? reviewer;
-  const g = githubGraph(kind, paramsOf(r.fullName, s), reviewer);
-  const fixes: string[] = [GITHUB_NODE_TYPES.fix];
-  return {
-    nodes: g.nodes.map((n) =>
-      fixes.includes(n.type) ? { ...n, config: { ...n.config, agentId: fixer } } : n,
-    ),
-    edges: g.edges,
-  };
-}
-
 /** Puts a freshly built scenario in the store, taking out what the previous one put there. */
-function rebuild(ctx: MockContext, scenario: GithubScenario, old: GhStateRow | undefined) {
+function rebuild(
+  ctx: MockContext,
+  scenario: GithubScenario,
+  old: GhStateRow | undefined,
+  fresh = false,
+) {
   const automations = ctx.db.table<AutomationRow>(T.automations);
-  const sources = ctx.db.table<GhSourceRow>(SOURCES);
   const runs = ctx.db.table<AutomationRunRow>(T.automationRuns);
   if (old) {
-    for (const id of old.automationIds) {
-      automations.remove(id);
-      sources.remove(id);
-    }
+    for (const id of old.automationIds) automations.remove(id);
     for (const id of old.automationRunIds) runs.remove(id);
   }
-  const agentId = reviewerId(ctx);
-  const b = buildScenario(ctx.space(), scenario, {
-    now: Date.parse(ctx.now()),
-    uuid: ctx.uuid,
-    ...(agentId ? { agentId } : {}),
-  });
+  const b = buildScenario(ctx.space(), scenario, { now: Date.parse(ctx.now()), uuid: ctx.uuid, fresh });
   for (const a of b.automations) automations.insert(a);
-  for (const s of b.sources) sources.insert(s);
   for (const r of b.automationRuns) runs.insert(r);
   return ctx.db.table<GhStateRow>(STATE).insert(b.state);
 }
@@ -196,108 +144,27 @@ function repoOf(state: GhStateRow, ctx: MockContext): GhRepoRow {
   return r;
 }
 
-/** Same test as the automations screens: the graph differs from what the plugin installed. */
-const content = (g: { name: string; nodes: AutomationNode[]; edges: AutomationEdge[] }) =>
-  JSON.stringify({
-    name: g.name,
-    nodes: g.nodes.map(({ position: _p, kind: _k, ...n }) => n),
-    edges: g.edges.map((e) => ({ s: e.source, p: e.sourcePort ?? "out", t: e.target })),
-  });
-
-function edited(ctx: MockContext, row: AutomationRow): boolean {
-  const src = ctx.db.table<GhSourceRow>(SOURCES).get(row.id);
-  return src ? content(row) !== content(src) : false;
-}
-
-interface Managed {
-  /** The managed kind that is switched on, if one is. */
-  on: ManagedKind | null;
-  /** The automation the row is about: the one switched on, else the one switched on last. */
-  row: AutomationRow | null;
-  kind: ManagedKind | null;
-  custom: boolean;
-}
-
-function managedOf(ctx: MockContext, r: GhRepoRow): Managed {
-  const autos = ctx.db.table<AutomationRow>(T.automations);
-  const get = (k: ManagedKind | null) => {
-    const id = k ? r.managed[k] : undefined;
-    return id ? (autos.get(id) ?? null) : null;
-  };
-  const on = MANAGED_KINDS.find((k) => get(k)?.enabled) ?? null;
-  const kind = on ?? r.lastManaged;
-  const row = get(kind);
-  return { on, row, kind, custom: row ? edited(ctx, row) : false };
-}
-
-/** The switches as they really are: whichever managed automation is on, with the stored params. */
-function settingsOf(r: GhRepoRow, m: Managed): GithubRepoSettings {
-  const fixMode = m.on ? FIX_MODE_OF[m.on] : "off";
-  return { ...r.settings, autoReview: m.on !== null, autoFix: fixMode !== "off", fixMode };
-}
-
-/** As the real API: saved logins keep their id; new ones must be users GitHub (the mock) knows. */
-function answerersOf(saved: GithubAnswerer[], logins: string[]): GithubAnswerer[] {
-  const unique = [...new Map(logins.map((l) => [l.toLowerCase(), l])).values()];
-  const known = new Map(saved.map((a) => [a.login.toLowerCase(), a]));
-  const find = (l: string) =>
-    known.get(l.toLowerCase()) ?? GITHUB_MOCK_USERS.find((u) => u.login.toLowerCase() === l.toLowerCase());
-  const unknown = unique.filter((l) => !find(l));
-  if (unknown.length)
-    throw invalid("Check who may answer.", {
-      issues: [
-        { key: "answerers", message: `GitHub has no user called ${unknown.join(", ")}. Check the spelling.` },
-      ],
-    });
-  return [...new Map(unique.map((l) => find(l)!).map((a) => [a.id, a])).values()];
-}
-
-function automationDto(
-  row: AutomationRow,
-  sourceKey: GithubRepoAutomation["sourceKey"],
-  custom: boolean,
-): GithubRepoAutomation {
-  return {
-    automationId: row.id,
-    name: row.name,
-    enabled: row.enabled,
-    sourceKey,
-    custom,
-    href: `/automations/${row.id}`,
-  };
-}
-
-function repoDto(ctx: MockContext, r: GhRepoRow): GithubRepoDto {
-  const m = managedOf(ctx, r);
-  const managedIds = new Set(Object.values(r.managed));
-  const others = inSpace<AutomationRow>(ctx, T.automations)
+/** The space's enabled automations whose GitHub trigger watches the repo, as the real API. */
+function watchersOf(ctx: MockContext, r: GhRepoRow): GithubRepoAutomation[] {
+  return inSpace<AutomationRow>(ctx, T.automations)
     .filter(
       (a) =>
         a.enabled &&
-        !managedIds.has(a.id) &&
-        a.nodes.some(
-          (n) => n.type === GITHUB_NODE_TYPES.pullRequest && n.config.repo === r.fullName,
-        ),
+        a.nodes.some((n) => n.type === GITHUB_NODE_TYPES.pullRequest && n.config.repo === r.fullName),
     )
-    .map((a) => automationDto(a, null, true));
-  const showRow = m.row && (m.on !== null || m.custom) ? m.row : null;
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((a) => ({ automationId: a.id, name: a.name, href: `/automations/${a.id}` }));
+}
+
+function repoDto(ctx: MockContext, r: GhRepoRow): GithubRepoDto {
   return {
     fullName: r.fullName,
     private: r.private,
     defaultBranch: r.defaultBranch,
     canPush: r.canPush,
     archived: r.archived,
-    view: m.custom ? "custom" : "switches",
-    settings: settingsOf(r, m),
-    automation:
-      showRow && m.kind
-        ? automationDto(
-            showRow,
-            MANAGED_KEY[m.kind] as GithubRepoAutomation["sourceKey"],
-            m.custom,
-          )
-        : null,
-    others,
+    paused: r.paused,
+    automations: watchersOf(ctx, r),
     workspaceId: r.workspaceId,
     lastPoll: r.lastPoll,
     nextPollAt: r.nextPollAt,
@@ -311,14 +178,15 @@ function limitsOf(ctx: MockContext, state: GhStateRow): GithubLimitsDto {
   return {
     day: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
     resetsAt: midnight.toISOString(),
+    // As the real API: the repos with counters today, under the default caps.
     repos: state.repos
-      .filter((r) => managedOf(ctx, r).on !== null || state.usage[r.fullName])
+      .filter((r) => state.usage[r.fullName])
       .map((r) => ({
         repo: r.fullName,
         reviews: state.usage[r.fullName]?.reviews ?? 0,
-        reviewsPerDay: r.settings.reviewsPerDay,
+        reviewsPerDay: GITHUB_DEFAULT_CAPS.reviewsPerDay,
         fixes: state.usage[r.fullName]?.fixes ?? 0,
-        fixesPerDay: r.settings.fixesPerDay,
+        fixesPerDay: GITHUB_DEFAULT_CAPS.fixesPerDay,
       })),
     running: state.runs.filter((r) => r.state === "running").length,
     queued: state.runs.filter((r) => r.state === "queued").length,
@@ -340,59 +208,6 @@ function usable(c: GithubConnectionDto) {
         ? "Connect a GitHub token first."
         : "The token doesn't work any more. Paste a new one first.",
     );
-}
-
-/** Installs the managed automation of `kind` for a repo (switched off), or re-renders it. */
-function installOrUpdate(
-  ctx: MockContext,
-  state: GhStateRow,
-  r: GhRepoRow,
-  kind: ManagedKind,
-  s: GithubRepoSettings,
-): AutomationRow {
-  const autos = ctx.db.table<AutomationRow>(T.automations);
-  const sources = ctx.db.table<GhSourceRow>(SOURCES);
-  const g = managedGraph(ctx, kind, r, s);
-  const name = `${MANAGED_NAME[kind]} · ${r.fullName}`;
-  const id = r.managed[kind];
-  const existing = id ? autos.get(id) : undefined;
-  const now = ctx.now();
-  if (existing) {
-    // Only an unedited copy is re-rendered: the owner's edits are never overwritten here.
-    if (edited(ctx, existing)) return existing;
-    sources.update(existing.id, { name, nodes: structuredClone(g.nodes), edges: structuredClone(g.edges) });
-    return autos.update(existing.id, { name, nodes: g.nodes, edges: g.edges, updatedAt: now })!;
-  }
-  const newId = ctx.uuid();
-  sources.insert({
-    id: newId,
-    spaceId: ctx.space(),
-    plugin: GITHUB_PLUGIN_ID,
-    key: MANAGED_KEY[kind],
-    installedVersion: 1,
-    name,
-    nodes: structuredClone(g.nodes),
-    edges: structuredClone(g.edges),
-  });
-  r.managed[kind] = newId;
-  state.automationIds.push(newId);
-  return autos.insert({
-    id: newId,
-    spaceId: ctx.space(),
-    name,
-    description: MANAGED_DESCRIPTION[kind],
-    enabled: false,
-    nodes: g.nodes,
-    edges: g.edges,
-    installedBy: GITHUB_PLUGIN_ID,
-    marketEntryId: null,
-    lastRunAt: null,
-    lastRunStatus: null,
-    createdAt: now,
-    updatedAt: now,
-    dailyCapMicrousd: null,
-    version: 1,
-  });
 }
 
 interface GhAnsweredRow {
@@ -434,9 +249,6 @@ export const dismissedGithubRuns = (ctx: MockContext): Set<string> => idsInSpace
 /** The mock's stand-in for GitHub refusing the bot's reply: a note that says "offline". */
 const OFFLINE = /offline/i;
 const NOT_POSTED = "Saved in Polvo, but it could not be posted on GitHub. The fix still starts from it.";
-
-const CUSTOM =
-  "This repository runs a custom automation. Edit it in Automations, or reset it.";
 
 export const routes = [
   // The review queue's question, answered here (github-loop design §5). Once: a second answer is a
@@ -505,8 +317,9 @@ export const routes = [
       });
     const connection = connectionFor("ok", Date.parse(ctx.now()));
     if (state.repos.length === 0) {
-      // A first connection: the demo's three repos appear.
+      // A first connection: the demo's three repos appear, with nothing installed on them (#622).
       setScenario(ctx, "ok", true);
+      rebuild(ctx, "ok", state, true);
       return load(ctx).connection;
     }
     // A new token for a bot that was connected before: everything else stays as it was.
@@ -535,62 +348,16 @@ export const routes = [
     const state = load(ctx);
     usable(state.connection);
     const items = state.repos.map((r) => repoDto(ctx, r));
-    const active = (x: GithubRepoDto) => (x.automation || x.others.length > 0 ? 0 : 1);
+    const active = (x: GithubRepoDto) => (x.automations.length > 0 ? 0 : 1);
     items.sort((a, b) => active(a) - active(b) || a.fullName.localeCompare(b.fullName));
     return { items, truncated: false, fetchedAt: ctx.now() };
-  }),
-
-  route("PATCH", `${BASE}/repos/:owner/:repo`, (ctx) => {
-    const state = load(ctx);
-    usable(state.connection);
-    const r = repoOf(state, ctx);
-    const m = managedOf(ctx, r);
-    if (m.custom) throw conflict(CUSTOM);
-    const patch = parse(githubRepoPatch, ctx.body);
-    const next = applyGithubRepoPatch(settingsOf(r, m), patch);
-    if (patch.answerers !== undefined) next.answerers = answerersOf(r.settings.answerers, patch.answerers);
-    // As the real API: switching off stays possible on an archived repo.
-    if (r.archived && next.autoReview)
-      throw conflict("This repository is archived on GitHub, so nothing can run on it.");
-    if (next.fixMode === "all" && next.checks.length === 0)
-      throw conflict(
-        "Review and fix issues needs at least one check: polvo runs the checks before a fix goes out. Add the commands under Checks first.",
-      );
-    if (
-      next.autoFix &&
-      (!r.canPush || state.connection.missing.some((s) => s.permission === "contents"))
-    )
-      throw conflict(
-        "polvo-bot can't push to this repository, so it can't open fix PRs. On GitHub, give the token Contents: Read and write, and the bot write access to the repository.",
-      );
-    const preset = presetOf(next);
-    const autos = ctx.db.table<AutomationRow>(T.automations);
-    for (const kind of MANAGED_KINDS) {
-      if (preset === kind) {
-        const row = installOrUpdate(ctx, state, r, kind, next);
-        autos.update(row.id, { enabled: true, updatedAt: ctx.now() });
-        r.lastManaged = kind;
-      } else {
-        const id = r.managed[kind];
-        if (id && autos.get(id)?.enabled) autos.update(id, { enabled: false, updatedAt: ctx.now() });
-      }
-    }
-    r.settings = { ...next, paused: r.settings.paused };
-    save(ctx, state);
-    return repoDto(ctx, r);
-  }),
-
-  route("GET", `${BASE}/repos/:owner/:repo/check-suggestions`, (ctx) => {
-    const state = load(ctx);
-    usable(state.connection);
-    return { commands: GITHUB_MOCK_SUGGESTIONS[repoOf(state, ctx).fullName] ?? [] };
   }),
 
   route("POST", `${BASE}/repos/:owner/:repo/pause`, (ctx) => {
     const state = load(ctx);
     const r = repoOf(state, ctx);
     const { paused } = parse(githubPauseInput, ctx.body);
-    r.settings = { ...r.settings, paused };
+    r.paused = paused;
     save(ctx, state);
     return repoDto(ctx, r);
   }),
@@ -600,25 +367,6 @@ export const routes = [
     const { paused } = parse(githubPauseInput, ctx.body);
     save(ctx, { ...state, paused });
     return overviewOf(ctx, { ...state, paused });
-  }),
-
-  route("POST", `${BASE}/repos/:owner/:repo/automation/reset`, (ctx) => {
-    const state = load(ctx);
-    const r = repoOf(state, ctx);
-    parse(githubAutomationResetInput, ctx.body);
-    const m = managedOf(ctx, r);
-    if (!m.custom || !m.row || !m.kind) throw conflict("This repository's automation has no edits to reset.");
-    const g = managedGraph(ctx, m.kind, r, r.settings);
-    const name = `${MANAGED_NAME[m.kind]} · ${r.fullName}`;
-    ctx.db.table<GhSourceRow>(SOURCES).update(m.row.id, {
-      name,
-      nodes: structuredClone(g.nodes),
-      edges: structuredClone(g.edges),
-    });
-    ctx.db
-      .table<AutomationRow>(T.automations)
-      .update(m.row.id, { name, nodes: g.nodes, edges: g.edges, updatedAt: ctx.now() });
-    return repoDto(ctx, r);
   }),
 
   route("GET", `${BASE}/runs`, (ctx) => {

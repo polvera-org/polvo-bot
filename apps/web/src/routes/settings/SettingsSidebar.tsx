@@ -3,7 +3,6 @@ import { CountBadge, Icon, Input } from "@polvo/ui";
 import { useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
-import { usePlugins } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { useProgramPlugins } from "../../components/programs/usePrograms";
 import {
@@ -16,7 +15,7 @@ import {
 import { matchesQuery } from "../../layout/JumpSheet";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { connectionValue } from "./AiSettings";
-import { currentSetting, PLUGIN_SCREENS, PLUGIN_SCREENS_GROUP } from "./nav";
+import { currentSetting } from "./nav";
 
 import "./settings-sidebar.css";
 
@@ -27,16 +26,11 @@ const haystack = (d: Destination) => `${d.label} ${d.gloss} ${d.keywords ?? ""}`
 /** The groups the sidebar lists: the same as Settings home, plus Advanced's pages while searching. */
 function useGroups(searching: boolean): DestinationGroup[] {
   const { spaces } = useActiveSpace();
-  const pluginScreens = (usePlugins().data ?? [])
-    .filter((p) => p.state.enabled)
-    .flatMap((p) => PLUGIN_SCREENS[p.id] ?? []);
   // With one space (most owners) the spaces page waits behind Advanced, as on the home.
   const you = [ACCOUNT_DESTINATION, ...(spaces.length > 1 && SPACES ? [SPACES] : [])];
   return [
     { title: "", items: you },
-    ...SETTINGS_GROUPS.map((g) =>
-      g.title === PLUGIN_SCREENS_GROUP ? { ...g, items: [...g.items, ...pluginScreens] } : g,
-    ),
+    ...SETTINGS_GROUPS,
     // While searching, Advanced's pages too, less the ones already listed above (Spaces).
     ...(searching
       ? [{ ...ADVANCED_GROUP, items: ADVANCED_GROUP.items.filter((d) => !you.includes(d)) }]

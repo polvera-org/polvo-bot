@@ -43,9 +43,10 @@ function useReviewerSeed(): string {
 
 /**
  * Route `/settings/github`: the GitHub plugin's settings, for someone who is not an engineer.
- * The connection first (a setup guide until there is a token), then one row per repository with
- * the two switches (a friendly view onto the plugin's ready-made automations), then what
- * happened lately, then the one switch that pauses everything.
+ * Connecting GitHub is a token and a repo list, nothing more (#622): the connection first (a setup
+ * guide until there is a token), then one row per repository with the owner's own automations
+ * that watch it, then what happened lately, then the one switch that pauses everything. Nothing
+ * here installs an automation.
  */
 export function GithubSettings() {
   const plugins = usePlugins();
@@ -62,7 +63,7 @@ export function GithubSettings() {
     <PageScaffold
       title="GitHub"
       back="/settings"
-      description="polvo reviews new commits on your pull requests through a bot account, fixes the small things when you let it, and asks you about the rest."
+      description="Connect a bot account with its token, and see the repositories it can reach. Nothing is set up for you: your automations with a GitHub trigger act on these repositories."
     >
       {plugins.isSuccess && !on ? (
         <EmptyState
@@ -82,7 +83,6 @@ export function GithubSettings() {
               {works ? (
                 <GithubRepos
                   query={repos}
-                  connection={o.connection}
                   limits={o.limits}
                   runs={runs.data?.pages.flatMap((p) => p.items) ?? []}
                   reviewerSeed={seed}

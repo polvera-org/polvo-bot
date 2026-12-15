@@ -134,15 +134,22 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect(list.items.map((r) => r.fullName)).toEqual([APP, DOCS, OLD, QUEUE]);
     expect(list.truncated).toBe(false);
     expect(list.items.find((r) => r.fullName === DOCS)).toMatchObject({ private: true, canPush: false });
-    for (const r of list.items) expect(r).toMatchObject({ view: "switches", automation: null, others: [] });
+    for (const r of list.items) expect(r).toMatchObject({ paused: false, automations: [] });
   });
 
-  // #623: the per-repo switches went with the automations they installed.
+  // #622/#623: connecting GitHub is a token and a repo list; the per-repo switches went with the
+  // automations they installed.
   it("the switches are gone: no repo settings, no automation reset, no check suggestions; nothing is installed", async () => {
     expect((await m.c.call("PATCH", `/api/plugins/github/repos/${APP}`, { autoReview: true })).status).toBe(404);
     expect((await m.c.call("POST", `/api/plugins/github/repos/${APP}/automation/reset`, { discardEdits: true })).status).toBe(404);
     expect((await m.c.call("GET", `/api/plugins/github/repos/${APP}/check-suggestions`)).status).toBe(404);
-    expect((await repoOf(APP)).settings).toMatchObject({ autoReview: false, autoFix: false, fixMode: "off" });
+    for (const r of (await repos()).items) {
+      expect(r).not.toHaveProperty("settings");
+      expect(r).not.toHaveProperty("view");
+    }
+    // Enabling the plugin, connecting (twice: earlier tests) and listing the repos installed nothing.
+    const all = z.object({ items: z.array(automationSchema) }).parse((await m.c.call("GET", "/api/automations")).json).items;
+    expect(all).toEqual([]);
     const bundled = (await m.c.call("GET", "/api/automations/bundled")).json as { items: { pluginId: string }[] };
     expect(bundled.items.filter((b) => b.pluginId === "github")).toEqual([]);
     const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
@@ -162,10 +169,9 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
 
   it("pause: per repo and global", async () => {
     const paused = githubRepoSchema.parse(await web.pauseGithubRepo(APP, { paused: true }));
-    expect(paused.settings.paused).toBe(true);
-    expect(paused.automation).toBeNull();
-    expect((await repoOf(APP)).settings.paused).toBe(true);
-    expect(githubRepoSchema.parse(await web.pauseGithubRepo(APP, { paused: false })).settings.paused).toBe(false);
+    expect(paused).toMatchObject({ paused: true, automations: [] });
+    expect((await repoOf(APP)).paused).toBe(true);
+    expect(githubRepoSchema.parse(await web.pauseGithubRepo(APP, { paused: false })).paused).toBe(false);
 
     expect(githubOverviewSchema.parse(await web.pauseGithub({ paused: true })).paused).toBe(true);
     expect(githubOverviewSchema.parse(await web.getGithubOverview()).paused).toBe(true);
@@ -305,7 +311,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
     expect((await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {})).status).toBe(409);
     const id = await watch(DOCS, "My docs loop");
     try {
-      expect((await repoOf(DOCS)).others).toEqual([expect.objectContaining({ automationId: id, custom: true })]);
+      expect((await repoOf(DOCS)).automations).toEqual([{ automationId: id, name: expect.any(String), href: `/automations/${id}` }]);
       const head = "4".repeat(40);
       gh.pull(DOCS, { number: 4, sha: head, title: "Docs", user: { login: "dev", id: 42 }, head: { ref: "docs", sha: head, repo: { full_name: DOCS } }, base: { ref: "main" } });
       const fired = await m.c.call("POST", `/api/plugins/github/repos/${DOCS}/pulls/4/run`, {});
@@ -338,7 +344,7 @@ describe.skipIf(!reachable)("github contract (web client against the composed se
       return automationRunSchema.parse(await automations.getAutomationRun(runId!)).automationId;
     };
     try {
-      expect((await repoOf(APP)).others.map((o) => o.automationId)).toEqual([...ids].sort());
+      expect((await repoOf(APP)).automations.map((o) => o.automationId)).toEqual([...ids].sort());
       // Each automation whose run stopped, whichever is listed first.
       for (const id of ids) expect(await fired(id)).toBe(id);
       // None named, or one that does not watch the repository: the first that watches it.
