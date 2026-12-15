@@ -16,9 +16,6 @@ import { ChangeProposalEntry } from "./ChangeProposalEntry";
 const KIND_WORDS: Record<QueueKind, string> = {
   approval: "Needs your OK",
   merge: "Merge past a limit",
-  // The entry is read-only until #650 removes it with the engine: its card is gone, so it shows
-  // its facts and a link only.
-  proposal: "Pull request proposal",
   change: "Proposed change",
   pr_tick: "Open pull request",
   github: "On GitHub",

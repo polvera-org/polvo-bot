@@ -61,7 +61,7 @@ propose_hire drafts a new agent for the owner. Use it only when the owner asks f
 In a few plain lines: what is running, what is done, what waits on them. Ask only about decisions that are theirs. Never relay reports, tool output or branch names.`;
 
 const PULL_REQUESTS =
-  "You set up your own pull request: push your branch and open it with git and gh, and the owner approves the card in the Changes sheet. An independent child pushes its own branch and opens its own pull request.";
+  "You set up your own pull request: push your branch and open it with git and gh. An independent child pushes its own branch and opens its own pull request.";
 
 /** The lead's guide. `computer`: kept for the callers; one path goes out now, on any run. */
 export function leadGuide(_o: { computer?: boolean } = {}): string {
