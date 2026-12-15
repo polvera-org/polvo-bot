@@ -47,39 +47,42 @@ const NAMES_GITHUB = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(?:www\.)?github
 export function readGithubAddress(raw: string): GithubAddress | { problem: string } | null {
   const u = raw.trim();
   if (!NAMES_GITHUB.test(u)) return null;
-  const refused = { problem: GITHUB_ADDRESS_PROBLEM };
-  let path: string;
-  const scp = /^([^@/:\s]+)@github\.com:(.*)$/i.exec(u);
-  if (scp) {
-    if (scp[1] !== "git") return refused;
-    path = scp[2]!;
-  } else {
-    const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(u)?.[1]?.toLowerCase();
-    let parsed: URL;
-    try {
-      parsed = new URL(scheme ? u : `https://${u}`);
-    } catch {
-      // ignore: not a URL at all
-      return refused;
-    }
-    if (scheme === "ssh") {
-      if (parsed.username !== "git" || parsed.password || !["", "22"].includes(parsed.port)) return refused;
-    } else {
-      if (scheme && scheme !== "https" && scheme !== "http") return refused;
-      if (parsed.username || parsed.password) return { problem: GITHUB_ADDRESS_WITH_LOGIN };
-      if (parsed.port) return refused;
-    }
-    if (parsed.search || parsed.hash || /[?#]/.test(u)) return refused;
-    path = parsed.pathname.replace(/^\//, "");
-    // The URL parser folds `..` away: the address must say exactly what it names.
-    if (!u.toLowerCase().endsWith(path.toLowerCase())) return refused;
-  }
+  const path = githubPathOf(u);
+  if (typeof path !== "string") return path;
   const m = /^([^/]+)\/([^/]+)$/.exec(path.replace(/\/$/, ""));
-  if (!m) return refused;
-  const owner = m[1]!;
-  const repo = m[2]!.replace(/\.git$/i, "");
-  if (!GITHUB_OWNER.test(owner) || !GITHUB_REPO.test(repo) || repo === "." || repo === "..") return refused;
+  const owner = m?.[1] ?? "";
+  const repo = (m?.[2] ?? "").replace(/\.git$/i, "");
+  if (!GITHUB_OWNER.test(owner) || !GITHUB_REPO.test(repo) || repo === "." || repo === "..")
+    return { problem: GITHUB_ADDRESS_PROBLEM };
   return { owner, repo, fullName: `${owner}/${repo}`, cloneUrl: `https://github.com/${owner}/${repo}.git` };
+}
+
+/** The `owner/repo…` part of a github.com address, or why it names nothing polvo can clone. */
+function githubPathOf(u: string): string | { problem: string } {
+  const refused = { problem: GITHUB_ADDRESS_PROBLEM };
+  const scp = /^([^@/:\s]+)@github\.com:(.*)$/i.exec(u);
+  if (scp) return scp[1] === "git" ? scp[2]! : refused;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(u)?.[1]?.toLowerCase() ?? "";
+  let parsed: URL;
+  try {
+    parsed = new URL(scheme ? u : `https://${u}`);
+  } catch {
+    // ignore: not a URL at all
+    return refused;
+  }
+  if (scheme !== "ssh" && (parsed.username || parsed.password)) return { problem: GITHUB_ADDRESS_WITH_LOGIN };
+  if (!plainUrl(parsed, scheme) || /[?#]/.test(u)) return refused;
+  const path = parsed.pathname.replace(/^\//, "");
+  // The URL parser folds `..` away: the address must say exactly what it names.
+  return u.toLowerCase().endsWith(path.toLowerCase()) ? path : refused;
+}
+
+/** A web or SSH address with nothing but a path: no query, no other port, `git@` for SSH. */
+function plainUrl(parsed: URL, scheme: string): boolean {
+  if (parsed.search || parsed.hash) return false;
+  if (scheme === "ssh")
+    return parsed.username === "git" && !parsed.password && (parsed.port === "" || parsed.port === "22");
+  return ["", "https", "http"].includes(scheme) && parsed.port === "";
 }
 
 export const workspaceSchema = z.object({
