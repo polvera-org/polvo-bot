@@ -8,5 +8,5 @@ proposal routes or tools, and the proposal entries of the review queue and the s
 counter are gone with it. An agent pushes its branch and runs `gh pr create` on its computer, and
 the owner reviews and merges on GitHub. A lead still merges stacked children into its own branch,
 and an independent child is refused when a lead tries to merge it: it sends its own work out. A
-chat without a computer can no longer push, and says in its report that its work is ready for a
-pull request. The proposal tables drop in a later upgrade.
+chat without a computer can no longer push: its work stays on its branch, and it says in its
+report that it is ready for a pull request. The proposal tables drop in a later upgrade.

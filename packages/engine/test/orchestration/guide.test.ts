@@ -154,7 +154,7 @@ describe("childGuide", () => {
       expect(g).toContain(
         "Do not push and do not open a pull request: your lead does not merge an independent child's work.",
       );
-      expect(g).toContain("It stays on your branch, which the owner can send out from the Changes sheet.");
+      expect(g).toContain("It stays on your branch, and the owner decides what happens to it.");
       expect(g).not.toContain("gh pr create");
     }
   });

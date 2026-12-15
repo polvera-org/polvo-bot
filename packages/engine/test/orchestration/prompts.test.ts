@@ -45,7 +45,7 @@ describe("taskMessage closing line", () => {
     expect(text).toContain(
       "Do not push and do not open a pull request: Ori does not merge an independent child's work.",
     );
-    expect(text).toContain("It stays on your branch, which the owner can send out from the Changes sheet.");
+    expect(text).toContain("It stays on your branch, and the owner decides what happens to it.");
   });
 
   it("an independent child on a computer run pushes its branch and opens its pull request", () => {

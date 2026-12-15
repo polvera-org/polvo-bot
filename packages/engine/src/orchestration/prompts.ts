@@ -21,12 +21,11 @@ export const childPrPushes = (pr: number): string =>
 
 /**
  * Any other child with a folder: its lead merges its work; a pull request is not its to open.
- * `independent`: its lead never merges it, so its work stays on its branch, for the owner's
- * Changes sheet.
+ * `independent`: its lead never merges it (#650), so its work stays on its branch, for the owner.
  */
 export const childNoPush = (lead: string, independent = false): string =>
   independent
-    ? `Do not push and do not open a pull request: ${lead} does not merge an independent child's work. It stays on your branch, which the owner can send out from the Changes sheet. If you are asked for a pull request, say in your report that the work is ready for one.`
+    ? `Do not push and do not open a pull request: ${lead} does not merge an independent child's work. It stays on your branch, and the owner decides what happens to it. If you are asked for a pull request, say in your report that the work is ready for one.`
     : `Do not push and do not open a pull request: ${lead} merges your work. If you are asked for a pull request, say in your report that the work is ready for one.`;
 
 /**
