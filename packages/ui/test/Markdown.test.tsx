@@ -70,6 +70,15 @@ describe("Markdown: GFM", () => {
     expect(cell).not.toHaveAttribute("data-label");
   });
 
+  it("leaks no react-markdown `node` onto any element of a table", () => {
+    const { container } = render(
+      <Markdown>{`| Item | Amount |\n|---|---|\n| Received | R$ 0,00 |\n\n| | |\n|---|---|\n| Open | R$ 5,00 |`}</Markdown>,
+    );
+    expect(container.querySelectorAll("table")).toHaveLength(2);
+    const leaked = [...container.querySelectorAll("*")].filter((el) => el.hasAttribute("node"));
+    expect(leaked.map((el) => el.tagName)).toEqual([]);
+  });
+
   it("drops an empty header band", () => {
     const { container } = render(
       <Markdown>{"| | |\n|---|---|\n| Received | R$ 0,00 |\n| Open | R$ 5,00 |"}</Markdown>,

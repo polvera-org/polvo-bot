@@ -131,14 +131,14 @@ const components: Components = {
     return <Table layout="scroll">{children}</Table>;
   },
   // A model that writes `| | |` as the header leaves an empty band: drop it.
-  thead({ node, children }) {
-    if (isEmptyHeader(node)) return null;
+  thead({ node: _node, children }) {
+    if (isEmptyHeader(_node)) return null;
     return <TableHead>{children}</TableHead>;
   },
-  tbody({ children, ...rest }) {
+  tbody({ node: _node, children, ...rest }) {
     return <TableBody {...rest}>{children}</TableBody>;
   },
-  tr({ children, ...rest }) {
+  tr({ node: _node, children, ...rest }) {
     return <TableRow {...rest}>{children}</TableRow>;
   },
   // The numeric class and a column's alignment come from rehypeNumericCells; pass them on.

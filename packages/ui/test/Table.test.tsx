@@ -174,6 +174,24 @@ describe("Table styles", () => {
     expect(long).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
+  it("aligns wrapped cells to the top in the scroll layout only", () => {
+    const scroll =
+      rule(".polvo-table--scroll .polvo-table__cell, .polvo-table--scroll .polvo-table__header-cell");
+    expect(scroll).toMatch(/vertical-align:\s*top/);
+    // nothing aligns cells outside that layout: the default stacking table keeps its own
+    const plain: string[] = [];
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1]!.split(",").map((s) => s.trim());
+      if (
+        selectors.some(
+          (s) => s.split(/\s+/).includes(".polvo-table__cell") && !s.includes("--scroll"),
+        )
+      )
+        plain.push(m[2]!);
+    }
+    expect(plain.join("\n")).not.toMatch(/vertical-align/);
+  });
+
   it("keeps the mobile card stacking only for the stacking layout", () => {
     const narrow = /@media \(max-width: 639px\)\s*\{([\s\S]*)\}\s*$/.exec(css)?.[1] ?? "";
     expect(narrow).toContain(".polvo-table__row");

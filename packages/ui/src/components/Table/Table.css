@@ -49,6 +49,12 @@
     padding: var(--polvo-space-3);
     border-bottom: 1px solid var(--polvo-border);
   }
+  /* the scroll layout is read as a document (Markdown): a wrapped cell lines up with the first
+     line of its neighbours instead of centring against them */
+  .polvo-table--scroll .polvo-table__cell,
+  .polvo-table--scroll .polvo-table__header-cell {
+    vertical-align: top;
+  }
   .polvo-table__row:last-child .polvo-table__cell {
     border-bottom: none;
   }
