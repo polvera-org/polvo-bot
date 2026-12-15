@@ -66,6 +66,26 @@ function urlOfTab(id: string): string {
 }
 
 /**
+ * The navigation state that closes a tab once the move off it commits. Closing the tab on screen
+ * moves first and drops the tab after: a leave guard ("Leave without saving?") that keeps the
+ * screen keeps its tab too, and its Leave replays the move, state and all.
+ */
+interface ClosesTab {
+  closesTab: string;
+}
+
+const closesTabOf = (state: unknown): string | null =>
+  typeof state === "object" &&
+  state !== null &&
+  "closesTab" in state &&
+  typeof state.closesTab === "string"
+    ? state.closesTab
+    : null;
+
+/** History entries whose tab close was done: back onto one does not close the tab again. */
+const closesDone = new Set<string>();
+
+/**
  * What the app knows about each open chat: the thread list first (refreshed every 4 s, it carries
  * every main chat and each agent's newest chats), then each chat it does not carry read on its
  * own, with the cache key `useThread` uses. A chat that answers 404 is `gone`. A file or space
@@ -276,17 +296,22 @@ export function useOpenChats() {
     if (pathname !== url) void navigate(url, { replace: phone });
   };
 
-  /** Rows 7 to 9. The set is saved first; the URL follows with replace, so Back skips it. */
+  /**
+   * Rows 7 to 9. A tab off screen goes at once. The tab on screen moves first, with replace so
+   * Back skips it, and goes once the move commits (`useKeepTabs`): a screen whose leave guard
+   * keeps it keeps its tab.
+   */
   const close = (id: string) => {
     if (id !== active) {
       store.close(id);
       return;
     }
     const next = afterClose(chats, id);
-    store.close(id);
-    if (next) void navigate(urlOfTab(next), { replace: true });
+    const state: ClosesTab = { closesTab: id };
+    if (next) void navigate(urlOfTab(next), { replace: true, state });
     else {
-      void navigate(parseFileTabId(id) || isSpaceTabId(id) ? "/folders" : "/", { replace: true });
+      const home = parseFileTabId(id) || isSpaceTabId(id) ? "/folders" : "/";
+      void navigate(home, { replace: true, state });
       focusNewChat();
     }
   };
@@ -317,9 +342,12 @@ export function useOpenChats() {
  *   file only under a root that exists).
  * - Prune: a chat that answers 404 loses its tab, and an archived one once it is off screen; a file
  *   tab goes when its folder is no longer listed, a space file tab when its root is gone.
+ * - Close: the tab a close moved off (`useOpenChats().close`) goes once that move commits.
  */
 export function useKeepTabs(): void {
-  const { spaceId, tabs, remoteRev, open, prune } = useOpenTabs();
+  const { spaceId, tabs, remoteRev, open, close, prune } = useOpenTabs();
+  const location = useLocation();
+  const closing = closesTabOf(location.state);
   const active = useActiveTabId();
   const { threads, gone } = useTabThreads(tabs.map((t) => t.id));
   const workspaces = useWorkspaces().data;
@@ -338,6 +366,13 @@ export function useKeepTabs(): void {
   const goneSeen = useRef(new Set<string>());
   /** The arrival last counted, so another window's change only adds a missing tab back. */
   const arrived = useRef<string | null>(null);
+
+  // A close's move committed: its tab goes now, once per history entry.
+  useLayoutEffect(() => {
+    if (!closing || closesDone.has(location.key)) return;
+    closesDone.add(location.key);
+    close(closing);
+  }, [closing, location.key, close]);
 
   // Keyed on the URL and on other windows' changes, never on the set itself: closing the selected
   // tab changes the set one render before the URL moves, and an effect on the set would put the
