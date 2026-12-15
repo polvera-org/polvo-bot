@@ -20,9 +20,10 @@ import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
 
 /*
- * Pull request proposals against the real API's shapes
- * (`apps/api/src/modules/proposals/proposals.routes.ts`): the network transport is on
- * (`VITE_MOCK=0`) and `fetch` answers as the server does.
+ * Pull request proposals against the API's old wire shapes: the proposal routes
+ * (`apps/api/src/modules/proposals/`) were removed in #650, and the shared shapes stay until the
+ * web's last readers go. The network transport is on (`VITE_MOCK=0`) and `fetch` answers as the
+ * server did.
  */
 
 const SPACE_ID = "00000000-0000-4000-8000-00000000aaaa";

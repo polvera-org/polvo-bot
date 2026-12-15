@@ -478,8 +478,9 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
         child: "beta",
         text: "Continue: fix the conflict markers in shared.txt.",
       }),
+      // Delta is independent: its lead gets no pull request for it, and the merge is refused.
       call("merge_child", { child: "delta" }),
-      ...fakeScripts.reply("Beta continues; delta's pull request is asked for."),
+      ...fakeScripts.reply("Beta continues; delta sends its own work out."),
     ]);
     book.add("Beta", [
       { writeFile: { path: "shared.txt", content: "one\ntwo (lead and beta)\nthree\n" } },
@@ -520,9 +521,6 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
 
   it("after the restart: beta fixes its markers and is merged; the owner approves gamma", async () => {
     expect((await result("message_child", "beta")).payload).toMatchObject({ queued: false });
-    // Delta is independent: its lead does not merge it, and it opens its own pull request.
-    const refused = await result("merge_child", "delta");
-    expect(refused.payload).toMatchObject({ status: "refused", reason: "independent" });
     // Beta's report: delivered when the lead's run ends, or when its batch window ends (now).
     await until(
       async () => ["reported", "merged"].includes((await childRow(kids.beta)).state),
@@ -551,7 +549,7 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
       alpha: ["merged", true],
       beta: ["merged", true],
       gamma: ["merged", true],
-      delta: ["pr_open", true],
+      delta: ["reported", false],
     });
     expect(reviewListSchema.parse((await c.get("/api/review")).json)).toEqual({
       entries: [],
@@ -584,10 +582,12 @@ describe.skipIf(!reachable)("orchestration end to end", () => {
     ).toBe("");
 
     for (const k of all) {
-      expect(existsSync(copies[k.title]!), `${k.title}'s copy`).toBe(false);
-      expect((await segmentOf(k.threadId)).checkoutPath).toBeNull();
-      // Merged children's branches are deleted; the independent child's branch is its pull request.
-      expect(hasRef(m, k.branch!), `${k.title}'s branch`).toBe(k.title === "delta");
+      // The independent child is not merged: it keeps its copy and its branch, for its own pull
+      // request. A merged child's copy and branch are gone.
+      const independent = k.title === "delta";
+      expect(existsSync(copies[k.title]!), `${k.title}'s copy`).toBe(independent);
+      expect((await segmentOf(k.threadId)).checkoutPath === null).toBe(!independent);
+      expect(hasRef(m, k.branch!), `${k.title}'s branch`).toBe(independent);
     }
   });
 });
