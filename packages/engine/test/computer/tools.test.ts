@@ -1,5 +1,6 @@
 // The tool list by tier (agent's computer design 7): a computer run is not offered the GitHub
-// plugin's chat tools, and is refused them when it asks by name. A standard run keeps them all.
+// chat tools, and is refused them when it asks by name. A standard run keeps them all. The pull
+// request proposal tools are gone from every run (#647), so they are in neither list.
 import { request } from "node:http";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
