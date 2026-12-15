@@ -31,9 +31,13 @@ import { billingFromSettings, billingSettingsFields, buildHarnessEnv } from "@po
 import {
   CRABAGENT_DEFAULT_PROVIDER,
   CRABAGENT_PROVIDER_MODELS,
+  CRABAGENT_DEFAULT_COMPACT_AT,
   CRABAGENT_PROVIDERS,
+  compactAtPct,
+  modelContextProblems,
   modelPriceProblems,
   modelsFromSetting,
+  windowTokens,
   type CrabagentProvider,
 } from "./models.js";
 import { CRABAGENT_CLI_PIN } from "./pin.js";
@@ -121,11 +125,6 @@ const absolute = (v: unknown): string | null => {
   const p = text(v);
   return p && isAbsolute(p) ? p : null;
 };
-/** A context window in tokens: a whole number in a plausible range, or not used at all. */
-const tokens = (v: unknown): number | null => {
-  const n = typeof v === "number" ? v : /^\d{4,8}$/.test(text(v) ?? "") ? Number(text(v)) : NaN;
-  return Number.isInteger(n) && n >= 8000 && n <= 10_000_000 ? n : null;
-};
 
 /**
  * The plugin's key for the most model requests crabagent makes in one turn of its own
@@ -159,17 +158,22 @@ export function profileOptions(config: Readonly<Record<string, unknown>>): Craba
   const template = text(config.template);
   const modelKeys = providerSettingsKeys(provider);
   const baseUrl = text(config[modelKeys.baseUrl] ?? config.baseUrl);
+  const compactAt = compactAtPct(config.compactAt);
   return {
     provider,
     // Anthropic and SubQ always use their fixed addresses.
     baseUrl: provider !== "anthropic" && provider !== "subq" && hostOf(baseUrl) ? baseUrl : null,
     backend: unset(config.backend) ? CRABAGENT_DEFAULT_BACKEND : oneOf<CrabagentBackend>(config.backend, CRABAGENT_BACKENDS),
     template: template && TEMPLATE.test(template) ? template : CRABAGENT_DEFAULT_TEMPLATE,
-    models: modelsFromSetting(config.models ?? config[modelKeys.models], provider, config.modelPrices ?? config[modelKeys.prices]),
+    models: modelsFromSetting(config.models ?? config[modelKeys.models], provider, config.modelPrices ?? config[modelKeys.prices], {
+      context: config.modelContext,
+      compactAt,
+    }),
     sandcrabHome: absolute(config.sandcrabHome),
     crabd: absolute(config.crabdPath),
     templatesDir: absolute(config.templatesDir),
-    contextWindow: tokens(config.contextWindow),
+    contextWindow: windowTokens(config.contextWindow),
+    compactAt,
     maxTurns: maxTurns(config[MAX_TURNS_KEY]),
   };
 }
@@ -287,7 +291,21 @@ const ADVANCED_FIELDS = [
     key: "contextWindow",
     kind: "text",
     label: "Context window (tokens)",
-    help: "The model's context window, when crabagent does not know the model: it assumes 128000 then, and compacts the conversation at 80 % of it. Empty: crabagent's own figure.",
+    help: "The context window of a model that has none of its own in the list or under Model context. Without one crabagent assumes 128000 tokens for a model it does not know. Empty: crabagent's own figure.",
+    advanced: true,
+  },
+  {
+    key: "compactAt",
+    kind: "number",
+    label: "Compact at (% of the context window)",
+    help: `When crabagent compacts the conversation on its own: this share of the model's context window, after the 20000 tokens it keeps for the answer. A whole number from 1 to 100; 100 waits until the conversation no longer fits. The default of every model without its own under Model context; an agent's own setting wins over both. Empty: crabagent's own ${CRABAGENT_DEFAULT_COMPACT_AT} %.`,
+    advanced: true,
+  },
+  {
+    key: "modelContext",
+    kind: "text",
+    label: "Model context",
+    help: "Per model, separated by `;`: `model = window / target%`, either part alone, e.g. `subq-savant-1.4 = 4000000 / 40%; my-model = 25%`. The window is the model's true context window in tokens; the target says when crabagent compacts, as Compact at does.",
     advanced: true,
   },
   {
@@ -447,9 +465,10 @@ export function createCrabagentPlugin(): Plugin {
       const health = await withProbeEnv((env) => harness.probe({ env }));
       const note = { polvo: POLVO_BACKEND_NOTE, docker: DOCKER_BACKEND_NOTE, libkrun: LIBKRUN_BACKEND_NOTE }[options.backend];
       const prices = modelPriceProblems(ctx.config.modelPrices ?? ctx.config[providerSettingsKeys(options.provider).prices], options.models);
+      const context = modelContextProblems(ctx.config.modelContext, options.models);
       return {
         status: health.status,
-        message: [health.message, note, ...prices].join(" "),
+        message: [health.message, note, ...prices, ...context].join(" "),
         ...(health.version ? { detail: { version: health.version } } : {}),
       };
     },

@@ -5,9 +5,13 @@ import { describe, expect, it } from "vitest";
 import { harnessModelSchema } from "@polvo/kernel";
 
 import {
+  CRABAGENT_DEFAULT_COMPACT_AT,
   CRABAGENT_PRICED_AT,
   CRABAGENT_PROVIDER_MODELS,
   CRABAGENT_PROVIDERS,
+  compactAtPct,
+  modelContextFromSetting,
+  modelContextProblems,
   modelPriceProblems,
   modelPricesFromSetting,
   modelsFromSetting,
@@ -57,7 +61,13 @@ describe("list prices", () => {
     const models = modelsFromSetting("gpt-6-luna, my-finetune", "openai");
     expect(models[0]!.price).toEqual(CRABAGENT_PROVIDER_MODELS.openai[1]!.price);
     // No known price: the typed id carries the high stand-in, marked as such, not a listed one.
-    expect(models[1]).toEqual({ id: "my-finetune", name: "my-finetune", tier: "balanced", price: UNPRICED });
+    expect(models[1]).toEqual({
+      id: "my-finetune",
+      name: "my-finetune",
+      tier: "balanced",
+      price: UNPRICED,
+      compactAtPct: CRABAGENT_DEFAULT_COMPACT_AT,
+    });
   });
 
   // The engine's `priceFor` prices a model by its own price first, so a model that carries one is
@@ -125,5 +135,68 @@ describe("the owner's model prices", () => {
     expect(models[1]!.price).toMatchObject({ inputMicrousdPerMTok: usd(0.3), cacheReadMicrousdPerMTok: usd(0.03) });
     // The provider's own list is priced too when the models setting is empty.
     expect(modelsFromSetting("", "openai", "gpt-6.2-astra = 1 / 1")[2]!.price).toMatchObject({ inputMicrousdPerMTok: usd(1) });
+  });
+});
+
+describe("context windows and compaction targets (#644)", () => {
+  it("the SubQ Savant models carry their true 4M-token window, not crabagent's 128000 fallback", () => {
+    for (const m of CRABAGENT_PROVIDER_MODELS.subq) expect(m.contextWindowTokens, m.id).toBe(4_000_000);
+    expect(modelsFromSetting(undefined, "subq").map((m) => [m.id, m.contextWindowTokens])).toEqual([
+      ["subq-savant-1.4", 4_000_000],
+      ["subq-savant-latest", 4_000_000],
+    ]);
+  });
+
+  it("crabagent's own default is 40 % (Sandcrab v0.4.2 `DEFAULT_COMPACT_AT_PCT`), and every model carries a target", () => {
+    expect(CRABAGENT_DEFAULT_COMPACT_AT).toBe(40);
+    for (const provider of CRABAGENT_PROVIDERS)
+      for (const m of modelsFromSetting(undefined, provider)) {
+        expect(m.compactAtPct, m.id).toBe(CRABAGENT_DEFAULT_COMPACT_AT);
+        expect(harnessModelSchema.parse(m)).toEqual(m);
+      }
+  });
+
+  it("a target is a whole percent from 1 to 100; anything else is not one", () => {
+    expect(compactAtPct(1)).toBe(1);
+    expect(compactAtPct(100)).toBe(100);
+    expect(compactAtPct(" 40 ")).toBe(40);
+    expect(compactAtPct("40%")).toBe(40);
+    for (const v of [0, 101, 40.5, -1, "0", "101", "4O", "", "40.5", null, undefined, Number.NaN, Infinity])
+      expect(compactAtPct(v), String(v)).toBeNull();
+  });
+
+  it("reads `model = window / target%`, either part alone, and the last line for an id", () => {
+    const read = modelContextFromSetting("a = 1000000 / 40%\nb = 25%; c = 200000\nc=300000 /90 %");
+    expect(Object.fromEntries(read)).toEqual({
+      a: { contextWindowTokens: 1_000_000, compactAtPct: 40 },
+      b: { compactAtPct: 25 },
+      c: { contextWindowTokens: 300_000, compactAtPct: 90 },
+    });
+  });
+
+  it("drops a line it cannot read, and says which", () => {
+    const value = "a = 0%\nb = 101%\nc = 12\nd = 40% / 50%\ne = 1 / 2 / 3\nbad id = 40%\nf =\nok = 40%";
+    expect([...modelContextFromSetting(value).keys()]).toEqual(["ok"]);
+    const shape = (line: string) =>
+      `Model context: "${line}" is not "model = window / target%" (window in tokens, target a whole percent from 1 to 100).`;
+    expect(modelContextProblems(value, [{ id: "ok", name: "ok", tier: "balanced" }])).toEqual(
+      ["a = 0%", "b = 101%", "c = 12", "d = 40% / 50%", "e = 1 / 2 / 3", "bad id = 40%", "f ="].map(shape),
+    );
+    expect(modelContextProblems("gone = 40%", [{ id: "ok", name: "ok", tier: "balanced" }])).toEqual([
+      'Model context: "gone" is not one of the models, so its line is not used.',
+    ]);
+  });
+
+  it("a model's line wins over the list's window and the plugin's default target", () => {
+    const models = modelsFromSetting("subq-savant-1.4, my-own", "subq", undefined, {
+      context: "subq-savant-1.4 = 3500000 / 30%\nmy-own = 64000",
+      compactAt: 55,
+    });
+    expect(models.map((m) => [m.id, m.contextWindowTokens, m.compactAtPct])).toEqual([
+      ["subq-savant-1.4", 3_500_000, 30],
+      ["my-own", 64_000, 55],
+    ]);
+    // The list itself is never changed.
+    expect(CRABAGENT_PROVIDER_MODELS.subq[0]!.contextWindowTokens).toBe(4_000_000);
   });
 });

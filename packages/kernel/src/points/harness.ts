@@ -170,6 +170,11 @@ export interface HarnessModel {
   };
   /** The model's context limit, for harnesses whose `context` events carry no limit. */
   contextWindowTokens?: number;
+  /**
+   * The share of the context window (whole percent, 1 to 100) at which the harness compacts the
+   * conversation on its own, when it takes one (#644). Absent: the harness does not take one.
+   */
+  compactAtPct?: number;
 }
 
 export interface HarnessHealth {
@@ -334,6 +339,11 @@ export interface RunRequest {
   limits: RunLimits;
   /** For harnesses whose cost is cumulative across resume. */
   priorCostMicrousd: number;
+  /**
+   * The agent's own compaction target (#644): a whole percent of the model's context window, 1 to
+   * 100. Absent: the model's default. A harness that takes no target ignores it.
+   */
+  compactAtPct?: number;
   /** Null only in development (`POLVO_ISOLATION=none`). */
   runAs: RunAs | null;
   /**
@@ -796,6 +806,7 @@ export const harnessModelSchema = z.strictObject({
     })
     .optional(),
   contextWindowTokens: z.number().int().positive().optional(),
+  compactAtPct: z.number().int().min(1).max(100).optional(),
 });
 
 export const harnessHealthSchema = z.strictObject({
