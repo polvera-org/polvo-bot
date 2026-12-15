@@ -20,7 +20,7 @@ describe("bundle", () => {
 
   it("has the planned shape", () => {
     expect(bundle.agents.length).toBe(8);
-    expect(bundle.skills.length).toBe(16);
+    expect(bundle.skills.length).toBe(20);
     expect(bundle.automations.length).toBe(6);
   });
 
@@ -153,12 +153,12 @@ describe("skills", () => {
 
   it("give the roster's agents their working methods", () => {
     const of = (k: string) => bundle.agents.find((a) => a.key === k)!.skills;
-    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up"]));
-    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request"]));
+    expect(of("core/lead")).toEqual(expect.arrayContaining(["core/break-down-a-request", "core/catch-me-up", "core/skill-craft"]));
+    expect(of("core/juno")).toEqual(expect.arrayContaining(["core/system-architect", "core/break-down-a-request", "core/design-direction"]));
     expect(of("core/bram")).toEqual(expect.arrayContaining(["core/make-a-code-change", "core/systematic-debug"]));
     expect(of("core/wren")).toEqual(expect.arrayContaining(["core/review-a-change", "core/live-qa"]));
-    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief"]));
-    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft"]));
+    expect(of("core/scout")).toEqual(expect.arrayContaining(["core/research-brief", "core/financial-analysis"]));
+    expect(of("core/quill")).toEqual(expect.arrayContaining(["core/house-voice", "core/comms-craft", "core/content-strategy"]));
   });
 
   it("speak Polvo's terms, not one coding tool's: spawn and message_child, the plans folder or memory", () => {
@@ -173,6 +173,39 @@ describe("skills", () => {
     const design = bundle.skills.find((s) => s.key === "core/system-architect")!;
     expect(design.body).toMatch(/plans folder if it has one, else keep it in your memory/);
     expect(plan.body).toMatch(/\*\*Pause first\*\* if [^\n]*pushes, merges or deploys/);
+  });
+
+  it("a skill changes only by a proposal the owner approves, with its body standing alone", () => {
+    const s = bundle.skills.find((x) => x.key === "core/skill-craft")!.body;
+    expect(s).toMatch(/`propose_skill_change`/);
+    expect(s).toMatch(/You change a skill by proposing it, never by writing files/);
+    expect(s).toMatch(/A proposal carries the name, description and body only/);
+    expect(s).toMatch(/`propose_prompt_change`/);
+  });
+
+  it("money figures come from the bundled script, in low, base and high, with tagged inputs", () => {
+    const s = bundle.skills.find((x) => x.key === "core/financial-analysis")!.body;
+    expect(s).toMatch(/No arithmetic in your head/);
+    expect(s).toMatch(/low, base and high/);
+    for (const tag of ["Verified", "Assumption", "Unknown"]) expect(s).toContain(`**${tag}:**`);
+    expect(s).toMatch(/Currency and period on every table/);
+  });
+
+  it("a design is shown as HTML at three widths before anyone builds it", () => {
+    const s = bundle.skills.find((x) => x.key === "core/design-direction")!.body;
+    expect(s).toMatch(/HTML before building/);
+    expect(s).toMatch(/1280×800 .*820×1180 .*390×844/);
+    expect(s).toMatch(/If `agent-browser` is not installed, do not install it without asking/);
+    expect(s).toMatch(/You design; others build/);
+  });
+
+  it("a content brief goes to whoever makes the asset, never to a named agent or a fixed pipeline", () => {
+    const s = bundle.skills.find((x) => x.key === "core/content-strategy")!;
+    expect(s.body).toMatch(/hands it, as it is, to the teammate who makes the asset \(with `spawn`\)/);
+    expect(s.body).toMatch(/Do not name an agent/);
+    expect(s.body).toMatch(/Always a kill list/);
+    const text = [s.body, ...(s.files ?? []).map((f) => f.content)].join("\n");
+    expect(text).not.toMatch(/carousel|reel|instagram|youtube|tiktok/i);
   });
 
   it("a catch-up points to places in the app, never to a file path (the main agent never sends the owner to one)", () => {
@@ -553,7 +586,7 @@ describe("listings", () => {
 
   it("say exactly what adding an agent or an automation brings with it", () => {
     expect(catalog.listing("core/quill")!.adds.map((i) => i.key)).toEqual([
-      "core/quill", "core/house-voice", "core/comms-craft", "core/write-a-changelog", "core/update-the-docs", "core/keep-memory-tidy",
+      "core/quill", "core/house-voice", "core/comms-craft", "core/content-strategy", "core/write-a-changelog", "core/update-the-docs", "core/keep-memory-tidy",
     ]);
     // The routine asks the main agent: the add brings its skill, no agent (the API gives the
     // skill to the main agent, and installs the lead only when the space has no main agent).

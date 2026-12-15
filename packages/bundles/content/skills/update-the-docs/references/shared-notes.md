@@ -32,7 +32,7 @@ See [pricing](pricing.md) for the price list.
 
 - Title line first, then `Last verified: YYYY-MM-DD`, then where the facts came from when that is not obvious.
 - Short bullets over paragraphs. About 40 lines at most; split a longer note by subject.
-- Links between notes are relative (`pricing.md`, `../projects/website.md`), so they work wherever the folder sits.
+- Links between notes are relative (`pricing.md`, `projects/website.md`, counted from the note that links), so they work wherever the folder sits.
 - The check also reads `last_verified: YYYY-MM-DD` in front matter, for notes that already use it.
 
 ## The `INDEX.md` line
