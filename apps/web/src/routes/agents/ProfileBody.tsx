@@ -29,6 +29,7 @@ import { agentSeed } from "../../lib/agents";
 import { chatTime } from "../../lib/dates";
 import { useMessageAgent } from "../../lib/messageAgent";
 import { skillTitle } from "../../lib/skills";
+import { catalogPath, listingPath } from "../market/lib";
 import { MemorySection } from "./MemorySection";
 import {
   accessSentences,
@@ -217,7 +218,7 @@ export function ProfileBody({
               <Button
                 size="sm"
                 onClick={() =>
-                  void navigate(source.entryId ? `/market/${source.entryId}` : "/market")
+                  void navigate(source.entryId ? listingPath(source.entryId) : catalogPath("agent"))
                 }
               >
                 See what changed
@@ -253,7 +254,7 @@ export function ProfileBody({
           />
           {source.kind === "marketplace" ? (
             <LinkRow
-              to={source.entryId ? `/market/${source.entryId}` : "/market"}
+              to={source.entryId ? listingPath(source.entryId) : catalogPath("agent")}
               icon={<Icon icon={StorefrontIcon} />}
               label="See it in the marketplace"
               description="Where this agent came from"

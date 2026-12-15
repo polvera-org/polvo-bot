@@ -7,6 +7,7 @@ import { Badge, Icon, NavRow, RowGroup } from "@polvo/ui";
 import { useAutomations, useMarket, type MarketEntry, type Plugin } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
 import { EntryMark } from "../market/EntryMark";
+import { listingPath } from "../market/lib";
 
 const KIND_WORD = { agent: "Agent", skill: "Skill", automation: "Automation" } as const;
 const KIND_PATH = { agent: "/agents", skill: "/skills", automation: "/automations" } as const;
@@ -118,7 +119,7 @@ export function Brought({ plugin }: { plugin: Plugin }) {
                 to={
                   e.installed && e.installedId
                     ? `${KIND_PATH[e.kind]}/${e.installedId}`
-                    : `/market/${e.id}`
+                    : listingPath(e.id)
                 }
                 // an agent in its own look; a skill or a routine as its icon
                 icon={<EntryMark entry={e} size="sm" />}

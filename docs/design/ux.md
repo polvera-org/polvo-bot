@@ -50,7 +50,7 @@ Automations      everything that starts by itself                       /automat
 Pages            what agents built for the web                          /pages
 Settings         one list that leads to all of the below                /settings
   Your team        Agents · Skills · Who can ask whom
-  Add-ons          Plugins · Marketplace
+  Add-ons          Plugins (with the marketplace under the installed ones)
   This space       Folders · Keys & logins · Budget · (Spaces, from the card on top)
   App              General · About
 ```
@@ -145,7 +145,7 @@ aside. Back brings them back.
 |                      | |                      | |  Who can ask whom  > | |                      |
 | Routines             | |                      | | Add-ons              | |                      |
 | [z] Morning digest 1 | | +------------------+ | |  Plugins           > | |                 (+)  |
-|                 (+)  | | | Message...     ^ | | |  Marketplace       > | |                      |
+|                 (+)  | | | Message...     ^ | | |                      | |                      |
 +----------------------+ | +------------------+ | +----------------------+ +----------------------+
 | Chats Aut. Pages Set.| +----------------------+ | Chats Aut. Pages Set.|   no dock: back is the
 +----------------------+   no dock: more room     +----------------------+   way out
@@ -587,8 +587,8 @@ placeholder screen when the parallel steps began (none is left, and the placehol
 | --- | --- | --- | --- | --- |
 | `/plugins` | Plugins | plain | Show what is switched on and what each adds, in the owner's words. | Lead with version numbers. |
 | `/plugins/:pluginId` | Plugin | stand-in | Say what it adds, what it needs from the owner, and hold its settings. | Hide a missing key behind a generic error. |
-| `/market` | Marketplace | plain | Make it easy to find one useful ready-made agent, skill or routine and add it. | Feel like an app store with ratings and noise. |
-| `/market/:entryId` | Listing | stand-in | Show exactly what adding it will put in this space, then one button. | Add anything without saying what. |
+| `/plugins` (Marketplace section) | Marketplace | plain | Make it easy to find one useful ready-made agent, skill or routine and add it. Under Installed; `/market` redirects here (#624). | Feel like an app store with ratings and noise. |
+| `/plugins/catalog/:entryId` | Listing | stand-in | Show exactly what adding it will put in this space, then one button. | Add anything without saying what. |
 
 ### `ui-automations` — `routes/automations/` · `ui-automation-editor` — `routes/automations/editor/`
 

@@ -42,6 +42,7 @@ import { formatStamp, relativeDay } from "../../lib/dates";
 import { useMessageAgent } from "../../lib/messageAgent";
 import { skillTitle } from "../../lib/skills";
 import { useFailureToast } from "../../lib/toasts";
+import { listingPath } from "../market/lib";
 import {
   copyName,
   headingsOf,
@@ -240,7 +241,7 @@ function SkillPage({ skill }: { skill: Skill }) {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => void navigate(`/market/${listing.id}`)}
+                onClick={() => void navigate(listingPath(listing.id))}
               >
                 See it in the marketplace
               </Button>

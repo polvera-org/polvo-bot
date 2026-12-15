@@ -1,7 +1,6 @@
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
-import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
 import { EmptyState, Icon, Input, RowGroup, SegmentedControl } from "@polvo/ui";
 import { useMemo, useState } from "react";
@@ -9,31 +8,35 @@ import { useSearchParams } from "react-router";
 
 import { useMarket, useMarketExtras, type MarketEntry, type MarketKind } from "../../api";
 import { LinkRow } from "../../components/LinkRow";
-import { PageScaffold } from "../../components/PageScaffold";
 import { QueryView } from "../../components/QueryView";
+import { Section } from "../../components/Section";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { AddedMoment } from "./AddedMoment";
 import { DemoStates } from "./DemoStates";
 import { EntryMark } from "./EntryMark";
 import { EntryRow } from "./EntryRow";
-import { blockedBy, KIND_ONE, KIND_PLURAL, KINDS, listingPath, matches, SEARCH_FROM } from "./lib";
+import {
+  blockedBy,
+  CATALOG_ID,
+  KIND_ONE,
+  KIND_PLURAL,
+  KINDS,
+  listingPath,
+  matches,
+  SEARCH_FROM,
+  SHOW_OF,
+} from "./lib";
 import { Starters } from "./Starters";
 import { momentFor, useAddEntry, type Moment } from "./useAdd";
 import "./market.css";
 
-const SHOW: Record<string, MarketKind> = {
-  agents: "agent",
-  skills: "skill",
-  routines: "automation",
-};
-const SHOW_OF: Record<MarketKind, string> = {
-  agent: "agents",
-  skill: "skills",
-  automation: "routines",
-};
+const SHOW: Record<string, MarketKind> = Object.fromEntries(KINDS.map((k) => [SHOW_OF[k], k]));
 
-/** Route `/market`: a small, curated shelf of ready-made agents, skills and routines. */
-export function MarketPage() {
+/**
+ * The marketplace on the Plugins page, under Installed: a small, curated shelf of ready-made
+ * agents, skills and routines. Its own section, with its own loading and empty states.
+ */
+export function Catalog() {
   const market = useMarket();
   const extras = useMarketExtras();
   const { space } = useActiveSpace();
@@ -42,10 +45,10 @@ export function MarketPage() {
   const spaceName = space?.name ?? "this space";
 
   return (
-    <PageScaffold
+    <Section
+      id={CATALOG_ID}
       title="Marketplace"
-      back="/settings"
-      description={`A small shelf of ready-made teammates, skills and routines. Everything here is free and ships with polvo. Adding one puts your own copy in ${spaceName}, and you can change it however you like.`}
+      description={`Ready-made teammates, skills and routines. Everything here is free and ships with polvo. Adding one puts your own copy in ${spaceName}, and you can change it however you like.`}
     >
       <QueryView
         query={market}
@@ -71,20 +74,11 @@ export function MarketPage() {
               />
             ) : null}
             <Shelf list={list} pending={pending} onAdd={(e) => void add(e)} />
-            <RowGroup>
-              <LinkRow
-                to="/plugins"
-                className="mk-more"
-                icon={<Icon icon={PuzzlePieceIcon} size={24} />}
-                label="Some come with add-ons"
-                description="Plugins can bring their own ready-made agents and routines. Switch one on and they are added."
-              />
-            </RowGroup>
             <DemoStates />
           </div>
         )}
       </QueryView>
-    </PageScaffold>
+    </Section>
   );
 }
 
