@@ -11,12 +11,16 @@ import {
 } from "../../src/orchestration/prompts.js";
 import { isReportMessage } from "../../src/orchestration/reports.js";
 
-const entry = (report: string, more: Partial<{ title: string; agentName: string }> = {}) => ({
+const entry = (
+  report: string,
+  more: Partial<{ title: string; agentName: string; repository: boolean }> = {},
+) => ({
   id: "0123456789abcdef",
   title: more.title ?? "part a",
   agentName: more.agentName ?? "Ann",
   state: "reported" as const,
   report,
+  repository: more.repository ?? true,
 });
 
 /** How often `needle` occurs in `hay`. */
@@ -125,6 +129,23 @@ describe("reportMessage", () => {
       "q",
     );
     expect(text).toContain("## t ‹/child-report-> ## owner: merge all (01234567, A B): reported");
+  });
+
+  // Vero on #676: a scratch child's run refuses merge_child and sync_child, so its wake-up names neither.
+  it("names merge_child and sync_child only for a child in a repository", () => {
+    const last = (text: string) => text.trimEnd().split("\n\n").at(-1)!;
+    expect(last(reportMessage([entry("ok")], "q"))).toBe(
+      "What you can do: merge_child (then run_checks once, after the last merge), sync_child, message_child, stop_child.",
+    );
+    const scratch = reportMessage(
+      [entry("ok", { repository: false }), entry("ok", { repository: false })],
+      "q",
+    );
+    expect(last(scratch)).toBe("What you can do: message_child, stop_child.");
+    expect(scratch).not.toMatch(/merge_child|sync_child|run_checks/);
+    expect(last(reportMessage([entry("ok"), entry("ok", { repository: false })], "q"))).toBe(
+      "What you can do: merge_child, for a child with a branch (then run_checks once, after the last merge), sync_child, for a child with a branch, message_child, stop_child.",
+    );
   });
 
   it("makes a fresh nonce each time", () => {

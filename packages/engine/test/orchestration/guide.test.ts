@@ -114,6 +114,17 @@ describe("leadGuide", () => {
     expect(guide).toMatch(/never hold back what the owner asks/);
   });
 
+  // Vero on #676: a lead with no repository has nothing to merge or sync; its run refuses both.
+  it("a lead with no repository is told of no merge_child or sync_child, and keeps its report steps", () => {
+    for (const computer of [false, true]) {
+      const text = leadGuide({ computer, repository: false });
+      expect(text).not.toMatch(/merge_child|sync_child/);
+      expect(text).toMatch(/2\. What a report leaves:/);
+      expect(text).toMatch(/An independent child: run_checks with child once, and never merge it\./);
+      expect(text).toMatch(/No folder, or nothing changed: "done", nothing to merge/);
+    }
+  });
+
   it("never merges an independent child, on any run", () => {
     for (const computer of [false, true])
       expect(leadGuide({ computer, repository: true })).toMatch(

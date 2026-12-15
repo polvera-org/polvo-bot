@@ -56,7 +56,7 @@ export function leadGuide(c: RunCapabilities): string {
     : "";
   const onReport = numbered([
     "Check its claims against the task. Wrong or missing: message_child with what to fix. children shows each child's state.",
-    `merge_child:
+    `${repo ? "merge_child" : "What a report leaves"}:
 ${merge}   - An independent child: run_checks with child once, and never merge it.
    - No folder, or nothing changed: "done", nothing to merge; message_child sends it back to work.`,
     repo
