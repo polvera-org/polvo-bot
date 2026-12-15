@@ -748,6 +748,24 @@ describe.skipIf(!reachable)("MEMORY.md in a run's context", () => {
     expect(log).toMatch(/^2026-12-15 \| - 10:00 y+ /m);
   });
 
+  it("masks a key's body in the daily log when its BEGIN line is outside the tail (#679)", async () => {
+    const agent = await t.agent({ name: "Log key body" });
+    const body = Array.from(
+      { length: 4 },
+      (_, n) => `${Buffer.from(`not a real key, body line ${n} `.padEnd(45, "x")).toString("base64")}${String(n).padStart(4, "0")}`,
+    );
+    // The tail starts inside the block: no BEGIN line, so no shape matches the body on its own.
+    keep(agent, {
+      "MEMORY.md": "# Memory\n",
+      "log/2026-12-15.md": [...body, "-----END TEST PRIVATE KEY-----", "- 11:00 rotated the key", ""].join("\n"),
+    });
+    const ref = await t.engine.threads.open(t.space, agent.id);
+    const { req } = await say(resuming, ref.threadId, "hello", fakeScripts.reply("hi"));
+    const log = /<(memory-log-[0-9a-f]{16})>\n([\s\S]*?)\n<\/\1>/.exec(req.context!)![2]!;
+    expect(log).toContain("2026-12-15 | - 11:00 rotated the key");
+    for (const b of body) expect(req.context).not.toContain(b.slice(0, 16));
+  });
+
   it("says the rest is not counted when the listing stopped early", async () => {
     const agent = await t.agent({ name: "Huge folder" });
     keep(agent, { "MEMORY.md": "# Memory\n", "notes.md": "x\n" });

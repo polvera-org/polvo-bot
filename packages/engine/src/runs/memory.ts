@@ -155,7 +155,7 @@ const KEY_RUN_LINES = 3;
  * key's body without its BEGIN line is masked and line counts are kept; one or two such lines (a
  * hash, a commit id, one encoded value) stay readable.
  */
-function maskKeyRuns(lines: string[]): string[] {
+export function maskKeyRuns(lines: string[]): string[] {
   const out = [...lines];
   let start = 0;
   for (let i = 0; i <= lines.length; i++) {
