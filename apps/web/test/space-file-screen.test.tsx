@@ -132,6 +132,16 @@ describe("space file screen", () => {
     }
   });
 
+  it("keeps saying MEMORY.md is cut while it is edited, above the editor", async () => {
+    const user = userEvent.setup();
+    open("researcher/MEMORY.md");
+    expect(await screen.findByRole("table")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const box = await screen.findByRole("textbox", { name: "Text of MEMORY.md" });
+    const warn = screen.getByText("This file is longer than what your agent loads.");
+    expect(warn.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("a leftover memory folder no live agent owns answers as gone", async () => {
     open("former-3a9f0c52b7e1/MEMORY.md");
     expect(await screen.findByText("This folder isn't here any more.")).toBeTruthy();

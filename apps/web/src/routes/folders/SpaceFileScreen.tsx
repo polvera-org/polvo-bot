@@ -481,7 +481,9 @@ function SpaceFile({ path }: { path: string }) {
           ]}
           meta={metaOf(file, ed.edit !== null, phone)}
         />
-        {ed.edit ? null : <MemoryCutBanner cut={file.memoryCut} />}
+        {/* Kept while editing: what is written past the cut still never reaches the agent. Above
+            the editor, so a conflict or a failed save stays next to the text it is about. */}
+        <MemoryCutBanner cut={file.memoryCut} />
         {ed.edit ? (
           <EditPane ed={ed} box={box} name={name} onReload={() => setAsking("reload")} />
         ) : (
