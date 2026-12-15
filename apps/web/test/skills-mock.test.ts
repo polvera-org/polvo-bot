@@ -75,4 +75,14 @@ describe("skills mock: support files", () => {
     const edited = skill(await call(s, "PATCH", `/skills/${bundled.id}`, { files: refs }));
     expect(edited.editedSinceInstall).toBe(true);
   });
+
+  it("a patch that sends a Market skill's files, body or description unchanged does not mark it edited", async () => {
+    const s = startMockServer();
+    const bundled = (await all(s)).find((x) => x.isBundled && !x.editedSinceInstall)!;
+    // The mock keeps paths and sizes, not content: a skill with no files can be sent back exactly.
+    expect(bundled.files).toEqual([]);
+    const same = skill(await call(s, "PATCH", `/skills/${bundled.id}`, { files: [], body: bundled.body, description: bundled.description }));
+    expect(same.editedSinceInstall).toBe(false);
+    expect(skill(await call(s, "PATCH", `/skills/${bundled.id}`, { body: `${bundled.body}x` })).editedSinceInstall).toBe(true);
+  });
 });

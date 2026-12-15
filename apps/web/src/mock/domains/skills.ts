@@ -103,18 +103,21 @@ export const routes = [
     )
       throw conflict(`A skill called "${v.name}" already exists`);
     const { files, ...fields } = v;
+    // As the API's content hash: only a real change marks a Market skill edited. The mock keeps
+    // paths and sizes, not content, so files count as unchanged when those match.
+    const newFiles = files !== undefined ? fileInfo(files) : undefined;
     const edited =
       skill.isBundled &&
-      (fields.body !== undefined || fields.description !== undefined || files !== undefined);
+      ((fields.body !== undefined && fields.body !== skill.body) ||
+        (fields.description !== undefined && fields.description !== skill.description) ||
+        (newFiles !== undefined && JSON.stringify(newFiles) !== JSON.stringify(skill.files)));
     return strip(
-      ctx.db
-        .table<SkillRow>(T.skills)
-        .update(skill.id, {
-          ...fields,
-          ...(files !== undefined ? { files: fileInfo(files) } : {}),
-          ...(edited ? { editedSinceInstall: true } : {}),
-          updatedAt: ctx.now(),
-        }) ?? skill,
+      ctx.db.table<SkillRow>(T.skills).update(skill.id, {
+        ...fields,
+        ...(newFiles !== undefined ? { files: newFiles } : {}),
+        ...(edited ? { editedSinceInstall: true } : {}),
+        updatedAt: ctx.now(),
+      }) ?? skill,
     );
   }),
 
