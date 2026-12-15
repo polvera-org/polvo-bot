@@ -20,6 +20,7 @@ describe("orderPlaces", () => {
       "review",
       "automations",
       "folders",
+      "github",
       "settings",
     ]);
   });
@@ -31,13 +32,14 @@ describe("orderPlaces", () => {
       "overview",
       "review",
       "folders",
+      "github",
       "settings",
     ]);
   });
 
   it("puts Folders after the stored places and before Settings when the order predates it", () => {
     const stored = ["review", "chats", "overview", "automations"];
-    expect(ids(orderPlaces(stored))).toEqual([...stored, "folders", "settings"]);
+    expect(ids(orderPlaces(stored))).toEqual([...stored, "folders", "github", "settings"]);
   });
 
   it("keeps Settings last even when the list names it, and ignores unknown and repeated ids", () => {
@@ -48,6 +50,7 @@ describe("orderPlaces", () => {
       "chats",
       "automations",
       "folders",
+      "github",
       "settings",
     ]);
   });
@@ -59,8 +62,8 @@ describe("storedAfterMove", () => {
     const shown = full.filter((p) => p.id !== "overview" && p.id !== "folders").map((p) => p.id);
     // A place that is not among the shown ones keeps its seat when the others are reordered.
     expect(
-      storedAfterMove(full, shown, ["automations", "review", "chats", "settings"]),
-    ).toEqual(["overview", "automations", "review", "chats", "folders"]);
+      storedAfterMove(full, shown, ["automations", "review", "chats", "github", "settings"]),
+    ).toEqual(["overview", "automations", "review", "chats", "folders", "github"]);
   });
 });
 
@@ -88,6 +91,7 @@ describe("the strip", () => {
         "overview",
         "chats",
         "automations",
+        "github",
         "settings",
       ]),
     );
@@ -104,6 +108,7 @@ describe("the strip", () => {
         "review",
         "automations",
         "folders",
+        "github",
         "settings",
       ]),
     );
@@ -116,6 +121,7 @@ describe("the strip", () => {
         "chats",
         "automations",
         "folders",
+        "github",
         "settings",
       ]),
     );
@@ -152,6 +158,7 @@ describe("the drawer strip", () => {
         "review",
         "automations",
         "folders",
+        "github",
         "settings",
       ]),
     );
@@ -164,6 +171,7 @@ describe("the drawer strip", () => {
         "review",
         "folders",
         "automations",
+        "github",
         "settings",
       ]),
     );

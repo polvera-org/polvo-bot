@@ -298,6 +298,7 @@ export const CALL_SCREEN_AREAS = [
   "skills",
   "plugins",
   "market",
+  "github",
   "settings",
   "other",
 ] as const;

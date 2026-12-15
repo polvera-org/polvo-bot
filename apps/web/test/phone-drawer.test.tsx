@@ -58,6 +58,7 @@ describe("phone navigation drawer", () => {
         "review",
         "automations",
         "folders",
+        "github",
         "settings",
       ]),
     );

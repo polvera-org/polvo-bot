@@ -386,7 +386,7 @@ export function githubEntry(i: GithubQueueItem, automationName: string | null): 
     ...(i.kind === "question" && i.question ? { question: i.question } : {}),
     ...(retry ? { retry } : {}),
     ...(i.kind === "loop" && i.dailyCap ? { dailyCap: i.dailyCap } : {}),
-    link: i.automationId && i.automationRunId ? `/automations/${i.automationId}/runs/${i.automationRunId}` : "/settings/github",
+    link: i.automationId && i.automationRunId ? `/automations/${i.automationId}/runs/${i.automationRunId}` : "/github",
     url: i.url,
     blocking: false,
     since: i.since,

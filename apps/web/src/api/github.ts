@@ -1,5 +1,4 @@
 import {
-  isTerminalGithubRunState,
   type GithubAnswerInput,
   type GithubAnswerResult,
   type GithubConnectInput,
@@ -10,9 +9,8 @@ import {
   type GithubRepoDto,
   type GithubRepoListDto,
   type GithubRunDto,
-  type Page,
 } from "@polvo/shared";
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { useActiveSpaceId } from "../state/activeSpace";
 import { request } from "./client";
@@ -29,7 +27,6 @@ import { spaceKey } from "./queryClient";
 export type GithubOverview = GithubOverviewDto;
 export type GithubConnection = GithubConnectionDto;
 export type GithubRepo = GithubRepoDto;
-export type GithubRun = GithubRunDto;
 
 const BASE = "/plugins/github";
 const repoPath = (fullName: string) => {
@@ -37,16 +34,11 @@ const repoPath = (fullName: string) => {
   return `${BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 };
 
-/** How often the screen refreshes (contract §1.4), and how many runs a page holds. */
-export const GITHUB_POLL_MS = { active: 2_000, idle: 30_000 } as const;
-export const GITHUB_RUN_PAGE = 10;
+/** How often the screen refreshes (contract §1.4). */
+export const GITHUB_POLL_MS = { idle: 30_000 } as const;
 
 export const getGithubOverview = () => request<GithubOverviewDto>(`${BASE}/overview`);
 export const listGithubRepos = () => request<GithubRepoListDto>(`${BASE}/repos`);
-export const listGithubRuns = (cursor?: string, limit = GITHUB_RUN_PAGE) =>
-  request<Page<GithubRunDto>>(
-    `${BASE}/runs?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-  );
 export const connectGithub = (body: GithubConnectInput) =>
   request<GithubConnectionDto>(`${BASE}/connection`, { method: "POST", body });
 export const checkGithubConnection = () =>
@@ -102,10 +94,6 @@ export const reviewGithubPullAgain = (pull: GithubPullRef) =>
 export const dismissGithubRun = (id: string) =>
   request<GithubDismissResult>(`${BASE}/runs/${encodeURIComponent(id)}/dismiss`, { method: "POST" });
 
-/** True while a run is queued or running: the activity list then refreshes every 2 s. */
-export const hasActiveRun = (runs: readonly GithubRunDto[] | undefined): boolean =>
-  (runs ?? []).some((r) => !isTerminalGithubRunState(r.state));
-
 /**
  * Polling stops while the tab is hidden: TanStack Query pauses `refetchInterval` in a background
  * tab unless told otherwise. Said here so nobody turns it on by accident.
@@ -132,23 +120,6 @@ export function useGithubRepos(enabled: boolean) {
     queryFn: listGithubRepos,
     enabled: spaceId !== null && enabled,
     refetchInterval: GITHUB_POLL_MS.idle,
-    ...QUIET_IN_BACKGROUND,
-  });
-}
-
-/** Recent runs, newest first, a page at a time. Every 2 s while one is going, else every 30 s. */
-export function useGithubRuns(enabled = true) {
-  const spaceId = useActiveSpaceId();
-  return useInfiniteQuery({
-    queryKey: spaceKey(spaceId, "github", "runs"),
-    queryFn: ({ pageParam }) => listGithubRuns(pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
-    enabled: spaceId !== null && enabled,
-    refetchInterval: (q) =>
-      hasActiveRun(q.state.data?.pages.flatMap((p) => p.items))
-        ? GITHUB_POLL_MS.active
-        : GITHUB_POLL_MS.idle,
     ...QUIET_IN_BACKGROUND,
   });
 }

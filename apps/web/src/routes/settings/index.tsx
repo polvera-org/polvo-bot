@@ -7,7 +7,6 @@ import { AiSettings } from "./AiSettings";
 import { BudgetSettings } from "./BudgetSettings";
 import { CredentialsSettings } from "./CredentialsSettings";
 import { GeneralSettings } from "./GeneralSettings";
-import { GithubSettings } from "./GithubSettings";
 import { LeadsSettings } from "./LeadsSettings";
 import { NotificationsSettings } from "./NotificationsSettings";
 import { SecuritySettings } from "./SecuritySettings";
@@ -29,7 +28,6 @@ export const settingsRoutes: RouteObject[] = [
   { path: "settings/budgets", element: <BudgetSettings /> },
   { path: "settings/about", element: <AboutSettings /> },
   { path: "settings/updates", element: <UpdatesSettings /> },
-  { path: "settings/github", element: <GithubSettings /> },
   { path: "settings/notifications", element: <NotificationsSettings /> },
   { path: "settings/leads", element: <LeadsSettings /> },
   { path: "settings/security", element: <SecuritySettings /> },

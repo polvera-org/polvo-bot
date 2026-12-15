@@ -268,7 +268,7 @@ export const githubManifest: PluginManifest = {
         key: "token",
         kind: "secret",
         label: "Bot account token",
-        help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one on GitHub's token page: ${GITHUB_TOKEN_PAGE}`,
+        help: `The bot account's fine-grained token. Easier on the GitHub page (/github), which checks it first. Make one on GitHub's token page: ${GITHUB_TOKEN_PAGE}`,
         required: true,
         credentialType: "bearer",
       },

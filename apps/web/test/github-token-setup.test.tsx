@@ -7,12 +7,12 @@ import {
   BRANCH_PROTECTION,
   TOKEN_NEVER,
   TOKEN_PERMISSIONS,
-} from "../src/routes/settings/GithubConnection";
+} from "../src/routes/github/GithubConnection";
 import { renderApp } from "./helpers";
 
 const polvera = { spaceId: SPACE.polvera };
 
-describe("github settings: the token's permissions (design 4.5)", () => {
+describe("github: the token's permissions (design 4.5)", () => {
   it("lists the six repository permissions, the organization's Projects, and what never to give", () => {
     expect(TOKEN_PERMISSIONS.map((p) => `${p.name}: ${p.access}`)).toEqual([
       "Metadata: Read-only",
@@ -30,7 +30,7 @@ describe("github settings: the token's permissions (design 4.5)", () => {
 
   it("shows the list, selected repositories, an expiry and branch protection when setting up", async () => {
     const user = userEvent.setup();
-    renderApp("/settings/github", polvera);
+    renderApp("/github", polvera);
     await screen.findByText("polvo-bot");
     await user.click(screen.getByRole("button", { name: "Demo states" }));
     await user.click(screen.getByRole("button", { name: "Not connected" }));
@@ -45,7 +45,7 @@ describe("github settings: the token's permissions (design 4.5)", () => {
   });
 
   it("keeps the branch-protection sentence once connected", async () => {
-    renderApp("/settings/github", polvera);
+    renderApp("/github", polvera);
     await screen.findByText("polvo-bot");
     expect(await screen.findByText(BRANCH_PROTECTION)).toBeInTheDocument();
   });

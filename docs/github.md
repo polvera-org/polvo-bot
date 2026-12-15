@@ -31,8 +31,9 @@ branches and open pull requests with this account; they still do not merge.
 ## 1. Switch the plugin on
 
 Open **Plugins**, find **GitHub** and switch it on for the space. It is off by default. Then open
-the GitHub screen at `/settings/github` (the plugin's setup guide names it; it has no row in
-Settings). The screen walks you through the rest. Connecting GitHub is a token and a repository
+**GitHub** on the left strip (`/github`; on a phone, in the navigation drawer). It is the one
+GitHub entry of the app: Settings has no row for it, and the old address `/settings/github` leads
+there. The page walks you through the rest, then lists the repositories the bot can reach. Connecting GitHub is a token and a repository
 list: nothing is installed for you, and your own automations with a GitHub trigger do the work.
 
 The GitHub plugin needs the Claude plugin too: reviews run on Claude Code only for now (see
@@ -155,11 +156,11 @@ does not have to exist on GitHub yet. Leave it empty to start for every pull req
 ### Pause
 
 - **Pause** on a repository stops the GitHub trigger on it, and any review of it.
-- **Pause everything** on the GitHub screen stops every GitHub trigger and review on every
-  repository.
+- **Pause everything** stops every GitHub trigger and review on every repository.
 
-Nothing is switched off or lost by a pause. Switch it back and work goes on from the newest
-commits.
+Nothing is switched off or lost by a pause. The GitHub page no longer starts one (it lists
+repositories only); a pause set earlier shows there, a **Paused** badge on the repository or a
+banner for everything, with **Resume**. Work then goes on from the newest commits.
 
 ## Reviews an agent asks for
 
@@ -244,9 +245,9 @@ wording, under headings like `### polvo review`, carry the same markers and are 
 
 ## Recent activity
 
-The GitHub screen lists recent runs per repository: waiting to start, reviewing, review posted,
-skipped, or didn't work, and the reviews and fixes from before 0.5.4. Each links to the pull
-request. A run is **skipped**, with the reason, when the repository is paused, the daily or
+The GitHub page does not list runs: it shows the connection and the repositories only. A run
+that waits on you, or stopped, is on the Review page and links to the pull request. A run is
+**skipped**, with the reason, when the repository is paused, the daily or
 per-pull-request limit is used, the budget is used up, or the pull request moved on to a new commit.
 
 **Try again.** An entry on the Review page whose run stopped has a **Try again** button. Polvo

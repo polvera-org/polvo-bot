@@ -163,14 +163,21 @@ describe("contextual sidebar: Settings on a wide screen", () => {
     expect(spaces[0]).toHaveAttribute("aria-current", "page");
   });
 
-  it("lists no GitHub row, its plugin on or not, and lights nothing on its screen (#622)", async () => {
-    renderApp("/settings/github", polvera);
+  it("lists no GitHub row: GitHub is a place on the strip, and its page keeps the agents (#625)", async () => {
+    renderApp("/settings", polvera);
     const nav = within(await side("Settings")).getByRole("navigation", {
       name: "Settings sections",
     });
     expect(await within(nav).findByRole("link", { name: /^AI connection/ })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: /^GitHub/ })).toBeNull();
-    expect(nav.querySelector('[aria-current="page"]')).toBeNull();
+    expect(nav.querySelector('a[href="/github"], a[href="/settings/github"]')).toBeNull();
+  });
+
+  it("GitHub's page has no sidebar of its own: the agents stay beside it", async () => {
+    renderApp("/github", polvera);
+    await h1();
+    expect(await side("Chats")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
   it("chats keep the agents' sidebar", async () => {

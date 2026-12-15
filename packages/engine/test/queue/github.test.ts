@@ -66,7 +66,7 @@ describe("github entries", () => {
         sourceId: rows[i]!.id,
         actions: actions[i],
         url: rows[i]!.url,
-        link: "/settings/github",
+        link: "/github",
         blocking: false,
         state: "waiting",
         from: { kind: "automation", threadId: null, agentId: null, label: "Review and fix issues · acme/app" },

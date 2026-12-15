@@ -1,6 +1,7 @@
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
+import { GithubLogoIcon } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
@@ -14,9 +15,10 @@ import { house } from "./glyph";
  * lives one tap inside one of them. Adding one is a design decision, not a code change: Review
  * (the owner's review queue) was added by the orchestration plan (`web-proto`); Home (the office,
  * where the team is drawn live) heads the strip, which a phone shows in its navigation drawer.
+ * GitHub (the repositories the bot account reaches, #625) is the app's one GitHub entry.
  */
 export type PlaceId =
-  "overview" | "chats" | "review" | "automations" | "folders" | "settings";
+  "overview" | "chats" | "review" | "automations" | "folders" | "github" | "settings";
 
 export interface Place {
   id: PlaceId;
@@ -40,6 +42,7 @@ export const PLACES: readonly Place[] = [
   { id: "review", label: "Review", to: "/review", icon: house(ListChecksIcon) },
   { id: "automations", label: "Automations", to: "/automations", icon: house(LightningIcon) },
   { id: "folders", label: "Folders", to: "/folders", icon: house(FolderIcon) },
+  { id: "github", label: "GitHub", to: "/github", icon: house(GithubLogoIcon) },
   { id: "settings", label: "Settings", to: "/settings", icon: house(GearSixIcon), foot: true },
 ];
 
@@ -89,6 +92,7 @@ const SEGMENTS: Record<string, PlaceId> = {
   review: "review",
   automations: "automations",
   folders: "folders",
+  github: "github",
   settings: "settings",
   agents: "settings",
   skills: "settings",
@@ -125,6 +129,7 @@ const AREAS: Record<string, CallScreenArea> = {
   office: "office",
   review: "review",
   automations: "automations",
+  github: "github",
   skills: "skills",
   plugins: "plugins",
   market: "market",
@@ -152,6 +157,7 @@ export const AREA_NAMES: Record<CallScreenArea, string> = {
   office: "Home",
   review: "Review",
   automations: "Automations",
+  github: "GitHub",
   skills: "Skills",
   plugins: "Plugins",
   market: "Marketplace",

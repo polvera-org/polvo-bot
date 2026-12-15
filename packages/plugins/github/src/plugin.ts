@@ -1,6 +1,6 @@
 // The GitHub plugin: a bot account's token, the pull-request trigger, the comment, label and list
 // steps, and four tools (contract §1–3). It bundles no automation (#623): owners build their own
-// flows from these steps. Polling is the kernel's (G4); the screen is `/settings/github`, served by
+// flows from these steps. Polling is the kernel's (G4); the screen is the GitHub place `/github`, served by
 // `apps/api/src/modules/github/github.routes.ts` through `GitHubControl`.
 import { getGhIdentity, listGhRuns } from "@polvo/db/github";
 import {
@@ -45,7 +45,7 @@ const SERVICES = [
 export const GITHUB_SETUP_GUIDE: PluginSetupGuide = {
   title: "Connect GitHub",
   intro:
-    "polvo reviews pull requests as a bot account you own. Make a GitHub account for the bot, give it access to your repositories, and paste its token on the GitHub screen at `/settings/github`.",
+    "polvo reviews pull requests as a bot account you own. Make a GitHub account for the bot, give it access to your repositories, and paste its token on the GitHub page (GitHub on the left strip, `/github`).",
   steps: [
     {
       title: "Make a bot account",
@@ -61,7 +61,7 @@ export const GITHUB_SETUP_GUIDE: PluginSetupGuide = {
     },
     {
       title: "Paste it in polvo",
-      body: "Open `/settings/github`, paste the token and choose Connect. polvo checks it with GitHub before saving it.",
+      body: "Open GitHub on the left strip (`/github`), paste the token and choose Connect. polvo checks it with GitHub before saving it.",
     },
   ],
   scopes: [
@@ -137,7 +137,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
     const s = scopeOf(ctx.space.id);
     if (!s) return { status: "unavailable", message: "Not enabled." };
     if (!(await hasToken(s)))
-      return { status: "unavailable", message: "No token yet. Connect the bot account on the GitHub screen (/settings/github)." };
+      return { status: "unavailable", message: "No token yet. Connect the bot account on the GitHub page (/github)." };
     const detail: Record<string, string> = { "api base": env.apiBase };
     let row;
     try {
@@ -170,7 +170,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
       icon: "github-logo",
       summary: "Reviews your pull requests as a bot account and asks you about what needs a person.",
       description:
-        "Connects a GitHub bot account. Its trigger starts an automation when a pull request changes, and its steps list pull requests, comment and label. An agent can ask the Reviewer to review a pull request: it reads the head commit in a read-only sandbox and posts one comment review, and never approves, requests changes or merges. Set it up on the GitHub screen at /settings/github.",
+        "Connects a GitHub bot account. Its trigger starts an automation when a pull request changes, and its steps list pull requests, comment and label. An agent can ask the Reviewer to review a pull request: it reads the head commit in a read-only sandbox and posts one comment review, and never approves, requests changes or merges. Set it up on the GitHub page (/github).",
       provides: ["tool_provider", "automation_node", "ui"],
       defaultEnabled: false,
       uses: {
@@ -185,7 +185,7 @@ export function createGithubPlugin(o: GithubPluginOptions = {}): Plugin {
             key: TOKEN_SLOT,
             kind: "secret",
             label: "Bot account token",
-            help: `The bot account's fine-grained token. Easier on the GitHub screen (/settings/github), which checks it first. Make one on GitHub's token page: ${TOKEN_PAGE_URL}`,
+            help: `The bot account's fine-grained token. Easier on the GitHub page (/github), which checks it first. Make one on GitHub's token page: ${TOKEN_PAGE_URL}`,
             required: true,
             credentialType: "bearer",
           },

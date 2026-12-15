@@ -38,6 +38,9 @@ describe("places", () => {
     for (const p of ["/settings", "/settings/budgets", "/agents", "/agents/a/edit", "/skills"])
       expect(placeOf(p)).toBe("settings");
     for (const p of ["/team", "/plugins/x", "/market"]) expect(placeOf(p)).toBe("settings");
+    // GitHub is a place of its own (#625); its plugin page stays in Settings.
+    expect(placeOf("/github")).toBe("github");
+    expect(placeOf("/plugins/github")).toBe("settings");
     expect(placeOf("/nope")).toBeNull();
   });
 
@@ -48,6 +51,7 @@ describe("places", () => {
       "/review",
       "/automations",
       "/folders",
+      "/github",
       "/settings",
       "/settings/",
     ])
@@ -136,7 +140,7 @@ describe("shell: the strip of places", () => {
       within(nav)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/settings"]);
+    ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/github", "/settings"]);
     expect(nav).not.toHaveClass("polvo-dock");
   });
 
