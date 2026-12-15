@@ -56,8 +56,9 @@ export async function diff(
 }
 
 /**
- * `base..tip` of a folder's mirror: a pull request proposal's pinned range (pr-proposals design
- * 2.7). Redacted as the chat's diff is; the checkout's `.env` values are read again when it has one.
+ * `base..tip` of a folder's mirror: a pinned range, as a pull request's diff is read (pr-proposals
+ * design 2.7). Redacted as the chat's diff is; the checkout's `.env` values are read again when it
+ * has one.
  */
 export async function rangeDiff(
   c: SessionActionsCtx,

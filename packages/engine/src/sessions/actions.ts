@@ -4,9 +4,7 @@
 // branch, commit and remote (CHAT-27).
 //
 // Split by concern (health design 6.1): this file builds the context (`actions/ctx.ts`) and returns
-// the public object. Pull request proposals are not made here: the extension that provides them
-// (`pullRequests` on `SessionActionsDeps`) is read at each call, and builds its service from the
-// functions returned below.
+// the public object.
 //
 //   actions/types.ts     public types              actions/ctx.ts            context, shared reads
 //   actions/checkout.ts  status, diff, commit      actions/pull-requests.ts  push, pull request

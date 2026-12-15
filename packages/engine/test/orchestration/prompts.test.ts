@@ -38,10 +38,14 @@ describe("taskMessage closing line", () => {
     }
   });
 
-  it("an independent child on a run with proposal tools: no push, its lead proposes the pull request", () => {
+  it("an independent child on a run without a computer: no push, its work stays on its branch", () => {
     const text = task({ kind: "independent", computer: false });
-    expect(text).toContain(NO_PUSH);
-    expect(text).toContain("proposes it as a pull request the owner approves");
+    // Its lead refuses to merge it now, so it is not told that its lead merges it (#650).
+    expect(text).not.toContain(NO_PUSH);
+    expect(text).toContain(
+      "Do not push and do not open a pull request: Ori does not merge an independent child's work.",
+    );
+    expect(text).toContain("It stays on your branch, which the owner can send out from the Changes sheet.");
   });
 
   it("an independent child on a computer run pushes its branch and opens its pull request", () => {
