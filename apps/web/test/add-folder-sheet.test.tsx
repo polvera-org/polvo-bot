@@ -208,10 +208,8 @@ describe("AddFolderSheet", () => {
     await disconnectGithub(server);
     await user.click(screen.getByRole("radio", { name: "From GitHub" }));
     expect(await screen.findByText(/Connect GitHub first/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open GitHub settings" })).toHaveAttribute(
-      "href",
-      "/settings/github",
-    );
+    // GitHub has its own place since #625.
+    expect(screen.getByRole("link", { name: "Open GitHub" })).toHaveAttribute("href", "/github");
     expect(screen.queryByRole("combobox", { name: /Or pick one of yours/ })).toBeNull();
   });
 

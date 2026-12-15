@@ -34,7 +34,7 @@ asking** switch, on Settings › Folders, not a setting here
   the owner (`packages/engine/src/queue/github.ts`). A refusal is logged at `warn` once a day per repository and source
   (`REFUSAL_LOG_MS` in `src/reads.ts`), at `debug` in between.
 - **Token permissions** (`src/connection.ts`): `LOOP_NEEDS` (Actions read) is what the review loop
-  needs; its known lack is the connection DTO's `loopMissing`, shown on `/settings/github` and in
+  needs; its known lack is the connection DTO's `loopMissing`, shown on `/github` and in
   the plugin health detail `review loop`, and does not change the connection's `status`. `WANTED`
   (Commit statuses read) and `WANTED_WRITE` (Actions write, for the one re-run) are optional.
 - **Trigger** `github.pull_request`: polls a repo's open PRs on the kernel poller with ETags, waits

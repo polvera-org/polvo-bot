@@ -26,7 +26,7 @@ async function expectView(path: string, heading?: string | RegExp) {
   expect(h1s.length).toBeGreaterThan(0);
   expect(screen.queryByText("This view couldn't load.")).toBeNull();
   // The frame is there: the sidebar (the place's own, else the chat list) and the strip with its
-  // seven places, Home first.
+  // places, Home first.
   expect(
     screen.getByRole("complementary", { name: sidebarOf(path)?.label ?? "Chats" }),
   ).toBeInTheDocument();
@@ -35,7 +35,7 @@ async function expectView(path: string, heading?: string | RegExp) {
     within(dock)
       .getAllByRole("link")
       .map((l) => l.getAttribute("href")),
-  ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/settings"]);
+  ).toEqual(["/office", "/", "/review", "/automations", "/folders", "/github", "/settings"]);
 }
 
 const agent = AGENT.polZine;
@@ -86,6 +86,7 @@ describe("route smoke tests (mock transport)", () => {
   it("settings: keys & logins", () => expectView("/settings/credentials", "Keys & logins"));
   it("settings: spending", () => expectView("/settings/budgets", "Spending"));
   it("settings: about", () => expectView("/settings/about", "About"));
+  it("github", () => expectView("/github", "GitHub"));
   it("settings: updates", () => expectView("/settings/updates", "Updates"));
   it("settings: network and safety checks", () =>
     expectView("/settings/security", "Network and safety checks"));

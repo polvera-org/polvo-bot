@@ -606,11 +606,11 @@ describe("automation editor: the flow on a wide screen", () => {
 });
 
 describe("automation editor: ready-made ones that are set up per repository", () => {
-  it("the row points to the GitHub settings and the install is refused in words", async () => {
+  it("the row points to the GitHub place and the install is refused in words", async () => {
     const user = userEvent.setup();
     const { router, server } = renderApp("/automations/new", { ...polvera, viewport: "phone" });
     const row = await screen.findByRole("link", { name: /Review and fix issues/i });
-    expect(row).toHaveAttribute("href", "/settings/github");
+    expect(row).toHaveAttribute("href", "/github");
 
     const res = await server.fetch("/api/automations/bundled/install", {
       method: "POST",
@@ -621,6 +621,6 @@ describe("automation editor: ready-made ones that are set up per repository", ()
     expect(((await res.json()) as { error: { message: string } }).error.message).toMatch(/set up per repository/);
 
     await user.click(row);
-    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/github"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/github"));
   });
 });

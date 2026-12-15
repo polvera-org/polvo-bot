@@ -1,6 +1,7 @@
-/* Settings → GitHub. Printed on the page like the other settings: rows ruled by the group's
-   hairlines, no card inside a group, no tile behind an icon. Tokens only. Nothing here has its own
-   hover or selected state: links and controls are the kit's, so hover-over-active stays theirs. */
+/* The GitHub place (#625). Printed on the page like Settings (its `set-*` rows): rows ruled by the
+   group's hairlines, no card inside a group, no tile behind an icon. Tokens only. Nothing here has
+   its own hover or selected state: links and controls are the kit's, so hover-over-active stays
+   theirs. */
 
 .gh-muted {
   color: var(--polvo-text-muted);
@@ -77,48 +78,19 @@
   margin: 0;
 }
 
-/* ---- repositories ---- */
+/* ---- repositories: one flat row each ---- */
 .gh-search {
   padding-bottom: var(--polvo-space-2);
 }
 .gh-repo {
-  display: grid;
   min-width: 0;
 }
 .gh-repo__name {
-  overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
   min-width: 0;
-}
-.gh-repo__others {
   overflow-wrap: anywhere;
-}
-
-/* ---- recent activity ---- */
-.gh-run {
-  align-items: flex-start;
-}
-.gh-run__what {
-  overflow-wrap: anywhere;
-}
-.gh-run__title {
-  color: var(--polvo-text);
-}
-.gh-run__yours {
-  color: var(--polvo-text);
-  font-weight: var(--polvo-weight-semibold);
-}
-.gh-run__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--polvo-space-1) var(--polvo-space-4);
-  font-size: var(--polvo-text-sm);
-}
-.gh-run__when {
-  flex: none;
-  font-family: var(--polvo-font-mono);
-  font-size: var(--polvo-text-xs);
-  color: var(--polvo-text-subtle);
-  white-space: nowrap;
 }
 
 .gh-demo {

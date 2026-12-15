@@ -321,7 +321,7 @@ function GithubRepoFields({
         <p className="set-lede">
           Connect GitHub first to pick from your repositories or copy a private one. polvo also uses
           that connection to keep it up to date and send your changes.{" "}
-          <Link to="/settings/github">Open GitHub settings</Link>
+          <Link to="/github">Open GitHub</Link>
         </p>
       ) : repos.isPending || yours.length > 0 ? (
         <Select

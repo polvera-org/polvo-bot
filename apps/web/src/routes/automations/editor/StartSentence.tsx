@@ -168,7 +168,7 @@ function ReadyMade() {
 
   // Entries with slots to fill are set up per repository, where the plugin's settings fill them.
   const setupPlace = (pluginId: string): string | null =>
-    pluginId === "github" ? "/settings/github" : null;
+    pluginId === "github" ? "/github" : null;
   const shown = items.filter((b) => !b.needsSetup || b.installedId || setupPlace(b.pluginId));
   if (shown.length === 0) return null;
 
