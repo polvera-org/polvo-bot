@@ -219,6 +219,15 @@ describe.skipIf(!reachable)("space files routes", () => {
     expect(existsSync(w.dataDir)).toBe(true);
   });
 
+  it("a folder holding a hidden file is 400 has_hidden and stays", async () => {
+    put(path.join(memoryRoot, slug), "box/a.md", "a");
+    put(path.join(memoryRoot, slug), "box/.env", "TOKEN=x");
+    const r = await send("DELETE", `/api/space-files/file?path=${q(`${slug}/box`)}`);
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toMatchObject({ error: { details: { reason: "has_hidden" } } });
+    expect(existsSync(path.join(memoryRoot, slug, "box", ".env"))).toBe(true);
+  });
+
   it("signed out is 401, a plain member 403, another space 404", async () => {
     put(path.join(memoryRoot, slug), "keep.md", "keep\n");
     const body = { path: `${slug}/keep.md`, text: "x", version: sha("keep\n") };
