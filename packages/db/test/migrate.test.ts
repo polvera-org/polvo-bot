@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,7 +151,6 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "messages",
         "permission_rules",
         "plugin_state",
-        "pr_proposals",
         "review_items",
         "run_egress",
         "run_events",
@@ -410,6 +409,109 @@ describe.skipIf(!reachable || pgOnly)("tenant 0049: pages dropped on Postgres", 
         const names = left.rows.map((r) => r.t);
         expect(names.filter((n) => n.startsWith("page"))).toEqual([]);
         expect(names).toContain("runs");
+      } finally {
+        await c.query(`DROP SCHEMA "${schema}" CASCADE`);
+      }
+    });
+  });
+});
+
+/**
+ * Space 0027 (tenant 0051 on Postgres) drops `pr_proposals` (#651): the proposal feature is gone,
+ * so its rows go with its table, indexes and constraints, also a proposal still waiting on the
+ * owner. A pull request one opened on GitHub is not Polvo's to touch, and stays.
+ */
+describe("space 0027: pull request proposals dropped", () => {
+  it("drops pr_proposals with its rows and indexes, and leaves the tables that referenced it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "polvo-mig-proposals-"));
+    try {
+      const folder = join(dir, "upto-0026");
+      mkdirSync(folder);
+      const files = readdirSync(SQLITE_SPACE_MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f));
+      for (const f of files.filter((f) => f < "0027"))
+        copyFileSync(join(SQLITE_SPACE_MIGRATIONS, f), join(folder, f));
+      const db = new DatabaseSync(join(dir, "space.db"));
+      db.exec("PRAGMA foreign_keys = ON");
+      db.function("regexp", { deterministic: true }, regexp);
+      migrateSqlite(db, folder);
+      expect(schemaVersion(db)).toBe(27);
+      // A proposal waiting on the owner, and one whose pull request is open on GitHub.
+      db.exec(`
+        INSERT INTO agents (id, name, slug) VALUES ('a1', 'Ada', 'ada');
+        INSERT INTO threads (id, kind, agent_id) VALUES ('lead', 'agent', 'a1'), ('chat', 'agent', 'a1');
+        INSERT INTO workspaces (id, name, source_kind, source_path) VALUES ('w1', 'repo', 'path', '/tmp/repo'), ('w2', 'other', 'path', '/tmp/other');
+        INSERT INTO pr_proposals (id, lead_thread_id, source_thread_id, workspace_id, branch,
+          base_branch, tip_sha, base_sha, title, state, proposed_by, pr_url, pr_number)
+          VALUES ('p1', 'lead', 'chat', 'w1', 'agent/one', 'v0.5.4', 'tip1', 'base1', 'One', 'proposed', 'agent', NULL, NULL),
+                 ('p2', 'lead', 'chat', 'w2', 'agent/two', 'v0.5.4', 'tip2', 'base2', 'Two', 'open', 'owner', 'https://github.com/acme/app/pull/7', 7);
+      `);
+      const indexes = (q: string) => db.prepare(q).all();
+      expect(
+        indexes(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pr_proposals'
+                  AND name NOT LIKE 'sqlite_%' ORDER BY name`),
+      ).toEqual(
+        ["pr_proposals_lead_idx", "pr_proposals_live_uq", "pr_proposals_open_idx", "pr_proposals_parent_idx"].map(
+          (name) => ({ name }),
+        ),
+      );
+
+      expect(migrateSqlite(db, SQLITE_SPACE_MIGRATIONS)).toBe(files.length - 27);
+      // Gone, with everything that made it: no table, no index, nothing referencing it.
+      expect(
+        indexes(`SELECT name FROM sqlite_master WHERE tbl_name = 'pr_proposals' OR name LIKE 'pr_proposals%'`),
+      ).toEqual([]);
+      expect(
+        indexes(`SELECT "table" AS t FROM pragma_foreign_key_list('children') WHERE "table" = 'pr_proposals'`),
+      ).toEqual([]);
+      expect(indexes("PRAGMA foreign_key_check")).toEqual([]);
+      // What shared its history stays: the chat, its threads, the folder.
+      expect(indexes(`SELECT count(*) AS n FROM threads`)).toEqual([{ n: 2 }]);
+      expect(indexes(`SELECT count(*) AS n FROM workspaces`)).toEqual([{ n: 2 }]);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * Tenant 0051 on Postgres, where foreign keys are always checked: a schema migrated to 0050 by the
+ * migration files themselves, with live proposal rows, then 0051. The rows go with the table.
+ */
+describe.skipIf(!reachable || pgOnly)("tenant 0051: pull request proposals dropped on Postgres", () => {
+  it("drops pr_proposals with its rows and leaves the schema's other tables", async () => {
+    const dir = join(pkgRoot, "drizzle", "tenant");
+    const files = readdirSync(dir).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+    const run = (c: import("pg").Client, f: string) =>
+      readFileSync(join(dir, f), "utf8")
+        .split("--> statement-breakpoint")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .reduce((p, s) => p.then(() => c.query(s)).then(() => undefined), Promise.resolve());
+    const schema = `mig_proposals_${randomBytes(4).toString("hex")}`;
+    await admin(BASE_URL!, async (c) => {
+      await c.query(`CREATE SCHEMA "${schema}"`);
+      try {
+        await c.query(`SET search_path TO "${schema}", public`);
+        for (const f of files.filter((f) => f < "0051")) await run(c, f);
+        const [agent, lead, chat, folder] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+        await c.query(`INSERT INTO agents (id, name, slug) VALUES ($1, 'Ada', 'ada')`, [agent]);
+        await c.query(`INSERT INTO threads (id, kind, agent_id) VALUES ($1, 'agent', $3), ($2, 'agent', $3)`, [lead, chat, agent]);
+        await c.query(`INSERT INTO workspaces (id, name, source_kind, source_path) VALUES ($1, 'repo', 'path', '/tmp/repo')`, [folder]);
+        await c.query(`INSERT INTO pr_proposals (lead_thread_id, source_thread_id, workspace_id, branch,
+          base_branch, tip_sha, base_sha, title, state, proposed_by)
+          VALUES ($1, $2, $3, 'agent/one', 'v0.5.4', 'tip1', 'base1', 'One', 'proposed', 'agent')`, [lead, chat, folder]);
+        await run(c, "0051_drop_pr_proposals.sql");
+        const left = await c.query<{ t: string }>(
+          "select table_name as t from information_schema.tables where table_schema = $1 order by 1",
+          [schema],
+        );
+        const names = left.rows.map((r) => r.t);
+        expect(names.filter((n) => n.startsWith("pr_proposals"))).toEqual([]);
+        expect(names).toContain("threads");
+        expect(names).toContain("runs");
+        const rows = await c.query<{ n: number }>("select count(*)::int as n from threads");
+        expect(rows.rows[0]!.n).toBe(2);
       } finally {
         await c.query(`DROP SCHEMA "${schema}" CASCADE`);
       }
