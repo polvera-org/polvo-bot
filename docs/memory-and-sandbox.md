@@ -28,7 +28,7 @@ that file; its header comment has the rules (fixed text only, so the prompt cach
 Untrusted review runs and summary runs do not get it. Cursor has no system prompt, so there the
 text arrives with the first message.
 
-A delegated helper gets its own memory, not its caller's. Claude Code's own auto-memory is switched
+A child gets its own memory, not its lead's. Claude Code's own auto-memory is switched
 off for every run, so nothing is written to `~/.claude/projects` notes behind polvo's back.
 
 ## `MEMORY.md`: the agent's hub

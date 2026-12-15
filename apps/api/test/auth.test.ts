@@ -256,7 +256,7 @@ describe.skipIf(!reachable)("setup with a main agent and its team", () => {
     // The personality is the editor's traits, kept in the instructions' style block.
     expect(lead.traits).toEqual(["warm", "steady", "keeps-posted"]);
     expect(lead.instructions).toContain("Keep a warm, encouraging tone.");
-    expect(lead.instructions).toMatch(/`delegate`/);
+    expect(lead.instructions).toMatch(/`spawn`/);
     // Renamed: the template's own name is nowhere in what the agent is told.
     expect(lead.instructions).not.toContain("Ori");
 

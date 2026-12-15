@@ -17,14 +17,13 @@ import {
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { screenshotSvg } from "../pictures";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow, type Step } from "../player";
-import { buildHelperScript, buildScript, helperFails, pickScript, type ScriptKind } from "../scripts";
+import { buildScript, pickScript, type ScriptKind } from "../scripts";
 import {
   strip,
   T,
   type AgentRow,
   type BudgetRow,
   type DiffRow,
-  type EdgeRow,
   type EventRow,
   type MessageRow,
   type PlaybackRow,
@@ -191,37 +190,10 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
       svc.db.table<AttachmentRow>(ATTACHMENTS).update(a.id, { messageId: message.id });
 
   const agent = svc.db.table<AgentRow>(T.agents).get(session.agentId);
-  const edge = svc.db
-    .table<EdgeRow>(T.edges)
-    .find((e) => e.spaceId === session.spaceId && e.fromAgentId === session.agentId);
-  const target = edge ? svc.db.table<AgentRow>(T.agents).get(edge.toAgentId) : undefined;
   const workspace = session.workspaceId
     ? svc.db.table<WorkspaceRow>(T.workspaces).get(session.workspaceId)
     : undefined;
-  const kind = o.force ?? pickScript(text, { hasWorkspace: !!workspace, hasDelegate: !!target });
-
-  let delegate = null;
-  if (kind === "delegation" && target && !o.steps) {
-    // The helper works in its own session, played alongside the one that asked.
-    const child = newSession(svc, {
-      agent: target,
-      workspaceId: null,
-      title: `${target.name}: ${text.slice(0, 40)}`,
-      pickedBy: "agent",
-      parentSessionId: session.id,
-    });
-    const task = `Find two or three solid sources on: ${text}`;
-    const started = startRun(svc, child, task, {
-      author: "agent",
-      steps: buildHelperScript({ seed: child.id, id: svc.uuid, prompt: text, fails: helperFails(text) }),
-    });
-    delegate = {
-      agentId: target.id,
-      name: target.name,
-      childSessionId: child.id,
-      childRunId: started.run.id,
-    };
-  }
+  const kind = o.force ?? pickScript(text, { hasWorkspace: !!workspace });
 
   const budget = svc.db.table<BudgetRow>(T.budgets).get(session.spaceId);
   const script = o.steps
@@ -233,7 +205,6 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
         id: svc.uuid,
         agentName: agent?.name ?? "The agent",
         workspaceName: workspace?.name ?? null,
-        delegate,
         ...(budget?.perRunLimitUsd ? { limitUsd: budget.perRunLimitUsd } : {}),
         // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
         ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),

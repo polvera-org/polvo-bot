@@ -24,7 +24,7 @@ Every doc in the repository, grouped by who it is for. New here? Start with the
 | Doc | What it covers |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Setup, branches and commits, tests, the pull request checklist, the CLA, proposing a plugin or a bundle entry |
-| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, delegation, automations, voice calls, plugins, the data model |
+| [Architecture](architecture.md) | The apps and packages, how a message becomes a run, the event stream, the harness contract, the tool proxy, orchestration, automations, voice calls, plugins, the data model |
 | [Coding standards](coding-standards.md) | TypeScript, module layout, naming, errors, tests, routes, migrations, the DTO contract, the frontend rules, interface copy, secrets |
 | [Patterns](patterns.md) | Recipes: add an API route, a web screen, a plugin, reach a plugin from an API route, an automation step, a bundled agent or skill, an MCP tool |
 | [Writing a plugin](writing-a-plugin.md) | The plugin guide, with GitHub as the example: manifest, `apiVersion`, `uses`, the registry, deadlines and the failure ledger, `ctx.jobs`, nodes and per-instance automations, tools and `confirm`, bundled agents, untrusted runs, chats a channel keeps, harnesses over ACP, conformance |
@@ -59,7 +59,7 @@ The detail of each part lives next to its code.
 | Shared error base and helpers | [packages/base](../packages/base/README.md) |
 | Shared wire DTOs and schemas | [packages/shared](../packages/shared/README.md) |
 | Plugin runtime and contracts | [packages/kernel](../packages/kernel/README.md) |
-| Runs, tools, approvals, safety, delegation | [packages/engine](../packages/engine/README.md) |
+| Runs, tools, approvals, safety, orchestration | [packages/engine](../packages/engine/README.md) |
 | Database | [packages/db](../packages/db/README.md) |
 | Git checkouts, memory, attachments | [packages/workspaces](../packages/workspaces/README.md) |
 | Automations | [packages/automations](../packages/automations/README.md) |

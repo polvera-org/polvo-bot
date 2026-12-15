@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { TreeView, type TreeItem } from "../src/index.js";
+import { IconButton, Menu, MenuItem, TreeView, type TreeItem } from "../src/index.js";
 
 const items: TreeItem[] = [
   { id: "src", label: "src", depth: 0, kind: "branch", expanded: true },
@@ -119,9 +119,89 @@ describe("TreeView", () => {
 
   it("shows emptyText when items is empty", () => {
     render(
-      <TreeView aria-label="Files" items={[]} onToggle={vi.fn()} onActivate={vi.fn()} emptyText="Nothing here" />,
+      <TreeView
+        aria-label="Files"
+        items={[]}
+        onToggle={vi.fn()}
+        onActivate={vi.fn()}
+        emptyText="Nothing here"
+      />,
     );
     expect(screen.getByText("Nothing here")).toBeInTheDocument();
     expect(screen.queryByRole("tree")).toBeNull();
+  });
+
+  describe("row actions", () => {
+    function withMenu() {
+      const onDelete = vi.fn();
+      const list: TreeItem[] = [
+        {
+          id: "docs",
+          label: "docs",
+          depth: 0,
+          kind: "branch",
+          expanded: false,
+          actions: (
+            <Menu
+              aria-label="docs actions"
+              trigger={(p) => (
+                <IconButton
+                  {...p}
+                  tabIndex={-1}
+                  size="sm"
+                  icon={<b>…</b>}
+                  aria-label="More for docs"
+                />
+              )}
+            >
+              <MenuItem danger onSelect={onDelete}>
+                Delete…
+              </MenuItem>
+            </Menu>
+          ),
+        },
+        { id: "x.md", label: "x.md", depth: 0, kind: "leaf" },
+      ];
+      return { onDelete, ...setup(list) };
+    }
+
+    it("names the row by its own words, not its menu button", () => {
+      withMenu();
+      expect(screen.getByRole("treeitem", { name: "docs" })).toBeInTheDocument();
+    });
+
+    it("keeps one tab stop: the action button is out of the tab order", () => {
+      withMenu();
+      expect(screen.getByRole("button", { name: "More for docs" })).toHaveAttribute(
+        "tabindex",
+        "-1",
+      );
+      expect(screen.getAllByRole("treeitem").filter((r) => r.tabIndex === 0)).toHaveLength(1);
+    });
+
+    it("a click on the action opens its menu and never toggles the row", async () => {
+      const { user, onToggle, onDelete } = withMenu();
+      await user.click(screen.getByRole("button", { name: "More for docs" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+      expect(onDelete).toHaveBeenCalledTimes(1);
+      expect(onToggle).not.toHaveBeenCalled();
+    });
+
+    it("Shift+F10 on the row opens its menu; Enter on an item does not reach the row", async () => {
+      const { user, onToggle, onDelete } = withMenu();
+      row("^docs").focus();
+      await user.keyboard("{Shift>}{F10}{/Shift}");
+      const item = await screen.findByRole("menuitem", { name: "Delete…" });
+      expect(item).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(onDelete).toHaveBeenCalledTimes(1);
+      expect(onToggle).not.toHaveBeenCalled();
+    });
+
+    it("a right click on a row with actions opens its menu", async () => {
+      const { user } = withMenu();
+      await user.pointer({ keys: "[MouseRight]", target: row("^docs") });
+      expect(await screen.findByRole("menuitem", { name: "Delete…" })).toBeInTheDocument();
+    });
   });
 });

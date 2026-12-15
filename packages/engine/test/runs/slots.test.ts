@@ -152,6 +152,10 @@ function openBrowser(req: RunRequest): void {
   browsers.set(req.runId, Number(readFileSync(pidFile, "utf8")));
 }
 
+/** Calls the test host tool that starts a helper run in the caller's folder, asking it for "help". */
+const handTo = (agentId: string) =>
+  fakeScripts.appTool("test_hand_off", { agentId, task: "help" });
+
 /** The prompt picks the script, so concurrent runs do not depend on the order they start in. */
 function harness(): FakeHarness {
   return createFakeHarness({
@@ -161,10 +165,10 @@ function harness(): FakeHarness {
       // Opens the browser, never closes it, and hands "help" to a helper.
       if (req.prompt.startsWith("browser-delegate:")) {
         openBrowser(req);
-        return fakeScripts.delegation(req.prompt.slice("browser-delegate:".length), "help");
+        return handTo(req.prompt.slice("browser-delegate:".length));
       }
       if (req.prompt.startsWith("delegate:"))
-        return fakeScripts.delegation(req.prompt.slice("delegate:".length), "help");
+        return handTo(req.prompt.slice("delegate:".length));
       return fakeScripts.reply("done");
     },
   });
@@ -362,12 +366,12 @@ describe.skipIf(!reachable)("one slot", () => {
       return { TEST_SLOT_DB: `db-${ctx.slot}-${ctx.runId}` };
     });
     t.engine.extend({
-      name: "test-delegate",
+      name: "test-hand-off",
       planRun: (_space, { agent }) =>
         agent.name.startsWith("Bg") ? { queueClass: "background" } : null,
       hostTools: [
         {
-          name: "delegate",
+          name: "test_hand_off",
           description: "Hands a task to another agent, in the caller's folder.",
           input: z.object({ agentId: z.string(), task: z.string() }),
           async call(raw, { scope }) {

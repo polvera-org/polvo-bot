@@ -231,11 +231,10 @@
   color: var(--polvo-text-muted);
 }
 
-/* The agents at work on this call: one flat list of the shared helper rows (HelperRow), each
-   hand-off's own row and then its delegates', all at the same left edge as the transcript, no
-   indent (the chat sets them in; the call does not). The notes centre what they hold (the approval
-   card), so the list stretches itself to the column instead of shrinking to its rows. A finished
-   row leaves after a minute of being seen; the transcript keeps a delegate's. */
+/* The agents at work on this call: one flat list of the shared helper rows (HelperRow), one per
+   hand-off, at the same left edge as the transcript, no indent (the chat sets them in; the call
+   does not). The notes centre what they hold (the approval card), so the list stretches itself to
+   the column instead of shrinking to its rows. A finished row leaves after a minute of being seen. */
 .call-rows {
   align-self: stretch;
   display: grid;
@@ -376,10 +375,6 @@
 .call-line {
   display: grid;
   gap: var(--polvo-space-1);
-}
-/* A helper's row among the lines: not a line (nobody said it), so no name over it. */
-.call-aside {
-  min-width: 0;
 }
 .call-line__who {
   font-family: var(--polvo-font-mono);

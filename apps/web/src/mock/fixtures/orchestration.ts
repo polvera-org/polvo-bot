@@ -25,10 +25,10 @@ import { AGENT, ago, K, SPACE, WORKSPACE } from "./ids";
  *   closed. "Book build checks" has a child that touches CI and package scripts (in review), an
  *   independent child whose pull request is open, one whose run failed with changes, one whose copy
  *   could not be read, an independent one that waits for its own pull request, and one whose
- *   stacked pull request is blocked. The pull request proposals are in `fixtures/proposals.ts`.
+ *   stacked pull request is blocked.
  * - The review queue holds three items: over the line limit, a sensitive path, a pull request.
- *   With the approvals (Lesson Writer's, and the Friday lesson review's step), the children that
- *   wait and the pull request proposals, the one queue has an entry of every kind.
+ *   With the approvals (Lesson Writer's, and the Friday lesson review's step) and the children
+ *   that wait, the one queue has an entry of every kind.
  */
 
 const H = 60;
@@ -754,8 +754,8 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       harness: "claude",
       model: "opus",
       pickedBy: "owner",
-      // Kept work: the status line's "Changes" opens the Changes sheet, where the chat's pull
-      // requests and its work on GitHub are. The line no longer counts proposals (#650).
+      // Kept work: the Changes sheet still opens (the status line's "Changes"), with nothing to
+      // approve. Its pull request line came from the proposal stack, which is gone (#649).
       changes: "committed",
       segment: 0,
       threadId: CHAT.leadSprint,
@@ -806,9 +806,6 @@ export function orchestration(out: ChatSeed): OrchestrationSeed {
       harness: "claude",
       model: "opus",
       pickedBy: "owner",
-      // Kept work, like its other lead chat: the Changes sheet is where its pull requests and
-      // its work on GitHub are read.
-      changes: "committed",
       segment: 0,
       threadId: CHAT.leadChecks,
       prompts: [

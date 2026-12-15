@@ -25,7 +25,6 @@ import { strip, T, type AgentRow, type AutomationRow, type Scoped } from "../typ
 import type { SessionRow, ThreadRow } from "../types";
 import { mustBeSignedIn } from "./auth";
 import { activeRun, ensureApprovals, sendPrompt } from "./chat";
-import { proposalEntries, withoutProposed } from "./proposals";
 import { orchestrationLimits } from "./settings";
 import { getInSpace, inSpace } from "./util";
 
@@ -444,9 +443,8 @@ export const routes = [
           r.state === "open" || (r.state === "approved" && children.get(r.child.id)?.closed !== true),
       )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    // A child with a live pull request proposal waits on that. A child with no item is never an
-    // entry: its lead merges it or proposes its pull request (#517).
-    const live = withoutProposed(ctx, inSpace<ChildRow>(ctx, ORCH.children)).map((c) => liveChild(ctx, c));
+    // A child with no item is never an entry: its lead merges it (#517).
+    const live = inSpace<ChildRow>(ctx, ORCH.children).map((c) => liveChild(ctx, c));
     // Finished stacked children with changes and no item: they wait for the merge button.
     const ready = live
       .filter(waitsForMerge)
@@ -455,7 +453,6 @@ export const routes = [
     const entries = [
       ...approvalEntries(ctx),
       ...rows.map((r) => reviewEntry(ctx, reviewDto(ctx, r))),
-      ...proposalEntries(ctx),
       ...changeEntries(ctx),
       // What the GitHub plugin's review loop leaves on GitHub: it links out; a question is answered
       // here, the rest dismissed or run again.

@@ -106,4 +106,25 @@
     flex: none;
     align-items: center;
   }
+  /* the row's own actions: out of the way until the row is pointed at, focused or selected, or
+     its menu is open; always there where nothing hovers */
+  .polvo-tree__actions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    margin-block: calc(-1 * var(--polvo-space-1));
+    margin-inline-end: calc(-1 * var(--polvo-space-2));
+    opacity: 0;
+  }
+  .polvo-tree__row:hover > .polvo-tree__actions,
+  .polvo-tree__row:focus-within > .polvo-tree__actions,
+  .polvo-tree__row--selected > .polvo-tree__actions,
+  .polvo-tree__actions:has([aria-expanded="true"]) {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .polvo-tree__actions {
+      opacity: 1;
+    }
+  }
 }

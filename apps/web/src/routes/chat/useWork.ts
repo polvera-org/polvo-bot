@@ -9,7 +9,7 @@ import { useLiveRun } from "./useLiveRun";
 /**
  * Handed-off work, read-only: the session's history and its run in flight, as the rows a
  * `Conversation` draws, and the read-only `ChatEnv` to draw them in. `threadId` is the thread it
- * was handed off from. The work screen and a helper's open line both read it.
+ * was handed off from. The work screen reads it.
  */
 export function useWork(threadId: string, sessionId: string) {
   const detail = useSession(sessionId);

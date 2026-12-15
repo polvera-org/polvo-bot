@@ -7,9 +7,9 @@ import { diffFileSchema } from "./sessions.js";
 /**
  * Pull request proposals: a chat's branch, pinned at a commit, that should become a pull request.
  *
- * KEPT FOR THE WEB ONLY (#650). The engine's and the API's proposals code is gone, and the
- * proposal tables drop in #651. The web still imports these wire shapes, so this file stays until
- * #649's follow-up removes its last readers; it holds shapes and no code that acts.
+ * KEPT FOR THE TABLES ONLY (#650). The engine's, the API's and the web's proposals code is gone.
+ * The db's `pr_proposals` row types still read the states and kinds here, so this file stays until
+ * #651 drops the proposal tables; it holds shapes and no code that acts.
  */
 
 /**

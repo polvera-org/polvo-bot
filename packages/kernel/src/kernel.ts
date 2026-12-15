@@ -220,7 +220,7 @@ export interface KernelDeps {
   secrets: (space: SpaceRef, pluginId: string) => PluginSecrets;
   /**
    * Host contributions, registered under the reserved plugin id `core` in every open space
-   * (architecture 3.6: `delegate`, `wait`, `page_*`, the `core.*` nodes). Enabled before any
+   * (architecture 3.6: `wait`, the `core.*` nodes). Enabled before any
    * plugin, disposed after all of them, never disabled.
    */
   host?: HostContribution[];

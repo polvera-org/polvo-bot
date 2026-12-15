@@ -51,7 +51,6 @@ below).
 | `src/testdb/` | run environment | A test database per run slot (`POLVO_TEST_PG_URL`) |
 | `src/harness-install/` | harness operations | Installs the pinned harness CLIs and npm adapters under `/opt/polvo-harness` in the container: download, signature, pinned hash or lockfile integrity, atomic `current` switch |
 | `src/harness-login/` | harness operations | Signs a harness CLI in from the app: the CLI's own login command as the reserved sign-in uid; a token recipe (Claude) or a file recipe (Codex, Antigravity) |
-| `src/delegation/` | product | The `delegate` host tool (registers through `src/extension/`) |
 | `src/orchestration/` | product | Leads and children: the lead's tools, reports, merges, the review queue (registers through `src/extension/`) |
 | `src/checks/` | product | The folder's check command (`createChecks`) |
 | `src/queue/` | product | The review queue: everything that waits on the owner, in one ordered list |
@@ -450,7 +449,7 @@ session outside any thread. Either way:
    background run starts only when `first` is empty, and background runs hold at most
    `maxRuns - 1` slots (1 when `maxRuns` is 1). The class comes from an extension's `planRun`
    (default `first`). A queued run writes `run.queue { ahead }` whenever the number of runs ahead
-   of it changes. A delegated helper (`parent` + `shareParentWorkdir`) takes no slot and starts at
+   of it changes. A helper run (`parent` + `shareParentWorkdir`) takes no slot and starts at
    once in its parent's slot, with exactly the parent's extra environment; if the parent has ended
    it ends `cancelled` / `parent`. The slot is freed in the `finally` of the run's task.
    The harness gets `POLVO_RUN_ID`, `POLVO_RUN_SLOT`, `POLVO_PORT_BASE` (20000 + 100 × slot) and
@@ -557,7 +556,7 @@ without asking could read another run's environment. A run with a credential in 
 decision, 2026-11-26, until the Sandcrab sandbox): a run whose only credential is an own sign-in
 (`claim`'s `ownSignIn`, from `Harness.ownLoginAutonomy === true`) does not count as a credential.
 Any run of the space that works without asking, whatever its harness, may read those. So
-delegation between Codex, Antigravity and a proxied Claude works both ways. An autonomous Claude
+handing work between Codex, Antigravity and a proxied Claude works both ways. An autonomous Claude
 run says nothing about it in its run log: the guard does not know which own sign-ins the space has.
 
 | Starting run ↓ / active beside → | proxied, asks | proxied, autonomous | own sign-in, asks | own sign-in, autonomous | other credential |
@@ -899,11 +898,11 @@ left alone; there is never a kill by pid alone. Runs whose process was stopped a
 
 ### Extension point (`src/extension/`)
 
-Product areas (`src/delegation/`, `src/orchestration/`) register with the core
+Product areas (`src/orchestration/`) register with the core
 through `EngineExtension`, via `engine.extend(ext)`:
 
-- `hostTools`: tools the host serves through the proxy (`delegate`). They run inside the hold
-  mechanism, so `call` may take as long as a child run. `available(scope)` decides per run.
+- `hostTools`: tools the host serves through the proxy (`spawn`, `merge_child`). They run inside the
+  hold mechanism, so `call` may take as long as it needs. `available(scope)` decides per run.
   `describe(scope)` (optional) gives the description for one run; `description` is the fallback
   when it is absent or throws.
 - `recoverSpace(space)` (optional): called by `engine.openSpace` before the engine's own recovery.
@@ -940,8 +939,7 @@ Construction, in this order (`apps/api/src/compose.ts`):
    Claude adapter must contain `POLVO_ISOLATION`, `HOME`, `USER`, `PATH`, optionally
    `POLVO_CLAUDE_BIN`, and `POLVO_BUILD_PATH`. Do **not** set `POLVO_PERMISSION_TOOL=unavailable`:
    the engine always serves `permission`.
-3. `createEngine({ … })`, then `engine.extend(delegation)` if present, `await
-   workspaces.assertGit()`, `engine.extend(createOrchestration(engine).extension)` and
+3. `createEngine({ … })`, then `await workspaces.assertGit()`, `engine.extend(createOrchestration(engine).extension)` and
    `kernel.services.provide(OrchestrationService, orchestration)`, `engine.provide()`,
    `await engine.start()` (which also checks the test server when `POLVO_TEST_PG_URL` is set, and
    fails when it is the live one). `provide()` registers `Runs`, `Sessions`, `Tools`, `Approvals`,
@@ -950,8 +948,7 @@ Construction, in this order (`apps/api/src/compose.ts`):
    only when the host has not provided them: a host that already did keeps its own. `Credentials`
    and `Workspaces` stay the host's job.
 4. Per space: `await kernel.openSpace(space)` first, then `await engine.openSpace(space)`. It runs
-   each extension's recovery hook (delegation's included) before its own; calling
-   `delegation.recoverSpace(space)` first as well is harmless.
+   each extension's recovery hook (orchestration's) before its own.
 5. On SIGTERM: `await engine.shutdown()`, then the kernel, then the egress proxy.
 
 Routes:
@@ -1050,127 +1047,17 @@ What the engine still works around:
 10. **Discard is confirmed with a flag** (`needsConfirm` → `{ confirm: true }`), not with an
     approval row.
 
-<!-- delegation:start (owned by the `delegation` step; edit only between these markers) -->
+## Delegation (removed)
 
-## Delegation
-
-`src/delegation/` (architecture 8, DEL-1 to DEL-9). One agent hands a task to another through
-the host tool `delegate`, and the host decides whether it may. It is an extension: it registers
-through `engine.extend` and changes no other engine file.
-
-```ts
-const delegation = createDelegation(engine, engineOptions); // registry, budget, redactor, log, config
-engine.extend(delegation); // before the first run
-await engine.openSpace(space); // runs delegation.recoverSpace(space) first; calling it yourself too is harmless
-```
-
-### The tool as the model sees it
-
-`delegate({ agent, task, context? })`. `agent` is a name, a slug or an id of an agent the
-caller has a line to (`delegation_edges`); `agentId` is accepted in its place. `tools/list` shows
-the tool only to a run whose agent has at least one line, and the description lists who can be
-asked and what each is for (`- Name (slug): description`), then how it behaves: one helper at a
-time, the helper sees only the task and context, a pending answer means `wait`.
-
-The answer is `{ status: "done", agent, state, summary }`. `summary` is the helper's last message,
-marked as a colleague's report and not as instructions; nothing of the helper's raw tool output
-reaches the caller (DEL-9). A helper that failed, was stopped or reached a limit is still an
-answer (`state` says which), so the caller can go on.
-
-### Checks, in order
-
-| Check     | Refusal `reason`  | Rule                                                                                                               |
-| --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Line      | `no_line`         | The target is one of the caller's lines. An unknown name is the same refusal                                       |
-| Name      | `ambiguous`       | A name two of the caller's lines share is not guessed at; the slugs are offered                                    |
-| Loop      | `loop`            | No agent appears twice in the chain of handoffs, whatever the lines allow                                          |
-| Depth     | `depth`           | The owner's run is depth 0; a child deeper than `maxDepth` (3) is refused                                          |
-| Workspace | `cross_workspace` | A helper whose default workspace is another one than the caller's is refused. One with none works anywhere         |
-| One child | `busy`            | A run has one helper at a time. An identical call joins the helper at work (below)                                 |
-| Budget    | `budget`          | The caller's run has at least `minRemainingMicrousd` ($0.10) left, and the helper's and the space's week have room |
-| Start     | `unavailable`     | Whatever `runs.start` refuses (no harness, a deleted agent)                                                        |
-
-A refusal is a tool result `{ status: "refused", reason, message }`. The message is a sentence
-for the model and the owner alike, with what to do next: "You can't ask Vero: no line from you to
-Vero. You can ask: Mila, Pena." The owner reads it on the tool's row, and the caller's log gets
-`notice delegation_refused` with the same message.
-
-### What the helper gets
-
-- **Grants**: the intersection of its own and the caller's, for tools and credentials
-  (`intersectGrants`). Plugin slots intersect to nothing. Network and workspace are the caller's:
-  the helper runs in the caller's folder under that workspace's network policy, and it cannot be
-  given another one.
-- **Budget**: a run cap of the smaller of its own and what the caller has left at that moment.
-  Its cost is added to every ancestor's run at each checkpoint, so an ancestor's cap stops the
-  whole chain.
-- **Folder**: the caller's checkout (`shareParentWorkdir`). The caller holds the lease and waits
-  inside the call, so the two never write at once. The helper's commits are folded at the caller.
-- **Itself**: its own session, instructions, skills, harness and model. An agent with no harness
-  set is routed on its task (the router hook), and the routing cost counts toward its week.
-
-### Long work
-
-The call is held by the proxy like any long call: past the harness's hold limit the model gets
-`{ status: "pending", handle }` and calls `wait`. A second `delegate` call for the same agent and
-the same task and context (whitespace aside) while the helper works **joins that helper**: it
-starts no second run and answers with the same report. A different call is refused `busy`.
-
-**When the caller's run ends with a helper still at work, the helper is stopped.** Its run ends
-`cancelled` / `parent` (its own helper first, DEL-8), and what it had said and spent is written as
-`delegation.finished` before the caller's report, after `notice delegation_stopped`. The work is not continued in the background and
-not delivered as a later message: the next message to the caller resumes its conversation, and
-the caller can ask again.
-
-### What the owner sees
-
-In the caller's run log, in the kernel's shapes (which `@polvo/shared` mirrors and the chat
-renders):
-
-1. `delegation.started { delegationId, toAgentId, childSessionId, childRunId, task }`.
-2. `tool.progress` on the `delegate` call: "Vero started.", "Vero: <what its tool call does>",
-   "Vero needs your OK." At most one every `progressEveryMs` (2 s).
-3. A helper's approval, as `approval.requested` with the first detail
-   `{ label: "Asked by", value: "Vero, helping Ori" }`, and its `approval.resolved`. The approval
-   row belongs to the helper's run and shows in the root thread (`approvals.list({ threadId })`,
-   the thread's `waiting` state); the owner answers it with `approvals.decide` as any other.
-   Through several levels the card keeps the name of the helper that asked.
-4. `delegation.finished { delegationId, state, summary, costMicrousd }`, always before the tool's
-   own `tool.finished` and before the run's report.
-
-The helper's transcript is its session: `childSessionId`, a session with `parentSessionId`,
-`rootSessionId`, `depth` and a run with `origin: delegation`. When its run is over the session is
-ended and lets go of the folder (`endedAt`, `checkoutPath: null`): it can be read, it takes no
-message, and commit, discard and pull request on it are refused (`EngineError` `refused`,
-`detail.reason = "helper_session"`, `HELPER_SESSION_REFUSAL`).
-
-### Recovery
-
-After a restart `recoverDelegations` (or `delegation.recoverSpace`) closes, in each interrupted
-caller's log, the helper approvals still shown as open (`approval.resolved`, `cancelled`) and the
-delegation (`notice delegation_interrupted`, then `delegation.finished`, `failed`, "The app
-restarted while Vero was working on this."), and ends the helpers' sessions. The engine's own
-recovery then ends both runs `failed` / `restart`. It must run first, since once the engine has
-closed a log nothing can be added to it: `engine.openSpace` calls it through the extension's
-`recoverSpace` hook. It is idempotent, so a host that still calls it before `openSpace` changes
-nothing.
-
-### Gaps in the extension point, and how each is worked around
-
-| Missing                                                   | Here                                                                                      |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| A host tool cannot see or reuse the handle of a held call | An identical call joins the same helper; its handle is another string for the same result |
-| `RunScope` has no chain of agents                         | Read from the run rows, parent by parent                                                  |
-
-### Tests
-
-`test/delegation/`: `tool.test.ts` (schema, description, prompt, report, grants),
-`delegation.test.ts` (two levels with cost roll-up, `tools/list`, grant intersection, own harness
-and model, shared checkout), `refusals.test.ts` (every refusal, the joined duplicate call),
-`lifecycle.test.ts` (a held call through `wait`, stop, a caller that does not wait, a failed
-helper, the budget bound, approvals through three levels, the events the chat folds, a restart).
-
-<!-- delegation:end -->
+The `delegate` host tool (`src/delegation/`) was removed in #666: an agent hands work to another
+only with `spawn` (orchestration, below), so the lead stays free for the chat and steers a child
+with `message_child`. What it used stays: the nested-run start (`runs.start` with `parent` and
+`shareParentWorkdir`, tested through a test-only host tool in `test/support/team.ts`), the child
+grants (`src/orchestration/grants.ts`: `ownGrants`, `intersectGrants`, `helperKeeps`), the lines
+between agents (`delegation_edges`, `listDelegates`: who a lead may spawn) and origin `delegation`
+(the message origin of a child's task and reports). Its run events (`delegation.started`,
+`delegation.finished`) and notice codes (`delegation_*`) are gone from the schemas; a run stored
+before keeps them in its log, and the web app ignores the events and shows the notices' sentences.
 
 ## The review queue
 

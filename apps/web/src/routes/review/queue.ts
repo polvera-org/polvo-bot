@@ -29,7 +29,7 @@ const FILTER_KINDS: Record<Exclude<QueueFilter, "blocking">, readonly QueueKind[
   approvals: ["approval"],
   changes: ["change"],
   merges: ["merge"],
-  pull_requests: ["proposal", "pr_tick"],
+  pull_requests: ["pr_tick"],
   github: ["github"],
 };
 

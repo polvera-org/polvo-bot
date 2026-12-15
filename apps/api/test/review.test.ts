@@ -44,12 +44,7 @@ describe("review notices", () => {
   });
 
   it("has the engine's queue kinds, sources, actions and states", () => {
-    // `proposal` is shared-only until #675: the web's proposal screens still read it, but the
-    // engine makes no proposal entry since #650. So the engine's kinds are the shared ones
-    // without it, and that is the only kind they differ by.
-    const engineKinds: readonly string[] = ENGINE_QUEUE_KINDS;
-    expect([...engineKinds]).toEqual(QUEUE_KINDS.filter((k) => k !== "proposal"));
-    expect(QUEUE_KINDS.filter((k) => !engineKinds.includes(k))).toEqual(["proposal"]);
+    expect([...ENGINE_QUEUE_KINDS]).toEqual([...QUEUE_KINDS]);
     expect([...ENGINE_QUEUE_FROM_KINDS]).toEqual([...QUEUE_FROM_KINDS]);
     expect([...ENGINE_QUEUE_ACTIONS]).toEqual([...QUEUE_ACTIONS]);
     expect([...ENGINE_QUEUE_STATES]).toEqual([...QUEUE_STATES]);
