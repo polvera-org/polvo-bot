@@ -87,6 +87,57 @@ interface Found {
   folder: string;
 }
 
+const notFound = () => new EngineError("not_found", "That path does not exist.");
+const invalid = () => new EngineError("invalid", "That path is not allowed.");
+
+/** A save's or a delete's refusal as the engine's error, with the reason in `detail`. */
+function refusal(reason: MemoryFilesChangeRefusal): EngineError {
+  switch (reason) {
+    case "not_found":
+    case "unreadable":
+      return notFound();
+    case "conflict":
+      return new EngineError("conflict", "The file changed since you opened it. Reload it and try again.", { reason });
+    case "too_large":
+      return new EngineError("invalid", "That file is too large to edit here.", { reason });
+    case "binary":
+      return new EngineError("invalid", "That file is not text, so it cannot be edited here.", { reason });
+    case "is_root":
+      return new EngineError("invalid", "A root folder cannot be changed or deleted.", { reason });
+    case "not_a_file":
+      return new EngineError("invalid", "That is not a file.", { reason });
+    case "has_hidden":
+      return new EngineError("invalid", "This folder holds hidden or protected files, so it cannot be deleted here.", { reason });
+    case "too_many":
+      return new EngineError("invalid", "This folder holds too many files to delete here.", { reason });
+    case "unwritable":
+      return new EngineError("refused", "The space's user could not change that path.", { reason });
+    default:
+      return new EngineError("invalid", "That path is not allowed.", { reason: "not_allowed" });
+  }
+}
+
+/** Real top-level folders of the memory root: no links, no files, no dot-names. */
+async function folders(memoryRoot: string, redactor: SecretRedactor): Promise<string[]> {
+  let names: string[];
+  try {
+    names = await readdir(memoryRoot);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw asEngineError(err, redactor);
+  }
+  const out: string[] = [];
+  for (const n of names.sort()) {
+    if (n.startsWith(".")) continue;
+    try {
+      if ((await lstat(path.join(memoryRoot, n))).isDirectory()) out.push(n);
+    } catch {
+      // ignore: the folder went between the listing and the stat
+    }
+  }
+  return out;
+}
+
 export function createSpaceFiles(d: {
   spaces: Spaces;
   workspaces: Pick<Workspaces, "listMemoryFiles" | "readMemoryFile" | "writeMemoryFile" | "deleteMemoryPath">;
@@ -94,31 +145,10 @@ export function createSpaceFiles(d: {
 }): EngineSpaceFiles {
   const { spaces, workspaces, redactor } = d;
 
-  /** Real top-level folders of the memory root: no links, no files, no dot-names. */
-  async function folders(memoryRoot: string): Promise<string[]> {
-    let names: string[];
-    try {
-      names = await readdir(memoryRoot);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw asEngineError(err, redactor);
-    }
-    const out: string[] = [];
-    for (const n of names.sort()) {
-      if (n.startsWith(".")) continue;
-      try {
-        if ((await lstat(path.join(memoryRoot, n))).isDirectory()) out.push(n);
-      } catch {
-        // ignore: the folder went between the listing and the stat
-      }
-    }
-    return out;
-  }
-
   async function found(space: SpaceRef): Promise<{ list: Found[]; memoryRoot: string; runAs: MemoryFilesInput["runAs"] }> {
     const rt = await spaces.resolve(space);
     const memoryRoot = spaces.paths(rt).memoryRoot;
-    const names = await folders(memoryRoot);
+    const names = await folders(memoryRoot, redactor);
     const agents = (await listAgents(space)).filter((a) => !a.deletedAt);
     const bySlug = new Map(agents.map((a) => [a.slug, a]));
     const shared: Found = {
@@ -153,32 +183,6 @@ export function createSpaceFiles(d: {
       runAs: all.runAs,
     };
     return { hit, input, handle };
-  }
-
-  const notFound = () => new EngineError("not_found", "That path does not exist.");
-  const invalid = () => new EngineError("invalid", "That path is not allowed.");
-
-  /** A save's or a delete's refusal as the engine's error, with the reason in `detail`. */
-  function refusal(reason: MemoryFilesChangeRefusal): EngineError {
-    switch (reason) {
-      case "not_found":
-      case "unreadable":
-        return notFound();
-      case "conflict":
-        return new EngineError("conflict", "The file changed since you opened it. Reload it and try again.", { reason });
-      case "too_large":
-        return new EngineError("invalid", "That file is too large to edit here.", { reason });
-      case "binary":
-        return new EngineError("invalid", "That file is not text, so it cannot be edited here.", { reason });
-      case "is_root":
-        return new EngineError("invalid", "A root folder cannot be changed or deleted.", { reason });
-      case "not_a_file":
-        return new EngineError("invalid", "That is not a file.", { reason });
-      case "unwritable":
-        return new EngineError("refused", "The space's user could not change that path.", { reason });
-      default:
-        return new EngineError("invalid", "That path is not allowed.", { reason: "not_allowed" });
-    }
   }
 
   const api: EngineSpaceFiles = {

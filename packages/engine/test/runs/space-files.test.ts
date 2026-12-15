@@ -188,6 +188,19 @@ describe.skipIf(!reachable)("space files root", () => {
     expect(existsSync(path.join(t.memoryDir({ slug: liveSlug }), ".env"))).toBe(true);
   });
 
+  it("refuses to delete a folder holding a dotfile or a link, and leaves it whole", async () => {
+    put(t.knowledgeDir(), "kept/a.md", "a");
+    put(t.knowledgeDir(), "kept/.secret", "s");
+    put(t.knowledgeDir(), "linked/a.md", "a");
+    symlinkSync(t.dataDir, path.join(t.knowledgeDir(), "linked", "out"));
+    for (const p of ["shared/kept", "shared/linked"]) {
+      const err = await t.engine.spaceFiles.remove(t.space, p).catch((e: unknown) => e);
+      expect(err, p).toMatchObject({ code: "invalid", detail: { reason: "has_hidden" } });
+    }
+    expect(existsSync(path.join(t.knowledgeDir(), "kept", ".secret"))).toBe(true);
+    expect(existsSync(path.join(t.knowledgeDir(), "linked", "a.md"))).toBe(true);
+  });
+
   it.each([
     ["..", "../agent-home"],
     ["dotdot after handle", "shared/../agent-home/secret.txt"],
