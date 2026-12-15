@@ -6,7 +6,7 @@
 import { parseArgs } from "node:util";
 
 const USAGE = `Usage (every command takes --currency CODE and --period LABEL, default "mo";
-runway counts months and takes only --period mo):
+runway and unit-econ count months and take only --period mo; budget takes mo or yr):
   node scripts/calc.mjs runway      --cash N --burn N [--revenue 0]
   node scripts/calc.mjs unit-econ   --price N --cogs N --monthly-churn 0.04 [--cac 0]
   node scripts/calc.mjs price       --cogs N --margin 0.75
@@ -40,10 +40,16 @@ function num(values, name, { required = true, fallback, min, max, minExclusive, 
   return n;
 }
 
+// Refuse a --period the command cannot honour, instead of mislabelling its figures.
+function periodIn(v, allowed, message) {
+  const period = v.period ?? "mo";
+  if (!allowed.includes(period)) throw new InputError(`${message} (got --period ${period})`);
+  return period;
+}
+
 function runway(v) {
-  // Burn and revenue are per month: the answer is in months, whatever label was passed.
-  if (v.period !== undefined && v.period !== "mo")
-    throw new InputError(`runway counts months: pass monthly --burn and --revenue with --period mo (got --period ${v.period})`);
+  // Burn and revenue are per month: the answer is in months.
+  periodIn(v, ["mo"], "runway counts months: pass monthly --burn and --revenue with --period mo");
   const cash = num(v, "cash", { min: 0 });
   const burn = num(v, "burn", { min: 0 });
   const revenue = num(v, "revenue", { fallback: 0, min: 0 });
@@ -58,19 +64,24 @@ function runway(v) {
 }
 
 function unitEcon(v) {
+  // Churn is monthly, so price and cost are per month and the lifetime is in months.
+  periodIn(v, ["mo"], "unit-econ counts months from --monthly-churn: pass monthly --price and --cogs with --period mo");
   const price = num(v, "price", { minExclusive: 0 });
   const cogs = num(v, "cogs", { min: 0 });
   const churn = num(v, "monthly-churn", { minExclusive: 0, max: 1 });
   const cac = num(v, "cac", { fallback: 0, min: 0 });
   const gp = price - cogs;
   const life = 1 / churn;
-  const ltv = gp * life;
+  // With no gross profit a customer never earns back anything: no lifetime value, ratio or payback.
+  const profitable = gp > 0;
+  const ltv = profitable ? gp * life : null;
   return {
     price, cogs, cac,
     gross_profit_per_month: round(gp), gross_margin_pct: round((gp / price) * 100),
     monthly_churn_pct: round(churn * 100), avg_lifetime_months: round(life), ltv: round(ltv),
-    ltv_to_cac: cac > 0 ? round(ltv / cac) : null,
-    cac_payback_months: cac > 0 && gp > 0 ? round(cac / gp) : null,
+    ltv_to_cac: profitable && cac > 0 ? round(ltv / cac) : null,
+    cac_payback_months: profitable && cac > 0 ? round(cac / gp) : null,
+    ...(profitable ? {} : { ltv_note: "no gross profit: the price is not above the variable cost, so there is no lifetime value or payback" }),
   };
 }
 
@@ -97,6 +108,8 @@ function tokenCost(v) {
 }
 
 function budget(v) {
+  // The items cost this much per period; a year is twelve monthly periods or one yearly one.
+  const period = periodIn(v, ["mo", "yr"], "budget needs --period mo or --period yr to give the cost per year");
   if (!v.item?.length) throw new InputError("--item is required (name:quantity:unit_cost)");
   const items = v.item.map((spec) => {
     const parts = spec.split(":");
@@ -109,7 +122,7 @@ function budget(v) {
   const total = items.reduce((s, i) => s + i.quantity * i.unit_cost, 0);
   const users = num(v, "users", { required: false, min: 1, integer: true });
   return {
-    items, total: round(total), total_per_year: round(total * 12),
+    items, total: round(total), total_per_year: round(period === "yr" ? total : total * 12),
     users: users ?? null, per_user: users ? round(total / users) : null,
   };
 }
@@ -167,9 +180,11 @@ function scenarios(v) {
     };
   });
   const unit = basePrice - cogs;
+  // Each user adds the unit contribution: with none, no number of users covers the costs.
   return {
     vary, fixed_cost: fixed, unit_contribution: round(unit),
-    breakeven_users: fixed === 0 ? 0 : unit > 0 ? round(fixed / unit) : null,
+    breakeven_users: unit > 0 ? round(fixed / unit) : null,
+    ...(unit > 0 ? {} : { breakeven_note: "no break-even: the price is not above the variable cost, so every user loses money" }),
     scenarios: rows,
   };
 }

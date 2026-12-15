@@ -17,14 +17,14 @@ The formulas `scripts/calc.mjs` uses, so you can explain a number and spot a wro
 | Gross profit per unit | price − variable cost per unit | `unit-econ` |
 | Gross margin | (price − variable cost) ÷ price | `unit-econ` |
 | Average lifetime (months) | 1 ÷ monthly churn | `unit-econ` |
-| Lifetime value (simple) | gross profit per month × lifetime | `unit-econ` |
-| CAC payback (months) | acquisition cost ÷ gross profit per month | `unit-econ` |
+| Lifetime value (simple) | gross profit per month × lifetime; none when gross profit is zero or below | `unit-econ` |
+| CAC payback (months) | acquisition cost ÷ gross profit per month; none when gross profit is zero or below. `unit-econ` takes monthly figures only (`--period mo`) | `unit-econ` |
 | Price for a target margin | variable cost ÷ (1 − margin) | `price` |
 | Token cost per user | in ÷ 1M × input rate + cached ÷ 1M × cached rate + out ÷ 1M × output rate | `token-cost` |
-| Budget | Σ quantity × unit cost; × 12 for a year; ÷ users for per user | `budget` |
+| Budget | Σ quantity × unit cost; per year × 12 with `--period mo` (the default), × 1 with `--period yr`, any other period refused; ÷ users for per user | `budget` |
 | NPV | Σ flow_t ÷ (1 + rate)^t, t from 0 (flow_0 is usually the outlay, negative) | `npv` |
 | Payback period | first period where the running total of flows is back at zero or above after going below zero; the discounted one uses present values. None when the running total never goes below zero | `npv` |
-| Break-even volume | fixed cost ÷ (price − variable cost) | `scenarios` |
+| Break-even volume | fixed cost ÷ (price − variable cost); none when price is not above variable cost | `scenarios` |
 
 Rules of thumb, not laws: a subscription business often aims for lifetime value at least 3 times acquisition cost and payback within 12 months. Say "rule of thumb" when you use one.
 

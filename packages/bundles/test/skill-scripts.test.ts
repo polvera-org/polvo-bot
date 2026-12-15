@@ -59,13 +59,29 @@ describe("financial-analysis: scripts/calc.mjs", () => {
     const yearly = calc("runway", "--cash", "1000", "--burn", "100", "--period", "yr");
     expect(yearly.code).toBe(1);
     expect(yearly.out).toBe("");
-    expect(JSON.parse(yearly.err).error).toMatch(/runway.*--period mo/);
+    expect((JSON.parse(yearly.err) as { error: string }).error).toMatch(/runway.*--period mo/);
   });
 
   it("unit-econ: margin, lifetime value, payback and LTV to CAC", () => {
     expect(calc("unit-econ", "--price", "29", "--cogs", "6.5", "--cac", "90", "--monthly-churn", "0.04", "--currency", "USD").json()).toMatchObject({
       gross_profit_per_month: 22.5, gross_margin_pct: 77.59, avg_lifetime_months: 25, ltv: 562.5, ltv_to_cac: 6.25, cac_payback_months: 4,
     });
+  });
+
+  it("unit-econ: no lifetime value, ratio or payback when there is no gross profit, and the output says why", () => {
+    for (const [p, c] of [["5", "8"], ["8", "8"]] as const) {
+      const out = calc("unit-econ", "--price", p, "--cogs", c, "--cac", "90", "--monthly-churn", "0.04").json();
+      expect(out, `${p}/${c}`).toMatchObject({ ltv: null, ltv_to_cac: null, cac_payback_months: null });
+      expect(out.ltv_note, `${p}/${c}`).toMatch(/no gross profit/);
+    }
+    expect(calc("unit-econ", "--price", "29", "--cogs", "6.5", "--monthly-churn", "0.04").json()).not.toHaveProperty("ltv_note");
+  });
+
+  it("unit-econ: works per month from a monthly churn, and refuses another --period", () => {
+    const yearly = calc("unit-econ", "--price", "29", "--cogs", "6.5", "--monthly-churn", "0.04", "--period", "yr");
+    expect(yearly.code).toBe(1);
+    expect(yearly.out).toBe("");
+    expect((JSON.parse(yearly.err) as { error: string }).error).toMatch(/unit-econ.*--period mo/);
   });
 
   it("price: the price that keeps a target gross margin", () => {
@@ -87,6 +103,15 @@ describe("financial-analysis: scripts/calc.mjs", () => {
       { name: "database", quantity: 1, unit_cost: 25.5, cost: 25.5 },
     ]);
     expect(calc("budget", "--item", "server-2-40").code).toBe(1);
+  });
+
+  it("budget: the year is twelve months only for a monthly budget, and other periods are refused", () => {
+    expect(calc("budget", "--item", "hosting:1:100", "--period", "mo").json()).toMatchObject({ period: "mo", total: 100, total_per_year: 1200 });
+    expect(calc("budget", "--item", "hosting:1:1200", "--period", "yr").json()).toMatchObject({ period: "yr", total: 1200, total_per_year: 1200 });
+    const weekly = calc("budget", "--item", "hosting:1:10", "--period", "wk");
+    expect(weekly.code).toBe(1);
+    expect(weekly.out).toBe("");
+    expect((JSON.parse(weekly.err) as { error: string }).error).toMatch(/budget.*--period mo or --period yr/);
   });
 
   it("npv: present values, NPV, and simple and discounted payback, with a negative first flow", () => {
@@ -125,6 +150,16 @@ describe("financial-analysis: scripts/calc.mjs", () => {
     ]);
     const byPrice = calc("scenarios", "--price", "20", "--cogs", "5", "--users", "10", "--vary", "price", "--low", "0.5", "--high", "2").json();
     expect((byPrice.scenarios as { price: number }[]).map((s) => s.price)).toEqual([10, 20, 40]);
+  });
+
+  it("scenarios: no break-even when each user loses money, even with no fixed cost", () => {
+    for (const fixed of ["0", "500"]) {
+      const out = calc("scenarios", "--price", "5", "--cogs", "8", "--users", "10", "--fixed-cost", fixed).json();
+      expect(out, fixed).toMatchObject({ unit_contribution: -3, breakeven_users: null });
+      expect(out.breakeven_note, fixed).toMatch(/price is not above the variable cost/);
+    }
+    expect(calc("scenarios", "--price", "10", "--cogs", "4", "--users", "10").json()).toMatchObject({ breakeven_users: 0 });
+    expect(calc("scenarios", "--price", "10", "--cogs", "4", "--users", "10").json()).not.toHaveProperty("breakeven_note");
   });
 
   it("refuses bad input with a JSON error and a non-zero exit", () => {
