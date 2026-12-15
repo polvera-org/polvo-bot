@@ -15,6 +15,10 @@
     "version": 1,
     "hash": "348874940400507a2ba5d72621763f0c0cb500fc9188a70cc01135936b83ab87"
   },
+  "core/content-strategy": {
+    "version": 1,
+    "hash": "5f9ef1a8cfcbc2120e6ea3aa82b8e78efd7cbad4cf4f22e3054cbcfed45148dd"
+  },
   "core/define-done": {
     "version": 2,
     "hash": "ff84e1b3a58e56d24b785acaeb8b5d5fb30e3e03eaed98b1aef33160cd08ae5f"
@@ -72,8 +76,8 @@
     "hash": "fe11a4ee38fad128b24adefc465be8750bd1e9fe4a545f54b1b327069681e048"
   },
   "core/quill": {
-    "version": 5,
-    "hash": "92d8eba6309e60a6725f68d72e050e7bd69c279839f48be69c21f37ab549c1bf"
+    "version": 6,
+    "hash": "3257750680b9c63f7738aa3754a207973fe3d933ca9c6e8b8b29f505b4ad454c"
   },
   "core/research-brief": {
     "version": 3,
