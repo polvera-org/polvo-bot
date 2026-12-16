@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Reorderable, moveAmong } from "../src/index.js";
 
@@ -196,5 +196,179 @@ describe("Reorderable", () => {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true });
     alpha.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+});
+
+describe("Reorderable: carried out of the list", () => {
+  afterEach(() => vi.restoreAllMocks());
+  // jsdom has no layout: the element the items sit in is a 400 × 40 strip at the top left
+  const strip = { left: 0, top: 0, right: 400, bottom: 40, width: 400, height: 40, x: 0, y: 0 };
+  function Strip(props: {
+    disabled?: boolean;
+    onReorder?: (ids: string[]) => void;
+    onDragMove?: (id: string, point: { x: number; y: number } | null) => void;
+    onDropOutside?: (id: string, point: { x: number; y: number }) => void;
+  }) {
+    return (
+      <div data-testid="strip">
+        <Reorderable
+          items={ITEMS}
+          axis="horizontal"
+          onReorder={props.onReorder ?? (() => undefined)}
+          onDragMove={props.onDragMove}
+          onDropOutside={props.onDropOutside}
+          disabled={props.disabled}
+          renderItem={(item) => <button type="button">{item.label}</button>}
+        />
+      </div>
+    );
+  }
+  let rerender: (props: Parameters<typeof Strip>[0]) => void = () => undefined;
+  const mountStrip = (props: Parameters<typeof Strip>[0]) => {
+    const out = render(<Strip {...props} />);
+    rerender = (next) => out.rerender(<Strip {...next} />);
+    const node = screen.getByTestId("strip");
+    // and each item a 100 px slot in it, so a drag finds another item under it
+    const slots = ["a", "b", "c", "s"];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this === node) return strip as DOMRect;
+      const at = slots.indexOf(this.dataset.reorderId ?? "");
+      if (at < 0) return { ...strip, right: 0, bottom: 0, width: 0, height: 0 } as DOMRect;
+      const left = at * 100;
+      return { ...strip, left, x: left, right: left + 100, width: 100 } as DOMRect;
+    });
+    return screen.getByRole("button", { name: "Alpha" });
+  };
+
+  it("says where the pointer is while it is outside the list, and once when it is back", () => {
+    const onDragMove = vi.fn();
+    const alpha = mountStrip({ onDragMove });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 60, clientY: 20 });
+    expect(onDragMove).not.toHaveBeenCalled();
+    fireEvent.mouseMove(document, { clientX: 60, clientY: 200 });
+    fireEvent.mouseMove(document, { clientX: 80, clientY: 220 });
+    expect(onDragMove.mock.calls).toEqual([
+      ["a", { x: 60, y: 200 }],
+      ["a", { x: 80, y: 220 }],
+    ]);
+    fireEvent.mouseMove(document, { clientX: 80, clientY: 30 });
+    fireEvent.mouseMove(document, { clientX: 90, clientY: 30 });
+    expect(onDragMove).toHaveBeenCalledTimes(3);
+    expect(onDragMove).toHaveBeenLastCalledWith("a", null);
+    fireEvent.mouseUp(document, { clientX: 90, clientY: 30 });
+  });
+
+  it("a drop outside goes to onDropOutside, and the list keeps its order", () => {
+    const onReorder = vi.fn();
+    const onDropOutside = vi.fn();
+    const alpha = mountStrip({ onReorder, onDropOutside });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 260, clientY: 300 });
+    fireEvent.mouseUp(document, { clientX: 270, clientY: 320 });
+    expect(onDropOutside).toHaveBeenCalledTimes(1);
+    expect(onDropOutside).toHaveBeenCalledWith("a", { x: 270, y: 320 });
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(names()).toEqual(["Alpha", "Bravo", "Charlie", "Settings"]);
+    spoken().toHaveTextContent("Dropped Alpha outside the list.");
+  });
+
+  it("a drop inside is not a drop outside", () => {
+    const onDropOutside = vi.fn();
+    const onDragMove = vi.fn();
+    const alpha = mountStrip({ onDropOutside, onDragMove });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 300, clientY: 300 });
+    fireEvent.mouseUp(document, { clientX: 300, clientY: 20 });
+    expect(onDropOutside).not.toHaveBeenCalled();
+  });
+
+  it("let go inside after a last move outside: back inside, then a drop as usual", () => {
+    const onDragMove = vi.fn();
+    const onDropOutside = vi.fn();
+    const alpha = mountStrip({ onDragMove, onDropOutside });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 60, clientY: 200 });
+    fireEvent.mouseUp(document, { clientX: 60, clientY: 20 });
+    expect(onDragMove).toHaveBeenLastCalledWith("a", null);
+    expect(onDropOutside).not.toHaveBeenCalled();
+  });
+
+  it("switched off mid-carry: back inside, and nothing more is reported", () => {
+    const onDragMove = vi.fn();
+    const onDropOutside = vi.fn();
+    const alpha = mountStrip({ onDragMove, onDropOutside });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 60, clientY: 200 });
+    rerender({ onDragMove, onDropOutside, disabled: true });
+    expect(onDragMove).toHaveBeenLastCalledWith("a", null);
+    const calls = onDragMove.mock.calls.length;
+    fireEvent.mouseMove(document, { clientX: 70, clientY: 220 });
+    fireEvent.mouseUp(document, { clientX: 70, clientY: 220 });
+    expect(onDragMove).toHaveBeenCalledTimes(calls);
+    expect(onDropOutside).not.toHaveBeenCalled();
+  });
+
+  it("Escape while outside cancels: back inside, no drop", () => {
+    const onDropOutside = vi.fn();
+    const onDragMove = vi.fn();
+    const alpha = mountStrip({ onDropOutside, onDragMove });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 300, clientY: 300 });
+    fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
+    expect(onDragMove).toHaveBeenLastCalledWith("a", null);
+    fireEvent.mouseUp(document, { clientX: 300, clientY: 300 });
+    expect(onDropOutside).not.toHaveBeenCalled();
+  });
+
+  it("follows a touch carried out of the list", () => {
+    vi.useFakeTimers();
+    try {
+      const onDropOutside = vi.fn();
+      const onDragMove = vi.fn();
+      const alpha = mountStrip({ onDropOutside, onDragMove });
+      const at = (x: number, y: number) => ({ touches: [{ clientX: x, clientY: y }] });
+      fireEvent.touchStart(alpha, at(10, 10));
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      fireEvent.touchMove(alpha, at(60, 200));
+      expect(onDragMove).toHaveBeenLastCalledWith("a", { x: 60, y: 200 });
+      fireEvent.touchEnd(alpha, { touches: [], changedTouches: [{ clientX: 70, clientY: 210 }] });
+      expect(onDropOutside).toHaveBeenCalledWith("a", { x: 70, y: 210 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("without onDropOutside a drop outside reorders as before", () => {
+    const onReorder = vi.fn();
+    const alpha = mountStrip({ onReorder });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 260, clientY: 300 });
+    fireEvent.mouseUp(document, { clientX: 260, clientY: 300 });
+    // the item stays on its axis: it is over Charlie's slot
+    expect(onReorder).toHaveBeenCalledWith(["b", "c", "a", "s"]);
+  });
+
+  it("a drop inside, over another item, still reorders with the new callbacks set", () => {
+    const onReorder = vi.fn();
+    const onDropOutside = vi.fn();
+    const alpha = mountStrip({ onReorder, onDropOutside, onDragMove: () => undefined });
+    fireEvent.mouseDown(alpha, { clientX: 10, clientY: 10, button: 0 });
+    fireEvent.mouseMove(document, { clientX: 30, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 260, clientY: 20 });
+    fireEvent.mouseUp(document, { clientX: 260, clientY: 20 });
+    expect(onReorder).toHaveBeenCalledWith(["b", "c", "a", "s"]);
+    expect(onDropOutside).not.toHaveBeenCalled();
   });
 });
