@@ -20,7 +20,7 @@ Tiling serves both, and a named, saved layout ("tab group") is what turns it fro
 ### Where the proposal is strong
 - Reuses things the owner already knows: tabs, the agent grid, the folder tree. No new place in the app.
 - Split right / split below is the whole vocabulary. Easy to teach, maps onto sway.
-- The empty pane as "Who do you need? / Or open a file" is a good empty state: it is the home view, smaller.
+- The empty pane as "Who do you need? / Or browse your files" is a good empty state: it is the home view, smaller.
 - A group as a tab keeps one strip, one order, one mental model for "what I have open".
 
 ### Where it is weak, and what I did about it
@@ -69,7 +69,8 @@ reload stands in for "synced from the server".
 
 - **Start: Group**: "Tabs refactor" = Ayan | (`tabs.ts` changes over Vero). Click panes, drag dividers, zoom.
 - **Start: Plain tabs**: build a group from nothing. Right-click the Ayan tab, Split right: the empty pane with
-  the agent grid and "Or open a file" tree.
+  the agent grid and an "Or browse your files" button. It opens the Folders place in the sidebar; the pane stays
+  empty and active, and the file you pick there fills it. With no empty pane active, a picked file opens in a new tab.
 - **"+"**: agents, "Open a file" (folders only, drill down, back arrow), then the "Where?" step (Enter / R / B).
   Switch "After a pick" to see the same picker without the step.
 - **Right-click in a conversation**: the pane body opens the same menu as its tab, scoped to that pane

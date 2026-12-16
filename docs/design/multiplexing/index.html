@@ -208,11 +208,10 @@ body.resizing{user-select:none}
 .agent{display:grid;justify-items:center;align-content:start;gap:2px;width:9rem;padding:var(--s4) var(--s2);border-radius:var(--r-xl);text-align:center}
 .agent__name{margin-top:var(--s2);font-family:var(--heading);font-weight:600;letter-spacing:-.02em}
 .agent__job{font-size:14px;color:var(--text-muted)}
-.orfile{width:100%;max-width:26rem}
-.orfile__h{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s2)}
-.orfile__h::before,.orfile__h::after{content:"";flex:1;height:1px;background:var(--border)}
-.tree{font-size:14px;border:1px solid var(--border);border-radius:var(--r-lg);padding:var(--s1);background:var(--surface)}
-.tree__row{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:32px;padding:4px var(--s3) 4px calc(var(--s2) + var(--d,0) * 14px);border-radius:var(--r-sm);text-align:left}
+.browse{display:inline-flex;align-items:center;gap:var(--s2);min-height:40px;padding:0 var(--s4,16px);border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);font-size:14px}
+.roster__title{flex:1;padding-left:var(--s2)}
+.tree__row{font-size:14px;display:flex;align-items:center;gap:var(--s2);width:100%;min-height:32px;padding:4px var(--s3) 4px calc(var(--s2) + var(--d,0) * 14px);border-radius:var(--r-sm);text-align:left}
+.tree__row[aria-current]{background-color:var(--sky-tint)}
 .tree__caret{width:16px;height:16px;display:grid;place-items:center;color:var(--text-subtle)}
 .tree__caret.is-open{transform:rotate(90deg)}
 .pane--empty .home{padding:var(--s5) var(--s3);gap:var(--s4)}
@@ -412,7 +411,7 @@ const fileIcon = (p,s) => I(/\.(md|json)$/.test(p)?"file":"code",s);
 
 /* ============ state ============ */
 const KEY = "polvo.mock.mux.v2";
-let S, ui = {pop:null, rename:null, open:new Set(["polvo-bot"]), drafts:{}, extra:{}, fview:{}, toast:null, phone:"tab"};
+let S, ui = {pop:null, rename:null, open:new Set(["polvo-bot"]), drafts:{}, extra:{}, fview:{}, toast:null, phone:"tab", place:"chats"};
 let seq = 1;
 const nid = () => "n"+(seq++);
 const leaf = c => ({t:"leaf",id:nid(),c:c||null});
@@ -444,7 +443,7 @@ function seed(kind){
     t.tabs = [mkTab(leaf(chat("polvo"))),g,mkTab(leaf(chat("mila"))),mkTab(leaf(file("polvo-bot/docs/plans/multiplexing.design.md")))];
     t.active = g.id;
   }
-  S = t; ui.pop = null; ui.rename = null; ui.extra = {}; ui.phone = "tab";
+  S = t; ui.pop = null; ui.rename = null; ui.extra = {}; ui.phone = "tab"; ui.place = "chats";
 }
 function load(){ try{ const r = JSON.parse(localStorage.getItem(KEY)); if(r&&r.tabs){ S=r; seq=r.seq||500; return; } }catch(e){} seed(); }
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(Object.assign({},S,{seq}))); }catch(e){} }
@@ -586,6 +585,7 @@ function barHtml(){
 }
 function rosterHtml(phone){
   const t=cur(), fc=t&&S.view==="desktop"?(locate(t.root,t.focus)||{node:{}}).node.c:null;
+  if(ui.place==="folders") return `<div class="roster__scroll scroll">${treeHtml(FS,"",0,fc&&fc.k==="file"?fc.p:null)}</div>`;
   return `<div class="roster__scroll scroll"><div class="meter label">2 of 4 running</div>${AIDS.map(id=>{ const a=AG[id];
     return `<button class="row hov" data-act="rosterOpen" data-a="${id}" ${fc&&fc.k==="chat"&&fc.a===id?'aria-current="true"':""}><span class="row__av">${face(id,44)}</span><span class="row__text"><span class="row__top"><span class="row__name">${a.name}</span><span class="row__time">${a.time}</span></span><span class="row__top"><span class="row__prev">${esc(a.prev)}</span>${markHtml(a.state==="done"?{unread:a.unread}:a.state)}</span></span></button>`; }).join("")}</div>`;
 }
@@ -615,15 +615,15 @@ function fileHtml(l,single){
   else body=`<div class="code">${fileText(p).split("\n").map((s,i)=>`<div class="ln"><span class="ln__n">${i+1}</span><span class="ln__t">${hl(s)||" "}</span></div>`).join("")}</div>`;
   return bar+`<div class="file scroll">${body}</div>`;
 }
-function treeHtml(n,path,depth,leafId){
+function treeHtml(n,path,depth,cp){
   return (n.kids||[]).map(k=>{ const q=path?path+"/"+k.name:k.name;
-    if(k.kids){ const o=ui.open.has(q); return `<button class="tree__row hov" style="--d:${depth}" data-act="tog" data-p="${esc(q)}" aria-expanded="${o}"><span class="tree__caret ${o?"is-open":""}">${I("right",12)}</span>${I("folder")}<span>${esc(k.name)}</span></button>${o?treeHtml(k,q,depth+1,leafId):""}`; }
-    return `<button class="tree__row hov" style="--d:${depth}" data-act="pickHere" data-p="${esc(q)}" data-leaf="${leafId||""}"><span class="tree__caret"></span>${fileIcon(q)}<span>${esc(k.name)}</span></button>`; }).join("");
+    if(k.kids){ const o=ui.open.has(q); return `<button class="tree__row hov" style="--d:${depth}" data-act="tog" data-p="${esc(q)}" aria-expanded="${o}"><span class="tree__caret ${o?"is-open":""}">${I("right",12)}</span>${I("folder")}<span>${esc(k.name)}</span></button>${o?treeHtml(k,q,depth+1,cp):""}`; }
+    return `<button class="tree__row hov" style="--d:${depth}" data-act="treeOpen" data-p="${esc(q)}" ${cp===q?'aria-current="true"':""}><span class="tree__caret"></span>${fileIcon(q)}<span>${esc(k.name)}</span></button>`; }).join("");
 }
 function homeHtml(leafId){
   return `<div class="home scroll"><div><h1 class="home__title">${leafId?"Who do you need?":"Polvera"}</h1>${leafId?"":`<p class="home__text">Who do you need?</p>`}</div>
   <div class="team">${AIDS.map(id=>`<button class="agent hov" data-act="pickHere" data-a="${id}" data-leaf="${leafId||""}">${face(id,leafId?60:72)}<span class="agent__name">${AG[id].name}</span><span class="agent__job">${AG[id].job}</span></button>`).join("")}</div>
-  <div class="orfile"><div class="orfile__h label">Or open a file</div><div class="tree">${treeHtml(FS,"",0,leafId)}</div></div></div>`;
+  <button class="browse hov" data-act="place" data-v="folders">${I("folder")}<span>Or browse your files</span></button></div>`;
 }
 function paneHtml(t,l,group){
   const L=labelOf(l.c), act=l.id===t.focus;
@@ -643,16 +643,16 @@ function stageHtml(){
   if(t.zoom){ const ls=leaves(t.root), l=locate(t.root,t.zoom).node; return paneHtml(t,l,true)+`<div class="zoomed"><span>Zoomed · pane ${ls.indexOf(l)+1} of ${ls.length}</span><button class="hov" data-act="zoom" data-leaf="${l.id}">Show all</button></div>`; }
   return nodeHtml(t,t.root);
 }
-const STRIP=[["house","Home"],["chat","Chats",1],["checks","Review",0,1],["bolt","Automations"],["page","Pages"],["folder","Folders"],["gear","Settings"]];
+const STRIP=[["house","Home"],["chat","Chats","chats"],["checks","Review",0,1],["bolt","Automations"],["page","Pages"],["folder","Folders","folders"],["gear","Settings"]];
 function desktopHtml(){
-  return `<div class="shell"><nav class="strip" aria-label="Places">${STRIP.map(s=>`<span class="strip__item hov" ${s[2]?'aria-current="page"':""} title="${s[1]}">${I(s[0],22)}${s[3]?`<span class="strip__badge">1</span>`:""}</span>`).join("")}</nav>
-  <aside class="roster"><header class="roster__bar"><span class="space hov"><span class="space__av">P</span>Polvera ${I("down",14)}</span><button class="ibtn hov" data-act="palette" aria-label="Search">${I("search")}</button><span class="ibtn hov">${I("plus")}</span></header>${rosterHtml()}</aside>
+  return `<div class="shell"><nav class="strip" aria-label="Places">${STRIP.map(s=>s[2]?`<button class="strip__item hov" data-act="place" data-v="${s[2]}" ${s[2]===ui.place?'aria-current="page"':""} title="${s[1]}" aria-label="${s[1]}">${I(s[0],22)}</button>`:`<span class="strip__item hov" title="${s[1]}">${I(s[0],22)}${s[3]?`<span class="strip__badge">1</span>`:""}</span>`).join("")}</nav>
+  <aside class="roster">${ui.place==="folders"?`<header class="roster__bar"><span class="label roster__title">Folders</span><span class="ibtn hov" title="Add a folder">${I("plus")}</span></header>`:`<header class="roster__bar"><span class="space hov"><span class="space__av">P</span>Polvera ${I("down",14)}</span><button class="ibtn hov" data-act="palette" aria-label="Search">${I("search")}</button><span class="ibtn hov">${I("plus")}</span></header>`}${rosterHtml()}</aside>
   <header class="bar" id="bar">${barHtml()}</header><main class="stage" id="stage">${stageHtml()}</main></div>`;
 }
 function phoneHtml(){
   const t=cur(); let inner;
   if(ui.phone==="list"||!t){
-    inner=`<header class="phone__bar"><span class="ibtn">${I("menu")}</span><span class="phone__title">Polvera</span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>${rosterHtml(true)}<button class="fab" data-act="new">${I("plus")}New</button>`;
+    inner=`<header class="phone__bar">${ui.place==="folders"?`<button class="ibtn hov" data-act="place" data-v="chats" aria-label="Back to chats">${I("back")}</button>`:`<span class="ibtn">${I("menu")}</span>`}<span class="phone__title">${ui.place==="folders"?"Folders":"Polvera"}</span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>${rosterHtml(true)}<button class="fab" data-act="new">${I("plus")}New</button>`;
   } else {
     const g=isGroup(t), ls=leaves(t.root), l=locate(t.root,t.focus).node, L=labelOf(l.c);
     inner=`<header class="phone__bar"><button class="ibtn hov" data-act="pUp" aria-label="Up to chats">${I("back")}</button><span class="phone__title">${g?glyph(t):mediaOf(l.c,26)}<span>${esc(g?nameOf(t):L.label)}</span></span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>
@@ -696,6 +696,7 @@ function overHtml(){
     h=`<div class="layer" data-act="closePop"><div class="float guide"><h3>How to drive this mockup</h3><table>
     <tr><td>right-click tab or chat</td><td>Close, close others, split right or below, rename, ungroup</td></tr>
     <tr><td>+</td><td>Agents, then "Open a file" (folder drill-down), then where to open</td></tr>
+    <tr><td>empty pane</td><td>pick an agent, or "Or browse your files": the Folders place opens and the file you pick fills that pane</td></tr>
     <tr><td>drag a tab</td><td>onto the stage: drop on an edge to split there</td></tr>
     <tr><td>drag pane header</td><td>to another pane: edge moves it, centre swaps</td></tr>
     <tr><td>drag a divider</td><td>resize</td></tr>
@@ -761,6 +762,10 @@ const acts = {
   palPick(ds,e){ const x=palItems()[+ds.i]; ui.pop=null; if(x) open(x.c,e.ctrlKey||e.metaKey?"right":e.shiftKey?"below":"tab"); },
   pickHere(ds){ const c=contentOf(ds); if(ds.leaf) open(c,"here",ds.leaf); else open(c,"tab"); },
   tog(ds){ ui.open.has(ds.p)?ui.open.delete(ds.p):ui.open.add(ds.p); },
+  place(ds){ ui.place=ds.v; if(S.view==="phone") ui.phone="list"; },
+  /* a file in the Folders place: go to it where it is open, else fill the waiting empty pane, else a new tab */
+  treeOpen(ds){ const c=file(ds.p), t=cur(), at=whereIs(c);
+    if(at) activate(at.tab.id,at.leaf.id); else if(t&&!locate(t.root,t.focus).node.c) open(c,"here",t.focus); else open(c,"tab"); ui.phone="tab"; },
   rosterOpen(ds){ const c=chat(ds.a), t=cur(), at=whereIs(c);
     if(at) activate(at.tab.id,at.leaf.id); else if(t&&S.view==="desktop"&&!locate(t.root,t.focus).node.c) open(c,"here",t.focus); else open(c,"tab"); ui.phone="tab"; },
   splitCur(ds){ const t=cur(); if(t) splitEmpty(t.id,t.focus,ds.dir); },
@@ -778,7 +783,7 @@ const acts = {
   send(ds){ const v=(ui.drafts[ds.leaf]||"").trim(); if(!v) return false; const l=locate(cur().root,ds.leaf).node; ui.drafts[ds.leaf]="";
     (ui.extra[ds.leaf]=ui.extra[ds.leaf]||[]).push(["me",esc(v)],["dots"]);
     setTimeout(()=>{ const x=ui.extra[ds.leaf]; if(!x) return; x.pop(); x.push(["a","Got it. (A canned answer: this mockup has no agents behind it.)"]); render(); },1100); },
-  pUp(){ ui.phone="list"; }, pTabs(){ ui.pop={type:"ptabs"}; }, pGo(ds){ S.active=ds.tab; ui.pop=null; ui.phone="tab"; }, pPane(ds){ cur().focus=ds.leaf; },
+  pUp(){ ui.phone="list"; ui.place="chats"; }, pTabs(){ ui.pop={type:"ptabs"}; }, pGo(ds){ S.active=ds.tab; ui.pop=null; ui.phone="tab"; }, pPane(ds){ cur().focus=ds.leaf; },
 };
 document.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]"); if(!el) return;
