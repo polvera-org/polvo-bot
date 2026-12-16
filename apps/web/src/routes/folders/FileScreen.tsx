@@ -7,7 +7,7 @@ import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle"
 import type { FolderFileContent, FolderRefDto, FolderSourceDto } from "@polvo/shared";
 import { Banner, Button, Icon, IconButton, useToast } from "@polvo/ui";
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { ApiError, errorMessage, reasonOf } from "../../api/client";
 import {
@@ -34,7 +34,7 @@ import {
 } from "./FileViewer";
 import { GitMark, statusWords } from "./GitMark";
 import { HtmlFrame, PdfFrame } from "./PreviewFrame";
-import { fileTabId, parseFileUrl } from "./urls";
+import { fileTabId } from "./urls";
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 
@@ -106,22 +106,17 @@ export function CopyPathButton({ text }: { text: string }) {
 
 /* ---- screen ---- */
 
-/** Route `/folders/:workspaceId/*`: one file of one folder, read only. */
-export function FileScreen() {
-  const { pathname } = useLocation();
-  const file = parseFileUrl(pathname);
-  if (!file) {
-    return (
-      <PageScaffold title="File" back="/folders" width="wide" padded={false}>
-        <ViewerNotice
-          icon={FileXIcon}
-          title="This isn't a file polvo can open."
-          action={<Link className="polvo-link" to="/folders">Back to Folders</Link>}
-        />
-      </PageScaffold>
-    );
-  }
-  return <FilePane workspaceId={file.workspaceId} path={file.path} />;
+/** `/folders/:workspaceId/*` when the address names no file of a folder. */
+export function NotAFolderFile() {
+  return (
+    <PageScaffold title="File" back="/folders" width="wide" padded={false}>
+      <ViewerNotice
+        icon={FileXIcon}
+        title="This isn't a file polvo can open."
+        action={<Link className="polvo-link" to="/folders">Back to Folders</Link>}
+      />
+    </PageScaffold>
+  );
 }
 
 /**

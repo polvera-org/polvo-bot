@@ -27,7 +27,7 @@ import {
 } from "@polvo/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 
 import {
   COMMIT_MUTATION_KEY,
@@ -196,31 +196,7 @@ function ParentBack({ name, onClick }: { name: string; onClick: () => void }) {
 }
 
 /**
- * Route `/chat/:threadId`: the chat the address names. A child's chat links to its lead's with
- * `?prs=open`: the pull requests are in the Changes sheet, so it opens where it was pointed to.
- * The address is read once and then dropped, so a `/clear` (which mounts the frame afresh), a
- * reload or a way back does not open it again.
- */
-export function ThreadScreen() {
-  const { threadId = "" } = useParams();
-  const [params, setParams] = useSearchParams();
-  const openChanges = params.get("prs") === "open";
-  useEffect(() => {
-    if (!openChanges) return;
-    setParams(
-      (p) => {
-        const next = new URLSearchParams(p);
-        next.delete("prs");
-        return next;
-      },
-      { replace: true },
-    );
-  }, [openChanges, setParams]);
-  return <ChatPane threadId={threadId} openChanges={openChanges} />;
-}
-
-/**
- * One chat, by id: what the route renders, and what a pane host renders for a chat pane. Keyed by
+ * One chat, by id: what the pane host renders for `/chat/:threadId`. Keyed by
  * id so all live state resets when switching threads, and by each `/clear` sent from here, so the
  * cleared chat gets a new scroll: a phone's browser can keep the size of the old, tall one on the
  * same element. `openChanges`: open the Changes sheet when the chat first shows.

@@ -3,6 +3,7 @@ import { createBrowserRouter, createMemoryRouter, parsePath, type RouteObject } 
 import { NotFound } from "./components/NotFound";
 import { RouteError } from "./components/RouteError";
 import { AuthDoor, RequireAuth, RequireSpace } from "./layout/guards";
+import { stageRoutes } from "./layout/panes";
 import { Shell } from "./layout/Shell";
 import { agentsRoutes } from "./routes/agents";
 import { agentEditorRoutes } from "./routes/agents/editor";
@@ -51,6 +52,7 @@ export const appRoutes: RouteObject[] = [
                 errorElement: <RouteError />,
                 children: [
                   ...chatRoutes,
+                  ...stageRoutes,
                   ...callRoutes,
                   ...agentsRoutes,
                   ...agentEditorRoutes,
