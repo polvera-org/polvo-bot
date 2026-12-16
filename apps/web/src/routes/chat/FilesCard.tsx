@@ -13,7 +13,11 @@ import { formatBytes } from "../folders/FileViewer";
 import { useChatEnv } from "./env";
 
 type FilesCardData = Extract<Card, { kind: "files" }>;
-type ChatFile = FilesCardData["files"][number];
+/** What a row shows of a chat file: an agent's delivery (#717) or the owner's upload (#718). */
+export type ChatFile = Pick<
+  FilesCardData["files"][number],
+  "id" | "name" | "mediaType" | "sizeBytes"
+>;
 
 /** A type in words: what the row says after the size. */
 function kindWords(f: ChatFile): string {
@@ -61,24 +65,39 @@ export function FilesCard({ card }: { card: FilesCardData }) {
       title={n === 1 ? "Sent a file" : `Sent ${n} files`}
       testId="files-card"
     >
-      <ul className="chat-attachments" role="list">
-        {card.files.map((f) => (
-          <li key={f.id} className="chat-attachments__row">
-            <Link className="chat-attachments__open" to={chatFileUrl(threadId, f.id)}>
-              <span className="chat-attachments__icon" aria-hidden="true">
-                <Icon icon={fileIconOf(f.name)} size={20} />
-              </span>
-              <span className="chat-attachments__text">
-                <span className="chat-attachments__name">{f.name}</span>
-                <span className="chat-attachments__meta">
-                  {kindWords(f)} · {formatBytes(f.sizeBytes)}
-                </span>
-              </span>
-            </Link>
-            <DownloadLink threadId={threadId} file={f} />
-          </li>
-        ))}
-      </ul>
+      <ChatFileRows threadId={threadId} files={card.files} />
     </ChatCard>
+  );
+}
+
+/** Chat files, one row each: the row opens the file in Folders, its icon downloads it. */
+export function ChatFileRows({
+  threadId,
+  files,
+  label,
+}: {
+  threadId: string;
+  files: readonly ChatFile[];
+  label?: string;
+}) {
+  return (
+    <ul className="chat-attachments" role="list" {...(label ? { "aria-label": label } : {})}>
+      {files.map((f) => (
+        <li key={f.id} className="chat-attachments__row">
+          <Link className="chat-attachments__open" to={chatFileUrl(threadId, f.id)}>
+            <span className="chat-attachments__icon" aria-hidden="true">
+              <Icon icon={fileIconOf(f.name)} size={20} />
+            </span>
+            <span className="chat-attachments__text">
+              <span className="chat-attachments__name">{f.name}</span>
+              <span className="chat-attachments__meta">
+                {kindWords(f)} · {formatBytes(f.sizeBytes)}
+              </span>
+            </span>
+          </Link>
+          <DownloadLink threadId={threadId} file={f} />
+        </li>
+      ))}
+    </ul>
   );
 }

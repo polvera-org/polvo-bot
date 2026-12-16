@@ -19,6 +19,7 @@ import {
 } from "./cards";
 import { useHarnesses } from "../../api";
 import { useChatEnv } from "./env";
+import { ChatFileRows } from "./FilesCard";
 import type { Row } from "./history";
 import { continueWords, modelWords } from "./setup";
 import { MemoryLine } from "./Memory";
@@ -116,6 +117,9 @@ function MessageBubble({
   const line = oneLiner(message);
   const long = line || isLong(message.text);
   const [all, setAll] = useState(false);
+  // Pictures show inline; any other file is a row that opens it in Folders (#718).
+  const pictures = message.attachments.filter((a) => a.preview === "image");
+  const files = message.attachments.filter((a) => a.preview !== "image");
   const from = own
     ? null
     : message.author === "agent"
@@ -133,12 +137,15 @@ function MessageBubble({
         className={`bubble ${own ? "bubble--own" : "bubble--agent"}${queued ? " bubble--queued" : ""}`}
       >
         {from ? <p className="bubble__from">{from}</p> : null}
-        {message.attachments.length > 0 ? (
-          <div className="bubble__pictures" data-count={message.attachments.length}>
-            {message.attachments.map((a) => (
+        {pictures.length > 0 ? (
+          <div className="bubble__pictures" data-count={pictures.length}>
+            {pictures.map((a) => (
               <Picture key={a.id} url={a.url} alt={a.name} width={a.width} height={a.height} />
             ))}
           </div>
+        ) : null}
+        {files.length > 0 ? (
+          <ChatFileRows threadId={env.threadId} files={files} label="Attached files" />
         ) : null}
         {message.text !== "" ? (
           <div

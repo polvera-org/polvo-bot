@@ -1438,6 +1438,32 @@
   height: 100%;
   object-fit: cover;
 }
+/* a file that is not a picture: its kind, name and size in a wider chip */
+.composer__picture--file {
+  width: auto;
+  max-width: min(100%, 16rem);
+  padding: 0 calc(24px + var(--polvo-space-2)) 0 var(--polvo-space-2);
+  place-items: center start;
+}
+.composer__file-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  color: var(--polvo-text);
+}
+.composer__file-text {
+  display: grid;
+  min-width: 0;
+}
+.composer__file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer__file-size {
+  color: var(--polvo-text-muted);
+}
 /* still uploading: a hatched edge instead of a faded picture */
 .composer__picture.is-uploading {
   outline: 2px dashed var(--polvo-border-strong);

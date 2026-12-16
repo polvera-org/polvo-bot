@@ -909,6 +909,10 @@ describe("promptImages", () => {
       req([
         { path: "shot.png", mime: "image/png" },
         { path: "notes.txt", mime: "text/plain" },
+        // Any type may be attached (#718): only pictures go as images, the rest by path.
+        { path: "notes.txt", mime: "application/octet-stream" },
+        { path: "notes.txt", mime: "application/pdf" },
+        { path: "notes.txt", mime: "text/html" },
       ]),
       { log },
     );

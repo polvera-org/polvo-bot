@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { Readable } from "node:stream";
 import path from "node:path";
 
 import { createMemoryLogger } from "@polvo/kernel/testing";
@@ -23,6 +24,7 @@ import {
   KeyedMutex,
   assertPushable,
   assertRemoteBranch,
+  attachmentFileName,
   attachmentPromptLine,
   buildGitEnv,
   ciConfigPaths,
@@ -517,45 +519,83 @@ describe("memory and attachments", () => {
     expect(readlinkSync(path.join(p, ".polvo", "memory", "nova"))).toBe(dir);
   });
 
-  test("attachments: images only, four per message, 10 MB, excluded from git", async () => {
+  test("attachments: any type, by name, original bytes, excluded from git", async () => {
     const c = await newCheckout(f);
-    const saved = [];
-    for (const data of [PNG, JPEG, GIF, WEBP]) {
-      saved.push(
-        await f.ws.saveAttachment({ path: c.checkoutPath, messageId: "msg_1", data, runAs: null }),
-      );
-    }
-    expect(saved.map((s) => s.relPath)).toEqual([
-      ".polvo/attachments/msg_1/1.png",
-      ".polvo/attachments/msg_1/2.jpg",
-      ".polvo/attachments/msg_1/3.gif",
-      ".polvo/attachments/msg_1/4.webp",
-    ]);
-    expect(readFileSync(path.join(c.checkoutPath, saved[0]!.relPath)).equals(PNG)).toBe(true);
-    await expect(
-      f.ws.saveAttachment({ path: c.checkoutPath, messageId: "msg_1", data: PNG, runAs: null }),
-    ).rejects.toMatchObject({ code: "toolarge" });
+    const id = "0f9c4c1e-5b0a-4c55-9a51-3b0d7e1a2b3c";
+    // Bytes no sniffer knows, with a NUL, and an extensionless name.
+    const blob = Buffer.from([0x00, 0xff, 0x10, 0x80, 0x7f, 0x00, 0x01]);
+    let opened = 0;
+    const open = () => {
+      opened++;
+      return Promise.resolve(Readable.from([blob.subarray(0, 3), blob.subarray(3)]));
+    };
+    const saved = await f.ws.saveAttachment({
+      path: c.checkoutPath,
+      id,
+      name: "raw-dump",
+      bytes: blob.length,
+      open,
+      runAs: null,
+    });
+    expect(saved).toEqual({ relPath: `.polvo/attachments/${id}/raw-dump`, written: true });
+    expect(readFileSync(path.join(c.checkoutPath, saved.relPath)).equals(blob)).toBe(true);
+    // Already there at that size: kept, nothing read again.
+    const again = await f.ws.saveAttachment({
+      path: c.checkoutPath,
+      id,
+      name: "raw-dump",
+      bytes: blob.length,
+      open,
+      runAs: null,
+    });
+    expect(again).toEqual({ relPath: saved.relPath, written: false });
+    expect(opened).toBe(1);
+    // A cut-short copy (another size) is written again, whole.
+    writeFileSync(path.join(c.checkoutPath, saved.relPath), blob.subarray(0, 2));
+    const fixed = await f.ws.saveAttachment({
+      path: c.checkoutPath,
+      id,
+      name: "raw-dump",
+      bytes: blob.length,
+      open,
+      runAs: null,
+    });
+    expect(fixed.written).toBe(true);
+    expect(readFileSync(path.join(c.checkoutPath, saved.relPath)).equals(blob)).toBe(true);
+    // An empty file is a file.
+    const empty = await f.ws.saveAttachment({
+      path: c.checkoutPath,
+      id: "1f9c4c1e-5b0a-4c55-9a51-3b0d7e1a2b3c",
+      name: "empty.bin",
+      bytes: 0,
+      open: () => Promise.resolve(Readable.from([])),
+      runAs: null,
+    });
+    expect(readFileSync(path.join(c.checkoutPath, empty.relPath)).length).toBe(0);
     await expect(
       f.ws.saveAttachment({
         path: c.checkoutPath,
-        messageId: "msg_2",
-        data: Buffer.from("<svg/>"),
+        id: "../../x",
+        name: "x",
+        bytes: 1,
+        open,
         runAs: null,
       }),
-    ).rejects.toMatchObject({ code: "unsupported" });
-    await expect(
-      f.ws.saveAttachment({
-        path: c.checkoutPath,
-        messageId: "msg_2",
-        data: Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]),
-        runAs: null,
-      }),
-    ).rejects.toMatchObject({ code: "toolarge" });
-    await expect(
-      f.ws.saveAttachment({ path: c.checkoutPath, messageId: "../../x", data: PNG, runAs: null }),
     ).rejects.toMatchObject({ code: "config" });
     expect(sh(c.checkoutPath, "status", "--porcelain")).toBe("");
     expect(await f.ws.isClean(c)).toBe(true);
+  });
+
+  test("attachment file names: one safe segment, at most 200 bytes, extension kept", () => {
+    expect(attachmentFileName("../../etc/passwd")).toBe("passwd");
+    expect(attachmentFileName(".env")).toBe("env");
+    expect(attachmentFileName("")).toBe("file");
+    expect(attachmentFileName("a\u202Eb.txt")).toBe("ab.txt");
+    const long = `${"é".repeat(150)}.tar.gz`;
+    const cut = attachmentFileName(long);
+    expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(200);
+    expect(cut.endsWith(".gz")).toBe(true);
+    expect(cut.startsWith("é")).toBe(true);
   });
 });
 

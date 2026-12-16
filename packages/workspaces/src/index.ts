@@ -78,7 +78,7 @@ export type {
 export { FETCH_REF_RE, isStrippedConfigPath, strippedNotice, strippedOf } from "./pinned.js";
 export type { DiffScope, OpenPullHead, StackedOn } from "./pinned-scope.js";
 
-export { attachmentPromptLine, sniffImage } from "./attachments.js";
+export { attachmentFileName, attachmentPromptLine, sniffImage } from "./attachments.js";
 export { ATTACHMENT_HEAD_BYTES, openAttachment, removeAttachment, writeAttachment } from "./attachment-store.js";
 export type { ImageType } from "./attachments.js";
 

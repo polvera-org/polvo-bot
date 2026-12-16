@@ -12,6 +12,7 @@ DELETE /api/spaces/:id private no-space -
 DELETE /api/static/:folder/* private no-space -
 DELETE /api/team/edges/:id private space -
 DELETE /api/threads/:id private space -
+DELETE /api/threads/:id/attachments/:attachmentId private space -
 DELETE /api/threads/:id/messages/:messageId private space -
 DELETE /api/workspaces/:id private space -
 GET /api/about private no-space -

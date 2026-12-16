@@ -97,6 +97,32 @@ export async function markAttachmentsCarded(db: Db, ids: readonly string[]): Pro
   );
 }
 
+/**
+ * Ties this chat's unsent uploads among `ids` to the message that sent them. An agent's file,
+ * another chat's upload and one already sent are left as they are.
+ */
+export async function markAttachmentsSent(
+  db: Db,
+  threadId: string,
+  ids: readonly string[],
+  messageId: string,
+): Promise<void> {
+  if (!ids.length) return;
+  await db.run(
+    sql`UPDATE ${T.ref} SET message_id = ${messageId}
+      WHERE thread_id = ${threadId} AND id IN ${sql.in([...ids])} AND origin = 'upload' AND message_id IS NULL`,
+  );
+}
+
+/** Removes this chat's upload `id` if no message sent it yet; the removed row, else null. */
+export const deleteStagedAttachment = (db: Db, threadId: string, id: string) =>
+  T.one(
+    db,
+    sql`DELETE FROM ${T.ref}
+      WHERE thread_id = ${threadId} AND id = ${id} AND origin = 'upload' AND message_id IS NULL
+      RETURNING *`,
+  );
+
 /** One attachment of this chat; null when there is none, or it belongs to another chat. */
 export const getAttachment = (db: Db, threadId: string, id: string) =>
   T.one(db, sql`SELECT * FROM ${T.ref} WHERE thread_id = ${threadId} AND id = ${id}`);

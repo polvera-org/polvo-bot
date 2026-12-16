@@ -500,10 +500,18 @@ export const { listPromptVersions, getPromptVersion } = spaceFns(promptVersions)
 export { promptHash } from "./repos/prompt-versions.js";
 export type { PromptVersion, PromptVersionInput } from "./repos/prompt-versions.js";
 
-export const { getAttachment, listThreadAttachments, markAttachmentsCarded } = spaceFns({
+export const {
+  deleteStagedAttachment,
+  getAttachment,
+  listThreadAttachments,
+  markAttachmentsCarded,
+  markAttachmentsSent,
+} = spaceFns({
+  deleteStagedAttachment: attachments.deleteStagedAttachment,
   getAttachment: attachments.getAttachment,
   listThreadAttachments: attachments.listThreadAttachments,
   markAttachmentsCarded: attachments.markAttachmentsCarded,
+  markAttachmentsSent: attachments.markAttachmentsSent,
 });
 export const { insertAttachments } = spaceTxFns({ insertAttachments: attachments.insertAttachments });
 export type { Attachment, AttachmentInput, AttachmentOrigin, AttachmentSourceRoot } from "./repos/attachments.js";
