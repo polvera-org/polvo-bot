@@ -382,6 +382,7 @@ const PROMPTS: Record<ScriptKind, string> = {
   screenshots: "Show me screenshots of the footer",
   computer: "Check it from your own computer",
   tools: "Show me the tools",
+  files: "Send me the files",
 };
 
 describe("what streams is what replays", () => {

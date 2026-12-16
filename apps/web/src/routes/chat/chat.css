@@ -875,6 +875,63 @@
   overflow-wrap: anywhere;
 }
 
+/* files an agent sent (#717): a row per file. The row opens it in Folders (sky words, underlined
+   name); the icon at its end downloads it. Both are 44px targets. */
+.chat-attachments {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-attachments__row {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.chat-attachments__open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--polvo-radius-sm);
+}
+.chat-attachments__open:focus-visible {
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
+}
+.chat-attachments__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+.chat-attachments__text {
+  display: grid;
+  min-width: 0;
+}
+.chat-attachments__name {
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-sky-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.chat-attachments__open:hover .chat-attachments__name {
+  text-decoration-thickness: 2px;
+}
+.chat-attachments__meta {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.chat-attachments__download {
+  flex: none;
+}
+
 /* a child chat's card: one printed row that is a link. The face says how it went. */
 .handoff {
   display: flex;

@@ -98,6 +98,7 @@ GET /api/team/suggested private space -
 GET /api/threads private space -
 GET /api/threads/:id private space -
 GET /api/threads/:id/attachments/:attachmentId private space -
+GET /api/threads/:id/attachments/:attachmentId/file private space -
 GET /api/threads/:id/children private space -
 GET /api/threads/:id/messages private space -
 GET /api/threads/:id/work private space -

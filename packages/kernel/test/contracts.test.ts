@@ -323,6 +323,18 @@ describe("run events", () => {
     expect(cardSchema.safeParse({ ...call, summary: 42 }).success).toBe(false);
   });
 
+  it("takes the files an agent delivered: one to ten attachments by id, name, type and size", () => {
+    const file = (n: number) => ({ id: `a${n}`, name: `f${n}.pdf`, mediaType: "application/pdf", sizeBytes: n });
+    const files = { kind: "files", files: [file(1), file(0)] };
+    expect(cardSchema.safeParse(files).success).toBe(true);
+    expect(cardSchema.safeParse({ ...files, files: [] }).success).toBe(false);
+    expect(cardSchema.safeParse({ ...files, files: Array.from({ length: 11 }, (_, i) => file(i)) }).success).toBe(false);
+    expect(cardSchema.safeParse({ ...files, files: [{ ...file(1), sizeBytes: -1 }] }).success).toBe(false);
+    // The card carries no URL and no path: the chat it is drawn in builds them.
+    expect(cardSchema.safeParse({ ...files, files: [{ ...file(1), url: "/x" }] }).success).toBe(false);
+    expect(cardSchema.safeParse({ ...files, files: [{ ...file(1), path: "/data/x" }] }).success).toBe(false);
+  });
+
   describe("tool rows: kind, late input, diff and output", () => {
     const started = {
       type: "tool.started",

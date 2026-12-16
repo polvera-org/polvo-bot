@@ -39,6 +39,7 @@ describe("purge: a space's folders", () => {
       `agent-home/${hex}`,
       `harness-state/${hex}`,
       `policy/${hex}`,
+      `attachments/${hex}`,
       `runs/${run}`,
     ]);
     expect(() => spaceFolders({ schemaName: "public" }, [])).toThrow();
