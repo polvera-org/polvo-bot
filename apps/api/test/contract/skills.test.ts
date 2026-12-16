@@ -331,11 +331,21 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
     expect(z.array(marketEntrySchema).parse(await market.listMarket()).find((e) => e.id === entry.id)?.edited).toBe(true);
   });
 
-  it("marketplace skills: a copy carries the support files and is the owner's own (#704)", async () => {
-    const mine = z.array(skillSchema).parse(await web.listSkills()).find((s) => s.isBundled && s.files.length > 0);
-    expect(mine, "a Market skill with support files is installed").toBeDefined();
-    const copy = skill(await web.duplicateSkill(mine!.id, { name: `${mine!.name}-copy` }));
-    expect(copy).toMatchObject({ files: mine!.files, isBundled: false, bundledVersion: null, editedSinceInstall: false });
+  it("marketplace skills: a copy carries the support files, content included, and is the owner's own (#704)", async () => {
+    // Installs its own Market skill with support files, so the test stands alone.
+    const market = await m.web<MarketClient>("api/market.ts");
+    const entry = z
+      .array(marketEntrySchema)
+      .parse(await market.listMarket())
+      .find((e) => e.id === "core/skill-craft")!;
+    expect(entry, "the Market lists skill-craft").toBeDefined();
+    if (!entry.installed) await market.installMarketEntry(entry.id);
+    const mine = z.array(skillSchema).parse(await web.listSkills()).find((s) => s.isBundled && s.name === "skill-craft")!;
+    expect(mine.files.length, "skill-craft ships support files").toBeGreaterThan(0);
+    const copy = skill(await web.duplicateSkill(mine.id, { name: "skill-craft-copy" }));
+    expect(copy).toMatchObject({ files: mine.files, isBundled: false, bundledVersion: null, editedSinceInstall: false });
+    const space = { id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) };
+    expect((await getSkill(space, copy.id))?.files).toEqual((await getSkill(space, mine.id))?.files);
     await web.deleteSkill(copy.id);
   });
 
