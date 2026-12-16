@@ -1,6 +1,12 @@
-import { mergeAttributes, Node, type AnyExtension, type JSONContent } from "@tiptap/core";
+import {
+  mergeAttributes,
+  Node,
+  type AnyExtension,
+  type JSONContent,
+  type MarkdownToken,
+} from "@tiptap/core";
 import { CodeBlock } from "@tiptap/extension-code-block";
-import { OrderedList } from "@tiptap/extension-list";
+import { ListItem, OrderedList } from "@tiptap/extension-list";
 import { Markdown, type MarkdownManager } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { Marked, Tokenizer, type marked, type Tokens } from "marked";
@@ -18,7 +24,8 @@ import { sameMeaning } from "./markdownMeaning";
  * - bullets `*` and `+` become `-`; `_em_` becomes `*em*`;
  * - a setext heading becomes `#`; an indented code block becomes a fenced one;
  * - blank lines: a paragraph directly followed by a list gets one, a loose list's go (it becomes
- *   tight), and a blank line inside a fence in a list item carries the item's indent;
+ *   tight), a paragraph after a table or a fence in a list item gets one, and a blank line
+ *   inside a fence in a list item carries the item's indent;
  * - reference links become inline links, `<https://…>` stays literal text;
  * - `&lt;`, `&gt;`, `&amp;`, `&quot;` and numeric references become the character;
  * - the trailing newline goes; an empty paragraph made in the editor is written as blank lines,
@@ -129,6 +136,26 @@ const MarkedOrderedList = OrderedList.extend({
       ...(start !== 1 ? { attrs: { start } } : {}),
       content: token.items ? helpers.parseChildren(token.items) : [],
     };
+  },
+});
+
+/**
+ * List items whose every line of text is a paragraph. In a tight item marked gives a run of text
+ * as a `text` token, not a paragraph; Tiptap's parser makes only the first one a paragraph, and a
+ * later one (text after a table or a fence) lands in the item as bare text: its marks are lost,
+ * and on save its backticks and stars are escaped. A table also takes the blank line after it, so
+ * marked reads an item with text after a table as tight, whatever the blank lines say (#689).
+ */
+const ParagraphListItem = ListItem.extend({
+  parseMarkdown(token, helpers) {
+    const asParagraph = (t: MarkdownToken): MarkdownToken =>
+      t.type === "text" && Array.isArray(t.tokens) ? { ...t, type: "paragraph" } : t;
+    const tokens = token.type === "list_item" ? token.tokens : undefined;
+    const read = this.parent?.(
+      tokens ? { ...token, tokens: tokens.map(asParagraph) } : token,
+      helpers,
+    );
+    return read ?? [];
   },
 });
 
@@ -321,6 +348,7 @@ export function markdownExtensions(): AnyExtension[] {
   return [
     StarterKit.configure({
       orderedList: false,
+      listItem: false,
       // `<u>` has no markdown; Tiptap writes it as `++text++`, which a model reads literally.
       underline: false,
       // It adds an empty paragraph after a closing list or code block at the first click, a
@@ -330,6 +358,7 @@ export function markdownExtensions(): AnyExtension[] {
       link: { openOnClick: false, autolink: false, linkOnPaste: true },
     }),
     MarkedOrderedList,
+    ParagraphListItem,
     FencedCodeBlock,
     RawMarkdownBlock,
     RawMarkdownInline,

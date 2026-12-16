@@ -284,6 +284,36 @@ describe("markdown editor round trip: code fences", () => {
   });
 });
 
+describe("markdown editor round trip: text after a block in a list item", () => {
+  // A tight item's text after a table or a fence is a paragraph of its own: it keeps its marks.
+  it.each([
+    [
+      "a paragraph after a table (#689)",
+      "3. **Compute** with the script.\n\n   | Question | Command |\n   | --- | --- |\n   | Runway? | `node scripts/calc.mjs runway` |\n\n   `node scripts/calc.mjs --help` lists every option.\n4. Next step.",
+    ],
+    ["a paragraph after a fence", "1. Run:\n   ```\n   x\n   ```\n   then `b` and *c*\n2. Done"],
+    ["a paragraph after a table in a bullet", "- a\n  | q |\n  | - |\n  | r |\n\n  `b` x\n- c"],
+    [
+      "a paragraph after a fence in a nested item",
+      "- a\n  - b\n    ```\n    c\n    ```\n    after `d`\n- e",
+    ],
+    [
+      "a paragraph after a table in a task item",
+      "- [ ] check\n  | q |\n  | - |\n  | r |\n\n  then `x`\n- [x] done",
+    ],
+    [
+      "two paragraphs after a fence in a numbered item",
+      "1. Run:\n   ```\n   x\n   ```\n   first `a`\n\n   second *b*\n2. Done",
+    ],
+  ])("keeps %s, save after save", (_name, markdown) => {
+    const out = roundTrip(markdown);
+    expect(textLines(out)).toEqual(textLines(markdown));
+    expect(meaning(out)).toEqual(meaning(markdown));
+    expect(roundTrip(out)).toBe(out);
+    expect(holds(markdown)).toBe(true);
+  });
+});
+
 describe("holdsAsWritten: what the field edits formatted, and what it shows as plain text", () => {
   it("holds everyday instructions", () => {
     expect(holds(SAMPLE)).toBe(true);
