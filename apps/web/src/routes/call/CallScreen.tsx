@@ -100,31 +100,31 @@ function AtWork({
 /** Facts that explain or add to the action: the summary never says them for it. */
 const ALWAYS_BEHIND = new Set(["why", "input", "change"]);
 const squash = (text: string) => text.trim().replace(/\s+/g, " ");
-const WORD = /[\p{L}\p{N}_/~-]/u;
-/**
- * A path or an address goes on over `.` and `:` when a word character follows (`/tmp/x.txt`);
- * at the end of a sentence they do not.
- */
-const continues = (text: string, at: number) =>
-  at < text.length &&
-  (WORD.test(text[at]!) || (/[.:]/.test(text[at]!) && WORD.test(text[at + 1] ?? "")));
+/** What may stand right beside a value that the summary says whole: a space, a quote or a bracket. */
+const EDGE = /[\s"'`“”‘’«»()[\]{}<>]/u;
+/** Ends a sentence or a clause, so it may follow a value when a space or the end comes next. */
+const SENTENCE_END = /[.,;:!?]/;
+const edgeAt = (text: string, at: number) => at < 0 || at >= text.length || EDGE.test(text[at]!);
+const endsAt = (text: string, at: number) =>
+  edgeAt(text, at) ||
+  (SENTENCE_END.test(text[at]!) && (at + 1 === text.length || /\s/.test(text[at + 1]!)));
 
 /**
  * Whether the summary already says a fact, so the owner loses nothing with it closed: only when the
- * fact's whole value (whitespace aside) is in the summary and stands alone there, not as part of a
- * longer word or fact (a Why of "build" is not carried by "pnpm build"). A Why, an Input or a
- * Change is never carried: it is what the action is for or what it is given.
+ * fact's whole value (whitespace aside, same case) is in the summary and stands alone there, with
+ * only the start or end of the text, a space, a quote or a bracket beside it, or one sentence mark
+ * (`.` `,` `;` `:` `!` `?`) after it that a space or the end follows. Anything else beside it means
+ * the value goes on (`/tmp` in `rm /tmp/x`, `a.com/x` in `a.com/x?q=1`, `3` in `3.50`), so it is
+ * not carried and Details opens. A Why, an Input or a Change is never carried: it is what the action
+ * is for or what it is given.
  */
 export function summaryCarries(summary: string, fact: { label: string; value: string }): boolean {
   if (ALWAYS_BEHIND.has(fact.label.trim().toLowerCase())) return false;
   const value = squash(fact.value);
   if (!value) return true;
   const text = squash(summary);
-  for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
-    const before = text[at - 1];
-    const startsHere = before === undefined || !(WORD.test(before) || /[.:]/.test(before));
-    if (startsHere && !continues(text, at + value.length)) return true;
-  }
+  for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1))
+    if (edgeAt(text, at - 1) && endsAt(text, at + value.length)) return true;
   return false;
 }
 

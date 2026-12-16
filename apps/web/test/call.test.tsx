@@ -29,6 +29,7 @@ import {
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { APPROVALS, type ApprovalRow } from "../src/mock/player";
 import { CallCharacter } from "../src/routes/call/CallCharacter";
+import { summaryCarries } from "../src/routes/call/CallScreen";
 import {
   characterStateOf,
   screenTools,
@@ -833,6 +834,74 @@ describe("an approval waiting on the call screen", () => {
       details: [{ label: "Path", value: "/tmp/x" }],
     });
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("Details starts open when an address fact is only the start of a longer address in the summary", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Researcher wants to fetch a.com/x?q=1",
+      details: [{ label: "URL", value: "a.com/x" }],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  describe("summaryCarries: a fact is carried only when its whole value stands alone in the summary", () => {
+    const carried: [string, string][] = [
+      ["Researcher wants to delete /tmp/x", "/tmp/x"],
+      ["/tmp/x", "/tmp/x"],
+      ["Researcher wants to delete /tmp/x.", "/tmp/x"],
+      ["Delete /tmp/x, then stop", "/tmp/x"],
+      ["Delete /tmp/x; then stop", "/tmp/x"],
+      ["Is it /tmp/x?", "/tmp/x"],
+      ["Branch main: ready", "main"],
+      ['Open "C:\\temp" now', "C:\\temp"],
+      ["Open 'a.com/x' now", "a.com/x"],
+      ["Open “a.com/x” now", "a.com/x"],
+      ["Delete the folder (/tmp/x) now", "/tmp/x"],
+      ["Paths: [/tmp/x]", "/tmp/x"],
+      ["Send to  billing@example.com.", "billing@example.com"],
+      ["Run   pnpm\n build now", "pnpm build"],
+      ["Pay €3.", "€3"],
+      ["Delete /tmp/x).", "/tmp/x"],
+      ["Delete it (/tmp/x).", "/tmp/x"],
+    ];
+    const notCarried: [string, string][] = [
+      ["Open C:\\temp\\x", "C:\\temp"],
+      ["Fetch a.com/x?q=1", "a.com/x"],
+      ["Mail foo@x.com", "foo"],
+      ["Open a.com/x#top", "a.com/x"],
+      ["Set a=1", "a"],
+      ["Researcher wants to run: rm /tmp/x", "/tmp"],
+      ["Delete /tmp/x.txt", "/tmp/x"],
+      ["Delete /tmp/x.", "/tmp"],
+      ["Branch main:now", "main"],
+      ["Delete /tmp/x,y", "/tmp/x"],
+      ["Delete /tmp/x.)", "/tmp/x"],
+      ["Delete /tmp/x...", "/tmp/x"],
+      ["Pay 3.50", "3"],
+      ["Pay €3", "3"],
+      ["Pay 13", "3"],
+      ["Run foo-bar", "foo"],
+      ["Open x/tmp/x", "/tmp/x"],
+      ["Open ./tmp/x", "/tmp/x"],
+      ["Open C:/TMP/x", "C:/tmp/x"],
+      ["Send to Billing@example.com", "billing@example.com"],
+      ["Run pnpm build --prod", "pnpm build --pro"],
+    ];
+    it.each(carried)("%j carries %j", (summary, value) => {
+      expect(summaryCarries(summary, { label: "Path", value })).toBe(true);
+    });
+    it.each(notCarried)("%j does not carry %j", (summary, value) => {
+      expect(summaryCarries(summary, { label: "Path", value })).toBe(false);
+    });
+    it.each(["Why", "Input", " change "])(
+      "a %j fact is never carried, even said whole",
+      (label) => {
+        expect(summaryCarries("Run pnpm build", { label, value: "pnpm build" })).toBe(false);
+      },
+    );
   });
 
   it("Details is each approval's own: showing another one starts from that one's default", async () => {
