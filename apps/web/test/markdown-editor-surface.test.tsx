@@ -2,9 +2,11 @@
 // form keeps it until the surface says null), so every call on it must survive an editor that is
 // destroyed or not mounted yet, instead of throwing into the route's error boundary (#462).
 import { render, screen } from "@testing-library/react";
+import type { Editor } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 
 import {
+  focusEditor,
   MarkdownEditorSurface,
   type SurfaceControl,
 } from "../src/components/MarkdownEditorSurface";
@@ -27,6 +29,33 @@ function show(onReady: (control: SurfaceControl | null) => void) {
 }
 
 describe("MarkdownEditorSurface's handle", () => {
+  describe("focusEditor, which the focus handle is", () => {
+    /** An editor with no view yet, or a destroyed one: reading `view.dom` then throws. */
+    const noView = () => ({
+      isDestroyed: true,
+      view: {
+        get dom(): HTMLElement {
+          throw new Error("The editor view is not available");
+        },
+      },
+    });
+
+    it("does nothing, rather than throw, before the view is there", () => {
+      // Handed over in a layout effect: a focus may come before the view is set up (#462).
+      expect(() => focusEditor(noView() as unknown as Editor)).not.toThrow();
+    });
+
+    it("focuses the view's text once it is there", () => {
+      const dom = document.createElement("div");
+      dom.tabIndex = 0;
+      document.body.append(dom);
+      focusEditor({ isDestroyed: false, view: { dom } } as unknown as Editor, {
+        preventScroll: true,
+      });
+      expect(dom).toHaveFocus();
+    });
+  });
+
   it("does nothing, rather than throw, once its editor is destroyed", async () => {
     // The tiptap view is gone a tick after the surface unmounts, while a form may still hold the
     // handle: reading `view.dom` then threw "The editor view is not available".
