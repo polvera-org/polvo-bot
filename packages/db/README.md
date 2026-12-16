@@ -76,6 +76,7 @@ The tables are defined by the migrations: `drizzle/landlord` and `drizzle/tenant
 | `space_members`, `invitations`               | Kept, unused by v1 (AUTH-4)                                                                                                  |
 | `push_subscriptions`, `push_prefs`           | Web Push, per user (migration `0001_web_push`): one row per browser endpoint, and the per-kind switches. `src/repos/push.ts` |
 | `nav_prefs`                                  | Sidebar order per user and space (migration `0002_nav_prefs`): section order, agent order and dropdown state as JSON lists; FKs to `user` and `spaces`, cascade. `src/repos/nav-prefs.ts` |
+| `tab_layouts`                                | Open tabs and panes per user and space (migration `0003_tab_layouts`): one JSON document, replaced whole on every save (last write wins), with `rev` counting the saves; FKs to `user` and `spaces`, cascade. `src/repos/tab-layouts.ts` (the API validates with `tabLayoutSchema`, sets a route `bodyLimit` of about `MAX_TAB_LAYOUT_BYTES` and maps the repository's `RangeError` to 400) |
 
 On Postgres the landlord baseline also creates the `vector` (pgvector) and `pgcrypto` extensions
 in `public`, which is on every tenant `search_path`. On SQLite, `sqlite-vec` is loaded into every
