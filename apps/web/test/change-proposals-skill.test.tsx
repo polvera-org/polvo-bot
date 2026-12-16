@@ -68,18 +68,52 @@ describe("a skill proposal in the review queue", () => {
     ).toBeVisible();
   });
 
-  it("shows the whole text of a long edit, far from the changed line", async () => {
+  it("shows a long edit as the change with five lines around it, and each folded gap expands", async () => {
     const long = Array.from({ length: 200 }, (_, i) => `Line ${i}`).join("\n");
-    const { entry } = await open(EDIT, (row, update) =>
+    const { u, entry } = await open(EDIT, (row, update) =>
       update({
         current: { name: "code-review", description: "d", body: long },
         payload: { ...row.payload, description: "d", body: long.replace("Line 100", "Line 100 changed") },
       }),
     );
     const body = await within(entry).findByRole("group", { name: "SKILL.md" });
-    expect(body.querySelectorAll(".line-diff__line")).toHaveLength(201);
-    expect(lines(body, "same")).toContain("Line 199");
+    expect(lines(body, "same")).toEqual(["Line 95", "Line 96", "Line 97", "Line 98", "Line 99", "Line 101", "Line 102", "Line 103", "Line 104", "Line 105"]);
+    expect(lines(body, "removed")).toEqual(["Line 100"]);
     expect(lines(body, "added")).toEqual(["Line 100 changed"]);
+    const gaps = within(body).getAllByRole("button", { name: /^Show \d+ unchanged lines$/ });
+    expect(gaps.map((b) => b.textContent)).toEqual(["Show 95 unchanged lines", "Show 94 unchanged lines"]);
+    await u.click(gaps[0]!);
+    expect(lines(body, "same")).toHaveLength(105);
+    expect(lines(body, "same")[0]).toBe("Line 0");
+    expect(within(body).getAllByRole("button", { name: /unchanged lines/ }).map((b) => b.textContent)).toEqual(["Show 94 unchanged lines"]);
+    await u.click(within(body).getByRole("button", { name: "Show 94 unchanged lines" }));
+    expect(body.querySelectorAll(".line-diff__line")).toHaveLength(201);
+    expect(within(body).queryByRole("button")).toBeNull();
+  });
+
+  it("compares the text formatted, and keeps the exact line changes one switch away", async () => {
+    const { u, entry } = await open(EDIT);
+    await within(entry).findByRole("group", { name: "SKILL.md" });
+    await u.click(within(entry).getByRole("radio", { name: "Formatted" }));
+    const before = within(entry).getByRole("region", { name: "Before" });
+    const after = within(entry).getByRole("region", { name: "After" });
+    expect(within(before).getByRole("heading", { name: "Code review" })).toBeVisible();
+    expect(within(before).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Does it do what it says?",
+      "Is it tested?",
+      "Would a newcomer follow it?",
+    ]);
+    expect(within(after).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(entry).queryByRole("group", { name: "SKILL.md" })).toBeNull();
+    await u.click(within(entry).getByRole("radio", { name: "Line changes" }));
+    expect(lines(within(entry).getByRole("group", { name: "SKILL.md" }), "removed")).toEqual(["2. Is it tested?", "3. Would a newcomer follow it?"]);
+  });
+
+  it("shows a new skill formatted as only its new text", async () => {
+    const { u, entry } = await open(NEW);
+    await u.click(await within(entry).findByRole("radio", { name: "Formatted" }));
+    expect(within(entry).queryByRole("region", { name: "Before" })).toBeNull();
+    expect(within(within(entry).getByRole("region", { name: "After" })).getByRole("heading", { name: "Changelog entry" })).toBeVisible();
   });
 
   it("diffs a local edit to a text over 500 lines, with no notice", async () => {
