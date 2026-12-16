@@ -30,9 +30,9 @@ export interface Place {
 /** New ids for leaves and tabs. Tests pass their own; the app uses `randomIds`. */
 export interface IdSource {
   /** A pane id: 8 to 36 characters of [A-Za-z0-9_-], unique in the document. */
-  leaf(): string;
+  leaf: () => string;
   /** A tab id: a lowercase uuid. */
-  tab(): string;
+  tab: () => string;
 }
 
 export const randomIds: IdSource = {
