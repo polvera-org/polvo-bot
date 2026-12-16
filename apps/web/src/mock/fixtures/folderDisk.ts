@@ -10,6 +10,7 @@ import {
 
 import { fid } from "../ids";
 import { K, WORKSPACE } from "./ids";
+import { PREVIEW_HTML, PREVIEW_PDF, isPdfBytes } from "./previews";
 
 /*
  * The demo's live disk folders (`docs/plans/folders-tab.plan.mdx`, "Live disk"): what the owner's
@@ -58,6 +59,8 @@ function bookFiles(): Record<string, DiskNode> {
       "conflicted",
     ),
     "src/index.ts": text("export const book = true;\n"),
+    "docs/index.html": text(PREVIEW_HTML),
+    "docs/handbook.pdf": { bytes: PREVIEW_PDF.length, data: PREVIEW_PDF },
     "src/new.ts": text("export const added = 1;\n", "untracked"),
     "node_modules/left-pad/index.js": {
       ...text("module.exports = () => '';\n"),
@@ -254,6 +257,7 @@ export function diskFile(workspaceId: string, path: string): DiskFileAnswer {
       ? done(node.bytes, { kind: "image", mime: "image/png" }, false, node.data)
       : done(node.bytes, { kind: "binary" });
   }
+  if (node.data && isPdfBytes(node.data)) return done(node.bytes, { kind: "pdf" }, false, node.data);
   if (node.bytes > FOLDER_TEXT_MAX_BYTES) {
     return done(node.bytes, { kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES });
   }

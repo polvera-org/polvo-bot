@@ -12,13 +12,20 @@ import type { DiskGitResult, DiskGitStatus, DiskGitSummary } from "@polvo/worksp
 
 import { EngineError } from "../../core/errors.js";
 import type { SessionActionsCtx } from "./ctx.js";
-import { FOLDER_IMAGE_MAX_BYTES, FOLDER_LIST_MAX, FOLDER_TEXT_MAX_BYTES } from "./folder-files.js";
-import type { FolderFileContent } from "./folder-files.js";
+import {
+  FOLDER_IMAGE_MAX_BYTES,
+  FOLDER_LIST_MAX,
+  FOLDER_RAW_MAX_BYTES,
+  FOLDER_TEXT_MAX_BYTES,
+  isPdf,
+  rawOf,
+} from "./folder-files.js";
+import type { FolderFileContent, FolderRaw } from "./folder-files.js";
 
 // The engine does not depend on @polvo/shared, so the wire shapes of `folder-disk.ts` there are
 // restated here (structurally equal; the API validates every answer with the shared schemas).
 /** The most one read pulls into memory, so a big picture can be told from a big text. */
-const READ_MAX_BYTES = 16 * 1024 * 1024;
+const READ_MAX_BYTES = FOLDER_RAW_MAX_BYTES;
 
 const STATUS_TTL_MS = 3000;
 const STATUS_CACHE_MAX = 64;
@@ -309,17 +316,17 @@ export async function diskTree(
   };
 }
 
-type Classified = { content: FolderFileContent; image?: { mime: ImageMime; data: Buffer } };
-type ImageMime = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+type Classified = { content: FolderFileContent; data?: Buffer };
 
 /** A text or binary read (working copy or HEAD) as the content the tab shows. */
 function classify(c: SessionActionsCtx, kind: "text" | "binary", data: Buffer, bytes: number): Classified {
   const type = sniffImage(data);
   if (type) {
-    if (bytes <= FOLDER_IMAGE_MAX_BYTES)
-      return { content: { kind: "image", mime: type.mime }, image: { mime: type.mime, data } };
+    if (bytes <= FOLDER_IMAGE_MAX_BYTES) return { content: { kind: "image", mime: type.mime }, data };
     return { content: { kind: "binary" } };
   }
+  // A PDF over FOLDER_RAW_MAX_BYTES (= READ_MAX_BYTES) never gets here: the read says too_large.
+  if (isPdf(data)) return { content: { kind: "pdf" }, data };
   if (kind === "binary") return { content: { kind: "binary" } };
   if (bytes > FOLDER_TEXT_MAX_BYTES) return { content: { kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES } };
   return { content: { kind: "text", text: c.redactor.redact(data.toString("utf8")) } };
@@ -394,21 +401,15 @@ export async function diskFile(
   };
 }
 
-/** A raster image's bytes for `<img src>`; null when the file is anything else. */
-export async function diskImage(
+/** A picture, PDF or HTML page to serve as itself (`FolderRaw`); null when the file is anything else. */
+export async function diskRaw(
   c: SessionActionsCtx,
   space: SpaceRef,
   workspaceId: string,
   path: string,
   o: FolderDiskOpts = {},
-): Promise<{ mime: ImageMime; bytes: number; sha: string; data: Buffer } | null> {
+): Promise<FolderRaw | null> {
   const r = await readOne(c, space, workspaceId, path, o);
-  const img = r.classified.image;
-  if (!img) return null;
-  return {
-    mime: img.mime,
-    bytes: r.bytes,
-    sha: createHash("sha1").update(img.data).digest("hex"),
-    data: img.data,
-  };
+  const data = r.classified.data ?? Buffer.alloc(0);
+  return rawOf(path, r.classified.content, data, () => createHash("sha1").update(data).digest("hex"));
 }

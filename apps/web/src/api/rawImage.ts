@@ -4,12 +4,12 @@ import { getActiveSpaceId } from "../state/activeSpace";
 import { isMockTransport, transportFetch } from "./transport";
 
 /**
- * The `src` of a picture served at `url`. The API serves it where the `<img>` loads it itself. The
- * mock answers inside the page, where an `<img>` cannot reach it: its picture comes through the
- * transport and is handed over as an object URL, freed when it changes. `src` is null until there
- * is one; `failed`: the mock had none.
+ * The `src` of a file served at `url` for an `<img>` or an `<iframe>`. The API serves it where the
+ * element loads it itself. The mock answers inside the page, where an element cannot reach it: its
+ * file comes through the transport and is handed over as an object URL, freed when it changes.
+ * `src` is null until there is one; `failed`: the mock had none.
  */
-export function useRawImage(url: string): { src: string | null; failed: boolean } {
+export function useRawSource(url: string): { src: string | null; failed: boolean } {
   const mock = isMockTransport();
   const [loaded, setLoaded] = useState<{ url: string; src: string | null } | null>(null);
   useEffect(() => {
@@ -36,3 +36,6 @@ export function useRawImage(url: string): { src: string | null; failed: boolean 
   const now = loaded?.url === url ? loaded : null;
   return { src: now?.src ?? null, failed: now !== null && now.src === null };
 }
+
+/** The `src` of a picture served at `url` (`useRawSource`). */
+export const useRawImage = useRawSource;

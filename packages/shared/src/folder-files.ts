@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { isoDate } from "./common.js";
 
+export { isHtmlPreviewPath } from "@polvo/base";
+
 /**
  * Read-only view of a space folder's files (`docs/plans/folders-tab.plan.mdx`): the base branch
  * of polvo's copy of the folder, read with git. No host path or clone URL is ever in a body.
@@ -13,6 +15,8 @@ export const FOLDER_LIST_MAX = 500;
 export const FOLDER_TEXT_MAX_BYTES = 1024 * 1024;
 /** Largest image served (bytes). */
 export const FOLDER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+/** Largest PDF served for the browser's own viewer (bytes). A bigger one is `binary`. */
+export const FOLDER_RAW_MAX_BYTES = 16 * 1024 * 1024;
 /** Longest `path` query. */
 export const FOLDER_PATH_MAX = 4096;
 
@@ -69,6 +73,8 @@ export const folderFileContentSchema = z.discriminatedUnion("kind", [
     kind: z.literal("image"),
     mime: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
   }),
+  /** Bytes start with `%PDF-`: served raw as `application/pdf` for the browser's own viewer. */
+  z.object({ kind: z.literal("pdf") }),
   z.object({ kind: z.literal("binary") }),
   z.object({ kind: z.literal("too_large"), limit: z.number().int() }),
   z.object({ kind: z.literal("hidden") }),

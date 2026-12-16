@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
 import { apiBase, request } from "./client";
 import { spaceKey } from "./queryClient";
+import { useRawFrame } from "./rawFrame";
 import { useRawImage } from "./rawImage";
 
 /*
@@ -32,7 +33,7 @@ export const getDiskTree = (id: string, path: string, refresh?: boolean) =>
 export const getDiskFile = (id: string, path: string) =>
   request<FolderDiskFileDto>(`${ws(id)}/disk/file`, { query: { path } });
 
-/** Where a picture on disk is served, with `?space=` because an `<img>` sends no headers. */
+/** Where a picture, PDF or page on disk is served, with `?space=`: an `<img>` or `<iframe>` sends no headers. */
 export function diskRawUrl(id: string, path: string): string {
   const qs = new URLSearchParams({ path });
   const space = getActiveSpaceId();
@@ -131,4 +132,9 @@ export function useRefreshFolder(id: string, onError?: (err: unknown) => void) {
     },
     onError,
   });
+}
+
+/** The `src` of a PDF or page preview here (`useRawFrame` at `diskRawUrl`). */
+export function useDiskFrame(id: string, path: string): { src: string | null; failed: boolean } {
+  return useRawFrame(diskRawUrl(id, path));
 }
