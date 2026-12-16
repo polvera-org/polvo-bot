@@ -278,7 +278,7 @@ export function createExecuteOps(
         harness,
         workdir,
         prompt: a.prompt,
-        attachments: a.internal.attachments ?? [],
+        attachments: (a.internal.attachments ?? []).map(({ path, mime }) => ({ path, mime })),
         model: run.model,
         capMicrousd: plan.capMicrousd,
         limits: a.limits,

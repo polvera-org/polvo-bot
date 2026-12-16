@@ -49,6 +49,7 @@ export type {
   EnvProviderContext,
   FinishedRun,
   InternalStart,
+  MessageAttachment,
   RunEnd,
   RunHooks,
   Runner,

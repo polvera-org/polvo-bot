@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 
 import multipart from "@fastify/multipart";
-import { MAX_ATTACHMENT_BYTES } from "@polvo/shared";
+import { MAX_ATTACHMENT_BYTES } from "@polvo/base";
 import Fastify from "fastify";
 import type {
   FastifyBaseLogger,
@@ -172,7 +172,8 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   });
 
   await app.register(multipart, {
-    limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 4 },
+    // One byte past the cap: a chat upload counts its own bytes and refuses the one past 50 MB.
+    limits: { fileSize: MAX_ATTACHMENT_BYTES + 1, files: 1, fields: 4 },
   });
 
   const ctx: RouteContext = {
