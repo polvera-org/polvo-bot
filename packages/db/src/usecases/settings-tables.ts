@@ -20,6 +20,7 @@ export const SETTINGS_TABLES = {
       session: "sign-in sessions: everyone signs in again",
       verification: "short-lived BetterAuth tokens",
       invitations: "pending invitations expire; send them again",
+      tab_layouts: "open tabs and panes: working state, and its chats do not exist on another install",
     },
   },
   space: {

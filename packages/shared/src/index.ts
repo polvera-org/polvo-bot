@@ -27,6 +27,7 @@ export * from "./automations.js";
 export * from "./settings.js";
 export * from "./github.js";
 export * from "./nav-prefs.js";
+export * from "./tab-layout.js";
 export * from "./folder-files.js";
 export * from "./chat-files.js";
 export * from "./folder-disk.js";

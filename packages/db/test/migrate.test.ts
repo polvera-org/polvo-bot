@@ -114,6 +114,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
       "session",
       "space_members",
       "spaces",
+      "tab_layouts",
       "user",
       "verification",
     ]);

@@ -10,6 +10,7 @@ import { landlordFns, spaceFns, spaceTxFns } from "./scope.js";
 import * as landlord from "./repos/landlord.js";
 import * as push from "./repos/push.js";
 import * as navPrefs from "./repos/nav-prefs.js";
+import * as tabLayouts from "./repos/tab-layouts.js";
 import * as auth from "./repos/auth.js";
 import * as settings from "./repos/settings.js";
 import * as workspaces from "./repos/workspaces.js";
@@ -131,6 +132,9 @@ export type { PushSubscriptionRow, PushPrefs } from "./repos/push.js";
 
 export const { getNavPrefs, putNavPrefs } = landlordFns(navPrefs);
 export type { NavPrefs } from "./repos/nav-prefs.js";
+
+export const { getTabLayout, putTabLayout } = landlordFns(tabLayouts);
+export type { StoredTabLayout, SavedTabLayout } from "./repos/tab-layouts.js";
 
 export const { isBootstrapClaimOpenFor } = landlordFns(auth);
 
