@@ -121,7 +121,15 @@ export function FileScreen() {
       </PageScaffold>
     );
   }
-  return <FolderFile key={`${file.workspaceId}:${file.path}`} id={file.workspaceId} path={file.path} />;
+  return <FilePane workspaceId={file.workspaceId} path={file.path} />;
+}
+
+/**
+ * One file of one folder, read only, by folder id and path: what the route renders, and what a pane
+ * host renders for a folder file. Keyed so a new file starts afresh.
+ */
+export function FilePane({ workspaceId, path }: { workspaceId: string; path: string }) {
+  return <FolderFile key={`${workspaceId}:${path}`} id={workspaceId} path={path} />;
 }
 
 function FolderFile({ id, path }: { id: string; path: string }) {
