@@ -17,10 +17,13 @@
   }
 
   /* Many options in a narrow place: the track grows as its options wrap onto more lines, and
-     every option keeps its own pill (a segmented option is a pill, not a slice of a track). */
+     every option keeps its own pill (a segmented option is a pill, not a slice of a track).
+     The rows are 6px apart: on a phone each option's hit area reaches 3px past its pill, so
+     nearer rows would overlap and a tap on one option's edge would land on the next. */
   .polvo-segmented--wrap {
     display: flex;
     flex-wrap: wrap;
+    gap: 6px 2px;
     height: auto;
     max-width: 100%;
   }

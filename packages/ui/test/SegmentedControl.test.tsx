@@ -1,8 +1,23 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { SegmentedControl } from "../src/index.js";
+
+/** A rule's value for one property, from the component's stylesheet. */
+const css = readFileSync(
+  join(import.meta.dirname, "../src/components/SegmentedControl/SegmentedControl.css"),
+  "utf8",
+);
+const value = (selector: string, prop: string): string | null => {
+  const at = css.indexOf(`${selector} {`);
+  if (at < 0) return null;
+  const rule = css.slice(at, css.indexOf("}", at));
+  return new RegExp(`(?:^|[;{\\s])${prop}:\\s*([^;]+);`).exec(rule)?.[1]?.trim() ?? null;
+};
 
 const options = [
   { value: "open", label: "Open", count: 3 },
@@ -63,6 +78,14 @@ describe("SegmentedControl", () => {
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     expect(onValueChange).toHaveBeenLastCalledWith("codex");
     expect(screen.getByRole("radio", { name: "Codex" })).toHaveFocus();
+  });
+
+  it("keeps a phone's wrapped rows apart by a hit area's reach, and other rows as they were", () => {
+    // On a phone an option's invisible hit area reaches 3px past its pill (inset: -3px 0), so
+    // wrapped rows need 6px between them: nearer, a tap on one option's edge hits the next one.
+    expect(value(".polvo-segmented--wrap", "gap")).toBe("6px 2px");
+    // The single-row track keeps its own 2px gap, and only wrapped rows get the wider one.
+    expect(value(".polvo-segmented", "gap")).toBe("2px");
   });
 
   it("controlled + icon-only: label becomes the name and tooltip", async () => {
