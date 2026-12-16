@@ -37,7 +37,7 @@ Tiling serves both, and a named, saved layout ("tab group") is what turns it fro
 | **No way to rearrange.** | Drag a pane header to another pane: an edge moves it there, the centre swaps. Alt+Shift+arrows swaps by keyboard. Dividers drag to resize. |
 | **Group vs tab: when is it which?** | A tab with more than one pane is a group. One pane left: it is a plain tab again (its name is dropped, a toast says so). "Ungroup into tabs" turns every pane into a tab. |
 | **What does a group look like in the strip?** | Its layout drawn small (the real tree, the active pane solid), its name, a pane count; the mark at the end is the worst state inside (needs you > working > unread). |
-| **Phone.** The phone has no top bar and no room. | One pane at a time; the group's panes are a row of chips under the header. "Up" goes to the chat list, never through panes. A phone opens, switches, renames and closes groups; it does not split. Tablet: two panes at most (not mocked). |
+| **Phone.** The phone has no tab strip today, and little room. | The tab strip stays on screen, in the phone's header, and scrolls sideways (the app hides it under 768px today and has only the button with the count; that button stays at the end). A group is one of the tabs. A group shows two panes at a time, upper and lower half. More than two go in pairs, in reading order: the pairs are a second row of tabs. Tap one, or swipe across that row or a pane header, to cycle. An odd pane out gets the full height. "Up" goes to the chat list, never through pairs. A phone does not split. To settle in the build: with the keyboard open, the pane being typed in should take the full height. Tablet: two panes at most (not mocked). |
 | **Finding a file by drilling folders is slow for a developer.** | Keep the drill-down in "+", and add "Open anything" (Ctrl+K, the jump sheet grown up): type a name, Enter = tab, Ctrl+Enter = split right, Shift+Enter = split below. |
 | **The chat does not know about the pane next to it.** | "Open beside" on an agent's "Edited file" row opens that file, on its Changes view, to the right of the chat. This is the one flow that makes it feel like an ADE instead of tabs with dividers. |
 
@@ -83,7 +83,8 @@ reload stands in for "synced from the server".
 - **"Open beside"** in Ayan's or Iza's chat. **Send** a message in any composer (canned reply).
 - **Start: 8 panes**, then try to split: the limit message. Set "Pane limit" to "8, if readable" and split a
   small pane: the readable-size message.
-- **View: Phone**: the same state as chips; the tabs button lists open tabs; the arrow goes up to the list.
+- **View: Phone**: the same group, two panes at a time (upper and lower half). "Start: 8 panes" shows four pairs to cycle
+  through. The tabs button shows the count, lists open tabs and closes them; the arrow goes up to the list.
 
 Chrome that is static on purpose: the icon strip, the space switcher, tab reordering by drag in the strip,
 the agents' real states. Fonts are the app's own files copied into `fonts/`.
@@ -97,7 +98,7 @@ the agents' real states. Fonts are the app's own files copied into `fonts/`.
 6. Plain tabs have no pane header (they look as today); group panes get a 34px header.
 7. A group cannot be dropped into another group; one of its panes can.
 8. A sidebar click focuses the chat where it is open; else fills the active pane if it is empty; else a new tab.
-9. On the phone: chips, no splitting, "up" never walks panes.
+9. On the phone: the tab strip in the header, two panes of a group at a time, pairs as a second row of tabs, no splitting, "up" never walks pairs.
 10. Closing a group closes its panes as tabs would close; agents keep running.
 
 ## 4. Open questions (one line each)
@@ -129,8 +130,8 @@ Biggest cost is not the tiling; it is that the stage today is one routed screen 
 | Keys, palette | `useTabKeys.ts`, `JumpSheet.tsx` | S to M |
 | Drag tab / pane to an edge | `TabStrip.tsx` (`Reorderable` clash to solve), `Panes.tsx` | M |
 | "Open beside" from tool rows, Changes view in a pane | `routes/chat/ToolCalls.tsx`, `FileViewer.tsx` | S |
-| Phone chips, tablet 2-pane rule | `ThreadBar.tsx`, `OpenChatsMenu.tsx`, `lib/viewport.ts` | S to M |
+| Phone tab strip and pairs, tablet 2-pane rule | `TabStrip.tsx`, `layout.css`, `ThreadBar.tsx`, `OpenChatsMenu.tsx`, `lib/viewport.ts` | S to M |
 | Server: groups (tree, sizes, name) per user and space; today tabs are not on the server at all | `nav_prefs` or a new `tab_layouts` table, `/api/me/nav-prefs` contract in `@polvo/shared`, mock domain, conflict rule between two devices (last write wins per group) | M |
 
 Suggested slices: (1) tree + pane host + router-free screens, cap 2, local only; (2) cap 8, keys, zoom, group tab
-and rename; (3) server sync; (4) drag, palette, "Open beside", phone chips. Slice 1 is roughly half of the total.
+and rename; (3) server sync; (4) drag, palette, "Open beside", phone pairs. Slice 1 is roughly half of the total.

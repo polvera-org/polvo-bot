@@ -257,10 +257,30 @@ body.resizing{user-select:none}
 .phone__bar{flex:none;display:flex;align-items:center;gap:var(--s1);min-height:56px;padding:4px var(--s2);border-bottom:1px solid var(--border)}
 .phone__title{flex:1;min-width:0;display:flex;align-items:center;gap:var(--s2);font-family:var(--heading);font-weight:600;font-size:17px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden}
 .phone__title span{overflow:hidden;text-overflow:ellipsis}
-.rail{flex:none;display:flex;gap:6px;padding:var(--s2);border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:none}
-.chip{flex:none;display:flex;align-items:center;gap:6px;height:36px;padding:0 12px 0 6px;border:1px solid var(--border);border-radius:99px;font-size:13px;color:var(--text-muted);max-width:160px}
-.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chip[aria-pressed="true"]{background:var(--sky-tint);border-color:transparent;color:var(--text);font-weight:600}
+.phone__tabs{width:auto;min-width:40px;padding:0 10px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:600}
+/* the open tabs, in the phone's header: the same strip as on a wide screen, it scrolls sideways */
+.phone__bar--tabs{align-items:center;min-height:52px;padding:6px var(--s1) 0;background:var(--surface-2)}
+.phone__bar--tabs .ibtn{flex:none;height:40px}.phone__bar--tabs>.ibtn:first-child{width:40px}
+.phone__bar--tabs .tabs{flex:1}
+.phone .tab,.phone .tab--file,.phone .tab--group{flex:none;width:auto;min-width:0;max-width:210px;height:46px;padding-right:38px}
+.phone .tab__detail{display:none}
+.phone .tab[aria-selected="true"]{padding-right:46px}
+.phone .tab[aria-selected="true"] .tab__end{right:2px;width:40px;height:40px}
+.phone .tab[aria-selected="true"] .tab__close{display:grid}
+.phone .tab[aria-selected="true"] .tab__mark{visibility:hidden}
+/* a group on a phone: two panes, upper and lower half; its pairs are a second row of tabs */
+.pairs{flex:none;display:flex;padding:4px var(--s2) 0;background:var(--bg);border-bottom:1px solid var(--border);touch-action:pan-y}
+.pair{flex:1 1 0;min-width:0;height:44px;margin-bottom:-1px;padding:0 6px;display:flex;align-items:center;justify-content:center;gap:5px;border-bottom:2px solid transparent;font-size:13px;color:var(--text-muted)}
+.pair svg,.pair .mark--needs{flex:none}
+.pair__name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pair[aria-selected="true"]{border-bottom-color:var(--text);color:var(--text);font-weight:600}
+.halves{flex:1;min-height:0;display:flex;flex-direction:column}
+.halves>.pane{flex:1 1 0}
+.halves>.pane+.pane{border-top:1px solid var(--border-strong)}
+.halves .pane__head{height:44px;cursor:default;touch-action:pan-y}
+.halves .pane__tools{visibility:visible}
+.halves>.pane>.pane__head{box-shadow:none}
+.halves .pane__tools .ibtn{width:40px;height:40px}
 .phone .roster__scroll{padding-bottom:90px}
 .fab{position:absolute;right:16px;bottom:16px;height:52px;padding:0 20px 0 16px;display:flex;align-items:center;gap:8px;background:var(--sky);color:#252422;border-radius:99px;font-weight:600}
 .sheet{position:absolute;left:0;right:0;bottom:0;max-height:75%;background:var(--surface);border-radius:var(--r-xl) var(--r-xl) 0 0;box-shadow:0 0 0 1px var(--border-strong);padding:var(--s3) var(--s2);display:flex;flex-direction:column;z-index:3}
@@ -559,17 +579,18 @@ function setFocus(leafId){ const t=cur(); if(!t||t.focus===leafId) return; t.foc
 /* ============ render ============ */
 const aggState = t => { const st=leaves(t.root).filter(l=>l.c&&l.c.k==="chat").map(l=>AG[l.c.a]); if(st.some(a=>a.state==="needs")) return "needs"; if(st.some(a=>a.state==="working")) return "working"; const u=st.reduce((n,a)=>n+(a.unread||0),0); return u?{unread:u}:null; };
 function markHtml(st,selected){ if(st==="needs") return `<span class="mark--needs">${I("hand",10)}</span>`; if(st==="working") return `<span class="dots"><i></i><i></i><i></i></span>`; if(st&&st.unread&&!selected) return `<span class="mark--count">${st.unread}</span>`; return ""; }
-function glyph(t,s=20){
-  const rects=[]; (function lay(n,x,y,w,h){ if(n.t==="leaf"){ rects.push(`<rect x="${(x+.6).toFixed(1)}" y="${(y+.6).toFixed(1)}" width="${Math.max(1,w-1.2).toFixed(1)}" height="${Math.max(1,h-1.2).toFixed(1)}" rx="1" opacity="${n.id===t.focus?1:.38}"/>`); return; }
+function glyph(t,s=20,on=[t.focus]){
+  const rects=[]; (function lay(n,x,y,w,h){ if(n.t==="leaf"){ rects.push(`<rect x="${(x+.6).toFixed(1)}" y="${(y+.6).toFixed(1)}" width="${Math.max(1,w-1.2).toFixed(1)}" height="${Math.max(1,h-1.2).toFixed(1)}" rx="1" opacity="${on.includes(n.id)?1:.38}"/>`); return; }
     const tot=n.sizes.reduce((a,b)=>a+b,0); let o=0; n.kids.forEach((k,i)=>{ const fr=n.sizes[i]/tot; n.dir==="row"?lay(k,x+o*w,y,w*fr,h):lay(k,x,y+o*h,w,h*fr); o+=fr; }); })(t.root,0,0,20,16);
   return `<svg class="tab__glyph" width="${s}" height="${s*.8}" viewBox="0 0 20 16" fill="currentColor" aria-hidden="true">${rects.join("")}</svg>`;
 }
 function tabHtml(t){
   const sel=t.id===S.active, g=isGroup(t), l0=leaves(t.root)[0], c=l0.c;
   const st = g?aggState(t):(c&&c.k==="chat"?(AG[c.a].state==="done"?{unread:AG[c.a].unread}:AG[c.a].state):null);
+  const on = g&&S.view==="phone"?pairsOf(t)[pairAt(t)].map(x=>x.id):[t.focus];
   let inner;
-  if (ui.rename===t.id) inner = `${glyph(t)}<input class="tab__rename" data-rename="${t.id}" value="${esc(nameOf(t))}" maxlength="40" aria-label="Group name">`;
-  else if (g) inner = `${glyph(t)}<span class="tab__label">${esc(nameOf(t))}</span><span class="tab__count" title="${leaves(t.root).length} panes">${leaves(t.root).length}</span>`;
+  if (ui.rename===t.id) inner = `${glyph(t,20,on)}<input class="tab__rename" data-rename="${t.id}" value="${esc(nameOf(t))}" maxlength="40" aria-label="Group name">`;
+  else if (g) inner = `${glyph(t,20,on)}<span class="tab__label">${esc(nameOf(t))}</span><span class="tab__count" title="${leaves(t.root).length} panes">${leaves(t.root).length}</span>`;
   else { const L=labelOf(c); inner = `${mediaOf(c,24)}<span class="tab__label">${esc(L.label)}</span>${c&&c.k==="file"?`<span class="tab__detail">${esc(L.detail.split("/")[0])}</span>`:""}`; }
   return `<div class="tab hov ${g?"tab--group":c&&c.k==="file"?"tab--file":""}" role="tab" aria-selected="${sel}" tabindex="0" draggable="true" data-tab="${t.id}" data-act="tab" title="${esc(g?nameOf(t)+" · group of "+leaves(t.root).length+" · double-click to rename · right-click for more":nameOf(t)+" · right-click to split")}">${inner}
     <span class="tab__end"><span class="tab__mark">${markHtml(st,sel)}</span><button class="tab__close hov" data-act="closeTab" data-tab="${t.id}" aria-label="Close tab">${I("x",14)}</button></span></div>`;
@@ -649,21 +670,32 @@ function desktopHtml(){
   <aside class="roster">${ui.place==="folders"?`<header class="roster__bar"><span class="label roster__title">Folders</span><span class="ibtn hov" title="Add a folder">${I("plus")}</span></header>`:`<header class="roster__bar"><span class="space hov"><span class="space__av">P</span>Polvera ${I("down",14)}</span><button class="ibtn hov" data-act="palette" aria-label="Search">${I("search")}</button><span class="ibtn hov">${I("plus")}</span></header>`}${rosterHtml()}</aside>
   <header class="bar" id="bar">${barHtml()}</header><main class="stage" id="stage">${stageHtml()}</main></div>`;
 }
+/* the group's panes two by two, in reading order; the pair on screen is the one that holds the active pane */
+const pairsOf = t => { const ls=leaves(t.root), out=[]; for(let i=0;i<ls.length;i+=2) out.push(ls.slice(i,i+2)); return out; };
+const pairAt = t => pairsOf(t).findIndex(p=>p.some(l=>l.id===t.focus));
+function goPair(i){ const t=cur(), ps=pairsOf(t); t.focus=ps[(i+ps.length)%ps.length][0].id; t.zoom=null; }
+const bodyHtml = l => !l.c?homeHtml(l.id):l.c.k==="chat"?chatHtml(l):fileHtml(l,false);
+const tabsBtn = () => `<button class="ibtn phone__tabs hov" data-act="pTabs" aria-label="Open tabs, ${S.tabs.length}">${I("tabs")}${S.tabs.length>1?S.tabs.length:""}</button>`;
+function halfHtml(t,l){
+  const L=labelOf(l.c), st=l.c&&l.c.k==="chat"?AG[l.c.a].state:null, alone=pairsOf(t)[pairAt(t)].length===1;
+  return `<section class="pane ${l.id===t.focus?"is-active":""} ${l.c?"":"pane--empty"}" data-leaf="${l.id}" aria-label="${esc(L.label)}"><header class="pane__head">${mediaOf(l.c,22)}<span class="pane__title">${esc(L.label)}</span><span class="pane__detail">${esc(L.detail)}</span>${st==="needs"||st==="working"?markHtml(st):""}<span class="pane__sp"></span><span class="pane__tools">${alone?"":`<button class="ibtn hov" data-act="zoom" data-leaf="${l.id}" aria-pressed="${!!t.zoom}" aria-label="${t.zoom?"Show both panes":"Full height"}">${I("zoom")}</button>`}<button class="ibtn hov" data-act="closePane" data-leaf="${l.id}" aria-label="Close pane">${I("x")}</button></span></header><div class="pane__body">${bodyHtml(l)}</div></section>`;
+}
 function phoneHtml(){
   const t=cur(); let inner;
   if(ui.phone==="list"||!t){
-    inner=`<header class="phone__bar">${ui.place==="folders"?`<button class="ibtn hov" data-act="place" data-v="chats" aria-label="Back to chats">${I("back")}</button>`:`<span class="ibtn">${I("menu")}</span>`}<span class="phone__title">${ui.place==="folders"?"Folders":"Polvera"}</span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>${rosterHtml(true)}<button class="fab" data-act="new">${I("plus")}New</button>`;
+    inner=`<header class="phone__bar">${ui.place==="folders"?`<button class="ibtn hov" data-act="place" data-v="chats" aria-label="Back to chats">${I("back")}</button>`:`<span class="ibtn">${I("menu")}</span>`}<span class="phone__title">${ui.place==="folders"?"Folders":"Polvera"}</span>${tabsBtn()}</header>${rosterHtml(true)}<button class="fab" data-act="new">${I("plus")}New</button>`;
   } else {
-    const g=isGroup(t), ls=leaves(t.root), l=locate(t.root,t.focus).node, L=labelOf(l.c);
-    inner=`<header class="phone__bar"><button class="ibtn hov" data-act="pUp" aria-label="Up to chats">${I("back")}</button><span class="phone__title">${g?glyph(t):mediaOf(l.c,26)}<span>${esc(g?nameOf(t):L.label)}</span></span><button class="ibtn hov" data-act="pTabs" aria-label="Open tabs">${I("tabs")}</button></header>
-    ${g?`<div class="rail" role="tablist" aria-label="Panes of this group">${ls.map(x=>`<button class="chip" data-act="pPane" data-leaf="${x.id}" aria-pressed="${x.id===l.id}">${mediaOf(x.c,22)}<span>${esc(labelOf(x.c).label)}</span>${x.c&&x.c.k==="chat"&&AG[x.c.a].state==="needs"?markHtml("needs"):""}</button>`).join("")}</div>`:""}
-    <section class="pane ${l.c?"":"pane--empty"}" data-leaf="${l.id}"><div class="pane__body">${!l.c?homeHtml(l.id):l.c.k==="chat"?chatHtml(l):fileHtml(l,false)}</div></section>`;
+    const g=isGroup(t), l=locate(t.root,t.focus).node, ps=pairsOf(t), at=pairAt(t);
+    inner=`<header class="phone__bar phone__bar--tabs"><button class="ibtn hov" data-act="pUp" aria-label="Up to chats">${I("back")}</button><div class="tabs" role="tablist" aria-label="Open tabs">${S.tabs.map(tabHtml).join("")}</div>${tabsBtn()}</header>
+    ${ps.length>1?`<div class="pairs" role="tablist" aria-label="Panes of this group, two at a time">${ps.map((p,i)=>{ const need=p.some(x=>x.c&&x.c.k==="chat"&&AG[x.c.a].state==="needs"); return `<button class="pair hov" role="tab" data-act="pPair" data-i="${i}" aria-selected="${i===at}" aria-label="${esc(p.map(x=>labelOf(x.c).label).join(" and "))}${need?", needs you":""}">${p.map(x=>mediaOf(x.c,22)).join("")}${ps.length<3?`<span class="pair__name">${esc(p.map(x=>labelOf(x.c).label).join(", "))}</span>`:""}${need&&i!==at?markHtml("needs"):""}</button>`; }).join("")}</div>`:""}
+    ${g?`<div class="halves">${(t.zoom?[l]:ps[at]).map(x=>halfHtml(t,x)).join("")}</div>`
+      :`<section class="pane ${l.c?"":"pane--empty"}" data-leaf="${l.id}"><div class="pane__body">${bodyHtml(l)}</div></section>`}`;
   }
   let sheet="";
-  if(ui.pop&&ui.pop.type==="ptabs") sheet=`<div class="phone__scrim" data-act="closePop"></div><div class="sheet"><div class="label" style="padding:4px 12px 8px">Open tabs</div><div class="scroll">${S.tabs.map(x=>`<button class="mi hov ${x.id===S.active?"is-cur":""}" data-act="pGo" data-tab="${x.id}">${isGroup(x)?glyph(x,24):mediaOf(leaves(x.root)[0].c,24)}<span>${esc(nameOf(x))}</span>${isGroup(x)?`<span class="tab__count">${leaves(x.root).length}</span>`:""}</button>`).join("")||`<div class="mi" aria-disabled="true">Nothing open</div>`}</div></div>`;
+  if(ui.pop&&ui.pop.type==="ptabs") sheet=`<div class="phone__scrim" data-act="closePop"></div><div class="sheet"><div class="label" style="padding:4px 12px 8px">Open tabs</div><div class="scroll">${S.tabs.map(x=>`<button class="mi hov ${x.id===S.active?"is-cur":""}" data-act="pGo" data-tab="${x.id}">${isGroup(x)?glyph(x,24):mediaOf(leaves(x.root)[0].c,24)}<span>${esc(nameOf(x))}</span>${isGroup(x)?`<span class="tab__count">${leaves(x.root).length}</span>`:""}</button>`).join("")||`<div class="mi" aria-disabled="true">Nothing open</div>`}</div>${S.tabs.length?`<div class="sep"></div>${t?`<button class="mi hov" data-act="pClose" data-do="this">${I("x")}Close this ${isGroup(t)?"group":"tab"}</button>`:""}${t&&S.tabs.length>1?`<button class="mi hov" data-act="pClose" data-do="others"><span style="width:16px"></span>Close the other tabs</button>`:""}<button class="mi hov" data-act="pClose" data-do="all"><span style="width:16px"></span>Close all tabs</button>`:""}</div>`;
   if(ui.pop&&ui.pop.type==="new") sheet=`<div class="phone__scrim" data-act="closePop"></div><div class="sheet">${pickHtml()}</div>`;
   return `<div class="phonewrap"><div class="phone">${inner}${sheet}</div>
-  <div class="pnote"><h3>How it degrades on a phone</h3><ul><li>One pane at a time. A group is a row of chips under the header; tap one, the pane changes. No tiling, no dividers.</li><li>The up arrow goes to the chat list, as today. It never walks through panes.</li><li>Groups are made on a wide screen. A phone opens them, switches panes, renames and closes, but does not split.</li><li>"Open tabs" lists groups with their layout glyph and pane count.</li><li>New: pick an agent or a file, it opens. No open-mode step (there is only one mode).</li><li>Tablet (768 to 1099): two panes at most, the rest as chips.</li></ul></div></div>`;
+  <div class="pnote"><h3>On a phone</h3><ul><li>The tabs stay on screen, in the header; the strip scrolls sideways. The button at the end shows how many are open and lists them. A group is one of those tabs.</li><li>A group shows two panes at a time, one in the upper half and one in the lower half.</li><li>More than two panes: they go in pairs, in reading order, as a second row of tabs. Tap a pair, or swipe across that row or a pane's header, to cycle. After the last pair comes the first.</li><li>An odd pane out gets the full height.</li><li>The corners button gives one pane the full height; press it again for both.</li><li>The back arrow goes to the chat list, as today. It never walks through pairs.</li><li>Groups are made on a wide screen. A phone does not split.</li></ul></div></div>`;
 }
 
 /* ---- floating things ---- */
@@ -684,8 +716,8 @@ function overHtml(){
   if(p&&p.type==="ctx"){ const t=tabOf(p.tab), g=t&&isGroup(t), full=t&&leaves(t.root).length>=8, pg=p.leaf&&g;
     h=`<div class="layer" data-act="closePop"><div class="float" style="left:${p.x}px;top:${p.y}px;min-width:230px" role="menu">
     ${p.sel?`<button class="mi hov" data-act="ctx" data-do="copy">${I("copy")}Copy<span class="mi__key">Ctrl+C</span></button><div class="sep"></div>`:""}
-    ${pg?`<button class="mi hov" data-act="ctx" data-do="closePane">${I("x")}Close pane<span class="mi__key">Alt+W</span></button>`:""}<button class="mi hov" data-act="ctx" data-do="close">${pg?"":I("x")}${pg?`<span style="width:16px"></span>`:""}Close ${g?"group":"tab"}${pg?"":`<span class="mi__key">Alt+W</span>`}</button><button class="mi hov" data-act="ctx" data-do="others" aria-disabled="${S.tabs.length<2}">${I("tabs")}Close other tabs</button><div class="sep"></div>
-    <button class="mi hov" data-act="ctx" data-do="row" aria-disabled="${full}">${I("sr")}Split right<span class="mi__key">Alt+\\</span></button><button class="mi hov" data-act="ctx" data-do="col" aria-disabled="${full}">${I("sb")}Split below<span class="mi__key">Alt+-</span></button>
+    ${pg?`<button class="mi hov" data-act="ctx" data-do="closePane">${I("x")}Close pane<span class="mi__key">Alt+W</span></button>`:""}<button class="mi hov" data-act="ctx" data-do="close">${pg?"":I("x")}${pg?`<span style="width:16px"></span>`:""}Close ${g?"group":"tab"}${pg?"":`<span class="mi__key">Alt+W</span>`}</button><button class="mi hov" data-act="ctx" data-do="others" aria-disabled="${S.tabs.length<2}">${I("tabs")}Close other tabs</button>${S.view==="phone"?"":`<div class="sep"></div>
+    <button class="mi hov" data-act="ctx" data-do="row" aria-disabled="${full}">${I("sr")}Split right<span class="mi__key">Alt+\\</span></button><button class="mi hov" data-act="ctx" data-do="col" aria-disabled="${full}">${I("sb")}Split below<span class="mi__key">Alt+-</span></button>`}
     ${g?`<div class="sep"></div><button class="mi hov" data-act="ctx" data-do="rename">${I("pencil")}Rename group<span class="mi__key">Alt+R</span></button><button class="mi hov" data-act="ctx" data-do="ungroup">${I("ungroup")}Ungroup into tabs</button>`:""}</div></div>`; }
   else if(p&&p.type==="new"&&S.view==="desktop"){ const r=(document.querySelector('[data-anchor="new"]')||document.body).getBoundingClientRect();
     h=`<div class="layer" data-act="closePop"><div class="float pick" style="left:${Math.min(r.left,innerWidth-372)}px;top:${r.bottom+6}px">${pickHtml()}</div></div>`; }
@@ -783,7 +815,8 @@ const acts = {
   send(ds){ const v=(ui.drafts[ds.leaf]||"").trim(); if(!v) return false; const l=locate(cur().root,ds.leaf).node; ui.drafts[ds.leaf]="";
     (ui.extra[ds.leaf]=ui.extra[ds.leaf]||[]).push(["me",esc(v)],["dots"]);
     setTimeout(()=>{ const x=ui.extra[ds.leaf]; if(!x) return; x.pop(); x.push(["a","Got it. (A canned answer: this mockup has no agents behind it.)"]); render(); },1100); },
-  pUp(){ ui.phone="list"; ui.place="chats"; }, pTabs(){ ui.pop={type:"ptabs"}; }, pGo(ds){ S.active=ds.tab; ui.pop=null; ui.phone="tab"; }, pPane(ds){ cur().focus=ds.leaf; },
+  pUp(){ ui.phone="list"; ui.place="chats"; }, pTabs(){ ui.pop={type:"ptabs"}; }, pGo(ds){ S.active=ds.tab; ui.pop=null; ui.phone="tab"; }, pPair(ds){ goPair(+ds.i); },
+  pClose(ds){ ui.pop=null; if(ds.do==="this") closeTab(S.active); else if(ds.do==="others") S.tabs=S.tabs.filter(x=>x.id===S.active); else { S.tabs=[]; S.active=null; } },
 };
 document.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]"); if(!el) return;
@@ -791,7 +824,7 @@ document.addEventListener("click",e=>{
   if(acts[el.dataset.act](el.dataset,fake)===false) return;
   e.stopPropagation(); render();
 });
-document.addEventListener("mousedown",e=>{ const p=e.target.closest(".stage .pane[data-leaf]"); if(p&&!e.target.closest("[data-act]:not(.pane__head)")) setFocus(p.dataset.leaf); },true);
+document.addEventListener("mousedown",e=>{ const p=e.target.closest(".stage .pane[data-leaf],.halves .pane[data-leaf]"); if(p&&!e.target.closest("[data-act]:not(.pane__head)")) setFocus(p.dataset.leaf); },true);
 document.addEventListener("contextmenu",e=>{
   const pb=e.target.closest(".pane__body");
   if(pb&&!e.target.closest("input,textarea")&&S.view==="desktop"&&cur()){ // pane body: same menu as the tab, scoped to this pane; the composer keeps the native menu
@@ -820,6 +853,13 @@ document.addEventListener("keydown",e=>{
   if(!c) return;
   const k={Backslash:()=>splitEmpty(c.id,c.focus,"row"),Minus:()=>splitEmpty(c.id,c.focus,"col"),KeyW:()=>closeLeaf(c.id,c.focus),KeyF:()=>{ if(isGroup(c)) c.zoom=c.zoom?null:c.focus; },KeyR:()=>{ if(isGroup(c)) ui.rename=c.id; }}[e.code];
   if(k){ e.preventDefault(); k(); render(); }
+});
+/* phone: a sideways swipe on the pairs row or a pane header goes to the next or the previous pair */
+document.addEventListener("pointerdown",e=>{
+  if(!e.target.closest(".pairs,.halves .pane__head")||pairsOf(cur()).length<2) return; const x=e.clientX, y=e.clientY;
+  const off=()=>{ removeEventListener("pointerup",up); removeEventListener("pointercancel",off); };
+  const up=ev=>{ off(); const dx=ev.clientX-x; if(Math.abs(dx)<50||Math.abs(dx)<2*Math.abs(ev.clientY-y)) return; goPair(pairAt(cur())+(dx<0?1:-1)); render(); };
+  addEventListener("pointerup",up); addEventListener("pointercancel",off);
 });
 /* dividers */
 document.addEventListener("pointerdown",e=>{
