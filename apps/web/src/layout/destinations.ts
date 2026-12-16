@@ -19,10 +19,11 @@ import type { IconGlyph } from "@polvo/ui";
 import { house } from "./glyph";
 
 /**
- * Everything tucked into Settings, in the order and words of docs/plans/settings-simplify.md
- * (section 3). Settings home draws `SETTINGS_GROUPS`, the Advanced page draws `ADVANCED_GROUP`,
- * and the jump sheet searches both, so a page behind Advanced is still found by its name. One
- * list, so the three never disagree. Each label is what the owner would call it; the gloss says
+ * Everything tucked into Settings, in the words of docs/plans/settings-simplify.md (section 3);
+ * the order is the owner's later one: what Polvo is connected to, then the system's own settings
+ * (once "Basics"), the team, and the rest. Settings home draws `SETTINGS_GROUPS`, the Advanced
+ * page draws `ADVANCED_GROUP`, and the jump sheet searches both, so a page behind Advanced is
+ * still found by its name. One list, so the three never disagree. Each label is what the owner would call it; the gloss says
  * what they get. Old names stay in `keywords`, so the words people learned still find the page.
  */
 
@@ -61,7 +62,39 @@ export const ACCOUNT_DESTINATION: Destination = {
 
 export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
   {
-    title: "Basics",
+    title: "Connections",
+    items: [
+      {
+        to: "/settings/credentials",
+        label: "Keys & logins",
+        gloss: "What your agents sign in with. Kept encrypted.",
+        icon: house(KeyIcon),
+        keywords: "credentials secret token api key password openrouter tavily web search",
+        scope: "space",
+      },
+      {
+        to: "/settings/workspaces",
+        label: "Folders",
+        gloss: "Folders and code projects your agents may work in",
+        icon: house(FoldersIcon),
+        keywords: "workspace repo repository git folder",
+        scope: "space",
+      },
+      {
+        to: "/plugins",
+        label: "Plugins",
+        gloss: "Extra abilities, and ready-made agents, skills and routines",
+        icon: house(PuzzlePieceIcon),
+        // The programs agents think with (harnesses) are plugins too: the AI connection page's
+        // words find them here.
+        keywords:
+          "plugin harness channel slack extension add-ons market marketplace store install catalog ready-made programs program claude code codex cursor antigravity pi sign in login ai connection",
+        scope: "space",
+      },
+    ],
+  },
+  {
+    title: "System",
     items: [
       {
         to: "/settings/budgets",
@@ -116,38 +149,6 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         gloss: "Which agents may hand work to which",
         icon: house(TreeStructureIcon),
         keywords: "team hierarchy delegate delegation org chart",
-        scope: "space",
-      },
-    ],
-  },
-  {
-    title: "Connections",
-    items: [
-      {
-        to: "/settings/credentials",
-        label: "Keys & logins",
-        gloss: "What your agents sign in with. Kept encrypted.",
-        icon: house(KeyIcon),
-        keywords: "credentials secret token api key password openrouter tavily web search",
-        scope: "space",
-      },
-      {
-        to: "/settings/workspaces",
-        label: "Folders",
-        gloss: "Folders and code projects your agents may work in",
-        icon: house(FoldersIcon),
-        keywords: "workspace repo repository git folder",
-        scope: "space",
-      },
-      {
-        to: "/plugins",
-        label: "Plugins",
-        gloss: "Extra abilities, and ready-made agents, skills and routines",
-        icon: house(PuzzlePieceIcon),
-        // The programs agents think with (harnesses) are plugins too: the AI connection page's
-        // words find them here.
-        keywords:
-          "plugin harness channel slack extension add-ons market marketplace store install catalog ready-made programs program claude code codex cursor antigravity pi sign in login ai connection",
         scope: "space",
       },
     ],

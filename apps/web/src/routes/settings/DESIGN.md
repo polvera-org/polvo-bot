@@ -43,7 +43,7 @@ sections instead of the agents, a split of list and page like a desktop app's se
 
 | Route | First thing seen | Primary action | Tucked away |
 | --- | --- | --- | --- |
-| `/settings` | "Your account" on top, the current space only when there is more than one, then four calm groups: Basics, Your team, Connections, More | none (it is a menu) | nothing; "Plugins" says "Not connected" in words when no program is ready |
+| `/settings` | "Your account" on top, the current space only when there is more than one, then four calm groups: Connections, System, Your team, More | none (it is a menu) | nothing; "Plugins" says "Not connected" in words when no program is ready |
 | `/settings/ai` | gone: an old link lands on Plugins, whose Harnesses part lists the programs (see `../plugins/DESIGN.md`) | | |
 | `/settings/account` ("Your account") | who is signed in | none; Change password and Sign out are quiet rows | "Delete account" last, in flame (the same dialog as before); Change password opens a small sheet (current password, new one with setup's "8 characters or more." hint); a wrong current password is said under its field, success is a toast that says other devices were signed out |
 | `/settings/general` | Appearance: three big choices that preview at once | none (theme applies instantly); "Save" only for the space name and time zone | demo reset on the mock only |

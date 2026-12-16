@@ -350,9 +350,9 @@ describe("shell: Settings leads to everything tucked away", () => {
       for (const d of group.items) expect(within(region).getByText(d.gloss)).toBeInTheDocument();
     }
     expect(SETTINGS_GROUPS.map((g) => g.title)).toEqual([
-      "Basics",
-      "Your team",
       "Connections",
+      "System",
+      "Your team",
       "More",
     ]);
     // The owner on top, and (the demo has three spaces) the current space under them.

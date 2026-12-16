@@ -12,8 +12,8 @@ import { money, monthName } from "./shared";
 
 /**
  * Route `/settings`: one calm list that leads to everything that is not a conversation. It holds
- * no setting itself. The owner comes first, like the top of a messenger's settings; then the four
- * things everyone sets, the team, what Polvo is connected to, and the rest. Every row says in one
+ * no setting itself. The owner comes first, like the top of a messenger's settings; then what
+ * Polvo is connected to, the system's own settings, the team, and the rest. Every row says in one
  * line what it is for, so nobody opens it to find out. The one place it says something is wrong:
  * "Plugins", while no program (harness) is ready. On tablet and desktop the same rows are also in the
  * settings sidebar beside every section (`SettingsSidebar`); this page stays the overview with
