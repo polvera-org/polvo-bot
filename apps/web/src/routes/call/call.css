@@ -113,13 +113,135 @@
   }
 }
 /* A card open on a narrow call area: the card on screen gives way before the approval does, down
-   to its title row (3.5rem); what does not fit there is cut, not drawn over the notes. */
+   to its title row (--call-deck-floor); what does not fit there is cut, not drawn over the notes.
+   The notes are never capped: the grid gives them their whole content after the rows' floors, so
+   the floors are what a short screen lowers. */
 @container call (width < 56rem) {
   .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
-    grid-template-rows: auto minmax(3.5rem, 3fr) auto minmax(var(--call-lines), 2fr);
+    --call-lines: 7.25rem;
+    --call-deck-floor: 3.5rem;
+    gap: var(--polvo-space-2);
+    grid-template-rows: auto minmax(var(--call-deck-floor), 2fr) auto minmax(var(--call-lines), 1fr);
   }
   .call-screen__live[data-panel="open"][data-approval="waiting"] .call-screen__deck {
     overflow: clip;
+  }
+  /* The approval is compact here: its words, the summary, and the buttons always whole; the
+     facts (To, Subject) and the deadline wait behind "Details", closed until pressed. The body
+     keeps room for the summary even when the card is held to the height it has. */
+  .call-screen__live[data-approval="waiting"] .call-approval-toggle {
+    display: inline-flex;
+    align-self: flex-start;
+    margin-top: calc(-1 * var(--polvo-space-1));
+    /* It keeps its height when the card is held short; the body gives up the room. 28 px, not the
+       44 px of a touch target: the approval's own buttons are the targets that must be 44. */
+    flex-shrink: 0;
+    min-height: 1.75rem;
+  }
+  .call-screen__live[data-approval="waiting"]
+    .call-notes__waiting:has(.call-approval-toggle[aria-expanded="false"])
+    :is(.chat-facts, .chat-card__note) {
+    display: none;
+  }
+  .call-screen__live[data-approval="waiting"] .call-notes__waiting .chat-card__body--scroll {
+    min-height: 4.5rem;
+  }
+  /* Tighter, so the three buttons share one line on a 360 px phone; and a card that is never held
+     below its words and buttons (the notes scroll instead of the buttons drawing over the summary). */
+  .call-screen__live[data-approval="waiting"] .call-notes__waiting > .chat-card--consent {
+    padding: var(--polvo-space-3);
+    min-height: 12rem;
+  }
+  .call-screen__live[data-approval="waiting"] .call-notes__waiting .chat-card__actions {
+    gap: var(--polvo-space-1);
+  }
+  .call-screen__live[data-approval="waiting"]
+    .call-notes__waiting
+    .chat-card__actions
+    > .polvo-button:last-child {
+    padding-inline: var(--polvo-space-2);
+  }
+}
+/* A short call area (a small phone, about 700 px tall and under): the card in front gives way to
+   its tab row first. The transcript keeps four lines (--call-lines) whatever else gives. */
+@container call (width < 56rem) and (height < 44rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    --call-deck-floor: 2.75rem;
+  }
+  /* The work at hand waits too: the approval and the conversation come first. */
+  .call-screen__live[data-approval="waiting"] .call-rows {
+    display: none;
+  }
+}
+
+/* The approval's body scrolls when the card is held to a height: while there is more below, its
+   bottom edge fades into a hairline shadow (the usual scrolling-shadow, no script), so a long
+   summary or open facts never look complete when they are cut. */
+.call-notes__waiting .chat-card__body--scroll {
+  background:
+    linear-gradient(var(--polvo-surface) 30%, transparent) center top / 100% 1.5rem no-repeat local,
+    linear-gradient(transparent, var(--polvo-surface) 70%) center bottom / 100% 1.5rem no-repeat
+      local,
+    radial-gradient(
+        farthest-side at 50% 100%,
+        color-mix(in srgb, var(--polvo-text) 28%, transparent),
+        transparent
+      )
+      center bottom / 100% 0.5rem no-repeat scroll;
+}
+
+/* Behind the approval, the rest of the notes (the hand-offs at work, the approvals still waiting)
+   are capped and scroll inside themselves: they never take the approval's room. */
+.call-screen__live[data-approval="waiting"] .call-rows {
+  max-height: 2.5rem;
+  overflow-y: auto;
+}
+.call-screen__live[data-approval="waiting"] .call-more__list {
+  max-height: 2.25rem;
+  overflow-y: auto;
+}
+
+/* A card open on a wide call area: the approval waits under the card in the main column, not in
+   the side column, which keeps the agent and the whole height of the transcript. */
+@container call (width >= 56rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "panel stage"
+      "panel transcript"
+      "notes transcript";
+  }
+}
+/* A call area under 32rem tall (a phone on its side): the card in front gives way to its tab row
+   (gone while the approval waits) and the agent with its status word, so the approval, its summary,
+   Details and its buttons get the height. The transcript gives way too; "N more need your OK" stays as a
+   line. */
+@container call (height < 32rem) {
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-layout {
+    --call-character: 0px;
+    --call-lines: 0px;
+    --call-deck-floor: 0px;
+    gap: var(--polvo-space-1);
+  }
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-stage {
+    display: none;
+  }
+  /* The card in front and the work at the back wait: with the chrome around it, there is room
+     for the approval, the line that says how many more wait, and no more. */
+  .call-screen__live[data-panel="open"][data-approval="waiting"] .call-screen__deck,
+  .call-screen__live[data-approval="waiting"] .call-rows,
+  .call-screen__live[data-approval="waiting"] .call-more__list {
+    display: none;
+  }
+  /* The card is held to the height there is: its title, its summary and its buttons; the facts
+     stay behind Details (open when the summary lacks them). */
+  .call-screen__live[data-approval="waiting"] .call-notes__waiting > .chat-card--consent {
+    min-height: 0;
+    padding-block: var(--polvo-space-2);
+    gap: var(--polvo-space-1);
+  }
+  .call-screen__live[data-approval="waiting"] .call-notes__waiting .chat-card__body--scroll {
+    min-height: 0;
   }
 }
 

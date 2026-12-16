@@ -27,6 +27,7 @@ import {
   stopMockCallTask,
 } from "../src/mock/domains/calls";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { APPROVALS, type ApprovalRow } from "../src/mock/player";
 import { CallCharacter } from "../src/routes/call/CallCharacter";
 import {
   characterStateOf,
@@ -735,6 +736,108 @@ describe("the hand-offs' run feeds", () => {
 
 describe("an approval waiting on the call screen", () => {
   const live = () => screen.getByTestId("call-live");
+
+  /** A waiting approval whose summary and facts are as given, asked as the call's script asks one. */
+  const askWith = async (
+    voice: ReturnType<typeof fakeVoice>,
+    app: Awaited<ReturnType<typeof openCall>>,
+    words: { summary: string; details: { label: string; value: string }[] },
+  ) => {
+    let id = "";
+    act(() => {
+      id = askMockCallApproval(voice.start!.callId)!;
+      app.server.db.table<ApprovalRow>(APPROVALS).update(id, words);
+    });
+    await screen.findByTestId("approval-card");
+    return id;
+  };
+  const toggle = () =>
+    within(screen.getByTestId("call-approval")).getByRole("button", { name: "Details" });
+
+  it("Details starts closed when the summary carries every fact, and pressing it toggles aria-expanded (call.css hides the facts and the deadline on a narrow screen while it is closed)", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Send the reminder to billing@example.com.",
+      details: [{ label: "To", value: "billing@example.com" }],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    const facts = document.getElementById(toggle().getAttribute("aria-controls")!);
+    expect(facts).toHaveClass("chat-facts");
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    // Allow, Not now and Always allow are in the card whatever the toggle says.
+    const card = screen.getByTestId("approval-card");
+    for (const name of ["Allow", "Not now", "Always allow"])
+      expect(within(card).getByRole("button", { name })).toBeVisible();
+  });
+
+  it("Details starts open when a fact is not in the summary: a tool's Input, a command cut short, the Why", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Researcher wants to use shell.",
+      details: [{ label: "Input", value: "rm -rf build" }],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByTestId("approval-card")).getByText("rm -rf build")).toBeInTheDocument();
+  });
+
+  it("Details starts open for a Why even when its words are inside the command the summary shows", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Researcher wants to run: pnpm build",
+      details: [
+        { label: "Command", value: "pnpm build" },
+        { label: "Why", value: "build" },
+      ],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByTestId("approval-card")).getByText("build")).toBeInTheDocument();
+  });
+
+  it("Details starts open when a fact is only part of a longer word or command in the summary", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Researcher wants to run: pnpm build --prod",
+      details: [{ label: "Path", value: "pnpm build --pro" }],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("Details is each approval's own: showing another one starts from that one's default", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    const first = await askWith(voice, app, {
+      summary: "Send the reminder to billing@example.com.",
+      details: [{ label: "To", value: "billing@example.com" }],
+    });
+    act(() => {
+      const second = askMockCallApproval(voice.start!.callId)!;
+      app.server.db.table<ApprovalRow>(APPROVALS).update(second, {
+        summary: "Run ls in the project folder.",
+        details: [{ label: "Folder", value: "project folder" }],
+      });
+      emitCall(voice.start!.callId, { type: "approval", id: second, title: "Use shell", waiting: true });
+    });
+    const more = await screen.findByRole("group", { name: "1 more needs your OK" });
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    await user().click(within(more).getByRole("button", { name: "Use shell" }));
+    await waitFor(() => expect(screen.getByTestId("call-approval").dataset.id).not.toBe(first));
+    // The second one's summary carries its fact: closed, not carried over from the first (open).
+    await waitFor(() => expect(toggle()).toHaveAttribute("aria-expanded", "false"));
+    expect(toggle().getAttribute("aria-controls")).not.toContain(first);
+  });
 
   it("while it waits the call area says so, and the card's details scroll inside it while its heading and buttons stay out of the scroll", async () => {
     const voice = fakeVoice();

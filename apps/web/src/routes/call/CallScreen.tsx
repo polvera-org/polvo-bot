@@ -97,6 +97,31 @@ function AtWork({
   );
 }
 
+/** Facts that explain or add to the action: the summary never says them for it. */
+const ALWAYS_BEHIND = new Set(["why", "input", "change"]);
+const squash = (text: string) => text.trim().replace(/\s+/g, " ");
+const WORD = /[\p{L}\p{N}_]/u;
+
+/**
+ * Whether the summary already says a fact, so the owner loses nothing with it closed: only when the
+ * fact's whole value (whitespace aside) is in the summary and stands alone there, not as part of a
+ * longer word or fact (a Why of "build" is not carried by "pnpm build"). A Why, an Input or a
+ * Change is never carried: it is what the action is for or what it is given.
+ */
+export function summaryCarries(summary: string, fact: { label: string; value: string }): boolean {
+  if (ALWAYS_BEHIND.has(fact.label.trim().toLowerCase())) return false;
+  const value = squash(fact.value);
+  if (!value) return true;
+  const text = squash(summary);
+  for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+    const before = text[at - 1];
+    const after = text[at + value.length];
+    if ((before === undefined || !WORD.test(before)) && (after === undefined || !WORD.test(after)))
+      return true;
+  }
+  return false;
+}
+
 /**
  * One approval that work from the call waits on: the app's own approval card, read by its id and
  * answered through the approval routes. Once the server says it is settled, it is read again so
@@ -118,7 +143,39 @@ function Approval({
     if (!approval.waiting) void refetch();
   }, [approval.waiting, refetch]);
   // "Always allow" names the agent that asks (`approval.agent`), else the one on the call.
-  if (q.data) return <ApprovalCard approval={q.data} agentName={approval.agent ?? agentName} fit={fit} />;
+  // The facts open by themselves when the summary does not carry them all (a tool's Input, a
+  // command cut in the summary, the Why): the owner never answers on words that lack what is asked.
+  // The state is this approval's own (the notes key each one by its id).
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  if (q.data) {
+    const lacking = q.data.details.some((d) => !summaryCarries(q.data.summary, d));
+    const open = pressed ?? lacking;
+    const factsId = `call-approval-facts-${approval.id}`;
+    return (
+      <>
+        <ApprovalCard
+          approval={q.data}
+          agentName={approval.agent ?? agentName}
+          fit={fit}
+          factsId={factsId}
+        />
+        {fit && q.data.status === "pending" ? (
+          // On a narrow call area (call.css) the facts and the deadline wait behind this button, so
+          // the words, the buttons and the conversation all fit; elsewhere it is not shown.
+          <Button
+            variant="ghost"
+            size="sm"
+            className="call-approval-toggle"
+            aria-expanded={open}
+            aria-controls={q.data.details.length ? factsId : undefined}
+            onClick={() => setPressed(!open)}
+          >
+            Details
+          </Button>
+        ) : null}
+      </>
+    );
+  }
   if (q.isError)
     return (
       <p className="call-note" data-testid="call-approval-missing">
