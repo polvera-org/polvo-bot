@@ -100,7 +100,14 @@ function AtWork({
 /** Facts that explain or add to the action: the summary never says them for it. */
 const ALWAYS_BEHIND = new Set(["why", "input", "change"]);
 const squash = (text: string) => text.trim().replace(/\s+/g, " ");
-const WORD = /[\p{L}\p{N}_]/u;
+const WORD = /[\p{L}\p{N}_/~-]/u;
+/**
+ * A path or an address goes on over `.` and `:` when a word character follows (`/tmp/x.txt`);
+ * at the end of a sentence they do not.
+ */
+const continues = (text: string, at: number) =>
+  at < text.length &&
+  (WORD.test(text[at]!) || (/[.:]/.test(text[at]!) && WORD.test(text[at + 1] ?? "")));
 
 /**
  * Whether the summary already says a fact, so the owner loses nothing with it closed: only when the
@@ -115,9 +122,8 @@ export function summaryCarries(summary: string, fact: { label: string; value: st
   const text = squash(summary);
   for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
     const before = text[at - 1];
-    const after = text[at + value.length];
-    if ((before === undefined || !WORD.test(before)) && (after === undefined || !WORD.test(after)))
-      return true;
+    const startsHere = before === undefined || !(WORD.test(before) || /[.:]/.test(before));
+    if (startsHere && !continues(text, at + value.length)) return true;
   }
   return false;
 }

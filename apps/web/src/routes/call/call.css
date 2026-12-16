@@ -233,15 +233,24 @@
   .call-screen__live[data-approval="waiting"] .call-more__list {
     display: none;
   }
-  /* The card is held to the height there is: its title, its summary and its buttons; the facts
-     stay behind Details (open when the summary lacks them). */
+  /* The approval is never held below its title, two lines of its summary and its buttons: the
+     notes scroll instead (Details and "N more need your OK" give way, the approval does not). */
+  .call-screen__live[data-approval="waiting"] .call-notes {
+    overflow-y: auto;
+  }
+  .call-screen__live[data-approval="waiting"] .call-notes__waiting {
+    min-height: 12rem;
+  }
   .call-screen__live[data-approval="waiting"] .call-notes__waiting > .chat-card--consent {
-    min-height: 0;
+    flex: 0 1 auto;
+    /* Title, two lines of summary (3.5rem) and the buttons: the card is held to what there is, but
+       never below this. */
+    min-height: 9.5rem;
     padding-block: var(--polvo-space-2);
     gap: var(--polvo-space-1);
   }
   .call-screen__live[data-approval="waiting"] .call-notes__waiting .chat-card__body--scroll {
-    min-height: 0;
+    min-height: 3.5rem;
   }
 }
 

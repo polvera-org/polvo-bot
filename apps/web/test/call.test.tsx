@@ -813,6 +813,28 @@ describe("an approval waiting on the call screen", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("Details starts open when a path fact is only the start of a longer path in the summary, closed when the summary ends its sentence on it", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Researcher wants to run: rm /tmp/x",
+      details: [{ label: "Path", value: "/tmp" }],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("Details stays closed when the summary says the path whole and ends its sentence on it", async () => {
+    const voice = fakeVoice();
+    const app = await openCall(voice);
+    await connect(voice);
+    await askWith(voice, app, {
+      summary: "Researcher wants to delete /tmp/x.",
+      details: [{ label: "Path", value: "/tmp/x" }],
+    });
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("Details is each approval's own: showing another one starts from that one's default", async () => {
     const voice = fakeVoice();
     const app = await openCall(voice);

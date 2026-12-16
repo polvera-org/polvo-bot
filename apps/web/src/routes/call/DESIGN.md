@@ -59,7 +59,9 @@ container query), not the window's, since the shell's side list takes part of th
   itself; under 44rem tall the work at hand waits too. On a phone on its side (under 32rem tall)
   the card in front, the agent and its status word, the work at hand, the list of the others and
   the transcript step aside: the approval, its summary, Details (still there, open when the summary
-  lacks a fact) and its buttons get the height, with one line, "N more need your OK". On a wide call area with a card open (desktop, unchanged: no
+  lacks a fact) and its buttons get the height. The approval keeps its title, two lines of its summary
+  (3.5rem) and its buttons whole; the notes scroll for the rest (Details, "N more need your OK"), and
+  open facts are reached by scrolling inside the card. On a wide call area with a card open (desktop, unchanged: no
   _Details_ button), the approval sits under the card in the main column and the side column keeps
   the agent and the whole height of the transcript. Several waiting: the oldest is shown
   whole, the others one line each under "2 more need your OK"; pressing one shows it whole instead.

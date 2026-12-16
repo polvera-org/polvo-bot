@@ -127,6 +127,21 @@ describe("the call screen with an approval waiting (#89)", () => {
     expect(hidden.join(" ")).not.toMatch(/call-approval-toggle|chat-facts|chat-card__note/);
   });
 
+  it("on a phone on its side, the approval body keeps two lines of its summary and the notes scroll instead", () => {
+    const body = all.find(
+      (r) => hasQuery(r, "height < 32rem") && r.selector.endsWith(".chat-card__body--scroll"),
+    );
+    expect(body?.body).toMatch(/min-height:\s*3\.5rem/);
+    const notes = all.find(
+      (r) => hasQuery(r, "height < 32rem") && r.selector.endsWith(".call-notes"),
+    );
+    expect(notes?.body).toMatch(/overflow-y:\s*auto/);
+    const card = all.find(
+      (r) => hasQuery(r, "height < 32rem") && r.selector.endsWith("> .chat-card--consent"),
+    );
+    expect(card?.body).toMatch(/min-height:\s*9\.5rem/);
+  });
+
   it("a scrolling approval body shows there is more below (a shadow that follows the scroll)", () => {
     const body = all.find((r) => r.selector === ".call-notes__waiting .chat-card__body--scroll");
     expect(body?.body).toMatch(/local/);
