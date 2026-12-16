@@ -1,4 +1,10 @@
-import { skillDraftInput, skillInputSchema, skillPatchSchema, utf8Bytes } from "@polvo/shared";
+import {
+  skillDraftInput,
+  skillDuplicateInput,
+  skillInputSchema,
+  skillPatchSchema,
+  utf8Bytes,
+} from "@polvo/shared";
 import type { SkillFileInput } from "@polvo/shared";
 
 import { OWNER } from "../fixtures";
@@ -82,6 +88,36 @@ export const routes = [
           files: fileInfo(v.files),
           id: ctx.uuid(),
           spaceId: ctx.space(),
+          isBundled: false,
+          bundledVersion: null,
+          createdByKind: "user",
+          createdById: OWNER.id,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    },
+    201,
+  ),
+
+  // As the API: a copy of the page and its support files (paths and sizes here), the owner's own.
+  route(
+    "POST",
+    "/skills/:id/duplicate",
+    (ctx) => {
+      const from = getInSpace<SkillRow>(ctx, T.skills, ctx.params.id ?? "", "Skill");
+      const { name } = parse(skillDuplicateInput, ctx.body);
+      if (inSpace<SkillRow>(ctx, T.skills).some((s) => s.name === name))
+        throw conflict(`A skill called "${name}" already exists`);
+      const now = ctx.now();
+      return strip(
+        ctx.db.table<SkillRow>(T.skills).insert({
+          id: ctx.uuid(),
+          spaceId: ctx.space(),
+          name,
+          description: from.description,
+          body: from.body,
+          files: from.files.map((f) => ({ ...f })),
           isBundled: false,
           bundledVersion: null,
           createdByKind: "user",

@@ -230,6 +230,7 @@ GET    /agents                       POST /agents
 GET    /agents/:id                   PATCH /agents/:id         DELETE /agents/:id
 GET    /skills                       POST /skills
 GET    /skills/:id                   PATCH /skills/:id         DELETE /skills/:id
+POST   /skills/:id/duplicate
 GET    /team/edges                   POST /team/edges          DELETE /team/edges/:id
 
 GET    /automations                  POST /automations

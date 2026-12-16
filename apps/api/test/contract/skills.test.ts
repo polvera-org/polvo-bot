@@ -2,6 +2,7 @@
 // driven by the web app's own client (`apps/web/src/api/skills.ts` and, for giving a skill to an
 // agent, `agents.ts`), every answer parsed with the shared schemas. The journey reads what the
 // engine asked the harness for (`fake.runs`) and renders it the way `plugin-claude` writes it.
+import { getSkill, schemaNameForSpace, updateSkill } from "@polvo/db";
 import { skillDirName, skillMarkdown } from "@polvo/plugin-claude";
 import { agentSchema, marketEntrySchema, skillDraftResult, skillSchema } from "@polvo/shared";
 import type { AgentCreateInput, AgentPatch, SkillCreateInput, SkillPatch } from "@polvo/shared";
@@ -20,6 +21,7 @@ interface SkillsClient {
   getSkill(id: string): Promise<unknown>;
   createSkill(body: SkillCreateInput): Promise<unknown>;
   updateSkill(id: string, body: SkillPatch): Promise<unknown>;
+  duplicateSkill(id: string, body: { name: string }): Promise<unknown>;
   deleteSkill(id: string): Promise<void>;
   draftSkill(body: unknown): Promise<unknown>;
 }
@@ -202,6 +204,46 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
       expect(issues(err).join("\n")).toContain('"b.md"');
       await web.deleteSkill(big.id);
     });
+
+    describe("duplicateSkill (#704)", () => {
+      const space = () => ({ id: m.spaceId, schemaName: schemaNameForSpace(m.spaceId) });
+      const filesOf = async (id: string) => (await getSkill(space(), id))?.files;
+
+      it("copies the page and every support file, content included, as the owner's own skill", async () => {
+        const files = [...refs, { path: "assets/logo.svg", content: "<svg/>" }];
+        const from = skill(await web.createSkill({ name: "to-copy", description: "Copy me.", body: "# Copy me\n\nRun scripts/count.py.\n", files }));
+        const copy = skill(await web.duplicateSkill(from.id, { name: "to-copy-copy" }));
+        expect(copy).toMatchObject({ name: "to-copy-copy", description: "Copy me.", body: from.body, files: from.files, isBundled: false, bundledVersion: null });
+        expect(copy.id).not.toBe(from.id);
+        expect(copy.files.map((f) => f.path)).toEqual(["assets/logo.svg", "references/style.md", "scripts/count.py"]);
+        expect(await filesOf(copy.id)).toEqual(await filesOf(from.id));
+        // The copy stands alone: changing its files leaves the original's.
+        await web.updateSkill(copy.id, { files: [] });
+        expect(skill(await web.getSkill(from.id)).files).toEqual(from.files);
+        await web.deleteSkill(copy.id);
+        await web.deleteSkill(from.id);
+      });
+
+      it("refuses a taken name (409), a bad name (400) and a missing skill (404)", async () => {
+        const from = skill(await web.createSkill({ name: "copy-refusals", description: "x", files: refs }));
+        expect((await refusal(web.duplicateSkill(from.id, { name: "copy-refusals" }))).status).toBe(409);
+        expect((await refusal(web.duplicateSkill(from.id, { name: "Not A Name" }))).status).toBe(400);
+        expect((await refusal(web.duplicateSkill("00000000-0000-4000-8000-000000000999", { name: "gone-copy" }))).status).toBe(404);
+        expect(z.array(skillSchema).parse(await web.listSkills()).map((s) => s.name)).not.toContain("gone-copy");
+        await web.deleteSkill(from.id);
+      });
+
+      it("checks the copied files' paths as a new skill's: a stored file outside the folder is refused, nothing made", async () => {
+        const from = skill(await web.createSkill({ name: "copy-unsafe", description: "x", files: refs }));
+        // A row written before the path rules (or by hand): the copy does not carry it on.
+        await updateSkill(space(), from.id, { files: [{ path: "../escape.sh", content: "x" }] });
+        const err = await refusal(web.duplicateSkill(from.id, { name: "copy-unsafe-copy" }));
+        expect(err.status).toBe(400);
+        expect(issues(err).join("\n")).toContain('"../escape.sh"');
+        expect(z.array(skillSchema).parse(await web.listSkills()).map((s) => s.name)).not.toContain("copy-unsafe-copy");
+        await web.deleteSkill(from.id);
+      });
+    });
   });
 
   it("draftSkill: 503 not_configured without a key", async () => {
@@ -287,6 +329,14 @@ describe.skipIf(!reachable)("skills contract (web client against the composed se
     expect(edited.files.map((f) => f.path)).toContain("references/mine.md");
     expect(edited.editedSinceInstall).toBe(true);
     expect(z.array(marketEntrySchema).parse(await market.listMarket()).find((e) => e.id === entry.id)?.edited).toBe(true);
+  });
+
+  it("marketplace skills: a copy carries the support files and is the owner's own (#704)", async () => {
+    const mine = z.array(skillSchema).parse(await web.listSkills()).find((s) => s.isBundled && s.files.length > 0);
+    expect(mine, "a Market skill with support files is installed").toBeDefined();
+    const copy = skill(await web.duplicateSkill(mine!.id, { name: `${mine!.name}-copy` }));
+    expect(copy).toMatchObject({ files: mine!.files, isBundled: false, bundledVersion: null, editedSinceInstall: false });
+    await web.deleteSkill(copy.id);
   });
 
   it("deleteSkill: gone, and taken off the agents that had it", async () => {
