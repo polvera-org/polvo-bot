@@ -33,6 +33,7 @@
 @import "./components/FilePicker/FilePicker.css";
 @import "./components/Menu/Menu.css";
 @import "./components/ContextMenu/ContextMenu.css";
+@import "./components/PaneGlyph/PaneGlyph.css";
 @import "./components/Banner/Banner.css";
 @import "./components/Stat/Stat.css";
 @import "./components/Money/Money.css";

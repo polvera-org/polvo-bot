@@ -1,0 +1,9 @@
+@layer polvo.components {
+  /* Colour is the parent's `color` (currentColor); the active panes are solid, the rest dimmed
+     by the rect's own opacity, so it reads in light and dark without a token of its own. */
+  .polvo-pane-glyph {
+    display: block;
+    flex: none;
+    color: inherit;
+  }
+}

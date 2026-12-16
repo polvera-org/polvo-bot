@@ -200,4 +200,52 @@
       min-width: 160px;
     }
   }
+
+  /* the pane count of a group: a small hairline chip after the label */
+  .polvo-window-tab__count {
+    flex: none;
+    padding: 0 var(--polvo-space-1);
+    font-family: var(--polvo-font-mono);
+    font-size: var(--polvo-text-xs);
+    font-variant-numeric: var(--polvo-numeric);
+    line-height: calc(var(--polvo-text-xs) * 1.4);
+    color: var(--polvo-text-muted);
+    border: 1px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-sm);
+  }
+
+  /* a group's tab is roomier: its glyph and chip come before the name has any */
+  .polvo-window-tab:has(.polvo-window-tab__count),
+  .polvo-window-tab[data-editing] {
+    flex-basis: 250px;
+    min-width: 168px;
+    max-width: 280px;
+  }
+
+  /* rename in place: the button keeps only its media and the input takes the label's room, on
+     the field look of the kit; the cross keeps its spot at the end */
+  .polvo-window-tab[data-editing] .polvo-window-tab__tab,
+  .polvo-window-tab[data-editing][data-closable] .polvo-window-tab__tab,
+  .polvo-window-tab[data-editing][data-closable][data-selected] .polvo-window-tab__tab {
+    flex: none;
+    padding-right: 0;
+  }
+  .polvo-window-tab__rename {
+    flex: 1 1 0;
+    box-sizing: border-box;
+    min-width: 0;
+    height: var(--polvo-control-h-sm);
+    margin: 0 calc(24px + var(--polvo-space-2) * 2) 0 var(--polvo-space-2);
+    padding: 0 var(--polvo-space-2);
+    font: inherit;
+    font-weight: var(--polvo-weight-semibold);
+    color: var(--polvo-text);
+    background: var(--polvo-surface);
+    border: 1px solid var(--polvo-border-strong);
+    border-radius: var(--polvo-radius-sm);
+  }
+  .polvo-window-tab__rename:focus-visible {
+    outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+    outline-offset: -1px;
+  }
 }

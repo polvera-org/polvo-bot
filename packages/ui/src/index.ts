@@ -196,6 +196,11 @@ export {
   type ContextMenuPoint,
   type ContextMenuProps,
 } from "./components/ContextMenu/index.js";
+export {
+  PaneGlyph,
+  type PaneGlyphProps,
+  type PaneGlyphRect,
+} from "./components/PaneGlyph/index.js";
 export { Banner, type BannerProps, type BannerTone } from "./components/Banner/index.js";
 export { Stat, type StatProps, type StatTone } from "./components/Stat/index.js";
 export {
