@@ -12,6 +12,7 @@ import type { ThreadDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { attachmentsDirOf } from "../src/attachments/index.js";
+import { PREVIEW_CSP } from "../src/http/preview-headers.js";
 import { multipartFile } from "./support/multipart.js";
 import { ORIGIN, SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
@@ -153,6 +154,32 @@ describe.skipIf(!reachable)("chat uploads", () => {
     const img = await w.app.inject({ method: "GET", url: att.url, headers: { cookie } });
     expect(img.headers["content-type"]).toBe("image/png");
     expect(img.rawPayload.equals(PNG)).toBe(true);
+  });
+
+  it("previews an uploaded page and PDF like any file in Files (#716): a sandboxed redacted page, a PDF inline", async () => {
+    const thread = await agentThread();
+    const key = `sk-ant-api03-${"x".repeat(40)}`;
+    const source = Buffer.from(`<p>Notes</p><p>${key}</p>`);
+    const pdfBytes = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.from([0xe2, 0xe3, 0xcf, 0xd3, 0x00, 0x0a])]);
+    const html = attachmentSchema.parse((await upload(thread.id, "notes.html", source)).json());
+    const pdf = attachmentSchema.parse((await upload(thread.id, "doc.pdf", pdfBytes)).json());
+    expect(pdf).toMatchObject({ mediaType: "application/pdf" });
+
+    const page = await w.app.inject({ method: "GET", url: html.url, headers: { cookie } });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["content-security-policy"]).toBe(PREVIEW_CSP.html);
+    expect(page.headers["content-disposition"]).toBeUndefined();
+    expect(page.rawPayload.toString()).toContain("<p>Notes</p>");
+    expect(page.rawPayload.toString()).not.toContain(key);
+    // Its download is the original bytes, as uploaded.
+    const raw = await w.app.inject({ method: "GET", url: `${html.url}${html.url.includes("?") ? "&" : "?"}download=1`, headers: { cookie } });
+    expect(raw.headers["content-security-policy"]).toBe(PREVIEW_CSP.download);
+    expect(raw.rawPayload.equals(source)).toBe(true);
+
+    const doc = await w.app.inject({ method: "GET", url: pdf.url, headers: { cookie } });
+    expect(doc.headers["content-security-policy"]).toBe(PREVIEW_CSP.pdf);
+    expect(doc.headers["content-disposition"]).toBe(`inline; filename*=UTF-8''doc.pdf`);
+    expect(doc.rawPayload.equals(pdfBytes)).toBe(true);
   });
 
   it("places the agent's copy again when the chat's folder lost it", async () => {
