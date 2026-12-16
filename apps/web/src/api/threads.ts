@@ -1,5 +1,4 @@
 import {
-  ATTACHMENT_MEDIA_TYPES,
   MAX_ATTACHMENT_BYTES,
   type AgentThreadsPage,
   type AttachmentDto,
@@ -27,6 +26,7 @@ import { useCallback, useEffect } from "react";
 import { useActiveSpaceId } from "../state/activeSpace";
 import { browserTimezone } from "./chat";
 import { ApiError, request } from "./client";
+import { isMockTransport } from "./transport";
 import { useInvalidateSpace, useSpaceQuery } from "./hooks";
 import { spaceKey } from "./queryClient";
 
@@ -77,9 +77,6 @@ export const getThreadWorkspace = (id: string) =>
  */
 export const deleteThread = (id: string) => request<void>(t(id), { method: "DELETE" });
 
-const isImageType = (type: string): type is AttachmentDto["mediaType"] =>
-  (ATTACHMENT_MEDIA_TYPES as readonly string[]).includes(type);
-
 function readAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -91,23 +88,39 @@ function readAsDataUrl(file: Blob): Promise<string> {
   });
 }
 
+/** The refusal of a file over the cap, the server's own words. */
+export const TOO_LARGE_MESSAGE = "That file is larger than 50 MB.";
+
 /**
- * Upload a picture for the next message; its id goes in `attachmentIds`. The one place that knows
- * how a file travels: JSON with a data URL, which both the mock and the real API take (the real
- * one also takes multipart). The server keeps the file in the conversation's folder and serves it
- * back from `attachment.url` (with `?space=`, because an `<img>` sends no headers).
+ * Upload a file of any type for the next message; its id goes in `attachmentIds`. The one place
+ * that knows how a file travels: multipart (`FormData`) to the real API, which streams it and
+ * decides its type from the bytes; a data URL in JSON to the in-browser mock. At most 50 MB
+ * (50,000,000 bytes), checked here too so a large file is not sent only to be refused. The server
+ * keeps the file for the chat and serves it from `attachment.url` (with `?space=`, because an
+ * `<img>` sends no headers).
  */
 export async function uploadAttachment(id: string, file: File): Promise<AttachmentDto> {
-  if (!isImageType(file.type))
-    throw new ApiError(400, "invalid", "Only pictures can be attached: PNG, JPEG, WebP or GIF");
   if (file.size > MAX_ATTACHMENT_BYTES)
-    throw new ApiError(400, "invalid", "That picture is larger than 10 MB");
-  const dataUrl = await readAsDataUrl(file);
-  return request<AttachmentDto>(`${t(id)}/attachments`, {
-    method: "POST",
-    body: { name: file.name || "picture", mediaType: file.type, dataUrl },
-  });
+    throw new ApiError(400, "validation_error", TOO_LARGE_MESSAGE, {
+      reason: "too_large",
+      limit: MAX_ATTACHMENT_BYTES,
+    });
+  if (isMockTransport()) {
+    const dataUrl = await readAsDataUrl(file);
+    return request<AttachmentDto>(`${t(id)}/attachments`, {
+      method: "POST",
+      body: { name: file.name || "file", dataUrl },
+    });
+  }
+  const form = new FormData();
+  form.append("file", file, file.name || "file");
+  return request<AttachmentDto>(`${t(id)}/attachments`, { method: "POST", body: form });
 }
+
+/** Takes back an upload no message has sent yet (the composer's remove). */
+export const deleteAttachment = (id: string, attachmentId: string) =>
+  request<void>(`${t(id)}/attachments/${attachmentId}`, { method: "DELETE" });
+
 /** The owner's answer to "there is unsaved work", sent again with the call that was refused. */
 export interface WorkAnswer {
   decision: WorkDecision;

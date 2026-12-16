@@ -33,6 +33,7 @@ import {
   COMMIT_MUTATION_KEY,
   PR_MUTATION_KEY,
   cancelRun,
+  deleteAttachment,
   dictationRefusalOf,
   errorMessage,
   resetThread,
@@ -997,6 +998,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
                 onCommand={command}
                 onStop={stop}
                 upload={(file) => uploadAttachment(threadId, file)}
+                discard={(attachmentId) => deleteAttachment(threadId, attachmentId)}
                 onUploadError={(message) => toast({ title: message, variant: "danger" })}
                 voice={voice}
                 writingUp={writingUp}
