@@ -301,6 +301,12 @@ describe("AgentAvatar", () => {
     try {
       const { container } = render(<AgentAvatar seed="a" size={56} state="working" animated />);
       expect(avatar(container)).toHaveClass("polvo-agent-avatar--animated");
+      /*
+       * Every avatar draws in the silhouette style (`polvo` is a legacy id that maps to it), so the
+       * loop under test is `tick` in packages/character/src/silhouette/style.ts, not `runtime.ts`:
+       * this fails when that tick stops scheduling the next frame or stops painting.
+       */
+      expect(container.querySelector(".polvo-agent-character")).toHaveAttribute("data-style", "silhouette");
       const svg = () => container.querySelector(".polvo-agent-character svg")?.outerHTML ?? "";
       expect(svg()).not.toBe("");
       const seen = new Set<string>();
