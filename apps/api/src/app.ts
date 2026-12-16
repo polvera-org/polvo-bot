@@ -46,6 +46,7 @@ import { marketRoutes } from "./modules/market/market.routes.js";
 import { officeRoutes } from "./modules/office/office.routes.js";
 import { pluginRoutes } from "./modules/plugins/plugins.routes.js";
 import { meRoutes } from "./modules/me/me.routes.js";
+import { tabLayoutRoutes } from "./modules/me/tab-layout.routes.js";
 import { pushRoutes } from "./modules/push/push.routes.js";
 import { runMemoryRoutes } from "./modules/runs/memory.routes.js";
 import { runRoutes } from "./modules/runs/runs.routes.js";
@@ -216,6 +217,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   evalsRoutes(z, ctx);
   pushRoutes(z, ctx);
   meRoutes(z, ctx);
+  tabLayoutRoutes(z, ctx);
   dictationRoutes(z, ctx);
   callsRoutes(z, ctx);
   staticFolderRoutes(z, ctx);
