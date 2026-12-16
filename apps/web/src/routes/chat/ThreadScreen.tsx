@@ -63,6 +63,7 @@ import {
 import { isPausedRefusal, useAgentSkills, useAgentStatus, usePauseAgent } from "../../api/agentProfile";
 import { PageScaffold } from "../../components/PageScaffold";
 import { BarContext } from "../../layout/barSlot";
+import { usePaneShown } from "../../layout/panes/paneContext";
 import { CallButton } from "../call/CallButton";
 import { useCallWriteUp, useIsOnCall } from "../../layout/LiveCall";
 import { OpenChatsButton } from "../../layout/OpenChatsMenu";
@@ -195,19 +196,56 @@ function ParentBack({ name, onClick }: { name: string; onClick: () => void }) {
 }
 
 /**
- * Route `/chat/:threadId`. Keyed by id so all live state resets when switching threads, and by
- * each `/clear` sent from here, so the cleared chat gets a new scroll: a phone's browser can keep
- * the size of the old, tall one on the same element.
+ * Route `/chat/:threadId`: the chat the address names. A child's chat links to its lead's with
+ * `?prs=open`: the pull requests are in the Changes sheet, so it opens where it was pointed to.
+ * The address is read once and then dropped, so a `/clear` (which mounts the frame afresh), a
+ * reload or a way back does not open it again.
  */
 export function ThreadScreen() {
   const { threadId = "" } = useParams();
+  const [params, setParams] = useSearchParams();
+  const openChanges = params.get("prs") === "open";
+  useEffect(() => {
+    if (!openChanges) return;
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("prs");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [openChanges, setParams]);
+  return <ChatPane threadId={threadId} openChanges={openChanges} />;
+}
+
+/**
+ * One chat, by id: what the route renders, and what a pane host renders for a chat pane. Keyed by
+ * id so all live state resets when switching threads, and by each `/clear` sent from here, so the
+ * cleared chat gets a new scroll: a phone's browser can keep the size of the old, tall one on the
+ * same element. `openChanges`: open the Changes sheet when the chat first shows.
+ */
+export function ChatPane({
+  threadId,
+  openChanges = false,
+}: {
+  threadId: string;
+  openChanges?: boolean;
+}) {
   const [cleared, setCleared] = useState({ threadId, count: 0 });
   const count = cleared.threadId === threadId ? cleared.count : 0;
   const onCleared = useCallback(
     () => setCleared((c) => ({ threadId, count: (c.threadId === threadId ? c.count : 0) + 1 })),
     [threadId],
   );
-  return <ThreadFrame key={`${threadId}:${count}`} threadId={threadId} onCleared={onCleared} />;
+  return (
+    <ThreadFrame
+      key={`${threadId}:${count}`}
+      threadId={threadId}
+      pointedToChanges={openChanges}
+      onCleared={onCleared}
+    />
+  );
 }
 
 /**
@@ -215,7 +253,15 @@ export function ThreadScreen() {
  * routine's thread is the same frame with run cards in the scroll and "Run now" where the box
  * would be.
  */
-function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () => void }) {
+function ThreadFrame({
+  threadId,
+  pointedToChanges,
+  onCleared,
+}: {
+  threadId: string;
+  pointedToChanges: boolean;
+  onCleared: () => void;
+}) {
   const { tail, history, behind, hasOlder, loadingOlder, olderFailed, loadOlder } =
     useThreadHistory(threadId);
   const agents = useAgents().data ?? [];
@@ -309,23 +355,8 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const [resetBusy, setResetBusy] = useState<ResetAnswer | null>(null);
   /** What the server said is unsaved when it refused `/new` or `/clear` (409). */
   const [unsaved, setUnsaved] = useState<UnsavedWorkDetails | null>(null);
-  // A child's chat links to its lead's with `?prs=open`: the pull requests are in the Changes
-  // sheet, so it opens where it was pointed to. The address is read once and then dropped, so a
-  // `/clear` (which mounts the frame afresh), a reload or a way back does not open it again.
-  const [params, setParams] = useSearchParams();
-  const pointedToChanges = params.get("prs") === "open";
+  // Pointed to the Changes sheet (`?prs=open`, read by the route): it opens with the frame.
   const [changesOpen, setChangesOpen] = useState(pointedToChanges);
-  useEffect(() => {
-    if (!pointedToChanges) return;
-    setParams(
-      (p) => {
-        const next = new URLSearchParams(p);
-        next.delete("prs");
-        return next;
-      },
-      { replace: true },
-    );
-  }, [pointedToChanges, setParams]);
   const [discarding, setDiscarding] = useState(false);
   // The setup panel under the message box: "/model" opens it too.
   const [setupOpen, setSetupOpen] = useState(false);
@@ -379,9 +410,10 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   // A thread is read when its end has been seen: it is open, the window is in front, and the
   // owner is at the latest message. A reply that lands while they are looking is read at once
   // (the list must not count it as new); one that lands while they are scrolled up or in another
-  // window waits until they come back to the end.
+  // window waits until they come back to the end. A pane hidden by zoom is not looked at.
   const unread = thread?.unreadCount ?? 0;
-  const inFront = usePageVisible();
+  const shown = usePaneShown();
+  const inFront = usePageVisible() && shown;
   const endSeen = thread !== undefined && inFront && !scroll.away;
   const lastRowId = ids.at(-1) ?? "";
   const read = useRef<{ row: string; stamp: string } | null>(null);

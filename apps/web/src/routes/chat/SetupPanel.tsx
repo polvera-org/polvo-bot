@@ -4,7 +4,7 @@ import { GitBranchIcon } from "@phosphor-icons/react/dist/csr/GitBranch";
 import type { ThreadSettingsInput, ThreadWorkspaceDto } from "@polvo/shared";
 import { Button, Checkbox, Icon, Input, SegmentedControl, SkeletonList, useToast } from "@polvo/ui";
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 
 import {
@@ -19,6 +19,7 @@ import {
   type Workspace,
 } from "../../api";
 import { syncSession } from "../../api/chat";
+import { usePaneActive } from "../../layout/panes/paneContext";
 import { syncWords } from "./FolderSync";
 import {
   continueWords,
@@ -335,6 +336,9 @@ export function SetupPanel({
   const applied = useMemo(() => draftOf(ws), [ws]);
   const [draft, setDraft] = useState<SetupDraft>(applied);
   const [confirming, setConfirming] = useState(false);
+  // The chat can be on the page more than once (one per pane): no fixed ids.
+  const thinksId = useId();
+  const worksId = useId();
   const { toast } = useToast();
   const invalidate = useInvalidateSpace();
   const sync = useMutation({
@@ -353,9 +357,11 @@ export function SetupPanel({
       toast({ title: errorMessage(err, "Couldn't sync. Try again."), variant: "danger" }),
   });
 
-  // Escape on the calm step goes back to the choices, before the popover or sheet hears it.
+  // Escape on the calm step goes back to the choices, before the popover or sheet hears it. Only
+  // from the active pane: the window's keys belong to it.
+  const active = usePaneActive();
   useEffect(() => {
-    if (!confirming) return;
+    if (!confirming || !active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
@@ -364,7 +370,7 @@ export function SetupPanel({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [confirming]);
+  }, [confirming, active]);
 
   const list = workspaces.data ?? [];
   const order = list.map((w) => w.id);
@@ -429,8 +435,8 @@ export function SetupPanel({
   );
   const body = (
       <div className="setup-panel__body polvo-scroll" inert={confirming}>
-        <section className="setup-panel__section" aria-labelledby="setup-thinks">
-          <h3 className="setup-panel__heading" id="setup-thinks">
+        <section className="setup-panel__section" aria-labelledby={thinksId}>
+          <h3 className="setup-panel__heading" id={thinksId}>
             Thinks with
           </h3>
           {harnesses.isPending ? (
@@ -478,8 +484,8 @@ export function SetupPanel({
             </>
           )}
         </section>
-        <section className="setup-panel__section" aria-labelledby="setup-works">
-          <h3 className="setup-panel__heading" id="setup-works">
+        <section className="setup-panel__section" aria-labelledby={worksId}>
+          <h3 className="setup-panel__heading" id={worksId}>
             Works in{" "}
             <span className="setup-panel__count">
               {draft.folders.length} of {list.length}
