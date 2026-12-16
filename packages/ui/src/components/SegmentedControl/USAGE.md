@@ -20,6 +20,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `onValueChange` | `(value: string) => void`             | -                  | fires on click and arrow keys                           |
 | `aria-label`    | `string`                              | required           | names the radio group ("Status", "View")                |
 | `iconOnly`      | `boolean`                             | `false`            | icons only; `label` becomes `aria-label` + tooltip      |
+| `wrap`          | `boolean`                             | `false`            | options wrap onto more lines instead of one track       |
 | `size`          | `"sm" \| "md"`                        | `"md"`             | 28 / 32px track (`md` is 44px under 768px)              |
 | `...rest`       | native `<div>` attributes             | -                  | `ref` forwarded                                         |
 
@@ -70,6 +71,7 @@ Tokens: `--polvo-surface-2` (track), `--polvo-raised` + `--polvo-shadow-sm` (che
 | `.polvo-segmented`                 | root (track)             |
 | `.polvo-segmented--sm/--md`        | size                     |
 | `.polvo-segmented--icon-only`      | icon-only variant        |
+| `.polvo-segmented--wrap`           | options wrap onto more lines |
 | `.polvo-segmented__option`         | each option              |
 | `.polvo-segmented__icon/__label/__count` | parts              |
 

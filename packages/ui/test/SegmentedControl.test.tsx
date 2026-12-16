@@ -40,6 +40,31 @@ describe("SegmentedControl", () => {
     expect(screen.getByRole("radio", { name: "Done 1" })).toHaveAttribute("aria-checked", "true");
   });
 
+  it("wraps its options when asked, keeping the radio group's keys", async () => {
+    const onValueChange = vi.fn();
+    render(
+      <SegmentedControl
+        aria-label="Program"
+        wrap
+        options={[
+          { value: "claude", label: "Claude Code" },
+          { value: "cursor", label: "Cursor" },
+          { value: "codex", label: "Codex" },
+        ]}
+        defaultValue="claude"
+        onValueChange={onValueChange}
+      />,
+    );
+    const group = screen.getByRole("radiogroup", { name: "Program" });
+    expect(group).toHaveClass("polvo-segmented--wrap");
+    // Every option is still there, under its own name, and the arrows move through them all.
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    screen.getByRole("radio", { name: "Claude Code" }).focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(onValueChange).toHaveBeenLastCalledWith("codex");
+    expect(screen.getByRole("radio", { name: "Codex" })).toHaveFocus();
+  });
+
   it("controlled + icon-only: label becomes the name and tooltip", async () => {
     const onValueChange = vi.fn();
     render(

@@ -16,6 +16,20 @@
     --_h: 28px;
   }
 
+  /* Many options in a narrow place: the track grows as its options wrap onto more lines, and
+     every option keeps its own pill (a segmented option is a pill, not a slice of a track). */
+  .polvo-segmented--wrap {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+    max-width: 100%;
+  }
+  .polvo-segmented--wrap .polvo-segmented__option {
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: calc(var(--_h) - 6px);
+  }
+
   .polvo-segmented__option {
     display: inline-flex;
     align-items: center;
