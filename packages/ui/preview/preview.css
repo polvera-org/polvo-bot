@@ -256,6 +256,8 @@ main {
 }
 .seeds-cell:hover {
   background: var(--polvo-surface-2);
+}
+
 /* ---- voice.html ---- */
 .voice-row {
   align-items: flex-end;
