@@ -633,6 +633,37 @@ export function activityOf(view: RunView): Activity | null {
 }
 
 /**
+ * The run has started and nothing has come back yet: no words, no work row, no question. Its
+ * foot draws that as typing dots and one thinking phrase; the first token, tool row or approval
+ * ends it (the live line then says what it does, as before).
+ */
+export const isThinking = (view: RunView): boolean =>
+  view.status === "running" && view.parts.length === 0 && view.steps.length === 0;
+
+/**
+ * What the foot says beside the dots while a run thinks: short and plain (AGENTS.md, "Look and
+ * voice": no exclamation marks, no hype). One turn keeps one phrase (`thinkingPhrase`).
+ */
+export const THINKING_PHRASES = [
+  "Working out the first step.",
+  "Reading the request.",
+  "Looking at what's here.",
+  "Planning the change.",
+  "Taking stock.",
+  "Thinking it through.",
+] as const;
+
+/**
+ * The phrase a turn shows: picked from the run's id, so it is a different one from one turn to
+ * the next, and the same on every re-render of this one (never re-picked as events arrive).
+ */
+export function thinkingPhrase(seed: string): string {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (Math.imul(h, 31) + seed.charCodeAt(i)) | 0;
+  return THINKING_PHRASES[Math.abs(h) % THINKING_PHRASES.length]!;
+}
+
+/**
  * What a run did last, for the one line a helper shows while it works: what it waits on (your OK),
  * else its newest step in the owner's words (`activityOf`'s wording), done or not. Null before its
  * first step.

@@ -5,14 +5,22 @@ import { join } from "node:path";
 
 import type { RunEvent } from "@polvo/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { UNKNOWN_AGENT } from "../src/lib/agents";
 import { TurnFoot } from "../src/routes/chat/Activity";
 import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
-import { applyRunEvent, newRunView, type RunView, type WorkStep } from "../src/routes/chat/run";
+import {
+  applyRunEvent,
+  isThinking,
+  newRunView,
+  THINKING_PHRASES,
+  thinkingPhrase,
+  type RunView,
+  type WorkStep,
+} from "../src/routes/chat/run";
 import { ToolCallRows, useOpenRows } from "../src/routes/chat/ToolCalls";
 import {
   diffFiles,
@@ -579,5 +587,106 @@ describe("the receipt at a finished turn's foot", () => {
     fireEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("work-details")).toHaveTextContent("Took 1 min · 3 rounds · about $0.42");
+  });
+});
+
+describe("the foot of a run that has said nothing yet", () => {
+  const foot = (run: RunView) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatEnvContext.Provider value={env}>
+          <TurnFoot run={run} />
+        </ChatEnvContext.Provider>
+      </QueryClientProvider>,
+    );
+  const started = () => reduce([ev(1, { type: "run.status", status: "running" }, t(0))]);
+
+  it("shows the dots and one phrase, and keeps the phrase across re-renders", () => {
+    const { rerender } = foot(started());
+    const line = screen.getByTestId("thinking-line");
+    expect(line.querySelector(".polvo-typing")).not.toBeNull();
+    const phrase = line.textContent;
+    expect(phrase).toMatch(/\S/);
+    // The same turn drawn again (a tick, a re-render): the same phrase, never a new one.
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatEnvContext.Provider value={env}>
+          <TurnFoot run={started()} />
+        </ChatEnvContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("thinking-line").textContent).toBe(phrase);
+    expect(THINKING_PHRASES.join(" ")).toContain(phrase);
+  });
+
+  it("a different turn may get a different phrase, and every one is plain", () => {
+    const picked = new Set(Array.from({ length: 40 }, (_, i) => thinkingPhrase(`run-${i}`)));
+    expect(picked.size).toBeGreaterThan(1);
+    for (const p of THINKING_PHRASES) {
+      expect(p).not.toMatch(/!/);
+      expect(p.endsWith(".")).toBe(true);
+    }
+  });
+
+  it("is gone once a token, a tool row or an approval arrives", () => {
+    const said = applyRunEvent(started(), say(2, "m", "Here."));
+    expect(isThinking(said)).toBe(false);
+    const worked = applyRunEvent(started(), start(2, "a", "Bash", { command: "ls" }, "terminal"));
+    expect(isThinking(worked)).toBe(false);
+    const asked = reduce([
+      ev(1, { type: "run.status", status: "running" }),
+      ev(2, {
+        type: "approval.requested",
+        approvalId: "ap",
+        action: "Run",
+        summary: "s",
+        expiresAt: t(600),
+      }),
+    ]);
+    expect(isThinking(asked)).toBe(false);
+    for (const run of [said, worked, asked]) {
+      foot(run);
+      expect(screen.queryByTestId("thinking-line")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("leaves the live line as it was: Thinking… once, and never the phrase", () => {
+    foot(started());
+    const status = screen.getByRole("status");
+    expect(status).toHaveClass("chat-sr");
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status.textContent).toBe("Thinking…");
+    // The visible line is not read twice.
+    expect(screen.getByTestId("thinking-line")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("is not drawn for a queued run (its place is the line) nor a finished one", () => {
+    const queued = reduce([ev(1, { type: "run.status", status: "queued" })]);
+    foot(queued);
+    expect(screen.queryByTestId("thinking-line")).toBeNull();
+    cleanup();
+    const over = reduce([
+      ev(1, { type: "run.status", status: "running" }),
+      ev(2, { type: "run.status", status: "succeeded" }),
+    ]);
+    foot(over);
+    expect(screen.queryByTestId("thinking-line")).toBeNull();
+  });
+
+  it("sits on the foot's line, shrinks, and wraps its phrase without widening the turn", () => {
+    const rule =
+      /\.turn-foot__thinking\s*\{([^}]*)\}/.exec(css("../src/routes/chat/chat.css"))?.[1] ?? "";
+    expect(rule).toMatch(/margin:\s*0;/);
+    expect(rule).toMatch(/display:\s*inline-flex;/);
+    expect(rule).toMatch(/align-items:\s*center;/);
+    expect(rule).toMatch(/min-width:\s*0;/);
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
+    // Reduced motion: the dots stand still (TypingDots' own rule; nothing here overrides it).
+    const dots = css("../../../packages/ui/src/components/TypingDots/TypingDots.css");
+    expect(dots).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.polvo-typing__dot\s*\{\s*animation:\s*none;/,
+    );
+    expect(css("../src/routes/chat/chat.css")).not.toMatch(/\.polvo-typing__dot\s*\{/);
   });
 });
