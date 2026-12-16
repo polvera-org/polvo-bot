@@ -6,14 +6,15 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { getAttachment, getRun, getSession, listAudit, listThreadAttachments, upsertSessionWorkspace } from "@polvo/db";
+import { appendRunEvents, getAttachment, getRun, getSession, insertAttachments, listAudit, listThreadAttachments, upsertSessionWorkspace } from "@polvo/db";
 import type { HostToolContext, RunScope } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
 import { chatFileSchema, isTerminalRunState, messageCreateResult, runSchema, spaceSchema, workspaceSchema } from "@polvo/shared";
 import type { RunEvent } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { sendFilesTool } from "../src/attachments/index.js";
+import { sendFilesTool, type AttachmentsDeps } from "../src/attachments/index.js";
+import { storedCardIds } from "../src/attachments/publish.js";
 import { attachmentDisposition } from "../src/attachments/serve.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
@@ -284,6 +285,133 @@ describe.skipIf(!reachable)("send_files", () => {
     rmSync(path.join(await storeDir(), id));
     expect((await get(fileUrl(id))).statusCode).toBe(404);
     expect((await get(`${fileUrl(id)}/file`)).statusCode).toBe(404);
+  });
+
+  /** A finished run of the files chat, to call the tool as (each run has its own dedupe). */
+  const newRun = async () => {
+    w.harness.script(fakeScripts.reply("Ready"));
+    const sent = messageCreateResult.parse(
+      (await w.call("POST", `/api/threads/${threadId}/messages`, { cookie, space, body: { text: "Hi" } })).json(),
+    );
+    const runId = sent.run!.id;
+    await until(async () => isTerminalRunState(runSchema.parse((await get(`/api/runs/${runId}`)).json()).status), "run");
+    await w.engine.idle();
+    return runId;
+  };
+  /**
+   * `send_files` built with `over`, called as `runId` from the chat's folder. Its log stores a card
+   * in the run's real events unless `drop` says to lose it (a log that failed to store).
+   */
+  const direct = async (runId: string, over: Partial<AttachmentsDeps> = {}, o: { drop?: boolean } = {}) => {
+    const ref = await w.spaceRef(space);
+    const run = (await getRun(ref, runId))!;
+    const agent = (await w.call("GET", "/api/agents", { cookie, space })).json<{ items: { id: string; name: string }[] }>().items.find((a) => a.name === "Courier")!;
+    let seq = (await w.engine.hub.read(ref, runId)).at(-1)?.seq ?? 0;
+    const pending: Record<string, unknown>[] = [];
+    const log = {
+      append: (body: Record<string, unknown>) => void pending.push(body),
+      flush: async () => {
+        const rows = pending.splice(0).map(({ type, ...data }) => ({ seq: ++seq, type: String(type), data: { ...data, at: new Date().toISOString() } }));
+        if (!o.drop && rows.length) await appendRunEvents(ref, runId, rows);
+      },
+    };
+    const scope = {
+      space: ref,
+      rt: { hex: ref.schemaName.slice("space_".length) },
+      runId,
+      sessionId: run.sessionId,
+      threadId,
+      agentId: agent.id,
+      workdir: work,
+      untrusted: false,
+      log,
+    } as unknown as RunScope;
+    const tool = sendFilesTool({ dataDir: w.dataDir, log: { info() {}, warn() {} } as never, ...over });
+    return (files: { path: string; name?: string }[], toolCallId = "c1") =>
+      tool.call({ files }, { scope, toolCallId, signal: new AbortController().signal });
+  };
+  const cardIds = async (runId: string) => [...(await storedCardIds(await w.spaceRef(space), runId))].sort();
+  const cardCount = async (runId: string) => (await cardsOf(runId)).length;
+  const rowsOf = async (runId: string) => (await stored()).filter((r) => r.runId === runId);
+
+  it("keeps no row and no copy when the batch's rows fail, a later row included", async () => {
+    const runId = await newRun();
+    const dirBefore = readdirSync(await storeDir()).sort();
+    // The second row breaks a check inside the same transaction as the first.
+    const breaksSecond: AttachmentsDeps["insert"] = (s, inputs) => insertAttachments(s, inputs.map((x, i) => (i === 1 ? { ...x, name: "" } : x)));
+    const call = await direct(runId, { insert: breaksSecond });
+    await expect(call([{ path: "out/page.html" }, { path: "out/chart.png" }])).rejects.toThrow();
+    expect(await rowsOf(runId)).toEqual([]);
+    expect(readdirSync(await storeDir()).sort()).toEqual(dirBefore);
+    expect(await cardCount(runId)).toBe(0);
+    // Copies of rows an earlier call committed are never touched by a failing later one.
+    const ok = await (await direct(runId))([{ path: "out/page.html" }]);
+    const id = (ok as { output: { files: { id: string }[] } }).output.files[0]!.id;
+    await expect(call([{ path: "out/page.html" }, { path: "out/chart.png" }])).rejects.toThrow();
+    expect(existsSync(path.join(await storeDir(), id))).toBe(true);
+    expect((await get(`${fileUrl(id)}?download=1`)).statusCode).toBe(200);
+  });
+
+  it("publishes the card a failed try missed on the next try, once", async () => {
+    const runId = await newRun();
+    const lost = await (await direct(runId, {}, { drop: true }))([{ path: "out/page.html" }, { path: "out/chart.png" }]);
+    expect(lost).toMatchObject({ ok: false, status: "error", message: expect.stringMatching(/Send the same files again/) });
+    const rows = await rowsOf(runId);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.cardedAt === null)).toBe(true);
+    expect(await cardCount(runId)).toBe(0);
+    const call = await direct(runId);
+    const again = await call([{ path: "out/page.html" }, { path: "out/chart.png" }]);
+    expect(again).toMatchObject({ ok: true });
+    expect(await cardIds(runId)).toEqual(rows.map((r) => r.id).sort());
+    expect((await rowsOf(runId)).every((r) => r.cardedAt !== null)).toBe(true);
+    // A third try of the same files: the same attachments, no new card.
+    expect(await call([{ path: "out/page.html" }, { path: "out/chart.png" }])).toMatchObject({ ok: true });
+    expect(await cardCount(runId)).toBe(1);
+  });
+
+  it("adds no second card when the card was stored but its mark failed", async () => {
+    const runId = await newRun();
+    const failMark: AttachmentsDeps["markCarded"] = () => Promise.reject(new Error("db went away"));
+    const first = await (await direct(runId, { markCarded: failMark }))([{ path: "out/page.html" }]);
+    expect(first).toMatchObject({ ok: false, status: "error" });
+    expect(await cardCount(runId)).toBe(1);
+    expect((await rowsOf(runId))[0]!.cardedAt).toBeNull();
+    expect(await (await direct(runId))([{ path: "out/page.html" }])).toMatchObject({ ok: true });
+    expect(await cardCount(runId)).toBe(1);
+    expect((await rowsOf(runId))[0]!.cardedAt).not.toBeNull();
+  });
+
+  it("publishes only what is missing: a retry with one new file shows one card for it alone", async () => {
+    const runId = await newRun();
+    await (await direct(runId, {}, { drop: true }))([{ path: "out/page.html" }]);
+    const call = await direct(runId);
+    expect(await call([{ path: "out/page.html" }, { path: "out/chart.png" }])).toMatchObject({ ok: true });
+    expect(await cardCount(runId)).toBe(1);
+    expect(await call([{ path: "out/page.html" }, { path: "out/chart.png" }, { path: path.join(shared, "bundle.zip") }])).toMatchObject({ ok: true });
+    const cards = await cardsOf(runId);
+    expect(cards.map((c) => c.files.map((f) => f.name))).toEqual([["page.html", "chart.png"], ["bundle.zip"]]);
+  });
+
+  it("gives parallel sends of the same files in one run one card", async () => {
+    const runId = await newRun();
+    // The first reads of the stored cards wait for each other (or 300 ms): without one call at a
+    // time, all three would see no card and each would add its own.
+    let arrived = 0;
+    let release: () => void = () => undefined;
+    const together = new Promise<void>((ok) => (release = ok));
+    const slowRead: AttachmentsDeps["storedCardIds"] = async (sp, r) => {
+      if (++arrived <= 3) {
+        if (arrived === 3) release();
+        await Promise.race([together, new Promise((ok) => setTimeout(ok, 300))]);
+      }
+      return storedCardIds(sp, r);
+    };
+    const call = await direct(runId, { storedCardIds: slowRead });
+    const all = await Promise.all([1, 2, 3].map((i) => call([{ path: "out/page.html" }, { path: "out/chart.png" }], `c${i}`)));
+    expect(all.every((r) => r.ok)).toBe(true);
+    expect(await rowsOf(runId)).toHaveLength(2);
+    expect(await cardCount(runId)).toBe(1);
   });
 
   it("goes with its chat", async () => {

@@ -1,4 +1,4 @@
-// The host's attachment store (#717, docs/plans/chat-files-and-previews.architecture.md 2.4): one
+// The host's attachment store (#717): one
 // folder per chat under `<dataDir>/attachments/<hex>/<threadId>/`, owned by the host (0700, files
 // 0600), never given to a run. A file is named by its attachment id (a uuid) and written through a
 // temp file in the same folder, renamed into place once whole. Bytes are counted while they

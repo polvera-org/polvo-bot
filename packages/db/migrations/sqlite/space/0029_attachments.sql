@@ -13,6 +13,7 @@ CREATE TABLE attachments (
   source_path TEXT,
   run_id TEXT,
   message_id TEXT,
+  carded_at TEXT,
   created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
   CONSTRAINT attachments_thread_id_threads_id_fk FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE,
   CONSTRAINT attachments_run_id_runs_id_fk FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE SET NULL,

@@ -1,5 +1,4 @@
-// What a chat file is and how it may be shown (docs/plans/chat-files-and-previews.architecture.md,
-// 2.4): the type comes from the bytes and the name, decided by the server, never from what a
+// What a chat file is and how it may be shown (#717): the type comes from the bytes and the name, decided by the server, never from what a
 // sender declares. Pure and isomorphic: the API decides with it, the web app reads its answers.
 
 /** The most bytes one chat attachment may hold: an agent's delivered file. */

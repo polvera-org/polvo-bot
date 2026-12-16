@@ -1,7 +1,9 @@
 -- Chat attachments (#717): a copy the host keeps of each file delivered to a chat, by its own id.
 -- Bytes live in <dataDir>/attachments/<hex>/<threadId>/<id>; the row says what they are.
 -- `origin` 'agent' rows say where the file came from and which run sent it; a run that sends the
--- same bytes under the same name again gets the same row. (SQLite: space 0029_attachments.)
+-- same bytes under the same name again gets the same row. `carded_at`: when the chat's card for it
+-- was stored (null until then, so a retried delivery publishes the card it missed). (SQLite: space
+-- 0029_attachments.)
 CREATE TABLE "attachments" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "thread_id" uuid NOT NULL,
@@ -14,6 +16,7 @@ CREATE TABLE "attachments" (
   "source_path" text,
   "run_id" uuid,
   "message_id" uuid,
+  "carded_at" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   CONSTRAINT "attachments_thread_id_threads_id_fk" FOREIGN KEY ("thread_id") REFERENCES "threads"("id") ON DELETE cascade,
   CONSTRAINT "attachments_run_id_runs_id_fk" FOREIGN KEY ("run_id") REFERENCES "runs"("id") ON DELETE set null,

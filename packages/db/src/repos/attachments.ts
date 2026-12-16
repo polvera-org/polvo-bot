@@ -1,4 +1,4 @@
-import { ts } from "../codec.js";
+import { nullable, ts } from "../codec.js";
 import type { Db } from "../db.js";
 import { sql } from "../sql.js";
 import { int, newId, now, table } from "./rows.js";
@@ -30,6 +30,8 @@ export interface Attachment {
   sourcePath: string | null;
   runId: string | null;
   messageId: string | null;
+  /** When the chat's card naming it was stored; null until then. */
+  cardedAt: Date | null;
   createdAt: Date;
 }
 
@@ -45,36 +47,54 @@ const T = table<Attachment>("attachments", {
   sourcePath: "source_path",
   runId: "run_id",
   messageId: "message_id",
+  cardedAt: ["carded_at", nullable(ts)],
   createdAt: ["created_at", ts],
 });
 
-export type AttachmentInput = Omit<Attachment, "id" | "createdAt" | "messageId"> & {
+export type AttachmentInput = Omit<Attachment, "id" | "createdAt" | "messageId" | "cardedAt"> & {
   /** Default: a new uuid. The store writes the bytes under this id before the row exists. */
   id?: string;
 };
 
 /**
- * Records an attachment. A run that delivers the same bytes under the same name again gets the
- * row it made the first time (`created: false`), and the caller removes its new copy.
+ * Records attachments, all or none: call it in one transaction (`spaceTxFns`). A run that
+ * delivers the same bytes under the same name again gets the row it made the first time
+ * (`created: false`), and the caller removes its new copy once this commits.
  */
-export async function insertAttachment(
+export async function insertAttachments(
   db: Db,
-  input: AttachmentInput,
-): Promise<{ attachment: Attachment; created: boolean }> {
-  const id = input.id ?? newId();
-  const made = await T.one(
-    db,
-    sql`INSERT INTO ${T.ref} ${T.values({ ...input, id, messageId: null, createdAt: now() }, db.kind)}
-      ON CONFLICT (run_id, sha256, name) WHERE run_id IS NOT NULL DO NOTHING
-      RETURNING *`,
+  inputs: readonly AttachmentInput[],
+): Promise<{ attachment: Attachment; created: boolean }[]> {
+  const out: { attachment: Attachment; created: boolean }[] = [];
+  for (const input of inputs) {
+    const id = input.id ?? newId();
+    const made = await T.one(
+      db,
+      sql`INSERT INTO ${T.ref} ${T.values({ ...input, id, messageId: null, cardedAt: null, createdAt: now() }, db.kind)}
+        ON CONFLICT (run_id, sha256, name) WHERE run_id IS NOT NULL DO NOTHING
+        RETURNING *`,
+    );
+    if (made) {
+      out.push({ attachment: made, created: true });
+      continue;
+    }
+    const kept = await T.one(
+      db,
+      sql`SELECT * FROM ${T.ref} WHERE run_id = ${input.runId} AND sha256 = ${input.sha256} AND name = ${input.name}`,
+    );
+    if (!kept) throw new Error("insertAttachments: the row it conflicted with is gone");
+    out.push({ attachment: kept, created: false });
+  }
+  return out;
+}
+
+/** Notes that the chat's card naming these attachments is stored. Already noted ones keep their time. */
+export async function markAttachmentsCarded(db: Db, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return;
+  const at = ts.enc(now(), db.kind);
+  await db.run(
+    sql`UPDATE ${T.ref} SET carded_at = ${at} WHERE id IN ${sql.in([...ids])} AND carded_at IS NULL`,
   );
-  if (made) return { attachment: made, created: true };
-  const kept = await T.one(
-    db,
-    sql`SELECT * FROM ${T.ref} WHERE run_id = ${input.runId} AND sha256 = ${input.sha256} AND name = ${input.name}`,
-  );
-  if (!kept) throw new Error("insertAttachment: the row it conflicted with is gone");
-  return { attachment: kept, created: false };
 }
 
 /** One attachment of this chat; null when there is none, or it belongs to another chat. */

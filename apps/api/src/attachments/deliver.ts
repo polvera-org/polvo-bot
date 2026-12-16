@@ -1,10 +1,11 @@
-// An agent's delivery of files to its chat (#717, docs/plans/chat-files-and-previews.architecture.md
-// 2.5): each named file is opened in one of the run's own folders (its working folder, its extra
-// folders' checkouts, its memory folder, the space's shared folder), copied into the host's
-// attachment store and recorded as a row of the chat, so the file stays whatever later happens to
-// the folder it came from. All files are opened and sized first: one refusal refuses the call and
-// nothing is stored. A run that sends the same bytes under the same name again gets the same
-// attachment, and no second card.
+// An agent's delivery of files to its chat (#717). Each named file is opened in one of the run's
+// own folders (its working folder, its extra folders' checkouts, its memory folder, the space's
+// shared folder) and copied into the host's attachment store; then all of them are recorded as
+// rows of the chat in one transaction, so the chat keeps a file whatever later happens to the
+// folder it came from. All files are opened and sized first: one refusal refuses the call and
+// nothing is stored. Bytes come before rows: a failure before the rows commit removes every copy
+// this call made, and no committed row ever points at a removed copy. A run that sends the same
+// bytes under the same name again gets the same attachment; its new copy goes once that is known.
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -13,7 +14,7 @@ import {
   detectMediaType,
   safeAttachmentName,
 } from "@polvo/base";
-import { getAgent, insertAttachment, listSessionWorkspaces } from "@polvo/db";
+import { getAgent, insertAttachments, listSessionWorkspaces } from "@polvo/db";
 import type { Attachment, AttachmentSourceRoot } from "@polvo/db";
 import { enginePaths, isSensitivePath } from "@polvo/engine";
 import type { RunScope } from "@polvo/engine";
@@ -45,6 +46,12 @@ export type SendFilesInput = z.infer<typeof sendFilesInput>;
 export const attachmentsDirOf = (dataDir: string, space: SpaceRef, threadId: string): string =>
   enginePaths(dataDir, space.schemaName.slice("space_".length)).attachments(threadId);
 
+export interface DeliverDeps {
+  dataDir: string;
+  /** Records a batch of rows, all or none. Default: `insertAttachments` (tests make it fail). */
+  insert?: typeof insertAttachments;
+}
+
 export interface DeliveredFile {
   id: string;
   name: string;
@@ -53,7 +60,7 @@ export interface DeliveredFile {
 }
 
 export type Delivery =
-  | { ok: true; files: DeliveredFile[]; created: DeliveredFile[] }
+  | { ok: true; files: DeliveredFile[]; uncarded: DeliveredFile[] }
   | { ok: false; message: string };
 
 interface Root {
@@ -102,7 +109,7 @@ const closeAll = async (list: Opened[]) => {
  * says which file and why, in words for the agent.
  */
 export async function deliverFiles(
-  deps: { dataDir: string },
+  deps: DeliverDeps,
   scope: RunScope,
   input: SendFilesInput,
 ): Promise<Delivery> {
@@ -151,14 +158,15 @@ export async function deliverFiles(
     }
   }
 
-  const files: DeliveredFile[] = [];
-  const created: DeliveredFile[] = [];
+  // All rows in one transaction: either every file is the chat's, or none is and every copy goes.
+  let rows: { attachment: Attachment; created: boolean }[];
   try {
-    for (const s of stored) {
-      const r = await insertAttachment(scope.space, {
+    rows = await (deps.insert ?? insertAttachments)(
+      scope.space,
+      stored.map((s) => ({
         id: s.id,
         threadId,
-        origin: "agent",
+        origin: "agent" as const,
         name: s.o.name,
         mediaType: s.mediaType,
         bytes: s.bytes,
@@ -166,19 +174,28 @@ export async function deliverFiles(
         sourceRoot: s.o.root.kind,
         sourcePath: s.o.rel,
         runId: scope.runId,
-      });
-      const d = dtoOf(r.attachment);
-      files.push(d);
-      if (r.created) created.push(d);
-      // The same bytes and name sent again by this run: the first copy stays, this one goes.
-      else await removeAttachment(dir, s.id);
-    }
+      })),
+    );
   } catch (err) {
     await dropStored();
     throw err;
   }
-  return { ok: true, files, created };
+  // The same bytes and name sent again by this run: the committed row keeps its first copy, and the
+  // copy this call made goes. Best effort: a copy left behind goes with the chat.
+  for (const [i, r] of rows.entries()) {
+    const mine = stored[i]!.id;
+    if (r.attachment.id !== mine) await removeAttachment(dir, mine).catch(() => undefined); // ignore: see above
+  }
+  return {
+    ok: true,
+    files: rows.map((r) => dtoOf(r.attachment)),
+    // Every file of the call whose card is not stored yet: new ones, and ones an earlier try of
+    // this run recorded but could not show (`carded_at` still null).
+    uncarded: uniqueById(rows.filter((r) => r.attachment.cardedAt === null).map((r) => dtoOf(r.attachment))),
+  };
 }
+
+const uniqueById = (list: DeliveredFile[]) => [...new Map(list.map((f) => [f.id, f])).values()];
 
 const dtoOf = (a: Attachment): DeliveredFile => ({
   id: a.id,

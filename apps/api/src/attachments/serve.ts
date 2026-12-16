@@ -2,8 +2,7 @@
 // picture and as a download otherwise, and the view the Files screen reads. The caller has already
 // found the row through the chat in the caller's space; nothing here takes a path from a request.
 //
-// The header rows follow docs/plans/chat-files-and-previews.architecture.md 2.1 for `image` and
-// `download`. HTML and PDF previews (#716) add their rows through its shared `previewHeaders`; until
+// Only `image` (inline) and `download` header rows are served here. HTML and PDF previews (#716) add their rows through its shared `previewHeaders`; until
 // then those types are downloads here.
 import type { FileHandle } from "node:fs/promises";
 

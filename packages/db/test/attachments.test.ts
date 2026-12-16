@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   deleteChatThread,
   getAttachment,
-  insertAttachment,
+  insertAttachments,
+  markAttachmentsCarded,
   listThreadAttachments,
 } from "../src/index.js";
 import type { Agent, AttachmentInput, SpaceRef } from "../src/index.js";
@@ -18,6 +19,10 @@ import { openTestDb, postgresReachable, SKIP_MESSAGE, withSpaceDb } from "./help
 
 const reachable = await postgresReachable();
 if (!reachable) console.warn(`\n[@polvo/db] ${SKIP_MESSAGE}\n`);
+
+/** One row through the batch insert. */
+const insertAttachment = async (space: SpaceRef, input: AttachmentInput) =>
+  (await insertAttachments(space, [input]))[0]!;
 
 describe.skipIf(!reachable)("attachments", () => {
   let t: TestSpaces;
@@ -130,6 +135,35 @@ describe.skipIf(!reachable)("attachments", () => {
       );
       expect(err, JSON.stringify(over)).not.toBeNull();
     }
+  });
+
+  it("records a batch all or none: a bad row leaves none of the batch", async () => {
+    const { chat, run } = await chatWithRun();
+    const err = await insertAttachments(space, [
+      input(chat.id, run.id, { name: "good.pdf" }),
+      input(chat.id, run.id, { name: "" }),
+    ]).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).not.toBeNull();
+    expect(await listThreadAttachments(space, chat.id)).toEqual([]);
+    // The same name twice in one batch: one row, the second answer is the first row.
+    const both = await insertAttachments(space, [input(chat.id, run.id), input(chat.id, run.id)]);
+    expect(both.map((b) => b.created)).toEqual([true, false]);
+    expect(both[1]!.attachment.id).toBe(both[0]!.attachment.id);
+  });
+
+  it("notes when a card names a file, once", async () => {
+    const { chat, run } = await chatWithRun();
+    const { attachment } = await insertAttachment(space, input(chat.id, run.id));
+    expect(attachment.cardedAt).toBeNull();
+    await markAttachmentsCarded(space, [attachment.id]);
+    const first = (await getAttachment(space, chat.id, attachment.id))!.cardedAt;
+    expect(first).toBeInstanceOf(Date);
+    await markAttachmentsCarded(space, [attachment.id]);
+    expect((await getAttachment(space, chat.id, attachment.id))!.cardedAt).toEqual(first);
+    await markAttachmentsCarded(space, []);
   });
 
   it("keeps the file when its run goes, and drops it with its chat", async () => {
