@@ -1,14 +1,29 @@
 // The host's attachment store (#717): bytes written through a temp file and renamed, counted while
 // they stream so the cap holds wherever they come from, never through a link.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { isWorkspaceError, openAttachment, removeAttachment, writeAttachment } from "../src/index.js";
+import {
+  isWorkspaceError,
+  openAttachment,
+  removeAttachment,
+  writeAttachment,
+} from "../src/index.js";
 
 let root: string;
 let dir: string;
@@ -23,7 +38,8 @@ const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const stream = (total: number, chunk = 64 * 1024) =>
   Readable.from(
     (function* () {
-      for (let sent = 0; sent < total; sent += chunk) yield Buffer.alloc(Math.min(chunk, total - sent), 0x61);
+      for (let sent = 0; sent < total; sent += chunk)
+        yield Buffer.alloc(Math.min(chunk, total - sent), 0x61);
     })(),
   );
 
@@ -42,17 +58,31 @@ describe("writeAttachment", () => {
   it("takes exactly the cap and refuses one byte more, leaving nothing behind", async () => {
     const cap = 300_000;
     const id = randomUUID();
-    expect((await writeAttachment({ dir, id, from: stream(cap, 7_000), maxBytes: cap })).bytes).toBe(cap);
+    expect(
+      (await writeAttachment({ dir, id, from: stream(cap, 7_000), maxBytes: cap })).bytes,
+    ).toBe(cap);
     const over = randomUUID();
-    const err = await writeAttachment({ dir, id: over, from: stream(cap + 1, 7_000), maxBytes: cap }).catch((e: unknown) => e);
+    const err = await writeAttachment({
+      dir,
+      id: over,
+      from: stream(cap + 1, 7_000),
+      maxBytes: cap,
+    }).catch((e: unknown) => e);
     expect(isWorkspaceError(err, "toolarge")).toBe(true);
     expect(readdirSync(dir)).toEqual([id]);
   });
 
   it("keeps an empty file, and the head is at most 8 KiB", async () => {
     const id = randomUUID();
-    expect(await writeAttachment({ dir, id, from: Readable.from([]), maxBytes: 10 })).toMatchObject({ bytes: 0, head: Buffer.alloc(0) });
-    const big = await writeAttachment({ dir, id: randomUUID(), from: stream(20_000, 3_000), maxBytes: 50_000 });
+    expect(await writeAttachment({ dir, id, from: Readable.from([]), maxBytes: 10 })).toMatchObject(
+      { bytes: 0, head: Buffer.alloc(0) },
+    );
+    const big = await writeAttachment({
+      dir,
+      id: randomUUID(),
+      from: stream(20_000, 3_000),
+      maxBytes: 50_000,
+    });
     expect(big.head).toHaveLength(8 * 1024);
   });
 
@@ -63,19 +93,25 @@ describe("writeAttachment", () => {
         this.destroy(new Error("source went away"));
       },
     });
-    await expect(writeAttachment({ dir, id: randomUUID(), from, maxBytes: 100 })).rejects.toThrow("source went away");
+    await expect(writeAttachment({ dir, id: randomUUID(), from, maxBytes: 100 })).rejects.toThrow(
+      "source went away",
+    );
     expect(readdirSync(dir)).toEqual([]);
   });
 
   it("refuses an id that is not a uuid, and a store folder that is a link", async () => {
     for (const id of ["../x", "a/b", "", "x".repeat(36)]) {
-      await expect(writeAttachment({ dir, id, from: Readable.from([]), maxBytes: 1 })).rejects.toThrow();
+      await expect(
+        writeAttachment({ dir, id, from: Readable.from([]), maxBytes: 1 }),
+      ).rejects.toThrow();
     }
     const elsewhere = path.join(root, "elsewhere");
     mkdirSync(elsewhere);
     mkdirSync(path.dirname(dir), { recursive: true });
     symlinkSync(elsewhere, dir);
-    await expect(writeAttachment({ dir, id: randomUUID(), from: Readable.from(["x"]), maxBytes: 1 })).rejects.toThrow();
+    await expect(
+      writeAttachment({ dir, id: randomUUID(), from: Readable.from(["x"]), maxBytes: 1 }),
+    ).rejects.toThrow();
     expect(readdirSync(elsewhere)).toEqual([]);
   });
 });

@@ -230,7 +230,11 @@ async function removeChatFiles(
  * best-effort: host-owned, so removed by the host itself, never through a link (`rm` does not
  * follow one). A failure is logged and skipped.
  */
-async function removeAttachmentFolders(c: ThreadsCtx, rt: SpaceRuntime, threadIds: string[]): Promise<void> {
+async function removeAttachmentFolders(
+  c: ThreadsCtx,
+  rt: SpaceRuntime,
+  threadIds: string[],
+): Promise<void> {
   const paths = c.spaces.paths(rt);
   for (const id of threadIds) {
     const dir = paths.attachments(id);
@@ -273,7 +277,11 @@ export async function remove(
   await removeChatFiles(c, rt, gone).catch((err: unknown) =>
     c.log.warn({ err, threadId }, "could not remove a deleted chat's files"),
   );
-  await removeAttachmentFolders(c, rt, gone.tree.map((t) => t.id));
+  await removeAttachmentFolders(
+    c,
+    rt,
+    gone.tree.map((t) => t.id),
+  );
   await c.audit?.record(space, {
     actor: { kind: "owner", ref: o.by.userId },
     action: "thread.delete",

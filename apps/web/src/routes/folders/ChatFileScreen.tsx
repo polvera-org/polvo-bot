@@ -38,7 +38,13 @@ export function ChatFileScreen() {
       </PageScaffold>
     );
   }
-  return <ChatFile key={`${ref.threadId}:${ref.attachmentId}`} threadId={ref.threadId} id={ref.attachmentId} />;
+  return (
+    <ChatFile
+      key={`${ref.threadId}:${ref.attachmentId}`}
+      threadId={ref.threadId}
+      id={ref.attachmentId}
+    />
+  );
 }
 
 function ChatImage(p: { url: string; path: string; bytes: number; mime: string }) {
@@ -50,7 +56,11 @@ function DownloadButton({ threadId, id, name }: { threadId: string; id: string; 
   const url = chatFileContentUrl(threadId, id, { download: true });
   const href = useRawImage(url).src ?? url;
   return (
-    <a className="polvo-button polvo-button--secondary polvo-button--sm" href={href} download={name}>
+    <a
+      className="polvo-button polvo-button--secondary polvo-button--sm"
+      href={href}
+      download={name}
+    >
       <span className="polvo-button__icon" aria-hidden="true">
         <Icon icon={DownloadSimpleIcon} size={16} />
       </span>
@@ -101,7 +111,10 @@ function ChatFile({ threadId, id }: { threadId: string; id: string }) {
         ) : (
           <>
             <FileHeader
-              crumbs={[{ label: chatLabel, to: back, truncate: true }, { label: file.name, truncate: true }]}
+              crumbs={[
+                { label: chatLabel, to: back, truncate: true },
+                { label: file.name, truncate: true },
+              ]}
               meta={
                 <>
                   <span className="file-head__source">Sent in the chat</span>

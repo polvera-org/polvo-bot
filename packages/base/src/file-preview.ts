@@ -27,7 +27,12 @@ const RIFF = ascii("RIFF");
 const WEBP = ascii("WEBP");
 const PDF = ascii("%PDF-");
 
-const IMAGE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const IMAGE_TYPES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
 
 /** `.html` or `.htm`, any case. */
 const htmlName = (name: string) => /\.html?$/i.test(name);
@@ -65,7 +70,10 @@ export function attachmentPreviewOf(mediaType: string): AttachmentPreview {
  * dots, trimmed, at most ATTACHMENT_NAME_MAX characters; "file" when nothing is left.
  */
 export function safeAttachmentName(raw: string): string {
-  const base = String(raw ?? "").split(/[/\\]/).at(-1) ?? "";
+  const base =
+    String(raw ?? "")
+      .split(/[/\\]/)
+      .at(-1) ?? "";
   const clean = base
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .trim()

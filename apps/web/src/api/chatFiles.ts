@@ -18,7 +18,11 @@ const base = (threadId: string, id: string) =>
  * Where a chat file's bytes are served, with `?space=` because a link or an `<img>` sends no
  * headers. `download`: always as a download, a picture too.
  */
-export function chatFileContentUrl(threadId: string, id: string, o: { download?: boolean } = {}): string {
+export function chatFileContentUrl(
+  threadId: string,
+  id: string,
+  o: { download?: boolean } = {},
+): string {
   const qs = new URLSearchParams();
   const space = getActiveSpaceId();
   if (space) qs.set("space", space);

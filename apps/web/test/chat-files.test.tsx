@@ -31,14 +31,19 @@ describe("chat file URLs", () => {
   });
 
   it("serve the bytes with the active space, and download=1 for the icon", () => {
-    expect(chatFileContentUrl(T1, A1)).toMatch(new RegExp(`/threads/${T1}/attachments/${A1}(\\?space=[^&]+)?$`));
+    expect(chatFileContentUrl(T1, A1)).toMatch(
+      new RegExp(`/threads/${T1}/attachments/${A1}(\\?space=[^&]+)?$`),
+    );
     expect(chatFileContentUrl(T1, A1, { download: true })).toMatch(/[?&]download=1$/);
   });
 });
 
 // The mock's bytes reach links and pictures as object URLs, which jsdom lacks.
 beforeEach(() => {
-  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => undefined }));
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => undefined }),
+  );
 });
 
 /** The Shop Assistant's chat, after it sent its files. */
@@ -71,7 +76,9 @@ describe("the files card", () => {
     ]);
     for (const row of rows) {
       const open = within(row).getByRole("link", { name: /^(readers-report|brief|Plan|chart)/ });
-      expect(open.getAttribute("href")).toMatch(new RegExp(`^/folders/chat/${threadId}/[0-9a-f-]{36}$`));
+      expect(open.getAttribute("href")).toMatch(
+        new RegExp(`^/folders/chat/${threadId}/[0-9a-f-]{36}$`),
+      );
       const name = row.querySelector(".chat-attachments__name")!.textContent;
       const down = within(row).getByRole("link", { name: `Download ${name}` });
       // A plain link the browser saves: no navigation, no script.
@@ -88,7 +95,9 @@ describe("the files card", () => {
     const path = app.router.state.location.pathname;
     expect(parseChatFileUrl(path)?.threadId).toBe(threadId);
     // The viewer's text, numbered: the page as sent.
-    expect(await screen.findByText(/Issue three is where the pages got shorter/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Issue three is where the pages got shorter/),
+    ).toBeInTheDocument();
     expect(screen.getByText("Sent in the chat")).toBeInTheDocument();
     const download = screen.getByRole("link", { name: "Download" });
     expect(download).toHaveAttribute("download", "readers-report.html");
@@ -104,8 +113,13 @@ describe("the files card", () => {
     await app.router.navigate(back);
     const again = await screen.findByTestId("files-card");
     await u.click(within(again).getByRole("link", { name: /^Plan – March\.pdf/ }));
-    expect(await screen.findByText("polvo can't show this file. It isn't text.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download", "Plan – March.pdf");
+    expect(
+      await screen.findByText("polvo can't show this file. It isn't text."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute(
+      "download",
+      "Plan – March.pdf",
+    );
   });
 
   it("opens a file only through the chat it was sent to", async () => {

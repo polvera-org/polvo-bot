@@ -96,13 +96,27 @@ export const cardSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("files"),
     files: z
-      .array(z.strictObject({ id: z.string(), name: z.string(), mediaType: z.string(), sizeBytes: count }))
+      .array(
+        z.strictObject({
+          id: z.string(),
+          name: z.string(),
+          mediaType: z.string(),
+          sizeBytes: count,
+        }),
+      )
       .min(1)
       .max(10),
   }),
 ]);
 export type Card = z.infer<typeof cardSchema>;
-export const CARD_KINDS = ["document", "link", "approval", "automation_run", "call", "files"] as const;
+export const CARD_KINDS = [
+  "document",
+  "link",
+  "approval",
+  "automation_run",
+  "call",
+  "files",
+] as const;
 export type CardKind = Card["kind"];
 
 // --- final report ----------------------------------------------------------------------------

@@ -31,7 +31,8 @@ function fileIn(dir: string, id: string): string {
 async function ensureDir(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const st = await lstat(dir);
-  if (!st.isDirectory()) throw new WorkspaceError("confinement", "The attachment folder is not a real folder.");
+  if (!st.isDirectory())
+    throw new WorkspaceError("confinement", "The attachment folder is not a real folder.");
 }
 
 /**
@@ -57,7 +58,11 @@ export async function writeAttachment(o: {
     transform(chunk: Buffer, _enc, done) {
       bytes += chunk.length;
       if (bytes > o.maxBytes) {
-        done(new WorkspaceError("toolarge", `That file is larger than ${o.maxBytes} bytes.`, { details: { limit: o.maxBytes } }));
+        done(
+          new WorkspaceError("toolarge", `That file is larger than ${o.maxBytes} bytes.`, {
+            details: { limit: o.maxBytes },
+          }),
+        );
         return;
       }
       hash.update(chunk);
@@ -85,7 +90,8 @@ export async function writeAttachment(o: {
 export async function openAttachment(dir: string, id: string): Promise<FileHandle> {
   const fh = await open(fileIn(dir, id), fsc.O_RDONLY | fsc.O_NOFOLLOW | fsc.O_NONBLOCK);
   try {
-    if (!(await fh.stat()).isFile()) throw new WorkspaceError("notfound", "That attachment is not a file.");
+    if (!(await fh.stat()).isFile())
+      throw new WorkspaceError("notfound", "That attachment is not a file.");
     return fh;
   } catch (err) {
     await fh.close();

@@ -41,7 +41,9 @@ describe("detectMediaType", () => {
   });
 
   it("never calls an SVG an image or a page", () => {
-    expect(detectMediaType("logo.svg", text("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBe("text/plain");
+    expect(detectMediaType("logo.svg", text("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBe(
+      "text/plain",
+    );
   });
 });
 

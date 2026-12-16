@@ -2,7 +2,12 @@
 // per run for the same bytes and name, gone with its chat, kept (without the run) after the run.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { deleteChatThread, getAttachment, insertAttachment, listThreadAttachments } from "../src/index.js";
+import {
+  deleteChatThread,
+  getAttachment,
+  insertAttachment,
+  listThreadAttachments,
+} from "../src/index.js";
 import type { Agent, AttachmentInput, SpaceRef } from "../src/index.js";
 import { createAgent } from "../src/repos/agents.js";
 import { createRun } from "../src/repos/runs.js";
@@ -40,7 +45,11 @@ describe.skipIf(!reachable)("attachments", () => {
       return { chat, run: r.run };
     });
 
-  const input = (threadId: string, runId: string | null, over: Partial<AttachmentInput> = {}): AttachmentInput => ({
+  const input = (
+    threadId: string,
+    runId: string | null,
+    over: Partial<AttachmentInput> = {},
+  ): AttachmentInput => ({
     threadId,
     origin: "agent",
     name: "report.pdf",
@@ -77,15 +86,30 @@ describe.skipIf(!reachable)("attachments", () => {
 
   it("gives a run the same row for the same bytes and name, and a new one otherwise", async () => {
     const { chat, run } = await chatWithRun();
-    const first = await insertAttachment(space, input(chat.id, run.id, { id: crypto.randomUUID() }));
-    const again = await insertAttachment(space, input(chat.id, run.id, { id: crypto.randomUUID() }));
+    const first = await insertAttachment(
+      space,
+      input(chat.id, run.id, { id: crypto.randomUUID() }),
+    );
+    const again = await insertAttachment(
+      space,
+      input(chat.id, run.id, { id: crypto.randomUUID() }),
+    );
     expect(again).toEqual({ attachment: first.attachment, created: false });
     const renamed = await insertAttachment(space, input(chat.id, run.id, { name: "copy.pdf" }));
-    const changed = await insertAttachment(space, input(chat.id, run.id, { sha256: "b".repeat(64) }));
+    const changed = await insertAttachment(
+      space,
+      input(chat.id, run.id, { sha256: "b".repeat(64) }),
+    );
     expect(renamed.created && changed.created).toBe(true);
     // Rows without a run never fold together.
-    const a = await insertAttachment(space, input(chat.id, null, { origin: "upload", sourceRoot: null, sourcePath: null }));
-    const b = await insertAttachment(space, input(chat.id, null, { origin: "upload", sourceRoot: null, sourcePath: null }));
+    const a = await insertAttachment(
+      space,
+      input(chat.id, null, { origin: "upload", sourceRoot: null, sourcePath: null }),
+    );
+    const b = await insertAttachment(
+      space,
+      input(chat.id, null, { origin: "upload", sourceRoot: null, sourcePath: null }),
+    );
     expect(a.attachment.id).not.toBe(b.attachment.id);
     expect(await listThreadAttachments(space, chat.id)).toHaveLength(5);
   });

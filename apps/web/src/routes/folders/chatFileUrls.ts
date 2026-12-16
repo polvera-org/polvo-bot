@@ -25,4 +25,5 @@ export function parseChatFileUrl(pathname: string): ChatFileRef | null {
 }
 
 /** Whether a path is in the chat files' part of Folders (a file or not). */
-export const isChatFilesPath = (pathname: string): boolean => /^\/folders\/chat(\/|$)/.test(pathname);
+export const isChatFilesPath = (pathname: string): boolean =>
+  /^\/folders\/chat(\/|$)/.test(pathname);
