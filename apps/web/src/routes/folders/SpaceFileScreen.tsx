@@ -30,6 +30,7 @@ import { spaceKey } from "../../api/queryClient";
 import { useSaveSpaceFile, useSpaceFile, useSpaceFrame, useSpaceRoots } from "../../api/spaceFiles";
 import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
+import { usePaneActive } from "../../layout/panes/paneContext";
 import { useIsPhone } from "../../lib/viewport";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
@@ -70,6 +71,14 @@ export function SpaceFileScreen() {
       </PageScaffold>
     );
   }
+  return <SpaceFilePane path={path} />;
+}
+
+/**
+ * One of the space's own files, by its path (`<handle>/<path>`): what the route renders, and what a
+ * pane host renders for a space file. Keyed so a new file starts afresh.
+ */
+export function SpaceFilePane({ path }: { path: string }) {
   return <SpaceFile key={path} path={path} />;
 }
 
@@ -138,13 +147,15 @@ function useSpaceFileEdit(path: string, name: string) {
     if (editing) box.current?.focus();
   }, [editing]);
 
-  // Cmd/Ctrl+S saves anywhere on the screen while editing (never the browser's own Save page)
+  // Cmd/Ctrl+S saves anywhere on the screen while editing (never the browser's own Save page);
+  // from the active pane only, as the window's keys belong to it
+  const active = usePaneActive();
   const submitRef = useRef(submit);
   useEffect(() => {
     submitRef.current = submit;
   });
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || !active) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -153,7 +164,7 @@ function useSpaceFileEdit(path: string, name: string) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing]);
+  }, [editing, active]);
 
   // unsaved text: closing or reloading the browser tab asks first, with the browser's own prompt
   useEffect(() => {
