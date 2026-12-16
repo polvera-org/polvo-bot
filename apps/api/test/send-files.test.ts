@@ -9,13 +9,14 @@ import path from "node:path";
 import { appendRunEvents, getAttachment, getRun, getSession, insertAttachments, listAudit, listThreadAttachments, upsertSessionWorkspace } from "@polvo/db";
 import type { HostToolContext, RunScope } from "@polvo/engine";
 import { fakeScripts } from "@polvo/kernel/testing";
-import { chatFileSchema, isTerminalRunState, messageCreateResult, runSchema, spaceSchema, workspaceSchema } from "@polvo/shared";
+import { CHAT_FILE_TEXT_MAX_BYTES, chatFileSchema, isTerminalRunState, messageCreateResult, runSchema, spaceSchema, workspaceSchema } from "@polvo/shared";
 import type { RunEvent } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { sendFilesTool, type AttachmentsDeps } from "../src/attachments/index.js";
 import { storedCardIds } from "../src/attachments/publish.js";
 import { attachmentDisposition } from "../src/attachments/serve.js";
+import { PREVIEW_CSP } from "../src/http/preview-headers.js";
 import { SKIP_MESSAGE, dbReachable, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
 
@@ -131,36 +132,75 @@ describe.skipIf(!reachable)("send_files", () => {
     const audit = await listAudit(ref, { action: "attachments.sent" });
     expect(audit[0]).toMatchObject({ target: threadId, actorKind: "agent", detail: { runId } });
 
-    // Each downloads byte for byte, with its shown name and no way to render.
+    // Each downloads byte for byte on request, with its shown name and no way to render.
     const [html, pdf, zip] = out.files;
     for (const [f, bytes] of [
+      [html!, Buffer.from(`<!doctype html><p>Report</p><!-- ${KEY} -->`)],
       [pdf!, PDF],
       [zip!, ZIP],
     ] as const) {
-      for (const q of ["", "?download=1"]) {
-        const res = await get(`${fileUrl(f.id)}${q}`);
-        expect(res.statusCode).toBe(200);
-        expect(res.headers["content-type"]).toBe("application/octet-stream");
-        expect(res.headers["content-disposition"]).toBe(attachmentDisposition(f.name));
-        expect(res.headers["x-content-type-options"]).toBe("nosniff");
-        expect(res.headers["content-security-policy"]).toContain("sandbox");
-        expect(res.rawPayload.equals(bytes)).toBe(true);
-      }
+      const res = await get(`${fileUrl(f.id)}?download=1`);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toBe("application/octet-stream");
+      expect(res.headers["content-disposition"]).toBe(attachmentDisposition(f.name));
+      expect(res.headers["x-content-type-options"]).toBe("nosniff");
+      expect(res.headers["content-security-policy"]).toBe(PREVIEW_CSP.download);
+      expect(res.rawPayload.equals(bytes)).toBe(true);
     }
+    // Without `download`, a type with no preview is still a download.
+    const plain = await get(fileUrl(zip!.id));
+    expect(plain.headers["content-type"]).toBe("application/octet-stream");
+    expect(plain.headers["content-disposition"]).toBe(attachmentDisposition(zip!.name));
+    expect(plain.headers["content-security-policy"]).toBe(PREVIEW_CSP.download);
+    // A page is served for its preview as the Files view's redacted text, sandboxed, framed only by the app.
+    const page = await get(fileUrl(html!.id));
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(page.headers["content-security-policy"]).toBe(PREVIEW_CSP.html);
+    expect(page.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(page.headers["x-content-type-options"]).toBe("nosniff");
+    expect(page.headers["content-disposition"]).toBeUndefined();
+    expect(page.rawPayload.toString()).toContain("<p>Report</p>");
+    expect(page.rawPayload.toString()).not.toContain(KEY);
+    // A PDF is served inline under its name for the browser's own viewer.
+    const doc = await get(fileUrl(pdf!.id));
+    expect(doc.headers["content-type"]).toBe("application/pdf");
+    expect(doc.headers["content-security-policy"]).toBe(PREVIEW_CSP.pdf);
+    expect(doc.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(doc.headers["content-disposition"]).toBe(`inline; filename*=UTF-8''${encodeURIComponent(pdf!.name)}`);
+    expect(doc.rawPayload.equals(PDF)).toBe(true);
     // A download is the original bytes; the Files view of the page redacts.
     const raw = await get(`${fileUrl(html!.id)}?download=1`);
-    expect(raw.headers["content-type"]).toBe("application/octet-stream");
-    expect(raw.rawPayload.toString()).toContain("<p>Report</p>");
     const view = chatFileSchema.parse((await get(`${fileUrl(html!.id)}/file`)).json());
     expect(view).toMatchObject({ id: html!.id, threadId, name: "page.html", mediaType: "text/html", origin: "agent" });
     expect(view.content.kind).toBe("text");
     expect(view.content.kind === "text" && view.content.text).toContain("<p>Report</p>");
     expect(view.content.kind === "text" && view.content.text).not.toContain(KEY);
-    expect(chatFileSchema.parse((await get(`${fileUrl(pdf!.id)}/file`)).json()).content).toEqual({ kind: "binary" });
+    expect(chatFileSchema.parse((await get(`${fileUrl(pdf!.id)}/file`)).json()).content).toEqual({ kind: "pdf" });
+    expect(chatFileSchema.parse((await get(`${fileUrl(zip!.id)}/file`)).json()).content).toEqual({ kind: "binary" });
     // An unchanged file is a 304 on its etag.
     const etag = String(raw.headers.etag);
     expect((await w.call("GET", `${fileUrl(zip!.id)}`, { cookie, space, headers: { "if-none-match": etag } })).statusCode).toBe(200);
     expect((await w.call("GET", `${fileUrl(html!.id)}?download=1`, { cookie, space, headers: { "if-none-match": etag } })).statusCode).toBe(304);
+    // The page's preview has its own etag: of what it serves, never of the stored bytes.
+    const pageTag = String(page.headers.etag);
+    expect(pageTag).not.toBe(etag);
+    expect((await w.call("GET", fileUrl(html!.id), { cookie, space, headers: { "if-none-match": pageTag } })).statusCode).toBe(304);
+    expect((await w.call("GET", fileUrl(html!.id), { cookie, space, headers: { "if-none-match": etag } })).statusCode).toBe(200);
+  });
+
+  it("downloads a page too big for its preview", async () => {
+    const big = `<!doctype html><p>${"x".repeat(CHAT_FILE_TEXT_MAX_BYTES)}</p>`;
+    writeFileSync(path.join(work, "out", "big.html"), big);
+    const { result } = await send([{ path: "out/big.html" }]);
+    const id = (result.payload as { files: { id: string }[] }).files[0]!.id;
+    const res = await get(fileUrl(id));
+    expect(res.headers["content-type"]).toBe("application/octet-stream");
+    expect(res.headers["content-disposition"]).toBe(attachmentDisposition("big.html"));
+    expect(res.headers["content-security-policy"]).toBe(PREVIEW_CSP.download);
+    expect(res.rawPayload.length).toBe(Buffer.byteLength(big));
+    expect(chatFileSchema.parse((await get(`${fileUrl(id)}/file`)).json()).content).toEqual({ kind: "too_large", limit: CHAT_FILE_TEXT_MAX_BYTES });
+    rmSync(path.join(work, "out", "big.html"));
   });
 
   it("shows a picture inline and downloads it on request; the copy outlives its source", async () => {

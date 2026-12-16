@@ -444,7 +444,7 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
       if (stored) {
         const fh = await openStored(ctx.deps.config.dataDir, spaceOf(req), stored);
         if (!fh) throw notFound("That file");
-        return sendStored(req, reply, stored, fh, { download: req.query.download === "1" });
+        return sendStored(req, reply, stored, fh, { download: req.query.download === "1", redact: (text) => ctx.deps.redactor.redact(text) });
       }
       // A picture uploaded before the store: from the chat's checkouts.
       const segments = await listThreadSegments(spaceOf(req), t.id);

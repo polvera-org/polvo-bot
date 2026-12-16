@@ -1,12 +1,14 @@
-// Serving a chat's stored attachment (#717): the bytes from the host's store, inline only for a
-// picture and as a download otherwise, and the view the Files screen reads. The caller has already
-// found the row through the chat in the caller's space; nothing here takes a path from a request.
+// Serving a chat's stored attachment (#717): the bytes from the host's store for a preview or as a
+// download, and the view the Files screen reads. The caller has already found the row through the
+// chat in the caller's space; nothing here takes a path from a request.
 //
-// Only `image` (inline) and `download` header rows are served here. HTML and PDF previews (#716) add their rows through its shared `previewHeaders`; until
-// then those types are downloads here.
+// A preview goes through the shared header policy of Files (`previewHeaders`, #716): a picture
+// inline, a PDF for the browser's own viewer, and an .html page as the same redacted text the view
+// shows. Anything else, a page too big for the view, and every `download` are downloads.
 import type { FileHandle } from "node:fs/promises";
 
 import { attachmentPreviewOf } from "@polvo/base";
+import { sha256Hex } from "@polvo/base/node";
 import type { Attachment } from "@polvo/db";
 import type { SpaceRef } from "@polvo/kernel";
 import { CHAT_FILE_TEXT_MAX_BYTES, type ChatFileDto } from "@polvo/shared";
@@ -14,10 +16,8 @@ import { openAttachment } from "@polvo/workspaces";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import { etagMatches } from "../http/etag.js";
+import { previewHeaders } from "../http/preview-headers.js";
 import { attachmentsDirOf } from "./deliver.js";
-
-const IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'";
-const DOWNLOAD_CSP = "default-src 'none'; sandbox; frame-ancestors 'none'";
 
 /** `attachment; filename="<ascii>"; filename*=UTF-8''<name>`: every browser gets the real name. */
 export function attachmentDisposition(name: string): string {
@@ -32,29 +32,37 @@ export async function openStored(dataDir: string, space: SpaceRef, row: Attachme
 }
 
 /**
- * Sends `fh` (closed here) as `row`: a picture inline unless `download`, anything else as a
- * download with the shown name. The etag is the bytes' hash: an unchanged file is a 304.
+ * Sends `fh` (closed here) as `row`, unless `download` for its preview: a picture or a PDF as
+ * stored, an .html page no bigger than the view's limit as its redacted text. Anything else is a
+ * download with the shown name. The etag is of what is sent: the bytes' hash, or the page's.
  */
 export async function sendStored(
   req: FastifyRequest,
   reply: FastifyReply,
   row: Attachment,
   fh: FileHandle,
-  o: { download: boolean },
+  o: { download: boolean; redact: (text: string) => string },
 ): Promise<FastifyReply> {
-  const inline = !o.download && attachmentPreviewOf(row.mediaType) === "image";
+  const preview = o.download ? "none" : attachmentPreviewOf(row.mediaType);
+  if (preview === "html" && row.bytes <= CHAT_FILE_TEXT_MAX_BYTES) {
+    let page: Buffer;
+    try {
+      page = Buffer.from(o.redact((await head(fh, CHAT_FILE_TEXT_MAX_BYTES)).toString("utf8")), "utf8");
+    } finally {
+      await fh.close();
+    }
+    const etag = `"${sha256Hex(page)}"`;
+    previewHeaders(reply, "html", { mime: row.mediaType });
+    reply.header("etag", etag);
+    if (etagMatches(req.headers["if-none-match"], etag)) return reply.code(304).send();
+    return reply.header("content-length", String(page.length)).send(page);
+  }
+  const kind = preview === "image" || preview === "pdf" ? preview : "download";
   const etag = `"${row.sha256}"`;
-  reply
-    .header("cache-control", "private, no-cache")
-    .header("etag", etag)
-    .header("x-content-type-options", "nosniff")
-    .header("x-frame-options", "DENY");
-  if (inline) reply.header("content-type", row.mediaType).header("content-security-policy", IMAGE_CSP);
-  else
-    reply
-      .header("content-type", "application/octet-stream")
-      .header("content-security-policy", DOWNLOAD_CSP)
-      .header("content-disposition", attachmentDisposition(row.name));
+  previewHeaders(reply, kind, { mime: row.mediaType, name: row.name });
+  reply.header("etag", etag);
+  // A download names the file for every browser, an ASCII fallback included.
+  if (kind === "download") reply.header("content-disposition", attachmentDisposition(row.name));
   if (etagMatches(req.headers["if-none-match"], etag)) {
     await fh.close();
     return reply.code(304).send();
@@ -80,7 +88,7 @@ async function head(fh: FileHandle, n: number): Promise<Buffer> {
   return buf.subarray(0, got);
 }
 
-/** What the viewer shows of `row` (`fh` is closed here): redacted text, a picture, or binary. */
+/** What the viewer shows of `row` (`fh` is closed here): redacted text, a picture, a PDF, or binary. */
 export async function storedView(
   row: Attachment,
   fh: FileHandle,
@@ -100,6 +108,7 @@ export async function storedView(
     if (preview === "image") {
       return { ...base, content: { kind: "image", mime: row.mediaType as "image/png" | "image/jpeg" | "image/gif" | "image/webp" } };
     }
+    if (preview === "pdf") return { ...base, content: { kind: "pdf" } };
     if (preview === "text" || preview === "html") {
       if (row.bytes > CHAT_FILE_TEXT_MAX_BYTES) return { ...base, content: { kind: "too_large", limit: CHAT_FILE_TEXT_MAX_BYTES } };
       const text = (await head(fh, CHAT_FILE_TEXT_MAX_BYTES)).toString("utf8");

@@ -1,5 +1,7 @@
 import type { FolderFileContent } from "@polvo/shared";
 
+import { minimalPdf } from "./previews";
+
 /**
  * The files the mock's `files` scenario delivers to a chat (#717): one from the agent's working
  * folder, one from its memory, one from the shared folder, and a picture. Fixture content, not UI.
@@ -39,8 +41,8 @@ const PNG = Uint8Array.from(
   (c) => c.charCodeAt(0),
 );
 
-/** The head of a PDF, then binary bytes: shown as binary until PDF previews land. */
-const PDF = Uint8Array.from([...enc.encode("%PDF-1.7\n"), 0xe2, 0xe3, 0xcf, 0xd3, 0x00, 0x0a]);
+/** A real one-page PDF, for the browser's own viewer. */
+const PDF = minimalPdf("Plan for March");
 
 export const CHAT_FILE_FIXTURES: readonly ChatFileFixture[] = [
   {
@@ -62,7 +64,7 @@ export const CHAT_FILE_FIXTURES: readonly ChatFileFixture[] = [
     name: "Plan – March.pdf",
     mediaType: "application/pdf",
     bytes: PDF,
-    content: { kind: "binary" },
+    content: { kind: "pdf" },
   },
   {
     key: "chart",

@@ -5,14 +5,21 @@ import { Link, useLocation } from "react-router";
 
 import { chatFileContentUrl, useChatFile } from "../../api/chatFiles";
 import { ApiError } from "../../api/client";
+import { useRawFrame } from "../../api/rawFrame";
 import { useRawImage } from "../../api/rawImage";
 import { useThread } from "../../api/threads";
 import { PageScaffold } from "../../components/PageScaffold";
 import { formatStamp } from "../../lib/dates";
 import { parseChatFileUrl } from "./chatFileUrls";
 import { fileIconOf } from "./fileKind";
-import { FileHeader } from "./FileScreen";
-import { FileViewer, ImageFrame, ViewerNotice, ViewerSkeleton } from "./FileViewer";
+import { FileHeader, Framed } from "./FileScreen";
+import {
+  FileViewer,
+  ImageFrame,
+  ViewerNotice,
+  ViewerSkeleton,
+  type FramePreview,
+} from "./FileViewer";
 
 /**
  * Route `/folders/chat/:threadId/:attachmentId`: a file an agent sent to a chat (#717), read only,
@@ -50,6 +57,11 @@ export function ChatFileScreen() {
 function ChatImage(p: { url: string; path: string; bytes: number; mime: string }) {
   const img = useRawImage(p.url);
   return <ImageFrame {...img} path={p.path} bytes={p.bytes} mime={p.mime} />;
+}
+
+/** An .html page (sandboxed) or a PDF of the chat, framed from its content URL. */
+function ChatFrame({ url, frame }: { url: string; frame: FramePreview }) {
+  return <Framed frame={frame} src={useRawFrame(url)} />;
 }
 
 function DownloadButton({ threadId, id, name }: { threadId: string; id: string; name: string }) {
@@ -127,6 +139,7 @@ function ChatFile({ threadId, id }: { threadId: string; id: string }) {
               bytes={file.bytes}
               content={file.content}
               renderImage={(i) => <ChatImage url={chatFileContentUrl(threadId, id)} {...i} />}
+              renderFrame={(f) => <ChatFrame url={chatFileContentUrl(threadId, id)} frame={f} />}
             />
           </>
         )}
