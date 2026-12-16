@@ -12,11 +12,55 @@ const css = readFileSync(
   join(import.meta.dirname, "../src/components/SegmentedControl/SegmentedControl.css"),
   "utf8",
 );
-const value = (selector: string, prop: string): string | null => {
-  const at = css.indexOf(`${selector} {`);
+const valueIn = (sheet: string, selector: string, prop: string): string | null => {
+  const at = sheet.indexOf(`${selector} {`);
   if (at < 0) return null;
-  const rule = css.slice(at, css.indexOf("}", at));
+  const rule = sheet.slice(at, sheet.indexOf("}", at));
   return new RegExp(`(?:^|[;{\\s])${prop}:\\s*([^;]+);`).exec(rule)?.[1]?.trim() ?? null;
+};
+const value = (selector: string, prop: string) => valueIn(css, selector, prop);
+/** The phone's rules: the stylesheet from its touch media block on. */
+const phone = css.slice(css.indexOf("@media (max-width: 767px)"));
+const tokens = readFileSync(join(import.meta.dirname, "../src/theme/tokens.css"), "utf8");
+/** A length in px from a stylesheet expression (calc/min/max of px), with `--_h` and `100%` given. */
+const px = (expr: string, at: { h?: number; pct?: number }): number => {
+  const tokens =
+    expr
+      .replace(/var\(--_h\)/g, `${at.h}px`)
+      .replace(/100%/g, `${at.pct}px`)
+      .match(/-?\d+(?:\.\d+)?(?:px)?|calc\(|min\(|max\(|[-+*/(),]/g) ?? [];
+  let i = 0;
+  const next = () => tokens[i++] ?? "";
+  // sum := term (("+" | "-") term)*; term := atom (("*" | "/") atom)*
+  const sum = (): number => {
+    let v = term();
+    while (tokens[i] === "+" || tokens[i] === "-") v = next() === "+" ? v + term() : v - term();
+    return v;
+  };
+  const term = (): number => {
+    let v = atom();
+    while (tokens[i] === "*" || tokens[i] === "/") v = next() === "*" ? v * atom() : v / atom();
+    return v;
+  };
+  const atom = (): number => {
+    const t = next();
+    if (t.endsWith("px")) return Number(t.slice(0, -2));
+    if (t === "min(" || t === "max(") {
+      const args = [sum()];
+      while (next() === ",") args.push(sum());
+      return t === "min(" ? Math.min(...args) : Math.max(...args);
+    }
+    if (t === "(" || t === "calc(") {
+      const v = sum();
+      expect(next()).toBe(")");
+      return v;
+    }
+    if (/^\d/.test(t)) return Number(t);
+    throw new Error(`Unexpected "${t}" in ${expr}`);
+  };
+  const v = sum();
+  expect(i, expr).toBe(tokens.length);
+  return v;
 };
 
 const options = [
@@ -80,12 +124,43 @@ describe("SegmentedControl", () => {
     expect(screen.getByRole("radio", { name: "Codex" })).toHaveFocus();
   });
 
-  it("keeps a phone's wrapped rows apart by a hit area's reach, and other rows as they were", () => {
-    // On a phone an option's invisible hit area reaches 3px past its pill (inset: -3px 0), so
-    // wrapped rows need 6px between them: nearer, a tap on one option's edge hits the next one.
+  it("sets wrapped rows apart, and leaves the single-row track's gap as it was", () => {
+    // Wrapped rows sit 6px apart with 2px between options (a phone widens the rows, below).
     expect(value(".polvo-segmented--wrap", "gap")).toBe("6px 2px");
     // The single-row track keeps its own 2px gap, and only wrapped rows get the wider one.
     expect(value(".polvo-segmented", "gap")).toBe("2px");
+  });
+
+  it("on a phone, sets wrapped rows apart by both rows' hit areas and the browser's rounding", () => {
+    // The phone's option hit area reaches past its pill by the ::after inset's top. Two rows
+    // reach toward each other, and Chromium snaps sub-pixel hit areas: at a 6px gap with rows
+    // at .67px offsets a tap 2.2px under a first-row option hit the second row (PR #724).
+    const inset = valueIn(phone, ".polvo-segmented__option::after", "inset");
+    expect(inset).toMatch(/ 0$/);
+    const touchH = Number(/--polvo-control-h-md:\s*(\d+)px;/.exec(tokens)?.[1]);
+    expect(valueIn(phone, ".polvo-segmented--md", "--_h")).toBe("var(--polvo-control-h-md)");
+    const sizes = {
+      touch: touchH,
+      compact: px(value(".polvo-segmented--sm", "--_h") ?? "", {}),
+    };
+    const rowGap = valueIn(phone, ".polvo-segmented--wrap", "row-gap");
+    expect(rowGap).not.toBeNull();
+    const gaps = Object.fromEntries(
+      Object.entries(sizes).map(([size, h]) => {
+        const option = px(
+          value(".polvo-segmented--wrap .polvo-segmented__option", "min-height") ?? "",
+          { h },
+        );
+        const reach = -px(inset!.replace(/ 0$/, ""), { pct: option });
+        const gap = px(rowGap!, { h });
+        expect(gap, size).toBeGreaterThanOrEqual(2 * reach + 2);
+        return [size, gap];
+      }),
+    );
+    expect(gaps).toEqual({ touch: 8, compact: 24 });
+    // Only wrapped rows: the phone leaves the single-row track's own gaps alone.
+    expect(valueIn(phone, ".polvo-segmented", "gap")).toBeNull();
+    expect(valueIn(phone, ".polvo-segmented", "row-gap")).toBeNull();
   });
 
   it("controlled + icon-only: label becomes the name and tooltip", async () => {
