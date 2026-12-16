@@ -10,6 +10,8 @@
 
 .set-lede {
   margin: 0;
+  /* the column grows with the window; a line of prose stays short enough to follow */
+  max-width: var(--polvo-reading-max);
   font-size: var(--polvo-text-sm);
   color: var(--polvo-text-muted);
   line-height: 1.5;

@@ -106,3 +106,42 @@ describe("route smoke tests (mock transport)", () => {
   it("unknown path keeps the frame and offers the way home", () =>
     expectView("/nope", "Not found"));
 });
+
+/** The `Screen` the route draws, once its heading is there. */
+async function screenOf(path: string, heading: string | RegExp): Promise<HTMLElement> {
+  renderApp(path, { spaceId: SPACE.polvera });
+  const h1 = (await screen.findAllByRole("heading", { level: 1, name: heading }, { timeout: 3000 }))[0];
+  const section = h1?.closest<HTMLElement>(".polvo-screen");
+  if (!section) throw new Error(`no screen around the heading of ${path}`);
+  return section;
+}
+
+describe("column width", () => {
+  // Every page of the Settings place takes the column that grows with the window.
+  it.each([
+    ["/settings", "Settings"],
+    ["/settings/general", "General"],
+    ["/settings/credentials", "Keys & logins"],
+    ["/agents", "Agents"],
+    ["/skills", "Skills"],
+    ["/plugins", "Plugins"],
+    ["/plugins/claude", /Claude Code/],
+    [`/agents/${agent}/edit`, /^Edit /],
+  ])("%s steps up with the window", async (path, heading) => {
+    expect(await screenOf(path, heading)).toHaveClass("polvo-screen--stepped");
+  });
+
+  it("the chat thread steps up the same way", async () => {
+    expect(await screenOf(`/chat/${threadOf(agent)}`, "Zine Editor")).toHaveClass(
+      "polvo-screen--stepped",
+    );
+  });
+
+  it("a page outside Settings keeps the reading column", async () => {
+    expect(await screenOf("/automations", "Automations")).toHaveClass("polvo-screen--reading");
+  });
+
+  it("a Settings page that asks for its own width keeps it", async () => {
+    expect(await screenOf("/team", "Who can ask whom")).toHaveClass("polvo-screen--wide");
+  });
+});

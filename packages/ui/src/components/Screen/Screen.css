@@ -18,6 +18,24 @@
   .polvo-screen--full {
     --_column: none;
   }
+  /* The column steps up with the window: the reading width (720px) up to 1279px, then wider, so
+     a big screen is not a thin strip. Prose inside keeps its own measure (a form's fields, a
+     paragraph); lists, tables and grids take the whole column. */
+  @media (min-width: 1280px) {
+    .polvo-screen--stepped {
+      --_column: 820px;
+    }
+  }
+  @media (min-width: 1600px) {
+    .polvo-screen--stepped {
+      --_column: 960px;
+    }
+  }
+  @media (min-width: 1920px) {
+    .polvo-screen--stepped {
+      --_column: 1100px;
+    }
+  }
 
   /* ---- bar: 56px, never scrolls ---- */
   .polvo-screen__bar {

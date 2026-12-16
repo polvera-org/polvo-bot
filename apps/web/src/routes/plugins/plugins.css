@@ -14,10 +14,10 @@
 
 /* ---- installed plugins as cards: icon, name, mark, a gear and a switch ---- */
 
-/* One column on a phone; side by side when the text column is wide enough for two. */
+/* One column on a phone; side by side when the column has room: two at 820px, three from 960px. */
 .plugins-installed {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   gap: var(--polvo-space-3);
   min-width: 0;
 }

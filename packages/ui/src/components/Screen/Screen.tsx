@@ -8,7 +8,7 @@ import {
 
 import { cx } from "../../internal/cx.js";
 
-export type ScreenWidth = "reading" | "wide" | "full";
+export type ScreenWidth = "reading" | "wide" | "stepped" | "full";
 
 export interface ScreenProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   /** The screen's name, rendered as its `h1` in the bar. */
@@ -42,7 +42,11 @@ export interface ScreenProps extends Omit<HTMLAttributes<HTMLElement>, "title"> 
   footer?: ReactNode;
   /** A `Fab`, floated over the bottom end of the body. */
   fab?: ReactNode;
-  /** Column width of body and footer: `reading` 720px (default), `wide` 960px, `full` edge to edge. */
+  /**
+   * Column width of body and footer: `reading` 720px (default), `wide` 960px, `stepped` 720px
+   * that grows with the window (820px from 1280px, 960px from 1600px, 1100px from 1920px), `full`
+   * edge to edge.
+   */
   width?: ScreenWidth;
   /** Body padding. Turn off for a canvas or a scroll that manages its own (default true). */
   padded?: boolean;
