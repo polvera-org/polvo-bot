@@ -7,6 +7,8 @@ import {
   type SpaceFilesReadOnlyReason,
 } from "@polvo/shared";
 
+import { PREVIEW_HTML } from "./previews";
+
 /*
  * The space's own polvo files in the demo (`docs/plans/folders-tab.plan.mdx`, "The space's own
  * root"): shared knowledge and each agent's memory. These are the seed; edits and deletes are
@@ -50,6 +52,7 @@ function sharedFiles(): Record<string, Node> {
       redacted: true,
     },
     "archive/old-plan.md": text("# Old plan\n\nKept for reference.\n"),
+    "notes/isolation-check.html": text(PREVIEW_HTML),
     "archive/.sync": { ...text("synced\n"), hidden: true },
   };
 }

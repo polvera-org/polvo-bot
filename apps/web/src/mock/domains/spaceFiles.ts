@@ -1,5 +1,6 @@
 import {
   avatarSeedOf,
+  isHtmlPreviewPath,
   isSpaceFilesPathAllowed,
   SPACE_FILES_WRITE_MAX_BYTES,
   spaceFilesWriteBody,
@@ -161,6 +162,16 @@ export const routes = [
   }),
 
   route("GET", "/space-files/file", (ctx) => readFile(ctx)),
+
+  /** An .html page's text for its sandboxed preview, as the API serves it; nothing else. */
+  route("GET", "/space-files/raw", async (ctx) => {
+    const file = await readFile(ctx);
+    if (!isHtmlPreviewPath(file.path) || file.content.kind !== "text") throw missing();
+    const body = new TextEncoder().encode(file.content.text);
+    return new Response(new Blob([body], { type: "text/html; charset=utf-8" }), {
+      headers: { "content-type": "text/html; charset=utf-8", "content-length": String(body.length) },
+    });
+  }),
 
   route("PUT", "/space-files/file", async (ctx): Promise<SpaceFilesFileDto> => {
     const body = parse(spaceFilesWriteBody, ctx.body);
