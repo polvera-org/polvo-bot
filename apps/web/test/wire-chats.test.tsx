@@ -20,6 +20,7 @@ import { Roster } from "../src/layout/Roster";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
 import { CHAT } from "../src/mock/fixtures/orchestration";
 import { AgentChats } from "../src/routes/chat/AgentChats";
+import { Home } from "../src/routes/chat/Home";
 import { activityOf, applyRunEvent, newRunView } from "../src/routes/chat/run";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { user } from "./chat-helpers";
@@ -118,6 +119,7 @@ function mount(path: string) {
   const router = createMemoryRouter(
     [
       { path: "/", element: <Roster /> },
+      { path: "/home", element: <Home /> },
       { path: "/chats/:agentId", element: <AgentChats /> },
       { path: "/chat/:threadId", element: <p>a chat</p> },
     ],
@@ -309,6 +311,35 @@ describe("the sidebar on the real API", () => {
     expect(router.state.location.pathname).toBe(`/chat/${id(1)}`);
     // With a modifier the browser gets the click: the row is a link to the agent's page.
     expect(link).toHaveAttribute("href", `/agents/${A}`);
+  });
+
+  it("an agent working in a chat beyond the owner's five says so on its row (#486)", async () => {
+    // The server lists a busy chat besides the five the owner last wrote in: the lead's work-loop
+    // chat, which only the lead's own work writes in.
+    sidebarApi((c) => {
+      if (c.path !== "/api/threads") return undefined;
+      const others = [1, 2, 3, 4, 5].map((n) =>
+        chat({ id: id(n), isDefault: false, title: `Chat ${n}`, updatedAt: at(n), lastOwnerAt: at(n) }),
+      );
+      const loop = chat({ id: id(6), isDefault: false, title: "Work loop", state: "working", updatedAt: at(0) });
+      return { body: { items: [chat({ id: id(100), title: "Zine Editor", otherChats: 6 }), loop, ...others] } };
+    });
+    mount("/");
+    expect(await screen.findByRole("link", { name: "Zine Editor, working in Work loop" })).toBeInTheDocument();
+  });
+
+  it("Home shows that agent's face working and moving, opening the busy chat (#486)", async () => {
+    sidebarApi((c) => {
+      if (c.path !== "/api/threads") return undefined;
+      const loop = chat({ id: id(6), isDefault: false, title: "Work loop", state: "working", updatedAt: at(0) });
+      return { body: { items: [chat({ id: id(100), title: "Zine Editor", otherChats: 1 }), loop] } };
+    });
+    mount("/home");
+    const face = await screen.findByRole("link", { name: /^Zine Editor/ });
+    expect(face).toHaveAttribute("href", `/chat/${id(6)}`);
+    const avatar = face.querySelector(".polvo-agent-avatar")!;
+    expect(avatar).toHaveAttribute("data-state", "working");
+    expect(avatar).toHaveClass("polvo-agent-avatar--animated");
   });
 
   it("a deleted agent's row opens its chat, and asks for no chat of it", async () => {

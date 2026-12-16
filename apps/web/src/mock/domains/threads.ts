@@ -728,7 +728,7 @@ function liveThread(row: ThreadRowX): void {
 export const routes = [
   /**
    * The sidebar: every default chat and routine, and per agent its five newest other chats
-   * (not archived, not children). Newest activity first.
+   * (not archived, not children) plus any other one that is busy. Newest activity first.
    */
   route("GET", "/threads", (ctx) => {
     const rows = ensureThreads(ctx);
@@ -752,10 +752,14 @@ export const routes = [
       if (x === undefined && y !== undefined) return 1;
       return b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
     };
+    // A busy chat is listed whatever its rank, so its agent's row and Home face show it (#486).
     const others = new Map<string, ThreadDto[]>();
+    const ranked = new Map<string, number>();
     for (const t of dtos(rows.filter(isOtherChat)).sort(byOwner)) {
       const list = others.get(t.agentId ?? "") ?? [];
-      if (list.length < SIDEBAR_CHATS) list.push(t);
+      const rank = (ranked.get(t.agentId ?? "") ?? 0) + 1;
+      ranked.set(t.agentId ?? "", rank);
+      if (rank <= SIDEBAR_CHATS || (t.state !== "idle" && t.state !== "error")) list.push(t);
       others.set(t.agentId ?? "", list);
     }
     // The rows keep activity order; an agent's other chats take that agent's places in it, ranked
