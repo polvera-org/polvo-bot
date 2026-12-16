@@ -4,13 +4,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   deleteChatThread,
+  deleteStagedAttachment,
   getAttachment,
   insertAttachments,
   markAttachmentsCarded,
+  markAttachmentsSent,
   listThreadAttachments,
 } from "../src/index.js";
 import type { Agent, AttachmentInput, SpaceRef } from "../src/index.js";
 import { createAgent } from "../src/repos/agents.js";
+import { appendMessage } from "../src/repos/messages.js";
 import { createRun } from "../src/repos/runs.js";
 import { createThread, ensureCurrentSegment } from "../src/repos/threads.js";
 import { sql } from "../src/sql.js";
@@ -173,5 +176,43 @@ describe.skipIf(!reachable)("attachments", () => {
     expect((await getAttachment(space, chat.id, attachment.id))?.runId).toBeNull();
     await deleteChatThread(space, chat.id, () => undefined);
     expect(await getAttachment(space, chat.id, attachment.id)).toBeNull();
+  });
+
+  it("ties an upload to the message that sent it once, and lets only an unsent upload be removed", async () => {
+    const { chat, run } = await chatWithRun();
+    const other = await chatWithRun();
+    const upload = (threadId: string) =>
+      insertAttachment(
+        space,
+        input(threadId, null, { origin: "upload", sourceRoot: null, sourcePath: null }),
+      );
+    const a = (await upload(chat.id)).attachment;
+    const b = (await upload(chat.id)).attachment;
+    const delivered = (await insertAttachment(space, input(chat.id, run.id))).attachment;
+    const elsewhere = (await upload(other.chat.id)).attachment;
+    const message = (m: string) =>
+      withSpaceDb(S, async (db) => {
+        const seg = await ensureCurrentSegment(db, chat.id);
+        return (await appendMessage(db, { sessionId: seg.id, author: { kind: "owner" }, text: m }))
+          .message;
+      });
+    const first = await message("first");
+    // Only this chat's uploads: an agent's file and another chat's upload are left as they were.
+    await markAttachmentsSent(space, chat.id, [a.id, delivered.id, elsewhere.id], first.id);
+    expect((await getAttachment(space, chat.id, a.id))?.messageId).toBe(first.id);
+    expect((await getAttachment(space, chat.id, delivered.id))?.messageId).toBeNull();
+    expect((await getAttachment(space, other.chat.id, elsewhere.id))?.messageId).toBeNull();
+    // Sent again with a later message: it keeps the first.
+    const second = await message("second");
+    await markAttachmentsSent(space, chat.id, [a.id], second.id);
+    expect((await getAttachment(space, chat.id, a.id))?.messageId).toBe(first.id);
+    await markAttachmentsSent(space, chat.id, [], second.id);
+
+    expect(await deleteStagedAttachment(space, chat.id, a.id)).toBeNull();
+    expect(await deleteStagedAttachment(space, chat.id, delivered.id)).toBeNull();
+    expect(await deleteStagedAttachment(space, chat.id, elsewhere.id)).toBeNull();
+    expect(await deleteStagedAttachment(space, chat.id, b.id)).toEqual(b);
+    expect(await getAttachment(space, chat.id, b.id)).toBeNull();
+    expect(await getAttachment(space, chat.id, a.id)).not.toBeNull();
   });
 });
