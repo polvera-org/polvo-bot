@@ -16,6 +16,22 @@
     --_h: 28px;
   }
 
+  /* Many options in a narrow place: the track grows as its options wrap onto more lines, and
+     every option keeps its own pill (a segmented option is a pill, not a slice of a track).
+     The rows are 6px apart; a phone spaces them wider still (below). */
+  .polvo-segmented--wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 2px;
+    height: auto;
+    max-width: 100%;
+  }
+  .polvo-segmented--wrap .polvo-segmented__option {
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: calc(var(--_h) - 6px);
+  }
+
   .polvo-segmented__option {
     display: inline-flex;
     align-items: center;
@@ -91,6 +107,13 @@
       content: "";
       position: absolute;
       inset: min(-3px, calc((100% - 44px) / 2)) 0;
+    }
+    /* Wrapped rows: each option's hit area reaches past its pill (3px, or up to 44px tall for
+       the compact size: (44 - (h - 6)) / 2), so rows sit two reaches apart plus 2px, which the
+       browser's sub-pixel snapping of the hit areas eats: 8px at the touch size, 24px compact.
+       Nearer, a tap on one option's edge lands on the option in the next row. */
+    .polvo-segmented--wrap {
+      row-gap: max(8px, calc(52px - var(--_h)));
     }
   }
 }

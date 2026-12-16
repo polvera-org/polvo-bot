@@ -1863,9 +1863,7 @@
   text-transform: none;
 }
 .setup-panel__programs {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  display: flex;
 }
 .setup-panel__models {
   display: flex;
@@ -2085,13 +2083,6 @@
   color: var(--polvo-text);
 }
 @media (max-width: 767px) {
-  .setup-panel__programs {
-    display: flex;
-  }
-  .setup-panel__programs .polvo-segmented__option {
-    flex: 1;
-    justify-content: center;
-  }
   .setup-panel__model.polvo-button {
     min-height: 40px;
   }
