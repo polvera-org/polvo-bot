@@ -101,6 +101,29 @@ export function nodeAt(root: PaneNode, path: readonly number[]): PaneNode | null
   return node;
 }
 
+/** The same tree: same shape, ids, contents and sizes. */
+export function sameNode(a: PaneNode, b: PaneNode): boolean {
+  if (a === b) return true;
+  if (a.t === "leaf") return b.t === "leaf" && a.id === b.id && a.c === b.c;
+  if (b.t === "leaf") return false;
+  return (
+    a.dir === b.dir &&
+    a.kids.length === b.kids.length &&
+    a.sizes.length === b.sizes.length &&
+    a.sizes.every((s, i) => s === b.sizes[i]) &&
+    a.kids.every((k, i) => sameNode(k, b.kids[i]!))
+  );
+}
+
+/** The same tab in every field. */
+export const sameTab = (a: LayoutTab, b: LayoutTab): boolean =>
+  a === b ||
+  (a.id === b.id &&
+    a.at === b.at &&
+    a.focus === b.focus &&
+    a.name === b.name &&
+    sameNode(a.root, b.root));
+
 /** Replaces the tab `tabId` with `fn(tab)`. The same layout when the tab is missing or unchanged. */
 export function withTab(
   layout: TabLayout,

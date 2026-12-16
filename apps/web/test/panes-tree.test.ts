@@ -13,6 +13,8 @@ import {
   nodeAt,
   normaliseLayout,
   pathOf,
+  sameNode,
+  sameTab,
   sharesOf,
   whereIs,
   withTab,
@@ -89,6 +91,34 @@ describe("reading the tree", () => {
     // 39 units, then an emoji of two units would go over: cut before it, never half of it
     expect(cleanName(`${"x".repeat(39)}😀`)).toBe("x".repeat(39));
     expect(cleanName(`${"x".repeat(38)} 😀`)).toBe(`${"x".repeat(38)}`);
+  });
+});
+
+describe("sameNode and sameTab", () => {
+  it("compare by value: shape, ids, contents, sizes and the tab's fields", () => {
+    const a = refactor();
+    const copy = JSON.parse(JSON.stringify(a)) as typeof a;
+    expect(sameTab(a, copy)).toBe(true);
+    expect(sameNode(a.root, copy.root)).toBe(true);
+    expect(sameTab(a, { ...copy, focus: pid("vero") })).toBe(false);
+    expect(sameTab(a, { ...copy, name: null })).toBe(false);
+    expect(sameTab(a, { ...copy, at: 2 })).toBe(false);
+    expect(
+      sameNode(
+        a.root,
+        S("row", [L("ayan"), S("col", [L("file"), L("vero")], [0.5, 0.5])], [0.5, 0.5]),
+      ),
+    ).toBe(false);
+    expect(
+      sameNode(
+        a.root,
+        S("col", [L("ayan"), S("row", [L("file"), L("vero")], [0.6, 0.4])], [0.5, 0.5]),
+      ),
+    ).toBe(false);
+    expect(sameNode(L("a"), L("a", "other"))).toBe(false);
+    expect(sameNode(L("a"), a.root)).toBe(false);
+    expect(sameNode(a.root, L("a"))).toBe(false);
+    expect(sameNode(S("row", [L("a"), L("b")]), S("row", [L("a"), L("b"), L("c")]))).toBe(false);
   });
 });
 

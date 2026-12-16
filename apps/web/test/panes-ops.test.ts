@@ -681,6 +681,18 @@ describe("dropLeaf", () => {
     expect(r).toEqual({ layout, refused: "no-room" });
   });
 
+  it("changes nothing for a pane dropped where it already is", () => {
+    const layout = doc({ ...pair(1), focus: pid("b") });
+    const r = dropLeaf(
+      layout,
+      { tabId: tid(1), leafId: pid("b") },
+      { tabId: tid(1), leafId: pid("a") },
+      "right",
+    );
+    expect(r).toEqual({ layout, refused: null });
+    expect(r.layout).toBe(layout);
+  });
+
   it("changes nothing for a pane dropped on itself or on something gone", () => {
     const layout = doc(pair(1), plain(2, "solo"));
     expect(

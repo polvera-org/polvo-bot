@@ -11,6 +11,7 @@ import {
   nodeAt,
   pathOf,
   randomIds,
+  sameTab,
   sharesOf,
   tabOf,
   whereIs,
@@ -477,7 +478,9 @@ function swapAcross(layout: TabLayout, from: Place, to: Place): TabLayout {
  * (it takes half of the target's place, as `insertBeside`); the centre swaps the two. A group's tab
  * cannot go into a group (`group-in-group`). The moved pane keeps its id and becomes its new tab's
  * focus; the tab it left closes the pane as `closeLeaf` does. A move inside one tab keeps the name.
- * A pane dropped on itself changes nothing (the same layout).
+ * A pane dropped on itself changes nothing (the same layout). A pane dropped on an edge that puts
+ * it back on the spot it holds changes only the focus: the same layout when it was focused
+ * already, else a new one with the focus on it.
  */
 export function dropLeaf(
   layout: TabLayout,
@@ -502,7 +505,9 @@ export function dropLeaf(
       return refuse(layout, "no-room");
     }
     const moved = { ...insertBeside(without, tl.id, zone, sl), focus: sl.id, name: tt.name };
-    return ok(withTab(layout, tt.id, () => moved));
+    // The tab comes out equal to what it was (the pane put back on the spot it held, already
+    // focused): keep the same object. A drop that only moves the focus is a change.
+    return ok(sameTab(moved, tt) ? layout : withTab(layout, tt.id, () => moved));
   }
   const refused = splitRefusal(tt, tl.id, dir, opts);
   if (refused) return refuse(layout, refused);
