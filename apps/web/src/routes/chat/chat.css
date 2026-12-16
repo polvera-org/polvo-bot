@@ -728,6 +728,17 @@
   gap: var(--polvo-space-2);
   color: var(--polvo-sky-text);
 }
+/* While a run has said nothing yet: dots and a thinking phrase, quiet as the time beside it (the
+   words are not a claim about what it is doing, so they are not sky). The phrase may wrap on a
+   phone; the dots stay on its first line. */
+.turn-foot__thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 /* "About this run": the quietest thing on the line. Subtle words' colour, no fill, smaller than
    the text beside it; under the pointer or the keyboard it turns to plain text colour on the
    same overlay the line's other buttons use. It has no selected state: open is the popover. */
