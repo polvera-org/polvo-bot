@@ -94,7 +94,12 @@ describe("the files card", () => {
     await waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/folders\/chat\//));
     const path = app.router.state.location.pathname;
     expect(parseChatFileUrl(path)?.threadId).toBe(threadId);
-    // The viewer's text, numbered: the page as sent.
+    // The page first, in a frame that grants scripts and nothing more; Source is the page as sent.
+    const frame = await screen.findByTitle("readers-report.html, preview");
+    expect(frame.tagName).toBe("IFRAME");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    await waitFor(() => expect(frame).toHaveAttribute("src", "blob:x"));
+    await u.click(screen.getByRole("radio", { name: "Source" }));
     expect(
       await screen.findByText(/Issue three is where the pages got shorter/),
     ).toBeInTheDocument();
@@ -105,7 +110,7 @@ describe("the files card", () => {
     expect(crumbs.getByRole("link")).toHaveAttribute("href", `/chat/${threadId}`);
   });
 
-  it("shows a picture as a picture and a PDF as a file it can't show, each with Download", async () => {
+  it("shows a picture as a picture and a PDF in the browser's own viewer, each with Download", async () => {
     const { u, app, card } = await sent();
     const back = app.router.state.location.pathname;
     await u.click(within(card).getByRole("link", { name: /^chart\.png/ }));
@@ -113,9 +118,13 @@ describe("the files card", () => {
     await app.router.navigate(back);
     const again = await screen.findByTestId("files-card");
     await u.click(within(again).getByRole("link", { name: /^Plan – March\.pdf/ }));
-    expect(
-      await screen.findByText("polvo can't show this file. It isn't text."),
-    ).toBeInTheDocument();
+    const pdf = await waitFor(() => {
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="Plan – March.pdf"]');
+      if (!frame) throw new Error("no PDF frame yet");
+      return frame;
+    });
+    expect(pdf.getAttribute("sandbox")).toBeNull();
+    await waitFor(() => expect(pdf).toHaveAttribute("src", "blob:x"));
     expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute(
       "download",
       "Plan – March.pdf",

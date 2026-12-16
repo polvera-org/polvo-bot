@@ -28,8 +28,8 @@ import {
   status,
 } from "./actions/checkout.js";
 import { checkBaseBranch, workspaceBranches } from "./actions/branches.js";
-import { diskFile, diskImage, diskTree, folderSource } from "./actions/folder-disk.js";
-import { folderFile, folderImage, folderTree } from "./actions/folder-files.js";
+import { diskFile, diskRaw, diskTree, folderSource } from "./actions/folder-disk.js";
+import { folderFile, folderRaw, folderTree } from "./actions/folder-files.js";
 import type { SessionActionsCtx } from "./actions/ctx.js";
 import { load, onPublished } from "./actions/ctx.js";
 import { freshness, gitCredentialFor, prepareWorkspace, sync } from "./actions/folders.js";
@@ -105,11 +105,11 @@ export function createSessionActions(d: SessionActionsDeps) {
     checkBaseBranch: bind(checkBaseBranch),
     folderTree: bind(folderTree),
     folderFile: bind(folderFile),
-    folderImage: bind(folderImage),
+    folderRaw: bind(folderRaw),
     folderSource: bind(folderSource),
     diskTree: bind(diskTree),
     diskFile: bind(diskFile),
-    diskImage: bind(diskImage),
+    diskRaw: bind(diskRaw),
     sync: bind(sync),
     gitCredentialFor: bind(gitCredentialFor),
     diff: bind(diff),

@@ -4,6 +4,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   attachmentPreviewOf,
   detectMediaType,
+  isHtmlPreviewPath,
   safeAttachmentName,
 } from "../src/index.js";
 
@@ -90,4 +91,15 @@ describe("safeAttachmentName", () => {
 
 it("caps an attachment at 50,000,000 bytes", () => {
   expect(MAX_ATTACHMENT_BYTES).toBe(50_000_000);
+});
+
+describe("isHtmlPreviewPath", () => {
+  it("is true for .html and .htm, any case, at any depth", () => {
+    for (const p of ["index.html", "a/b/page.htm", "REPORT.HTML", "x/Y.HtM"]) expect(isHtmlPreviewPath(p)).toBe(true);
+  });
+
+  it("is false for anything else, SVG and a bare or dot name included", () => {
+    for (const p of ["a.svg", "a.xhtml", "html", ".html", "dir.html/readme.md", "a.html.txt", "a.md", ""])
+      expect(isHtmlPreviewPath(p)).toBe(false);
+  });
 });

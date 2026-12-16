@@ -4,6 +4,7 @@ export { CodedError, isCodedError } from "./errors.js";
 export type { CodedErrorOptions } from "./errors.js";
 export { clip, errorMessage, isRecord, slugify } from "./text.js";
 export { sleep } from "./time.js";
+export { isHtmlPreviewPath } from "./file-preview.js";
 
 /**
  * What a routine's `core.prompt_agent` step holds as its `agentId` to ask the space's main agent,

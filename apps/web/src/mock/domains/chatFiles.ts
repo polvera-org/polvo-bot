@@ -1,13 +1,14 @@
 import type { ChatFileDto } from "@polvo/shared";
 
 import { chatFileFixture } from "../fixtures/chatFiles";
+import { mockRaw } from "../fixtures/previews";
 import { HttpError, route, type MockContext } from "../http";
 import { T, type ThreadRow } from "../types";
 import { getInSpace } from "./util";
 
 /**
- * Files delivered to a chat (#717): `GET /threads/:id/attachments/:aid` (a picture inline,
- * anything else as a download; `?download=1` always a download) and `.../file` (what the Files
+ * Files delivered to a chat (#717): `GET /threads/:id/attachments/:aid` (a picture, a PDF or an
+ * .html page's text for its preview, anything else as a download; `?download=1` always a download) and `.../file` (what the Files
  * screen shows). Rows are made by the `files` scenario (`scripts.ts`); their bytes are fixtures.
  */
 
@@ -51,14 +52,18 @@ export const routes = [
 
   route("GET", "/threads/:id/attachments/:attachmentId", (ctx) => {
     const { fixture } = open(ctx);
-    const inline = ctx.query.get("download") !== "1" && fixture.mediaType.startsWith("image/");
-    const type = inline ? fixture.mediaType : "application/octet-stream";
-    return new Response(new Blob([fixture.bytes as BlobPart], { type }), {
+    const shown =
+      ctx.query.get("download") === "1"
+        ? null
+        : mockRaw(fixture.name, fixture.content, fixture.bytes);
+    const type = shown?.type ?? "application/octet-stream";
+    const body = shown?.body ?? fixture.bytes;
+    return new Response(new Blob([body as BlobPart], { type }), {
       headers: {
         "content-type": type,
-        "content-length": String(fixture.bytes.length),
+        "content-length": String(body.length),
         "x-content-type-options": "nosniff",
-        ...(inline ? {} : { "content-disposition": disposition(fixture.name) }),
+        ...(shown ? {} : { "content-disposition": disposition(fixture.name) }),
       },
     });
   }),

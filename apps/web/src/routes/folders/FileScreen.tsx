@@ -10,8 +10,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { ApiError, errorMessage, reasonOf } from "../../api/client";
-import { useDiskFile, useDiskImage, useFolderSource, useRefreshFolder } from "../../api/folderDisk";
-import { useFolderFile, useFolderImage } from "../../api/folders";
+import {
+  useDiskFile,
+  useDiskFrame,
+  useDiskImage,
+  useFolderSource,
+  useRefreshFolder,
+} from "../../api/folderDisk";
+import { useFolderFile, useFolderFrame, useFolderImage } from "../../api/folders";
 import { useWorkspaces } from "../../api/settings";
 import { copyText } from "../../components/CopyLine";
 import { PageScaffold } from "../../components/PageScaffold";
@@ -24,8 +30,10 @@ import {
   ViewerNotice,
   ViewerSkeleton,
   type FileViewerProps,
+  type FramePreview,
 } from "./FileViewer";
 import { GitMark, statusWords } from "./GitMark";
+import { HtmlFrame, PdfFrame } from "./PreviewFrame";
 import { fileTabId, parseFileUrl } from "./urls";
 
 const shortSha = (sha: string) => sha.slice(0, 7);
@@ -287,7 +295,7 @@ function Shown({
   path: string;
   read: Read<{ bytes: number; content: FolderFileContent }>;
   branch: string | null;
-  viewer: Pick<FileViewerProps, "renderImage">;
+  viewer: Pick<FileViewerProps, "renderImage" | "renderFrame">;
   head: ReactNode;
   banner?: ReactNode;
 }) {
@@ -305,7 +313,13 @@ function Shown({
     <>
       {head}
       {banner}
-      <FileViewer path={path} bytes={d.bytes} content={d.content} renderImage={viewer.renderImage} />
+      <FileViewer
+        path={path}
+        bytes={d.bytes}
+        content={d.content}
+        renderImage={viewer.renderImage}
+        renderFrame={viewer.renderFrame}
+      />
     </>
   );
 }
@@ -318,6 +332,24 @@ function DiskImage(p: { id: string; path: string; bytes: number; mime: string })
 function CopyImage(p: { id: string; path: string; bytes: number; mime: string }) {
   const img = useFolderImage(p.id, p.path);
   return <ImageFrame {...img} path={p.path} bytes={p.bytes} mime={p.mime} />;
+}
+
+/** A page or PDF framed from where `src` serves it. */
+export function Framed({ frame, src }: { frame: FramePreview; src: { src: string | null; failed: boolean } }) {
+  const name = frame.path.slice(frame.path.lastIndexOf("/") + 1);
+  return frame.kind === "html" ? (
+    <HtmlFrame {...src} name={name} />
+  ) : (
+    <PdfFrame {...src} name={name} bytes={frame.bytes} />
+  );
+}
+
+function DiskFrame({ id, frame }: { id: string; frame: FramePreview }) {
+  return <Framed frame={frame} src={useDiskFrame(id, frame.path)} />;
+}
+
+function CopyFrame({ id, frame }: { id: string; frame: FramePreview }) {
+  return <Framed frame={frame} src={useFolderFrame(id, frame.path)} />;
 }
 
 function DiskFile({
@@ -345,7 +377,10 @@ function DiskFile({
       path={path}
       read={read}
       branch={branch}
-      viewer={{ renderImage: (i) => <DiskImage id={id} {...i} /> }}
+      viewer={{
+        renderImage: (i) => <DiskImage id={id} {...i} />,
+        renderFrame: (f) => <DiskFrame id={id} frame={f} />,
+      }}
       head={
         <FileHeader
           crumbs={crumbs}
@@ -393,7 +428,10 @@ function CopyFile({
       path={path}
       read={read}
       branch={ref?.branch ?? branch}
-      viewer={{ renderImage: (i) => <CopyImage id={id} {...i} /> }}
+      viewer={{
+        renderImage: (i) => <CopyImage id={id} {...i} />,
+        renderFrame: (f) => <CopyFrame id={id} frame={f} />,
+      }}
       head={
         <FileHeader
           crumbs={crumbs}

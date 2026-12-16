@@ -23,6 +23,7 @@ const reachable = await dbReachable();
 if (!reachable) console.warn(SKIP_MESSAGE);
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+const PAGE = "<!doctype html><p id=x>hi</p><script>document.getElementById('x').textContent = 'ran'</script>\n";
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 describe.skipIf(!reachable)("space files routes", () => {
@@ -69,6 +70,7 @@ describe.skipIf(!reachable)("space files routes", () => {
     const mem = path.join(memoryRoot, slug);
     put(mem, "MEMORY.md", "# Mem\n");
     put(mem, "notes/a.md", "hello");
+    put(mem, "site/page.html", PAGE);
     put(mem, ".env", "TOKEN=abc");
     put(mem, "big.md", "x".repeat(300 * 1024));
     symlinkSync(w.dataDir, path.join(mem, "escape"));
@@ -257,6 +259,22 @@ describe.skipIf(!reachable)("space files routes", () => {
     expect(r.statusCode).toBe(400);
     expect(r.json()).toMatchObject({ error: { details: { reason: "has_hidden" } } });
     expect(existsSync(path.join(memoryRoot, slug, "box", ".env"))).toBe(true);
+  });
+
+  it("raw serves an .html page under the sandbox policy, over ?space= too; nothing else, and not to another space", async () => {
+    const url = `/api/space-files/raw?path=${q(`${slug}/site/page.html`)}`;
+    const r = await get(url);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(String(r.headers["content-security-policy"])).toMatch(/^sandbox allow-scripts; default-src 'none';/);
+    expect(r.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(r.body).toBe(PAGE);
+    expect((await w.call("GET", `${url}&space=${space}`, { cookie })).statusCode).toBe(200);
+    expect((await call(url, { cookie: "" })).statusCode).toBe(401);
+    expect((await get(url, { space: other })).statusCode).toBe(404);
+    for (const p of [`${slug}/notes/a.md`, `${slug}/MEMORY.md`, `${slug}/nope.html`])
+      expect((await get(`/api/space-files/raw?path=${q(p)}`)).statusCode, p).toBe(404);
+    expect((await get(`/api/space-files/raw?path=${q(`${slug}/.env`)}`)).statusCode).toBe(400);
   });
 
   it("signed out is 401, a plain member 403, another space 404", async () => {

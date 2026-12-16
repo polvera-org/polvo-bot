@@ -3,6 +3,7 @@
 import {
   FOLDER_IMAGE_MAX_BYTES as ENGINE_IMAGE_MAX,
   FOLDER_LIST_MAX as ENGINE_LIST_MAX,
+  FOLDER_RAW_MAX_BYTES as ENGINE_RAW_MAX,
   FOLDER_TEXT_MAX_BYTES as ENGINE_TEXT_MAX,
   spaceFilesPathAllowed,
   type Engine,
@@ -11,6 +12,7 @@ import {
   FOLDER_IMAGE_MAX_BYTES,
   FOLDER_LIST_MAX,
   FOLDER_PATH_MAX,
+  FOLDER_RAW_MAX_BYTES,
   FOLDER_TEXT_MAX_BYTES,
   folderDiskFileSchema,
   folderDiskTreeSchema,
@@ -49,6 +51,7 @@ describe("engine and shared agree on the folder contract", () => {
     expect(ENGINE_LIST_MAX).toBe(FOLDER_LIST_MAX);
     expect(ENGINE_TEXT_MAX).toBe(FOLDER_TEXT_MAX_BYTES);
     expect(ENGINE_IMAGE_MAX).toBe(FOLDER_IMAGE_MAX_BYTES);
+    expect(ENGINE_RAW_MAX).toBe(FOLDER_RAW_MAX_BYTES);
   });
 
   it("the space files path rule: the engine never allows what shared refuses", () => {
