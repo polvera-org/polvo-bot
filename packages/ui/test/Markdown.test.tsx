@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { StrictMode } from "react";
+
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -163,6 +165,58 @@ describe("Markdown: GFM", () => {
     const ref = container.querySelector("a[data-footnote-ref]");
     expect(ref?.getAttribute("href")).toMatch(/^#/);
     expect(ref).not.toHaveAttribute("target");
+  });
+
+  describe("footnote ids", () => {
+    // `[^1]` twice makes a repeated reference: its id is fnref-1-2.
+    const text = "Claim[^1] and again[^1].\n\n[^1]: The source.";
+
+    function expectOwnIds(container: HTMLElement, count: number) {
+      const roots = [...container.querySelectorAll<HTMLElement>(".polvo-md")];
+      expect(roots).toHaveLength(count);
+      const ids = [...container.querySelectorAll("[id]")].map((el) => el.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      for (const root of roots) {
+        const refs = [...root.querySelectorAll<HTMLAnchorElement>("a[data-footnote-ref]")];
+        const backs = [...root.querySelectorAll<HTMLAnchorElement>("a[data-footnote-backref]")];
+        const note = root.querySelector<HTMLElement>("section[data-footnotes] li")!;
+        const label = root.querySelector("section[data-footnotes] h2")!;
+        expect(refs).toHaveLength(2);
+        expect(refs[1]!.id).toBe(`${refs[0]!.id}-2`);
+        expect(backs.map((b) => b.getAttribute("href"))).toEqual(refs.map((r) => `#${r.id}`));
+        for (const ref of refs) {
+          expect(ref.getAttribute("href")).toBe(`#${note.id}`);
+          expect(ref.getAttribute("aria-describedby")).toBe(label.id);
+        }
+        // Safe in an unescaped CSS selector.
+        for (const id of [note.id, label.id, ...refs.map((r) => r.id)])
+          expect(id).toMatch(/^[A-Za-z][\w-]*$/);
+        // Every target is inside this render.
+        for (const a of [...refs, ...backs])
+          expect(root.querySelector(`#${a.getAttribute("href")!.slice(1)}`)).not.toBeNull();
+      }
+    }
+
+    it("gives each of several renders its own ids and back links", () => {
+      const { container } = render(
+        <>
+          <Markdown>{text}</Markdown>
+          <Markdown>{text}</Markdown>
+          <Markdown>{text}</Markdown>
+        </>,
+      );
+      expectOwnIds(container, 3);
+    });
+
+    it("keeps them apart under StrictMode", () => {
+      const { container } = render(
+        <StrictMode>
+          <Markdown>{text}</Markdown>
+          <Markdown>{text}</Markdown>
+        </StrictMode>,
+      );
+      expectOwnIds(container, 2);
+    });
   });
 
   it("converts emoji shortcodes", async () => {

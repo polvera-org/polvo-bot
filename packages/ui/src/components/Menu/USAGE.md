@@ -29,6 +29,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | ---------- | ---------------------------- | ------- | --------------------------------------------------------------- |
 | `onSelect` | `() => void`                 | -       | runs after the menu closes and focus is back on the trigger     |
 | `icon`     | `ReactNode`                  | -       | decorative leading icon                                         |
+| `shortcut` | `string`                     | -       | the key that does the same, shown at the end ("Alt+W"); display only |
 | `danger`   | `boolean`                    | `false` | danger text; label it with an ellipsis ("Delete task…") and confirm |
 | `...rest`  | native `<button>` attributes | -       | `ref` forwarded; `onClick` + `preventDefault()` keeps the menu open |
 

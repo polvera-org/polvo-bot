@@ -1,0 +1,9 @@
+@layer polvo.components {
+  /* The panel is a Popover's (`.polvo-popover`, `.polvo-menu`); this only places it at a point.
+     The position itself is inline (`top`, `left`), worked out in `ContextMenu.tsx`. */
+  .polvo-context-menu {
+    min-width: 12rem;
+    max-width: min(20rem, calc(100vw - 2 * var(--polvo-space-2)));
+    animation-duration: var(--polvo-duration-fast);
+  }
+}

@@ -23,13 +23,13 @@ import {
 } from "@polvo/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { ApiError, errorMessage, reasonOf } from "../../api/client";
 import { spaceKey } from "../../api/queryClient";
 import { useSaveSpaceFile, useSpaceFile, useSpaceFrame, useSpaceRoots } from "../../api/spaceFiles";
-import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
+import { usePaneActive, usePaneDirty } from "../../layout/panes/paneContext";
 import { useIsPhone } from "../../lib/viewport";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
@@ -37,7 +37,6 @@ import { fileIconOf } from "./fileKind";
 import { CopyPathButton, FileHeader, Framed } from "./FileScreen";
 import { DeleteSpacePathDialog } from "./DeleteSpacePathDialog";
 import { FileViewer, ViewerNotice, ViewerSkeleton, type FramePreview } from "./FileViewer";
-import { parseSpaceFileUrl } from "./spaceUrls";
 
 import "./space-edit.css";
 
@@ -47,29 +46,30 @@ const backToFolders = (
   </Link>
 );
 
+/** `/folders/space/*` when the address names no space file (a bare handle, a bad segment). */
+export function NotASpaceFile() {
+  return (
+    <PageScaffold title="File" back="/folders" width="full" padded={false}>
+      <div className="file-screen">
+        <ViewerNotice
+          icon={FileXIcon}
+          title="This isn't a file polvo can open."
+          action={backToFolders}
+        />
+      </div>
+    </PageScaffold>
+  );
+}
+
 /**
- * Route `/folders/space/*`: one file of the space's own polvo files (shared knowledge or an
- * agent's memory). For the space's owner, an editable text file has Edit (a plain text editor,
- * Save, Cancel, Cmd/Ctrl+S, a guard on unsaved changes) and every file has Delete behind a
- * confirmation. The handle in the URL
- * is never shown: the header says the root's name.
+ * One file of the space's own polvo files (shared knowledge or an agent's memory), by its path
+ * (`<handle>/<path>`): what the pane host renders for `/folders/space/*`. For the space's owner,
+ * an editable text file has Edit (a plain text editor, Save, Cancel, Cmd/Ctrl+S, a guard on
+ * unsaved changes through the pane host) and every file has Delete behind a confirmation. The
+ * handle in the URL is never shown: the header says the root's name. Keyed so a new file starts
+ * afresh.
  */
-export function SpaceFileScreen() {
-  const { pathname } = useLocation();
-  const path = parseSpaceFileUrl(pathname);
-  if (!path) {
-    return (
-      <PageScaffold title="File" back="/folders" width="full" padded={false}>
-        <div className="file-screen">
-          <ViewerNotice
-            icon={FileXIcon}
-            title="This isn't a file polvo can open."
-            action={backToFolders}
-          />
-        </div>
-      </PageScaffold>
-    );
-  }
+export function SpaceFilePane({ path }: { path: string }) {
   return <SpaceFile key={path} path={path} />;
 }
 
@@ -138,13 +138,15 @@ function useSpaceFileEdit(path: string, name: string) {
     if (editing) box.current?.focus();
   }, [editing]);
 
-  // Cmd/Ctrl+S saves anywhere on the screen while editing (never the browser's own Save page)
+  // Cmd/Ctrl+S saves anywhere on the screen while editing (never the browser's own Save page);
+  // from the active pane only, as the window's keys belong to it
+  const active = usePaneActive();
   const submitRef = useRef(submit);
   useEffect(() => {
     submitRef.current = submit;
   });
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || !active) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -153,7 +155,7 @@ function useSpaceFileEdit(path: string, name: string) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editing]);
+  }, [editing, active]);
 
   // unsaved text: closing or reloading the browser tab asks first, with the browser's own prompt
   useEffect(() => {
@@ -446,6 +448,7 @@ function SpaceFile({ path }: { path: string }) {
   const refresh = () => void qc.invalidateQueries({ queryKey: spaceKey(spaceId, "spaceFiles") });
 
   const { ed, box } = useSpaceFileEdit(path, name);
+  usePaneDirty(ed.dirty, `Your changes to ${name} will be lost.`);
   const [asking, setAsking] = useState<"cancel" | "reload" | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -520,7 +523,6 @@ function SpaceFile({ path }: { path: string }) {
       }
     >
       <div className="file-screen">{body}</div>
-      <LeaveGuard dirty={ed.dirty} description={`Your changes to ${name} will be lost.`} />
       <DiscardDialog
         asking={asking}
         name={name}

@@ -108,10 +108,10 @@ export function FactValue({ label, value }: { label: string; value: string }) {
 }
 
 /** The facts of a thing: hairline rows, a small label and what it is. Nothing when there are none. */
-export function Facts({ details }: { details: readonly ApprovalDetail[] }) {
+export function Facts({ details, id }: { details: readonly ApprovalDetail[]; id?: string }) {
   if (details.length === 0) return null;
   return (
-    <dl className="chat-facts">
+    <dl className="chat-facts" id={id}>
       {details.map((d) => (
         <div key={d.label}>
           <dt>{d.label}</dt>

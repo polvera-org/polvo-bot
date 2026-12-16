@@ -191,6 +191,16 @@ export {
   type MenuItemProps,
   type MenuSeparatorProps,
 } from "./components/Menu/index.js";
+export {
+  ContextMenu,
+  type ContextMenuPoint,
+  type ContextMenuProps,
+} from "./components/ContextMenu/index.js";
+export {
+  PaneGlyph,
+  type PaneGlyphProps,
+  type PaneGlyphRect,
+} from "./components/PaneGlyph/index.js";
 export { Banner, type BannerProps, type BannerTone } from "./components/Banner/index.js";
 export { Stat, type StatProps, type StatTone } from "./components/Stat/index.js";
 export {
@@ -245,6 +255,13 @@ export {
   type ReorderableItem,
   type ReorderableItemState,
 } from "./components/Reorderable/index.js";
+export {
+  SplitView,
+  sizesAfterResize,
+  type SplitViewProps,
+  type SplitDir,
+  type SplitMinPx,
+} from "./components/SplitView/index.js";
 export {
   CountBadge,
   type CountBadgeProps,

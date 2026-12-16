@@ -65,8 +65,25 @@ export interface ReorderableProps {
   disabled?: boolean;
   /** Called with true when an item is lifted (pointer or keyboard) and false when it is let go. */
   onLiftChange?: (lifted: boolean) => void;
+  /**
+   * While a pointer or touch carries an item outside the box of the element the items sit in:
+   * where the pointer is, in client coordinates, on every move. Once with `null` when it comes
+   * back inside, or when the drag is cancelled out there. The item itself stays on the axis.
+   */
+  onDragMove?: (id: string, point: ReorderablePoint | null) => void;
+  /**
+   * An item was let go outside that box: where the pointer was. The list does not reorder then;
+   * what happens to the item is the caller's. Without it, a drop outside is a drop like any other.
+   */
+  onDropOutside?: (id: string, point: ReorderablePoint) => void;
   /** Words for the live region. Defaults are English. */
   strings?: Partial<ReorderableStrings>;
+}
+
+/** A pointer's place on screen, in client coordinates (`clientX`, `clientY`). */
+export interface ReorderablePoint {
+  x: number;
+  y: number;
 }
 
 export interface ReorderableStrings {
@@ -74,6 +91,8 @@ export interface ReorderableStrings {
   moved: (label: string, position: number, total: number) => string;
   dropped: (label: string, position: number, total: number) => string;
   cancelled: (label: string, position: number, total: number) => string;
+  /** Let go outside the list, with `onDropOutside` set. */
+  droppedOutside: (label: string) => string;
 }
 
 const STRINGS: ReorderableStrings = {
@@ -82,6 +101,7 @@ const STRINGS: ReorderableStrings = {
   moved: (l, p, n) => `${l}, position ${p} of ${n}.`,
   dropped: (l, p, n) => `Dropped ${l} at position ${p} of ${n}.`,
   cancelled: (l, p, n) => `Cancelled. ${l} is back at position ${p} of ${n}.`,
+  droppedOutside: (l) => `Dropped ${l} outside the list.`,
 };
 
 const SILENT: Announcements = {
@@ -110,6 +130,26 @@ function swallowNextClick() {
   // no click came (the pointer was let go elsewhere): do not eat the next, real one
   const timer = setTimeout(cleanup, 100);
 }
+
+/** Where a mouse or touch event happened; the touch that ended for a `touchend`. */
+function pointOf(event: Event): ReorderablePoint | null {
+  if ("touches" in event) {
+    const t = event as TouchEvent;
+    const touch = t.touches[0] ?? t.changedTouches[0];
+    return touch ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+  if ("clientX" in event) {
+    const m = event as MouseEvent;
+    return { x: m.clientX, y: m.clientY };
+  }
+  return null;
+}
+
+const outsideOf = (box: DOMRect, p: ReorderablePoint) =>
+  p.x < box.left || p.x > box.right || p.y < box.top || p.y > box.bottom;
+
+/** The events the mouse and touch sensors follow; ours run first, in the capture phase. */
+const CARRY_EVENTS = ["mousemove", "mouseup", "touchmove", "touchend"] as const;
 
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 
@@ -202,6 +242,87 @@ function SortableItem({
 }
 
 /**
+ * Follows a pointer or touch that carries an item, for `onDragMove` and `onDropOutside`: the box
+ * is the element the items sit in. dnd-kit's own move delta is adjusted for scrolling, so the
+ * pointer is read from the events themselves, on `window` in the capture phase (before the
+ * sensors). Does nothing when neither callback is given.
+ */
+function useCarryOut(
+  nodes: MutableRefObject<Map<string, HTMLElement>>,
+  onDragMove: ReorderableProps["onDragMove"],
+  onDropOutside: ReorderableProps["onDropOutside"],
+  disabled: boolean,
+) {
+  const carry = useRef<{
+    id: string;
+    point: ReorderablePoint | null;
+    outside: boolean;
+    unlisten: () => void;
+  } | null>(null);
+  const outward = useRef({ onDragMove, onDropOutside });
+  useLayoutEffect(() => {
+    outward.current = { onDragMove, onDropOutside };
+  });
+  const end = useCallback(() => {
+    const c = carry.current;
+    carry.current = null;
+    c?.unlisten();
+    return c;
+  }, []);
+  useEffect(() => () => void end(), [end]);
+  const boxOf = (id: string) => nodes.current.get(id)?.parentElement?.getBoundingClientRect();
+
+  const start = (id: string, activator: Event) => {
+    end();
+    if (!outward.current.onDragMove && !outward.current.onDropOutside) return;
+    const follow = (event: Event) => {
+      const c = carry.current;
+      const point = pointOf(event);
+      if (!c || !point) return;
+      c.point = point;
+      if (event.type === "mouseup" || event.type === "touchend") return;
+      const box = boxOf(id);
+      const was = c.outside;
+      c.outside = box !== undefined && outsideOf(box, point);
+      if (c.outside) outward.current.onDragMove?.(id, point);
+      else if (was) outward.current.onDragMove?.(id, null);
+    };
+    for (const type of CARRY_EVENTS) window.addEventListener(type, follow, true);
+    carry.current = {
+      id,
+      point: pointOf(activator),
+      outside: false,
+      unlisten: () => {
+        for (const type of CARRY_EVENTS) window.removeEventListener(type, follow, true);
+      },
+    };
+  };
+  /** The drag was cancelled: back inside, as far as the caller knows. */
+  const cancel = useCallback(() => {
+    const c = end();
+    if (c?.outside) outward.current.onDragMove?.(c.id, null);
+  }, [end]);
+  // switched off while carrying: stop following, and say it is back
+  useEffect(() => {
+    if (disabled) cancel();
+  }, [disabled, cancel]);
+  /** Let go: true when it went to `onDropOutside` (where it was let go decides, not the last move). */
+  const droppedOutside = (id: string) => {
+    const c = end();
+    const drop = outward.current.onDropOutside;
+    const box = boxOf(id);
+    if (!drop || !c?.point || !box || !outsideOf(box, c.point)) {
+      // let go inside after a last move outside: back inside, before the drop is handled
+      if (c?.outside) outward.current.onDragMove?.(id, null);
+      return false;
+    }
+    drop(id, c.point);
+    return true;
+  };
+  return { start, cancel, droppedOutside };
+}
+
+/**
  * A row or column of things the owner can put in another order: by mouse, by touch after a short
  * press, or from the keyboard. Built on dnd-kit; nothing else imports it.
  */
@@ -215,6 +336,8 @@ export function Reorderable({
   itemClassName,
   disabled = false,
   onLiftChange,
+  onDragMove,
+  onDropOutside,
   strings,
 }: ReorderableProps) {
   const words = { ...STRINGS, ...strings };
@@ -255,6 +378,8 @@ export function Reorderable({
     },
     [],
   );
+
+  const carried = useCarryOut(nodes, onDragMove, onDropOutside, disabled);
 
   // A move re-inserts the node, which can drop focus in some browsers; put it back.
   useLayoutEffect(() => {
@@ -325,6 +450,7 @@ export function Reorderable({
   };
 
   const onDragStart = (event: DragStartEvent) => {
+    carried.start(String(event.active.id), event.activatorEvent);
     setLifted(true);
     say("lifted", String(event.active.id), live);
   };
@@ -332,12 +458,17 @@ export function Reorderable({
     setLifted(false);
     swallowNextClick();
     const from = String(event.active.id);
+    if (carried.droppedOutside(from)) {
+      setMessage(words.droppedOutside(byId.get(from)?.label ?? from));
+      return;
+    }
     const to = event.over ? String(event.over.id) : from;
     const next = moveAmong(live, from, to, pinned);
     say("dropped", from, next);
     if (!same(next, live)) onReorder(next);
   };
   const onDragCancel = () => {
+    carried.cancel();
     setLifted(false);
     swallowNextClick();
   };

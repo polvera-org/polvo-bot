@@ -27,21 +27,27 @@ Styles: `import "@polvo/ui/styles.css"` once per app.
 
 ### WindowTab
 
-| Prop             | Type                         | Default                            | Notes                                            |
-| ---------------- | ---------------------------- | ---------------------------------- | ------------------------------------------------ |
-| `label`          | `ReactNode`                  | required                           | who or what; truncates last (keeps 4 characters) |
-| `accessibleName` | `string`                     | required                           | the whole tab in words                           |
-| `onSelect`       | `() => void`                 | required                           | click, Enter, Space                              |
-| `selected`       | `boolean`                    | `false`                            | the content on screen; at most one               |
-| `tabStop`        | `boolean`                    | `false`                            | the one keyboard stop when none is selected      |
-| `media`          | `ReactNode`                  | -                                  | 20px: an `AgentAvatar` or an icon tile           |
-| `detail`         | `ReactNode`                  | -                                  | dim, after " · "; truncates first                |
-| `mark`           | `ReactNode`                  | -                                  | state at the end: `TypingDots`, a `CountBadge`…  |
-| `controls`       | `string`                     | -                                  | `aria-controls`: the id of the main region       |
-| `onClose`        | `() => void`                 | -                                  | omit: the tab cannot be closed (no cross)        |
-| `closeLabel`     | `string`                     | `Close the tab "<accessibleName>"` | the cross's accessible name                      |
-| `closeTitle`     | `string`                     | `"Close tab"`                      | the cross's tooltip; name the shortcut if any    |
-| `...rest`        | native `<button>` attributes | -                                  | on the tab; `ref` forwarded to it                |
+| Prop              | Type                             | Default                            | Notes                                                                                                                                                                                                                          |
+| ----------------- | -------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `label`           | `ReactNode`                      | required                           | who or what; truncates last (keeps 4 characters)                                                                                                                                                                               |
+| `accessibleName`  | `string`                         | required                           | the whole tab in words                                                                                                                                                                                                         |
+| `onSelect`        | `() => void`                     | required                           | click, Enter, Space                                                                                                                                                                                                            |
+| `selected`        | `boolean`                        | `false`                            | the content on screen; at most one                                                                                                                                                                                             |
+| `tabStop`         | `boolean`                        | `false`                            | the one keyboard stop when none is selected                                                                                                                                                                                    |
+| `media`           | `ReactNode`                      | -                                  | 20px: an `AgentAvatar` or an icon tile                                                                                                                                                                                         |
+| `detail`          | `ReactNode`                      | -                                  | dim, after " · "; truncates first                                                                                                                                                                                              |
+| `mark`            | `ReactNode`                      | -                                  | state at the end: `TypingDots`, a `CountBadge`…                                                                                                                                                                                |
+| `count`           | `number`                         | -                                  | a group's pane count: a small chip after the label, titled "3 panes"; 0 or omitted: none                                                                                                                                       |
+| `editing`         | `boolean`                        | `false`                            | an input replaces the label (the tab button stays, showing only its media, and the input sits beside it, never inside)                                                                                                         |
+| `onRename`        | `(name: string \| null) => void` | -                                  | the edit ended, once: Enter or blur gives the trimmed name (`""` when cleared: the app goes back to its automatic name); Escape gives `null` (cancelled). Then set `editing` false; Enter and Escape put focus back on the tab |
+| `renameValue`     | `string`                         | `label` when text                  | the input's start value (selected on open)                                                                                                                                                                                     |
+| `renameLabel`     | `string`                         | `"Name"`                           | the input's accessible name: "Group name"                                                                                                                                                                                      |
+| `renameMaxLength` | `number`                         | `40`                               |                                                                                                                                                                                                                                |
+| `controls`        | `string`                         | -                                  | `aria-controls`: the id of the main region                                                                                                                                                                                     |
+| `onClose`         | `() => void`                     | -                                  | omit: the tab cannot be closed (no cross)                                                                                                                                                                                      |
+| `closeLabel`      | `string`                         | `Close the tab "<accessibleName>"` | the cross's accessible name                                                                                                                                                                                                    |
+| `closeTitle`      | `string`                         | `"Close tab"`                      | the cross's tooltip; name the shortcut if any                                                                                                                                                                                  |
+| `...rest`         | native `<button>` attributes     | -                                  | on the tab (`onContextMenu` included: open a `ContextMenu` there); `ref` forwarded to it.                                                                                                                                      |
 
 ## Example
 
@@ -83,6 +89,13 @@ On a tab with a cross, the mark and the cross share one spot at the end: the cro
 mark's place, which is at least 24px wide. A wider mark, such as a `CountBadge` reading "99+",
 takes the room it needs and the label shrinks for it.
 
+## A group's tab
+
+Put a `PaneGlyph` in `media`, the group's name in `label`, and the number of panes in `count`. A
+tab with a count (or being renamed) is roomier: 250px, 168px at the least. The mark at the end
+is still the worst state inside. Double-click (or the menu) sets `editing`; the typing keys stay
+in the field and do not move the strip's focus, select or close the tab.
+
 ## Do / Don't
 
 - Do: give every tab an `accessibleName` that says its state in words; the mark is decorative.
@@ -107,7 +120,7 @@ takes the room it needs and the label shrinks for it.
 ## Theming hooks
 
 Tokens: `--polvo-bg`, `--polvo-border`, `--polvo-text`, `--polvo-text-muted`,
-`--polvo-text-subtle`, `--polvo-hover-overlay`, `--polvo-active-overlay`, `--polvo-focus-ring`,
+`--polvo-text-subtle`, `--polvo-border-strong`, `--polvo-surface`, `--polvo-hover-overlay`, `--polvo-active-overlay`, `--polvo-focus-ring`,
 `--polvo-radius-item`, `--polvo-radius-sm`.
 
 | Class                       | Meaning                                             |
@@ -118,4 +131,6 @@ Tokens: `--polvo-bg`, `--polvo-border`, `--polvo-text`, `--polvo-text-muted`,
 | `.polvo-window-tab__label`  | the label                                           |
 | `.polvo-window-tab__detail` | the dim detail                                      |
 | `.polvo-window-tab__mark`   | the state mark                                      |
+| `.polvo-window-tab__count`  | the pane count chip                                 |
+| `.polvo-window-tab__rename` | the rename input                                    |
 | `.polvo-window-tab__close`  | the cross                                           |

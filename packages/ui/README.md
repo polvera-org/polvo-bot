@@ -30,7 +30,14 @@ The design authority is [DESIGN-A.md](DESIGN-A.md); token semantics live in
 `Reorderable` (`src/components/Reorderable/`, built on `@dnd-kit/core` and `@dnd-kit/sortable`, a
 dependency of this package only) makes a list draggable by pointer, by touch after a short press
 and from the keyboard, with pinned ids that cannot move and a live-region announcement per move.
+It can also report an item carried out of the list (`onDragMove`, `onDropOutside`).
 See its [USAGE.md](src/components/Reorderable/USAGE.md).
+
+## Split panes
+
+`SplitView` (`src/components/SplitView/`) draws panes in a row or a column with draggable,
+keyboard-movable borders; nest one in a child of another for a tree. See its
+[USAGE.md](src/components/SplitView/USAGE.md).
 
 ## Rules
 

@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { MenuButton } from "../layout/MenuButton";
 import { useNavDrawer } from "../layout/navDrawerContext";
+import { usePane } from "../layout/panes/paneContext";
 import { isRoot } from "../layout/places";
 import { useSidebarRoot } from "../layout/sidebarRoot";
 import { useGoBack } from "../lib/back";
@@ -56,12 +57,22 @@ export interface PageScaffoldProps extends Omit<ScreenProps, "leading" | "fab" |
 
 /**
  * The browser tab: "Skills · Polvo". The heading, when it is words, is the screen's name for other
- * code too (a live call's screen report); else the tab's name is.
+ * code too (a live call's screen report); else the tab's name is. A screen that does not `speak`
+ * (a pane that is not the active one) names nothing.
  */
-function useScreenNames(title: ReactNode, documentTitle: string | undefined) {
-  const words = typeof title === "string" ? title : "";
-  const tabName = (documentTitle ?? words) || undefined;
+function useScreenNames(title: ReactNode, documentTitle: string | undefined, speaks: boolean) {
+  const words = typeof title === "string" && speaks ? title : "";
+  const tabName = speaks ? (documentTitle ?? words) || undefined : undefined;
   useTabTitle(tabName, words.trim() ? words : tabName);
+}
+
+/**
+ * In a pane, only the active one names the browser tab and the live call's screen (`speaks`); the
+ * bar is the pane host's header once the tab holds more than one pane.
+ */
+function usePaneChrome(bar: boolean | undefined): { speaks: boolean; bar: boolean | undefined } {
+  const pane = usePane();
+  return { speaks: pane === null || pane.active, bar: pane?.grouped ? false : bar };
 }
 
 /**
@@ -102,7 +113,8 @@ export function PageScaffold({
   // On a phone every screen opens the navigation drawer from its bar; its roots have no back.
   const drawer = useNavDrawer();
   const goBack = useGoBack(back ?? "/");
-  useScreenNames(title, documentTitle);
+  const pane = usePaneChrome(screen.bar);
+  useScreenNames(title, documentTitle, pane.speaks);
 
   const runPrimary = primaryAction
     ? () => {
@@ -121,6 +133,7 @@ export function PageScaffold({
   return (
     <Screen
       {...screen}
+      bar={pane.bar}
       title={title}
       leading={barStart(
         drawer ? <MenuButton /> : null,
