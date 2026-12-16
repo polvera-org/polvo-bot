@@ -18,6 +18,7 @@ import { conflict, HttpError, invalid, notFound, parse, route, type MockContext 
 import { screenshotSvg } from "../pictures";
 import { APPROVAL_TTL_MS, APPROVALS, type ApprovalRow, type Step } from "../player";
 import { buildScript, pickScript, type ScriptKind } from "../scripts";
+import { CHAT_FILES, type ChatFileRow } from "./chatFiles";
 import {
   strip,
   T,
@@ -197,7 +198,7 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
 
   const budget = svc.db.table<BudgetRow>(T.budgets).get(session.spaceId);
   const script = o.steps
-    ? { steps: o.steps, diffFiles: undefined }
+    ? { steps: o.steps, diffFiles: undefined, chatFiles: undefined }
     : buildScript({
         kind,
         prompt: text,
@@ -209,6 +210,11 @@ export function startRun(svc: Svc, session: SessionRowX, text: string, o: StartR
         // The mock's Cursor agents stand for a Cursor plan: their runs show the subscription line.
         ...(agent?.harness === "cursor" && kind !== "budget" ? { subscription: true } : {}),
       });
+  if (script.chatFiles && session.threadId) {
+    const rows = svc.db.table<ChatFileRow>(CHAT_FILES);
+    for (const f of script.chatFiles)
+      rows.insert({ id: f.id, spaceId: session.spaceId, threadId: session.threadId, key: f.key, createdAt: now });
+  }
   if (script.diffFiles && session.branch) {
     const files = script.diffFiles;
     const diffs = svc.db.table<DiffRow>(T.diffs);
