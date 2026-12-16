@@ -462,10 +462,15 @@ describe("migrateV1", () => {
   });
 });
 
-describe("layout/panes stays pure", () => {
+describe("the pure layout modules stay pure", () => {
+  // The model of section 2.3. The folder also holds the stage's React files (paneContext.ts,
+  // TabStage.tsx), which this rule does not cover.
+  const PURE = ["tree.ts", "ops.ts", "geometry.ts", "address.ts", "words.ts"];
+
   it("imports no React, no router and no DOM-bound module", () => {
     const dir = join(import.meta.dirname, "../src/layout/panes");
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts"))) {
+    expect(readdirSync(dir)).toEqual(expect.arrayContaining(PURE));
+    for (const file of PURE) {
       // comments say "the document" and mean the layout
       const src = readFileSync(join(dir, file), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
       const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]!);
