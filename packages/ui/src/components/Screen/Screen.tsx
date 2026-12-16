@@ -20,6 +20,11 @@ export interface ScreenProps extends Omit<HTMLAttributes<HTMLElement>, "title"> 
   bar?: boolean;
   /** One short muted line under the title in the bar (a status, a count). */
   subtitle?: ReactNode;
+  /**
+   * A full-width line directly under the bar, for a status that must not share the bar's row with
+   * its buttons (the chat's on a narrow phone). Not drawn without a bar.
+   */
+  belowBar?: ReactNode;
   /** Start of the bar: the back button on any screen that is not a root. */
   leading?: ReactNode;
   /** Before the title: an avatar or an icon. */
@@ -57,6 +62,7 @@ export const Screen = forwardRef<HTMLElement, ScreenProps>(function Screen(
     title,
     bar = true,
     subtitle,
+    belowBar,
     leading,
     media,
     actions,
@@ -113,6 +119,7 @@ export const Screen = forwardRef<HTMLElement, ScreenProps>(function Screen(
       ) : (
         <h1 className="polvo-sr-only">{title}</h1>
       )}
+      {bar && belowBar != null ? <div className="polvo-screen__below-bar">{belowBar}</div> : null}
       <div ref={bodyRef} className="polvo-screen__body polvo-scroll" onScroll={onBodyScroll}>
         <div className="polvo-screen__column">
           {description != null ? <p className="polvo-screen__description">{description}</p> : null}

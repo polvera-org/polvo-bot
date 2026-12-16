@@ -80,4 +80,23 @@ describe("Screen", () => {
       expect(container.querySelector(`.polvo-screen__${part}`)).toBeNull();
     }
   });
+
+  it("draws belowBar after the bar, outside its row, and only when there is a bar", () => {
+    const { container, rerender } = render(
+      <Screen title="Chat" actions={<button type="button">More</button>} belowBar="Working">
+        <p>body</p>
+      </Screen>,
+    );
+    const bar = container.querySelector(".polvo-screen__bar")!;
+    const below = container.querySelector(".polvo-screen__below-bar")!;
+    expect(below).toHaveTextContent("Working");
+    expect(bar).not.toContainElement(below as HTMLElement);
+    expect(bar.nextElementSibling).toBe(below);
+    rerender(
+      <Screen title="Chat" bar={false} belowBar="Working">
+        <p>body</p>
+      </Screen>,
+    );
+    expect(container.querySelector(".polvo-screen__below-bar")).toBeNull();
+  });
 });
