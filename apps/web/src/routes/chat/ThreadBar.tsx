@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 import { CaretLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { Button, Icon, StatusPill, TypingDots, type StatusTone as PillTone } from "@polvo/ui";
 
@@ -29,6 +31,27 @@ export function barStatus(a: {
     case "plain":
       return a.paused ? { tone: "quiet", words: "Paused" } : null;
   }
+}
+
+/**
+ * Under 480px the header's row has no room for a status word beside its buttons (#726): the
+ * sub-line moves to its own line under the bar (`Screen`'s `belowBar`). From 480px it stays in the
+ * row. Without `matchMedia` (a test's jsdom) it stays in the row.
+ */
+export const NARROW_PHONE_QUERY = "(max-width: 479px)";
+const canMatch = () => typeof window !== "undefined" && typeof window.matchMedia === "function";
+function subscribeNarrow(onChange: () => void): () => void {
+  if (!canMatch()) return () => undefined;
+  const list = window.matchMedia(NARROW_PHONE_QUERY);
+  list.addEventListener("change", onChange);
+  return () => list.removeEventListener("change", onChange);
+}
+export function useIsNarrowPhone(): boolean {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => canMatch() && window.matchMedia(NARROW_PHONE_QUERY).matches,
+    () => false,
+  );
 }
 
 /** The status in the top bar: the kit's pill. Hidden under 1100px (the tab's mark says it). */

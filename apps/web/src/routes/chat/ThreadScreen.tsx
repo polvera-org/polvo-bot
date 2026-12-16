@@ -95,7 +95,7 @@ import {
   type ResetMode,
 } from "./sheets";
 import { startersFor } from "./starters";
-import { barStatus, ParentLink, PhoneSubLine, ThreadStatus } from "./ThreadBar";
+import { barStatus, ParentLink, PhoneSubLine, ThreadStatus, useIsNarrowPhone } from "./ThreadBar";
 import { useLiveRun } from "./useLiveRun";
 import { useThreadHistory } from "./useThreadHistory";
 import { useThreadScroll } from "./useThreadScroll";
@@ -236,6 +236,7 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
   const { mutate: markRead, isPending: marking } = useMarkThreadRead();
   const navigate = useNavigate();
   const phone = useIsPhone();
+  const narrow = useIsNarrowPhone();
   const { toast } = useToast();
   const heldRuns = history?.runs;
   const { live, running, lost, reconnecting, follow } = useLiveRun(tail.data?.activeRun, refresh, {
@@ -872,7 +873,13 @@ function ThreadFrame({ threadId, onCleared }: { threadId: string; onCleared: () 
       bar={phone}
       title={phone ? name : chatTitle ? `${name} · ${chatTitle}` : name}
       documentTitle={thread.title}
-      subtitle={<PhoneSubLine title={chatTitle} status={status} tone={tone} />}
+      subtitle={narrow ? undefined : <PhoneSubLine title={chatTitle} status={status} tone={tone} />}
+      // Under 480px the status has its own line under the bar, the width of the screen.
+      belowBar={
+        narrow && (chatTitle || status) ? (
+          <PhoneSubLine title={chatTitle} status={status} tone={tone} />
+        ) : null
+      }
       // A child's chat has one way back: its chevron to the lead's chat. The phone's arrow to the
       // chat list would be a second one, so it is left out there.
       {...(isChild && thread.parentThreadId ? {} : { back: parentPath, backOn: "phone" as const })}

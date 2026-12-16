@@ -110,8 +110,13 @@
 .thread-sub > .polvo-typing {
   margin-right: var(--polvo-space-2);
 }
+/* The word does not shrink: the chat's title beside it gives way first. Only a lone word wider
+   than the whole line (never at 360px and up) ends in an ellipsis rather than a bare fragment. */
 .thread-sub__status {
   flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .thread-sub--working {
@@ -126,7 +131,7 @@
   color: var(--polvo-danger);
   font-weight: var(--polvo-weight-semibold);
 }
-/* the chat's title gives way first; the status is never cut */
+/* the chat's title gives way first (it ends in an ellipsis); the status keeps its width */
 .thread-sub__where {
   flex: 0 1 auto;
   min-width: 0;
