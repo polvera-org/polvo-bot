@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness } from "@polvo/kernel/testing";
 import { createWorkspace } from "@polvo/db";
 
+import { FOLDER_RAW_MAX_BYTES } from "../../src/sessions/actions/folder-files.js";
 import { startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -26,6 +27,7 @@ const git = (cwd: string, ...args: string[]) =>
     .trim();
 
 const SECRET = "planted-secret-value-7f3a9c1e";
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", "latin1");
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
 
 describe.skipIf(!reachable)("folder disk", () => {
@@ -123,7 +125,13 @@ describe.skipIf(!reachable)("folder disk", () => {
     const ws = await t.workspace();
     const src = ws.sourcePath!;
     commit(src, { "keep.txt": "old\n", "del.txt": "was here\n", "a.png": PNG });
-    put(src, { "keep.txt": `new ${SECRET}\n`, ".env": `K=${SECRET}\n` });
+    put(src, {
+      "keep.txt": `new ${SECRET}\n`,
+      ".env": `K=${SECRET}\n`,
+      "doc.pdf": PDF,
+      "page.html": `<p>${SECRET}</p>\n<script>1</script>\n`,
+      "big.pdf": Buffer.concat([PDF, Buffer.alloc(FOLDER_RAW_MAX_BYTES)]),
+    });
     rmSync(path.join(src, "del.txt"));
     const f = (p: string) => t.engine.sessions.diskFile(t.space, ws.id, p, { ...at(ws), refresh: true });
     const keep = await f("keep.txt");
@@ -136,9 +144,21 @@ describe.skipIf(!reachable)("folder disk", () => {
     });
     expect((await f(".env")).content).toEqual({ kind: "hidden" });
     expect((await f("a.png")).content).toEqual({ kind: "image", mime: "image/png" });
-    const img = await t.engine.sessions.diskImage(t.space, ws.id, "a.png", at(ws));
+    const img = await t.engine.sessions.diskRaw(t.space, ws.id, "a.png", at(ws));
     expect(img).toMatchObject({ mime: "image/png", bytes: PNG.length });
-    expect(await t.engine.sessions.diskImage(t.space, ws.id, "keep.txt", at(ws))).toBeNull();
+    expect(await t.engine.sessions.diskRaw(t.space, ws.id, "keep.txt", at(ws))).toBeNull();
+    expect((await f("doc.pdf")).content).toEqual({ kind: "pdf" });
+    const pdf = await t.engine.sessions.diskRaw(t.space, ws.id, "doc.pdf", at(ws));
+    expect(pdf).toMatchObject({ kind: "pdf", mime: "application/pdf", bytes: PDF.length });
+    expect(pdf!.data.equals(PDF)).toBe(true);
+    expect((await f("big.pdf")).content).toMatchObject({ kind: "too_large" });
+    expect(await t.engine.sessions.diskRaw(t.space, ws.id, "big.pdf", at(ws))).toBeNull();
+    const html = await t.engine.sessions.diskRaw(t.space, ws.id, "page.html", at(ws));
+    expect(html).toMatchObject({ kind: "html", mime: "text/html; charset=utf-8" });
+    expect((await f("page.html")).content).toEqual({ kind: "text", text: html!.data.toString("utf8") });
+    expect(html!.data.toString("utf8")).not.toContain(SECRET);
+    expect(html!.data.toString("utf8")).toContain("<script>1</script>");
+    expect(await t.engine.sessions.diskRaw(t.space, ws.id, ".env", at(ws))).toBeNull();
     await expect(f("nope.txt")).rejects.toMatchObject({ code: "not_found" });
     await expect(f("../x")).rejects.toMatchObject({ code: "invalid", detail: { reason: "not_allowed" } });
     await expect(f(".git/config")).rejects.toMatchObject({ code: "invalid" });
@@ -182,7 +202,7 @@ describe.skipIf(!reachable)("folder disk", () => {
       () => o.engine.sessions.folderSource(o.space, mine.id, at(mine)),
       () => o.engine.sessions.diskTree(o.space, mine.id, "", at(mine)),
       () => o.engine.sessions.diskFile(o.space, mine.id, "README.md", at(mine)),
-      () => o.engine.sessions.diskImage(o.space, mine.id, "README.md", at(mine)),
+      () => o.engine.sessions.diskRaw(o.space, mine.id, "README.md", at(mine)),
     ])
       await expect(call()).rejects.toMatchObject({ code: "not_found" });
   });

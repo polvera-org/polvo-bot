@@ -78,11 +78,11 @@ export type EngineSessions = SessionService &
     | "checkBaseBranch"
     | "folderTree"
     | "folderFile"
-    | "folderImage"
+    | "folderRaw"
     | "folderSource"
     | "diskTree"
     | "diskFile"
-    | "diskImage"
+    | "diskRaw"
     | "sync"
     | "gitCredentialFor"
   >;
@@ -207,11 +207,11 @@ export function createSessions(d: {
     checkBaseBranch: actions.checkBaseBranch,
     folderTree: actions.folderTree,
     folderFile: actions.folderFile,
-    folderImage: actions.folderImage,
+    folderRaw: actions.folderRaw,
     folderSource: actions.folderSource,
     diskTree: actions.diskTree,
     diskFile: actions.diskFile,
-    diskImage: actions.diskImage,
+    diskRaw: actions.diskRaw,
     sync: actions.sync,
     gitCredentialFor: actions.gitCredentialFor,
   };

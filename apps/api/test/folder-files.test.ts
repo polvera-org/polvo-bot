@@ -21,6 +21,8 @@ const git = (cwd: string, ...args: string[]) =>
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
 const TOKEN = ["planted", "token", "value", "91c3e"].join("-");
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", "latin1");
+const PAGE = "<!doctype html><title>t</title><p id=x>hi</p><script>document.getElementById('x').textContent = 'ran'</script>\n";
 
 describe.skipIf(!reachable)("folder files", () => {
   let w: World;
@@ -44,12 +46,17 @@ describe.skipIf(!reachable)("folder files", () => {
     source = w.gitRepo();
     mkdirSync(path.join(source, "docs"), { recursive: true });
     mkdirSync(path.join(source, "config"), { recursive: true });
+    mkdirSync(path.join(source, "site"), { recursive: true });
     writeFileSync(path.join(source, "docs", "guide.md"), "# Guide\n");
     writeFileSync(path.join(source, ".env"), `API_KEY=${TOKEN}\n`);
     writeFileSync(path.join(source, "config", "credentials.json"), `{"k":"${TOKEN}"}`);
     writeFileSync(path.join(source, "big.txt"), "x".repeat(2 * 1024 * 1024));
     writeFileSync(path.join(source, "blob.bin"), Buffer.from([1, 0, 2, 3]));
     writeFileSync(path.join(source, "pic.png"), PNG);
+    writeFileSync(path.join(source, "doc.pdf"), PDF);
+    writeFileSync(path.join(source, "fake.pdf"), "<html><script>alert(1)</script></html>");
+    writeFileSync(path.join(source, "site", "page.html"), PAGE);
+    writeFileSync(path.join(source, "nul.html"), Buffer.from([0x3c, 0x70, 0x3e, 0, 0x3c]));
     writeFileSync(path.join(source, "evil.png"), "<html><script>alert(1)</script></html>");
     writeFileSync(path.join(source, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>");
     symlinkSync("/etc/passwd", path.join(source, "passwd-link"));
@@ -160,6 +167,35 @@ describe.skipIf(!reachable)("folder files", () => {
     expect((await w.call("GET", `/api/workspaces/${id}/raw?path=pic.png&space=${space}`, { cookie })).statusCode).toBe(200);
     for (const p of ["evil.png", "logo.svg", "docs/guide.md", ".env", "passwd-link", "docs", "nope.png", ""])
       expect((await call(`/api/workspaces/${id}/raw?path=${q(p)}`)).statusCode).toBe(404);
+  });
+
+  it("serves an .html page under the sandbox policy, a PDF under the viewer policy; a NUL page, a fake PDF and an SVG 404", async () => {
+    const html = await call(`/api/workspaces/${id}/raw?path=${q("site/page.html")}`);
+    expect(html.statusCode).toBe(200);
+    expect(html.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(String(html.headers["content-security-policy"])).toMatch(/^sandbox allow-scripts; default-src 'none';/);
+    expect(String(html.headers["content-security-policy"])).toContain("connect-src 'none'");
+    expect(html.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(html.headers["x-content-type-options"]).toBe("nosniff");
+    expect(html.body).toBe(PAGE);
+    const again = await w.call("GET", `/api/workspaces/${id}/raw?path=${q("site/page.html")}`, {
+      cookie,
+      space,
+      headers: { "if-none-match": String(html.headers.etag) },
+    });
+    expect(again.statusCode).toBe(304);
+    expect(String(again.headers["content-security-policy"])).toMatch(/^sandbox allow-scripts;/);
+    // As a frame or a tab loads it: `?space=` and the cookie, no header.
+    expect((await w.call("GET", `/api/workspaces/${id}/raw?path=doc.pdf&space=${space}`, { cookie })).statusCode).toBe(200);
+    const pdf = await call(`/api/workspaces/${id}/raw?path=doc.pdf`);
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers["content-type"]).toBe("application/pdf");
+    expect(pdf.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
+    expect(pdf.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(pdf.rawPayload.equals(PDF)).toBe(true);
+    expect(folderFileSchema.parse((await call(`/api/workspaces/${id}/file?path=doc.pdf`)).json()).content).toEqual({ kind: "pdf" });
+    for (const p of ["nul.html", "fake.pdf", "logo.svg"])
+      expect((await call(`/api/workspaces/${id}/raw?path=${q(p)}`)).statusCode, p).toBe(404);
   });
 
   it("no body carries the data dir, the source path or a URL", async () => {

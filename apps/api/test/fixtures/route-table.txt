@@ -86,6 +86,7 @@ GET /api/setup public no-space -
 GET /api/skills private space -
 GET /api/skills/:id private space -
 GET /api/space-files/file private space -
+GET /api/space-files/raw private space -
 GET /api/space-files/roots private space -
 GET /api/space-files/tree private space -
 GET /api/space/egress private space -

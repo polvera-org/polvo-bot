@@ -26,10 +26,17 @@ describe("folder files contract", () => {
   });
 
   it("rejects an unknown content kind and image mime", () => {
-    expect(folderFileContentSchema.safeParse({ kind: "pdf" }).success).toBe(false);
+    expect(folderFileContentSchema.safeParse({ kind: "html" }).success).toBe(false);
+    expect(folderFileContentSchema.safeParse({ kind: "video" }).success).toBe(false);
     expect(
       folderFileContentSchema.safeParse({ kind: "image", mime: "image/svg+xml" }).success,
     ).toBe(false);
+  });
+
+  it("accepts a PDF, which carries nothing but its kind", () => {
+    expect(folderFileContentSchema.parse({ kind: "pdf", mime: "application/pdf" })).toEqual({
+      kind: "pdf",
+    });
   });
 
   it("parses a tree and strips an absolute-path field", () => {
