@@ -3,6 +3,7 @@ import type {
   SkillDraftInput,
   SkillDraftResult,
   SkillDto,
+  SkillDuplicateInput,
   SkillPatch,
 } from "@polvo/shared";
 import { useMutation } from "@tanstack/react-query";
@@ -22,6 +23,9 @@ export const createSkill = (body: SkillCreateInput) =>
 export const updateSkill = (id: string, body: SkillPatch) =>
   request<Skill>(path(id), { method: "PATCH", body });
 export const deleteSkill = (id: string) => request<void>(path(id), { method: "DELETE" });
+/** A copy under a new name, support files included: the server copies them (the API never sends their content). */
+export const duplicateSkill = (id: string, body: SkillDuplicateInput) =>
+  request<Skill>(`${path(id)}/duplicate`, { method: "POST", body });
 
 export const useSkills = () => useSpaceQuery(["skills"], listSkills);
 export const useSkill = (id: string) =>
@@ -37,6 +41,14 @@ const skillsAndAgents = (invalidate: ReturnType<typeof useInvalidateSpace>) =>
 export function useCreateSkill() {
   const invalidate = useInvalidateSpace();
   return useMutation({ mutationFn: createSkill, onSuccess: () => skillsAndAgents(invalidate) });
+}
+
+export function useDuplicateSkill() {
+  const invalidate = useInvalidateSpace();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => duplicateSkill(id, { name }),
+    onSuccess: () => skillsAndAgents(invalidate),
+  });
 }
 
 export function useUpdateSkill() {

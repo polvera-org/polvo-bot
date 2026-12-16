@@ -146,7 +146,16 @@ describe("skill page", () => {
 
   it("makes a copy with a free name, and opens it ready to change", async () => {
     const user = userEvent.setup();
-    const { router } = renderApp(`/skills/${SKILL.polFactCheck}`, polvera);
+    const { router, server } = renderApp(`/skills/${SKILL.polFactCheck}`, polvera);
+    // Support files the copy must carry (#704): the app never sees their content, the server copies them.
+    const files = [
+      { path: "references/sources.md", content: "# Sources\n" },
+      { path: "scripts/check.py", content: "print('ok')\n" },
+    ];
+    await api(server, `/skills/${SKILL.polFactCheck}`, {
+      method: "PATCH",
+      body: JSON.stringify({ files }),
+    });
     await screen.findByRole("heading", { level: 1, name: "Fact check" });
     await user.click(screen.getByRole("button", { name: "More about this skill" }));
     await user.click(await screen.findByRole("menuitem", { name: "Make a copy" }));
@@ -155,6 +164,16 @@ describe("skill page", () => {
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toMatch(/^\/skills\/[^/]+\/edit$/);
     expect(router.state.location.pathname).not.toContain(SKILL.polFactCheck);
+    const copyId = router.state.location.pathname.split("/")[2]!;
+    const copy = (await (await api(server, `/skills/${copyId}`)).json()) as {
+      name: string;
+      files: { path: string; bytes: number }[];
+    };
+    expect(copy.name).toBe("fact-check-copy");
+    expect(copy.files).toEqual([
+      { path: "references/sources.md", bytes: 10 },
+      { path: "scripts/check.py", bytes: 12 },
+    ]);
   });
 
   it("shows a skill's name in plain words, with one h1 on the screen", async () => {

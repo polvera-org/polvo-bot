@@ -199,6 +199,7 @@ POST /api/sessions/:id/sync private space -
 POST /api/setup public no-space -
 POST /api/skill-editor/draft private space -
 POST /api/skills private space -
+POST /api/skills/:id/duplicate private space -
 POST /api/spaces private no-space -
 POST /api/spaces/:id/archive private no-space -
 POST /api/static/:folder/* private no-space -
