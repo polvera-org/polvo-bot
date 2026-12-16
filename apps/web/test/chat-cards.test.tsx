@@ -121,7 +121,7 @@ describe("the composer", () => {
     expect(
       items.map((i) => i.querySelector(".command-item__label")?.textContent ?? i.textContent),
     ).toEqual([
-      "Attach a picture",
+      "Attach files",
       "Clear this chat",
       "Compact the conversation",
       "View changes",
@@ -324,31 +324,71 @@ describe("the composer", () => {
       type: "image/png",
     });
     const input = container.querySelector<HTMLInputElement>("input[type=file]")!;
-    expect(input).toHaveAttribute("accept", expect.stringContaining("image/png"));
+    // Any type may be picked (#718).
+    expect(input).not.toHaveAttribute("accept");
     fireEvent.change(input, { target: { files: [file] } });
-    const strip = await screen.findByRole("list", { name: "Pictures to send" });
+    const strip = await screen.findByRole("list", { name: "Files to send" });
     await waitFor(() => expect(strip.querySelector(".is-ready")).not.toBeNull());
     // A picture alone is a message.
     expect(await sendButton()).toBeEnabled();
     await u.click(within(strip).getByRole("button", { name: "Remove mug.png" }));
-    expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
     expect(await sendButton()).toBeDisabled();
 
     fireEvent.change(input, { target: { files: [file] } });
     await waitFor(() =>
       expect(
-        screen.getByRole("list", { name: "Pictures to send" }).querySelector(".is-ready"),
+        screen.getByRole("list", { name: "Files to send" }).querySelector(".is-ready"),
       ).not.toBeNull(),
     );
     await u.click(await sendButton());
     const picture = await screen.findByRole("button", { name: "Open picture: mug.png" });
     expect(picture.closest("[data-testid=message]")).not.toBeNull();
-    expect(screen.queryByRole("list", { name: "Pictures to send" })).toBeNull();
-    // Anything that is not a picture is refused, in words.
-    fireEvent.change(input, {
-      target: { files: [new File(["x"], "notes.pdf", { type: "application/pdf" })] },
+    expect(screen.queryByRole("list", { name: "Files to send" })).toBeNull();
+  });
+
+  it("attaches any file, by picker or paste, shows its name and size, and sends it as a row", async () => {
+    const u = user();
+    const { container } = shop();
+    const textbox = await box();
+    const input = container.querySelector<HTMLInputElement>("input[type=file]")!;
+    // No extension, no type, bytes no sniffer knows.
+    const blob = new File([new Uint8Array([0, 255, 16, 0, 9])], "dump", { type: "" });
+    fireEvent.change(input, { target: { files: [blob] } });
+    const strip = await screen.findByRole("list", { name: "Files to send" });
+    await waitFor(() => expect(strip.querySelector(".is-ready")).not.toBeNull());
+    expect(within(strip).getByText("dump")).toBeInTheDocument();
+    expect(within(strip).getByText("5 B")).toBeInTheDocument();
+    // Pasted files go in too, whatever their type.
+    fireEvent.paste(textbox, {
+      clipboardData: {
+        files: [new File(["%PDF-1.4\n"], "notes.pdf", { type: "application/pdf" })],
+      },
     });
-    expect(await screen.findByText(/Only pictures can be attached/)).toBeInTheDocument();
+    await waitFor(() => expect(strip.querySelectorAll(".is-ready")).toHaveLength(2));
+    await u.click(await sendButton());
+    const rows = await screen.findByRole("list", { name: "Attached files" });
+    expect(rows.closest("[data-testid=message]")).not.toBeNull();
+    expect(within(rows).getByRole("link", { name: /^dump/ })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^\/folders\/chat\//),
+    );
+    expect(within(rows).getByText(/PDF · /)).toBeInTheDocument();
+  });
+
+  it("takes four files at most, and refuses one over 50 MB in words", async () => {
+    const { container } = shop();
+    await box();
+    const input = container.querySelector<HTMLInputElement>("input[type=file]")!;
+    const big = new File(["x"], "huge.iso");
+    Object.defineProperty(big, "size", { value: 50_000_001 });
+    fireEvent.change(input, { target: { files: [big] } });
+    expect(await screen.findByText("That file is larger than 50 MB.")).toBeInTheDocument();
+    const five = ["a", "b", "c", "d", "e"].map((n) => new File([n], `${n}.txt`));
+    fireEvent.change(input, { target: { files: five } });
+    expect(await screen.findByText(/up to 4 files/)).toBeInTheDocument();
+    const strip = await screen.findByRole("list", { name: "Files to send" });
+    await waitFor(() => expect(strip.querySelectorAll(".is-ready")).toHaveLength(4));
   });
 });
 

@@ -161,8 +161,8 @@ export function createWorkspaces(opts: WorkspacesOptions = {}) {
     // -- attachments (6.7) --
 
     /**
-     * Store one image under `.polvo/attachments/<messageId>/` of a checkout or scratch folder. PNG,
-     * JPEG, WebP or GIF by magic bytes, at most 10 MB, at most four per message.
+     * The agent's copy of an uploaded file of any type, `.polvo/attachments/<id>/<name>` of a
+     * checkout or scratch folder, streamed in; one already there at that size is kept.
      */
     saveAttachment: (o: Parameters<typeof saveAttachment>[1]) => saveAttachment(core, o),
   };

@@ -447,6 +447,7 @@ export function SetupPanel({
             <>
               <SegmentedControl
                 className="setup-panel__programs"
+                wrap
                 aria-label="Program"
                 options={(harnesses.data ?? []).map((h) => ({ value: h.id, label: h.name }))}
                 value={draft.harness ?? ""}

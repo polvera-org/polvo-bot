@@ -47,3 +47,40 @@ describe("the web app's cache headers", () => {
     expect(await cacheOf("/assets/index-abc.js")).toBe("public, max-age=31536000, immutable");
   });
 });
+
+describe("the history fallback", () => {
+  const get = (url: string) => app.inject({ method: "GET", url });
+
+  it("answers the app shell for a Files route whose file name has an extension", async () => {
+    for (const url of [
+      "/folders/space/page.html",
+      "/folders/space/docs/report.pdf",
+      "/folders/00000000-0000-4000-8000-000000000001/src/index.ts",
+      "/folders/00000000-0000-4000-8000-000000000001/a/b.c.d?line=3",
+    ]) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(200);
+      expect(res.body, url).toBe("<!doctype html>");
+      expect(res.headers["cache-control"], url).toBe("no-cache");
+    }
+  });
+
+  it("keeps a missing asset or file a 404, outside the Files routes", async () => {
+    for (const url of ["/assets/missing-123.js", "/missing.png", "/folders.html", "/foldersx/a.js"]) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(404);
+      expect(res.json(), url).toMatchObject({ error: { code: "not_found" } });
+    }
+  });
+
+  it("keeps API routes a 404, dotted or not", async () => {
+    for (const url of ["/api/nope", "/api/folders/space/page.html", "/health"]) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(404);
+    }
+  });
+
+  it("answers the app shell for a page route without an extension", async () => {
+    expect((await get("/folders/space")).body).toBe("<!doctype html>");
+  });
+});

@@ -8,6 +8,7 @@ import {
 
 import { fid } from "../ids";
 import { K, WORKSPACE } from "./ids";
+import { PREVIEW_HTML, PREVIEW_PDF, isPdfBytes } from "./previews";
 
 /*
  * The demo's folder trees (`docs/plans/folders-tab.plan.mdx`): in memory, one per workspace id,
@@ -154,8 +155,11 @@ function smallFiles(name: string, source: string, body: string): Record<string, 
 
 const TREES: Record<string, () => Record<string, FolderNode>> = {
   [WORKSPACE.polBook]: bookFiles,
-  [WORKSPACE.cobuSite]: () =>
-    smallFiles("shop-site", "src/main.ts", 'export const title = "Shop";\n'),
+  [WORKSPACE.cobuSite]: () => ({
+    ...smallFiles("shop-site", "src/main.ts", 'export const title = "Shop";\n'),
+    "site/index.html": text(PREVIEW_HTML),
+    "docs/handbook.pdf": data(PREVIEW_PDF),
+  }),
   [WORKSPACE.mavuApp]: () =>
     smallFiles("mavu-app", "src/app.ts", 'export const name = "mavu";\n'),
 };
@@ -245,7 +249,7 @@ export type FileAnswer =
   | { ok: true; bytes: number; content: FolderFileContent; raw: Uint8Array | null }
   | { ok: false; reason: "not_found" | "not_a_file" };
 
-/** One file: how the API would show it. `raw` holds picture bytes `/raw` may serve. */
+/** One file: how the API would show it. `raw` holds the picture or PDF bytes `/raw` may serve. */
 export function folderFile(workspaceId: string, path: string): FileAnswer {
   const { files, dirs } = indexOf(workspaceId);
   const node = files.get(path);
@@ -261,6 +265,7 @@ export function folderFile(workspaceId: string, path: string): FileAnswer {
       ? ok({ kind: "image", mime: "image/png" }, node.data)
       : ok({ kind: "binary" });
   }
+  if (node.data && isPdfBytes(node.data)) return ok({ kind: "pdf" }, node.data);
   if (node.bytes > FOLDER_TEXT_MAX_BYTES) return ok({ kind: "too_large", limit: FOLDER_TEXT_MAX_BYTES });
   if (node.data) return ok({ kind: "binary" });
   return ok({ kind: "text", text: node.text ?? "" });

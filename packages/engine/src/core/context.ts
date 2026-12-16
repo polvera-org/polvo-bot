@@ -237,6 +237,12 @@ export interface EnginePaths {
   policyFile: string;
   checkoutsRoot: string;
   scratchRoot: string;
+  /**
+   * The host's copies of the files delivered to one chat (#717): host-owned, 0700, never mounted
+   * into a run or given to a run user. Removed with the chat.
+   */
+  attachments(threadId: string): string;
+  attachmentsRoot: string;
 }
 
 export function enginePaths(dataDir: string, hex: string): EnginePaths {
@@ -252,6 +258,8 @@ export function enginePaths(dataDir: string, hex: string): EnginePaths {
     policyFile: path.join(root, "policy", hex, "permission-rules.json"),
     checkoutsRoot: path.join(root, "checkouts", hex),
     scratchRoot: path.join(root, "scratch", hex),
+    attachments: (threadId) => path.join(root, "attachments", hex, threadId),
+    attachmentsRoot: path.join(root, "attachments", hex),
   };
 }
 

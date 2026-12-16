@@ -31,6 +31,7 @@ import {
   spaceFileUrl,
   spaceTabId,
 } from "../routes/folders/spaceUrls";
+import { isChatFilesPath } from "../routes/folders/chatFileUrls";
 import { subjectOf } from "./places";
 import { rowStatus } from "./Roster";
 import { faceOfThread } from "./status";
@@ -53,6 +54,8 @@ export function useActiveTabId(): string | null {
   if (space) return spaceTabId(space);
   // `/folders/space` is not a folder: a bare root has no tab
   if (/^\/folders\/space(\/|$)/.test(pathname)) return null;
+  // A file sent to a chat is no folder's file and opens no tab of its own (#717).
+  if (isChatFilesPath(pathname)) return null;
   const file = parseFileUrl(pathname);
   return file ? fileTabId(file.workspaceId, file.path) : null;
 }

@@ -12,6 +12,7 @@ DELETE /api/spaces/:id private no-space -
 DELETE /api/static/:folder/* private no-space -
 DELETE /api/team/edges/:id private space -
 DELETE /api/threads/:id private space -
+DELETE /api/threads/:id/attachments/:attachmentId private space -
 DELETE /api/threads/:id/messages/:messageId private space -
 DELETE /api/workspaces/:id private space -
 GET /api/about private no-space -
@@ -86,6 +87,7 @@ GET /api/setup public no-space -
 GET /api/skills private space -
 GET /api/skills/:id private space -
 GET /api/space-files/file private space -
+GET /api/space-files/raw private space -
 GET /api/space-files/roots private space -
 GET /api/space-files/tree private space -
 GET /api/space/egress private space -
@@ -97,6 +99,7 @@ GET /api/team/suggested private space -
 GET /api/threads private space -
 GET /api/threads/:id private space -
 GET /api/threads/:id/attachments/:attachmentId private space -
+GET /api/threads/:id/attachments/:attachmentId/file private space -
 GET /api/threads/:id/children private space -
 GET /api/threads/:id/messages private space -
 GET /api/threads/:id/work private space -
@@ -196,6 +199,7 @@ POST /api/sessions/:id/sync private space -
 POST /api/setup public no-space -
 POST /api/skill-editor/draft private space -
 POST /api/skills private space -
+POST /api/skills/:id/duplicate private space -
 POST /api/spaces private no-space -
 POST /api/spaces/:id/archive private no-space -
 POST /api/static/:folder/* private no-space -

@@ -136,6 +136,7 @@ describe.skipIf(!reachable || pgOnly)("migrations from an empty database", () =>
         "agent_workspaces",
         "agents",
         "approvals",
+        "attachments",
         "audit_log",
         "automation_node_runs",
         "automation_runs",

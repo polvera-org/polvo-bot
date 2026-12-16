@@ -7,6 +7,7 @@ import {
 } from "@polvo/shared";
 
 import { diskFile, diskGit, diskSource, diskTree } from "../fixtures/folderDisk";
+import { mockRaw } from "../fixtures/previews";
 import { HttpError, route, type MockContext } from "../http";
 import { T, type WorkspaceRow } from "../types";
 import { getInSpace } from "./util";
@@ -90,15 +91,16 @@ export const routes = [
     };
   }),
 
-  /** A picture's bytes for an `<img>`; nothing else is served raw. */
+  /** A picture, a PDF or an .html page, as the API serves it for a preview; nothing else. */
   route("GET", "/workspaces/:id/disk/raw", (ctx) => {
     const { ws, path } = open(ctx);
     const got = diskFile(ws.id, path);
-    if (!got.ok || got.content.kind !== "image" || !got.raw) throw missing("That picture");
-    return new Response(new Blob([got.raw as BlobPart], { type: got.content.mime }), {
+    const served = got.ok ? mockRaw(path, got.content, got.raw) : null;
+    if (!served) throw missing("That file");
+    return new Response(new Blob([served.body as BlobPart], { type: served.type }), {
       headers: {
-        "content-type": got.content.mime,
-        "content-length": String(got.raw.length),
+        "content-type": served.type,
+        "content-length": String(served.body.length),
         "x-content-type-options": "nosniff",
       },
     });

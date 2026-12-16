@@ -1,8 +1,10 @@
+import { useMemo } from "react";
 import { Link } from "react-router";
 import type { ChangeProposalDetail } from "@polvo/shared";
 
 import { LineDiff } from "../../components/WritingHelp";
-import { canDiff, lineDiff, type DiffLine } from "../../lib/diff";
+import { trimmedDiff, type DiffLine, type TrimmedDiff } from "../../lib/diff";
+import { ProposalTextDiff } from "./ProposalTextDiff";
 
 type Proposal = Extract<ChangeProposalDetail, { kind: "skill" }>;
 
@@ -29,51 +31,13 @@ const fieldLines = (before: string, after: string): DiffLine[] => [
   { kind: "added", text: after },
 ];
 
-interface BodyView {
-  lines: DiffLine[];
-  /** True when the text was too large to compare line by line: old text removed, new text added. */
-  tooLarge: boolean;
+/** SKILL.md as a diff: every line, the ones that go marked removed and the ones that come added. */
+function bodyView(before: string | null, after: string): TrimmedDiff {
+  return before === null ? { lines: wholly(after, "added"), tooLarge: false } : trimmedDiff(before, after);
 }
 
-/**
- * The text of SKILL.md as the skill will read after approval: every line, the lines that go
- * marked removed and the lines that come marked added. The lines both versions share at the top
- * and bottom are set aside first, so a local edit to a long text still diffs. If what is left in
- * the middle is too large to compare, the old middle shows as removed and the new as added: an
- * edit never shows as only added.
- */
-function bodyView(before: string | null, after: string): BodyView {
-  if (before === null) return { lines: wholly(after, "added"), tooLarge: false };
-  const a = before.split("\n");
-  const b = after.split("\n");
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head++;
-  let tail = 0;
-  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  const midBefore = a.slice(head, a.length - tail).join("\n");
-  const midAfter = b.slice(head, b.length - tail).join("\n");
-  const hasBefore = a.length - tail > head;
-  const hasAfter = b.length - tail > head;
-  // A pure insertion or deletion needs no comparison.
-  const fits = !hasBefore || !hasAfter || canDiff(midBefore, midAfter);
-  const middle: DiffLine[] =
-    hasBefore && hasAfter && fits
-      ? lineDiff(midBefore, midAfter)
-      : [
-          ...(hasBefore ? wholly(midBefore, "removed") : []),
-          ...(hasAfter ? wholly(midAfter, "added") : []),
-        ];
-  return {
-    lines: [
-      ...a.slice(0, head).map((text): DiffLine => ({ kind: "same", text })),
-      ...middle,
-      ...a.slice(a.length - tail).map((text): DiffLine => ({ kind: "same", text })),
-    ],
-    tooLarge: !fits,
-  };
-}
-
-function BodyDiff({ view }: { view: BodyView }) {
+function BodyDiff({ before, after }: { before: string | null; after: string }) {
+  const view = useMemo(() => bodyView(before, after), [before, after]);
   return (
     <>
       {view.tooLarge && (
@@ -81,15 +45,15 @@ function BodyDiff({ view }: { view: BodyView }) {
           Too large to compare line by line: the old text is shown as removed and the new text as added.
         </p>
       )}
-      <LineDiff lines={view.lines} label="SKILL.md" />
+      <ProposalTextDiff lines={view.lines} label="SKILL.md" before={before} after={after} />
     </>
   );
 }
 
 /**
  * What a skill proposal does: a new skill (its whole text), or an edit (the name and description
- * that change, and the whole SKILL.md as a diff), with the agents that use the skill listed first,
- * since they all work from the new text from their next run.
+ * that change, and SKILL.md as a diff folded around its changes, or formatted), with the agents
+ * that use the skill listed first, since they all work from the new text from their next run.
  */
 export function SkillProposalDiff({ proposal }: { proposal: Proposal }) {
   const { payload } = proposal;
@@ -99,7 +63,6 @@ export function SkillProposalDiff({ proposal }: { proposal: Proposal }) {
   );
   const was = proposal.targetId !== null ? saved : null;
   const users = proposal.usedBy ?? [];
-  const body = bodyView(was?.body ?? null, payload.body);
   return (
     <div className="review-skill">
       <p className="review-skill__head">
@@ -139,7 +102,7 @@ export function SkillProposalDiff({ proposal }: { proposal: Proposal }) {
         />
       )}
       {(was === null || was.body !== payload.body) && (
-        <BodyDiff view={body} />
+        <BodyDiff before={was?.body ?? null} after={payload.body} />
       )}
     </div>
   );

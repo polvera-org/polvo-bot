@@ -7,13 +7,14 @@ import type {
 } from "@polvo/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { useActiveSpaceId } from "../state/activeSpace";
-import { request } from "./client";
+import { getActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
+import { apiBase, request } from "./client";
 import { spaceKey } from "./queryClient";
+import { useRawFrame } from "./rawFrame";
 
 /*
  * The space's own polvo files: shared knowledge and each agent's memory
- * (`GET /space-files/roots|tree|file`, `PUT|DELETE /space-files/file`). A root is a handle, never
+ * (`GET /space-files/roots|tree|file|raw`, `PUT|DELETE /space-files/file`). A root is a handle, never
  * an id. Components import from here, not from the api barrel.
  */
 
@@ -30,6 +31,19 @@ export const getSpaceTree = (path: string) =>
 /** One file; `path` is `<handle>/<file>`. */
 export const getSpaceFile = (path: string) =>
   request<SpaceFilesFileDto>("/space-files/file", { query: { path } });
+
+/** Where an .html page here is served for its preview, with `?space=`: an `<iframe>` sends no headers. */
+export function spaceFilesRawUrl(path: string): string {
+  const qs = new URLSearchParams({ path });
+  const space = getActiveSpaceId();
+  if (space) qs.set("space", space);
+  return `${apiBase()}/space-files/raw?${qs.toString()}`;
+}
+
+/** The `src` of an .html page's preview here (`useRawFrame` at `spaceFilesRawUrl`). */
+export function useSpaceFrame(path: string): { src: string | null; failed: boolean } {
+  return useRawFrame(spaceFilesRawUrl(path));
+}
 
 /**
  * Replace a text file's contents. `version` is the one the edit started from; a file that changed

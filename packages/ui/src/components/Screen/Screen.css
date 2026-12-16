@@ -82,6 +82,19 @@
     color: var(--polvo-text-muted);
   }
 
+  /* a status line under the bar, the width of the screen */
+  .polvo-screen__below-bar {
+    flex: none;
+    min-width: 0;
+    padding: var(--polvo-space-1) var(--_gutter);
+    overflow: hidden;
+    font-size: var(--polvo-text-sm);
+    line-height: var(--polvo-leading-tight);
+    color: var(--polvo-text-muted);
+    background-color: var(--polvo-bg);
+    border-bottom: 1px solid var(--polvo-border);
+  }
+
   /* the title as one big button: the action covers the heading, the content sits on top */
   .polvo-screen__heading-action {
     position: absolute;

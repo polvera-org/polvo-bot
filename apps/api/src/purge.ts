@@ -43,7 +43,7 @@ import { holdUid } from "./ops/held-uids.js";
 import { spaceRefOf } from "./spaces.js";
 
 /** Folders under the data folder that hold one sub-folder per space, named by its hex. */
-export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy"] as const;
+export const PER_SPACE_ROOTS = ["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "attachments"] as const;
 /** Folders whose every entry is install data (account deletion empties them, keeping the folder). */
 const INSTALL_ROOTS = [...PER_SPACE_ROOTS, "runs"] as const;
 /** Single files of the install. */

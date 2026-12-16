@@ -17,6 +17,7 @@ Styles come from `import "@polvo/ui/styles.css"` once per app.
 | `title`        | `ReactNode`                      | required    | the screen's `h1`, one line                                        |
 | `bar`          | `boolean`                        | `true`      | `false`: no bar; the title stays as a visually hidden `h1`         |
 | `subtitle`     | `ReactNode`                      | -           | one muted line under the title (a status, a count)                 |
+| `belowBar`     | `ReactNode`                      | -           | a full-width line directly under the bar (a status that needs room) |
 | `leading`      | `ReactNode`                      | -           | start of the bar: the back button on a screen that is not a root   |
 | `media`        | `ReactNode`                      | -           | before the title: an avatar or an icon                             |
 | `actions`      | `ReactNode`                      | -           | end of the bar: at most two icon buttons, or one and a "more" menu |

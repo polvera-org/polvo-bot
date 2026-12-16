@@ -161,7 +161,9 @@ export type Card =
   | { kind: "automation_run"; automationId: string; automationRunId: string }
   /** PROVISIONAL, not in the kernel yet: a picture the agent made or found. */
   | { kind: "image"; url: string; alt: string; width?: number; height?: number }
-  | CallCard;
+  | CallCard
+  /** Files an agent delivered (`send_files`): attachments of the chat it is drawn in, by id. */
+  | { kind: "files"; files: { id: string; name: string; mediaType: string; sizeBytes: number }[] };
 export type CardKind = Card["kind"];
 
 /**

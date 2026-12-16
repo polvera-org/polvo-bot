@@ -4,6 +4,7 @@ export { CodedError, isCodedError } from "./errors.js";
 export type { CodedErrorOptions } from "./errors.js";
 export { clip, errorMessage, isRecord, slugify } from "./text.js";
 export { sleep } from "./time.js";
+export { isHtmlPreviewPath } from "./file-preview.js";
 
 /**
  * What a routine's `core.prompt_agent` step holds as its `agentId` to ask the space's main agent,
@@ -28,3 +29,11 @@ export {
 export type { CredentialProxyProvider, CredentialProxySpec } from "./credential-proxy.js";
 export { MODEL_ID, modelIdsFromSetting, modelPriceLines, modelPricesFromSetting, parseModelPriceLine, providerSettingsKeys } from "./model-settings.js";
 export * from "./evals.js";
+export {
+  ATTACHMENT_NAME_MAX,
+  MAX_ATTACHMENT_BYTES,
+  attachmentPreviewOf,
+  detectMediaType,
+  safeAttachmentName,
+} from "./file-preview.js";
+export type { AttachmentPreview } from "./file-preview.js";

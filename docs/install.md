@@ -365,8 +365,8 @@ nginx needs a few settings Caddy has by default. Put this in a site file (for ex
 server {
     listen 80;
     server_name polvo.example.com;
-    # Attachments and dictation go up to 10 MB, sent as larger requests.
-    client_max_body_size 20m;
+    # A chat attachment goes up to 50 MB (50,000,000 bytes) plus its form's framing.
+    client_max_body_size 51m;
 
     location / {
         proxy_pass http://127.0.0.1:4420;
@@ -407,7 +407,8 @@ Why each line:
 - `proxy_http_version 1.1` and an empty `Connection`: nginx before 1.29.7 speaks HTTP/1.0 to the
   backend by default. Live updates stream unbuffered without more settings, because Polvo sends
   `X-Accel-Buffering: no` with them, and a keep-alive line every 15 seconds.
-- `client_max_body_size`: nginx refuses request bodies over 1 MB by default.
+- `client_max_body_size`: nginx refuses request bodies over 1 MB by default. A file attached in a
+  chat may be 50 MB; with less here, nginx refuses a large one before Polvo sees it.
 
 ### Voice calls
 

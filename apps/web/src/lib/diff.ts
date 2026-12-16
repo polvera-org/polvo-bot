@@ -43,18 +43,49 @@ export const canDiff = (before: string, after: string): boolean =>
 
 export const hasChanges =(lines: DiffLine[]): boolean => lines.some((l) => l.kind !== "same");
 
-export function diffHunks(before: string, after: string, context = 3): DiffLine[][] {
-  const lines = lineDiff(before, after);
+/** A run of a diff's lines: a change with the lines around it, or unchanged lines folded away. */
+export interface DiffPart {
+  hidden: boolean;
+  lines: DiffLine[];
+}
+
+/**
+ * Every line of `lines`, in order, cut into parts: each change with up to `context` unchanged
+ * lines before and after it (changes whose context overlaps or touches share one part), and the
+ * unchanged lines between them hidden. A gap shorter than `minHidden` lines stays shown.
+ */
+export function foldDiff(lines: readonly DiffLine[], context = 5, minHidden = 2): DiffPart[] {
   const ranges: { start: number; end: number }[] = [];
   for (const [index, line] of lines.entries()) {
     if (line.kind === "same") continue;
     const start = Math.max(0, index - context);
-    const end = index + context + 1;
+    const end = Math.min(lines.length, index + context + 1);
     const last = ranges.at(-1);
-    if (last && start <= last.end) last.end = end;
+    if (last && start - last.end < minHidden) last.end = end;
     else ranges.push({ start, end });
   }
-  return ranges.map(({ start, end }) => lines.slice(start, end));
+  const first = ranges.at(0);
+  const last = ranges.at(-1);
+  if (first && first.start < minHidden) first.start = 0;
+  if (last && lines.length - last.end < minHidden) last.end = lines.length;
+  // Only slices below: a spread into push() overflows the stack on a change of many lines.
+  const parts: DiffPart[] = [];
+  let at = 0;
+  for (const { start, end } of ranges) {
+    if (start > at) parts.push({ hidden: true, lines: lines.slice(at, start) });
+    parts.push({ hidden: false, lines: lines.slice(start, end) });
+    at = end;
+  }
+  if (at < lines.length) {
+    parts.push({ hidden: lines.length - at >= minHidden, lines: lines.slice(at) });
+  }
+  return parts;
+}
+
+export function diffHunks(before: string, after: string, context = 3): DiffLine[][] {
+  return foldDiff(lineDiff(before, after), context, 1)
+    .filter((p) => !p.hidden)
+    .map((p) => p.lines);
 }
 
 export interface TrimmedDiff {
@@ -90,13 +121,12 @@ export function trimmedDiff(before: string, after: string): TrimmedDiff {
   const middle: DiffLine[] =
     midBefore.length && midAfter.length && fits
       ? lineDiff(midBefore.join("\n"), midAfter.join("\n"))
-      : [
-          ...midBefore.map((text): DiffLine => ({ kind: "removed", text })),
-          ...midAfter.map((text): DiffLine => ({ kind: "added", text })),
-        ];
+      : midBefore
+          .map((text): DiffLine => ({ kind: "removed", text }))
+          .concat(midAfter.map((text): DiffLine => ({ kind: "added", text })));
   const same = (lines: string[]): DiffLine[] => lines.map((text) => ({ kind: "same", text }));
   return {
-    lines: [...same(a.slice(0, head)), ...middle, ...same(a.slice(a.length - tail))],
+    lines: same(a.slice(0, head)).concat(middle, same(a.slice(a.length - tail))),
     tooLarge: !fits,
   };
 }

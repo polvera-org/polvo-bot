@@ -96,7 +96,13 @@ describe("a system prompt proposal in the review queue", () => {
     expect(within(local.entry).queryByText(/Too large to compare/)).toBeNull();
     expect(diff.querySelectorAll(".line-diff__line--removed")).toHaveLength(1);
     expect(diff.querySelector(".line-diff__line--added")).toHaveTextContent("new line");
-    expect(diff.querySelectorAll(".line-diff__line--same")).toHaveLength(1400);
+    // Five unchanged lines either side of the change; the rest is folded, each gap one click away.
+    expect(diff.querySelectorAll(".line-diff__line--same")).toHaveLength(10);
+    const gaps = within(diff).getAllByRole("button", { name: /unchanged lines/ });
+    expect(gaps.map((b) => b.textContent)).toEqual(["Show 695 unchanged lines", "Show 695 unchanged lines"]);
+    await local.u.click(gaps[1]!);
+    expect(diff.querySelectorAll(".line-diff__line--same")).toHaveLength(705);
+    expect(diff.querySelector(".line-diff__line--same:last-child")).toHaveTextContent("keep 699");
   });
 
   it("falls back to old removed and new added, with a banner, when the changed part is too large", async () => {
@@ -115,6 +121,19 @@ describe("a system prompt proposal in the review queue", () => {
     expect(diff).toHaveTextContent("new 599");
     // The lines both share are still set aside as unchanged.
     expect([...diff.querySelectorAll(".line-diff__line--same")].map((l) => l.textContent)).toEqual(["top", "bottom"]);
+  });
+
+  it("compares the prompt formatted, before and after", async () => {
+    const { u, entry } = await open();
+    await u.click(await within(entry).findByRole("radio", { name: "Formatted" }));
+    expect(within(within(entry).getByRole("region", { name: "Before" })).getByText("Look for bugs first, style last.")).toBeVisible();
+    const after = within(entry).getByRole("region", { name: "After" });
+    expect(within(after).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Say which tests you ran and what they showed.",
+      "Name the file and line for every finding.",
+      "Keep the whole review under 300 words.",
+    ]);
+    expect(within(entry).queryByRole("group", { name: "System prompt" })).toBeNull();
   });
 
   it("reads a deleted agent's card from the snapshot taken when it was proposed", async () => {

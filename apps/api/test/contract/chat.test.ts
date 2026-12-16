@@ -397,7 +397,7 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(seen).toEqual(["message 1", "message 2", "message 3", "message 4", "message 5"]);
   });
 
-  it("uploadAttachment: a picture is stored, goes with a message, and is served for an <img> with ?space=", async () => {
+  it("uploadAttachment: a picture is stored, goes with a message, and is served for an <img> with ?space=; any file goes as multipart", async () => {
     const { threadId } = await agentWithThread("Looker");
     const att = attachmentSchema.parse(await web.uploadAttachment(threadId, pngFile()));
     expect(att).toMatchObject({ mediaType: "image/png", width: 1, height: 1 });
@@ -412,8 +412,18 @@ describe.skipIf(!reachable)("contract: chat", () => {
     expect(img.headers.get("content-type")).toBe("image/png");
     const anon = await browser.rawFetch(`${stack.urls.api}${att.url}`);
     expect(anon.status).toBe(401);
-    // Not a picture: refused in the client before anything is sent.
-    await expect(web.uploadAttachment(threadId, new File(["x"], "a.txt", { type: "text/plain" }))).rejects.toMatchObject({ status: 400 });
+    // Any file (#718), as multipart: an extensionless binary with no declared type arrives intact.
+    const bytes = new Uint8Array([0, 255, 254, 0, 1, 2, 3, 128]);
+    const blob = attachmentSchema.parse(await web.uploadAttachment(threadId, new File([bytes], "dump", { type: "" })));
+    expect(blob).toMatchObject({ name: "dump", mediaType: "application/octet-stream", sizeBytes: bytes.length, preview: "none" });
+    const back = await fetch(`${stack.urls.api}${blob.url}`, { headers: { cookie: browser.cookieHeader } });
+    expect(Buffer.from(await back.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
+    await web.deleteAttachment(threadId, blob.id);
+    expect((await fetch(`${stack.urls.api}${blob.url}`, { headers: { cookie: browser.cookieHeader } })).status).toBe(404);
+    // Over 50 MB: refused in the client before anything is sent, in the server's words.
+    const huge = new File(["x"], "huge.iso");
+    Object.defineProperty(huge, "size", { value: 50_000_001 });
+    await expect(web.uploadAttachment(threadId, huge)).rejects.toMatchObject({ status: 400, message: "That file is larger than 50 MB." });
   });
 
   it("changes in a workspace: getSessionDiff, commitSession, discardSession with its second question", async () => {

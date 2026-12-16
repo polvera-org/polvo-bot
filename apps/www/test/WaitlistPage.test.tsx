@@ -1,6 +1,6 @@
 // The waitlist page: the steps a visitor walks, what each one saves, and the thanks at the end.
 import { SILHOUETTE_COLORS, SILHOUETTE_SHAPES, silhouetteColor } from "@polvo/ui";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { HERO, LEGAL, PRICING, WAITLIST } from "../src/content";
@@ -190,7 +190,9 @@ describe("waitlist page", () => {
 
     fireEvent.click(screen.getByLabelText(/I accept the/));
     fireEvent.click(screen.getByRole("button", { name: WAITLIST.finish }));
-    expect(await screen.findByText(WAITLIST.doneHeading)).toHaveFocus();
+    /* the page focuses the heading in an effect, which can run after the heading is found */
+    const thanks = await screen.findByText(WAITLIST.doneHeading);
+    await waitFor(() => expect(thanks).toHaveFocus());
     expect(screen.getByText(WAITLIST.doneText("you@example.com"))).toBeInTheDocument();
     expect(calls[5]).toMatchObject({
       token: "tok-1",

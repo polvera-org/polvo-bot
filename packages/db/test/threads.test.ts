@@ -422,6 +422,47 @@ describe.skipIf(!reachable)("threads: one persistent thread per agent", () => {
     expect(mine.some((x) => x.thread.id === main.id)).toBe(true);
   });
 
+  it("a busy other chat is listed even when the owner's chats fill the five (#486)", async () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const ori = await withSpaceDb(S, (db) => createAgent(db, { name: "Ori486", slug: "ori-486" }));
+    const main = await withSpaceDb(S, (db) => getOrCreateAgentThread(db, ori.id));
+    const chat = (title: string, more: { origin?: "owner" | "child"; parentThreadId?: string } = {}) =>
+      withSpaceDb(S, (db) => createThread(db, { agentId: ori.id, title, origin: "owner", ...more }));
+    // Chats the owner never wrote in, made first: they rank after the owner's five.
+    const working = await chat("work loop");
+    const compacting = await chat("compacting");
+    const waiting = await chat("waiting");
+    const failed = await chat("failed");
+    const archived = await chat("archived");
+    const child = await chat("child", { origin: "child", parentThreadId: main.id });
+    for (let i = 0; i < 5; i++) {
+      const t = await chat(`owner ${i}`);
+      await tick();
+      await withSpaceDb(S, async (db) => {
+        const seg = await ensureCurrentSegment(db, t.id);
+        await appendMessage(db, { sessionId: seg.id, author: { kind: "owner", ref: "u1" }, text: "hi" });
+      });
+    }
+    await withSpaceDb(S, async (db) => {
+      await setThreadState(db, working.id, "working");
+      await setThreadState(db, compacting.id, "compacting");
+      await setThreadState(db, waiting.id, "waiting");
+      await setThreadState(db, failed.id, "error");
+      await setThreadState(db, archived.id, "working");
+      await setThreadState(db, child.id, "working");
+      await db.run(sql`UPDATE threads SET archived_at = ${new Date().toISOString()} WHERE id = ${archived.id}`);
+    });
+
+    const titles = (await withSpaceDb(S, (db) => listThreads(db)))
+      .filter((x) => x.thread.agentId === ori.id && !x.thread.isDefault)
+      .map((x) => x.thread.title);
+    // The owner's five, then every busy chat beyond them; never an archived chat or a child, and
+    // a chat that ended (here in error) keeps its rank.
+    expect(new Set(titles)).toEqual(
+      new Set(["owner 0", "owner 1", "owner 2", "owner 3", "owner 4", "work loop", "compacting", "waiting"]),
+    );
+  });
+
   it("a missing thread yields null / empty, not an error", async () => {
     const missing = "00000000-0000-4000-8000-000000000000";
     expect(await withSpaceDb(S, (db) => startSegment(db, missing, { reason: "new" }))).toBeNull();

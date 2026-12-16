@@ -3,8 +3,8 @@
 //
 // - a cookie jar and the `Origin` header the browser would send (fetch wrapper, test server only);
 // - `EventSource` (Node has none), speaking the SSE wire format and sending `Last-Event-ID` on a
-//   reconnect, as the browser does;
-// - `FileReader.readAsDataURL`, for `uploadAttachment`.
+//   reconnect, as the browser does.
+// `uploadAttachment` sends Node's own `FormData` and `File`, as a browser sends them.
 //
 // The client's modules are imported by path at run time so `tsc` does not type them with the
 // API's settings; `WebClient` below names what the tests call, with the shared types.
@@ -73,6 +73,7 @@ export interface WebClient {
   removeQueuedMessage(id: string, messageId: string): Promise<void>;
   updateThreadSettings(id: string, body: ThreadSettingsInput): Promise<ThreadDto>;
   uploadAttachment(id: string, file: File): Promise<AttachmentDto>;
+  deleteAttachment(id: string, attachmentId: string): Promise<void>;
   resetThread(
     id: string,
     mode: "new" | "clear" | "compact",
@@ -225,25 +226,9 @@ export async function loadWebClient(base: string): Promise<{
     }
   }
 
-  class NodeFileReader {
-    result: string | null = null;
-    onload: (() => void) | null = null;
-    onerror: (() => void) | null = null;
-    readAsDataURL(blob: Blob): void {
-      void blob.arrayBuffer().then(
-        (buf) => {
-          this.result = `data:${blob.type};base64,${Buffer.from(buf).toString("base64")}`;
-          this.onload?.();
-        },
-        () => this.onerror?.(),
-      );
-    }
-  }
-
   const g = globalThis as Record<string, unknown>;
-  const had = { EventSource: g.EventSource, FileReader: g.FileReader };
+  const had = { EventSource: g.EventSource };
   g.EventSource = NodeEventSource;
-  g.FileReader = NodeFileReader;
   vi.stubEnv("VITE_MOCK", "0");
   vi.stubEnv("VITE_API_URL", `${base}/api`);
 
@@ -257,7 +242,6 @@ export async function loadWebClient(base: string): Promise<{
       browser.dropStreams();
       globalThis.fetch = realFetch;
       g.EventSource = had.EventSource;
-      g.FileReader = had.FileReader;
       vi.unstubAllEnvs();
     },
   };

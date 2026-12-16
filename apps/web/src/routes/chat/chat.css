@@ -110,8 +110,13 @@
 .thread-sub > .polvo-typing {
   margin-right: var(--polvo-space-2);
 }
+/* The word does not shrink: the chat's title beside it gives way first. Only a lone word wider
+   than the whole line (never at 360px and up) ends in an ellipsis rather than a bare fragment. */
 .thread-sub__status {
   flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .thread-sub--working {
@@ -126,7 +131,7 @@
   color: var(--polvo-danger);
   font-weight: var(--polvo-weight-semibold);
 }
-/* the chat's title gives way first; the status is never cut */
+/* the chat's title gives way first (it ends in an ellipsis); the status keeps its width */
 .thread-sub__where {
   flex: 0 1 auto;
   min-width: 0;
@@ -728,6 +733,17 @@
   gap: var(--polvo-space-2);
   color: var(--polvo-sky-text);
 }
+/* While a run has said nothing yet: dots and a thinking phrase, quiet as the time beside it (the
+   words are not a claim about what it is doing, so they are not sky). The phrase may wrap on a
+   phone; the dots stay on its first line. */
+.turn-foot__thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 /* "About this run": the quietest thing on the line. Subtle words' colour, no fill, smaller than
    the text beside it; under the pointer or the keyboard it turns to plain text colour on the
    same overlay the line's other buttons use. It has no selected state: open is the popover. */
@@ -873,6 +889,63 @@
 .chat-link__words {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* files an agent sent (#717): a row per file. The row opens it in Folders (sky words, underlined
+   name); the icon at its end downloads it. Both are 44px targets. */
+.chat-attachments {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-attachments__row {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-1);
+  min-width: 0;
+}
+.chat-attachments__open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--polvo-radius-sm);
+}
+.chat-attachments__open:focus-visible {
+  outline: var(--polvo-focus-width) solid var(--polvo-focus-ring);
+  outline-offset: var(--polvo-focus-offset);
+}
+.chat-attachments__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--polvo-text-muted);
+}
+.chat-attachments__text {
+  display: grid;
+  min-width: 0;
+}
+.chat-attachments__name {
+  font-weight: var(--polvo-weight-semibold);
+  color: var(--polvo-sky-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.chat-attachments__open:hover .chat-attachments__name {
+  text-decoration-thickness: 2px;
+}
+.chat-attachments__meta {
+  font-size: var(--polvo-text-sm);
+  color: var(--polvo-text-muted);
+}
+.chat-attachments__download {
+  flex: none;
 }
 
 /* a child chat's card: one printed row that is a link. The face says how it went. */
@@ -1381,6 +1454,32 @@
   height: 100%;
   object-fit: cover;
 }
+/* a file that is not a picture: its kind, name and size in a wider chip */
+.composer__picture--file {
+  width: auto;
+  max-width: min(100%, 16rem);
+  padding: 0 calc(24px + var(--polvo-space-2)) 0 var(--polvo-space-2);
+  place-items: center start;
+}
+.composer__file-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--polvo-space-2);
+  min-width: 0;
+  color: var(--polvo-text);
+}
+.composer__file-text {
+  display: grid;
+  min-width: 0;
+}
+.composer__file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer__file-size {
+  color: var(--polvo-text-muted);
+}
 /* still uploading: a hatched edge instead of a faded picture */
 .composer__picture.is-uploading {
   outline: 2px dashed var(--polvo-border-strong);
@@ -1780,9 +1879,7 @@
   text-transform: none;
 }
 .setup-panel__programs {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  display: flex;
 }
 .setup-panel__models {
   display: flex;
@@ -2002,13 +2099,6 @@
   color: var(--polvo-text);
 }
 @media (max-width: 767px) {
-  .setup-panel__programs {
-    display: flex;
-  }
-  .setup-panel__programs .polvo-segmented__option {
-    flex: 1;
-    justify-content: center;
-  }
   .setup-panel__model.polvo-button {
     min-height: 40px;
   }

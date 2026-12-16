@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getActiveSpaceId, useActiveSpaceId } from "../state/activeSpace";
 import { apiBase, request } from "./client";
 import { spaceKey } from "./queryClient";
+import { useRawFrame } from "./rawFrame";
 import { useRawImage } from "./rawImage";
 
 /* ---- a folder's files: its base branch, read only (`GET /workspaces/:id/tree|file|raw`) ---- */
@@ -20,7 +21,7 @@ export const getFolderTree = (id: string, path: string) =>
 export const getFolderFile = (id: string, path: string) =>
   request<FolderFileDto>(`${ws(id)}/file`, { query: { path } });
 
-/** Where a picture of a folder is served, with `?space=` because an `<img>` sends no headers. */
+/** Where a picture, PDF or page of a folder is served, with `?space=`: an `<img>` or `<iframe>` sends no headers. */
 export function folderRawUrl(id: string, path: string): string {
   const qs = new URLSearchParams({ path });
   const space = getActiveSpaceId();
@@ -58,4 +59,9 @@ export function useFolderFile(id: string, path: string) {
 /** The `src` of a picture here (`useRawImage` at `folderRawUrl`). */
 export function useFolderImage(id: string, path: string): { src: string | null; failed: boolean } {
   return useRawImage(folderRawUrl(id, path));
+}
+
+/** The `src` of a PDF or page preview here (`useRawFrame` at `folderRawUrl`). */
+export function useFolderFrame(id: string, path: string): { src: string | null; failed: boolean } {
+  return useRawFrame(folderRawUrl(id, path));
 }

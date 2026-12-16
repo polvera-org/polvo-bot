@@ -19,6 +19,19 @@ export interface SurfaceControl {
   load(markdown: string): void;
 }
 
+/**
+ * Focus the editor's text, when there is a view to focus it with: there is none before the editor
+ * is mounted and after it is destroyed (`isDestroyed` says both, tiptap's own words), and reading
+ * `view.dom` then throws into the route's error boundary (#462).
+ */
+export function focusEditor(
+  editor: Pick<Editor, "isDestroyed" | "view">,
+  options?: FocusOptions,
+): void {
+  if (editor.isDestroyed) return;
+  editor.view.dom.focus(options);
+}
+
 interface Tool {
   label: string;
   icon: IconGlyph;
@@ -320,7 +333,9 @@ function Surface({
       }
     }
     onReady({
-      focus: (focusOptions) => editor.view.dom.focus(focusOptions),
+      // The handle outlives the editor (a form keeps it until `onReady(null)`), so it is a no-op
+      // once there is no view left to focus, never an error.
+      focus: (focusOptions) => focusEditor(editor, focusOptions),
       // A new value from outside (a suggestion taken, an undo, a style line): load it, quietly.
       load: (markdown) => {
         if (markdown === current.current || editor.isDestroyed) return;

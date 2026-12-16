@@ -2,6 +2,7 @@
 // hardened git env. Every child gets an env built from scratch, never process.env.
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
 
 import type { RunAs } from "@polvo/kernel";
 import {
@@ -40,7 +41,10 @@ export interface ExecOptions {
   env: Record<string, string>;
   runAs?: RunAs | null;
   timeoutMs?: number;
-  input?: string | Buffer;
+  /** Written to stdin, which is then closed. A stream is piped, never held whole. */
+  input?: string | Buffer | Readable;
+  /** Stdout goes here instead of being captured (`raw` and `stdout` stay empty). */
+  output?: Writable;
   /** Default: the bound launcher (`currentLauncher()`). Tests pass a stand-in. */
   launcher?: Launcher;
   /** Called with each stderr line (clone progress). */
@@ -103,6 +107,7 @@ export async function exec(bin: string, args: string[], o: ExecOptions): Promise
     overflow: "kill",
     maxStderrChars: MAX_STDERR_CHARS,
     ...(o.input !== undefined ? { input: o.input } : {}),
+    ...(o.output ? { output: o.output } : {}),
     ...(onStderr
       ? {
           onOutput(chunk: Uint8Array, stream: "stdout" | "stderr") {
@@ -144,7 +149,14 @@ function resultOf(r: ExecOutcome, timeoutMs: number): ExecResult {
 export async function util(
   bin: string,
   args: string[],
-  o: { runAs: RunAs | null; input?: string | Buffer; launcher?: Launcher; ok?: number[] },
+  o: {
+    runAs: RunAs | null;
+    input?: string | Buffer | Readable;
+    output?: Writable;
+    launcher?: Launcher;
+    ok?: number[];
+    timeoutMs?: number;
+  },
 ): Promise<ExecResult> {
   const res = await exec(bin, args, {
     // From /: the child never starts in a folder of the host's (every path given is absolute).
@@ -152,6 +164,8 @@ export async function util(
     env: { PATH: SAFE_PATH, LC_ALL: "C", HOME: "/nonexistent" },
     runAs: o.runAs,
     input: o.input,
+    ...(o.output ? { output: o.output } : {}),
+    ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
     launcher: o.launcher,
   });
   if (!(o.ok ?? [0]).includes(res.code)) {

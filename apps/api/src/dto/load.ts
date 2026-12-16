@@ -75,7 +75,8 @@ async function chatFacts(
 
 /**
  * The sidebar: per agent the default chat (with `otherChats`) and five other chats that are not
- * archived and not children, the ones the owner last wrote in. Those other chats are listed in that
+ * archived and not children, the ones the owner last wrote in, plus any other such chat that is busy
+ * (its agent's row and Home face read the list, #486). Those other chats are listed in that
  * order (last owner message, newest first; never written in: after them, newest created first),
  * in the places the same agent's other chats held by activity; then routines; a deleted agent's default chat is
  * archived with it but stays readable, so it is listed, marked, when it has messages (one with
