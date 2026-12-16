@@ -92,6 +92,7 @@ export function ApprovalCard({
   kind,
   readOnly = false,
   fit = false,
+  factsId,
 }: {
   approval: ApprovalView;
   /** The agent that asks, for "Always allow"'s explanation. */
@@ -108,6 +109,8 @@ export function ApprovalCard({
    * it and its title and buttons stay in view.
    */
   fit?: boolean;
+  /** The id of the facts list, for a control that opens and closes it. */
+  factsId?: string;
 }) {
   const { answer, pending, stored } = useAnswerApproval(approval.id);
   const about = approval.kind ?? kind;
@@ -173,7 +176,7 @@ export function ApprovalCard({
       {/* The safety gate: what the agent asks to do, exactly as written. Markdown could hide or
           restyle part of it (a link's address, text that looks like a heading or a note). */}
       <p className="chat-card__literal">{approval.summary}</p>
-      <Facts details={approval.details} />
+      <Facts details={approval.details} id={factsId} />
       <p className="chat-card__note">
         {readOnly
           ? "Answer this in the chat with the agent you asked."

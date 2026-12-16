@@ -46,7 +46,24 @@ container query), not the window's, since the shell's side list takes part of th
   under 40rem, the 48 px header row with the status word beside it). If the card and three lines
   still do not fit, the card's details (what it will do, the "To" and "Subject" rows) scroll inside
   the card, while its heading and its buttons stay in view. With a card open on a narrow call area,
-  the card on screen gives way first, down to its title row. Several waiting: the oldest is shown
+  the card on screen gives way first, down to a floor (its title row; lower on a screen under 44rem
+  tall), and the transcript keeps at least about 100 px. The approval is compact: its title, its
+  summary (the body keeps 4.5rem) and the three buttons always show whole; the facts (To, Subject)
+  and "Waits for you until" wait behind a _Details_ button (`aria-expanded`, `aria-controls` the
+  facts), closed until pressed, and opening it may push the transcript. A fact the summary does
+  not carry (a tool's Input, a command cut short in the summary, the Why: a `details` value that is
+  not in the `summary`) is never kept behind it: Details starts open for that approval. Each
+  approval has its own state. When the body is held to a height and has more below (a long summary,
+  open facts), its bottom edge shows a shadow that goes away at the end of the scroll. The notes are never capped: only what sits
+  behind the approval (the work at hand, the list of the other approvals) is, and scrolls inside
+  itself; under 44rem tall the work at hand waits too. On a phone on its side (under 32rem tall)
+  the card in front, the agent and its status word, the work at hand, the list of the others and
+  the transcript step aside: the approval, its summary, Details (still there, open when the summary
+  lacks a fact) and its buttons get the height. The approval keeps its title, two lines of its summary
+  (3.5rem) and its buttons whole; the notes scroll for the rest (Details, "N more need your OK"), and
+  open facts are reached by scrolling inside the card. On a wide call area with a card open (desktop, unchanged: no
+  _Details_ button), the approval sits under the card in the main column and the side column keeps
+  the agent and the whole height of the transcript. Several waiting: the oldest is shown
   whole, the others one line each under "2 more need your OK"; pressing one shows it whole instead.
 - A change of the agent's size redraws it (`resize`, through a `ResizeObserver`). The size eases
   between layouts, except under "reduce motion", where it jumps.
