@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect } from "react";
 
 /**
  * Where a pane screen (a chat, a folder file, a space file) is drawn. The pane host gives it; a
@@ -37,4 +37,28 @@ export function usePaneActive(): boolean {
 export function usePaneShown(): boolean {
   const pane = usePane();
   return pane === null || pane.shown;
+}
+
+/**
+ * How a pane tells its host it holds unsaved text: the description the leave question shows, or
+ * `null` when there is none. The host holds the one guard on the page (blueprint 2.6, rule 5).
+ */
+export type PaneDirtyReport = (leafId: string, description: string | null) => void;
+
+/** `null`: no pane host above (a screen mounted alone). */
+export const PaneDirtyContext = createContext<PaneDirtyReport | null>(null);
+
+/**
+ * A pane screen's unsaved text: while `dirty`, the pane host asks before the address leaves the
+ * tab on stage. Use it in place of `LeaveGuard` in a pane screen; without a pane host it does
+ * nothing.
+ */
+export function usePaneDirty(dirty: boolean, description: string): void {
+  const report = useContext(PaneDirtyContext);
+  const leafId = usePane()?.leafId ?? null;
+  useEffect(() => {
+    if (!report || leafId === null) return;
+    report(leafId, dirty ? description : null);
+    return () => report(leafId, null);
+  }, [report, leafId, dirty, description]);
 }
