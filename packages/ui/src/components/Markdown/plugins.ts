@@ -129,6 +129,30 @@ export function rehypeNumericCells() {
   };
 }
 
+/**
+ * remark-rehype prefixes footnote and back-link ids with `clobberPrefix` but leaves the section
+ * label's id (`footnote-label`) and the references' `aria-describedby` to it fixed. Give them the
+ * same prefix, so two renders on one page never share an id.
+ */
+export function rehypeFootnoteLabel(prefix: string) {
+  return () => (tree: HastRoot) => {
+    const walk = (nodes: ElementContent[]) => {
+      for (const node of nodes) {
+        if (node.type !== "element") continue;
+        const props = node.properties;
+        if (props.id === "footnote-label") props.id = `${prefix}footnote-label`;
+        if (Array.isArray(props.ariaDescribedBy)) {
+          props.ariaDescribedBy = props.ariaDescribedBy.map((id) =>
+            id === "footnote-label" ? `${prefix}footnote-label` : id,
+          );
+        }
+        walk(node.children);
+      }
+    };
+    walk(tree.children as ElementContent[]);
+  };
+}
+
 function rowsOf(table: Element, section: "thead" | "tbody"): Element[][] {
   return table.children
     .filter((c): c is Element => isElement(c, section))

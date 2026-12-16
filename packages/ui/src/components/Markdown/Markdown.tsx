@@ -1,5 +1,5 @@
 import type { Element } from "hast";
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useId, useState, type MouseEvent } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -26,6 +26,7 @@ import { MermaidBlock } from "./MermaidBlock.js";
 import {
   hastText,
   normalizeInlineMath,
+  rehypeFootnoteLabel,
   rehypeNumericCells,
   remarkAlerts,
   remarkFenceState,
@@ -232,13 +233,21 @@ export function Markdown({ children, className, compact = false, topHeading = 1 
     useLazy(HAS_EMOJI.test(children), loadEmoji),
     useLazy(HAS_LANGUAGE_FENCE.test(children), loadHighlight),
   ];
+  // Footnote ids are page-wide: give each render its own prefix so two renders never share them.
+  // useId may hold ":" (React 18) or other symbols; keep only characters safe in a CSS selector.
+  const footnotePrefix = `fn${useId().replace(/[^A-Za-z0-9_-]/g, "")}-`;
   const remark = [...remarkPlugins, ...features.flatMap((f) => f?.remark ?? [])];
-  const rehype = [...rehypePlugins, ...features.flatMap((f) => f?.rehype ?? [])];
+  const rehype = [
+    ...rehypePlugins,
+    rehypeFootnoteLabel(footnotePrefix),
+    ...features.flatMap((f) => f?.rehype ?? []),
+  ];
   return (
     <div className={cx("polvo-md", compact && "polvo-md--compact", className)}>
       <ReactMarkdown
         remarkPlugins={remark}
         rehypePlugins={rehype}
+        remarkRehypeOptions={{ clobberPrefix: footnotePrefix }}
         urlTransform={urlTransform}
         components={componentsFrom[topHeading]}
       >
