@@ -1,11 +1,15 @@
 import type { CompactionNumbers, RunEvent, ThreadItem } from "@polvo/shared";
-import { screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { getThreadTranscript } from "../src/api";
+import { UNKNOWN_AGENT } from "../src/lib/agents";
 import { AGENT, SPACE, threadOf } from "../src/mock/fixtures/ids";
+import { Divider } from "../src/routes/chat/Conversation";
+import { ChatEnvContext, type ChatEnv } from "../src/routes/chat/env";
 import { applyRunEvent, newRunView } from "../src/routes/chat/run";
-import { compactionNumbers } from "../src/routes/chat/words";
+import { compactionNumbers, type DividerKind } from "../src/routes/chat/words";
 import { setActiveSpaceId } from "../src/state/activeSpace";
 import { renderApp, startMockServer } from "./helpers";
 
@@ -26,24 +30,25 @@ describe("the divider's numbers", () => {
     );
   });
 
-  it("draws only what is known, never a zero or a question mark", () => {
-    expect(compactionNumbers(nums({ tokensBefore: 136307 }))).toBe("136,307 tokens before");
-    expect(compactionNumbers(nums({ tokensAfter: 28400 }))).toBe("→ 28,400 tokens");
-    expect(compactionNumbers(nums({ tokensAfter: 28400, tokensAfterEstimated: true }))).toBe("→ ~28,400 tokens");
-    expect(compactionNumbers(nums({}))).toBeNull();
+  it("labels an unknown size as unknown, never a zero or a question mark (#632)", () => {
+    expect(compactionNumbers(nums({ tokensBefore: 136307 }))).toBe("136,307 tokens → size unknown");
+    expect(compactionNumbers(nums({ tokensAfter: 28400 }))).toBe("Size unknown → 28,400 tokens");
+    expect(compactionNumbers(nums({ tokensAfter: 28400, tokensAfterEstimated: true }))).toBe("Size unknown → ~28,400 tokens");
+    expect(compactionNumbers(nums({}))).toBe("Size unknown");
+    // No compaction at all (a new conversation, a hand-over): no numbers line.
     expect(compactionNumbers(undefined)).toBeNull();
   });
 
   it("takes a 0 for no count", () => {
-    expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe("→ ~21,199 tokens");
-    expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 0 }))).toBeNull();
+    expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe("Size unknown → ~21,199 tokens");
+    expect(compactionNumbers(nums({ tokensBefore: 0, tokensAfter: 0 }))).toBe("Size unknown");
   });
 
-  it("hides an after that is not smaller than the before (Codex's estimate runs high)", () => {
-    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe("17,610 tokens before");
-    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199 }))).toBe("17,610 tokens before");
-    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17610 }))).toBe("17,610 tokens before");
-    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17610, tokensAfterEstimated: true }))).toBe("17,610 tokens before");
+  it("takes an after that is not smaller than the before for unknown (Codex's estimate runs high)", () => {
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199, tokensAfterEstimated: true }))).toBe("17,610 tokens → size unknown");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 21199 }))).toBe("17,610 tokens → size unknown");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17610 }))).toBe("17,610 tokens → size unknown");
+    expect(compactionNumbers(nums({ tokensBefore: 17610, tokensAfter: 17610, tokensAfterEstimated: true }))).toBe("17,610 tokens → size unknown");
   });
 
   it("keeps a smaller after, estimated or not", () => {
@@ -137,5 +142,53 @@ describe("compaction dividers on the mock", () => {
     const only = compact[0]!;
     if (only.kind !== "divider") throw new Error("no divider");
     expect(compactionNumbers(only.compaction)).toBeNull();
+  });
+});
+
+describe("a compaction divider with a size nobody reported (#632)", () => {
+  function divider(compaction: CompactionNumbers | undefined, kind: DividerKind = "compact") {
+    startMockServer();
+    const env: ChatEnv = {
+      threadId: "00000000-0000-4000-8000-000000000003",
+      agent: UNKNOWN_AGENT,
+      asker: null,
+      lookOf: () => UNKNOWN_AGENT,
+      session: null,
+      workspaceName: null,
+      readOnly: false,
+      say: null,
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatEnvContext.Provider value={env}>
+          <Divider kind={kind} compaction={compaction} />
+        </ChatEnvContext.Provider>
+      </QueryClientProvider>,
+    );
+    return screen.getByTestId("divider");
+  }
+
+  it("says the size after is unknown instead of drawing the before alone", () => {
+    expect(divider(nums({ tokensBefore: 136307 }))).toHaveTextContent("136,307 tokens → size unknown");
+  });
+
+  it("says the size before is unknown", () => {
+    expect(divider(nums({ tokensAfter: 28400, tokensAfterEstimated: true }))).toHaveTextContent(
+      "Size unknown → ~28,400 tokens",
+    );
+  });
+
+  it("says the size is unknown when neither side was reported, with no number", () => {
+    const d = divider(nums({}), "compact-self");
+    expect(d).toHaveTextContent("Size unknown");
+    expect(d.textContent).not.toMatch(/\d|\?/);
+  });
+
+  it("still draws both sides when both are known", () => {
+    expect(divider(nums({ tokensBefore: 136307, tokensAfter: 28400 }))).toHaveTextContent("136,307 → 28,400 tokens");
+  });
+
+  it("draws no size line on a divider that is not a compaction", () => {
+    expect(divider(undefined, "new").textContent).not.toMatch(/unknown|tokens/);
   });
 });
