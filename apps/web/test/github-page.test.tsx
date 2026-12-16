@@ -230,9 +230,7 @@ describe("github: a place of its own", () => {
       ALL_DESTINATIONS.filter((d) => /github/i.test(d.label) || d.to.includes("github")),
     ).toEqual([]);
     renderApp("/settings", polvera);
-    expect((await screen.findAllByRole("link", { name: /^AI connection/ })).length).toBeGreaterThan(
-      0,
-    );
+    expect((await screen.findAllByRole("link", { name: /^Plugins/ })).length).toBeGreaterThan(0);
     const nav = within(await strip());
     // The strip's own icon is the one link to GitHub on the screen.
     expect(screen.getAllByRole("link", { name: /^GitHub/ })).toEqual([

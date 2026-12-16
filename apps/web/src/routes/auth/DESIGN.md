@@ -124,7 +124,7 @@ After the account, `/start` (signed in, inside `RequireSpace`, outside the app's
    server installs programs itself), then _Log in with your Claude account_ or _Paste a key
    instead_, and _Check again_. Where the server cannot install or sign in, one line says what to
    run by hand. It never installs or signs in without a click. _Use another program_ (quiet) opens
-   Settings › AI connection; _Do this later_ goes on. The host shows _needs you_.
+   Settings › Plugins; _Do this later_ goes on. The host shows _needs you_.
 4. **Say hi** ("Ori is ready to meet you."): the first message to the main agent, prefilled and
    editable: it asks it to say in a few lines what it and its team can do, ask two or three
    questions about the business, and suggest a first thing to do (no blanks to fill in). _Say hi

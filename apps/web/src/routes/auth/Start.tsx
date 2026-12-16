@@ -17,7 +17,7 @@ import { AuthFrame, Host, type HostCue, type HostLine, type HostWho } from "./Au
 import { isPolvoLook } from "./lead";
 import { clearHandoff, readHandoff, startStep } from "./startFlow";
 
-/** The program setup connects. The others are one link away, on Settings › AI connection. */
+/** The program setup connects. The others are one link away, on Settings › Plugins. */
 const SETUP_PROGRAM = "claude";
 
 /**
@@ -123,7 +123,7 @@ export function Start() {
         {/* A consent surface: words, fields and buttons; the host above is the frame's title. */}
         <ConnectProgram pluginId={SETUP_PROGRAM} />
         <div className="auth-actions">
-          <Button variant="ghost" onClick={() => void navigate("/settings/ai", { replace: true })}>
+          <Button variant="ghost" onClick={() => void navigate("/plugins", { replace: true })}>
             Use another program
           </Button>
           <div className="auth-actions__go">
@@ -157,7 +157,7 @@ export function Start() {
             />
           ) : (
             <Banner tone="info" title={`${name}'s chat will be waiting.`}>
-              It answers once a program is ready. Connect one any time in Settings, AI connection.
+              It answers once a program is ready. Connect one any time in Settings, Plugins.
             </Banner>
           )}
         </div>

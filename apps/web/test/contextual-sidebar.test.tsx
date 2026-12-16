@@ -41,7 +41,6 @@ describe("contextual sidebar: which one a place shows", () => {
 describe("contextual sidebar: the settings row that is open", () => {
   const rows = [
     "/settings/account",
-    "/settings/ai",
     "/settings/general",
     "/agents",
     "/skills",
@@ -169,7 +168,7 @@ describe("contextual sidebar: Settings on a wide screen", () => {
     const nav = within(await side("Settings")).getByRole("navigation", {
       name: "Settings sections",
     });
-    expect(await within(nav).findByRole("link", { name: /^AI connection/ })).toBeInTheDocument();
+    expect(await within(nav).findByRole("link", { name: /^Plugins/ })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: /^GitHub/ })).toBeNull();
     expect(nav.querySelector('a[href="/github"], a[href="/settings/github"]')).toBeNull();
   });

@@ -466,13 +466,13 @@ describe("first run: connecting a program (/start)", () => {
     expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
   });
 
-  it("Use another program goes to Settings, AI connection", async () => {
+  it("Use another program goes to Settings, Plugins", async () => {
     const user = userEvent.setup();
     const { router } = await fresh({ machine: "login" });
     await youStep(user);
     await user.click(await button("Continue"));
     await user.click(await button("Use another program"));
-    await waitFor(() => expect(path(router)).toBe("/settings/ai"), { timeout: 3000 });
+    await waitFor(() => expect(path(router)).toBe("/plugins"), { timeout: 3000 });
   });
 
   it("opened long after setup (no handoff, a program ready): the app", async () => {

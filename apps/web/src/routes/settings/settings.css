@@ -313,37 +313,6 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- AI connection: one program per row, its state in words ---- */
-.set-program {
-  gap: var(--polvo-space-3);
-}
-.set-program__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--polvo-space-2);
-}
-.set-program__name {
-  color: var(--polvo-text);
-  font-family: var(--polvo-font-heading);
-  font-weight: var(--polvo-heading-weight);
-  line-height: var(--polvo-heading-leading-sm);
-  letter-spacing: var(--polvo-heading-tracking-sm);
-}
-.set-program__lines {
-  display: grid;
-  justify-items: start;
-  gap: var(--polvo-space-1);
-}
-/* what a choice costs (approvals on automatic): flame words, as `WarnLine`, inside a row */
-.set-program__warn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--polvo-space-1);
-  color: var(--polvo-danger);
-  font-weight: var(--polvo-weight-medium);
-}
-
 /* Spending: the space's limit as presets, then Advanced with the single job and each agent */
 .set-limit {
   gap: var(--polvo-space-2);

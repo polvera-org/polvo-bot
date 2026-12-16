@@ -42,11 +42,17 @@ describe("plugins list", () => {
   it("shows every installed plugin as a card, with an honest mark, and no version numbers", async () => {
     renderApp("/plugins", polvera);
     const installed = await screen.findByRole("region", { name: "Installed" });
-    // Research is on but has no key: it comes first and says why.
+    // Research is on but has no key: it comes first among the plugins that are not harnesses, and
+    // says why.
+    const other = within(installed).getByRole("region", { name: "Other" });
     const listed = within(installed)
       .getAllByRole("article")
       .map((a) => a.querySelector(".plugin-card__name")?.textContent);
-    expect(listed[0]).toBe("Research");
+    expect(
+      within(other)
+        .getAllByRole("article")
+        .map((a) => a.querySelector(".plugin-card__name")?.textContent)[0],
+    ).toBe("Research");
     expect(listed).toEqual(expect.arrayContaining(["Claude Code", "Cursor", "Slack"]));
     const research = cardOf("Research")!;
     expect(research).toHaveTextContent("Needs attention");
@@ -74,6 +80,122 @@ describe("plugins list", () => {
     const slack = cardOf("Slack")!;
     expect(slack).toHaveTextContent("Needs attention");
     expect(slack).toHaveTextContent(/lost its connection/);
+  });
+});
+
+/** One subsection of Installed ("Harnesses" or "Other"): its cards' names, in the order shown. */
+async function namesIn(group: "Harnesses" | "Other") {
+  const installed = await screen.findByRole("region", { name: "Installed" });
+  return within(within(installed).getByRole("region", { name: group }))
+    .getAllByRole("article")
+    .map((a) => a.querySelector(".plugin-card__name")?.textContent);
+}
+
+describe("installed: harnesses, then the other plugins", () => {
+  it("lists the programs agents think with first, then everything else", async () => {
+    renderApp("/plugins", polvera);
+    const installed = await screen.findByRole("region", { name: "Installed" });
+    const groups = within(installed)
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-label") ?? r.querySelector("h3")?.textContent);
+    expect(groups).toEqual(["Harnesses", "Other"]);
+    const harnesses = await namesIn("Harnesses");
+    expect([...harnesses].sort()).toEqual(
+      ["Antigravity", "Claude Code", "Codex", "Cursor", "crabagent", "pi"].sort(),
+    );
+    const other = await namesIn("Other");
+    expect(other).toEqual(expect.arrayContaining(["Research", "GitHub", "Voice calls", "Slack"]));
+    expect(other).not.toEqual(expect.arrayContaining(["Claude Code"]));
+  });
+
+  it("checks every harness that is on again, from the Harnesses heading", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins", polvera);
+    const harnesses = within(
+      within(await screen.findByRole("region", { name: "Installed" })).getByRole("region", {
+        name: "Harnesses",
+      }),
+    );
+    const real = server.fetch.bind(server);
+    const checked: string[] = [];
+    vi.spyOn(server, "fetch").mockImplementation((url, init) => {
+      const m = /\/plugins\/([^/]+)\/health$/.exec(String(url));
+      if (m && init?.method === "POST") checked.push(m[1] ?? "");
+      return real(url, init);
+    });
+    await user.click(harnesses.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Checked again")).toBeInTheDocument();
+    // Claude Code is the one harness on in the demo space; the ones switched off are left alone.
+    expect(checked).toEqual(["claude"]);
+  });
+
+  it("says so when checking again fails", async () => {
+    const user = userEvent.setup();
+    const { server } = renderApp("/plugins", polvera);
+    await screen.findByRole("region", { name: "Harnesses" });
+    const real = server.fetch.bind(server);
+    vi.spyOn(server, "fetch").mockImplementation((url, init) =>
+      /\/health$/.test(String(url)) && init?.method === "POST"
+        ? Promise.resolve(
+            new Response(JSON.stringify({ error: { code: "internal", message: "down" } }), {
+              status: 500,
+              headers: { "content-type": "application/json" },
+            }),
+          )
+        : real(url, init),
+    );
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Couldn't check. Try again.")).toBeInTheDocument();
+  });
+
+  it("with no harness on, says the agents cannot answer, and has nothing to check", async () => {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch("/api/plugins/claude", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    mountApp("/plugins");
+    const harnesses = within(await screen.findByRole("region", { name: "Harnesses" }));
+    expect(
+      await harnesses.findByText(/No program is switched on in this space/),
+    ).toBeInTheDocument();
+    expect(harnesses.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("a harness that needs you says so on its card, and its gear opens the way to connect it", async () => {
+    const user = userEvent.setup();
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch("/api/plugins/claude/demo", {
+      method: "POST",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ scenario: "not_installed" }),
+    });
+    const { router } = mountApp("/plugins");
+    await screen.findByRole("region", { name: "Harnesses" });
+    await waitFor(() => expect(cardOf("Claude Code")).toHaveTextContent("Needs attention"));
+    expect((await namesIn("Harnesses"))[0]).toBe("Claude Code");
+    await user.click(screen.getByRole("link", { name: "Configure Claude Code" }));
+    expect(router.state.location.pathname).toBe("/plugins/claude");
+    expect(await screen.findByRole("button", { name: "Install Claude Code" })).toBeInTheDocument();
+  });
+
+  it("names, on its card, a harness that works without asking you first", async () => {
+    const server = startMockServer();
+    setActiveSpaceId(SPACE.polvera);
+    await server.fetch("/api/plugins/claude", {
+      method: "PATCH",
+      headers: { "x-space-id": SPACE.polvera, "content-type": "application/json" },
+      body: JSON.stringify({ config: { approvals: "auto" } }),
+    });
+    mountApp("/plugins");
+    await screen.findByRole("region", { name: "Harnesses" });
+    await waitFor(() =>
+      expect(cardOf("Claude Code")).toHaveTextContent("Works without asking you first"),
+    );
+    expect(cardOf("Cursor")).not.toHaveTextContent("Works without asking you first");
   });
 });
 

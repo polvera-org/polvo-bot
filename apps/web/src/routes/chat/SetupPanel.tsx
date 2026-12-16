@@ -444,8 +444,8 @@ export function SetupPanel({
           ) : (harnesses.data ?? []).length === 0 ? (
             <p className="setup-panel__empty">
               No program is switched on in this space.{" "}
-              <Link to="/settings/ai" onClick={onClose}>
-                Connect one in Settings, AI connection
+              <Link to="/plugins" onClick={onClose}>
+                Connect one in Settings, Plugins
               </Link>
               .
             </p>

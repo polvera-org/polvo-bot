@@ -1,6 +1,5 @@
 import { ArrowCircleUpIcon } from "@phosphor-icons/react/dist/csr/ArrowCircleUp";
 import { BellIcon } from "@phosphor-icons/react/dist/csr/Bell";
-import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
 import { FadersIcon } from "@phosphor-icons/react/dist/csr/Faders";
 import { FoldersIcon } from "@phosphor-icons/react/dist/csr/Folders";
 import { GitMergeIcon } from "@phosphor-icons/react/dist/csr/GitMerge";
@@ -64,14 +63,6 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
   {
     title: "Basics",
     items: [
-      {
-        to: "/settings/ai",
-        label: "AI connection",
-        gloss: "What your agents think with",
-        icon: house(BrainIcon),
-        keywords: "programs program harness claude code codex cursor antigravity pi sign in login install",
-        scope: "space",
-      },
       {
         to: "/settings/budgets",
         label: "Spending",
@@ -153,8 +144,10 @@ export const SETTINGS_GROUPS: readonly DestinationGroup[] = [
         label: "Plugins",
         gloss: "Extra abilities, and ready-made agents, skills and routines",
         icon: house(PuzzlePieceIcon),
+        // The programs agents think with (harnesses) are plugins too: the AI connection page's
+        // words find them here.
         keywords:
-          "plugin harness channel slack extension add-ons market marketplace store install catalog ready-made",
+          "plugin harness channel slack extension add-ons market marketplace store install catalog ready-made programs program claude code codex cursor antigravity pi sign in login ai connection",
         scope: "space",
       },
     ],

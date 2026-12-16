@@ -90,7 +90,8 @@ describe("route smoke tests (mock transport)", () => {
   it("settings: updates", () => expectView("/settings/updates", "Updates"));
   it("settings: network and safety checks", () =>
     expectView("/settings/security", "Network and safety checks"));
-  it("settings: AI connection", () => expectView("/settings/ai", "AI connection"));
+  // The AI connection page is gone: its programs are the Harnesses on Plugins.
+  it("settings: AI connection lands on Plugins", () => expectView("/settings/ai", "Plugins"));
   it("settings: your account", () => expectView("/settings/account", "Your account"));
   it("settings: advanced", () => expectView("/settings/advanced", "Advanced"));
 

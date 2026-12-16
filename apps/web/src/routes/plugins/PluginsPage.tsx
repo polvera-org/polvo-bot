@@ -1,13 +1,22 @@
+import { ArrowClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PuzzlePieceIcon } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
-import { Badge, Banner, Icon, Switch } from "@polvo/ui";
-import { useEffect, useRef } from "react";
+import { Badge, Banner, Button, Icon, Switch, useToast } from "@polvo/ui";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 
-import { useMarket, usePlugins, useUpdatePlugin, type Plugin } from "../../api";
+import {
+  useCheckPluginHealth,
+  useMarket,
+  usePlugins,
+  useUpdatePlugin,
+  type Plugin,
+} from "../../api";
 import { PageScaffold } from "../../components/PageScaffold";
+import { isProgramPlugin, programState } from "../../components/programs/usePrograms";
 import { QueryView } from "../../components/QueryView";
 import { Section } from "../../components/Section";
+import { WarnLine } from "../../components/WarnLine";
 import { Catalog } from "../market/Catalog";
 import { CATALOG_ID } from "../market/lib";
 import { SwitchOffDialog } from "./Dialogs";
@@ -68,13 +77,79 @@ function PluginCard({
         </Badge>
         <span className="plugin-card__what">{m.reason ?? plugin.summary}</span>
       </p>
+      {/* A harness on "Approve automatically" says so on its card, ready or not, so it is never
+          on and out of sight (approvals live under Advanced on its page). */}
+      {isProgramPlugin(plugin) && programState(plugin).worksWithoutAsking ? (
+        <div className="plugin-card__warn">
+          <WarnLine>Works without asking you first</WarnLine>
+        </div>
+      ) : null}
     </article>
+  );
+}
+
+/** One part of Installed: a small heading (with an action at its end), then cards. */
+function InstalledGroup({
+  title,
+  action,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section className="plugins-group" aria-labelledby={id}>
+      <header className="plugins-group__head">
+        <h3 id={id} className="plugins-group__title polvo-label">
+          {title}
+        </h3>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Asks the server to check every harness that is on again, at once, and says how it went. The
+ * same check a harness's own page has, for all of them.
+ */
+function CheckHarnessesAgain({ on }: { on: Plugin[] }) {
+  const check = useCheckPluginHealth();
+  const { toast } = useToast();
+  const [checking, setChecking] = useState(false);
+  const again = async () => {
+    setChecking(true);
+    try {
+      await Promise.all(on.map((p) => check.mutateAsync(p.id)));
+      toast({ title: "Checked again", variant: "success" });
+    } catch {
+      toast({ title: "Couldn't check. Try again.", variant: "danger" });
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      leadingIcon={<Icon icon={ArrowClockwiseIcon} size={16} />}
+      loading={checking}
+      onClick={() => void again()}
+    >
+      Check again
+    </Button>
   );
 }
 
 /**
  * Route `/plugins`: the installed plugins as cards, each with a way in and a switch, then the
- * marketplace of ready-made agents, skills and routines. A link that opens a group of the shelf
+ * marketplace of ready-made agents, skills and routines. Installed has two parts: the harnesses
+ * first (the programs agents think with, `isProgramPlugin`, as setup reads them), with Check again
+ * for the ones that are on; then every other plugin. A harness that is not ready is marked on its
+ * card, and its gear opens its page, where it is installed and signed in. A link that opens a group of the shelf
  * (`?show=agents`) scrolls down to it once both have loaded, so nothing moves it after.
  */
 export function PluginsPage() {
@@ -116,6 +191,21 @@ export function PluginsPage() {
           const rank = (p: Plugin) =>
             marks.get(p.id)?.mark === "attention" ? 0 : p.state.enabled ? 1 : 2;
           const sorted = [...list].sort((a, b) => rank(a) - rank(b));
+          const harnesses = sorted.filter(isProgramPlugin);
+          const others = sorted.filter((p) => !isProgramPlugin(p));
+          const harnessesOn = harnesses.filter((p) => p.state.enabled);
+          const cardsOf = (group: Plugin[]) => (
+            <div className="plugins-installed">
+              {group.map((p) => (
+                <PluginCard
+                  key={p.id}
+                  plugin={p}
+                  switching={switching}
+                  busy={switching.switching}
+                />
+              ))}
+            </div>
+          );
           return (
             <div className="plugins-page">
               {needing.length > 0 ? (
@@ -134,16 +224,25 @@ export function PluginsPage() {
               ) : null}
 
               <Section id="installed" title="Installed">
-                <div className="plugins-installed">
-                  {sorted.map((p) => (
-                    <PluginCard
-                      key={p.id}
-                      plugin={p}
-                      switching={switching}
-                      busy={switching.switching}
-                    />
-                  ))}
-                </div>
+                {harnesses.length > 0 ? (
+                  <InstalledGroup
+                    title="Harnesses"
+                    action={
+                      harnessesOn.length > 0 ? <CheckHarnessesAgain on={harnessesOn} /> : null
+                    }
+                  >
+                    {harnessesOn.length === 0 ? (
+                      <p className="plugins-group__note">
+                        No program is switched on in this space, so your agents cannot answer yet.
+                        Switch one on below.
+                      </p>
+                    ) : null}
+                    {cardsOf(harnesses)}
+                  </InstalledGroup>
+                ) : null}
+                {others.length > 0 ? (
+                  <InstalledGroup title="Other">{cardsOf(others)}</InstalledGroup>
+                ) : null}
               </Section>
             </div>
           );
