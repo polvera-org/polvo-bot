@@ -36,9 +36,11 @@ const FRAME_OPTIONS: Readonly<Record<PreviewKind, string>> = {
 };
 
 /**
- * Content type, CSP, frame options, nosniff, revalidation and (for `download`) the disposition of
- * one served file. `mime` is the type the server decided (`image` only: its sniffed raster type);
- * `html`, `pdf` and `download` always send their own.
+ * Content type, CSP, frame options, nosniff, revalidation and the disposition of one served file:
+ * `attachment` for `download`; `inline` with the name for a `pdf`, so the viewer's title and its
+ * own download button use the file's name, not the route's last segment. `mime` is the type the
+ * server decided (`image` only: its sniffed raster type); `html`, `pdf` and `download` always send
+ * their own.
  */
 export function previewHeaders(reply: FastifyReply, kind: PreviewKind, o: { mime: string; name?: string }): void {
   const type =
@@ -57,6 +59,8 @@ export function previewHeaders(reply: FastifyReply, kind: PreviewKind, o: { mime
     .header("cache-control", "private, no-cache");
   if (kind === "download")
     reply.header("content-disposition", `attachment; filename*=UTF-8''${encodeRfc5987(o.name ?? "file")}`);
+  else if (kind === "pdf" && o.name)
+    reply.header("content-disposition", `inline; filename*=UTF-8''${encodeRfc5987(o.name)}`);
 }
 
 /** RFC 5987 value: percent-encoded UTF-8, with the few characters `encodeURIComponent` leaves that the header may not carry. */

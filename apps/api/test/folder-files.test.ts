@@ -193,6 +193,7 @@ describe.skipIf(!reachable)("folder files", () => {
     expect(pdf.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
     expect(pdf.headers["x-frame-options"]).toBe("SAMEORIGIN");
     expect(pdf.rawPayload.equals(PDF)).toBe(true);
+    expect(pdf.headers["content-disposition"]).toBe("inline; filename*=UTF-8''doc.pdf");
     expect(folderFileSchema.parse((await call(`/api/workspaces/${id}/file?path=doc.pdf`)).json()).content).toEqual({ kind: "pdf" });
     for (const p of ["nul.html", "fake.pdf", "logo.svg"])
       expect((await call(`/api/workspaces/${id}/raw?path=${q(p)}`)).statusCode, p).toBe(404);

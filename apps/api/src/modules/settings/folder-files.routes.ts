@@ -49,7 +49,7 @@ export function folderFilesRoutes(app: ZApp, ctx: RouteContext): void {
       });
       if (!found) throw notFound("That file");
       const etag = `"${found.sha}"`;
-      previewHeaders(reply, found.kind, { mime: found.mime });
+      previewHeaders(reply, found.kind, { mime: found.mime, name: path.slice(path.lastIndexOf("/") + 1) });
       reply.header("etag", etag);
       if (etagMatches(req.headers["if-none-match"], etag)) return reply.code(304).send();
       return reply.header("content-length", String(found.bytes)).send(found.data);

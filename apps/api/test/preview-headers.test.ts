@@ -38,6 +38,10 @@ describe("previewHeaders", () => {
     expect(r.headers["content-disposition"]).toBeUndefined();
   });
 
+  it("html: never a disposition (a page is shown, not saved)", async () => {
+    expect((await get("html")).headers["content-disposition"]).toBeUndefined();
+  });
+
   it("html: a sandbox with scripts and no same-origin, no network, framed only by the app", async () => {
     const r = await get("html");
     expect(r.headers["content-type"]).toBe("text/html; charset=utf-8");
@@ -60,6 +64,8 @@ describe("previewHeaders", () => {
     expect(r.headers["content-security-policy"]).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
     expect(String(r.headers["content-security-policy"])).not.toContain("sandbox");
     expect(r.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    // Inline, named: the viewer's title and its download button use the file's name.
+    expect(r.headers["content-disposition"]).toBe("inline; filename*=UTF-8''R%C3%A9sum%C3%A9%20%22final%22%2Fv2.zip");
   });
 
   it("download: an attachment of bytes, with the name encoded", async () => {
