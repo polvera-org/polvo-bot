@@ -232,7 +232,8 @@ function AgentGroup({
   onToggle: (open: boolean) => void;
 }) {
   const foldable = !main.agentDeleted && main.agentId != null;
-  // The list carries only the newest few other chats; the default chat's `otherChats` counts them all.
+  // The list carries the five other chats the owner last wrote in plus any busy one; the default
+  // chat's `otherChats` counts them all.
   const chats = foldable ? Math.max(main.otherChats ?? 0, others.length) + 1 : undefined;
   // The chat a plain click opens: the owner's last one, from the chats the list already has.
   const last = lastChatOf([main, ...others], main.agentId ?? "");

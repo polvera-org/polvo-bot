@@ -292,11 +292,16 @@ export function getThreadByAutomation(db: Db, automationId: string): Promise<Thr
 /** How many chats besides the default one the sidebar shows per agent. */
 export const SIDEBAR_OTHER_CHATS = 5;
 
+/** The states that list a chat in the sidebar whatever its rank: its agent's row and Home face
+ *  read them from the list, and a chat left out would make a busy agent look idle (#486). */
+const SIDEBAR_BUSY_STATES: readonly ThreadState[] = ["working", "compacting", "waiting"];
+
 /**
  * The sidebar list, most recent activity first, with the agent or automation each thread talks
  * to: per agent the default chat and the `SIDEBAR_OTHER_CHATS` other chats that are not archived
  * and not children, picked by when the owner last wrote in them (newest first; a chat the owner
- * never wrote in comes after those, by creation time, newest first), then the routine threads,
+ * never wrote in comes after those, by creation time, newest first), plus any other such chat that
+ * is busy (working, compacting or waiting on the owner), then the routine threads,
  * as before. The rows come back in activity order (the API orders each agent's other chats). `all: true` lists every
  * thread (recovery needs every one). Keyset paging: pass the last row's `{ lastActivityAt, id }`
  * as `after`.
@@ -329,7 +334,7 @@ export async function listThreads(
           AND o.archived_at IS NULL
       ) ranked
       WHERE ranked.rn <= ${SIDEBAR_OTHER_CHATS}
-    ))`);
+    ) OR (t.kind = 'agent' AND t.origin <> 'child' AND t.archived_at IS NULL AND t.state IN ${sql.in([...SIDEBAR_BUSY_STATES])}))`);
   }
   if (opts.after) where.push(keysetBefore(db, sql`t.`, opts.after));
   const rows = await db.all(sql`

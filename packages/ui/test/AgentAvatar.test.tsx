@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { createRef } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AGENT_AVATAR_MOODS,
@@ -294,6 +294,27 @@ describe("AgentAvatar", () => {
     // the state still shows with motion off
     expect(root).toHaveAttribute("data-expression", "needs");
     expect(drawing(reduced.container)).not.toBe("");
+  });
+
+  it("animated: a working agent's live picture keeps moving frame after frame (#486)", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout", "performance"] });
+    try {
+      const { container } = render(<AgentAvatar seed="a" size={56} state="working" animated />);
+      expect(avatar(container)).toHaveClass("polvo-agent-avatar--animated");
+      const svg = () => container.querySelector(".polvo-agent-character svg")?.outerHTML ?? "";
+      expect(svg()).not.toBe("");
+      const seen = new Set<string>();
+      for (let i = 0; i < 6; i++) {
+        act(() => {
+          vi.advanceTimersByTime(400);
+        });
+        seen.add(svg());
+      }
+      // the loop draws new frames while it works: not one still picture
+      expect(seen.size).toBeGreaterThan(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("alive: a live character that follows the pointer, still when motion is off", () => {

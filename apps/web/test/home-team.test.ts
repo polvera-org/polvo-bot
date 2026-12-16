@@ -26,6 +26,11 @@ describe("the home screen's team", () => {
     expect(team.map((m) => m.thread.id)).toEqual(["b2", "a1"]);
   });
 
+  it("shows an agent working in a chat other than its main one as working (#486)", () => {
+    const team = teamOf([chat("a1", "a", "idle"), chat("a2", "a", "idle", false), chat("a3", "a", "working", false)], agents);
+    expect(team.map((m) => [m.thread.id, m.thread.state])).toEqual([["a3", "working"]]);
+  });
+
   it("leaves out routines' chats and agents without a direct chat", () => {
     const team = teamOf([{ ...chat("r", "a", "idle"), kind: "routine" as const }, chat("h", "hidden", "idle")], agents);
     expect(team).toEqual([]);
