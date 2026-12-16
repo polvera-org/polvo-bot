@@ -11,7 +11,8 @@ import {
 import { cx } from "../../internal/cx.js";
 import { Popover, type PopoverPlacement, type PopoverProps } from "../Popover/index.js";
 
-const MenuClose = createContext<(() => void) | null>(null);
+/** Shared with `ContextMenu` (not exported from the package). */
+export const MenuClose = createContext<(() => void) | null>(null);
 
 export interface MenuProps {
   /** Render the trigger (usually an `IconButton` "More actions"); spread the props onto it. */
@@ -52,7 +53,8 @@ export function Menu({
   );
 }
 
-function MenuKeys({ close, children }: { close: () => void; children: ReactNode }) {
+/** Shared with `ContextMenu` (not exported from the package). */
+export function MenuKeys({ close, children }: { close: () => void; children: ReactNode }) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Tab") {
       close();
@@ -86,10 +88,12 @@ export interface MenuItemProps extends Omit<ButtonHTMLAttributes<HTMLButtonEleme
   danger?: boolean;
   /** Runs after the menu closes (focus is back on the trigger, so dialogs return there). */
   onSelect?: () => void;
+  /** The key that does the same, shown at the end and named in `aria-keyshortcuts`: "Alt+W". Display only. */
+  shortcut?: string;
 }
 
 export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function MenuItem(
-  { icon, danger = false, onSelect, onClick, className, children, ...rest },
+  { icon, danger = false, shortcut, onSelect, onClick, className, children, ...rest },
   ref,
 ) {
   const close = useContext(MenuClose);
@@ -99,6 +103,7 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
       ref={ref}
       type="button"
       role="menuitem"
+      aria-keyshortcuts={shortcut}
       tabIndex={-1}
       className={cx("polvo-menu__item", danger && "polvo-menu__item--danger", className)}
       onClick={(event) => {
@@ -114,6 +119,11 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
         </span>
       ) : null}
       <span className="polvo-menu__label">{children}</span>
+      {shortcut ? (
+        <span className="polvo-menu__shortcut" aria-hidden="true">
+          {shortcut}
+        </span>
+      ) : null}
     </button>
   );
 });
