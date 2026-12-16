@@ -61,6 +61,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* the key that does the same: quiet, at the end, never wraps */
+  .polvo-menu__shortcut {
+    flex: none;
+    margin-left: var(--polvo-space-4);
+    font-size: var(--polvo-text-xs);
+    color: var(--polvo-text-subtle);
+    white-space: nowrap;
+  }
   .polvo-menu__separator {
     height: 1px;
     margin: var(--polvo-space-1) var(--polvo-space-2);

@@ -2,6 +2,8 @@ import {
   forwardRef,
   useEffect,
   useRef,
+  useState,
+  type ChangeEvent,
   type ForwardedRef,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -36,6 +38,23 @@ export interface WindowTabProps extends Omit<
   detail?: ReactNode;
   /** A small state mark at the end (dots, a badge). Hover and keyboard focus swap it for the cross. */
   mark?: ReactNode;
+  /** The pane count of a group, in a small chip after the label ("3"). Omit, or 0, for none. */
+  count?: number;
+  /** Swap the label for a text input holding the name. Enter or blur commits, Escape cancels. */
+  editing?: boolean;
+  /**
+   * The edit ended. A string is the new name, trimmed; `""` means the name was cleared (the app
+   * goes back to its automatic name); `null` means cancelled (Escape): keep the old one. Called
+   * once per edit; the app then sets `editing` false, and focus returns to the tab after Enter or
+   * Escape (not after a blur, which has already put it elsewhere).
+   */
+  onRename?: (name: string | null) => void;
+  /** Start value of the input. Default: `label` when it is text. */
+  renameValue?: string;
+  /** The input's accessible name. Default "Name". */
+  renameLabel?: string;
+  /** Longest name. Default 40. */
+  renameMaxLength?: number;
   /** The whole tab in words, for screen readers: "Zine Editor, Cover ideas, needs your OK". */
   accessibleName: string;
   /** Id of the element the tabs drive (`aria-controls`). */
@@ -59,6 +78,113 @@ const tabsOf = (from: Element | null): HTMLElement[] =>
   Array.from(
     from?.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [],
   );
+
+function TabBody({
+  media,
+  label,
+  detail,
+  count,
+  mark,
+  editing,
+}: Pick<WindowTabProps, "media" | "label" | "detail" | "count" | "mark" | "editing">) {
+  return (
+    <>
+      {media != null ? (
+        <span className="polvo-window-tab__media" aria-hidden="true">
+          {media}
+        </span>
+      ) : null}
+      {editing ? null : (
+        <>
+          <span className="polvo-window-tab__text" aria-hidden="true">
+            <span className="polvo-window-tab__label">{label}</span>
+            {detail != null && detail !== "" ? (
+              <span className="polvo-window-tab__detail">{detail}</span>
+            ) : null}
+          </span>
+          <PaneCount count={count} />
+          {mark != null ? (
+            <span className="polvo-window-tab__mark" aria-hidden="true">
+              {mark}
+            </span>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+}
+
+function PaneCount({ count }: { count: number | undefined }) {
+  if (count == null || count <= 0) return null;
+  return (
+    <span
+      className="polvo-window-tab__count"
+      title={count === 1 ? "1 pane" : `${count} panes`}
+      aria-hidden="true"
+    >
+      {count}
+    </span>
+  );
+}
+
+function RenameInput({
+  initial,
+  label,
+  maxLength,
+  onDone,
+}: {
+  initial: string;
+  label: string;
+  maxLength: number;
+  onDone: (name: string | null, how: "enter" | "escape" | "blur") => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const input = useRef<HTMLInputElement | null>(null);
+  const done = useRef(false);
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+
+  const finish = (name: string | null, how: "enter" | "escape" | "blur") => {
+    if (done.current) return;
+    done.current = true;
+    // The guard only stops the blur that follows the input's removal. If the app ignores the
+    // result and keeps editing, the next Enter or Escape must still count.
+    queueMicrotask(() => {
+      done.current = false;
+    });
+    onDone(name, how);
+  };
+
+  return (
+    <input
+      ref={input}
+      type="text"
+      className="polvo-window-tab__rename"
+      value={value}
+      maxLength={maxLength}
+      aria-label={label}
+      autoComplete="off"
+      spellCheck={false}
+      onChange={(e: ChangeEvent<HTMLInputElement>) => setValue(e.target.value)}
+      onBlur={() => finish(value.trim(), "blur")}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        // typing is not the strip's: arrows, Home, End, Space and Delete stay in the field
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(value.trim(), "enter");
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(null, "escape");
+        }
+      }}
+    />
+  );
+}
 
 /**
  * A browser-style tab strip for things that stay open across screens (the open chats). Unlike
@@ -109,6 +235,12 @@ export const WindowTab = forwardRef<HTMLButtonElement, WindowTabProps>(function 
     label,
     detail,
     mark,
+    count,
+    editing = false,
+    onRename,
+    renameValue,
+    renameLabel = "Name",
+    renameMaxLength = 40,
     accessibleName,
     controls,
     onSelect,
@@ -122,6 +254,14 @@ export const WindowTab = forwardRef<HTMLButtonElement, WindowTabProps>(function 
   ref,
 ) {
   const tab = useRef<HTMLButtonElement | null>(null);
+  const refocus = useRef(false);
+
+  // After Enter or Escape the input is gone and focus would fall to the page: put it on the tab.
+  useEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    tab.current?.focus();
+  }, [editing]);
 
   // The selected tab is always in view, however far the strip is scrolled.
   useEffect(() => {
@@ -154,6 +294,7 @@ export const WindowTab = forwardRef<HTMLButtonElement, WindowTabProps>(function 
       className={cx("polvo-window-tab", className)}
       data-selected={selected || undefined}
       data-closable={onClose ? true : undefined}
+      data-editing={editing || undefined}
       onMouseDown={onMouseDown}
       onAuxClick={onAuxClick}
     >
@@ -173,23 +314,26 @@ export const WindowTab = forwardRef<HTMLButtonElement, WindowTabProps>(function 
         onClick={onSelect}
         onKeyDown={onTabKeyDown}
       >
-        {media != null ? (
-          <span className="polvo-window-tab__media" aria-hidden="true">
-            {media}
-          </span>
-        ) : null}
-        <span className="polvo-window-tab__text" aria-hidden="true">
-          <span className="polvo-window-tab__label">{label}</span>
-          {detail != null && detail !== "" ? (
-            <span className="polvo-window-tab__detail">{detail}</span>
-          ) : null}
-        </span>
-        {mark != null ? (
-          <span className="polvo-window-tab__mark" aria-hidden="true">
-            {mark}
-          </span>
-        ) : null}
+        <TabBody
+          media={media}
+          label={label}
+          detail={detail}
+          count={count}
+          mark={mark}
+          editing={editing}
+        />
       </button>
+      {editing ? (
+        <RenameInput
+          initial={renameValue ?? (typeof label === "string" ? label : "")}
+          label={renameLabel}
+          maxLength={renameMaxLength}
+          onDone={(name, how) => {
+            refocus.current = how !== "blur";
+            onRename?.(name);
+          }}
+        />
+      ) : null}
       {onClose ? (
         <button
           type="button"
