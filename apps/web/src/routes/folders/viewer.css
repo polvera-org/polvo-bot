@@ -117,6 +117,29 @@
   color: var(--polvo-text-muted);
 }
 
+/* a framed preview fills the width and most of the screen; a page gets the white canvas it was
+   written for, whatever the app's theme (it cannot read the app's colours: it is sandboxed) */
+.file-viewer__frame {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: max(22rem, 72vh);
+  border: 1px solid var(--polvo-border);
+  border-radius: var(--polvo-radius-md);
+  background: var(--polvo-surface);
+}
+.file-viewer__frame--page {
+  background: #fff;
+  color-scheme: light;
+}
+.file-viewer__frame--pdf {
+  height: max(24rem, 80vh);
+}
+.file-viewer__actions {
+  display: inline-flex;
+  gap: var(--polvo-space-4);
+}
+
 .file-viewer__skeleton {
   display: grid;
   gap: var(--polvo-space-3);

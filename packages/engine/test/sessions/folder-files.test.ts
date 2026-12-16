@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness } from "@polvo/kernel/testing";
 import { setWorkspaceArchived, setWorkspaceStatus, updateWorkspace } from "@polvo/db";
 
+import { FOLDER_RAW_MAX_BYTES, FOLDER_TEXT_MAX_BYTES } from "../../src/sessions/actions/folder-files.js";
 import { startEngine } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -25,6 +26,7 @@ const git = (cwd: string, ...args: string[]) =>
     .trim();
 
 const SECRET = "planted-secret-value-7f3a9c1e";
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", "latin1");
 const PNG = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   Buffer.alloc(64),
@@ -117,12 +119,55 @@ describe.skipIf(!reachable)("folder files", () => {
     expect((await f("x.bin")).content).toEqual({ kind: "binary" });
     expect((await f("big.txt")).content).toMatchObject({ kind: "too_large" });
     expect((await f("fake.png")).content.kind).toBe("text");
-    const img = await t.engine.sessions.folderImage(t.space, ws.id, "a.png");
-    expect(img).toMatchObject({ mime: "image/png", bytes: PNG.length });
+    const img = await t.engine.sessions.folderRaw(t.space, ws.id, "a.png");
+    expect(img).toMatchObject({ kind: "image", mime: "image/png", bytes: PNG.length });
     expect(img!.data.equals(PNG)).toBe(true);
-    expect(await t.engine.sessions.folderImage(t.space, ws.id, "big.png")).toBeNull();
-    expect(await t.engine.sessions.folderImage(t.space, ws.id, "fake.png")).toBeNull();
-    expect(await t.engine.sessions.folderImage(t.space, ws.id, "README.md")).toBeNull();
+    expect(await t.engine.sessions.folderRaw(t.space, ws.id, "big.png")).toBeNull();
+    expect(await t.engine.sessions.folderRaw(t.space, ws.id, "fake.png")).toBeNull();
+    expect(await t.engine.sessions.folderRaw(t.space, ws.id, "README.md")).toBeNull();
+  });
+
+  it("a pdf is a pdf served raw; one over the cap is too_large; a .pdf name alone is not one", async () => {
+    const ws = await t.workspace();
+    plant(ws.sourcePath!, {
+      "doc.pdf": PDF,
+      "big.pdf": Buffer.concat([PDF, Buffer.alloc(FOLDER_RAW_MAX_BYTES)]),
+      "fake.pdf": "<html><script>1</script></html>",
+    });
+    await t.engine.sessions.folderTree(t.space, ws.id, "");
+    const f = (p: string) => t.engine.sessions.folderFile(t.space, ws.id, p);
+    expect((await f("doc.pdf")).content).toEqual({ kind: "pdf" });
+    expect((await f("big.pdf")).content).toMatchObject({ kind: "too_large" });
+    expect((await f("fake.pdf")).content.kind).toBe("text");
+    const raw = await t.engine.sessions.folderRaw(t.space, ws.id, "doc.pdf");
+    expect(raw).toMatchObject({ kind: "pdf", mime: "application/pdf", bytes: PDF.length });
+    expect(raw!.data.equals(PDF)).toBe(true);
+    expect(await t.engine.sessions.folderRaw(t.space, ws.id, "big.pdf")).toBeNull();
+    expect(await t.engine.sessions.folderRaw(t.space, ws.id, "fake.pdf")).toBeNull();
+  });
+
+  it("an .html file is served raw as its redacted text; a NUL, a hidden path, an SVG or a big one is not", async () => {
+    const ws = await t.workspace();
+    const page = `<!doctype html><p id="x">${SECRET}</p><script>document.title = "ran";</script>\n`;
+    plant(ws.sourcePath!, {
+      "site/index.html": page,
+      "Upper.HTM": "<p>hi</p>",
+      "nul.html": Buffer.from([0x3c, 0x70, 0x3e, 0, 0x3c]),
+      "pic.svg": "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>",
+      "big.html": "x".repeat(FOLDER_TEXT_MAX_BYTES + 1),
+      ".env.html": `K=${SECRET}`,
+    });
+    await t.engine.sessions.folderTree(t.space, ws.id, "");
+    const raw = (p: string) => t.engine.sessions.folderRaw(t.space, ws.id, p);
+    const html = await raw("site/index.html");
+    expect(html).toMatchObject({ kind: "html", mime: "text/html; charset=utf-8" });
+    const text = html!.data.toString("utf8");
+    expect(text).toContain('<script>document.title = "ran";</script>');
+    expect(text).not.toContain(SECRET);
+    expect(html!.bytes).toBe(html!.data.length);
+    expect((await t.engine.sessions.folderFile(t.space, ws.id, "site/index.html")).content).toEqual({ kind: "text", text });
+    expect(await raw("Upper.HTM")).toMatchObject({ kind: "html" });
+    for (const p of ["nul.html", "pic.svg", "big.html", ".env.html", "README.md"]) expect(await raw(p)).toBeNull();
   });
 
   it("a failed fetch answers from the copy with stale set, no path in it", async () => {
@@ -155,7 +200,7 @@ describe.skipIf(!reachable)("folder files", () => {
     for (const call of [
       () => t.engine.sessions.folderTree(t.space, cloning.id, ""),
       () => t.engine.sessions.folderFile(t.space, cloning.id, "README.md"),
-      () => t.engine.sessions.folderImage(t.space, cloning.id, "README.md"),
+      () => t.engine.sessions.folderRaw(t.space, cloning.id, "README.md"),
     ])
       await expect(call()).rejects.toMatchObject({
         code: "workspace_unavailable",
@@ -174,7 +219,7 @@ describe.skipIf(!reachable)("folder files", () => {
     await expect(o.engine.sessions.folderFile(o.space, mine.id, "README.md")).rejects.toMatchObject({
       code: "not_found",
     });
-    await expect(o.engine.sessions.folderImage(o.space, mine.id, "a.png")).rejects.toMatchObject({
+    await expect(o.engine.sessions.folderRaw(o.space, mine.id, "a.png")).rejects.toMatchObject({
       code: "not_found",
     });
   });

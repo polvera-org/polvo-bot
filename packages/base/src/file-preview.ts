@@ -1,5 +1,19 @@
-// What a chat file is and how it may be shown (#717): the type comes from the bytes and the name, decided by the server, never from what a
-// sender declares. Pure and isomorphic: the API decides with it, the web app reads its answers.
+// What a file is and how it may be shown (pure, isomorphic). Files previews by a file's name:
+// the engine serves a preview and the web offers it. A chat file's type comes from its bytes and
+// its name, decided by the server, never from what a sender declares (#717): the API decides with
+// it, the web app reads its answers.
+
+/**
+ * `.html` or `.htm`, case-insensitive: Files offers a sandboxed preview of it beside its source.
+ * A dot-name such as `.html` has no extension, and an SVG is never HTML: both stay text.
+ */
+export function isHtmlPreviewPath(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return false;
+  const ext = name.slice(dot + 1);
+  return ext === "html" || ext === "htm";
+}
 
 /** The most bytes one chat attachment may hold: an agent's delivered file. */
 export const MAX_ATTACHMENT_BYTES = 50_000_000;

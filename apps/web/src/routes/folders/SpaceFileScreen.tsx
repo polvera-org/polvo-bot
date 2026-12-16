@@ -27,16 +27,16 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { ApiError, errorMessage, reasonOf } from "../../api/client";
 import { spaceKey } from "../../api/queryClient";
-import { useSaveSpaceFile, useSpaceFile, useSpaceRoots } from "../../api/spaceFiles";
+import { useSaveSpaceFile, useSpaceFile, useSpaceFrame, useSpaceRoots } from "../../api/spaceFiles";
 import { LeaveGuard } from "../../components/LeaveGuard";
 import { PageScaffold } from "../../components/PageScaffold";
 import { useIsPhone } from "../../lib/viewport";
 import { useActiveSpaceId } from "../../state/activeSpace";
 import { useActiveSpace } from "../../state/useActiveSpace";
 import { fileIconOf } from "./fileKind";
-import { CopyPathButton, FileHeader } from "./FileScreen";
+import { CopyPathButton, FileHeader, Framed } from "./FileScreen";
 import { DeleteSpacePathDialog } from "./DeleteSpacePathDialog";
-import { FileViewer, ViewerNotice, ViewerSkeleton } from "./FileViewer";
+import { FileViewer, ViewerNotice, ViewerSkeleton, type FramePreview } from "./FileViewer";
 import { parseSpaceFileUrl } from "./spaceUrls";
 
 import "./space-edit.css";
@@ -487,7 +487,12 @@ function SpaceFile({ path }: { path: string }) {
         {ed.edit ? (
           <EditPane ed={ed} box={box} name={name} onReload={() => setAsking("reload")} />
         ) : (
-          <FileViewer path={rest} bytes={file.bytes} content={file.content} />
+          <FileViewer
+            path={rest}
+            bytes={file.bytes}
+            content={file.content}
+            renderFrame={(f) => <SpaceFrame path={path} frame={f} />}
+          />
         )}
       </>
     );
@@ -532,4 +537,9 @@ function SpaceFile({ path }: { path: string }) {
       />
     </PageScaffold>
   );
+}
+
+/** An .html page of the space's own files, sandboxed (these roots hold no PDF). */
+function SpaceFrame({ path, frame }: { path: string; frame: FramePreview }) {
+  return <Framed frame={frame} src={useSpaceFrame(path)} />;
 }

@@ -29,6 +29,8 @@ const git = (cwd: string, ...args: string[]) =>
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
 const TOKEN = ["planted", "token", "value", "52d7a"].join("-");
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", "latin1");
+const PAGE = "<!doctype html><p id=x>hi</p><script>document.getElementById('x').textContent = 'ran'</script>\n";
 
 describe.skipIf(!reachable)("folder disk", () => {
   let w: World;
@@ -80,6 +82,9 @@ describe.skipIf(!reachable)("folder disk", () => {
     writeFileSync(path.join(source, ".env"), `API_KEY=${TOKEN}\n`);
     writeFileSync(path.join(source, "evil.png"), "<html><script>alert(1)</script></html>");
     writeFileSync(path.join(source, "logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>");
+    writeFileSync(path.join(source, "doc.pdf"), PDF);
+    writeFileSync(path.join(source, "page.htm"), PAGE);
+    writeFileSync(path.join(source, ".env.html"), `<p>${TOKEN}</p>`);
     symlinkSync("/etc", path.join(source, "etc-link"));
     symlinkSync("/etc/passwd", path.join(source, "passwd-link"));
     execFileSync("mkfifo", [path.join(source, "pipe")]);
@@ -231,6 +236,22 @@ describe.skipIf(!reachable)("folder disk", () => {
     expect((await w.call("GET", `/api/workspaces/${id}/disk/raw?path=pic.png&space=${space}`, { cookie })).statusCode).toBe(200);
     for (const p of ["evil.png", "logo.svg", "docs/guide.md", ".env", "passwd-link", "pipe", "docs", "nope.png", ""])
       expect((await call(`/api/workspaces/${id}/disk/raw?path=${q(p)}`)).statusCode).toBe(404);
+  });
+
+  it("/disk/raw serves an .htm page under the sandbox policy and a PDF under the viewer policy", async () => {
+    const html = await call(`/api/workspaces/${id}/disk/raw?path=page.htm`);
+    expect(html.statusCode).toBe(200);
+    expect(html.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(String(html.headers["content-security-policy"])).toMatch(/^sandbox allow-scripts; default-src 'none';/);
+    expect(html.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(html.body).toBe(PAGE);
+    const pdf = await w.call("GET", `/api/workspaces/${id}/disk/raw?path=doc.pdf&space=${space}`, { cookie });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers["content-type"]).toBe("application/pdf");
+    expect(String(pdf.headers["content-security-policy"])).not.toContain("sandbox");
+    expect(pdf.rawPayload.equals(PDF)).toBe(true);
+    // A page under a sensitive name is never served, as its text is never shown.
+    expect((await call(`/api/workspaces/${id}/disk/raw?path=.env.html`)).statusCode).toBe(404);
   });
 
   it("archived is 404; a folder moved away is the copy, then 409 not_on_disk, with no path", async () => {
