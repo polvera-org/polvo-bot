@@ -1,6 +1,7 @@
 // Threads: many chats. A chat that is not the default one is made, renamed, archived, brought
 // back and deleted here. A voice call is deleted here too: the same walk and the same files, from
 // the call's session instead of a chat's segments.
+import { rm } from "node:fs/promises";
 import path from "node:path";
 
 import type { SpaceRef, ThreadRef } from "@polvo/kernel";
@@ -225,6 +226,22 @@ async function removeChatFiles(
 }
 
 /**
+ * The host's copies of the files delivered to deleted chats (`attachments/<hex>/<threadId>/`),
+ * best-effort: host-owned, so removed by the host itself, never through a link (`rm` does not
+ * follow one). A failure is logged and skipped.
+ */
+async function removeAttachmentFolders(c: ThreadsCtx, rt: SpaceRuntime, threadIds: string[]): Promise<void> {
+  const paths = c.spaces.paths(rt);
+  for (const id of threadIds) {
+    const dir = paths.attachments(id);
+    if (!inside(dir, [paths.attachmentsRoot])) continue;
+    await rm(dir, { recursive: true, force: true }).catch((err: unknown) =>
+      c.log.warn({ err, threadId: id }, "could not remove a deleted chat's delivered files"),
+    );
+  }
+}
+
+/**
  * Deletes a chat for good (`EngineThreads.delete`): the rows in one transaction under the chat's
  * lock, then its files after the commit. The harnesses' own stored conversations stay where each
  * harness keeps them; with the sessions gone nothing here resumes them. A deleted agent's lead
@@ -256,6 +273,7 @@ export async function remove(
   await removeChatFiles(c, rt, gone).catch((err: unknown) =>
     c.log.warn({ err, threadId }, "could not remove a deleted chat's files"),
   );
+  await removeAttachmentFolders(c, rt, gone.tree.map((t) => t.id));
   await c.audit?.record(space, {
     actor: { kind: "owner", ref: o.by.userId },
     action: "thread.delete",
