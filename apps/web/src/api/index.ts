@@ -17,6 +17,7 @@ export * from "./plugins";
 export * from "./market";
 export * from "./settings";
 export * from "./navPrefs";
+export * from "./tabLayout";
 export * from "./push";
 export * from "./orchestration";
 export * from "./review";
