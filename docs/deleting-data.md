@@ -27,12 +27,13 @@ answers 400 `validation_error`; a wrong password answers 403.
 | Folder | What it held |
 | --- | --- |
 | `repos/<hex>/` | workspace mirrors (polvo's own clones) |
-| `checkouts/<hex>/` | session checkouts and chat attachments |
+| `checkouts/<hex>/` | session checkouts and pictures uploaded to chats |
 | `scratch/<hex>/` | scratch folders of chats without a workspace |
 | `memory/<hex>/` | the agents' memory |
 | `agent-home/<hex>/` | the harness's home for the space |
 | `harness-state/<hex>/` | what harnesses keep across runs (Cursor's chats) |
 | `policy/<hex>/` | the older permission-rules file |
+| `attachments/<hex>/` | the copies polvo keeps of files agents sent to chats, one folder per chat |
 | `runs/<run id>/` | one folder per run of the space |
 
 If the database part fails, the space is opened again and nothing is lost.
