@@ -31,6 +31,7 @@ import * as orchestration from "./repos/orchestration.js";
 import * as review from "./repos/review.js";
 import * as changeProposals from "./repos/change-proposals.js";
 import * as promptVersions from "./repos/prompt-versions.js";
+import * as attachments from "./repos/attachments.js";
 import * as work from "./repos/work.js";
 import * as egress from "./repos/egress.js";
 
@@ -498,6 +499,22 @@ export const { submitChangeProposal } = spaceTxFns(changeProposals);
 export const { listPromptVersions, getPromptVersion } = spaceFns(promptVersions);
 export { promptHash } from "./repos/prompt-versions.js";
 export type { PromptVersion, PromptVersionInput } from "./repos/prompt-versions.js";
+
+export const {
+  deleteStagedAttachment,
+  getAttachment,
+  listThreadAttachments,
+  markAttachmentsCarded,
+  markAttachmentsSent,
+} = spaceFns({
+  deleteStagedAttachment: attachments.deleteStagedAttachment,
+  getAttachment: attachments.getAttachment,
+  listThreadAttachments: attachments.listThreadAttachments,
+  markAttachmentsCarded: attachments.markAttachmentsCarded,
+  markAttachmentsSent: attachments.markAttachmentsSent,
+});
+export const { insertAttachments } = spaceTxFns({ insertAttachments: attachments.insertAttachments });
+export type { Attachment, AttachmentInput, AttachmentOrigin, AttachmentSourceRoot } from "./repos/attachments.js";
 
 export type {
   EvalDefectLinkInput,

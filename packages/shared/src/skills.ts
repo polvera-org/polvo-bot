@@ -125,6 +125,10 @@ export const skillInputSchema = z.object({
 export type SkillInput = z.infer<typeof skillInputSchema>;
 export type SkillCreateInput = z.input<typeof skillInputSchema>;
 
+/** `POST /skills/:id/duplicate`: the copy's name; the server copies the rest, support files included. */
+export const skillDuplicateInput = z.object({ name: skillFields.name });
+export type SkillDuplicateInput = z.infer<typeof skillDuplicateInput>;
+
 /** Absent fields are kept: no `files` keeps the support files, `files: []` clears them. */
 export const skillPatchSchema = z
   .object(skillFields)

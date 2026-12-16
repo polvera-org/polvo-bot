@@ -11,6 +11,7 @@ import type {
   ToolOutput,
 } from "@polvo/shared";
 
+import { CHAT_FILE_FIXTURES } from "./fixtures/chatFiles";
 import type { Step } from "./player";
 
 /**
@@ -31,6 +32,8 @@ import type { Step } from "./player";
  * - `screenshot`: takes a screenshot of its work and reads it: the chat shows the picture.
  *   `screenshots`: reads five in a row, shown as one grid.
  * - `computer`: works without asking; an allowed command is a step.
+ * - `files`: sends four files to the chat (`send_files`): a page, notes, a PDF and a picture, as
+ *   one card whose rows open in Folders and download.
  * - `tools`: calls as a harness over ACP reports them: a kind on each, a command that arrives after
  *   its call started, an allowed command named by its call, diffs, output and exit codes.
  *
@@ -53,6 +56,7 @@ export const SCRIPT_KINDS = [
   "screenshots",
   "computer",
   "tools",
+  "files",
 ] as const;
 export type ScriptKind = (typeof SCRIPT_KINDS)[number];
 
@@ -66,6 +70,7 @@ export const SCRIPT_TRIGGERS: { kind: ScriptKind; words: string[]; needs?: strin
   { kind: "long", words: ["long", "essay", "explain", "detail"] },
   { kind: "steps", words: ["steps", "investigate", "audit", "thorough"] },
   { kind: "tools", words: ["tools", "terminal"] },
+  { kind: "files", words: ["files", "attach", "attachments", "deliver"] },
   { kind: "screenshot", words: ["screenshot"] },
   { kind: "screenshots", words: ["screenshots"] },
   { kind: "image", words: ["image", "picture", "sketch", "chart", "draw"] },
@@ -111,6 +116,8 @@ export interface Script {
   steps: Step[];
   /** For `diff`: the files the run leaves changed (stored as the session diff). */
   diffFiles?: DiffFile[];
+  /** For `files`: the files delivered to the chat, by id and fixture (`fixtures/chatFiles.ts`). */
+  chatFiles?: { id: string; key: string }[];
 }
 
 /** Mulberry32 over a string hash: small, deterministic. */
@@ -715,6 +722,33 @@ export function buildScript(input: ScriptInput): Script {
       );
       b.finish({ summary: "Summarised where we are.", tokens: [21_000, 700] });
       return { steps: b.steps };
+    }
+
+    case "files": {
+      const sent = CHAT_FILE_FIXTURES.map((f) => ({ id: input.id(), key: f.key, f }));
+      b.text("Here are the files: the readers report, the brief from my notes, the plan and the chart.");
+      b.tool("send_files", `Sending ${sent.length} files`, {
+        origin: "app",
+        input: {
+          files: [
+            { path: "out/readers-report.html" },
+            { path: ".polvo/memory/brief.md" },
+            { path: ".polvo/memory/_shared/Plan – March.pdf" },
+            { path: "out/chart.png" },
+          ],
+        },
+        result: `Sent ${sent.length} files`,
+      });
+      b.push({
+        type: "card",
+        card: {
+          kind: "files",
+          files: sent.map(({ id, f }) => ({ id, name: f.name, mediaType: f.mediaType, sizeBytes: f.bytes.length })),
+        },
+      });
+      b.text("Open one to read it in Folders, or download it from its row.");
+      b.finish({ summary: "Sent four files.", tokens: [2_400, 300] });
+      return { steps: b.steps, chatFiles: sent.map(({ id, key }) => ({ id, key })) };
     }
 
     case "image": {

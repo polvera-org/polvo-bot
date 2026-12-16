@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Sessions } from "@polvo/kernel";
@@ -419,31 +420,33 @@ describe.skipIf(!reachable)("sessions", () => {
   it("gives a chat without a workspace a scratch folder, and stores an image for the run to read", async () => {
     const agent = await t.agent({ name: "Scratch" });
     const ref = await t.kernel.services.get(Sessions).agentThread(t.space, agent.id);
-    const saved = await t.engine.sessions.saveAttachment(t.space, ref.sessionId, {
-      messageId: "11111111-1111-4111-8111-111111111111",
-      data: PNG,
+    const id = "11111111-1111-4111-8111-111111111111";
+    const placed = await t.engine.sessions.saveAttachment(t.space, ref.sessionId, {
+      id,
+      name: "dot.png",
+      bytes: PNG.length,
+      open: () => Promise.resolve(Readable.from([PNG])),
     });
-    expect(saved).toMatchObject({ mime: "image/png" });
-    expect(saved.path).toMatch(/^\.polvo\/attachments\/.+\.png$/);
-    await expect(
-      t.engine.sessions.saveAttachment(t.space, ref.sessionId, {
-        messageId: "11111111-1111-4111-8111-111111111112",
-        data: Buffer.from("#!/bin/sh\necho not an image\n"),
-      }),
-    ).rejects.toMatchObject({ code: "refused" });
+    expect(placed).toEqual({ path: `.polvo/attachments/${id}/dot.png` });
+    const saved = { path: placed.path, mime: "image/png" };
 
     fake.script(fakeScripts.reply("seen"));
     const sent = await t.engine.threads.send(t.space, ref.threadId, {
       text: "look at this",
       origin: owner(t.ownerId),
-      attachments: [saved],
+      // The host's own fields stay in the message; the harness gets the path and the type.
+      attachments: [{ ...saved, id, name: "dot.png", bytes: PNG.length }],
     });
     if (sent.kind !== "started") throw new Error("not started");
     await t.done(sent.runId);
     const req = fake.runs.find((r) => r.runId === sent.runId)!;
     expect(req.workdir.startsWith(path.join(t.dataDir, "scratch"))).toBe(true);
-    expect(req.attachments).toEqual([saved]);
+    expect(req.attachments).toStrictEqual([saved]);
     expect(readFileSync(path.join(req.workdir, saved.path))).toEqual(PNG);
+    const stored = (await listSessionMessages(t.space, ref.sessionId)).find(
+      (m) => m.runId === sent.runId,
+    );
+    expect(stored?.attachments).toEqual([{ ...saved, id, name: "dot.png", bytes: PNG.length }]);
     // No repository of its own, no network by default, memory still linked.
     expect(existsSync(path.join(req.workdir, ".git"))).toBe(false);
     expect(req.network).toBe(false);

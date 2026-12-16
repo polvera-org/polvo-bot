@@ -282,12 +282,15 @@ export function withSkillNamespace(req: Pick<RunRequest, "prompt" | "skills" | "
   return `${head}/${SKILLS_PLUGIN_NAME}:${skillDirName(skill.name)}${typed.slice(m[0].length)}`;
 }
 
-/** The line above the attachment list: the Read tool opens them (images included). */
+/**
+ * The line above the attachment list. Any type may be attached (#718): the Read tool opens text,
+ * pictures and PDFs; anything else is opened by its path with other tools.
+ */
 export const CLAUDE_ATTACHMENTS_LINE =
-  "Attached files, relative to the working directory. Open them with the Read tool:";
+  "Attached files, relative to the working directory. The Read tool opens text, pictures and PDFs; open any other type by its path with your other tools:";
 
 /**
- * The prompt, plus the attachments as paths the Read tool opens (images included), behind the
+ * The prompt, plus the attachments as paths (CLAUDE_ATTACHMENTS_LINE), behind the
  * run's framed context (`req.context`: the time, a carried summary, the record) when it has one.
  * The instructions stay in the system prompt file, the same bytes every run. `nonce`: for tests.
  */

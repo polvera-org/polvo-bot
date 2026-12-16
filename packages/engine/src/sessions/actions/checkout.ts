@@ -1,5 +1,7 @@
 // Session actions on a chat's checkout: status, diffs, commit and discard (CHAT-26, CHAT-28), the
 // stale list and attachments.
+import type { Readable } from "node:stream";
+
 import type { SpaceRef } from "@polvo/kernel";
 import {
   getAgent,
@@ -276,13 +278,17 @@ export async function listStale(space: SpaceRef): Promise<Session[]> {
   return listStaleSessions(space, new Date(Date.now() - settings.staleAfterDays * 86_400_000));
 }
 
-/** Saves an uploaded image into the session's folder, creating the folder if this is its first use. */
+/**
+ * Places the agent's copy of an uploaded file (any type) in the session's folder, creating the
+ * folder if this is its first use: `.polvo/attachments/<id>/<name>`. One already there at that
+ * size is kept, and `open` is never called; otherwise the bytes are streamed from it.
+ */
 export async function saveAttachment(
   c: SessionActionsCtx,
   space: SpaceRef,
   sessionId: string,
-  o: { messageId: string; data: Buffer },
-): Promise<{ path: string; mime: string }> {
+  o: { id: string; name: string; bytes: number; open: () => Promise<Readable> },
+): Promise<{ path: string }> {
   const { rt, session } = await load(c, space, sessionId);
   const agent = session.agentId ? await getAgent(space, session.agentId) : null;
   if (!agent) throw new EngineError("agent_unavailable", "This chat's agent no longer exists.");
@@ -290,11 +296,13 @@ export async function saveAttachment(
     const workdir = await c.d.workdirs.ensure(space, rt, session, agent);
     const saved = await c.workspaces.saveAttachment({
       path: workdir.path,
-      messageId: o.messageId,
-      data: o.data,
+      id: o.id,
+      name: o.name,
+      bytes: o.bytes,
+      open: o.open,
       runAs: rt.runAs,
     });
-    return { path: saved.relPath, mime: saved.type.mime };
+    return { path: saved.relPath };
   } catch (err) {
     throw asEngineError(err, c.redactor);
   }

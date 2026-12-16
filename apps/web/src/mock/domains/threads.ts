@@ -1,8 +1,8 @@
 import {
   agentThreadsQuery,
+  attachmentCreateInput,
   threadCreateInput,
   type AgentThreadsPage,
-  attachmentCreateInput,
   isTerminalRunState,
   MAIN_AGENT_REF,
   MAX_ATTACHMENT_BYTES,
@@ -23,6 +23,8 @@ import {
   type WorkspaceFolderPick,
   MAX_PICKED_FOLDERS,
 } from "@polvo/shared";
+
+import { attachmentPreviewOf, detectMediaType, safeAttachmentName } from "@polvo/base";
 
 import { conflict, HttpError, invalid, notFound, parse, route, type MockContext } from "../http";
 import { APPROVALS, type ApprovalRow } from "../player";
@@ -650,10 +652,23 @@ function endSegment(
 
 const MAX_STORED_PICTURE = 400_000;
 
+/** The first bytes a data URL carries, for the type. */
+function dataUrlHead(dataUrl: string): Uint8Array {
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1, dataUrl.indexOf(",") + 1 + 12_000);
+  try {
+    return Uint8Array.from(atob(base64.slice(0, base64.length - (base64.length % 4))), (c) =>
+      c.charCodeAt(0),
+    );
+  } catch {
+    return new Uint8Array();
+  }
+}
+
 /** Bytes a base64 data URL carries. */
 function dataUrlBytes(dataUrl: string): number {
   const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  return Math.floor((base64.length * 3) / 4);
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
 }
 
 /**
@@ -914,8 +929,8 @@ export const routes = [
   }),
 
   /**
-   * A picture for the next message. PROVISIONAL: JSON with a data URL here; multipart on the
-   * real API. Ids go in `attachmentIds` when the message is sent.
+   * A file for the next message (#718), any type. The mock takes it as a data URL in JSON; the
+   * real API takes multipart. Ids go in `attachmentIds` when the message is sent.
    */
   route(
     "POST",
@@ -926,15 +941,32 @@ export const routes = [
       liveThread(row);
       const v = parse(attachmentCreateInput, ctx.body);
       const sizeBytes = dataUrlBytes(v.dataUrl);
-      if (sizeBytes > MAX_ATTACHMENT_BYTES) throw invalid("That picture is larger than 10 MB");
-      const stored = await shrink(v.dataUrl);
+      if (sizeBytes > MAX_ATTACHMENT_BYTES)
+        throw invalid("That file is larger than 50 MB.", {
+          reason: "too_large",
+          limit: MAX_ATTACHMENT_BYTES,
+        });
+      const name = safeAttachmentName(v.name);
+      const mediaType = detectMediaType(name, dataUrlHead(v.dataUrl));
+      const preview = attachmentPreviewOf(mediaType);
+      // Pictures are kept (smaller) for the composer and the bubble; other files only when they
+      // are small, as the demo's storage is.
+      const stored =
+        preview === "image"
+          ? await shrink(v.dataUrl)
+          : {
+              url: v.dataUrl.length <= MAX_STORED_PICTURE ? v.dataUrl : "",
+              width: null,
+              height: null,
+            };
       const saved = ctx.db.table<AttachmentRow>(ATTACHMENTS).insert({
         id: ctx.uuid(),
         spaceId: row.spaceId,
         messageId: null,
-        name: v.name,
-        mediaType: v.mediaType,
+        name,
+        mediaType,
         sizeBytes,
+        preview,
         ...stored,
       });
       const { spaceId: _s, messageId: _m, ...dto } = saved;
@@ -942,6 +974,18 @@ export const routes = [
     },
     201,
   ),
+
+  /** Takes back an upload no message has sent yet. */
+  route("DELETE", "/threads/:id/attachments/:attachmentId", (ctx) => {
+    const row = threadOf(ctx);
+    liveThread(row);
+    const table = ctx.db.table<AttachmentRow>(ATTACHMENTS);
+    const att = table.get(ctx.params.attachmentId ?? "");
+    if (!att || att.spaceId !== row.spaceId) throw notFound("That file");
+    if (att.messageId) throw conflict("That file was sent already.");
+    table.remove(att.id);
+    return undefined;
+  }),
 
   /**
    * `/new` and `/clear`: end the current segment and start a fresh one with no carried context.

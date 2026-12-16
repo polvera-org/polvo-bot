@@ -301,6 +301,14 @@ describe("the line on screen", () => {
     },
     { id: "codex", pluginId: "codex", name: "Codex", reportsCost: true, models: [{ id: "gpt", name: "GPT-5.1 Codex" }] },
   ];
+  /** Every program a space can switch on: the picker's overflow case (#479). */
+  const ALL_PROGRAMS = [
+    ...HARNESSES,
+    { id: "cursor", pluginId: "cursor", name: "Cursor", reportsCost: true, models: [] },
+    { id: "antigravity", pluginId: "antigravity", name: "Antigravity", reportsCost: true, models: [] },
+    { id: "crabagent", pluginId: "crabagent", name: "crabagent", reportsCost: true, models: [] },
+    { id: "pi", pluginId: "pi", name: "pi", reportsCost: true, models: [] },
+  ];
   type Folder = ThreadWorkspaceDto["folders"][number];
   const chatFolder = (over: Partial<Folder> & Pick<Folder, "workspaceId" | "name">): Folder => ({
     kind: "git",
@@ -343,6 +351,8 @@ describe("the line on screen", () => {
     rows?: Row[];
     mergedInto?: { title: string } | null;
     onOpen?: (() => void) | null;
+    /** More programs than the default two: the picker's overflow case (#479). */
+    allPrograms?: boolean;
   } = {}) {
     setActiveSpaceId(SPACE.polvera);
     const qc = new QueryClient({
@@ -353,7 +363,7 @@ describe("the line on screen", () => {
       { id: DOCS, name: "docs", defaultBranch: "main" },
       { id: NOTES, name: "notes", defaultBranch: "main" },
     ]);
-    qc.setQueryData(spaceKey(SPACE.polvera, "harnesses"), HARNESSES);
+    qc.setQueryData(spaceKey(SPACE.polvera, "harnesses"), p.allPrograms ? ALL_PROGRAMS : HARNESSES);
     if (p.ws !== null) qc.setQueryData(spaceKey(SPACE.polvera, "threads", THREAD, "workspace"), p.ws ?? WS);
     qc.setQueryData(spaceKey(SPACE.polvera, "work", "thread", THREAD), []);
     qc.setQueryData(spaceKey(SPACE.polvera, "sessions", SESSION, "freshness"), { items: [] });
@@ -538,6 +548,25 @@ describe("the line on screen", () => {
       expect(p.getByTestId("setup-foot")).toHaveTextContent(/^Done$/);
       fireEvent.click(p.getByRole("button", { name: "Done" }));
       expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("wraps every program onto more lines instead of scrolling them out of reach (#479)", () => {
+      // Six programs switched on: the picker used to hide the last ones behind a sideways scroll.
+      show({ allPrograms: true });
+      openPanel();
+      const programs = within(panel().getByRole("radiogroup", { name: "Program" }));
+      const names = ["Claude Code", "Codex", "Cursor", "Antigravity", "crabagent", "pi"];
+      expect(programs.getAllByRole("radio").map((r) => r.textContent)).toEqual(names);
+      // It wraps rather than scrolling sideways, and the arrows still move through all of them.
+      const group = panel().getByRole("radiogroup", { name: "Program" });
+      expect(group).toHaveClass("polvo-segmented--wrap");
+      expect(group).toHaveClass("setup-panel__programs");
+      programs.getByRole("radio", { name: "Claude Code" }).focus();
+      fireEvent.keyDown(programs.getByRole("radio", { name: "Claude Code" }), { key: "ArrowRight" });
+      expect(programs.getByRole("radio", { name: "Codex" })).toHaveFocus();
+      expect(programs.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+      fireEvent.keyDown(programs.getByRole("radio", { name: "Codex" }), { key: "ArrowLeft" });
+      expect(programs.getByRole("radio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
     });
 
     it("asks before another model of the same program (it hands over too), then sends only that", async () => {

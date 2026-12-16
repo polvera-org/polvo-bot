@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 
 import multipart from "@fastify/multipart";
-import { MAX_ATTACHMENT_BYTES } from "@polvo/shared";
+import { MAX_ATTACHMENT_BYTES } from "@polvo/base";
 import Fastify from "fastify";
 import type {
   FastifyBaseLogger,
@@ -59,6 +59,7 @@ import { spaceRoutes } from "./modules/spaces/spaces.routes.js";
 import { staticFolderRoutes } from "./modules/static-folders/static-folders.routes.js";
 import { teamRoutes } from "./modules/team/team.routes.js";
 import { threadRoutes } from "./modules/threads/threads.routes.js";
+import { threadAttachmentRoutes } from "./modules/threads/attachments.routes.js";
 import { threadWorkspaceRoutes } from "./modules/threads/workspace.routes.js";
 import { workRoutes } from "./modules/work/work.routes.js";
 import { registerStatic } from "./static.js";
@@ -171,7 +172,8 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   });
 
   await app.register(multipart, {
-    limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 4 },
+    // One byte past the cap: a chat upload counts its own bytes and refuses the one past 50 MB.
+    limits: { fileSize: MAX_ATTACHMENT_BYTES + 1, files: 1, fields: 4 },
   });
 
   const ctx: RouteContext = {
@@ -188,6 +190,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   accountRoutes(z, ctx);
   threadRoutes(z, ctx);
   threadWorkspaceRoutes(z, ctx);
+  threadAttachmentRoutes(z, ctx);
   childrenRoutes(z, ctx);
   reviewRoutes(z, ctx);
   changeProposalRoutes(z, ctx);

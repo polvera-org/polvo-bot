@@ -1,5 +1,6 @@
 // Chat through the API with the fake harness: a round trip, the SSE log with replay and resume,
 // pictures, the unsaved-work loop on `/clear`, many chats per agent, and an approval decided twice.
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -17,7 +18,8 @@ import {
 import type { ThreadDto } from "@polvo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { SKIP_MESSAGE, dbReachable, frames, posted, startWorld, until } from "./support/world.js";
+import { multipartFile } from "./support/multipart.js";
+import { ORIGIN, SKIP_MESSAGE, dbReachable, frames, posted, startWorld, until } from "./support/world.js";
 import type { World } from "./support/world.js";
 
 const reachable = await dbReachable();
@@ -46,6 +48,16 @@ describe.skipIf(!reachable)("chat", () => {
     return { agentId, thread: threadSchema.parse(t.json()) };
   }
   const spaceId = () => space;
+  /** A chat upload as the web app sends it: multipart, one file part. */
+  const uploadFile = (threadId: string, name: string, data: Buffer, type?: string) => {
+    const form = multipartFile(name, data, type);
+    return w.app.inject({
+      method: "POST",
+      url: `/api/threads/${threadId}/attachments`,
+      headers: { origin: ORIGIN, cookie, "x-space-id": space, ...form.headers },
+      payload: form.payload,
+    });
+  };
 
   async function finished(runId: string) {
     await until(async () => {
@@ -133,64 +145,78 @@ describe.skipIf(!reachable)("chat", () => {
     await finished(sent.run!.id);
   });
 
-  it("never serves a picture through a symbolic link the agent could have planted", async () => {
+  it("never serves a picture from before the store through a symbolic link the agent could have planted", async () => {
     const { thread } = await agentThread();
-    const upload = async () =>
-      attachmentSchema.parse(
-        (
-          await call("POST", `/api/threads/${thread.id}/attachments`, {
-            name: "dot.png",
-            mediaType: "image/png",
-            dataUrl: `data:image/png;base64,${PNG.toString("base64")}`,
-          })
-        ).json(),
-      );
-    const dirOf = (id: string): string => {
+    // A picture from before #718 lives only in the chat's checkout, `.polvo/attachments/<id>/1.png`.
+    const placed = attachmentSchema.parse((await uploadFile(thread.id, "dot.png", PNG, "image/png")).json());
+    const attachmentsDir = (() => {
       const hit = readdirSync(w.dataDir, { recursive: true, withFileTypes: true }).find(
-        (d) => d.isDirectory() && d.name === id && d.parentPath.endsWith(path.join(".polvo", "attachments")),
+        (d) => d.isDirectory() && d.name === placed.id && d.parentPath.endsWith(path.join(".polvo", "attachments")),
       );
       if (!hit) throw new Error("attachment folder not found");
-      return path.join(hit.parentPath, hit.name);
+      return hit.parentPath;
+    })();
+    const legacy = (): string => {
+      const id = randomUUID();
+      mkdirSync(path.join(attachmentsDir, id));
+      writeFileSync(path.join(attachmentsDir, id, "1.png"), PNG);
+      return id;
     };
+    const urlOf = (id: string) => `/api/threads/${thread.id}/attachments/${id}?space=${space}`;
     // Something only the host may read, outside the checkout.
     const secretFile = path.join(w.dataDir, "host-only.png");
     writeFileSync(secretFile, "not for the browser");
 
+    // Read as before when untouched.
+    const ok = legacy();
+    const plain = await w.app.inject({ method: "GET", url: urlOf(ok), headers: { cookie } });
+    expect(plain.statusCode).toBe(200);
+    expect(plain.rawPayload.equals(PNG)).toBe(true);
+
     // The file itself replaced by a link.
-    const a = await upload();
-    const fileA = path.join(dirOf(a.id), readdirSync(dirOf(a.id))[0]!);
+    const a = legacy();
+    const fileA = path.join(attachmentsDir, a, "1.png");
     rmSync(fileA);
     symlinkSync(secretFile, fileA);
-    const viaFile = await w.app.inject({ method: "GET", url: a.url, headers: { cookie } });
+    const viaFile = await w.app.inject({ method: "GET", url: urlOf(a), headers: { cookie } });
     expect(viaFile.statusCode).toBe(404);
     expect(viaFile.body).not.toContain("not for the browser");
 
     // The attachment's folder replaced by a link to a folder holding the secret.
-    const b = await upload();
-    const dirB = dirOf(b.id);
+    const b = legacy();
+    const dirB = path.join(attachmentsDir, b);
     const elsewhere = path.join(w.dataDir, "elsewhere");
     mkdirSync(elsewhere, { recursive: true });
-    writeFileSync(path.join(elsewhere, readdirSync(dirB)[0]!), "not for the browser");
+    writeFileSync(path.join(elsewhere, "1.png"), "not for the browser");
     rmSync(dirB, { recursive: true });
     symlinkSync(elsewhere, dirB);
-    const viaDir = await w.app.inject({ method: "GET", url: b.url, headers: { cookie } });
+    const viaDir = await w.app.inject({ method: "GET", url: urlOf(b), headers: { cookie } });
     expect(viaDir.statusCode).toBe(404);
     expect(viaDir.body).not.toContain("not for the browser");
+
+    // An upload kept by the host is served from its store, whatever the agent does to its copy.
+    const kept = path.join(attachmentsDir, placed.id, "dot.png");
+    rmSync(kept);
+    symlinkSync(secretFile, kept);
+    const fromStore = await w.app.inject({ method: "GET", url: placed.url, headers: { cookie } });
+    expect(fromStore.statusCode).toBe(200);
+    expect(fromStore.rawPayload.equals(PNG)).toBe(true);
+
+    // A message may still name a picture from before.
+    w.harness.script(fakeScripts.reply("Old dot"));
+    const sent = messageCreateResult.parse((await call("POST", `/api/threads/${thread.id}/messages`, { text: "Old", attachmentIds: [ok] })).json());
+    expect(sent.message.attachments).toEqual([
+      { id: ok, name: "1.png", mediaType: "image/png", sizeBytes: 0, url: urlOf(ok), width: null, height: null, preview: "image" },
+    ]);
+    await finished(sent.run!.id);
   });
 
   it("takes a picture, sends it with a message and serves it back", async () => {
     const { thread } = await agentThread();
-    const up = await call("POST", `/api/threads/${thread.id}/attachments`, {
-      name: "dot.png",
-      mediaType: "image/png",
-      dataUrl: `data:image/png;base64,${PNG.toString("base64")}`,
-    });
+    const up = await uploadFile(thread.id, "dot.png", PNG, "image/png");
     expect(up.statusCode).toBe(201);
     const att = attachmentSchema.parse(up.json());
-    expect(att).toMatchObject({ name: "dot.png", mediaType: "image/png", sizeBytes: PNG.length, width: 1, height: 1 });
-
-    const wrong = await call("POST", `/api/threads/${thread.id}/attachments`, { name: "x.png", mediaType: "image/png", dataUrl: "data:image/png;base64," });
-    expect(wrong.statusCode).toBe(400);
+    expect(att).toMatchObject({ name: "dot.png", mediaType: "image/png", sizeBytes: PNG.length, width: 1, height: 1, preview: "image" });
 
     w.harness.script(fakeScripts.reply("Nice dot"));
     const sent = messageCreateResult.parse((await call("POST", `/api/threads/${thread.id}/messages`, { text: "Look", attachmentIds: [att.id] })).json());
@@ -440,11 +466,7 @@ describe.skipIf(!reachable)("chat", () => {
   it("saves a picture into the chat of the URL, not the agent's default chat", async () => {
     const { agentId, thread: main } = await agentThread();
     const other = threadSchema.parse((await call("POST", `/api/agents/${agentId}/threads`, {})).json());
-    const up = await call("POST", `/api/threads/${other.id}/attachments`, {
-      name: "dot.png",
-      mediaType: "image/png",
-      dataUrl: `data:image/png;base64,${PNG.toString("base64")}`,
-    });
+    const up = await uploadFile(other.id, "dot.png", PNG, "image/png");
     expect(up.statusCode).toBe(201);
     const att = attachmentSchema.parse(up.json());
     w.harness.script(fakeScripts.reply("Seen"));

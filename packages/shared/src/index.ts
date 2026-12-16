@@ -28,6 +28,7 @@ export * from "./settings.js";
 export * from "./github.js";
 export * from "./nav-prefs.js";
 export * from "./folder-files.js";
+export * from "./chat-files.js";
 export * from "./folder-disk.js";
 export * from "./space-files.js";
 export * from "./push.js";

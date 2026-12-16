@@ -1,6 +1,6 @@
 // Row -> DTO mappers. Pure functions over what the packages return; the contract tests parse every
 // result with shared's zod schemas, so a drift here fails a test instead of reaching the web app.
-import { isRecord } from "@polvo/base";
+import { attachmentPreviewOf, isRecord } from "@polvo/base";
 import { sha256Hex } from "@polvo/base/node";
 import { isPolvoBranch } from "@polvo/engine";
 import type { ApprovalView, HarnessInstallStatus, LoginStatus } from "@polvo/engine";
@@ -250,24 +250,26 @@ const ATTACHMENT_DIR_RE = /^\.polvo\/attachments\/([0-9a-f-]{36})\/([^/]+)$/;
 export type AttachmentUrl = (attachmentId: string) => string;
 
 /**
- * A stored attachment (`{ path, mime }`, path relative to the checkout) as the DTO. The name is
- * the stored file name and the size and dimensions are unknown: see `dto/pending.ts`.
+ * A stored attachment as the DTO. An upload kept by the host (#718) is stored as `{ path, mime,
+ * id, name, bytes }`; a picture from before as `{ path, mime }` (path relative to the checkout),
+ * named by its file and of unknown size. Dimensions are unknown here: see `dto/pending.ts`.
  */
 export function attachmentDto(stored: unknown, url: AttachmentUrl): AttachmentDto | null {
   if (!stored || typeof stored !== "object") return null;
-  const { path, mime } = stored as { path?: unknown; mime?: unknown };
+  const { path, mime, id, name, bytes } = stored as { path?: unknown; mime?: unknown; id?: unknown; name?: unknown; bytes?: unknown };
   if (typeof path !== "string" || typeof mime !== "string") return null;
   const m = ATTACHMENT_DIR_RE.exec(path);
   if (!m) return null;
-  const mediaType = mime as AttachmentDto["mediaType"];
+  const kept = typeof id === "string" && id === m[1];
   return {
     id: m[1]!,
-    name: m[2]!,
-    mediaType,
-    sizeBytes: 0,
+    name: kept && typeof name === "string" ? name : m[2]!,
+    mediaType: mime,
+    sizeBytes: kept && typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : 0,
     url: url(m[1]!),
     width: null,
     height: null,
+    preview: attachmentPreviewOf(mime),
   };
 }
 

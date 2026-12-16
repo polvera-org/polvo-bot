@@ -1,3 +1,4 @@
+import { MAX_ATTACHMENT_BYTES, type AttachmentPreview } from "@polvo/base";
 import { z } from "zod";
 
 import { isoDate } from "./common.js";
@@ -110,32 +111,38 @@ export const sessionPatchInput = z.object({
 export type SessionPatchInput = z.input<typeof sessionPatchInput>;
 
 /**
- * A picture attached to a message. Images only in v1 (PNG, JPEG, WebP, GIF), at most four per
- * message. `url` is served by the host; the agent gets the file by path.
+ * A file attached to a message (#718): any type, at most four per message and 50 MB each
+ * (`MAX_ATTACHMENT_BYTES`). `mediaType` is the server's word, from the bytes and the name, never
+ * the sender's; `preview` says how the app may show it (`attachmentPreviewOf`). `url` is served by
+ * the host with `?space=`: a picture inline, anything else as a download. The agent gets the
+ * original bytes by path.
  */
+export { MAX_ATTACHMENT_BYTES };
+/** The picture types shown inline, from their magic bytes. */
 export const ATTACHMENT_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+export const ATTACHMENT_PREVIEWS = ["image", "html", "pdf", "text", "none"] as const satisfies readonly AttachmentPreview[];
 export const MAX_ATTACHMENTS = 4;
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 export const attachmentSchema = z.object({
   id: z.uuid(),
   name: z.string(),
-  mediaType: z.enum(ATTACHMENT_MEDIA_TYPES),
+  mediaType: z.string(),
   sizeBytes: z.number().int().nonnegative(),
   url: z.string(),
   width: z.number().int().positive().nullable(),
   height: z.number().int().positive().nullable(),
+  preview: z.enum(ATTACHMENT_PREVIEWS),
 });
 export type AttachmentDto = z.infer<typeof attachmentSchema>;
 
 /**
- * `POST /threads/:id/attachments`. PROVISIONAL: the mock takes the file as a data URL in JSON; the
- * real route is multipart. Only `uploadAttachment` in the web client knows the difference.
+ * `POST /threads/:id/attachments` as the in-browser mock takes it: the file as a data URL in JSON.
+ * The real API takes multipart (one file part) and refuses this. Only `uploadAttachment` in the
+ * web client knows the difference.
  */
 export const attachmentCreateInput = z.object({
-  name: z.string().trim().min(1).max(200),
-  mediaType: z.enum(ATTACHMENT_MEDIA_TYPES),
-  dataUrl: z.string().startsWith("data:image/"),
+  name: z.string().max(1000),
+  dataUrl: z.string().startsWith("data:"),
 });
 export type AttachmentCreateInput = z.infer<typeof attachmentCreateInput>;
 

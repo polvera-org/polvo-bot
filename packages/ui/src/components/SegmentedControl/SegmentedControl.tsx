@@ -31,6 +31,8 @@ export interface SegmentedControlProps extends Omit<
   onValueChange?: (value: string) => void;
   /** Show icons only (each option needs an `icon`); labels move to aria-label + tooltip. */
   iconOnly?: boolean;
+  /** Options wrap onto more lines instead of one track, for many options in a narrow place. */
+  wrap?: boolean;
   size?: SegmentedControlSize;
   /** Required: names the radio group ("Status", "View"). */
   "aria-label": string;
@@ -45,6 +47,7 @@ export const SegmentedControl = forwardRef<HTMLDivElement, SegmentedControlProps
       defaultValue,
       onValueChange,
       iconOnly = false,
+      wrap = false,
       size = "md",
       className,
       onKeyDown,
@@ -96,6 +99,7 @@ export const SegmentedControl = forwardRef<HTMLDivElement, SegmentedControlProps
           "polvo-segmented",
           `polvo-segmented--${size}`,
           iconOnly && "polvo-segmented--icon-only",
+          wrap && "polvo-segmented--wrap",
           className,
         )}
         onKeyDown={onGroupKeyDown}

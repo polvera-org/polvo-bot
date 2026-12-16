@@ -39,8 +39,6 @@ import type { CheckoutRef, DiffStat, FileStat, WorkspacesOptions } from "./types
 export type AgentGit = (args: string[], extra?: Partial<GitCall>) => Promise<ExecResult>;
 
 export const MB = 1024 * 1024;
-export const MAX_ATTACHMENT_BYTES = 10 * MB;
-export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
 export const SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 const quiet = () => undefined;

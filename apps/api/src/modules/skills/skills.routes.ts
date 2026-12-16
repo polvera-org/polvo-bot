@@ -5,6 +5,7 @@ import {
   SKILL_FILES_MAX_BYTES,
   skillDraftInput,
   skillDraftResult,
+  skillDuplicateInput,
   skillInputSchema,
   skillPatchSchema,
   skillSchema,
@@ -51,6 +52,21 @@ export function skillRoutes(app: ZApp, ctx: RouteContext): void {
   app.post("/api/skills", { bodyLimit: SKILL_REQUEST_LIMIT, schema: { body: skillInputSchema, response: { 201: skillSchema } } }, async (req, reply) => {
     try {
       const s = await createSkill(spaceOf(req), req.body);
+      return reply.code(201).send(skillDto(s));
+    } catch (err) {
+      throw nameTaken(err);
+    }
+  });
+
+  // A copy under a new name, support files included: the client never sees their content, so the
+  // server copies them. Checked as a new skill is, so a stored path that breaks today's rules is
+  // refused (400 naming it), not carried on; the copy is the owner's own, not a Market skill.
+  app.post("/api/skills/:id/duplicate", { schema: { params: idParam, body: skillDuplicateInput, response: { 201: skillSchema } } }, async (req, reply) => {
+    const from = await getSkill(spaceOf(req), req.params.id);
+    if (!from) throw notFound("That skill");
+    const input = skillInputSchema.parse({ name: req.body.name, description: from.description, body: from.body, files: from.files });
+    try {
+      const s = await createSkill(spaceOf(req), input);
       return reply.code(201).send(skillDto(s));
     } catch (err) {
       throw nameTaken(err);

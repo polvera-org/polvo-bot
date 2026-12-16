@@ -320,7 +320,7 @@ async function build(who: RunAs, hex: string, runId: string): Promise<SpaceFixtu
 /** Every per-space folder of `f` and its run folder, relative to the data folder (as purge names them). */
 export function spaceRels(f: Pick<SpaceFixture, "hex" | "runId">): string[] {
   return [
-    ...["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy"].map(
+    ...["repos", "checkouts", "scratch", "memory", "agent-home", "harness-state", "policy", "attachments"].map(
       (r) => `${r}/${f.hex}`,
     ),
     `runs/${f.runId}`,
@@ -338,7 +338,7 @@ export async function removeSpace(f: Pick<SpaceFixture, "hex" | "runId" | "runAs
     const abs = path.join(DATA, rel);
     if (!(await exists(abs))) continue;
     if (rel.startsWith("runs/")) await removeRunDir(abs, f.runAs, true, workspaces);
-    else if (!rel.startsWith("repos/") && !rel.startsWith("policy/"))
+    else if (!rel.startsWith("repos/") && !rel.startsWith("policy/") && !rel.startsWith("attachments/"))
       await workspaces.removeDirectory({ path: abs, runAs: f.runAs }).catch(() => undefined);
     await rm(abs, { recursive: true, force: true }).catch(() => undefined);
   }

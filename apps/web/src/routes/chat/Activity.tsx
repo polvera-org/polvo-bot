@@ -10,7 +10,9 @@ import {
   costLine,
   formatDuration,
   isRunning,
+  isThinking,
   runDurationMs,
+  thinkingPhrase,
   workLine,
   type RunNote,
   type RunView,
@@ -102,10 +104,12 @@ function AboutRun({ notes }: { notes: readonly RunNote[] }) {
 
 /**
  * The foot of an agent's turn. While the run goes there is no line here: its running row says what
- * it is doing. The one exception is a run still waiting for a slot, which has no row yet: it says
- * its place ("Queued, 2 ahead"). When it is over, the receipt: "✓ Worked 1 min · 14:02". The
- * receipt opens what the run took (rounds, cost, where its network went). Last on the line, when the
- * run said what it may do: the "About this run" mark, in the same place while the run goes and after.
+ * it is doing. The exceptions: a run still waiting for a slot, which has no row yet, says its
+ * place ("Queued, 2 ahead"); a run that started and has said nothing yet shows typing dots and one
+ * thinking phrase, so the wait does not look like a stall (the first token, tool row or approval
+ * ends it). When it is over, the receipt: "✓ Worked 1 min · 14:02". The receipt opens what the run
+ * took (rounds, cost, where its network went). Last on the line, when the run said what it may do:
+ * the "About this run" mark, in the same place while the run goes and after.
  *
  * For a screen reader the running run has one live line, unseen: what it does now ("Thinking…",
  * "Needs your OK", its place in the queue). It is there for the whole
@@ -119,12 +123,15 @@ export function TurnFoot({ run }: { run: RunView }) {
   const at = running ? null : (run.finishedAt ?? run.startedAt);
   const now = running ? activityOf(run) : null;
   const queued = run.status === "queued" ? now?.label : undefined;
+  // Dots and a phrase while nothing has come back yet. Not read out: the live line says
+  // "Thinking…" once, and the phrase must not be read on every change.
+  const thinking = isThinking(run) ? thinkingPhrase(run.runId) : null;
   const live = running ? (
     <span className="chat-sr" role="status" aria-live="polite">
       {now?.label}
     </span>
   ) : null;
-  const foot = Boolean(done || at || queued || run.about.length > 0);
+  const foot = Boolean(done || at || queued || thinking || run.about.length > 0);
   // One shape whatever shows, so the live line is never remounted (queued → running) and missed.
   return (
     <>
@@ -137,6 +144,13 @@ export function TurnFoot({ run }: { run: RunView }) {
               <p className="turn-foot__queue" aria-hidden="true" data-testid="queue-line">
                 <TypingDots label="" />
                 <span>{queued}</span>
+              </p>
+            ) : null}
+            {thinking ? (
+              // The live line above says "Thinking…"; this is what the wait looks like.
+              <p className="turn-foot__thinking" aria-hidden="true" data-testid="thinking-line">
+                <TypingDots label="" />
+                <span>{thinking}</span>
               </p>
             ) : null}
             {done ? (
