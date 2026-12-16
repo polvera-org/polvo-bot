@@ -320,7 +320,13 @@ function Surface({
       }
     }
     onReady({
-      focus: (focusOptions) => editor.view.dom.focus(focusOptions),
+      // The handle outlives the editor (a form keeps it until `onReady(null)`), and `view` throws
+      // once there is none left to focus (destroyed, or never mounted: `isDestroyed` says both):
+      // focusing then is doing nothing, not an error.
+      focus: (focusOptions) => {
+        if (editor.isDestroyed) return;
+        editor.view.dom.focus(focusOptions);
+      },
       // A new value from outside (a suggestion taken, an undo, a style line): load it, quietly.
       load: (markdown) => {
         if (markdown === current.current || editor.isDestroyed) return;
