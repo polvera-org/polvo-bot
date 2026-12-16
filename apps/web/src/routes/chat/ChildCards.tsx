@@ -5,6 +5,7 @@ import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { AgentAvatar, Icon, StatusPill } from "@polvo/ui";
 import { Link } from "react-router";
 
+import { useChildren, type Child } from "../../api";
 import { childStatus, diffWords, filesWords, noteLine } from "../../lib/children";
 import { markdownToPlain } from "../../lib/plainText";
 import { useChatEnv } from "./env";
@@ -100,22 +101,35 @@ export function ChildPartCard({ part }: { part: ChildPart }) {
 /**
  * News about the lead's children that came while nobody was running: a report, a review decision,
  * a pull request. One card, a line per child; its text is what the lead's model read, not shown.
+ *
+ * A note is history, but a row about a child that is still open shows where it is now (#663): a
+ * child stopped at a limit, restarted by the lead, still reads "Failed" otherwise. The live list
+ * the chat already polls says it; a closed child keeps what its note recorded, and so does one the
+ * list does not know. The summary never changes: it is the report the lead read.
  */
 export function ChildNoteView({ note }: { note: ChildNoteCard }) {
   const env = useChatEnv();
+  const children = useChildren(env.threadId);
+  const liveOf = (childId: string): Child | undefined =>
+    children.data?.find((c) => c.id === childId && !c.closed);
   return (
     <section className="child-note" aria-label="About this chat's children" data-testid="child-note">
       <p className="child-note__head polvo-label">From the children</p>
       <ul className="child-note__list" role="list">
         {note.entries.map((e) => {
           const who = env.lookOf(e.agentId);
-          const status = childStatus(e.state);
+          const live = liveOf(e.childId);
+          const state = live?.state ?? e.state;
+          const status = childStatus(state, {
+            queueAhead: live?.queueAhead ?? null,
+            reviewItemId: live?.reviewItemId,
+          });
           return (
             <li key={`${e.childId}:${e.state}`}>
               <Link className="child-note__row" to={`/chat/${e.childThreadId}`}>
                 <AgentAvatar seed={who.seed} size={32} />
                 <span className="child-note__text">
-                  <span className="child-note__line">{noteLine(e.title, e.state)}</span>
+                  <span className="child-note__line">{noteLine(e.title, state)}</span>
                   {e.summary ? (
                     <span className="child-note__summary">{markdownToPlain(e.summary)}</span>
                   ) : null}

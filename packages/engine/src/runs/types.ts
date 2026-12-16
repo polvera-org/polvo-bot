@@ -41,6 +41,19 @@ export interface RunEnd {
 }
 
 /** Options the kernel's `StartRunInput` does not carry. For the threads service and for delegation. */
+/**
+ * A file attached to an owner's message, already in the working folder (`path`, relative to it).
+ * An upload kept by the host (#718) also names its stored copy: `id`, `name`, `bytes`. A picture
+ * from before has only `path` and `mime`. The harness gets `path` and `mime` only.
+ */
+export interface MessageAttachment {
+  path: string;
+  mime: string;
+  id?: string;
+  name?: string;
+  bytes?: number;
+}
+
 export interface InternalStart {
   /** Delegation: the calling run. The child takes its root, depth + 1 and `parent_run_id` from it. */
   parent?: RunScope;
@@ -52,8 +65,8 @@ export interface InternalStart {
   shareParentWorkdir?: boolean;
   /** A queued message this run takes, instead of a new message row. */
   queuedMessageId?: string;
-  /** Image paths relative to the working folder, already saved there. */
-  attachments?: { path: string; mime: string }[];
+  /** Files already saved in the working folder, as the message stores them. */
+  attachments?: MessageAttachment[];
   /** The message row already exists (the threads service wrote it). */
   messageId?: string;
   /** The agent, for a session that has none of its own (a segment of a routine's thread). */

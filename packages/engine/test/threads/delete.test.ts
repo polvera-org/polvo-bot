@@ -3,7 +3,7 @@
 // is deleted, and a deleted agent's open children are closed first where orchestration runs:
 // test/orchestration/lead-delete.test.ts), and what goes (the rows, child chats, the chat's
 // folders), with an audit row.
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeHarness, fakeScripts } from "@polvo/kernel/testing";
@@ -18,6 +18,7 @@ import {
   setChildState,
 } from "@polvo/db";
 
+import { enginePaths } from "../../src/core/context.js";
 import { owner, startEngine, until } from "../support/engine.js";
 import type { TestEngine } from "../support/engine.js";
 import { SKIP_MESSAGE, openTestDb, postgresReachable } from "../support/safety-db.js";
@@ -141,6 +142,38 @@ describe.skipIf(!reachable)("deleting a chat", () => {
     expect(existsSync(done.req.workdir)).toBe(true);
     await del(chat.threadId);
     expect(existsSync(done.req.workdir)).toBe(false);
+  });
+
+  it("removes the files delivered to the chat and to the chats under it, and no other chat's", async () => {
+    const agent = await t.agent({ name: "Deliverer" });
+    const lead = await t.engine.threads.create(t.space, agent.id, { title: "Lead" });
+    const child = await t.engine.threads.create(t.space, agent.id, {
+      origin: "child",
+      parentThreadId: lead.threadId,
+    });
+    const other = await t.engine.threads.create(t.space, agent.id, { title: "Other" });
+    const paths = enginePaths(t.dataDir, t.space.schemaName.slice("space_".length));
+    const plant = (threadId: string) => {
+      const dir = paths.attachments(threadId);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(`${dir}/00000000-0000-4000-8000-000000000001`, "bytes");
+      return dir;
+    };
+    const [leadDir, childDir, otherDir] = [plant(lead.threadId), plant(child.threadId), plant(other.threadId)];
+    await createChild(t.space, {
+      parentThreadId: lead.threadId,
+      childThreadId: child.threadId,
+      kind: "scratch",
+      title: "",
+      task: "x",
+      baseSha: null,
+      grants: GRANTS,
+      spawnedByRunId: null,
+    }).then((row) => setChildState(t.space, row.id, "stopped", { patch: { closedAt: new Date() } }));
+    await del(lead.threadId);
+    expect(existsSync(leadDir)).toBe(false);
+    expect(existsSync(childDir)).toBe(false);
+    expect(existsSync(otherDir)).toBe(true);
   });
 
   it("a lead waits for its open children, then takes its closed child chats with it", async () => {

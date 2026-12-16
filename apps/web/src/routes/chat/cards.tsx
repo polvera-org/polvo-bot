@@ -36,6 +36,7 @@ import { formatStamp } from "../../lib/dates";
 import { safeHref } from "../../lib/links";
 import { markdownToPlain } from "../../lib/plainText";
 import { useChatEnv } from "./env";
+import { FilesCard } from "./FilesCard";
 import {
   formatDuration,
   type ApprovalPart,
@@ -307,6 +308,8 @@ export function OtherCard({ part }: { part: CardPart }) {
           <Icon icon={ArrowUpRightIcon} size={14} />
         </Link>
       );
+    case "files":
+      return <FilesCard card={card} />;
     case "document":
       return (
         <ChatCard

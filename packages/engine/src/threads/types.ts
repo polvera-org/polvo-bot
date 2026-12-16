@@ -15,7 +15,7 @@ import type { EngineAudit } from "../audit/index.js";
 import type { EngineDeps, Spaces } from "../core/context.js";
 import type { Tasks } from "../core/util.js";
 import type { EngineExtension } from "../extension/index.js";
-import type { EngineRuns, FinishedRun, InternalStart } from "../runs/index.js";
+import type { EngineRuns, FinishedRun, InternalStart, MessageAttachment } from "../runs/index.js";
 import type { SessionActions } from "../sessions/actions.js";
 import type { Presence } from "./presence.js";
 import type { ThreadWorkspace } from "./view.js";
@@ -162,7 +162,7 @@ export interface EngineThreads {
     msg: {
       text: string;
       origin: Origin;
-      attachments?: { path: string; mime: string }[];
+      attachments?: MessageAttachment[];
       idempotencyKey?: string;
       /** A pick by hand for a segment that has not run yet (CHAT-7). */
       harness?: string;

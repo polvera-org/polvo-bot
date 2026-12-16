@@ -16,6 +16,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { Readable } from "node:stream";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
@@ -315,7 +316,14 @@ describe("hostile paths around attachments and memory", () => {
     rmSync(path.join(c.checkoutPath, ".polvo", "attachments"), { recursive: true });
     symlinkSync(outside, path.join(c.checkoutPath, ".polvo", "attachments"));
     await expect(
-      f.ws.saveAttachment({ path: c.checkoutPath, messageId: "m1", data: PNG, runAs: null }),
+      f.ws.saveAttachment({
+        path: c.checkoutPath,
+        id: "m1",
+        name: "dot.png",
+        bytes: PNG.length,
+        open: () => Promise.resolve(Readable.from([PNG])),
+        runAs: null,
+      }),
     ).rejects.toMatchObject({ code: "confinement" });
     expect(readdirSync(outside)).toEqual([]);
   });
@@ -326,7 +334,14 @@ describe("hostile paths around attachments and memory", () => {
     mkdirSync(outside);
     symlinkSync(outside, path.join(c.checkoutPath, ".polvo", "attachments", "m2"));
     await expect(
-      f.ws.saveAttachment({ path: c.checkoutPath, messageId: "m2", data: PNG, runAs: null }),
+      f.ws.saveAttachment({
+        path: c.checkoutPath,
+        id: "m2",
+        name: "dot.png",
+        bytes: PNG.length,
+        open: () => Promise.resolve(Readable.from([PNG])),
+        runAs: null,
+      }),
     ).rejects.toMatchObject({ code: "confinement" });
     expect(readdirSync(outside)).toEqual([]);
   });

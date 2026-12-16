@@ -1,6 +1,6 @@
 import type { AttachmentDto, DictationStatus } from "@polvo/shared";
-import { MAX_DICTATION_MS } from "@polvo/shared";
-import { ImageSquareIcon } from "@phosphor-icons/react/dist/csr/ImageSquare";
+import { MAX_ATTACHMENTS, MAX_DICTATION_MS } from "@polvo/shared";
+import { PaperclipIcon } from "@phosphor-icons/react/dist/csr/Paperclip";
 import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { PaperPlaneRightIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneRight";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
@@ -55,11 +55,13 @@ import {
   startRecording,
   type Recording,
 } from "./dictation";
+import { fileIconOf } from "../folders/fileKind";
+import { formatBytes } from "../folders/FileViewer";
 import { readDraft, writeDraft } from "./drafts";
 import { matchSkills, skillToken, type SkillCommand } from "./skillCommands";
 
-/** At most this many pictures per message (the contract's limit). */
-export const MAX_PICTURES = 4;
+/** At most this many files per message (the contract's limit). */
+export const MAX_FILES = MAX_ATTACHMENTS;
 
 /** What the microphone says when the space cannot write out a recording, by why. */
 export const VOICE_UNAVAILABLE: Record<
@@ -124,10 +126,18 @@ function settledWithin(p: Promise<void>, ms: number): Promise<void> {
 /** The time, read only when something is pressed or sent, never while drawing. */
 const clock = () => Date.now();
 
+let fileKeys = 0;
+/** A key for a file in the strip, unique in this page. */
+const newFileKey = () => `file-${++fileKeys}`;
+
 interface Pending {
   key: string;
   name: string;
-  /** Local preview while it uploads, then the stored picture. */
+  /** Bytes, shown on a file that is not a picture. */
+  size: number;
+  /** A picture shows itself; any other file shows its name and size. */
+  picture: boolean;
+  /** A picture's local preview while it uploads, then the stored picture. */
   url: string;
   state: "uploading" | "ready" | "failed";
   id: string | null;
@@ -155,7 +165,9 @@ export interface ComposerProps {
   onCommand: (id: CommandId, note: string) => void;
   onStop: () => void;
   upload: (file: File) => Promise<AttachmentDto>;
-  /** Called with the reason a picture could not be attached. */
+  /** Takes back an uploaded file removed before sending. Optional; failures are ignored. */
+  discard?: (attachmentId: string) => Promise<unknown>;
+  /** Called with the reason a file could not be attached. */
   onUploadError: (message: string) => void;
   /** The microphone: record, then the words land in the box. Nothing is sent by it. */
   voice: VoiceInput;
@@ -205,6 +217,7 @@ export function Composer({
   onCommand,
   onStop,
   upload,
+  discard,
   onUploadError,
   voice,
   seed,
@@ -213,7 +226,9 @@ export function Composer({
 }: ComposerProps) {
   const phone = useIsPhone();
   const [text, setText] = useState(() => readDraft(threadId));
-  const [pictures, setPictures] = useState<Pending[]>([]);
+  const [attached, setAttached] = useState<Pending[]>([]);
+  /** Files removed while they uploaded: taken back from the server once their upload answers. */
+  const removedKeys = useRef(new Set<string>());
   const [sending, setSending] = useState(false);
   /** A sent message held until the call's write-up is done. */
   const [held, setHeld] = useState<string | null>(null);
@@ -438,16 +453,16 @@ export function Composer({
   }, [tokenLength, text]);
   const menuOpen = matches.length > 0;
   const activeIndex = Math.min(active, Math.max(0, matches.length - 1));
-  const uploading = pictures.some((p) => p.state === "uploading");
-  const ready = pictures.filter((p) => p.state === "ready" && p.id);
+  const uploading = attached.some((p) => p.state === "uploading");
+  const ready = attached.filter((p) => p.state === "ready" && p.id);
   const canSend = (text.trim() !== "" || ready.length > 0) && !uploading && !sending;
 
   // Nothing to send and a run going: the last button stops it. Blank space is nothing to send.
-  const stops = running && text.trim() === "" && pictures.length === 0;
+  const stops = running && text.trim() === "" && attached.length === 0;
 
-  // Unsent words or pictures, or a recording: a new build waits for them instead of reloading
+  // Unsent words or files, or a recording: a new build waits for them instead of reloading
   // over them.
-  const unsent = text.trim() !== "" || pictures.length > 0 || sending || mic !== "idle";
+  const unsent = text.trim() !== "" || attached.length > 0 || sending || mic !== "idle";
   useEffect(() => (unsent ? holdReload() : undefined), [unsent]);
   // A message held for the call's write-up is only in memory (its draft was cleared when it was
   // sent): closing or reloading the tab now asks first, with the browser's own leave prompt.
@@ -469,7 +484,7 @@ export function Composer({
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-  }, [text, pictures.length]);
+  }, [text, attached.length]);
 
   const run = (command: Command, note = "") => {
     if (!commandState(command.id, commands).enabled) return;
@@ -493,25 +508,25 @@ export function Composer({
 
   const submit = async () => {
     if (locked) return;
-    if (isRetiredNew(text) && pictures.length === 0) {
+    if (isRetiredNew(text) && attached.length === 0) {
       change("");
       setNewHint(true);
       return;
     }
     const parsed = parseCommand(text);
-    if (parsed && pictures.length === 0) {
+    if (parsed && attached.length === 0) {
       run(parsed.command, parsed.note);
       return;
     }
     if (!canSend) return;
     const sent = text;
-    const kept = pictures;
+    const kept = attached;
     const wait = writingUp;
     sentAt.current = clock();
     setSending(true);
     // Cleared at once so the next thought can be typed; put back if sending fails.
     change("");
-    setPictures([]);
+    setAttached([]);
     try {
       if (wait) {
         setHeld(sent.trim());
@@ -528,36 +543,70 @@ export function Composer({
     } catch {
       setText((now) => (now === "" ? sent : now));
       writeDraft(threadId, sent);
-      setPictures((now) => (now.length === 0 ? kept : now));
+      setAttached((now) => (now.length === 0 ? kept : now));
     } finally {
       setSending(false);
     }
   };
 
   const attach = (files: File[]) => {
-    const room = MAX_PICTURES - pictures.length;
+    const room = MAX_FILES - attached.length;
     if (files.length > room)
-      onUploadError(`A message takes up to ${MAX_PICTURES} pictures. The rest were left out.`);
+      onUploadError(`A message takes up to ${MAX_FILES} files. The rest were left out.`);
     for (const f of files.slice(0, Math.max(0, room))) {
-      const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const preview = typeof URL.createObjectURL === "function" ? URL.createObjectURL(f) : "";
-      setPictures((now) => [
+      const key = newFileKey();
+      const picture = f.type.startsWith("image/");
+      const preview =
+        picture && typeof URL.createObjectURL === "function" ? URL.createObjectURL(f) : "";
+      setAttached((now) => [
         ...now,
-        { key, name: f.name, url: preview, state: "uploading", id: null },
+        {
+          key,
+          name: f.name || "file",
+          size: f.size,
+          picture,
+          url: preview,
+          state: "uploading",
+          id: null,
+        },
       ]);
       upload(f).then(
-        (saved) =>
-          setPictures((now) =>
+        (saved) => {
+          // Removed while it uploaded: the server's copy goes too.
+          if (removedKeys.current.delete(key)) {
+            void discard?.(saved.id).catch(() => undefined);
+            return;
+          }
+          setAttached((now) =>
             now.map((p) =>
-              p.key === key ? { ...p, state: "ready", id: saved.id, url: saved.url } : p,
+              p.key === key
+                ? {
+                    ...p,
+                    state: "ready",
+                    id: saved.id,
+                    name: saved.name,
+                    size: saved.sizeBytes,
+                    picture: saved.preview === "image",
+                    url: saved.preview === "image" ? saved.url : "",
+                  }
+                : p,
             ),
-          ),
+          );
+        },
         (err: unknown) => {
-          setPictures((now) => now.filter((p) => p.key !== key));
-          onUploadError(err instanceof Error ? err.message : "That picture could not be attached.");
+          removedKeys.current.delete(key);
+          setAttached((now) => now.filter((p) => p.key !== key));
+          onUploadError(err instanceof Error ? err.message : "That file could not be attached.");
         },
       );
     }
+  };
+
+  /** Removes a file before sending; an uploaded one is taken back from the server. */
+  const remove = (p: Pending) => {
+    setAttached((now) => now.filter((x) => x.key !== p.key));
+    if (p.id) void discard?.(p.id).catch(() => undefined);
+    else if (p.state === "uploading") removedKeys.current.add(p.key);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -588,9 +637,7 @@ export function Composer({
   };
 
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-      f.type.startsWith("image/"),
-    );
+    const files = Array.from(e.clipboardData?.files ?? []);
     if (files.length === 0) return;
     e.preventDefault();
     attach(files);
@@ -685,19 +732,36 @@ export function Composer({
             })()}
           </ul>
         ) : null}
-        {pictures.length > 0 ? (
-          <ul className="composer__pictures" role="list" aria-label="Pictures to send">
-            {pictures.map((p) => (
-              <li key={p.key} className={`composer__picture is-${p.state}`}>
-                {p.url ? <img src={p.url} alt={p.name} /> : <span>{p.name}</span>}
-                {p.state === "uploading" ? <span className="chat-sr">Uploading {p.name}</span> : null}
+        {attached.length > 0 ? (
+          <ul className="composer__pictures" role="list" aria-label="Files to send">
+            {attached.map((p) => (
+              <li
+                key={p.key}
+                className={`composer__picture is-${p.state}${p.picture ? "" : " composer__picture--file"}`}
+              >
+                {p.picture && p.url ? (
+                  <img src={p.url} alt={p.name} />
+                ) : p.picture ? (
+                  <span>{p.name}</span>
+                ) : (
+                  <span className="composer__file-chip">
+                    <Icon icon={fileIconOf(p.name)} size={18} />
+                    <span className="composer__file-text">
+                      <span className="composer__file-name">{p.name}</span>
+                      <span className="composer__file-size">{formatBytes(p.size)}</span>
+                    </span>
+                  </span>
+                )}
+                {p.state === "uploading" ? (
+                  <span className="chat-sr">Uploading {p.name}</span>
+                ) : null}
                 <IconButton
                   size="sm"
                   variant="secondary"
                   className="composer__picture-remove"
                   icon={<Icon icon={XIcon} size={14} />}
                   aria-label={`Remove ${p.name}`}
-                  onClick={() => setPictures((now) => now.filter((x) => x.key !== p.key))}
+                  onClick={() => remove(p)}
                 />
               </li>
             ))}
@@ -717,11 +781,11 @@ export function Composer({
           )}
         >
           <MenuItem
-            icon={<Icon icon={ImageSquareIcon} />}
-            disabled={pictures.length >= MAX_PICTURES}
+            icon={<Icon icon={PaperclipIcon} />}
+            disabled={attached.length >= MAX_FILES}
             onSelect={() => file.current?.click()}
           >
-            Attach a picture
+            Attach files
           </MenuItem>
           <MenuSeparator />
           {COMMANDS.map((c) => {
@@ -850,12 +914,11 @@ export function Composer({
       <FilePicker
         ref={file}
         className="composer__file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
         multiple
-        inputLabel="Attach a picture"
+        inputLabel="Attach files"
         onFiles={attach}
       >
-        Attach a picture
+        Attach files
       </FilePicker>
     </form>
   );

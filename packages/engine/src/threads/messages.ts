@@ -15,6 +15,7 @@ import {
 import type { Message, Session, Thread } from "@polvo/db";
 
 import { EngineError, pausedError } from "../core/errors.js";
+import type { MessageAttachment } from "../runs/index.js";
 import type { ThreadsCtx } from "./ctx.js";
 import { key, refOf, threadOf } from "./ctx.js";
 import { authorOf } from "./types.js";
@@ -177,10 +178,9 @@ export async function startNext(
       : next.authorKind === "system"
         ? { kind: "delegation", parentRunId: next.authorRef ?? "" }
         : { kind: "owner", userId: next.authorRef ?? rt.owner.userId });
-  const attachments = (Array.isArray(next.attachments) ? next.attachments : []) as {
-    path: string;
-    mime: string;
-  }[];
+  const attachments = (
+    Array.isArray(next.attachments) ? next.attachments : []
+  ) as MessageAttachment[];
   const started = await c.runs.startInSession(
     space,
     segment,

@@ -241,4 +241,39 @@ describe.skipIf(!reachable)("the run stream and native compaction", () => {
     expect(stored).toBeGreaterThan(divider);
     expect(stored).toBeLessThan(after);
   });
+
+  it("between a `compacted` without postTokens and the next report, no usage carries the size before (#633)", async () => {
+    const id = await open(says, "Mid");
+    const run = await send(says, id, "go", [
+      report(80_000),
+      { emit: { kind: "compacted", trigger: "auto" } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const divider = run.events.findIndex((e) => e.type === "context.compacted");
+    expect(divider).toBeGreaterThan(-1);
+    const after = run.events.slice(divider + 1).filter((e) => e.type === "usage");
+    // The run's last usage is always stored: it says nothing of a size nobody has reported yet.
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.filter((e) => e.type === "usage" && e.contextTokens !== undefined)).toEqual([]);
+    // Nor does a model request's own usage.
+    const requests = run.events.slice(divider + 1).filter((e) => e.type === "usage.request");
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests.filter((e) => e.type === "usage.request" && e.contextTokens !== undefined)).toEqual([]);
+  });
+
+  it("a later `compacted` with postTokens ends the wait for a size after: that is the size now", async () => {
+    const id = await open(says, "Twice");
+    const run = await send(says, id, "go", [
+      report(80_000),
+      { emit: { kind: "compacted", trigger: "auto" } },
+      { emit: { kind: "compacted", trigger: "auto", preTokens: 70_000, postTokens: 9_000 } },
+      ...fakeScripts.reply("ok"),
+    ]);
+    const second = run.events.findLastIndex((e) => e.type === "context.compacted");
+    const usages = run.events.slice(second + 1).filter((e) => e.type === "usage");
+    expect(usages.length).toBeGreaterThan(0);
+    expect(usages.map((e) => (e.type === "usage" ? (e.contextTokens ?? null) : null))).toEqual(
+      usages.map(() => 9_000),
+    );
+  });
 });

@@ -43,6 +43,7 @@ export const SETTINGS_TABLES = {
       threads: "conversation",
       sessions: "conversation",
       messages: "conversation",
+      attachments: "conversation (files delivered to a chat; their bytes are not exported)",
       session_workspaces: "conversation (sandbox state)",
       session_folders: "conversation (a chat's folder pick)",
       session_work: "conversation (work in progress)",

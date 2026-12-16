@@ -81,6 +81,7 @@ import type { ApiDeps } from "./deps.js";
 import { createLogStore } from "./diagnostics/log-store.js";
 import { createUpdateHistory } from "./diagnostics/update-history.js";
 import { createScorecard } from "./scorecard/index.js";
+import { createAttachmentsExtension } from "./attachments/index.js";
 import { createDiagnosticsExtension } from "./diagnostics/index.js";
 import { createFastModel } from "./fast-model.js";
 import { createApiLogger } from "./logger.js";
@@ -559,6 +560,7 @@ export async function compose(config: ApiConfig, opts: ComposeOptions): Promise<
   };
   market = createMarket(deps);
   engine.extend(createDiagnosticsExtension({ ...deps, logStore }, startedAt));
+  engine.extend(createAttachmentsExtension({ dataDir, log: log.child({ area: "attachments" }) }));
   const { mcpUrl } = await engine.start();
   work.start();
 

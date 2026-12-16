@@ -30,6 +30,7 @@ export const DATA_DIR_NAMES = [
   "untrusted",
   "pages",
   "policy",
+  "attachments",
 ] as const;
 
 /**

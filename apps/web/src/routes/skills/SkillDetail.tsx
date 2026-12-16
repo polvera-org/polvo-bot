@@ -27,7 +27,7 @@ import { useNavigate, useParams } from "react-router";
 
 import {
   ApiError,
-  useCreateSkill,
+  useDuplicateSkill,
   useInvalidateSpace,
   useDeleteSkill,
   useMarket,
@@ -125,7 +125,7 @@ function SkillPage({ skill }: { skill: Skill }) {
   const skills = useSkills().data ?? [];
   const chat = useMessageAgent();
   const remove = useDeleteSkill();
-  const create = useCreateSkill();
+  const copyOf = useDuplicateSkill();
   const invalidate = useInvalidateSpace();
 
   const [giving, setGiving] = useState(false);
@@ -141,10 +141,10 @@ function SkillPage({ skill }: { skill: Skill }) {
 
   const duplicate = async () => {
     try {
-      const copy = await create.mutateAsync({
+      // The server copies the support files too: the app never holds their content.
+      const copy = await copyOf.mutateAsync({
+        id: skill.id,
         name: copyName(skill.name, new Set(skills.map((s) => s.name))),
-        description: skill.description,
-        body: skill.body,
       });
       // A copy is made to be changed, so it opens where it can be.
       toast({ title: `Made a copy: ${skillTitle(copy.name)}` });

@@ -185,7 +185,9 @@ export function createStreamOps(
           ...(ev.postTokens !== undefined ? { postTokens: ev.postTokens } : {}),
           ...(ev.postTokensEstimated ? { postTokensEstimated: true } : {}),
         });
-        if (ev.postTokens === undefined) a.awaitingPostContext = true;
+        // A size after ends the wait an earlier compaction left: it is the size now.
+        a.awaitingPostContext = ev.postTokens === undefined;
+        if (ev.postTokens !== undefined) a.contextTokens = ev.postTokens;
         break;
       }
       case "result":
@@ -219,7 +221,8 @@ export function createStreamOps(
           ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
           costMicrousd: a.estimator.priceUsage(ev),
           estimated: true,
-          ...(a.contextTokens !== null ? { contextTokens: a.contextTokens } : {}),
+          // As in `emitUsage`: the size before a compaction is not this request's (#633).
+          ...(a.contextTokens !== null && !a.awaitingPostContext ? { contextTokens: a.contextTokens } : {}),
         });
         break;
       }
@@ -241,6 +244,9 @@ export function createStreamOps(
     if (!force && at - a.lastUsageAt < config.usageEveryMs) return;
     const snap = a.estimator.snapshot();
     const state = a.meter.state();
+    // After a `compacted` without `postTokens`, the last report is the size before it: none is
+    // given until the harness reports the size after, or it would be read as that (#633).
+    const contextTokens = a.awaitingPostContext ? null : a.contextTokens;
     const body = {
       type: "usage" as const,
       turns: a.turns,
@@ -252,12 +258,12 @@ export function createStreamOps(
         : {}),
       ...(snap.cacheReadTokens > 0 ? { cacheReadTokens: snap.cacheReadTokens } : {}),
       ...(snap.cacheWriteTokens > 0 ? { cacheWriteTokens: snap.cacheWriteTokens } : {}),
-      ...(a.contextTokens !== null ? { contextTokens: a.contextTokens } : {}),
-      ...(a.contextTokens !== null && a.contextLimit ? { contextLimitTokens: a.contextLimit } : {}),
+      ...(contextTokens !== null ? { contextTokens } : {}),
+      ...(contextTokens !== null && a.contextLimit ? { contextLimitTokens: a.contextLimit } : {}),
     };
     const key = JSON.stringify(body);
     if (key === a.lastUsageKey) return;
-    if (!force && state.spentMicrousd === 0 && a.turns === 0 && a.contextTokens === null) return;
+    if (!force && state.spentMicrousd === 0 && a.turns === 0 && contextTokens === null) return;
     a.lastUsageKey = key;
     a.lastUsageAt = at;
     a.log.append(body);

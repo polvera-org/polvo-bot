@@ -75,6 +75,7 @@ Every message starts a scripted run. A word in the message picks the script (`SC
 | long, essay, explain, detail                           | `long`       | A long streamed answer with headings, a list, a table, code and a link        |
 | steps, investigate, audit, thorough                    | `steps`      | Many steps (one of them fails and is retried), then a short answer            |
 | tools, terminal                                        | `tools`      | Calls as ACP reports them: a kind on each, a command that arrives after its call started, an allowed command folded into its call, a diff, output and exit codes. Its first five calls come with no words between them, so they fold into one line once done |
+| files, attach, attachments, deliver                    | `files`      | Sends four files as one card: each row opens in Folders and downloads        |
 | screenshot                                             | `screenshot` | Takes a screenshot and reads it: the picture shows, open                      |
 | screenshots                                            | `screenshots`| Reads five screenshots in a row: one grid of thumbnails                       |
 | image, picture, sketch, chart, draw                    | `image`      | A picture in the conversation                                                 |
@@ -230,6 +231,7 @@ GET    /agents                       POST /agents
 GET    /agents/:id                   PATCH /agents/:id         DELETE /agents/:id
 GET    /skills                       POST /skills
 GET    /skills/:id                   PATCH /skills/:id         DELETE /skills/:id
+POST   /skills/:id/duplicate
 GET    /team/edges                   POST /team/edges          DELETE /team/edges/:id
 
 GET    /automations                  POST /automations
