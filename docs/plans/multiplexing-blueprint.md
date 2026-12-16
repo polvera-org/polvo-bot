@@ -116,6 +116,10 @@ A pane's content is a string, the grammar tabs already use, plus one new kind (s
 (`urlOfContent`, `contentOfPath`); it calls the three existing parsers and moves `urlOfTab` and
 `useActiveTabId`'s parsing out of `useTabThreads.ts`.
 
+*Amended 2026-12-16 (step 2, built):* `contentOfPath` takes `location.pathname` only (a query or
+hash is ignored) and returns null for a folder file whose folder id is not a uuid, as today's
+`parseFileTabId` does; `.` and `..` segments name no content.
+
 ### 2.2 The layout document
 
 Types in `packages/shared/src/tab-layout.ts` (zod is the source; the web imports the inferred
@@ -280,12 +284,12 @@ callers agree.
 | `tree.ts` | `leavesOf(node)`, `findLeaf(root, id)`, `whereIs(layout, content)`, `isGroup(tab)`, `normaliseLayout(raw)`, `migrateV1(tabs)` | Reading order is depth-first, the order phone pairs and "pane 2 of 3" use. `migrateV1` turns each v1 tab into a plain tab, keeping order and `at`. |
 | `ops.ts` | `insertBeside(tab, leafId, zone, leaf)` | `zone`: `left \| right \| top \| bottom`. Parent of the same direction: the target gives the new sibling half its size. Else the target becomes a split of two halves. |
 | | `removeLeaf(tab, leafId)` | A split left with one child is replaced by it; a child split now in its parent's direction is flattened, its sizes scaled into the parent's share. |
-| | `openContent(layout, content, mode, at)` | `mode`: `tab \| right \| below \| here`. Already open: focus it (`tab`), or move it (`right`, `below`, `here`); already in this tab: focus it. `right` and `below` on an empty active pane fill it. Refuses with a reason at 8 panes. |
+| | `openContent(layout, content, mode, at, { target, ids, roomFor })` | `mode`: `tab \| right \| below \| here`. `target` names the active pane (`Place`); with no `target` every mode opens as a new tab. Already open: focus it (`tab`), or move it (`right`, `below`, `here`); already in this tab: focus it. `right` and `below` on an empty active pane fill it. Refuses with a reason at 8 panes. *(Amended 2026-12-16: the frozen four-parameter form could not know the active pane.)* |
 | | `splitEmpty(layout, tabId, leafId, dir)` | Adds an empty pane right or below and focuses it. |
 | | `closeLeaf(layout, tabId, leafId)` | Last pane: the tab closes. One pane left: `name` becomes null (and the tab closes if that pane is empty). Focus goes to the pane that took the place, else the one before. |
 | | `closeTab`, `closeOtherTabs`, `closeAllTabs`, `moveTab`, `reorderTabs`, `prune(layout, goneContents)` | As today's `tabs.ts`, over v2. `prune` removes a gone content's pane with `closeLeaf`. |
-| | `dropLeaf(layout, source, targetTabId, targetLeafId, zone)` | `zone` adds `center`. Edge: the pane moves there. Centre: the two contents swap. A group's tab cannot be dropped into a group (reason). Source is `{ tabId }` (a plain tab) or `{ tabId, leafId }`. |
-| | `swapLeaves(tab, a, b)`, `resize(tab, path, index, share)`, `renameGroup(tab, name)`, `ungroup(layout, tabId)`, `touch(layout, tabId, leafId, at)` | `resize` moves the border between child `index` and `index + 1`. `ungroup` puts one plain tab per non-empty pane in the group's place. `touch` sets `focus` and `at`. |
+| | `dropLeaf(layout, source, target: Place, zone, opts)` | `target` is `{ tabId, leafId }` *(amended 2026-12-16, to keep to five parameters)*. `zone` adds `center`. Edge: the pane moves there. Centre: the two contents swap. A group's tab cannot be dropped into a group (reason). Source is `{ tabId }` (a plain tab) or `{ tabId, leafId }`. |
+| | `swapLeaves(tab, a, b)`, `resize(tab, path, index, share)`, `renameGroup(tab, name)`, `ungroup(layout, tabId)`, `touch(layout, tabId, leafId, at)` | `resize` moves the border between child `index` and `index + 1`. `ungroup` puts one plain tab per non-empty pane in the group's place and returns an `OpResult`: past 12 tabs it evicts, and it can refuse with `nothing-to-evict` *(amended 2026-12-16)*. `touch` sets `focus` and `at`. |
 | | `evict(layout, keepTabId)` | Over 12 tabs: closes the plain tab seen longest ago. Never a group, never `keepTabId`. Nothing to evict: the open is refused with a reason. |
 | `geometry.ts` | `layoutRects(root)` | Each leaf's rectangle in the unit square, from the tree and its sizes. Feeds the strip glyph, the neighbour search and the size guard. |
 | | `neighbour(rects, fromLeafId, dir)` | `dir`: `left \| right \| up \| down`. The mockup's rule: the nearest pane on that side, an overlapping one first. |
@@ -295,9 +299,22 @@ callers agree.
 | | `resolveArrival(layout, pathname, stageTabId, at)` | Section 2.5. |
 
 A refusal is a value, not a throw: `{ layout, refused: "cap" | "no-room" | "group-in-group" |
-"nothing-to-evict" }`. The words shown are in `layout/panes/words.ts`, taken from the mockup's
+"nothing-to-evict" | "bad-content" }`. `bad-content` (a content id over 1 024 characters, such as
+a deep path) reads "This cannot open in a tab." *(added 2026-12-16)*. The words shown are in `layout/panes/words.ts`, taken from the mockup's
 toasts ("8 panes is the limit for one group. Close one first, or zoom the one you need
 (Alt+F).").
+
+*Amended 2026-12-16 (what step 2 built; the code in `layout/panes/` is the reference):*
+
+- Every op that makes an id takes an optional `IdSource` last (`randomIds` by default), so tests
+  are deterministic.
+- `normaliseLayout(raw)` never throws and returns the same object when the document is already
+  valid. It checks each rebuilt tab with the shared schema on its own and drops only a refused
+  tab. It reads at most `MAX_TABS` x 4 tab entries and 200 nodes per tab. It is silent: it returns
+  only the layout, so the store (step 9) must compare tab ids and contents going in and coming
+  out, and tell the owner once on load.
+- The ops give no "took you there" or "already here" signal. A caller that wants those toasts
+  calls `whereIs(layout, content)` first and compares it with where the content lands.
 
 ### 2.4 The store and its hooks (the web)
 
@@ -341,7 +358,7 @@ export interface Stage {
   drop(source: DragSource, targetLeafId: string, zone: Zone): void;
   resize(path: readonly number[], index: number, share: number): void;   // one write, on pointer up
   rename(tabId: string, name: string): void;
-  ungroup(tabId: string): void;
+  ungroup(tabId: string): void;                         // a refusal (nothing-to-evict) shows its toast
   toggleZoom(leafId?: string): void;
   reorder(tabIds: readonly string[]): void;
 }
@@ -479,7 +496,7 @@ No raw controls in the app: these go in the kit first, each with `USAGE.md` and 
 
 | Component | Contract |
 | --- | --- |
-| `SplitView` | `{ dir, sizes, children, onResize(index, share), minPx?: { row: 200, col: 120 }, label }`. A flex row or column of cells with a `role="separator"` divider between them (`aria-orientation`, `aria-valuenow`). Pointer drag previews through inline style and calls `onResize` once, on release (the `SidebarHandle` pattern). No keyboard resize in this release (mockup: "Not built"). |
+| `SplitView` | `{ dir, sizes, children, onResize(index, share), minPx?: { row: 200, col: 120 }, label }`. A flex row or column of cells with a `role="separator"` divider between them (`aria-orientation`, `aria-valuenow`). Pointer drag previews through inline style and calls `onResize` once, on release (the `SidebarHandle` pattern). Keyboard resize is kept *(owner decision 2026-12-16)*: Arrow keys move the divider 16 px, 64 px with Shift, Home and End go to the ends (the mockup said "Not built"). |
 | `ContextMenu` | `{ open, point: { x, y }, onClose, children, "aria-label" }`. `Menu`'s panel (`role="menu"`, arrows, Home, End, Escape) placed at a point and kept inside the window. Built on `Popover`'s internals; `MenuItem` gains an optional `shortcut` shown at the end ("Alt+W"). |
 | `WindowTab` | New optional props: `count?: number` (the pane count chip), `editing?: boolean` with `onRename?(name: string \| null)` (an input in place of the label; Enter or blur keeps, Escape cancels), and `onContextMenu` passed through. The group glyph goes in the existing `media` slot. |
 | `Reorderable` | New optional `onDragMove?(id, point)` and `onDropOutside?(id, point)`: called while a carried item's pointer is outside the list's box. The list does not reorder on a drop outside. |
@@ -698,6 +715,11 @@ Phone (under 768 px), as the mockup's phone view:
   (Q9). Only the two panes on screen are mounted.
 - The phone writes focus and closes, never a tree's shape (2.9).
 
+*Owner decision 2026-12-16:* the phone layout is two layers of tabs, and the build is exactly the
+mockup's phone view. Layer 1 is the open-tabs strip, a group being one tab. Layer 2 exists only
+inside a group and lists its panes: in the mockup as pairs, two panes per second-row tab, an odd
+pane out at full height. Up never walks pairs.
+
 Tablet (768 to 1099 px): not in the mockup beyond "two panes at most". Built as the phone's
 pairs laid side by side, with no splitting, until the owner says otherwise (Q17).
 
@@ -734,16 +756,24 @@ notice it, and is merged by the owner.
 | 6 | Kit, tabs: `WindowTab` `count`, `editing`/`onRename`; `PaneGlyph` | S | Mini | none | #629 |
 | 7 | Kit, split and drag: `SplitView`; `Reorderable` `onDragMove`/`onDropOutside` | M | Ayan | none | #629 |
 | 8 | **Screens as panes** (2.6): `PaneContext`, `usePaneDirty`, `ChatPane`, `FilePane`, `SpaceFilePane`, `TabStage` showing one pane, `stageRoutes` in `router.tsx`, `PageScaffold` and `BarContext` by context, the single blocker. No visible change | **L** | Ayan | none | #629 |
-| 9 | Store and sync: `panes/store.ts` (v2, migration from v1), `sync.ts`, `useStage`/`useKeepStage` with plain tabs only; `TabStrip`, `OpenChatsMenu`, `NewChatMenu`, `useTabKeys`, `FileGone` move to `useStage`; `tabs.ts` deleted. Tabs now follow the owner across devices | M | Ayan | 2, 4, 8 | #630 |
+| 9 | Store and sync: `panes/store.ts` (v2, migration from v1), `sync.ts`, `useStage`/`useKeepStage` with plain tabs only; `TabStrip`, `OpenChatsMenu`, `NewChatMenu`, `useTabKeys`, `FileGone` move to `useStage`; `tabs.ts` deleted. Tabs now follow the owner across devices. On load, compare what `normaliseLayout` dropped (tab ids, contents) with what went in and tell the owner once; callers use `whereIs` before an op for the "took you there" and "already here" notices | M | Ayan | 2, 4, 8 | #630 |
 | 10 | **Pane host**: `TabStage` renders the tree (`SplitView`, `PaneFrame`, active styling, dividers, zoom), `/tabs/:tabId`, `EmptyPane`, the group tab in the strip (glyph, name, count, worst state), top bar count and split buttons, pane header buttons, the size guard, compact composer by container query | **L** | Ayan | 6, 7, 9 | #629 |
 | 11a | Keys: the 2.10 map in `useTabKeys.ts`, with tests per key and the "something open" guard | S | Mini | 10 | #496 |
-| 11b | Menus and rename: tab menu, pane menu (with Copy), inline rename, ungroup, close others (`TabStrip.tsx`, new `panes/PaneMenu.tsx`) | M | Ayan | 5, 10 | #496 |
-| 11c | Open flows: "+" with the file drill-down and the split buttons, `/tabs/:tabId/files`, Open anything's three Enters and the top bar search button (`NewChatMenu.tsx`, `JumpSheet.tsx`, `places.ts`, `FolderTree.tsx` untouched) | M | Ayan | 10 | #631 |
+| 11b | Menus and rename: tab menu, pane menu (with Copy), inline rename, ungroup (it returns an `OpResult`: show the refusal's toast), close others (`TabStrip.tsx`, new `panes/PaneMenu.tsx`) | M | Ayan | 5, 10 | #496 |
+| 11c | Open flows: "+" with the file drill-down and the split buttons, `/tabs/:tabId/files` (through `openContent(layout, c, mode, at, { target, ids, roomFor })`; no `target` opens a tab), Open anything's three Enters and the top bar search button (`NewChatMenu.tsx`, `JumpSheet.tsx`, `places.ts`, `FolderTree.tsx` untouched) | M | Ayan | 10 | #631 |
 | 11d | Phone and tablet (2.13): the strip in the phone header, pairs, swipe, full height, the keyboard rule (`Shell.tsx`, new `panes/PhoneStage.tsx` and its CSS, `OpenChatsMenu.tsx`) | M | Ayan | 10 | #629 |
 | 12 | Drag: a tab onto a pane edge, a pane header onto a pane (edge or centre), the drop preview | M | Ayan | 11b (both change `TabStrip.tsx`) | #629 |
 | 13 | "Open beside": `change:` content, `changeUrls.ts`, `ChangePane` (the session diff of one file through `Diff`), the button on the "Edited file" row (`ToolCalls.tsx`), phone opens a tab | M | Ayan | 10 | #631 |
 | 14 | Streams with many panes: measure six or more running chats in one group over HTTP/1.1 and HTTP/2; if requests stall, cap live streams per window and let the rest follow by the thread refresh (`useLiveRun.ts`, `api/sse.ts`) | S, after the measurement | Ayan | 10 | new issue |
 | 15 | Docs: `apps/web/src/layout/DESIGN.md` (the table of lists), `docs/architecture.md` (the stage), `packages/ui` README list, a comment on #631 correcting its "Done when" (section 5) | S | Mini | 13 | #496 |
+
+**Carry list for step 10** (from PRs #740 and #741, 2026-12-16):
+
+- The voice-input toast id is global: two panes can clash on it.
+- `lib/title.ts` `shown` is global: two panes cannot each own the document title.
+- Two dirty panes need a rule: which one the leave dialog asks about, and in what order.
+- A grouped chat on a phone loses its status line, call button and "…" menu: they need the
+  pane-header home from Q16.
 
 ### Order, parallel lanes and shared files
 
@@ -797,7 +827,7 @@ lane D (Ayan):  7 ────────────────────�
 | 11b | The items, order and disabled states of 2.11. The browser's menu in the message box, on a link and on a picture. Copy copies the selection. Rename: Enter, blur, Escape; an empty name returns to the automatic one. |
 | 11c | A file opened from "+" with each of the three targets. The empty pane filled from the grid and from Folders. A stale empty pane in another tab is not filled. |
 | 11d | 390 px: the strip scrolls, Up goes to the list from any pair, the pairs wrap, an odd pane is full height. No split door anywhere. The phone never writes a tree's shape (assert on the `PUT` bodies). |
-| 12 | Edge and centre zones; a group's tab refused with its sentence; a drop at 8 panes refused; reorder inside the strip still works by pointer, touch and keyboard. |
+| 12 | A pane moved within its own tab keeps the group's name (the mockup's script clears it; decided 2026-12-16). Edge and centre zones; a group's tab refused with its sentence; a drop at 8 panes refused; reorder inside the strip still works by pointer, touch and keyboard. |
 | 13 | A hidden (private) file shows no patch. A path with a dot reloads without a 404 (a test in `apps/api/test` for the new `/folders/chat/.../changes/...` path). |
 | 14 | The measurement is in the pull request: how many running chats, which protocol, what stalled. |
 
@@ -966,6 +996,7 @@ chat may not?** **(blocks step 2 if yes)**
   longer names one pane, the address needs a pane part (`?pane=`), and "where is this file open"
   has several answers in every menu and in the sidebar.
 - **Recommendation: (a)** for v0.5.5. (b) can be added later without changing stored layouts.
+- **Decided 2026-12-16: (a).** A content opens in one place only.
 
 **Q4. When a group the owner named goes down to one pane, does the name survive as a "group of
 one"?**
@@ -993,6 +1024,7 @@ one"?**
   chat could be a local tab here and inside a synced group there, and "a group becomes a plain
   tab" moves it from the server to one browser.
 - **Recommendation: (a)**. It is what this blueprint builds, and (b) is most of Shape B's cost.
+- **Decided 2026-12-16: (a).** All tabs live on the server.
 
 **Q7. Does a group count as one toward the 12-tab limit, and can a group ever be closed
 automatically to make room?**
@@ -1052,6 +1084,7 @@ last write wins; the mockup notes say "per group".
   "last write wins", and it is more code in the sync.
 - **Recommendation: (a)** now; `rev` is stored so (c) can follow without a migration if the
   owner ever sees a lost change.
+- **Decided 2026-12-16: (a).** Last write wins on the whole layout.
 
 **Q14. "Open beside": Changes only, or the file as well?** **(blocks step 13's scope)**
 - (a) *Changes only*: the pane shows what the chat changed in that file, from the diff the app
@@ -1060,6 +1093,7 @@ last write wins; the mockup notes say "per group".
   folder (with the same care as the existing hardened file reads: private files, size limits,
   links out of the folder). The pane then matches the mockup.
 - **Recommendation: (a)** in v0.5.5 and an issue for (b).
+- **Decided 2026-12-16: (a).** "Open beside" opens a Changes pane only.
 
 **Q15. Should Open anything find files by name in v0.5.5?**
 - (a) *Not yet*: Open anything lists what the jump sheet lists today (chats, automations,
