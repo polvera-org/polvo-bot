@@ -62,4 +62,5 @@
 @import "./components/TreeView/TreeView.css";
 @import "./components/CodeView/CodeView.css";
 @import "./components/Reorderable/Reorderable.css";
+@import "./components/SplitView/SplitView.css";
 @import "./blocks/blocks.css";

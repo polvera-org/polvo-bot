@@ -256,6 +256,13 @@ export {
   type ReorderableItemState,
 } from "./components/Reorderable/index.js";
 export {
+  SplitView,
+  sizesAfterResize,
+  type SplitViewProps,
+  type SplitDir,
+  type SplitMinPx,
+} from "./components/SplitView/index.js";
+export {
   CountBadge,
   type CountBadgeProps,
   type CountBadgeTone,
