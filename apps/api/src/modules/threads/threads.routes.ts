@@ -10,6 +10,7 @@ import type { CommandResult, ThreadPick } from "@polvo/engine";
 import {
   ensureCurrentSegment,
   getAgent,
+  getAttachment,
   getDefaultThread,
   getMessage,
   getRun,
@@ -37,6 +38,7 @@ import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import type { RouteContext, ZApp } from "../../app.js";
+import { openStored, sendStored } from "../../attachments/serve.js";
 import { attachmentUrlFor, loadAgentThreads, loadThread, loadThreads, loadTranscript } from "../../dto/load.js";
 import { messageDto, runDto } from "../../dto/map.js";
 import { spaceOf, userOf } from "../../http/context.js";
@@ -428,9 +430,23 @@ export function threadRoutes(app: ZApp, ctx: RouteContext): void {
 
   app.get(
     "/api/threads/:id/attachments/:attachmentId",
-    { config: { spaceFromQuery: true }, schema: { params: z.object({ id: z.uuid(), attachmentId: z.uuid() }) } },
+    {
+      config: { spaceFromQuery: true },
+      schema: {
+        params: z.object({ id: z.uuid(), attachmentId: z.uuid() }),
+        querystring: z.object({ space: z.string().optional(), download: z.enum(["1"]).optional() }),
+      },
+    },
     async (req, reply) => {
       const t = await mustThread(req, req.params.id);
+      // A file the host keeps for the chat (#717): from its store, by the chat and the id.
+      const stored = await getAttachment(spaceOf(req), t.id, req.params.attachmentId);
+      if (stored) {
+        const fh = await openStored(ctx.deps.config.dataDir, spaceOf(req), stored);
+        if (!fh) throw notFound("That file");
+        return sendStored(req, reply, stored, fh, { download: req.query.download === "1" });
+      }
+      // A picture uploaded before the store: from the chat's checkouts.
       const segments = await listThreadSegments(spaceOf(req), t.id);
       const found = await findAttachment(segments.reverse().map((s) => s.checkoutPath), req.params.attachmentId);
       if (!found) throw notFound("That picture");

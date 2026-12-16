@@ -2,6 +2,7 @@
 // faked: a throwaway database per test file (from TEST_DATABASE_URL, never DATABASE_URL; or SQLite
 // with POLVO_TEST_DB=sqlite), the
 // real kernel, engine, automations and bundles, and `app.inject` (no port is opened).
+import { createAttachmentsExtension } from "../../src/attachments/index.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -328,6 +329,7 @@ export async function startWorld(o: WorldOptions = {}): Promise<World> {
     ),
   ]);
   engine.extend(changeProposals.extension);
+  engine.extend(createAttachmentsExtension({ dataDir, log }));
   const deps: ApiDeps = {
     changeProposals,
     config,

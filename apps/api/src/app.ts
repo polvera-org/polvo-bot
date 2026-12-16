@@ -59,6 +59,7 @@ import { spaceRoutes } from "./modules/spaces/spaces.routes.js";
 import { staticFolderRoutes } from "./modules/static-folders/static-folders.routes.js";
 import { teamRoutes } from "./modules/team/team.routes.js";
 import { threadRoutes } from "./modules/threads/threads.routes.js";
+import { threadAttachmentRoutes } from "./modules/threads/attachments.routes.js";
 import { threadWorkspaceRoutes } from "./modules/threads/workspace.routes.js";
 import { workRoutes } from "./modules/work/work.routes.js";
 import { registerStatic } from "./static.js";
@@ -188,6 +189,7 @@ export async function createApp(deps: ApiDeps, opts: CreateAppOptions = {}): Pro
   accountRoutes(z, ctx);
   threadRoutes(z, ctx);
   threadWorkspaceRoutes(z, ctx);
+  threadAttachmentRoutes(z, ctx);
   childrenRoutes(z, ctx);
   reviewRoutes(z, ctx);
   changeProposalRoutes(z, ctx);
