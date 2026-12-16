@@ -87,9 +87,22 @@ export const cardSchema = z.discriminatedUnion("kind", [
     carried: z.boolean(),
     summary: z.string().optional(),
   }),
+  /**
+   * Files an agent delivered (the host's `send_files` tool): each a copy the host keeps for the
+   * chat, by its attachment id, with the name shown, the type the server decided and its size. No
+   * URL: the web app builds one from the chat the card is drawn in, and every read checks the
+   * reader's access to that chat again.
+   */
+  z.strictObject({
+    kind: z.literal("files"),
+    files: z
+      .array(z.strictObject({ id: z.string(), name: z.string(), mediaType: z.string(), sizeBytes: count }))
+      .min(1)
+      .max(10),
+  }),
 ]);
 export type Card = z.infer<typeof cardSchema>;
-export const CARD_KINDS = ["document", "link", "approval", "automation_run", "call"] as const;
+export const CARD_KINDS = ["document", "link", "approval", "automation_run", "call", "files"] as const;
 export type CardKind = Card["kind"];
 
 // --- final report ----------------------------------------------------------------------------
