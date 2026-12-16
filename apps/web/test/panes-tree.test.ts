@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { MAX_PANES, MAX_TABS } from "@polvo/shared";
 import { describe, expect, it } from "vitest";
 
@@ -456,5 +459,22 @@ describe("migrateV1", () => {
   it("uses random ids by default", () => {
     const out = migrateV1([{ id: "a", at: 1 }]);
     expectValid(out);
+  });
+});
+
+describe("layout/panes stays pure", () => {
+  it("imports no React, no router and no DOM-bound module", () => {
+    const dir = join(import.meta.dirname, "../src/layout/panes");
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts"))) {
+      // comments say "the document" and mean the layout
+      const src = readFileSync(join(dir, file), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+      const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]!);
+      for (const spec of imports) {
+        expect(spec, `${file} imports ${spec}`).toMatch(
+          /^(@polvo\/shared|\.\/(tree|ops|geometry|address|words)|\.\.\/\.\.\/routes\/folders\/(urls|spaceUrls|chatFileUrls))$/,
+        );
+      }
+      expect(src, file).not.toMatch(/\b(window|document|localStorage|navigator)\s*\./);
+    }
   });
 });
